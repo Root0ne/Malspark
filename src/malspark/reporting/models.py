@@ -488,9 +488,16 @@ def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
 
 
 def _marks_stated(nodes: Any) -> Any:
-    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree."""
+    """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree.
+
+    The launch record marked every process of the sample's, so of the others
+    each one the listing settles states its side too
+    (``sandbox_report.process_sides``).
+    """
     if not isinstance(nodes, list):
         return nodes
+    from malspark.schemas.sandbox_report import process_sides
+
     out: list[Any] = []
     # (a stored node's list, the list its reading is written to)
     pending: list[tuple[list[Any], list[Any]]] = [(nodes, out)]
@@ -508,6 +515,14 @@ def _marks_stated(nodes: Any) -> Any:
                 pending.append((node["children"], children))
                 node["children"] = children
             into.append(node)
+    sides = process_sides([root for root in out if isinstance(root, dict)], whole=True)
+    walked: list[Any] = [*out]
+    while walked:
+        node = walked.pop()
+        if isinstance(node, dict):
+            if id(node) in sides:
+                node.setdefault("sample_process_tree", sides[id(node)])
+            walked.extend(node.get("children") or [])
     return out
 
 

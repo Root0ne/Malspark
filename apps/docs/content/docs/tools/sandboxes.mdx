@@ -50,15 +50,26 @@ A submission no connection was made for, to any sandbox, sent nothing, so
 nothing is looked up for it and it is made again.
 
 A submission to CAPE whose connection broke, or that was not answered in time,
-is looked up among CAPE's tasks of the file (`tasks/search/sha256`), by the time
-the task was added. CAPE writes that time without its zone: a task is taken up
-where the time fits in UTC or in the worker's own zone. Where no task fits, the
-file is submitted once more; where one fits in another zone only, or more than
-one does, it is too, and the run's record says that the sandbox may hold a
-second task of the sample (`submission_note`). Where the tasks cannot be
-listed, nothing is sent again. A generic REST sandbox names no call that lists
-its tasks: after a connection that broke the file is submitted once more and the
-record says the same; one that was only not answered in time is not repeated.
+is looked up among CAPE's tasks of the file (`tasks/search/sha256`). Each
+submission sends a random text in CAPE's `custom` field, which CAPE gives back
+with the task: the task that states it is taken up, and one that states another
+is not. The text names neither the job nor the host. Where a task states no such
+field, or `sandbox.cape2.submit_options` sets a `custom` of its own, a task is
+taken up only where every field of the form it states agrees with what was sent
+(the package, the options, the platform, the machine, the time limit), and it is
+the only such task added since the submission. CAPE writes that time without its
+zone, so it must fit in UTC or in the worker's own zone. Where no task is known
+to be the submission's, the file is submitted once more. Where the tasks cannot
+be listed, nothing is sent again.
+
+A generic REST sandbox names no call that lists its tasks: after a connection
+that broke the file is submitted once more; one that was only not answered in
+time is not repeated.
+
+A sandbox can list a task later than it is asked for it. So whenever a file is
+submitted once more after a submission that was sent, to any sandbox, the run's
+record says that a second task of the sample may exist (`submission_note`). A
+job that was cancelled meanwhile submits nothing again.
 
 A `signatures` or `extracted` list of a Triage report that holds another kind
 of value, or rows that are no object, is stated as a degradation of the run,
@@ -290,6 +301,16 @@ report does not settle it. The `kind` and `origin` a row keeps are the
 sandbox's own labels, which it does not explain, so a label alone shows
 nothing.
 
+The registry view gives each key, and each value an operation names, one row
+with the `pids` of the processes whose calls did what the row says. How many
+rows only read or open a key (`rows_read_only`), and how many of those each
+process is behind (`read_by`, the ten busiest, and `read_by_total`, how many
+there are, where they are more), stands once beside the rows; where one process
+is behind them all it is named there and on none of them. The report's registry
+rows name their processes either way (`RegistryMod.pids`), and the console says
+"wrote to the registry" only of the processes behind a create, a modify or a
+delete.
+
 A network kind the report has no list of is named `absent` (whether there was
 any is not known) only where no row of its other network lists states it. A
 row states a kind by a protocol it names (`protocols`, `protocol`, `app_proto`,
@@ -300,8 +321,9 @@ with the lists whose rows state it and how many of them
 (`{"network.tls": {"tcp": 2}}`), and the report does not name it as not provided
 by the sandbox.
 
-An address a sandbox lists as contacted while none of its flows reaches it (a
-Triage task's `network.ips`) is a host row of its own, with the country and AS
+An address a sandbox lists as contacted while no flow it states, of any
+protocol, reaches it (a Triage task's `network.ips`) is a host row of its own,
+with the country and AS
 number the list states, the `tasks` that list it and `listed_without_flow`;
 `hosts_statement` says that which process reached it is not stated. A sandbox's
 flow rows need not be all it saw, so an address without one is not an address
@@ -403,9 +425,7 @@ states, under its own name, a nested value as its compact JSON (`values`).
 Equal indicators of one task are listed once with how many times the report
 states them (`times`); a text is cut at 256 characters and a name at 64, at
 most 8 values are kept, and what was cut is counted on the indicator
-(`chars_left_out`, `values_left_out`). An indicator with values and neither an
-event nor a description says so (`act`): the value alone does not say whether it
-was written, opened or only read. Every text is the report's and is
+(`chars_left_out`, `values_left_out`). Every text is the report's and is
 written out: control and direction characters as escapes, a ledger id so that
 it cites nothing; the signature's name, the task and the image too.
 
@@ -420,6 +440,12 @@ A signature that tags techniques and names no process at all says `act_of`, that
 whose act they are is not stated: the sandbox watches the whole guest. Its
 techniques stay offered, and the judge's evidence summary says the same beside
 each technique only such signatures tag.
+Where a source says what was done with a value in the indicator's description
+alone (a Triage `ioc`: "File created", "Key opened"), an answer that lists one
+with no description says once, under `indicators_statement`, that whether it was
+written or opened is not told. The reader declares such fields
+(`act_in_description`). The sentence stands outside the room the rows and the
+indicators share, so none is left out for it.
 Everything else the indicators add comes after every row, in the room the
 rows leave within one budget for the whole answer (`SIGNATURE_ANSWER_CHARS`,
 24,000 characters, and never more than the model's copy of the answer holds
@@ -501,7 +527,7 @@ rendered as "0 processes". See [Providers](/docs/architecture/providers/).
 | `sandbox.cape2.timeout_seconds` | `300` | How long to wait for the report. |
 | `sandbox.cape2.poll_interval_seconds` | `10` | |
 | `sandbox.cape2.package_by_format` | `{}` | A file type to a CAPE analysis package, e.g. `{"apk": "apk", "elf": "generic", "pdf": "pdf", "ooxml": "doc"}`; `*` is the fallback, and a format with no entry is submitted without a package so CAPE picks one. |
-| `sandbox.cape2.submit_options` | `{}` | Sent verbatim as further form fields (`machine`, `tags`, `options`, `timeout`, anything `tasks/create/file` accepts). A job's launch arguments join the `options` string; see [launch arguments](#launch-arguments). |
+| `sandbox.cape2.submit_options` | `{}` | Sent verbatim as further form fields (`machine`, `tags`, `options`, `timeout`, anything `tasks/create/file` accepts). A `custom` set here replaces the text a lost submission's task is known by. A job's launch arguments join the `options` string; see [launch arguments](#launch-arguments). |
 | `sandbox.cape2.mcp` | disabled | An optional CAPE MCP server beside the REST API. |
 
 The guest platform is sent when CAPE has a name for it (`windows`, `linux`,

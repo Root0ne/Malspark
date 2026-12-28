@@ -19,6 +19,7 @@ The large report is synthetic: a hundred CAPE signatures of thirty marks each.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import Any
 
@@ -26,6 +27,7 @@ import pytest
 
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.providers import sandbox_tools
+from malspark.providers.detonation import AGENT_ORIGIN, DetonationRecord
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import sandbox_signatures
 from malspark.schemas.sandbox_document import sandbox_document
@@ -104,7 +106,10 @@ class _Registry:
 
 
 class _Container:
+    detonations: list[DetonationRecord]
+
     def __init__(self, report: dict[str, Any], normalised: Any, cap: int) -> None:
+        self.detonations = []
         self.sandbox_report = report
         self.sandbox_normalised = normalised
         self.registry = _Registry(cap)
@@ -231,6 +236,118 @@ class TestTheModelsCopy:
         for said in ("indicators_stated", "signature", "process", "contains", "offset"):
             assert said in tool.description
         assert f"{SIGNATURE_INDICATORS_PAGE} per call" in " ".join(tool.description.split())
+
+
+TRIAGE = ("triage", "triage", "tasks")
+
+
+def _triage(*indicators: dict[str, Any]) -> dict[str, Any]:
+    overview = {
+        "sample": {"id": "s", "target": "a.exe"},
+        "signatures": [{"name": "touches", "indicators": list(indicators)}],
+    }
+    task = {"processes": [{"procid": 5, "image": "C:\\a.exe"}]}
+    report = required_reader("triage").read(
+        overview, provider="triage", task_reports={"behavioral1": task}
+    )
+    return sandbox_document(report)
+
+
+class TestASentenceCostsNoRow:
+    """What an answer says of its indicators is said once and beside their room, not in it."""
+
+    # Values with no word of what was done with them: a mark's, and an indicator's.
+    MARKS = [
+        *({"file_written": f"C:\\Users\\Admin\\{n:04}.tmp"} for n in range(200)),
+        *({"type": "call", "cid": n} for n in range(200, 500)),
+    ]
+    BARE = [{"procid": 5, "ioc": f"C:\\Users\\Admin\\{n:04}.tmp"} for n in range(300)]
+
+    @staticmethod
+    def _mute(monkeypatch: pytest.MonkeyPatch) -> None:
+        """The reader's declaration without the field a description alone explains."""
+        read = sandbox_tools._reading
+
+        def _without(normalised_by: Any) -> Any:
+            reading = read(normalised_by)
+            fields = dataclasses.replace(reading.signature_indicators, act_in_description=())
+            return dataclasses.replace(reading, signature_indicators=fields)
+
+        monkeypatch.setattr(sandbox_tools, "_reading", _without)
+
+    def test_a_format_whose_fields_tell_the_act_lists_what_fits_and_no_word_more(self) -> None:
+        report = _cape([{"name": "writes", "data": self.MARKS}])
+        answer = sandbox_signatures(report, normalised_by=CAPE)
+        stated = [
+            {"signature": "writes", "values": {key: str(held) for key, held in mark.items()}}
+            for mark in self.MARKS
+        ]
+        listed = answer["indicators"]
+        assert 0 < len(listed) < len(stated) and listed == stated[: len(listed)]
+        assert "indicators_statement" not in answer
+        # The next one is what does not fit, but for the counts' widest form.
+        size = len(json.dumps(answer))
+        assert size <= SIGNATURE_ANSWER_CHARS < size + len(json.dumps(stated[len(listed)])) + 20
+
+    @pytest.mark.parametrize("asked", [{}, {"signature": "touches", "room": 3000}])
+    def test_an_answer_that_says_it_is_the_one_that_does_not_and_the_sentence(
+        self, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any]
+    ) -> None:
+        document = _triage(*self.BARE)
+        answer = sandbox_signatures(document, normalised_by=TRIAGE, **asked)
+        self._mute(monkeypatch)
+        assert "`ioc`" in answer.pop("indicators_statement")
+        assert answer == sandbox_signatures(document, normalised_by=TRIAGE, **asked)
+        assert 0 < len(answer["indicators"]) < len(self.BARE)
+
+    @pytest.mark.parametrize("cap", [12_000, 23_999, 24_000, 24_116, 24_239, 24_240, 50_000])
+    def test_so_is_the_model_s_copy_at_every_limit(
+        self, monkeypatch: pytest.MonkeyPatch, cap: int
+    ) -> None:
+        document = _triage(*self.BARE)
+        copy = _model_copy(document, TRIAGE, cap)
+        self._mute(monkeypatch)
+        assert "`ioc`" in copy.pop("indicators_statement")
+        assert copy == _model_copy(document, TRIAGE, cap)
+        assert "shortened" not in copy
+
+    @pytest.mark.parametrize("name", ["sandbox_signatures", "sandbox_items"])
+    def test_where_no_room_is_left_for_it_the_rows_stand_whole(
+        self, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        document = _triage(*self.BARE)
+        # What a read of a later detonation states takes the room beside the rows too.
+        later = DetonationRecord(
+            ordinal=2,
+            origin=AGENT_ORIGIN,
+            arguments="/install " + "x" * 60,
+            requested_by=[{"agent": "reversing", "cited_entries": ["ev_0001", "ev_0002"]}],
+            report=document,
+            normalised_by=TRIAGE,
+        )
+        container = _Container(document, TRIAGE, 0)
+        container.detonations = [later]
+
+        def _read(cap: int) -> dict[str, Any]:
+            container.registry.cap = cap
+            (tool,) = [t for t in sandbox_tools.sandbox_tools(container) if t.name == name]
+            section = {"section": "signatures"} if name == "sandbox_items" else {}
+            copy: dict[str, Any] = json.loads(tool.invoke({"detonation": "d2", **section}))
+            return copy
+
+        whole = _read(10**6)
+        assert "`ioc`" in whole.pop("indicators_statement")
+        first = len(json.dumps(whole)) if name == "sandbox_items" else 23_900
+        caps = range(first, first + 200, 10)
+        said = [_read(cap) for cap in caps]
+        self._mute(monkeypatch)
+        mute = [_read(cap) for cap in caps]
+        assert not any("shortened" in copy for copy in mute)
+        stands = ["indicators_statement" in copy for copy in said]
+        assert any(stands) and not all(stands)
+        for copy in said:
+            copy.pop("indicators_statement", None)
+        assert said == mute
 
 
 class TestTheLiveReport:

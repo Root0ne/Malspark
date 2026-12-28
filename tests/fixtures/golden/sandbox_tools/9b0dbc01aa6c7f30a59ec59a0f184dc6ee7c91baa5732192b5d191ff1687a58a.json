@@ -3301,61 +3301,97 @@
       {
         "key": "HKEY_CURRENT_USER",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\\AppsUseLightTheme",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\CustomLocale",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\CustomLocale\\en-US",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\ExtendedLocale",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\ExtendedLocale\\en-US",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize\\DisableMetaFiles",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize\\DisableUmpdBufferSizeCheck",
         "operation": "query",
+        "pids": [
+          "4008"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Enum\\IDE",
         "operation": "query",
+        "pids": [
+          "3440"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Enum\\SCSI",
         "operation": "query",
+        "pids": [
+          "3440"
+        ],
         "value": null
       }
     ],

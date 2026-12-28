@@ -91,8 +91,6 @@ from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER_UNSETTLED,
     LINEAGE_SAMPLE,
     MEMORY_DUMP,
-    PLACED_IN_TREE,
-    PLACED_OUTSIDE,
     PROCESS_TASK_KEY,
     PROCESS_UNLISTED_KEY,
     SAMPLE_TREE_KEY,
@@ -104,10 +102,11 @@ from malspark.schemas.sandbox_report import (
     TRAFFIC_PROCESS_KEY,
     dumped_from_memory,
     flow_row_read,
-    process_placement,
+    process_sides,
     reading_of_run,
     request_user_agent,
     section_id,
+    sides_by_lineage,
 )
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -1524,6 +1523,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     dynamic.indicator_records = indicator_records(ledger)
 
     for _entry, data in _payloads(ledger, "sandbox_registry"):
+        reader = _reads_all(data)
         for row in data.get("registry") or []:
             if not isinstance(row, dict):
                 continue
@@ -1531,15 +1531,16 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
             if not key:
                 continue
             seen = True
+            operation = _registry_operation(row.get("operation"))
             dynamic.registry_mods.append(
                 RegistryMod(
                     hive=_hive_of(key),  # type: ignore[arg-type]
                     key=key,
-                    operation=_registry_operation(row.get("operation")),  # type: ignore[arg-type]
+                    operation=operation,  # type: ignore[arg-type]
                     # The value a write named, where the sandbox's call did.
                     value_name=_opt(row.get("value_name")),
                     new_value=_opt(row.get("value")),
-                    pids=_pids_of(row.get("pids")),
+                    pids=_pids_of(row.get("pids")) or (reader if operation == "query" else []),
                 )
             )
 
@@ -1657,10 +1658,23 @@ def _registry_operation(value: Any) -> str:
     return operation if operation in _REGISTRY_OPERATIONS else "query"
 
 
+def _reads_all(data: dict[str, Any]) -> list[str]:
+    """The process a registry answer says is behind every row that only reads; ``[]``: none.
+
+    Such an answer names it beside its rows and on none of them
+    (``sandbox_tools.sandbox_registry_ops``).
+    """
+    read_by = data.get("read_by")
+    if not isinstance(read_by, dict) or list(read_by.values()) != [data.get("rows_read_only")]:
+        return []
+    return _pids_of(list(read_by))
+
+
 def _stated_in_tree(row: Mapping[str, Any]) -> bool | None:
     """Whether a process row states its process is in the sample's tree; ``None``: not said.
 
-    A row stored before it stated so says it by its launch lineage. Its
+    A row stored before it stated so says it by its launch lineage
+    (:func:`_sides_of_rows` reads the rows of its answer beside it). Its
     ``marked`` with no such lineage was the sandbox's own flag, which is no
     lineage: not read.
     """
@@ -1670,20 +1684,31 @@ def _stated_in_tree(row: Mapping[str, Any]) -> bool | None:
     return {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}.get(str(row.get(LINEAGE_KEY) or ""))
 
 
+def _sides_of_rows(rows: list[dict[str, Any]]) -> list[bool | None]:
+    """What each process row of one answer states of its side (:func:`_stated_in_tree`).
+
+    In an answer stored before its rows stated one, a launched run's rows are
+    read by their launch lineage together (``sandbox_report.sides_by_lineage``).
+    """
+    if any(isinstance(row.get(SAMPLE_TREE_KEY), bool) for row in rows):
+        return [_stated_in_tree(row) for row in rows]
+    return sides_by_lineage(rows, [str(row.get(LINEAGE_KEY) or "") for row in rows])
+
+
 def _process_nodes(data: dict[str, Any]) -> list[ProcessNode]:
     """The processes one process view's answer lists, as the report's nodes."""
+    rows = [row for row in data.get("processes") or [] if isinstance(row, dict)]
     return [
         ProcessNode(
             pid=_int(row.get("pid")),
             ppid=_int(row.get("ppid")),
             name=str(row.get("name") or ""),
             command_line=str(row.get("command_line") or ""),
-            sample_process_tree=_stated_in_tree(row),
+            sample_process_tree=side,
             task=str(row.get("task") or ""),
             staged_by_sandbox=row.get(STAGED_KEY) is True,
         )
-        for row in data.get("processes") or []
-        if isinstance(row, dict)
+        for row, side in zip(rows, _sides_of_rows(rows), strict=True)
     ]
 
 
@@ -3653,7 +3678,7 @@ def _sides_stated(stored: Any, read: Any, file_name: str, sha256: str) -> Any:
     """One detonation's stored process tree, each process stating the side the rule gives it.
 
     ``read`` is ``stored`` with the platform's launch marks read. The rule is
-    ``sandbox_report.process_placement``, over each task's processes on their
+    ``sandbox_report.process_sides``, over each task's processes on their
     own, since a pid is the task's. ``stored`` itself where one of its
     processes states a side already, or where the rule settles none.
     """
@@ -3666,17 +3691,7 @@ def _sides_stated(stored: Any, read: Any, file_name: str, sha256: str) -> Any:
             if node.get(SAMPLE_TREE_KEY) is not None:
                 return stored
             pending.extend(node.get("children") or [])
-    tasks: dict[str, list[Any]] = {}
-    for root in read:
-        if isinstance(root, Mapping):
-            tasks.setdefault(str(root.get("task") or ""), []).append(root)
-    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
-    sides = {
-        id(node): said[where]
-        for roots in tasks.values()
-        for node, where in process_placement(roots, file_name, sha256)
-        if where in said
-    }
+    sides = process_sides([root for root in read if isinstance(root, Mapping)], file_name, sha256)
     if not sides:
         return stored
     out: list[Any] = []
@@ -3814,10 +3829,9 @@ def network_from_sandbox_report(
 # sentence (``stix_renderer.address_flow_reason``).
 SAMPLE_TREE_FLOW = "the sandbox attributes a flow to it to the sample's process tree"
 NO_FLOW_ROW_HOLDS = "no flow row of the sandbox's network view holds it"
-NO_FLOW_ROW = (
-    f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic; "
-    "a missing row does not mean there was no contact"
-)
+NO_FLOW_ROW = f"{NO_FLOW_ROW_HOLDS}, so the record does not say which process made this traffic"
+# Said once on a line that says it of any address.
+NO_FLOW_NOTE = "a missing flow row does not mean there was no contact"
 # What follows those words for an address only another task's flows reached,
 # where the capture is one task's.
 OTHER_TASK_FLOW = "; that flow is of another task than the capture"

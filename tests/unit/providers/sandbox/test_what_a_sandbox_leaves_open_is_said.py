@@ -7,15 +7,17 @@ what was done with it.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
 from malspark.extractors.attribution import build_family_attribution
-from malspark.pipeline.triage_pack import _indicator, _sandbox_network
+from malspark.pipeline.triage_pack import _indicators_suffix, _sandbox_network
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import (
-    INDICATOR_ACT_NOT_STATED,
+    INDICATOR_KEYS,
+    sandbox_items,
     sandbox_network,
     sandbox_processes,
     sandbox_signatures,
@@ -70,6 +72,31 @@ class TestAnAddressWithoutAFlow:
         (host,) = sandbox_network(_document(network), normalised_by=READ_BY)["hosts"]
         assert (host["country_name"], host["asn"]) == ("FR", "7")
 
+    @pytest.mark.parametrize(
+        "flow",
+        [
+            {"dst": LISTED, "proto": "icmp", "procid": 5},
+            {"dst": LISTED, "procid": 5},
+            {"dst": f"{LISTED}:4500", "proto": "esp", "procid": 5},
+        ],
+        ids=["icmp", "no protocol", "another protocol"],
+    )
+    def test_a_flow_of_any_protocol_or_none_reaches_it(self, flow: dict[str, Any]) -> None:
+        network = {"flows": [flow], "ips": {LISTED: {"cc": "US"}}}
+        answer = sandbox_network(_document(network), normalised_by=READ_BY)
+        assert answer["hosts"] == [{"ip": LISTED, "country_name": "US"}]
+        assert "hosts_statement" not in answer
+
+    @pytest.mark.parametrize(
+        "listed", ["2001:db8::abcd", "2001:DB8:0::ABCD", "[2001:db8::abcd]:53"]
+    )
+    def test_an_address_in_two_spellings_is_one_host(self, listed: str) -> None:
+        flow = {"dst": "[2001:db8::ABCD]:53", "proto": "udp", "procid": 5}
+        network = {"flows": [flow], "ips": {listed: {"cc": "US"}}}
+        answer = sandbox_network(_document(network), normalised_by=READ_BY)
+        assert answer["hosts"] == [{"ip": "2001:db8::ABCD", "country_name": "US"}]
+        assert "hosts_statement" not in answer
+
     def test_a_view_whose_every_host_has_a_flow_says_nothing_of_it(self) -> None:
         network = {"flows": self.NETWORK["flows"]}
         assert "hosts_statement" not in sandbox_network(_document(network), normalised_by=READ_BY)
@@ -121,16 +148,56 @@ class TestTheFallbackFamilyNamesItsTask:
         assert "from_tasks" not in cti
 
 
-def test_a_value_alone_says_neither_written_nor_opened() -> None:
-    bare = {"procid": 5, "ioc": "\\REGISTRY\\MACHINE\\SOFTWARE\\Invented"}
-    told = {**bare, "description": "Key opened"}
-    signatures = [{"name": "one", "indicators": [bare, told]}]
-    document = _document(
-        overview={"signatures": signatures}, processes=[{"procid": 5, "image": "C:\\a.exe"}]
+class TestWhatWasDoneWithAValue:
+    """Said once per answer, where the reader declares that the description alone tells it."""
+
+    KEY = "\\REGISTRY\\MACHINE\\SOFTWARE\\Invented"
+    BARE = [{"procid": 5, "ioc": KEY}, {"procid": 5, "ioc": "C:\\invented.txt"}]
+    TOLD = {"procid": 5, "ioc": KEY, "description": "Key opened"}
+    SAID = (
+        "an indicator with `ioc` and no description does not say whether it was written or opened"
     )
-    rows = sandbox_signatures(document, normalised_by=READ_BY)["indicators"]
-    acts = {row.get("description"): row.get("act") for row in rows}
-    assert acts == {None: INDICATOR_ACT_NOT_STATED, "Key opened": None}
-    assert [INDICATOR_ACT_NOT_STATED in _indicator(row) for row in rows] == [
-        "description" not in row for row in rows
-    ]
+
+    @staticmethod
+    def _of(*indicators: dict[str, Any]) -> dict[str, Any]:
+        return _document(
+            overview={"signatures": [{"name": "one", "indicators": list(indicators)}]},
+            processes=[{"procid": 5, "image": "C:\\a.exe"}],
+        )
+
+    def _answers(self, *indicators: dict[str, Any]) -> list[dict[str, Any]]:
+        document = self._of(*indicators)
+        return [
+            sandbox_signatures(document, normalised_by=READ_BY),
+            sandbox_signatures(document, normalised_by=READ_BY, signature="one"),
+            sandbox_items(document, "signatures", normalised_by=READ_BY),
+        ]
+
+    def test_it_is_said_once_in_each_answer_and_on_no_row(self) -> None:
+        for answer in self._answers(*self.BARE, self.TOLD):
+            assert answer["indicators_statement"] == self.SAID
+            assert json.dumps(answer).count(self.SAID) == 1
+            (listed,) = [
+                holder["indicators"]
+                for holder in (answer, *answer.get("items", []))
+                if "indicators" in holder
+            ]
+            assert len(listed) == 3
+            assert all(set(row) <= set(INDICATOR_KEYS) for row in listed)
+
+    def test_a_described_value_and_a_number_that_was_acted_on_by_nobody_say_nothing(self) -> None:
+        for answer in self._answers(self.TOLD, {"procid": 5, "yara_rule": "invented"}):
+            assert "indicators_statement" not in answer
+
+    def test_the_pack_s_line_says_it_once_after_them_and_shows_as_many(self) -> None:
+        answer, *_ = self._answers(*self.BARE, self.TOLD)
+        mute = {key: held for key, held in answer.items() if key != "indicators_statement"}
+        whole = _indicators_suffix(answer, None)
+        assert whole == f"{_indicators_suffix(mute, None)}; {self.SAID}"
+        for room in range(len(whole) + 1):
+            said = _indicators_suffix(answer, room)
+            assert len(said) <= room
+            assert said.removesuffix(f"; {self.SAID}") == _indicators_suffix(mute, room)
+        # Where none of those shown needs it, it is not there.
+        told = {**answer, "indicators": [answer["indicators"][-1]]}
+        assert self.SAID not in _indicators_suffix(told, None)

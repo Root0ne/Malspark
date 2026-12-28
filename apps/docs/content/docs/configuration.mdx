@@ -3587,7 +3587,8 @@ The names it may use:
 `stages["triage"].ran` is the same lookup as `stages.triage.ran`. A stage the
 run never reached reads as one that did not run, so naming a stage that was
 itself skipped is not an error. A team without a triage pack reads `triage`
-as nothing established: `false`, `None`, and every count `0`.
+as nothing established: `None` for the signing and the reputation, and every
+count `0`.
 
 Examples:
 

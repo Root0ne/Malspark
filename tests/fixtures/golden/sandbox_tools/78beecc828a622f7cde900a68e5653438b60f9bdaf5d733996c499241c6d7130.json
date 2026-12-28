@@ -4148,1226 +4148,2010 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\PreferExternalManifest",
         "operation": "query",
+        "pids": [
+          "3928",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER",
         "operation": "query",
+        "pids": [
+          "3928",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize\\AppsUseLightTheme",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\CustomLocale",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\CustomLocale\\en-US",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\ExtendedLocale",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\ExtendedLocale\\en-US",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Wine",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\DEVICEMAP\\Scsi\\Scsi Port 0\\Scsi Bus 0\\Target Id 0\\Logical Unit Id 0",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\DEVICEMAP\\Scsi\\Scsi Port 0\\Scsi Bus 0\\Target Id 0\\Logical Unit Id 0\\Identifier",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "SAMSUNG MZ76E120"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\Description\\System",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\SystemBiosVersion",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\VideoBiosVersion",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\DESCRIPTION\\System\\SystemBiosDate",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "11/03/18"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\ACPI\\DSDT\\VBOX__",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\ACPI\\FADT\\VBOX__",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\HARDWARE\\ACPI\\RSDT\\VBOX__",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Oracle\\VirtualBox Guest Additions",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VBoxGuest",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VBoxMouse",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VBoxService",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VBoxSF",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VBoxVideo",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905E63B6-C1BF-494E-B29C-65B732D3D21A}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Category",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "2"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Name",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "ProgramFiles"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\ParentFolder",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Description",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\RelativePath",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\ParsingName",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\InfoTip",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\LocalizedName",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "@%SystemRoot%\\system32\\shell32.dll,-21781"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Icon",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Security",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\StreamResource",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\StreamResourceType",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\LocalRedirectOnly",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Roamable",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\PreCreate",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Stream",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\PublishExpandedPath",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\DefinitionFlags",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\Attributes",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\FolderTypeID",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\InitFolderHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FolderDescriptions\\{905e63b6-c1bf-494e-b29c-65b732d3d21a}\\PropertyBag",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\ProgramFilesDir",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "C:\\Program Files"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\KnownFolderSettings",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\KnownFolderSettings",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa\\FipsAlgorithmPolicy",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\FipsAlgorithmPolicy\\STE",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\FipsAlgorithmPolicy\\Enabled",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Lsa",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\FipsAlgorithmPolicy",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Lsa\\FipsAlgorithmPolicy\\MDMEnabled",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Policies\\Microsoft\\Cryptography\\Configuration",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7640",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Appx",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Appx\\AllowDevelopmentWithoutDevLicense",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\AppModelUnlock\\AllowDevelopmentWithoutDevLicense",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\OLE\\AppCompat",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Ole\\AppCompat\\RaiseActivationAuthenticationLevel",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes",
         "operation": "query",
+        "pids": [
+          "3928",
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\AppID\\rundll32.exe",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\rundll32.exe\\AppId",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{de5d803e-5d2a-4b5f-9c63-af25a465cc44}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{027947E1-D731-11CE-A357-000000000001}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{027947E1-D731-11CE-A357-000000000001}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{027947E1-D731-11CE-A357-000000000001}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "Microsoft WBEM (non)Standard Marshaling for IEnumWbemClassObject"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "%systemroot%\\system32\\wbem\\fastprox.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\AppID",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{1B1CAD8C-2DAB-11D2-B604-00104B703EFD}\\Elevation",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{1C1C45EE-4395-11D2-B60B-00104B703EFD}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{1C1C45EE-4395-11D2-B60B-00104B703EFD}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{1C1C45EE-4395-11D2-B60B-00104B703EFD}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{7C857801-7381-11CF-884D-00AA004B2E24}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{423EC01E-2E35-11D2-B604-00104B703EFD}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{423EC01E-2E35-11D2-B604-00104B703EFD}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{423EC01E-2E35-11D2-B604-00104B703EFD}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{7C857801-7381-11CF-884D-00AA004B2E24}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{D4781CD6-E5D3-44DF-AD94-930EFE48A887}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{D4781CD6-E5D3-44DF-AD94-930EFE48A887}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{D4781CD6-E5D3-44DF-AD94-930EFE48A887}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{7C857801-7381-11CF-884D-00AA004B2E24}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{9F6C78EF-FCE5-42FA-ABEA-3E7DF91921DC}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{9F6C78EF-FCE5-42FA-ABEA-3E7DF91921DC}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{9F6C78EF-FCE5-42FA-ABEA-3E7DF91921DC}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{7C857801-7381-11CF-884D-00AA004B2E24}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\Interface\\{9556DC99-828C-11CF-A37E-00AA003240C7}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{9556DC99-828C-11CF-A37E-00AA003240C7}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{9556DC99-828C-11CF-A37E-00AA003240C7}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "{D68AF00A-29CB-43FA-8504-CE99A996D9EA}"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "Microsoft WBEM (non)Standard Marshaling for IWbemServices"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "%systemroot%\\system32\\wbem\\fastprox.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\AppID",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{D68AF00A-29CB-43FA-8504-CE99A996D9EA}\\Elevation",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\AMSI\\Providers",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\WBEM\\CIMOM",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Wbem\\CIMOM\\EnableObjectValidation",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\vioscsi",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\viostor",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VirtIO-FS Service",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\VirtioSerial",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\BALLOON",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\BalloonService",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\netkvm",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Winsock\\Parameters",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Winsock\\Parameters\\Transports",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "\\x00\\x00\\x00\\x00\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\Tcpip\\Parameters\\Winsock",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Tcpip\\Parameters\\Winsock\\Mapping",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "\\x08\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x06\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x06\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x11\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x11\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\xff\\x00\\x00\\x00\\x02\\x00\\x00\\x00\\x03\\x00\\x00\\x00\\x00\\x00\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Winsock\\Setup Migration\\Providers",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Winsock\\Setup Migration\\Providers\\Tcpip",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Winsock\\Setup Migration\\Providers\\Tcpip\\WinSock 2.0 Provider ID",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "\\xa0\\x1a\\x0f\\xe7\\x8b\\xab\\xcf\\x11\\x8c\\xa3\\x00\\x80_H\\xa1\\x92"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Tcpip\\Parameters\\Winsock\\MinSockaddrLength",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "16"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Tcpip\\Parameters\\Winsock\\MaxSockaddrLength",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "16"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Services\\Tcpip\\Parameters\\Winsock\\UseDelayedAcceptance",
         "operation": "query",
+        "pids": [
+          "3928"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Tracing",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\CbsCheckLock",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Setup",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\WorkingDirectory",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "C:\\Windows\\Panther"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\SystemSetupInProgress",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7640"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\OOBEInProgress",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\EnableLog",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Classes",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\TiWorker.exe",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\TiWorker.exe\\AppID",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "{8D15A4F3-1BE5-4120-8A4D-2EF92A5DD58D}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{8D15A4F3-1BE5-4120-8A4D-2EF92A5DD58D}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{8D15A4F3-1BE5-4120-8A4D-2EF92A5DD58D}\\AuthenticationLevel",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Ole\\AppCompat\\RaiseDefaultAuthnLevel",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{8D15A4F3-1BE5-4120-8A4D-2EF92A5DD58D}\\AccessPermission",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "\\x01\\x00\\x04\\x80t\\x00\\x00\\x00\\x84\\x00\\x00\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x00\\x00\\x02\\x00`\\x00\\x04\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x07\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x05\n\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x03\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x05\\x12\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x07\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00\\x00\\x00\\x18\\x00\\x03\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00!\\x02\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\COM3",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\COM3\\FinalizerActivityBypass",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{00000134-0000-0000-C000-000000000046}",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{00000134-0000-0000-C000-000000000046}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{00000134-0000-0000-C000-000000000046}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": "{00000320-0000-0000-C000-000000000046}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4D5E-B885-EA9CB4F43B24}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "Component Based Servicing Worker"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{0823B6F8-F499-4d5e-B885-EA9CB4F43B24}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\OLE",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Ole\\MaxSxSHashCount",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Classes\\Unmarshalers\\System\\{00000338-0000-0000-C000-000000000046}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{A70DBECC-3734-4B22-B2D1-648C0E43E177}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{A70DBECC-3734-4b22-B2D1-648C0E43E177}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{A70DBECC-3734-4b22-B2D1-648C0E43E177}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "{75207391-23F2-4396-85F0-8FDB879ED0ED}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "Component Based Servicing Session Proxy/Stub"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InProcServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InProcServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "%SystemRoot%\\servicing\\CbsApi.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InProcServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\AppID",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{75207391-23F2-4396-85F0-8FDB879ED0ED}\\Elevation",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{365DE52E-EE7E-4975-AEC8-06588234BB3C}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{365DE52E-EE7E-4975-AEC8-06588234BB3C}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{365DE52E-EE7E-4975-AEC8-06588234BB3C}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "{75207391-23F2-4396-85F0-8FDB879ED0ED}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Tracing\\CbsCheckRefCount",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\DisableKernelTransactions",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration\\DisablePSRL",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\Version",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Nls\\Sorting\\Versions\\000603xx",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "kernel32.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\Nls\\Sorting\\Ids",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\BuildLabEx",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "19041.1.amd64fre.vb_release.191206-1406"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\RebootInProgress",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\LastScavengingStarvationReport",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "\\xb2ZZ\\x85\\x17\\x0e\\xdd\\x01"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Control\\SafeBoot\\Option",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\PostponeOnlineActions",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Component Based Servicing\\PackagesPending",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Tracing",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\StoreFormatVersion",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "0\\x00.\\x000\\x00.\\x000\\x00.\\x006\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\StoreArchitecture",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "\\x00\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Winners",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\Servicing",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration\\MobileStore",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration\\MobileStoreVersion",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "2"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\DriverDatabase",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\DriverDatabase\\ConfigOptions",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\CanonicalData",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\CanonicalData\\Deployments",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\CanonicalData\\Catalogs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\Components",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\VersionedIndex",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\VersionedIndex\\10.0.19041.5967 (WinBuild.160101.0800)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\VersionedIndex\\10.0.19041.5967 (WinBuild.160101.0800)\\ComponentFamilies",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\VersionedIndex\\10.0.19041.5967 (WinBuild.160101.0800)\\ComponentFamilies\\PopulateIncomplete",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ServicingStackVersions\\LastWCPVersionToAccessStore",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "10.0.19041.5967 (WinBuild.160101.0800)"
       },
       {
@@ -5382,1371 +6166,2200 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\System\\Setup",
         "operation": "query",
+        "pids": [
+          "5096",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\PendingRequired",
         "operation": "access",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\PendingXmlIdentifier",
         "operation": "access",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\PoqexecFailure",
         "operation": "access",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\ExecutionState",
         "operation": "access",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\RepairTransactionPended",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\AIFailureInformation",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\DataMigrationFramework\\AIStatus",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Components\\Installers\\RegKeySDTable\\Install",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Components\\Installers\\RegKeySDTable\\UnInstall",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration\\DontRunPoqexecInSmss",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Configuration\\PoqexecCmdline",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "SFP Interface Class"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "%systemroot%\\servicing\\wrpintapi.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\AppID",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{90ED9FAA-A6E5-4671-8E50-1C060F8B9C47}\\Elevation",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\software\\microsoft\\windows\\currentversion\\setup\\PnpLockdownFiles",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Setup\\PnpLockdownFiles\\%SystemRoot%/system32/wuaueng.dll",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\StoreDirty",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\Setup\\SKUAssemblyInProgress",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\Components\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_10.0.19041.5915_none_23579de85f07ef39",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\COMPONENTS\\DerivedData\\Components\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_10.0.19041.5915_none_23579de85f07ef39\\identity",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "Microsoft-Windows-WindowsUpdateClient-Core, Culture=neutral, Version=10.0.19041.5915, PublicKeyToken=31bf3856ad364e35, ProcessorArchitecture=amd64, versionScope=NonSxS"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Winners\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_none_54ea0d262e25c877",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Winners\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_none_54ea0d262e25c877\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "10.0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Winners\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_none_54ea0d262e25c877\\10.0",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\SideBySide\\Winners\\amd64_microsoft-windows-w..wsupdateclient-core_31bf3856ad364e35_none_54ea0d262e25c877\\10.0\\(Default)",
         "operation": "query",
+        "pids": [
+          "5096"
+        ],
         "value": "10.0.19041.5915"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize",
         "operation": "query",
+        "pids": [
+          "3128",
+          "6352",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize\\DisableMetaFiles",
         "operation": "query",
+        "pids": [
+          "3128",
+          "6352",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\GRE_Initialize\\DisableUmpdBufferSizeCheck",
         "operation": "query",
+        "pids": [
+          "3128",
+          "6352",
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\MiniNT",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_USERS\\.DEFAULT\\Software\\Microsoft\\Windows\\Windows Error Reporting\\Consent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\user\\Software\\Microsoft\\Windows\\Windows Error Reporting\\Consent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Windows Error Reporting\\Consent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Consent\\NewUserDefaultConsent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Policies\\Microsoft\\Windows\\Windows Error Reporting",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DontSendAdditionalData",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\Disabled",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\Consent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\LoggingDisabled",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DontShowUI",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\QueuePesterInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DebugApplications",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\BypassDataThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ForceUserModeCabCollection",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\BypassPowerThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\BypassNetworkCostThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\QueueNoPesterInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\AutoApproveOSDumps",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\LiveReportFlushInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Windows Error Reporting",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DontSendAdditionalData",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Consent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Consent\\DefaultConsent",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Consent\\DefaultOverrideBehavior",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LoggingDisabled",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DontShowUI",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\QueuePesterInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DebugApplications",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\BypassDataThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ForceUserModeCabCollection",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\BypassPowerThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\BypassNetworkCostThrottling",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\QueueNoPesterInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\AutoApproveOSDumps",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LiveReportFlushInterval",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Policies\\Microsoft\\Windows\\Windows Error Reporting",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\Windows Error Reporting",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Session Manager",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\ControlSet001\\Control\\Session Manager\\ResourcePolicies",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ForceQueue",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\MaxQueueCount",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\MaxArchiveCount",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ConfigureArchive",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DisableArchive",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerServer",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUseSSL",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerPortNumber",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUseAuthentication",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\MinFreeDiskSpace",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveFolder",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ForceHeapDump",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ForceMetadata",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\Source",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\User",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\StorePath",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ForceEtw",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUploadOnFreeNetworksOnly",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\UploadOnFreeNetworksOnly",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveSeparate",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveCreate",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\LocalCompression",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DisableWerUpload",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DisableEnterpriseAuthProxy",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\ArchiveFolderCountLimit",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\QueueSizeMaxPercentFreeDisk",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\MinQueueSize",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\MaxRetriesForSasRenewal",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\NoHeapDumpOnQueue",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\Windows Error Reporting\\DeferCabUpload",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ForceQueue",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\MaxQueueCount",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\MaxArchiveCount",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ConfigureArchive",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DisableArchive",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerServer",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUseSSL",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerPortNumber",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUseAuthentication",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\MinFreeDiskSpace",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveFolder",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ForceHeapDump",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ForceMetadata",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\Source",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\User",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\StorePath",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ForceEtw",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CorporateWerUploadOnFreeNetworksOnly",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\UploadOnFreeNetworksOnly",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveSeparate",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\CabArchiveCreate",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\LocalCompression",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DisableWerUpload",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DisableEnterpriseAuthProxy",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\ArchiveFolderCountLimit",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\QueueSizeMaxPercentFreeDisk",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\MinQueueSize",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\MaxRetriesForSasRenewal",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\NoHeapDumpOnQueue",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\Windows Error Reporting\\DeferCabUpload",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Policies\\Microsoft\\Windows\\DataCollection",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection\\AllowTelemetry",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection\\Users",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\Behavior",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "2"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "DisableTelemetryOptInSettingsUx"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "Software\\Policies\\Microsoft\\Windows\\DataCollection"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\30Value",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\System\\ConfigureTelemetryOptInSettingsUx\\Value",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\DataCollection\\DisableTelemetryOptInSettingsUx",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\current\\Device\\System",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\DataCollection\\AllowTelemetry",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\SQMClient",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\SQMClient\\MSFTInternal",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\SQMClient",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\SQMClient\\MSFTInternal",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\SQMClient\\IsTest",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\SQMClient\\IsTest",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\Windows Error Reporting\\Debug",
         "operation": "query",
+        "pids": [
+          "7640"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\COM3",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\COM3\\Com+Enabled",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "Delivery Optimization Managment"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LocalService",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\DllSurrogate",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\RunAs",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "NT Authority\\NetworkService"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\ActivateAtStorage",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\ROTFlags",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\AppIDFlags",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\MGOTFlags",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\ProcessMitigationPolicy",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LaunchPermission",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "\\x01\\x00\\x14\\x80\\x94\\x00\\x00\\x00\\xa4\\x00\\x00\\x00\\x14\\x00\\x00\\x000\\x00\\x00\\x00\\x02\\x00\\x1c\\x00\\x01\\x00\\x00\\x00\\x11\\x00\\x14\\x00\\x04\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x10\\x00\\x10\\x00\\x00\\x02\\x00d\\x00\\x04\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x0b\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x05\\x12\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x0b\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00\\x00\\x00\\x18\\x00\\x0b\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00!\\x02\\x00\\x00\\x00\\x00\\x18\\x00\\x0b\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x0f\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Ole\\LegacyAuthenticationLevel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Ole\\LegacyImpersonationLevel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "2"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\AuthenticationLevel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\RemoteServerName",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\SRPTrustLevel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\PreferredServerBitness",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LoadUserSettings",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\ProtectionLevel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\AppID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\AccessPermission",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "\\x01\\x00\\x14\\x80\\x90\\x00\\x00\\x00\\xa0\\x00\\x00\\x00\\x14\\x00\\x00\\x000\\x00\\x00\\x00\\x02\\x00\\x1c\\x00\\x01\\x00\\x00\\x00\\x11\\x00\\x14\\x00\\x04\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x10\\x00\\x10\\x00\\x00\\x02\\x00`\\x00\\x04\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x03\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x05\n\\x00\\x00\\x00\\x00\\x00\\x14\\x00\\x03\\x00\\x00\\x00\\x01\\x01\\x00\\x00\\x00\\x00\\x00\\x05\\x12\\x00\\x00\\x00\\x00\\x00\\x18\\x00\\x03\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00!\\x02\\x00\\x00\\x00\\x00\\x18\\x00\\x03\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x0f\\x02\\x00\\x00\\x00\\x01\\x00\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00\\x01\\x02\\x00\\x00\\x00\\x00\\x00\\x05 \\x00\\x00\\x00 \\x02\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Rpc\\Extensions",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Rpc\\Extensions\\NdrOleExtDLL",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "combase.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "Delivery Optimization Management Class"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InProcServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InProcServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "%SystemRoot%\\system32\\domgmt.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InProcServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\AppID",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{AA65DD7C-83AC-48C0-A6FD-9B61FEBF8800}\\Elevation",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{DDA0424F-9478-40FF-9B21-099EC9FFCBAE}",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{DDA0424F-9478-40FF-9B21-099EC9FFCBAE}\\ProxyStubClsid32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\Interface\\{DDA0424F-9478-40FF-9B21-099EC9FFCBAE}\\ProxyStubClsid32\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "{A6FF50C0-56C0-71CA-5732-BED303A59628}"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\TreatAs",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\ActivateOnHostFlags",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "PSFactoryBuffer"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InProcServer32\\InprocServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InProcServer32\\(Default)",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "C:\\Windows\\System32\\OneCoreCommonProxyStub.dll"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InProcServer32\\ThreadingModel",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "Both"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InprocHandler32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\InprocHandler",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\LocalServer32",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\AppID",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\AppModel\\Lookaside\\machine\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\LocalServer",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Classes\\CLSID\\{A6FF50C0-56C0-71CA-5732-BED303A59628}\\Elevation",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\MajorVersion",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\LanguageOverlay\\OverlayPackages\\en-US",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_USERS\\S-1-5-20\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders\\Local AppData",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "%USERPROFILE%\\AppData\\Local"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-20",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-20\\ProfileImagePath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "%systemroot%\\ServiceProfiles\\NetworkService"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\UsagePolicy",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DODownloadMode"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DODownloadMode\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\current\\Device\\DeliveryOptimization",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadMode",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadModeProvider",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
@@ -6770,556 +8383,889 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "262176"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOSetHoursToLimitForegroundDownloadBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "07NE.\\x00\\x00\\x00SetHoursToLimitForegroundDownloadBandwidthFrom@1\\x00\\x00\\x00DOSetHoursToLimitForegroundDownloadBandwidth_FromL\\x0156=\\x00\\x00\\x00\\x00\\x00\\x0056=\\x01\\x00\\x00\\x00\\x00\\x0056=\\x02\\x00\\x00\\x00\\x00\\x0056=\\x03\\x00\\x00\\x00\\x00\\x0056=\\x04\\x00\\x00\\x00\\x00\\x0056=\\x05\\x00\\x00\\x00\\x00\\x0056=\\x06\\x00\\x00\\x00\\x00\\x0056=\\x07\\x00\\x00\\x00\\x00\\x0056=\\x08\\x00\\x00\\x00\\x00\\x0056=\t\\x00\\x00\\x00\\x00\\x0056=\n\\x00\\x00\\x00\\x00\\x0056=\\x0b\\x00\\x00\\x00\\x00\\x0056=\\x0c\\x00\\x00\\x00\\x00\\x0056=\r\\x00\\x00\\x00\\x00\\x0056=\\x0e\\x00\\x00\\x00\\x00\\x0056=\\x0f\\x00\\x00\\x00\\x00\\x0056=\\x10\\x00\\x00\\x00\\x00\\x0056=\\x11\\x00\\x00\\x00\\x00\\x0056=\\x12\\x00\\x00\\x00\\x00\\x0056=\\x13\\x00\\x00\\x00\\x00\\x0056=\\x14\\x00\\x00\\x00\\x00\\x0056=\\x15\\x00\\x00\\x00\\x00\\x0056=\\x16\\x00\\x00\\x00\\x00\\x0056=\\x17\\x00\\x00\\x00\\x00\\x00\\x00NE,\\x00\\x00\\x00SetHoursToLimitForegroundDownloadBandwidthTo@/\\x00\\x00\\x00DOSetHoursToLimitForegroundDownloadBandwidth_ToL\\x0156=\\x00\\x00\\x00\\x00\\x00\\x0056=\\x01\\x00\\x00\\x00\\x00\\x0056=\\x02\\x00\\x00\\x00\\x00\\x0056=\\x03\\x00\\x00\\x00\\x00\\x0056=\\x04\\x00\\x00\\x00\\x00\\x0056=\\x05\\x00\\x00\\x00\\x00\\x0056=\\x06\\x00\\x00\\x00\\x00\\x0056=\\x07\\x00\\x00\\x00\\x00\\x0056=\\x08\\x00\\x00\\x00\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitForegroundDownloadBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOPercentageMaxForegroundBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxForegroundBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOMaxForegroundDownloadBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxForegroundDownloadBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadRateForegroundBps",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadRateForegroundPct",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "262176"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "1"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOSetHoursToLimitBackgroundDownloadBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "07NE.\\x00\\x00\\x00SetHoursToLimitBackgroundDownloadBandwidthFrom@1\\x00\\x00\\x00DOSetHoursToLimitBackgroundDownloadBandwidth_FromL\\x0156=\\x00\\x00\\x00\\x00\\x00\\x0056=\\x01\\x00\\x00\\x00\\x00\\x0056=\\x02\\x00\\x00\\x00\\x00\\x0056=\\x03\\x00\\x00\\x00\\x00\\x0056=\\x04\\x00\\x00\\x00\\x00\\x0056=\\x05\\x00\\x00\\x00\\x00\\x0056=\\x06\\x00\\x00\\x00\\x00\\x0056=\\x07\\x00\\x00\\x00\\x00\\x0056=\\x08\\x00\\x00\\x00\\x00\\x0056=\t\\x00\\x00\\x00\\x00\\x0056=\n\\x00\\x00\\x00\\x00\\x0056=\\x0b\\x00\\x00\\x00\\x00\\x0056=\\x0c\\x00\\x00\\x00\\x00\\x0056=\r\\x00\\x00\\x00\\x00\\x0056=\\x0e\\x00\\x00\\x00\\x00\\x0056=\\x0f\\x00\\x00\\x00\\x00\\x0056=\\x10\\x00\\x00\\x00\\x00\\x0056=\\x11\\x00\\x00\\x00\\x00\\x0056=\\x12\\x00\\x00\\x00\\x00\\x0056=\\x13\\x00\\x00\\x00\\x00\\x0056=\\x14\\x00\\x00\\x00\\x00\\x0056=\\x15\\x00\\x00\\x00\\x00\\x0056=\\x16\\x00\\x00\\x00\\x00\\x0056=\\x17\\x00\\x00\\x00\\x00\\x00\\x00NE,\\x00\\x00\\x00SetHoursToLimitBackgroundDownloadBandwidthTo@/\\x00\\x00\\x00DOSetHoursToLimitBackgroundDownloadBandwidth_ToL\\x0156=\\x00\\x00\\x00\\x00\\x00\\x0056=\\x01\\x00\\x00\\x00\\x00\\x0056=\\x02\\x00\\x00\\x00\\x00\\x0056=\\x03\\x00\\x00\\x00\\x00\\x0056=\\x04\\x00\\x00\\x00\\x00\\x0056=\\x05\\x00\\x00\\x00\\x00\\x0056=\\x06\\x00\\x00\\x00\\x00\\x0056=\\x07\\x00\\x00\\x00\\x00\\x0056=\\x08\\x00\\x00\\x00\\x00\\x00"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOSetHoursToLimitBackgroundDownloadBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOPercentageMaxBackgroundBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOPercentageMaxBackgroundBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOMaxBackgroundDownloadBandwidth"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMaxBackgroundDownloadBandwidth\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "0"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadRateBackgroundBps",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\DownloadRateBackgroundPct",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\UpRatePctBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\UpRatePctBandwidth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\Software\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\PolicyType",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "4"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\Behavior",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "139296"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\MergeAlgorithm",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "3"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\RegKeyPathRedirectMapped",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\RegKeyPathRedirect",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\grouppolicyname",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "DOMonthlyUploadDataCap"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\grouppolicypath",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\grouppolicyismultisz",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\grouppolicymultiszSeparatorChar",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\ADMXMetadataUser",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\ADMXMetadataDevice",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\ADMXMetadataBoth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\30Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\PolicyManager\\default\\DeliveryOptimization\\DOMonthlyUploadDataCap\\Value",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": "20"
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Settings\\UploadLimitGBMonth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\DeliveryOptimization\\Config\\UploadLimitGBMonth",
         "operation": "query",
+        "pids": [
+          "7932"
+        ],
         "value": null
       }
     ],

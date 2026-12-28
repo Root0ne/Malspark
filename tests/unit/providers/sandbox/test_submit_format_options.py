@@ -111,12 +111,19 @@ def _form_fields(request: httpx.Request) -> dict[str, str]:
     return fields
 
 
+def _cape_form(request: httpx.Request) -> dict[str, str]:
+    """The fields of a captured CAPE submission but the random text that marks its task."""
+    fields = _form_fields(request)
+    assert fields.pop("custom")
+    return fields
+
+
 class TestCape2Submit:
     def test_an_unset_field_is_not_sent_at_all(self, tmp_path: Path) -> None:
         captured: list[httpx.Request] = []
         client = _cape_client(tmp_path, captured)
         assert client.submit(_pe(tmp_path)) == "7"
-        assert _form_fields(captured[0]) == {}
+        assert _cape_form(captured[0]) == {}
 
     def test_only_the_fields_that_were_set_are_sent(self, tmp_path: Path) -> None:
         captured: list[httpx.Request] = []
@@ -130,7 +137,7 @@ class TestCape2Submit:
             options="procmemdump=1",
             timeout=120,
         )
-        assert _form_fields(captured[0]) == {
+        assert _cape_form(captured[0]) == {
             "package": "apk",
             "platform": "android",
             "options": "procmemdump=1",
@@ -141,7 +148,7 @@ class TestCape2Submit:
         captured: list[httpx.Request] = []
         client = _cape_client(tmp_path, captured)
         client.submit(_pe(tmp_path), extra_fields={"route": "internet", "empty": ""})
-        assert _form_fields(captured[0]) == {"route": "internet"}
+        assert _cape_form(captured[0]) == {"route": "internet"}
 
 
 class _RecordingClient:

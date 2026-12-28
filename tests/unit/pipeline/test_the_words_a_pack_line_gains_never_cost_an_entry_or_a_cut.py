@@ -121,6 +121,8 @@ def _unworded(line: str) -> str:
     # The capture line's words on an address the rule puts on an unlisted
     # process: its first pass without the list, or whole.
     line = re.sub(f"; {re.escape(UNLISTED_CAPTURE)}(?: \\([^()]*\\))?", "", line)
+    # What it says once of them all, after its count of conversations.
+    line = line.replace(f" ({ledger_projection.NO_FLOW_NOTE})", "")
     for said in (STAGED_WORDS, *WORDS):
         line = line.replace(f"; {said}", "")
     return line

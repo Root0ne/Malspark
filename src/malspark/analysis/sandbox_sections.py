@@ -742,6 +742,12 @@ class Sections:
         held: dict[str, Any] = self._signature_indicators().of_item(row)
         return held
 
+    def indicators_statement(self, items: Iterable[Mapping[str, Any]]) -> dict[str, str]:
+        """What an answer of these signature items says once of the indicators they list."""
+        listed = (one for item in items for one in item.get("indicators") or [])
+        said: dict[str, str] = self._signature_indicators().statement(listed)
+        return said
+
     def _indicators_hold(self, row: Any, needle: str) -> bool:
         """Whether any indicator the report states for a signature row holds ``needle``."""
         from malspark.providers.sandbox_tools import _signature_name

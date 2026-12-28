@@ -1450,12 +1450,21 @@ def _build_consolidated_iocs(
                 is_network=True,
             )
         for ip in net.ips:
+            answer = publish_answer(
+                "ip",
+                ip.address,
+                ip.source,
+                ip.reputation,
+                report=report,
+                corroborating=corroborating,
+                **emulation_kwargs(report, "ip", ip.address, emulated),
+            )
             where = [
                 f"port {ip.port}" if ip.port else "",
                 ip.transport or "",
                 f"AS {word(ip.asn)}" if ip.asn else "",
                 "public DNS resolver" if ip.public_resolver else "",
-                _process_tree_words(ip, word) if ip.source == "sandbox" else "",
+                _process_tree_words(ip, word, answer) if ip.source == "sandbox" else "",
             ]
             _add(
                 "IPv6" if ":" in ip.address else "IPv4",
@@ -1463,15 +1472,7 @@ def _build_consolidated_iocs(
                 ip.address,
                 ip.source,
                 "; ".join(part for part in [*where, word(ip.geo) if ip.geo else ""] if part),
-                published=publish_answer(
-                    "ip",
-                    ip.address,
-                    ip.source,
-                    ip.reputation,
-                    report=report,
-                    corroborating=corroborating,
-                    **emulation_kwargs(report, "ip", ip.address, emulated),
-                ),
+                published=answer,
                 is_network=True,
             )
         for u in net.urls:
@@ -1867,14 +1868,15 @@ def _spawned(roots: list[Any]) -> list[Any]:
     return out
 
 
-def _process_tree_words(ip: Any, word: Callable[[str], str] = str) -> str:
+def _process_tree_words(ip: Any, word: Callable[[str], str] = str, answer: str = "") -> str:
     """What the sandbox report says about which process reached an address.
 
     An address the publish rule places in no tree is said in the sentence of
     its own publish answer, built by the one function that decides it
     (``stix_renderer.address_flow_reason``), so the cell never states another
-    fact than the answer beside it. ``word`` writes each process and sandbox
-    name (:func:`build_consolidated_iocs`).
+    fact than the answer beside it. That no flow row holds the address names
+    no process: a refusal (``answer``) that says it says it alone. ``word``
+    writes each process and sandbox name (:func:`build_consolidated_iocs`).
     """
     if ip.sample_process_tree is True:
         return "reached by the sample's process tree"
@@ -1884,7 +1886,10 @@ def _process_tree_words(ip: Any, word: Callable[[str], str] = str) -> str:
         return f"reached by a process outside the sample's process tree{named}"
     from malspark.reporting.renderers import stix_renderer
 
-    return stix_renderer.address_flow_reason(ip, word)
+    said = stix_renderer.address_flow_reason(ip, word)
+    reading = ip.flow_reading
+    held = reading is None or bool(reading.processes or reading.unnamed)
+    return said if held or stix_renderer.publishes(answer) or said not in answer else ""
 
 
 def _domain_context(d: Any, word: Callable[[str], str] = str, *, as_a_host: bool = True) -> str:

@@ -122,7 +122,7 @@ class TestTheWordsSayWhatWasRead:
         said = _rows(_capture_line(_view()))[NO_ROW]
         assert said.endswith(
             "; no flow row of the sandbox's network view holds it, so the record does not say "
-            "which process made this traffic; a missing row does not mean there was no contact"
+            "which process made this traffic"
         )
 
     def test_an_address_only_a_dns_answer_holds_is_held_by_no_flow_row(self) -> None:
@@ -149,6 +149,51 @@ class TestTheWordsSayWhatWasRead:
         listed = line.split("external conversations by volume: ", 1)[1]
         assert ledger_projection.NO_FLOW_ROW not in listed
         assert listed.split("; contacts at a regular interval", 1)[0].endswith("not recorded")
+
+
+class TestWhatAMissingFlowRowDoesNotMean:
+    """Said once on a line that says of any address that no flow row holds it."""
+
+    NONE_HELD = tuple(f"198.51.100.{n}" for n in range(1, 11))
+    FOLLOWS = "so the record does not say which process made this traffic"
+    NOTE = "a missing flow row does not mean there was no contact"
+
+    def _line(self, room: int | None = None) -> str:
+        facts = ledger_projection.address_flow_facts(
+            [_view({"tcp": []})], normalised_by=("box", "box")
+        )
+        return triage_pack._pcap(_capture(*self.NONE_HELD), max_chars=room, facts=facts)
+
+    def test_it_is_said_once_however_many_the_line_says_it_of(self) -> None:
+        line = self._line()
+        assert line.count(self.FOLLOWS) == len(self.NONE_HELD)
+        assert line.count("does not mean there was no contact") == 1
+        assert f"all 10 external conversations by volume ({self.NOTE}): " in line
+
+    def test_each_address_s_words_come_before_it(self) -> None:
+        line = self._line(2_500)
+        assert line.count("no flow row of the sandbox's network view holds it") == 10
+        assert line.count(self.FOLLOWS) == 7
+        assert "there was no contact" not in line
+
+    def test_it_changes_nothing_else_of_the_line(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        rooms = range(900, len(self._line()) + 20, 11)
+        lines = [self._line(room) for room in rooms]
+        monkeypatch.setattr(ledger_projection, "NO_FLOW_NOTE", "x" * 10_000)
+        for room, line in zip(rooms, lines, strict=True):
+            assert len(line) <= room
+            assert line.replace(f" ({self.NOTE})", "") == self._line(room), room
+        assert self.NOTE in lines[-1]
+
+    def test_an_address_another_row_names_beside_a_process_is_one_of_them(self) -> None:
+        named = {"icmp": [{"dst": NO_ROW, "platform_process": "83", "sample_process_tree": True}]}
+        line = _capture_line(_view({"tcp": [], **named}), capture=_capture(NO_ROW))
+        assert self.FOLLOWS not in line
+        assert line.count(self.NOTE) == 1
+
+    def test_a_line_that_says_it_of_none_leaves_it_out(self) -> None:
+        line = _capture_line(_view(), capture=_capture(TREE, UNLISTED, SILENT))
+        assert "there was no contact" not in line
 
 
 def _page(rows: int) -> dict[str, Any]:

@@ -334,6 +334,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
@@ -353,6 +356,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\InstallPath",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": "C:\\Program Files\\Synthetic"
       },
       {
@@ -375,6 +381,9 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Policies",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
@@ -396,21 +405,33 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\Version",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": "2.0"
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\Settings\\Locale",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_CURRENT_USER\\Software\\Synthetic\\Existing",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
         "key": "HKEY_LOCAL_MACHINE\\SOFTWARE\\Synthetic\\NativeExisting",
         "operation": "query",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
@@ -424,6 +445,9 @@
       {
         "key": "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Missing",
         "operation": "access",
+        "pids": [
+          "1000"
+        ],
         "value": null
       },
       {
@@ -438,10 +462,13 @@
       {
         "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Synthetic",
         "operation": "query",
+        "pids": [
+          "1004"
+        ],
         "value": null
       }
     ],
-    "rows_read_only": 9,
+    "rows_read_only": 10,
     "total": 17
   },
   "sandbox_services_and_tasks": {

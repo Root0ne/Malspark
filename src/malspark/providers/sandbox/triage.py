@@ -120,7 +120,12 @@ from malspark.providers.launcher import (
 from malspark.providers.registry import register_sandbox_provider
 from malspark.providers.sandbox.limits import ResponseTooLarge, read_capped, stream_to_file_capped
 from malspark.providers.sandbox.readers import required_reader, run_facts_of
-from malspark.providers.submission import mask_submitted, reraise_masked, without_token
+from malspark.providers.submission import (
+    SECOND_SUBMISSION_NOTE,
+    mask_submitted,
+    reraise_masked,
+    without_token,
+)
 
 # The registered report reader (``providers.sandbox.readers``) this provider's
 # reports are read by.
@@ -879,6 +884,12 @@ def wait_to_post_again(lost: Exception, *, what: str, sleep: Callable[[float], A
         _note_of_the_address(CONNECTED)
     budget = _FETCH_BUDGET.get()
     (budget.sleep if budget is not None else sleep)(_SUBMIT_RETRY_DELAY_SECONDS)
+    stop_a_cancelled_post(what)
+
+
+def stop_a_cancelled_post(what: str) -> None:
+    """Raise once the job is cancelled: a file that was sent is not posted again for it."""
+    budget = _FETCH_BUDGET.get()
     if budget is not None and budget.cancelled():
         raise ProviderError(f"{what}: the job was cancelled, and the file is not posted again")
 
@@ -1053,6 +1064,8 @@ class TriageSandboxProvider(SandboxProvider):
         # The sample ids this provider's own posts were answered with: only
         # such a submission carried the analysis time this provider asks.
         self._posted: set[str] = set()
+        # What the job's record says of a sample's submission, by its id.
+        self._submission_notes: dict[str, str] = {}
         # The task each fetched capture is of, and how many the sample had.
         self._capture_of: dict[str, dict[str, Any]] = {}
 
@@ -1397,9 +1410,11 @@ class TriageSandboxProvider(SandboxProvider):
         A post nothing answered for (:class:`_SubmitUnanswered`) can have been
         accepted in full, so its sample is looked up first: one found is gone
         on with and leaves no orphan behind. Where there is none the file is
-        posted once more; where the lookup of a file that may have been sent
-        failed, or the job was cancelled, it is not. Any other failure is left
-        exactly as it is: a 401 or a 400 means the request itself was refused.
+        posted once more, and the job's record says that a second sample may
+        exist (:meth:`submission_note`), since the first can be listed only
+        later; where the lookup of a file that may have been sent failed, or the
+        job was cancelled, it is not. Any other failure is left exactly as it
+        is: a 401 or a 400 means the request itself was refused.
         """
         posted_at = self._now_utc()
 
@@ -1419,7 +1434,7 @@ class TriageSandboxProvider(SandboxProvider):
             return existing
         self._stop_a_cancelled_submit(first)
         try:
-            return self._post_once(path, headers, built, options)
+            return self._one_of_two(self._post_once(path, headers, built, options))
         except _SubmitUnanswered as exc:
             second = _SubmitUnanswered(
                 f"{first}; posted once more: {exc}",
@@ -1429,8 +1444,17 @@ class TriageSandboxProvider(SandboxProvider):
             second.__cause__ = exc
         existing = self._sample_of_the_unanswered(second, sha256, headers, posted_at)
         if existing:
-            return existing
+            return self._one_of_two(existing)
         raise second
+
+    def _one_of_two(self, sample_id: str) -> str:
+        """``sample_id``, noted as one beside which another sample of the file may exist."""
+        self._submission_notes[sample_id] = SECOND_SUBMISSION_NOTE
+        return sample_id
+
+    def submission_note(self, task_id: str) -> str:
+        """That a second sample of the file may exist, where it was posted a second time."""
+        return self._submission_notes.get(str(task_id), "")
 
     def _post_once(
         self,

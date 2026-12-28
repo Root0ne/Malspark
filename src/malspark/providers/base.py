@@ -932,9 +932,9 @@ class SandboxProvider(ServerOfItsOwn, ABC):
         """What the job's record says of how ``task_id`` was submitted; ``""``, the default, for
         nothing.
 
-        A submission posted a second time, where whether the sandbox had taken
-        the first could not be established, says that a second task of the
-        sample may exist (``providers.submission.SECOND_SUBMISSION_NOTE``).
+        A submission posted a second time, after one that was sent and not
+        answered, says that a second task of the sample may exist
+        (``providers.submission.SECOND_SUBMISSION_NOTE``).
         """
         return ""
 

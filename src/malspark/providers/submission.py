@@ -235,10 +235,10 @@ def not_honoured_reason(record: Any) -> str | None:
     return f"launch arguments requested, not honoured by {provider}" + (f": {note}" if note else "")
 
 
-# What a job's record says of a submission posted a second time where whether the
-# sandbox had taken the first could not be established.
+# What a job's record says of a submission posted a second time after one that was
+# sent: no task was known to be the first's, and one may still be listed later.
 SECOND_SUBMISSION_NOTE = (
-    "the connection broke during the submission and it is not known whether the sandbox had "
+    "the submission was sent and not answered, and it is not known whether the sandbox had "
     "taken the sample, so it was submitted once more: a second task of it may exist, not read"
 )
 

@@ -13,7 +13,7 @@ from typing import Any
 
 from malspark.analysis.launch_facts import LAUNCH_TASKS_KEY
 from malspark.analysis.launch_ordered import launch_ordered
-from malspark.analysis.run_environment import detonations_record
+from malspark.analysis.run_environment import STATED_ENTRIES, detonations_record
 from malspark.core.declared_reading import facts_record
 from malspark.providers.detonation import DetonationRecord
 from malspark.reporting.launch_echo import LAUNCH_SUPPLIED, honoured_launches
@@ -77,7 +77,8 @@ def test_a_detonation_whose_every_task_ran_bare_supplies_nothing() -> None:
     assert _report(BARE, "t1").launch_values == []
 
 
-def test_the_run_s_record_says_it_task_by_task() -> None:
+def _recorded(commands: dict[str, str]) -> dict[str, Any]:
+    """The run's record of a launched detonation whose tasks ran these command lines."""
     launcher = {"sample_member": "sample.exe", "launcher_member": "go.ps1"}
     processes = [
         {
@@ -86,10 +87,7 @@ def test_the_run_s_record_says_it_task_by_task() -> None:
             "command_line": command,
             "extra": {"platform_task": task, "platform_lineage": "sample"},
         }
-        for pid, command, task in (
-            (5, f"C:\\Temp\\sample.exe {LAUNCH}", "t1"),
-            (6, "C:\\Temp\\sample.exe", "t2"),
-        )
+        for pid, (task, command) in enumerate(commands.items(), start=5)
     ]
     record = DetonationRecord(
         ordinal=2,
@@ -100,8 +98,34 @@ def test_the_run_s_record_says_it_task_by_task() -> None:
         report={"behavior": {"processes": processes}},
     )
     (row,) = detonations_record(SimpleNamespace(detonations=[record])) or []
+    return row
+
+
+WITH, WITHOUT = f"C:\\Temp\\sample.exe {LAUNCH}", "C:\\Temp\\sample.exe"
+
+
+def test_the_run_s_record_says_it_task_by_task() -> None:
+    row = _recorded({"t1": WITH, "t2": WITHOUT})
     assert row["arguments_honoured"] is True
     assert row[LAUNCH_TASKS_KEY] == MIXED
+    assert "launch_by_task_cut" not in row
+
+
+def test_the_record_says_how_many_tasks_each_list_left_out() -> None:
+    ran = {f"w{n:02}": WITH for n in range(STATED_ENTRIES + 3)}
+    bare = {f"b{n:02}": WITHOUT for n in range(STATED_ENTRIES + 1)}
+    row = _recorded({**ran, **bare})
+    assert row[LAUNCH_TASKS_KEY] == {
+        "with_arguments": list(ran)[:STATED_ENTRIES],
+        "without_arguments": list(bare)[:STATED_ENTRIES],
+    }
+    assert row["launch_by_task_cut"] == (
+        "with_arguments: 3 more task(s) left out; without_arguments: 1 more task(s) left out"
+    )
+
+    row = _recorded({**ran, "t2": WITHOUT})
+    assert row[LAUNCH_TASKS_KEY]["without_arguments"] == ["t2"]
+    assert row["launch_by_task_cut"] == "with_arguments: 3 more task(s) left out"
 
 
 def test_a_record_whose_every_task_ran_bare_is_not_honoured() -> None:

@@ -5338,8 +5338,6 @@ def _indicator(indicator: Any) -> str:
     values = indicator.get("values")
     if isinstance(values, dict):
         said += [f"{_sample(k)}={_sample(v)}" for k, v in values.items()]
-    if indicator.get(sandbox_tools.INDICATOR_ACT):
-        said.append(sandbox_tools.INDICATOR_ACT_NOT_STATED)
     text = ": ".join(part for part in (acted, "; ".join(said)) if part) or "stated"
     if indicator.get("task"):
         text += f" [{_sample(indicator['task'])}]"
@@ -5381,8 +5379,12 @@ def _signature_indicators(
     return text
 
 
-def _indicator_groups(data: dict[str, Any]) -> list[str]:
-    """Each signature's indicators the entry lists, in the entry's order, one text each."""
+def _indicator_groups(data: dict[str, Any]) -> list[tuple[str, bool]]:
+    """Each signature's indicators the entry lists, in the entry's order, one text each.
+
+    Beside each text, whether one of the indicators it shows states values and
+    no word of what was done with them (neither an event nor a description).
+    """
     groups: dict[str, list[dict[str, Any]]] = {}
     for item in data.get("indicators") or []:
         if isinstance(item, dict):
@@ -5396,11 +5398,17 @@ def _indicator_groups(data: dict[str, Any]) -> list[str]:
     # A page of the rows, or part of the indicators, does not settle whose it is.
     whole = "next_offset" not in data
     return [
-        _signature_indicators(
-            name,
-            held,
-            left.get(name),
-            whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+        (
+            _signature_indicators(
+                name,
+                held,
+                left.get(name),
+                whole and name not in counted and not left.get(name) and _of_the_launcher(held),
+            ),
+            any(
+                item.get("values") and not (item.get("event") or item.get("description"))
+                for item in held[: _detail().list_head]
+            ),
         )
         for name, held in groups.items()
     ]
@@ -5418,7 +5426,10 @@ def _indicators_suffix(data: dict[str, Any], room: int | None) -> str:
 
     Each signature's indicators whole or not at all, in the entry's order; the
     signatures whose indicators are not shown are counted, with where they
-    are. ``""`` where the entry holds none, or not even the count fits.
+    are. ``""`` where the entry holds none, or not even the count fits. What
+    the entry says once of the indicators it lists
+    (``sandbox_tools.INDICATORS_STATEMENT_KEY``) follows them, where one of
+    those shown needs it and in the room they all leave.
     """
     if room == 0:
         return ""
@@ -5429,18 +5440,23 @@ def _indicators_suffix(data: dict[str, Any], room: int | None) -> str:
     if head == 0:
         said = _indicators_not_shown(len(parts))
         return said if room is None or len(said) <= room else ""
-    text = ""
-    for at, part in enumerate(parts if head is None else parts[:head]):
+    text, shown = "", 0
+    for at, (part, _open) in enumerate(parts if head is None else parts[:head]):
         rest = len(parts) - at - 1
         tail = len(_indicators_not_shown(rest)) if rest else 0
         line = f"{text}; {'indicators of ' if not at else ''}{part}"
         if room is not None and len(line) + tail > room:
-            said = text + _indicators_not_shown(len(parts) - at)
-            return said if len(said) <= room else text
-        text = line
-    shown = len(parts) if head is None else min(head, len(parts))
+            break
+        text, shown = line, at + 1
     if shown < len(parts):
-        text += _indicators_not_shown(len(parts) - shown)
+        said = _indicators_not_shown(len(parts) - shown)
+        if room is None or len(text) + len(said) <= room:
+            text += said
+    statement = data.get(sandbox_tools.INDICATORS_STATEMENT_KEY)
+    if statement and any(is_open for _part, is_open in parts[:shown]):
+        said = f"; {_one_line(str(statement))}"
+        if room is None or len(text) + len(said) <= room:
+            text += said
     return text
 
 
@@ -5565,11 +5581,16 @@ def _pcap(
     the TLS names the capture holds, or their count. What is still left takes
     the names and requests each conversation carried
     (``pcap_summary.asked_words``), in order, with what they prove said once,
-    and last what follows where no flow row holds an address
-    (``ledger_projection.NO_FLOW_ROW``). The line begins with
+    then what follows where no flow row holds an address
+    (``ledger_projection.NO_FLOW_ROW``), and last, once, what that does not
+    mean (``ledger_projection.NO_FLOW_NOTE``). The line begins with
     whose capture it is, where the submission opened several tasks.
     """
-    from malspark.reporting.ledger_projection import NO_FLOW_ROW
+    from malspark.reporting.ledger_projection import (
+        NO_FLOW_NOTE,
+        NO_FLOW_ROW,
+        NO_FLOW_ROW_HOLDS,
+    )
 
     of = _sample(capture_of_words(data.get(CAPTURE_OF_KEY)))
     if data.get("empty"):
@@ -5620,7 +5641,13 @@ def _pcap(
     asked = [asked_words(row) if further else "" for row in conversations]
     lists = [lists_asked(row) for row in conversations]
 
-    def _line(shown: int, said: Sequence[str] = (), tls: str = "", named_in: int = -1) -> str:
+    def _line(
+        shown: int,
+        said: Sequence[str] = (),
+        tls: str = "",
+        named_in: int = -1,
+        noted: bool = False,
+    ) -> str:
         if not conversations:
             among = f" among the addresses read ({unread})" if unread else ""
             return f"{head}; no external conversations{among}{named}{tail}"
@@ -5636,6 +5663,8 @@ def _pcap(
         # Below zero nothing is said of them: the size the line is chosen at.
         if named_in >= 0 and (unsaid := sum(lists[named_in:shown])):
             notes.append(f"the names and requests sent in {_n(unsaid)} of these are in the entry")
+        if noted:
+            notes.append(NO_FLOW_NOTE)
         counted += f" ({'; '.join(notes)})" if notes else ""
         # Each line holds commas and semicolons of its own: the rows are parted by a bar.
         rows = " | ".join(
@@ -5716,7 +5745,14 @@ def _pcap(
             break
         left = None if left is None else left - extra
         said[index] = whole
-    return _line(low, said, tls, named_in) if tls or named_in >= 0 or any(said) else line
+    if not (tls or named_in >= 0 or any(said)):
+        return line
+    line = _line(low, said, tls, named_in)
+    if further and {NO_FLOW_ROW, NO_FLOW_ROW_HOLDS} & set(said):
+        noted = _line(low, said, tls, named_in, noted=True)
+        if left is None or len(noted) - len(line) <= left:
+            return noted
+    return line
 
 
 def _most_within(total: int, size: Callable[[int], int], room: int | None) -> int:

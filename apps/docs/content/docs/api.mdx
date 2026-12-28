@@ -406,12 +406,13 @@ a run in mock mode). Each row gives:
   CAPE's option string, a generated launcher). Both speak of the submission;
   `launch_by_task`, where the launch record and the report settle it, lists the
   tasks that ran the sample `with_arguments`, `without_arguments` and
-  `not_settled`. A surface that prints a launch
+  `not_settled`, each list at most 32 names; `launch_by_task_cut` says how many
+  more were left out of which. A surface that prints a launch
   text writes it inert, on one line with its markup escaped; the JSON keeps it
   whole.
 - `provider`, the sandbox provider's declared id, and `task_id`, the task id
-  its submission answered. `submission_note`, only where the connection broke
-  while the sample was submitted and it was posted a second time, says that the
+  its submission answered. `submission_note`, only where the sample was sent,
+  the sandbox did not answer and it was submitted once more, says that the
   sandbox may hold a second task of it.
 - `reported`, whether a sandbox report came back, and `failure`, why not, where
   none did.

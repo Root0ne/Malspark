@@ -120,7 +120,7 @@ class TestAnAddressNoFlowRowHolds:
     def test_the_words_end_with_what_follows(self) -> None:
         assert ledger_projection.NO_FLOW_ROW == (
             "no flow row of the sandbox's network view holds it, so the record does not say "
-            "which process made this traffic; a missing row does not mean there was no contact"
+            "which process made this traffic"
         )
         assert ledger_projection.NO_FLOW_ROW in _capture_line(_view())
 

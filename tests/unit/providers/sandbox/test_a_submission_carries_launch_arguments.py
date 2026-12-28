@@ -32,7 +32,7 @@ from malspark.providers.submission import (
     launch_record,
     not_honoured_reason,
 )
-from tests.unit.providers.sandbox.test_submit_format_options import _form_fields
+from tests.unit.providers.sandbox.test_submit_format_options import _cape_form, _form_fields
 
 CAPE_VIA = "CAPE's 'arguments' option"
 CONTROL = (
@@ -83,14 +83,14 @@ class TestCape:
         provider = _cape(tmp_path, captured, submit_options={"options": "procmemdump=1"})
         assert provider.submit(_pe(tmp_path)) == "7"
         provider.submit(_pe(tmp_path), options=SubmissionOptions())
-        assert _form_fields(captured[0]) == {"platform": "windows", "options": "procmemdump=1"}
-        assert _form_fields(captured[1]) == _form_fields(captured[0])
+        assert _cape_form(captured[0]) == {"platform": "windows", "options": "procmemdump=1"}
+        assert _cape_form(captured[1]) == _cape_form(captured[0])
 
     def test_the_arguments_ride_in_the_options_string(self, tmp_path: Path) -> None:
         captured: list[httpx.Request] = []
         provider = _cape(tmp_path, captured)
         provider.submit(_pe(tmp_path), options=WITH)
-        assert _form_fields(captured[0]) == {"platform": "windows", "options": f"arguments={ARGS}"}
+        assert _cape_form(captured[0]) == {"platform": "windows", "options": f"arguments={ARGS}"}
 
     def test_the_deployment_s_options_are_kept_beside_them(self, tmp_path: Path) -> None:
         captured: list[httpx.Request] = []
@@ -100,7 +100,7 @@ class TestCape:
             submit_options={"options": "procmemdump=1,syscall=1", "route": "internet"},
         )
         provider.submit(_pe(tmp_path), options=WITH)
-        assert _form_fields(captured[0]) == {
+        assert _cape_form(captured[0]) == {
             "platform": "windows",
             "options": f"procmemdump=1,syscall=1,arguments={ARGS}",
             "route": "internet",

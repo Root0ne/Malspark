@@ -42,7 +42,8 @@ import hashlib
 import json
 import os
 import time
-from collections.abc import Callable
+import uuid
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -59,6 +60,15 @@ from malspark.loaders.sandbox_client import (
 
 # How much of a response body an error message quotes.
 BODY_SHOWN = 200
+
+# The form field CAPE keeps as it came and gives back with the task ("custom
+# string to pass over the analysis and the processing/reporting modules"): a
+# random text in it tells the task a submission made from every other.
+_MARK_FIELD = "custom"
+# CAPE's own option string: ``key=value`` entries, the launch arguments among them.
+_OPTIONS_FIELD = "options"
+# How a form writes a flag that is set, which a task's row states as true.
+_FLAG_SET = frozenset({"1", "true", "yes", "on"})
 
 # How far the clocks of a post and of the task it made may stand apart.
 _TASK_CLOCK_SLACK = timedelta(seconds=30)
@@ -77,11 +87,60 @@ FAILED_STATES: frozenset[str] = frozenset(
 )
 
 
+def _entries(value: Any) -> frozenset[str]:
+    """The entries of a comma-separated form value or of the list a row states for one."""
+    held = value if isinstance(value, list) else str("" if value is None else value).split(",")
+    return frozenset(text for one in held if (text := str(one).strip()))
+
+
+def _states_the_form(row: Mapping[str, Any], form: Mapping[str, str]) -> bool:
+    """Whether every field of ``form`` that a task's row states says what was sent.
+
+    An option the row states and the form does not is another value too, also
+    where no options were sent: they say how the sample was run.
+    """
+    for name in {*form, _OPTIONS_FIELD} & row.keys():
+        sent, stated = form.get(name, ""), row[name]
+        if isinstance(stated, bool):
+            if stated is not (sent.strip().lower() in _FLAG_SET):
+                return False
+        elif _entries(sent) != _entries(stated):
+            return False
+    return True
+
+
 def _in_some_zone(added: datetime, earliest: datetime, latest: datetime) -> bool:
     """Whether ``added``, a time without its zone, is between the two UTC times in some zone."""
     # The furthest zone in which it is not before the first bound.
     zone = min((added - earliest) // _ZONE_STEP * _ZONE_STEP, _ZONES_WIDTH)
     return zone >= -_ZONES_WIDTH and added - zone <= latest
+
+
+def _one_added_between(
+    rows: list[dict[str, Any]], earliest: datetime, latest: datetime
+) -> str | None:
+    """The id of the one task of ``rows`` added between the two UTC times; ``None`` where that
+    is not known.
+
+    CAPE states a task's time without its zone: it must fit in UTC or in this
+    machine's zone. One that fits in another alone may be an older task, so it
+    leaves the answer unknown, as a second that fits and one with no readable
+    time do.
+    """
+    known = {timedelta(), datetime.now(UTC).astimezone().utcoffset() or timedelta()}
+    fits: set[str] = set()
+    for row in rows:
+        try:
+            added = datetime.fromisoformat(str(row.get("added_on") or ""))
+        except ValueError:
+            return None
+        if added.tzinfo is not None:
+            added = added.astimezone(UTC).replace(tzinfo=None)
+        if any(earliest <= added - zone <= latest for zone in known):
+            fits.add(str(row["id"]))
+        elif _in_some_zone(added, earliest, latest):
+            return None
+    return fits.pop() if len(fits) == 1 else None
 
 
 class CAPEv2Client:
@@ -184,6 +243,9 @@ class CAPEv2Client:
 
         A post whose connection broke may have made a task, so CAPE's tasks of
         the file are asked before it is posted again (:meth:`_answer_or_task`).
+        Each submission carries a random text in ``custom``, which CAPE gives
+        back with the task, so its own is known among them; a ``custom`` of
+        ``extra_fields`` is sent in its place.
 
         Returns:
             Task ID string.
@@ -209,6 +271,9 @@ class CAPEv2Client:
         for name, value in (extra_fields or {}).items():
             if value:
                 form[str(name)] = str(value)
+        mark = "" if form.get(_MARK_FIELD) else str(uuid.uuid4())
+        if mark:
+            form[_MARK_FIELD] = mark
 
         logger.info(
             "CAPEv2Client: submitting '%s' to %s%s",
@@ -216,7 +281,7 @@ class CAPEv2Client:
             self._base_url,
             # The field names only: a value may be a job's launch arguments,
             # which can hold a secret the sample needs.
-            f" (fields: {', '.join(sorted(form))})" if form else "",
+            f" (fields: {', '.join(sorted(form))})",
         )
         withheld = self._withheld(mask)
 
@@ -241,13 +306,15 @@ class CAPEv2Client:
                 )
 
         try:
-            response, note = self._answer_or_task(post, path)
+            response, note = self._answer_or_task(post, path, form, mark)
         except Exception as exc:
             said = mask(str(exc)) if mask else str(exc)
             # The cause is dropped only where its own text could carry a
             # value the mask withholds.
             raise SandboxError(f"Submission request failed: {said}") from (None if mask else exc)
         if isinstance(response, str):
+            if note:
+                self._notes[response] = note
             return response
 
         self._raise_for_status(response, "submit", withheld)
@@ -289,17 +356,20 @@ class CAPEv2Client:
         """What the job's record says of how ``task_id`` was submitted; ``""`` for nothing."""
         return self._notes.get(str(task_id), "")
 
-    def _answer_or_task(self, post: Callable[[], Any], path: Path) -> tuple[Any, str]:
+    def _answer_or_task(
+        self, post: Callable[[], Any], path: Path, form: Mapping[str, str], mark: str
+    ) -> tuple[Any, str]:
         """CAPE's answer to ``post``, or the id of the task a post it did not answer for made;
-        and what the job's record says of a second post, ``""`` for nothing.
+        and what the job's record says of a second post, ``""`` where there was none.
 
         The file is sent at most twice. A post no connection was made for sent
         nothing and is made again (``post_until_connected``). One that was sent
         and not answered can have been taken in full: its task is looked up
         (:meth:`_task_of_the_post`) and gone on with, and only where none is
-        known to be it is the file posted once more. Where the tasks cannot be
-        listed nothing is posted again. Where whether the first made a task is
-        not settled, the note says that CAPE may hold two.
+        known to be it is the file posted once more; where the tasks cannot be
+        listed, or the job was cancelled, it is not. A task can be listed only
+        after the look-up, so the note of a second post always says that CAPE
+        may hold two.
         """
         import httpx
 
@@ -307,6 +377,7 @@ class CAPEv2Client:
             _in_flight,
             never_connected,
             post_until_connected,
+            stop_a_cancelled_post,
             wait_to_post_again,
         )
         from malspark.providers.submission import SECOND_SUBMISSION_NOTE
@@ -329,34 +400,48 @@ class CAPEv2Client:
                     raise
                 first = exc
             wait_to_post_again(first, what=what, sleep=self._sleep)
-            made, settled = self._task_of_the_post(first, sha256, posted_at)
+            made = self._task_of_the_post(first, sha256, form, mark, posted_at)
             if made:
                 return made, ""
+            stop_a_cancelled_post(what)
             try:
                 answer = post()
             except httpx.TransportError as exc:
                 wait_to_post_again(exc, what=what, sleep=self._sleep)
-                made, _settled = self._task_of_the_post(exc, sha256, posted_at)
+                made = self._task_of_the_post(exc, sha256, form, mark, posted_at)
                 if made:
-                    return made, ""
+                    return made, SECOND_SUBMISSION_NOTE
                 raise SandboxError(
                     f"{first}; posted once more: {exc}; whether CAPE took the file is unknown"
                 ) from exc
-        return answer, "" if settled else SECOND_SUBMISSION_NOTE
+        return answer, SECOND_SUBMISSION_NOTE
 
     def _task_of_the_post(
-        self, lost: Exception, sha256: str, posted_at: datetime
-    ) -> tuple[str | None, bool]:
-        """The task the post that failed with ``lost`` made, and whether that is settled.
+        self,
+        lost: Exception,
+        sha256: str,
+        form: Mapping[str, str],
+        mark: str,
+        posted_at: datetime,
+    ) -> str | None:
+        """The task the post of ``form`` that failed with ``lost`` made; ``None`` where none is
+        known to be its.
 
-        Read from CAPE's tasks of the file (by its SHA-256): one added between
-        ``posted_at`` and now, on CAPE's own clock, that no other post was
-        answered with. CAPE states a task's time without its zone, so a task is
-        taken only where the time fits in UTC or in this machine's zone; one
-        that fits in another zone alone may be the post's or an older one, and
-        settles nothing. Nor do two that fit, one with no readable time, or
-        another post of the same file in flight. Raises where the tasks could
-        not be listed: whether the file was taken is then not known.
+        Read from CAPE's tasks of the file (by its SHA-256). The one that gives
+        ``mark`` back is the post's, whatever CAPE made of its other fields (it
+        picks a package's variant, names an export in the options and tags the
+        architecture itself): the first of several, as of a post it answered.
+        One that states any other text there is another post's.
+
+        Where a task states no such field, or the operator's options hold it
+        (``mark`` is ``""``), one is taken only where every field of the form it
+        states agrees (:func:`_states_the_form`) and it is the only such task
+        added between ``posted_at`` and now, on CAPE's own clock
+        (:func:`_one_added_between`), that no other post was answered with; and
+        none is while another post of the same file is in flight.
+
+        Raises where the tasks could not be listed: whether the file was taken
+        is then not known.
         """
         from malspark.providers.errors import ArtefactFetchFailed
         from malspark.providers.sandbox.triage import (
@@ -366,7 +451,6 @@ class CAPEv2Client:
             clock_ahead,
         )
 
-        until = datetime.now(UTC)
         try:
             response, rows = self._tasks_of(sha256)
         except ArtefactFetchFailed as exc:
@@ -374,41 +458,35 @@ class CAPEv2Client:
                 f"{lost}; CAPE's tasks of the file could not be listed ({exc.cause}), so whether "
                 "CAPE took the file is unknown, and it is not posted again"
             ) from exc
-        with _POSTS_LOCK:
-            if _IN_FLIGHT[f"{self._base_url}#{sha256}"] > 1:
-                return None, False
-            answered = frozenset(_ANSWERED_SAMPLES)
+        # Read once the tasks are listed: a listing that was waited for can hold
+        # one added meanwhile.
         now = datetime.now(UTC)
-        ahead = clock_ahead(response, now)
-        earliest = (posted_at + ahead - _TASK_CLOCK_SLACK).replace(tzinfo=None)
-        latest = (until + ahead + _TASK_CLOCK_SLACK).replace(tzinfo=None)
-        known = {timedelta(), now.astimezone().utcoffset() or timedelta()}
-        made: set[str] = set()
-        settled = True
-        for row in rows:
-            if not isinstance(row, dict) or row.get("id") in (None, ""):
-                continue
-            if f"{self._base_url}#{row['id']}" in answered:
-                continue
-            try:
-                added = datetime.fromisoformat(str(row.get("added_on") or ""))
-            except ValueError:
-                settled = False
-                continue
-            if added.tzinfo is not None:
-                added = added.astimezone(UTC).replace(tzinfo=None)
-            if any(earliest <= added - zone <= latest for zone in known):
-                made.add(str(row["id"]))
-            elif _in_some_zone(added, earliest, latest):
-                settled = False
-        if len(made) != 1 or not settled:
-            return None, settled and not made
-        task_id = made.pop()
-        self._answered(task_id)
-        logger.info(
-            "CAPEv2Client: the unanswered submission is task %s; going on with it.", task_id
-        )
-        return task_id, True
+        rows = [row for row in rows if isinstance(row, dict) and row.get("id") not in (None, "")]
+        marked = [str(row["id"]) for row in rows if mark and row.get(_MARK_FIELD) == mark]
+        made: str | None
+        if marked:
+            made = min(marked, key=lambda one: (len(one), one))
+        else:
+            with _POSTS_LOCK:
+                if _IN_FLIGHT[f"{self._base_url}#{sha256}"] > 1:
+                    return None
+                answered = frozenset(_ANSWERED_SAMPLES)
+            ahead = clock_ahead(response, now)
+            made = _one_added_between(
+                [
+                    row
+                    for row in rows
+                    if f"{self._base_url}#{row['id']}" not in answered
+                    and _states_the_form(row, form)
+                ],
+                (posted_at + ahead - _TASK_CLOCK_SLACK).replace(tzinfo=None),
+                (now + ahead + _TASK_CLOCK_SLACK).replace(tzinfo=None),
+            )
+        if made is None:
+            return None
+        self._answered(made)
+        logger.info("CAPEv2Client: the unanswered submission is task %s; going on with it.", made)
+        return made
 
     def _tasks_of(self, sha256: str) -> tuple[Any, list[Any]]:
         """CAPE's tasks of the file with ``sha256``, with the answer that listed them.

@@ -275,7 +275,8 @@ class TestAStoredReportOfALaunchedDetonation:
     def test_only_the_launched_detonation_s_marks_are_read(self, launched: tuple[str, ...]) -> None:
         dynamic = self._stored(*launched).dynamic
         assert dynamic is not None
-        read = {10: None, 12: True, 13: True, 20: None}
+        # The launch record marked every process of the sample's: the others are not its.
+        read = {10: False, 12: True, 13: True, 20: False}
         unread = dict.fromkeys(read)
         assert self._places(dynamic.process_tree) == (read if "d1" in launched else unread)
         assert self._places(dynamic.detonation_trees["d2"]) == (

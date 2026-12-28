@@ -861,6 +861,10 @@ def _launch(row: dict[str, Any], record: Any) -> None:
             how: [_said(name, name=True) for name in names[:STATED_ENTRIES]]
             for how, names in tasks.items()
         }
+        cut = {how: len(names) - STATED_ENTRIES for how, names in tasks.items()}
+        said = [f"{how}: {more} more task(s) left out" for how, more in cut.items() if more > 0]
+        if said:
+            row["launch_by_task_cut"] = "; ".join(said)
 
 
 def _analysis_time(stated: Mapping[str, Any], task: Any) -> list[dict[str, Any]] | str:
@@ -925,6 +929,7 @@ def _detonation_row(record: Any) -> dict[str, Any]:
                 "arguments_honoured",
                 "arguments_via",
                 LAUNCH_TASKS_KEY,
+                "launch_by_task_cut",
             ):
                 row.pop(key, None)
     _read(row, "provider", lambda: _said(record.provider) if record.provider else NOT_REPORTED)
@@ -975,7 +980,9 @@ def detonations_record(container: Any) -> list[dict[str, Any]] | None:
       ``arguments_honoured`` and ``arguments_via`` from the launch record,
       which speak of the submission, and ``launch_by_task``, the tasks by
       how each ran the sample, where the record and the report settle it
-      (``launch_facts.launch_by_task``); absent where none was asked for;
+      (``launch_facts.launch_by_task``), with ``launch_by_task_cut``, how
+      many more there are, where a list holds only the first; absent where
+      none was asked for;
     * ``provider``, the sandbox provider's declared id; ``task_id``, the task
       its submission answered; ``submission_note``, only where the sample was
       posted a second time, that the sandbox may hold a second task of it;

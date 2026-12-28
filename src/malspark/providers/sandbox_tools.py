@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.sandbox_sections import ITEMS_TOOL
@@ -80,6 +80,7 @@ from malspark.schemas.sandbox_report import (
     runs_the_submitted_file,
     sample_process_trees,
     side_of_processes,
+    sides_by_lineage,
     staged_note,
     started_by_the_sandbox,
     tree_statements,
@@ -647,7 +648,8 @@ def _tree_statements(
     report the same rule is read from the listing itself, each task on its
     own (``sandbox_report.tree_statements``), by the name and digest the
     target states, a process whose image is a dropped file with that digest
-    included (``sandbox_report.copies_of_the_submitted``). A generated
+    included (``sandbox_report.copies_of_the_submitted``); where such copies
+    alone are known, only they and what they started are placed. A generated
     launcher's run whose rows state no lineage says nothing: which process is
     the launcher's is not known.
     """
@@ -659,11 +661,10 @@ def _tree_statements(
         return [None] * len(rows)
     if any(isinstance(one, bool) for one in held):
         return [one if isinstance(one, bool) else None for one in held]
-    if launched:
-        said = {LINEAGE_SAMPLE: True, LINEAGE_LAUNCHER: False}
-        return [said.get(_launch_lineage(row)) for row in rows]
-    by_task: dict[str, list[int]] = {}
     lineage = process_lineage(processes)
+    if launched:
+        return sides_by_lineage(lineage, [_launch_lineage(row) for row in rows])
+    by_task: dict[str, list[int]] = {}
     name, sha256 = _submitted(report)
     dropped: dict[str, list[dict[str, Any]]] = {}
     for row in _list_at(report, "dropped_files") or [] if sha256 else ():
@@ -841,9 +842,6 @@ SIGNATURE_PIDS_SHOWN = 10
 INDICATOR_SIGNATURE = "signature"
 INDICATOR_TASK = "task"
 INDICATOR_TIMES = "times"
-# On an indicator that states values and no word of what was done with them.
-INDICATOR_ACT = "act"
-INDICATOR_ACT_NOT_STATED = "not stated (neither written nor opened is said)"
 INDICATOR_KEYS: tuple[str, ...] = (
     INDICATOR_SIGNATURE,
     INDICATOR_TASK,
@@ -855,7 +853,16 @@ INDICATOR_KEYS: tuple[str, ...] = (
     VALUES_LEFT_OUT,
     CHARS_LEFT_OUT,
     INDICATOR_TIMES,
-    INDICATOR_ACT,
+)
+
+# Said once, under this key, by an answer that lists an indicator holding what
+# was acted on and no word of what was done with it
+# (``IndicatorFields.act_in_description``). It is on no row and takes none of
+# the rows' room: it stands in what is kept back for the notice of a shortened
+# answer (:func:`_answer_room`), which an answer shown whole does not carry.
+INDICATORS_STATEMENT_KEY = "indicators_statement"
+INDICATORS_STATEMENT = (
+    "an indicator with {fields} and no description does not say whether it was written or opened"
 )
 
 # Where an indicator's process is listed more than once: no row is chosen.
@@ -1111,9 +1118,26 @@ class SignatureIndicators:
             out[CHARS_LEFT_OUT] = {sample_written_out(k): n for k, n in cut.items()}
         if times > 1:
             out[INDICATOR_TIMES] = times
-        if out.get(VALUES) and not (out.get(EVENT) or out.get(DESCRIPTION)):
-            out[INDICATOR_ACT] = INDICATOR_ACT_NOT_STATED
         return out
+
+    def statement(self, listed: Iterable[Any]) -> dict[str, str]:
+        """What an answer that lists the indicators ``listed`` says once of them, or ``{}``.
+
+        That what was done with a value is not told
+        (:data:`INDICATORS_STATEMENT`), where one of them holds a field of
+        which the reader declares the description alone tells it, and states
+        neither a description nor an event.
+        """
+        names = self.fields.act_in_description if self.fields is not None else ()
+        open_values = [
+            one[VALUES]
+            for one in (listed if names else ())
+            if isinstance(one.get(VALUES), dict) and not (one.get(EVENT) or one.get(DESCRIPTION))
+        ]
+        held = [f"`{name}`" for name in names if any(name in values for values in open_values)]
+        if not held:
+            return {}
+        return {INDICATORS_STATEMENT_KEY: INDICATORS_STATEMENT.format(fields=" or ".join(held))}
 
     def resolved(self, name: str) -> tuple[list[dict[str, Any]], list[int]]:
         """``name``'s indicators as the entry states them, in their order, and each one's ``times``.
@@ -1267,6 +1291,8 @@ def _with_indicators(
     ``indicators_left_out`` counts, per signature, the indicators past that
     head, with the offset the paged call (``indicators_read``) lists them
     from; where none is listed, each signature's count is what is left out.
+    What is said once of those listed (:meth:`SignatureIndicators.statement`)
+    is beside ``room``, so no indicator is left out for it.
     Linear in the page's indicators.
     """
     from malspark.schemas.signature_indicators import SIGNATURE_INDICATORS_PAGE, indicator_rank
@@ -1314,7 +1340,7 @@ def _with_indicators(
     if not listed:
         return answer
     # The platform's own keys of the answer, after its rows.
-    answer.update(indicators=listed)
+    answer.update(indicators.statement(listed), indicators=listed)
     rest = []
     for name in names:
         times = indicators.resolved(name)[1]
@@ -1341,8 +1367,9 @@ def _indicator_page(
     In the report's order of signatures and each one's own order, every
     indicator the report states, each with its signature's name; a page is
     at most ``SIGNATURE_INDICATORS_PAGE`` of them and stays within ``room``
-    characters (one at least), ``next_offset`` naming where the next starts.
-    Linear in the report's indicators.
+    characters (one at least), ``next_offset`` naming where the next starts;
+    what is said once of them (:meth:`SignatureIndicators.statement`) is
+    beside ``room``. Linear in the report's indicators.
     """
     from malspark.schemas.signature_indicators import PROCESS, SIGNATURE_INDICATORS_PAGE, TARGET
 
@@ -1385,6 +1412,7 @@ def _indicator_page(
     stop = start + len(page)
     if stop < len(matched):
         answer["next_offset"] = stop
+    answer.update(indicators.statement(page))
     if wanted is not None and not matched:
         # An empty answer says why: no indicator names that process id, or
         # the number is a guest's pid, with the process id to ask with.
@@ -1874,9 +1902,10 @@ def sandbox_registry_ops(
     stands; that order is the report's process by process, not time. A row
     is a key and the value an operation names: two values written to one
     key are a row each, with the value's name, what was done to it and the
-    pids of the calls that did it; a row that only reads or opens a key names
-    no process, and the answer says once how many such rows each process is
-    behind (``read_by``, ``rows_read_only``); a delete of one value is that value's
+    pids of the calls that did it; how many rows only read or open a key, and
+    how many of those each process is behind, is said once beside the rows
+    (``rows_read_only``, ``read_by``), and on none of them where one process
+    is behind them all; a delete of one value is that value's
     row; an operation that names no value is the key's own row, which a read
     leaves out beside a value's write.
 
@@ -1935,9 +1964,10 @@ def sandbox_registry_ops(
         own[named] = {"key": key, "operation": operation, "value": value}
         if named:
             own[named]["value_name"] = named
-    ordered = []
-    # The processes behind the rows that change nothing, and how many of those
-    # rows each is behind: said once beside the rows, which are most of a report's.
+    # Each row, with the processes behind it and whether it changes nothing.
+    ordered: list[tuple[dict[str, Any], set[str], bool]] = []
+    # The processes behind the rows that change nothing, which are most of a
+    # report's, and how many of those rows each is behind.
     readers: Counter[str] = Counter()
     read_rows = 0
     for key, own in rows.items():
@@ -1946,13 +1976,22 @@ def sandbox_registry_ops(
         for named, row in own.items():
             if not named and len(own) > 1 and _REGISTRY_OP_WEIGHT[row["operation"]] < most:
                 continue
-            made_by = pids.get((key, named, row["operation"]))
-            if made_by and row["operation"] not in _VALUE_OPERATIONS | {"create"}:
+            made_by = pids.get((key, named, row["operation"])) or set()
+            reads = row["operation"] not in _VALUE_OPERATIONS | {"create"}
+            if reads:
                 readers.update(made_by)
                 read_rows += 1
-                made_by = None
-            ordered.append({**row, "pids": sorted(made_by)} if made_by else row)
-    page, meta = _page(ordered, offset, limit)
+            ordered.append((row, made_by, reads))
+    # One process behind every such row is named beside them alone; else a row names its own.
+    alone = list(readers.values()) == [read_rows]
+    page, meta = _page(
+        [
+            {**row, "pids": sorted(made_by)} if made_by and not (reads and alone) else row
+            for row, made_by, reads in ordered
+        ],
+        offset,
+        limit,
+    )
     return {
         "registry": page,
         "total": len(ordered),
@@ -1965,11 +2004,12 @@ def sandbox_registry_ops(
 def _readers_said(readers: Counter[str], rows: int) -> dict[str, Any]:
     """What the registry answer says of the processes whose calls only read or opened a key.
 
-    How many rows name none for that reason, and how many of them each process
-    is behind (:data:`SIGNATURE_PIDS_SHOWN` of them, the busiest first, with
-    how many there are where that is not all). ``{}`` where there is no such row.
+    How many rows only read or open one (``rows``), and how many of them each
+    process is behind (:data:`SIGNATURE_PIDS_SHOWN` of them, the busiest
+    first, with how many there are where that is not all). ``{}`` where the
+    report names no process behind any of them.
     """
-    if not rows:
+    if not readers:
         return {}
     shown = sorted(readers.items(), key=lambda one: (-one[1], len(one[0]), one[0]))
     out: dict[str, Any] = {
@@ -2489,6 +2529,7 @@ def sandbox_items(
     answer: dict[str, Any] = {
         "section": name,
         "matched": len(kept.items),
+        **(found.indicators_statement(kept.items) if name == "signatures" else {}),
         "items": kept.items,
         **_moved(report, name),
     }
@@ -2923,12 +2964,18 @@ def _answer_room(sizer: Any) -> int | None:
     (``output_shortening.shorten_target``): a view that keeps what it lists
     within it is never cut by the guardrail for what it lists beside its rows.
     """
-    limit = getattr(sizer, "answer_limit", None)
-    if not callable(limit):
+    limit = _answer_limit(sizer)
+    if limit is None:
         return None
     from malspark.agents.output_shortening import shorten_target
 
-    return shorten_target(int(limit()), _PAGING)
+    return shorten_target(limit, _PAGING)
+
+
+def _answer_limit(sizer: Any) -> int | None:
+    """The characters of one answer that may reach the model now, or ``None`` with no guardrail."""
+    limit = getattr(sizer, "answer_limit", None)
+    return int(limit()) if callable(limit) else None
 
 
 def _answer_sizer(container: Any) -> Any:
@@ -2955,10 +3002,13 @@ def _sized(func: Any, sizer: Any, narrowing: tuple[str, ...] = _PAGING) -> Any:
     conversation has, shortened as a JSON document whose bookkeeping says what
     was left out, the budget charged. The recorder's notice then names the
     arguments in ``narrowing`` (``offset`` and ``limit`` for the paged views),
-    so every row stays reachable.
+    so every row stays reachable. An answer whole but for its one sentence on
+    the indicators (:data:`INDICATORS_STATEMENT_KEY`) is given without it, so
+    that sentence never has a row cut.
     """
     import functools
 
+    from malspark.agents.tool_fence import view_room
     from malspark.core.safe_json import dumps
 
     if sizer is None:
@@ -2968,6 +3018,12 @@ def _sized(func: Any, sizer: Any, narrowing: tuple[str, ...] = _PAGING) -> Any:
     def _answer(*args: Any, **kwargs: Any) -> Any:
         value = func(*args, **kwargs)
         text = dumps(value, default=str)
+        limit = _answer_limit(sizer)
+        if limit is not None and isinstance(value, dict) and INDICATORS_STATEMENT_KEY in value:
+            rows = {k: v for k, v in value.items() if k != INDICATORS_STATEMENT_KEY}
+            bare = dumps(rows, default=str)
+            if len(text) + view_room(text) > limit >= len(bare) + view_room(bare):
+                text = bare
         return sizer._apply_output_guardrail(text, narrowing)
 
     return _answer

@@ -25,11 +25,7 @@ from malspark.core.report_mapping import RestMappingConfig
 from malspark.providers import sandbox_tools
 from malspark.providers.sandbox import readers
 from malspark.providers.sandbox.readers import required_reader
-from malspark.providers.sandbox_tools import (
-    INDICATOR_ACT_NOT_STATED,
-    SignatureIndicators,
-    sandbox_signatures,
-)
+from malspark.providers.sandbox_tools import SignatureIndicators, sandbox_signatures
 from malspark.schemas import signature_indicators
 from malspark.schemas.sandbox_document import sandbox_document
 from malspark.schemas.sandbox_report import SandboxReport, SandboxSignatureRow
@@ -111,14 +107,10 @@ class TestCape:
         (pdb,) = rows["static_pe_pdbpath"]["indicators"]
         assert pdb == {
             "values": {"pdbpath": payload["signatures"][2]["data"][0]["pdbpath"]},
-            "act": INDICATOR_ACT_NOT_STATED,
         }
         stated = len(payload["signatures"][0]["data"])
         network = rows["stealth_network"]
-        assert network["indicators"][0] == {
-            "values": {"ip": "119.29.29.29"},
-            "act": INDICATOR_ACT_NOT_STATED,
-        }
+        assert network["indicators"][0] == {"values": {"ip": "119.29.29.29"}}
         assert network["indicators_stated"] == stated
         assert sum(one.get("times", 1) for one in network["indicators"]) == stated
 
@@ -178,7 +170,7 @@ class TestAMappedFormat:
             "text",
         ]
         first, second = _view(report, ("upload", "generic"))["remote write"]["indicators"]
-        assert first == {"values": {"j": "v"}, "act": INDICATOR_ACT_NOT_STATED} and second == {}
+        assert first == {"values": {"j": "v"}} and second == {}
 
 
 class TestAsBefore:

@@ -3,29 +3,39 @@
 - **A process is known by the id its sandbox writes, under either name.** For a report that writes
   `process_id` and `parent_id`, as CAPE's does, the process view, the neutral report, and the
   registry and mutex views now state each process's id and its parent's, which read as none. A
-  registry row that changes a key names the processes that did; for the rows that only read or open
-  one, the answer says once how many each process is behind (`read_by`, `rows_read_only`).
+  registry row names the processes that did what it says; for the rows that only read or open a key,
+  the answer also says once how many each process is behind (`read_by`, `rows_read_only`), and where
+  one process is behind them all, only there. The console says "wrote to the registry" of a process
+  behind a write, no longer of one that only read.
 - **A command line the listing does not settle is said as such.** The line under the sample's
   commands counted a process whose parent's id several processes carry as "not attributed to the
   sample"; it now says that the listing does not say whether it is the sample's.
 - **A sample whose submission lost its connection is looked up, or said to be there twice.** CAPE is
   asked for its tasks of the file before the file is sent again, and the one the submission made is
-  gone on with. A generic REST sandbox names no such call: the file is sent once more, and the run's
-  record says that a second task may exist (`submission_note`). A submission no connection was made
-  for sent nothing: it is waited for and made again, and Triage's samples are no longer searched for
-  it, where another process's sample of the same file could be taken for this run's.
+  gone on with: each submission sends a random text in CAPE's `custom` field, by which its task is
+  known, and where a task gives no text back, only one whose whole form agrees with the sent one is
+  taken for it. A generic REST sandbox names no such call: the file is sent once more. Whenever a
+  file is sent once more after a submission that was sent, to any sandbox, Triage included, the
+  run's record says that a second task may exist (`submission_note`); a job cancelled meanwhile
+  sends nothing again. A submission no connection was made for sent nothing: it is waited for and
+  made again, and Triage's samples are no longer searched for it, where another process's sample of
+  the same file could be taken for this run's.
 - **A renamed copy of the submitted file runs the sample.** A process whose whole image path is one the
   report lists a dropped file with the submitted digest at is the sample's, and so is what it
-  started, also where a service or a scheduled task started it. A file name alone says nothing.
+  started, also where a service or a scheduled task started it. A file name alone says nothing, and
+  where only such copies are known, nothing is said of the other processes.
 - **An address a sandbox lists as contacted without a flow is shown as one.** It is a host row with its
-  country and AS number that says no flow reaches it, and the words for an address without a flow
-  row say that a missing row does not mean there was no contact.
+  country and AS number that says no flow, of any protocol, reaches it. The pack's capture line says
+  once that a missing flow row does not mean there was no contact, and the report's indicator table
+  says once on such a row that no flow row reaches it.
 - **What a sandbox's fields leave open is said.** Times written as bare numbers say that their unit is
-  not stated, a family taken from the sandbox names the task it comes from, and a signature's value
-  without a description says that it does not tell written from opened.
+  not stated, a family taken from the sandbox names the task it comes from, and an answer that lists
+  a value whose source tells written from opened only in a description, and gives none, says so once
+  (`indicators_statement`).
 - **Launch arguments are read task by task.** Where a sandbox opened several tasks for one submission
-  and some ran the sample without the arguments, the run's record names them (`launch_by_task`), and
-  what such a task observed is no longer refused as a value the launch text supplied.
+  and some ran the sample without the arguments, the run's record names them (`launch_by_task`, with
+  how many more there are where a list is cut, `launch_by_task_cut`), and what such a task observed
+  is no longer refused as a value the launch text supplied.
 - **A technique tag that names no process is offered as that.** A sandbox signature that tags a
   technique and names no process says that whose act it describes is not stated, on its row, in the
   pack's line and in the judge's summary; the technique stays offered.
