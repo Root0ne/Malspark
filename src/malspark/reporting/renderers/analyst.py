@@ -101,6 +101,7 @@ from malspark.reporting.renderers.markdown import (
     _titled_format,
     _value_parts,
     _whole,
+    analysts_words,
     confidence_word,
     dropped_by,
     dropped_size_cell,
@@ -1773,7 +1774,7 @@ class _Analyst:
         summary = report.run_summary or {}
         profile = summary.get("profile") or {}
         analysts = [str(a) for a in profile.get("analysts") or []]
-        team = f" ({len(analysts)} analyst{'s' if len(analysts) != 1 else ''})" if analysts else ""
+        team = f" ({len(analysts)} analysts)" if len(analysts) > 1 else ""
         kind = _inline_safe(ident.file_type, plain=ctx.plain)
         # Said as it happened: a run stopped before its verdict stage had no judge and no
         # report model write (``verdict_not_assessed``).
@@ -1785,11 +1786,8 @@ class _Analyst:
         )
         said = (
             f"This report covers one file, {name} ({kind}, {ident.file_size_bytes:,} bytes), "
-            "submitted for analysis and examined by an automated team of language-model "
-            f"analysts{team} working over tool servers; {who}"
-            + ctx.sandbox_sentence()
-            + " A step or finding read from the code is marked assessed; one a sandbox watched "
-            "is marked observed."
+            f"submitted for analysis and examined by {analysts_words(report)}"
+            f"{team} working over tool servers; {who}" + ctx.sandbox_sentence() + self._marks_said()
         )
         lost = lost_tools_sentence(report, ctx)
         if lost:
@@ -1905,6 +1903,36 @@ class _Analyst:
 
     # -- 4. execution flow -------------------------------------------------
 
+    def _step_observed(self, step: Any) -> bool:
+        """Whether a step of the execution flow is printed as observed.
+
+        A step called observed that the voice check left standing, or that no sandbox
+        observation stands behind, is printed as assessed; the single-file report, which the
+        bundle prints, keeps the finding (T-555).
+        """
+        return (
+            step.voice == "observed"
+            and str(step.order) not in self.ctx.flow_findings
+            and self.ctx.sandbox_observed
+        )
+
+    def _marks_said(self) -> str:
+        """How the steps of the execution flow are marked, counted from the steps printed."""
+        steps = list(self.ta.execution_flow) if self.ta is not None else []
+        if not steps:
+            return ""
+        observed = sum(1 for step in steps if self._step_observed(step))
+        marks = [
+            f"{n} {'is' if n == 1 else 'are'} marked {words}"
+            for n, words in (
+                (observed, "observed in the sandbox"),
+                (len(steps) - observed, "assessed, the report model's reading of the evidence"),
+            )
+            if n
+        ]
+        whole = f"the {len(steps)} steps" if len(steps) > 1 else "the one step"
+        return f" Of {whole} of the execution flow, {' and '.join(marks)}."
+
     def flow(self) -> str:
         steps = list(self.ta.execution_flow) if self.ta is not None else []
         self._prints("execution_flow")
@@ -1924,15 +1952,7 @@ class _Analyst:
             edges = [f"    s{n} --> s{n + 1}" for n in range(1, len(labels))]
             lines.extend([*_fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid"), ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
-            # A step called observed that the voice check left standing, or that
-            # no sandbox observation stands behind, is printed as assessed; the
-            # single-file report, which the bundle prints, keeps the finding (T-555).
-            observed = (
-                step.voice == "observed"
-                and str(step.order) not in self.ctx.flow_findings
-                and self.ctx.sandbox_observed
-            )
-            mark = "observed" if observed else "assessed"
+            mark = "observed" if self._step_observed(step) else "assessed"
             said = f"{self._line(step.action, step.evidence_refs)} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])

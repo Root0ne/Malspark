@@ -231,9 +231,10 @@ def _routed(claim: Mapping[str, Any]) -> str:
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
-    A claim the mediator ruled on at the round limit, or one that stands beside
-    a later wording of it, also holds :data:`ROUTED_REF`, its evidence without
-    that note, which routes it; the composer renders the fields above alone.
+    A claim the mediator ruled on at the round limit, one that stands beside a
+    later wording of it, or one contested and not answered, also holds
+    :data:`ROUTED_REF`, its evidence without that note, which routes it; the
+    composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -262,11 +263,13 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             "agent": claim.agent,
             "label": claim.label,
         }
-        if claim.limit_rulings or claim.carried_beside:
-            # Routed by the evidence it had before the rulings, or the values of
-            # a later wording it stands beside, were noted.
+        if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
+            # Routed by the evidence it had before the rulings, the values of a later
+            # wording it stands beside, or the lines that contested it, were noted.
             row[ROUTED_REF] = _noted(
-                dataclasses.replace(claim, limit_rulings=(), carried_beside="")
+                dataclasses.replace(
+                    claim, limit_rulings=(), carried_beside="", carried_contested_by=()
+                )
             )
         return row
 

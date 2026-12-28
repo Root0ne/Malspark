@@ -334,14 +334,19 @@ def build_capability_matrix(
             # same: the analyst decided; the row says so.
             notes.append(retry_added_marker(min(retried)))
         carried = info.get("carried") or []
-        if carried and all(isinstance(r, int) for r, _beside in carried):
+        if carried and all(isinstance(r, int) for r, _beside, _contested in carried):
             # Every analyst claim naming it stands only because a revision
             # carried it forward unwritten, or beside a later wording that
             # names no such technique. Published all the same; the row says so.
             # Which claim is the later wording stands with the statement
             # itself; where one claim has none, the row speaks of those.
-            alone = [since for since, beside in carried if not beside]
-            notes.append(carried_marker(min(alone)) if alone else EARLIER_WORDING_ONLY_NOTE)
+            alone = [since for since, beside, _contested in carried if not beside]
+            contested = dict.fromkeys(
+                line for _since, beside, lines in carried if not beside for line in lines
+            )
+            notes.append(
+                carried_marker(min(alone), list(contested)) if alone else EARLIER_WORDING_ONLY_NOTE
+            )
         if tid.upper() in earlier and _no_source_of_this_run(row, bool(rows)):
             # An earlier run on this sample also reported it, and nothing of
             # this run stands behind it. Published by the same rules as any
@@ -869,11 +874,13 @@ def _collect_techniques(
                     getattr(claim, "added_by_retry_in_round", None) if unbacked else None
                 )
                 # The round from which a revision carried each claim naming it
-                # forward unwritten, or ``None``: a note on the row.
+                # forward unwritten, or ``None``, with the lines that contested
+                # it and were not answered: a note on the row.
                 row.setdefault("carried", []).append(
                     (
                         getattr(claim, "carried_since_round", None),
                         str(getattr(claim, "carried_beside", "") or ""),
+                        tuple(getattr(claim, "carried_contested_by", None) or ()),
                     )
                 )
                 # An id the catalogue does not have stays in the matrix and is

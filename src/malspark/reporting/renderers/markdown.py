@@ -107,6 +107,7 @@ from malspark.reporting.judge_reasons import (
     status_parts,
 )
 from malspark.reporting.ledger_projection import (
+    FIRST_DETONATION,
     FORM_URL,
     NO_HOST_FORMS,
     cell_network_values,
@@ -133,6 +134,7 @@ from malspark.reporting.models import (
     ConsolidatedIOC,
     DetectionRule,
     DraftNotBuilt,
+    DynamicBehavior,
     LimitationInventory,
     MalwareReport,
     PersistenceMechanism,
@@ -2817,7 +2819,7 @@ class MarkdownRenderer:
             # Said as it happened: the run stopped before its verdict stage, so
             # no judge stated a verdict or a bundle and no report model wrote.
             lines.append(
-                "This report was produced by an automated team of language-model analysts "
+                f"This report was produced by {analysts_words(report)} "
                 "working over tool servers, and is partial: "
                 f"{_one_line(report.verdict_not_assessed)}, so no judge stated a verdict "
                 "or a STIX bundle. What the run had produced when it stopped is shown. "
@@ -2826,8 +2828,8 @@ class MarkdownRenderer:
         else:
             stated, counted = _judge_bundle(summary)
             lines.append(
-                "This report was produced by an automated team of language-model analysts "
-                "working over tool servers. The analysts' claims were negotiated, a judge "
+                f"This report was produced by {analysts_words(report)} "
+                f"working over tool servers. {_debate_words(report)} judge "
                 f"stated the verdict{stated}, and a report model wrote the assessed prose."
                 f"{counted} Every tool call is in Appendix A. " + CUT_CELL_SENTENCE
             )
@@ -3793,6 +3795,39 @@ def _judge_bundle(summary: Mapping[str, Any]) -> tuple[str, str]:
     )
 
 
+def analysts_words(report: MalwareReport) -> str:
+    """Who examined the file: a team, or the one analyst of a run whose profile names one."""
+    profile = (report.run_summary or {}).get("profile")
+    named = profile.get("analysts") if isinstance(profile, dict) else None
+    if len(named or []) == 1:
+        return "one language-model analyst"
+    return "an automated team of language-model analysts"
+
+
+def debate_held(report: MalwareReport) -> bool | None:
+    """Whether the run held a round of debate, or ``None`` where the run does not say.
+
+    Read from the negotiation's own record: one that did not apply, or that ended with no
+    round completed, was no debate; one with no reason for its end was not recorded.
+    """
+    negotiation = (report.run_summary or {}).get("negotiation") or report.negotiation_summary
+    if not isinstance(negotiation, dict):
+        return None
+    rounds = negotiation.get("rounds_completed")
+    if isinstance(rounds, int) and not isinstance(rounds, bool) and rounds > 0:
+        return True
+    reason = str(negotiation.get("termination_reason") or "unknown")
+    return None if reason == "unknown" else False
+
+
+def _debate_words(report: MalwareReport) -> str:
+    """What came before the judge, up to the article of the sentence on the judge."""
+    held = debate_held(report)
+    if held is None:
+        return "A"
+    return "The analysts' claims were negotiated, a" if held else "No debate was held; a"
+
+
 def _objects(count: int) -> str:
     return "no object" if not count else f"{count} object{'' if count == 1 else 's'}"
 
@@ -3805,44 +3840,19 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
     rows: the rows of the sandbox's network view are others. Each is counted as held, whichever
     process it names (T-780), and the rows of ``file_operations`` by what the projection recorded
     each as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
-    of the dropped-files list is no file operation the record shows."""
-    from malspark.schemas.sandbox_report import MEMORY_DUMP
-
+    of the dropped-files list is no file operation the record shows. A run that read a further
+    detonation holds a report of each, counted for itself (:func:`_detonations_held`)."""
     out: list[str] = []
     dyn = report.dynamic
+    several = dyn is not None and bool(dyn.detonation_trees)
     if dyn is not None:
-
-        def processes(nodes: Iterable[ProcessNode]) -> int:
-            return sum(1 + processes(node.children) for node in nodes)
-
-        def operations(name: str) -> int:
-            return sum(
-                1
-                for op in dyn.file_operations
-                if isinstance(op, dict) and op.get("operation") == name
-            )
-
-        dropped, mutexes = operations("write"), operations("mutex")
-        regions = operations(MEMORY_DUMP)
-        counted = (
-            (processes(dyn.process_tree), "process", "processes"),
-            (len(printed_signatures(dyn.sandbox_signatures)), "signature", "signatures"),
-            (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
-            (regions, "memory region it dumped", "memory regions it dumped"),
-            (mutexes, "mutex name", "mutex names"),
-            (
-                len(dyn.file_operations) - dropped - regions - mutexes,
-                "file-operation row",
-                "file-operation rows",
-            ),
-            (len(dyn.registry_mods), "registry row", "registry rows"),
-        )
-        listed = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
         out.append(
-            f"a report is held listing {_joined(listed)}"
-            if listed
-            else "a report is held listing no process, signature, dropped-files row, mutex "
-            "name, file-operation row or registry row"
+            _detonations_held(dyn)
+            if several
+            else "a report is held listing "
+            + _sandbox_rows(
+                dyn.process_tree, dyn.sandbox_signatures, dyn.file_operations, dyn.registry_mods
+            )
         )
     net = report.network
     kinds = (
@@ -3856,8 +3866,78 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
         if (n := len({getattr(r, value) for r in rows if getattr(r, "source", None) == "sandbox"}))
     ]
     if sourced:
-        out.append(f"the source of {_joined(sourced)}")
+        over = " over all detonations" if several else ""
+        out.append(f"the source of {_joined(sourced)}{over}")
     return out
+
+
+def _sandbox_rows(
+    tree: list[ProcessNode],
+    signatures: list[SandboxSignature],
+    operations: list[dict[str, Any]],
+    registry: list[RegistryMod],
+) -> str:
+    """The rows of one sandbox report, counted by the list each comes from."""
+    from malspark.schemas.sandbox_report import MEMORY_DUMP
+
+    def processes(nodes: Iterable[ProcessNode]) -> int:
+        return sum(1 + processes(node.children) for node in nodes)
+
+    def of(name: str) -> int:
+        return sum(1 for op in operations if isinstance(op, dict) and op.get("operation") == name)
+
+    dropped, mutexes, regions = of("write"), of("mutex"), of(MEMORY_DUMP)
+    counted = (
+        (processes(tree), "process", "processes"),
+        (len(printed_signatures(signatures)), "signature", "signatures"),
+        (dropped, "row of its dropped-files list", "rows of its dropped-files list"),
+        (regions, "memory region it dumped", "memory regions it dumped"),
+        (mutexes, "mutex name", "mutex names"),
+        (
+            len(operations) - dropped - regions - mutexes,
+            "file-operation row",
+            "file-operation rows",
+        ),
+        (len(registry), "registry row", "registry rows"),
+    )
+    listed = [f"{n} {one if n == 1 else many}" for n, one, many in counted if n]
+    return _joined(listed) if listed else _NO_SANDBOX_ROW
+
+
+_NO_SANDBOX_ROW = (
+    "no process, signature, dropped-files row, mutex name, file-operation row or registry row"
+)
+
+
+def _detonations_held(dyn: DynamicBehavior) -> str:
+    """What the report of each detonation the run read lists, the job's own first.
+
+    A row several detonations observed is a row of each (``marks_of``). The registry rows are
+    read from the job's own detonation alone, so nothing is said of a further one's.
+    """
+    held = [
+        (FIRST_DETONATION, "the job's own", dyn.process_tree),
+        *(
+            (name, f"detonation {name.removeprefix('d')}", tree)
+            for name, tree in dyn.detonation_trees.items()
+        ),
+    ]
+    said = []
+    for name, which, tree in held:
+
+        def seen(row: Any, name: str = name) -> bool:
+            return any(mark.detonation == name for mark in marks_of(row))
+
+        rows = _sandbox_rows(
+            tree,
+            [row for row in dyn.sandbox_signatures if seen(row)],
+            [row for row in dyn.file_operations if seen(row)],
+            dyn.registry_mods if name == FIRST_DETONATION else [],
+        )
+        if rows == _NO_SANDBOX_ROW and name != FIRST_DETONATION:
+            rows = "no process, signature, dropped-files row, mutex name or file-operation row"
+        said.append(f"{which} listing {rows}")
+    return f"a report is held of each of {len(held)} detonations: {'; '.join(said)}"
 
 
 def _sandbox_held_sentence(report: MalwareReport) -> str:
@@ -6080,6 +6160,7 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
     # not listed: each is in the run summary and the evidence bundle.
     carried: dict[str, list[int]] = {}
     earlier: dict[str, int] = {}
+    contested: dict[str, int] = {}
     listed = []
     for row in rows:
         since = getattr(row, "carried_since_round", None)
@@ -6088,6 +6169,7 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         if isinstance(since, int) and not isinstance(since, bool) and since > 0:
             carried.setdefault(row.agent, []).append(since)
             earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
+            contested[row.agent] = contested.get(row.agent, 0) + bool(row.carried_contested_by)
         else:
             listed.append(row)
     for agent, rounds in carried.items():
@@ -6096,6 +6178,10 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
             if earlier[agent]
             else ""
         )
+        if contested[agent]:
+            beside = (
+                beside.rstrip(",") + f", {contested[agent]} of them contested and not answered,"
+            )
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
