@@ -2641,13 +2641,14 @@ _TRANSCRIPT_WORDS = frozenset(
     sandbox pcap
     """.split()
 )
-# The words that say a table's values are not indicators, or not known to be.
+# The words that say a table's values are not indicators, not known to be, or somebody else's.
 _DENYING_WORDS = frozenset(
     """
     not no non never without benign legitimate legit clean good safe trusted harmless false negative
     expected other decoy decoys ruled excluded exclude exclusions ignored ignore filtered rejected
     discarded dismissed removed skipped unrelated irrelevant unconfirmed unverified allowlist
-    allowlisted whitelist whitelisted allowed noise
+    allowlisted whitelist whitelisted allowed noise related similar previous reference references
+    sinkhole sinkholes sinkholed
     """.split()
 )
 # The kinds where an untyped cell is read as an address, a name or a URL: a

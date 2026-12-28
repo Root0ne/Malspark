@@ -6,8 +6,8 @@ how many different ones there are and how often the most frequent occurs. The
 dropped-files answer says it in one line before its rows, over the whole list
 whatever page is shown, and the pack's line says it too. An ordinary file
 type's extension is no appended ending. One found behind a known type is
-counted behind every other type too, and so is one like them where the files
-got different ones: no list of types is complete.
+counted behind every other type too, since no list of types is complete; one
+found nowhere else is not, however like them it is written.
 
 Every value is synthetic.
 """
@@ -107,21 +107,22 @@ class TestAnEndingBehindATypeNoListKnows:
         assert said.differs(unknown[0]) is (known is OWN)
 
     @pytest.mark.parametrize(
-        ("known", "name"),
+        "name",
         [
-            (OWN, "cache7731.data.q777zx"),
-            (OWN, "cache7731.data.007700"),
-            (OWN, "cache7731.docx.007700"),
-            (LETTERS, "cache7731.data.zqzxwv"),
+            # Written like the endings beside them, and names of the sample's own.
+            "cache7731.data.q777zx",
+            "HOW.TO.DECRYPT",
+            "example.update.zqzxwv",
+            "setup.log.202612",
+            "Example.Service.Helper",
         ],
     )
-    def test_one_of_its_own_is_counted_where_the_files_got_different_ones(
-        self, known: list[str], name: str
-    ) -> None:
-        assert endings_of([*known, name]).carrying == 13
-        assert endings_of(known).differs(name)
-        assert endings_of([*ONE, name]).carrying == 12
-        assert not endings_of([*ONE, name]).shares(name)
+    @pytest.mark.parametrize("known", [OWN, LETTERS, ONE])
+    def test_one_found_behind_no_known_type_is_not(self, known: list[str], name: str) -> None:
+        said = endings_of([*known, name])
+
+        assert said.carrying == 12
+        assert not said.differs(name) and not said.shares(name)
 
     @pytest.mark.parametrize(
         "name",

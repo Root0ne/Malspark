@@ -318,6 +318,8 @@ class TestAFileListedAsDropped:
         [
             "/usr/lib/libexample7731.so.1",
             "C:\\ProgramData\\Example7731.Service.Helper",
+            "C:\\Users\\Public\\HOW.TO.DECRYPT",
+            "C:\\Data\\example7731.update.qzzzwx",
             "C:\\Data\\example7731.tar.gz",
             "C:\\Data\\report7731.final.docx",
             "C:\\Data\\setup7731.x64.exe",
@@ -497,10 +499,9 @@ class TestANameInNoRule:
         ]
 
     @pytest.mark.parametrize("inner", ["data", "kdbx", "wprp"])
-    @pytest.mark.parametrize("ending", ["qz07wx", "qz77wx", "qzzzwx"])
-    def test_one_of_them_behind_a_type_on_no_list(self, inner: str, ending: str) -> None:
-        path = f"C:\\Data\\cache7731.{inner}.{ending}"
-        rows = (_dropped(one, "2") for one in _differing(30, letters=ending.isalpha()))
+    def test_one_of_them_behind_a_type_on_no_list(self, inner: str) -> None:
+        path = f"C:\\Data\\cache7731.{inner}.qz07wx"
+        rows = (_dropped(one, "2") for one in _differing(30))
         report = _report(NOTE, path, dropped=(_dropped(NOTE), _dropped(path, "3"), *rows))
 
         assert _file_rule(report)[2] == {path: ENDING_DIFFERS}

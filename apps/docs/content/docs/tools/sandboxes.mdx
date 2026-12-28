@@ -267,9 +267,7 @@ pack's dropped-files line says the same. The names are read twice. First an
 ending behind a known file type counts, unless it is a file type
 (`archive.tar.gz`) or digits alone (`example.so.1`); `.lock`, `.key`, `.old` and
 `.part` count there like any other. Then every file that carries one of the
-endings found counts, whatever type stands before it, and where the files got
-different ones, so does a file whose ending is written like one of them: as
-long, and alike in whether it holds digits and whether it holds capitals.
+endings found counts, whatever type stands before it.
 
 The dropped-files view lists what the sandbox dumped while the sample ran, by
 any process of the guest: files, and on some sandboxes memory regions too. A

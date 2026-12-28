@@ -10,10 +10,10 @@ An ending is appended where it stands behind a complete name of a known file
 type and is no file type itself (:func:`appended_ending`): ``archive.tar.gz``
 ends in a type, ``lib.so.1`` in a version and ``Vendor.Service.Helper`` is one
 dotted name. No list of types is complete, so the names are read twice
-(:func:`endings_of`): behind a type no list knows, an ending the first reading
-found is appended too, and so is one written like them where the files got
-different ones. A few files say nothing yet (:data:`DECIDING_FILES`). Linear in
-the names.
+(:func:`endings_of`): an ending the first reading found is appended behind a type
+no list knows too. One that stands behind such types alone is not known for one:
+it may be a dotted name of the sample's own. A few files say nothing yet
+(:data:`DECIDING_FILES`). Linear in the names.
 """
 
 from __future__ import annotations
@@ -78,21 +78,12 @@ def appended_ending(name: str) -> str:
     return ending.lower() if known else ""
 
 
-def _form(name: str) -> tuple[int, bool, bool]:
-    """What the endings one program makes up share, read off that of ``name``: their length, and
-    whether they hold digits and capitals."""
-    _, ending = _extensions(name)
-    return len(ending), any(map(str.isdigit, ending)), any(map(str.isupper, ending))
-
-
 @dataclass(frozen=True)
 class AppendedEndings:
     """How many of ``files`` recorded files carry each appended ending."""
 
     files: int = 0
     counts: Counter[str] = field(default_factory=Counter)
-    # The forms of the endings behind a known type, where the files got different ones.
-    forms: frozenset[tuple[int, bool, bool]] = frozenset()
 
     @property
     def carrying(self) -> int:
@@ -112,17 +103,10 @@ class AppendedEndings:
         return len(self.counts) >= DECIDING_FILES and self.most * 2 <= self.carrying
 
     def of(self, name: str) -> str:
-        """The appended ending ``name`` carries, read beside these files, or ``""``.
-
-        Whatever stands before it, one of theirs is one and so is, where each
-        file may have its own, one of their form (:func:`_form`): digits alone
-        too, since an ending made up at random may hold nothing else.
-        """
-        _, ending = _extensions(name)
-        folded = ending.lower()
-        if folded in self.counts or (_form(name) in self.forms and not _is_type(ending)):
-            return folded
-        return appended_ending(name)
+        """The appended ending ``name`` carries, read beside these files, or ``""``:
+        one of theirs is one, whatever stands before it."""
+        ending = _extensions(name)[1].lower()
+        return ending if ending in self.counts else appended_ending(name)
 
     def differs(self, name: str) -> bool:
         """Whether ``name`` carries an appended ending, and the files got different ones."""
@@ -163,6 +147,4 @@ def endings_of(names: Iterable[str]) -> AppendedEndings:
         return Counter(ending for name in listed if (ending := ending_of(name)))
 
     first = AppendedEndings(len(listed), _counted(appended_ending))
-    if first.none_common:
-        first = replace(first, forms=frozenset(_form(n) for n in listed if appended_ending(n)))
     return replace(first, counts=_counted(first.of))
