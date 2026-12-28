@@ -2518,10 +2518,13 @@ def _name_terms(technique_id: str, attck: Any) -> tuple[str, set[str], set[str]]
 # ties an id to its commands, calls and artefacts writes for it. Two sources
 # carry such words: the technique cards' requirements and indicators
 # (``data/attck_technique_cards.json``) and the API catalogue's rule for each
-# technique it maps (``data/api_attck_map_v1.json``). The vendored ATT&CK table
-# holds a technique's name, tactics and platforms only: no description, no
-# detection text, no procedure examples, no data sources; the capa rules are
-# downloaded beside the repository, not vendored. Two more are read beside them
+# technique it maps (``data/api_attck_map_v1.json``). A third holds them for
+# every technique, the names the catalogue's own description and detection text
+# write (``data/attck_technique_words.json``, :func:`_catalogue_names`); it is
+# weighed among itself, since most words of a card are in the texts of many of
+# the catalogue's families and would weigh nothing beside them. Procedure
+# examples are not read, and the capa rules are downloaded beside the
+# repository, not vendored. Two more are read beside them
 # (``_tied_words_by_id``): what the shipped string rules that assert an id match
 # (``data/yara_ttp_rules.yaml``) and what another technique's card tells it apart
 # by ("a program loads the module through LoadLibrary"), and the calls the API
@@ -2543,6 +2546,9 @@ def _name_terms(technique_id: str, attck: Any) -> tuple[str, set[str], set[str]]
 # opposite of the technique and is left out too.
 _PROCEDURE_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _PROCEDURE_SHAPE_RE = re.compile(r"[a-z][A-Z]|_")
+# What makes a program and the word after it one command line ("vssadmin delete",
+# "schtasks.exe /create"): the word, and before it the sign of a switch, if any.
+_COMMAND_ARGUMENT_RE = re.compile(r"(?:\.exe)?[\"'`]?[ \t]+(--?|/)?([A-Za-z][A-Za-z0-9_-]+)")
 # A phrase of a card or rule that says what the technique is not: from a
 # negating word to the end of its clause.
 _NEGATED_PHRASE_RE = re.compile(r"\b(?:without|instead\s+of|not|never)\b[^,;.()]*", re.IGNORECASE)
@@ -2622,6 +2628,9 @@ class ProcedureWords:
     # its plain name (:func:`_call_name`).
     markers: frozenset[str] = frozenset()
     calls: frozenset[str] = frozenset()
+    # The command lines the catalogue's text writes for it, each a program and the
+    # word after it ("vssadmin delete").
+    commands: frozenset[tuple[str, str]] = frozenset()
 
     def places(self, text: str) -> list[tuple[int, int]]:
         """Where ``text`` names one of these, in the same shape the source writes them:
@@ -2630,7 +2639,8 @@ class ProcedureWords:
         something run or called (``_run_or_called``): "the kill list holds
         wmic.exe" and "the hash table holds NtUnmapViewOfSection" name objects. A
         marker counts as an identifier does, a call the API catalogue lists only
-        where the sentence writes it as called."""
+        where the sentence writes it as called, and a command line wherever it is
+        written: it is what is run."""
         found: list[tuple[int, int]] = []
         for match in _PROCEDURE_WORD_RE.finditer(text):
             word = match.group(0)
@@ -2648,6 +2658,9 @@ class ProcedureWords:
                     found.append(match.span())
             elif lowered in self.programs and _run_or_called(text, match):
                 found.append(match.span())
+            argument = _COMMAND_ARGUMENT_RE.match(text, match.end()) if self.commands else None
+            if argument and (lowered, argument.group(2).lower()) in self.commands:
+                found.append((match.start(), argument.end()))
         return found
 
 
@@ -2887,13 +2900,27 @@ def procedure_word_families() -> dict[str, int]:
     return {word: count for word, count in families.items() if word in written}
 
 
+def _catalogue_names(technique_id: str) -> tuple[str, ...]:
+    """The identifiers, programs and command lines the catalogue's own text writes for
+    ``technique_id``, for its parent and, for a parent, for its sub-techniques: a
+    sentence that describes a sub-technique describes its parent. The file holds only
+    those at most ``PROCEDURE_WORD_MAX_FAMILIES`` of its families write."""
+    from malspark.memory.technique_words import load_words
+
+    held = load_words()
+    return tuple(
+        name for one in _described_ids(technique_id) if one in held for name in held[one].names
+    )
+
+
 @cache
 def procedure_words(technique_id: str) -> ProcedureWords:
     """The procedure words a claim may name ``technique_id`` by, built once per id.
 
     The id's own words and, for a sub-technique, its parent's (as the name check
     reads the parent's name), each written for at most
-    ``PROCEDURE_WORD_MAX_FAMILIES`` technique families.
+    ``PROCEDURE_WORD_MAX_FAMILIES`` technique families; and the names the
+    catalogue's own text writes for it (:func:`_catalogue_names`).
     """
     words, families = _procedure_words_by_id()
     tid = str(technique_id or "").strip().upper()
@@ -2909,11 +2936,19 @@ def procedure_words(technique_id: str) -> ProcedureWords:
         kept = {w for w in own_programs if families.get(w, 0) <= PROCEDURE_WORD_MAX_FAMILIES}
         programs |= kept
         called |= own_called & kept
+    for name in _catalogue_names(tid):
+        if " " not in name:
+            (identifiers if _PROCEDURE_SHAPE_RE.search(name) else programs).add(name.lower())
     modules = _module_exports() if called else {}
     tied = [_tied_words_by_id().get(one, (frozenset(), frozenset())) for one in ids]
     return ProcedureWords(
         markers=frozenset().union(*(markers for markers, _calls in tied)),
         calls=frozenset().union(*(calls for _markers, calls in tied)),
+        commands=frozenset(
+            (program, argument)
+            for program, _space, argument in (n.partition(" ") for n in _catalogue_names(tid))
+            if argument
+        ),
         identifiers=frozenset(w + s for w in identifiers for s in _CALL_SPELLINGS),
         programs=frozenset(programs),
         exports=frozenset(
@@ -3001,7 +3036,10 @@ def name_stem_families() -> dict[str, int]:
 # writes for one technique, not two words gathered from several. One word alone
 # is not enough: a card names the objects it acts on (a file's "header" under
 # Masquerade File Type), and a sentence names the same object for another
-# reason.
+# reason. Two further sets are read by the same rule, each weighed among itself:
+# what is read beside each card (:func:`_wider_phrases_by_id`) and, for every
+# technique, the content words of the catalogue's own description and detection
+# text (``data/attck_technique_words.json``, :func:`_catalogue_phrases_by_id`).
 DESCRIPTION_STEMS_NEEDED = 2
 DESCRIPTION_WEIGHT_NEEDED = Fraction(1)
 
@@ -3174,19 +3212,58 @@ def _wider_description_phrases(technique_id: str) -> tuple[dict[str, Fraction], 
     return _weighed_phrases(technique_id, *_wider_phrases_by_id())
 
 
+@lru_cache(maxsize=1)
+def _catalogue_phrases_by_id() -> tuple[
+    dict[str, tuple[frozenset[str], ...]], dict[str, dict[str, int]]
+]:
+    """Every technique id's content words in the catalogue's own text, as one set of
+    stems, and per ATT&CK domain how many technique families write each: the same
+    behaviour in another matrix is no other behaviour. Read once."""
+    from malspark.memory.attck_loader import domain_of
+    from malspark.memory.technique_words import load_words
+
+    phrases: dict[str, tuple[frozenset[str], ...]] = {}
+    families: dict[str, dict[str, set[str]]] = {}
+    for technique_id, row in load_words().items():
+        stems = frozenset(_description_stem(word) for word in row.words)
+        phrases[technique_id] = (stems,) if stems else ()
+        written = families.setdefault(domain_of(technique_id) or "", {})
+        for stem in stems:
+            written.setdefault(stem, set()).add(_family(technique_id))
+    return phrases, {
+        domain: {stem: len(found) for stem, found in written.items()}
+        for domain, written in families.items()
+    }
+
+
+@cache
+def _catalogue_description_phrases(technique_id: str) -> tuple[dict[str, Fraction], ...]:
+    """:func:`description_phrases` over the words of the catalogue's own description and
+    detection text (``data/attck_technique_words.json``), weighed among themselves."""
+    from malspark.memory.attck_loader import domain_of
+
+    phrases, families = _catalogue_phrases_by_id()
+    return _weighed_phrases(technique_id, phrases, families.get(domain_of(technique_id) or "", {}))
+
+
+def _described_ids(technique_id: str) -> list[str]:
+    """The ids whose words describe ``technique_id``: its own, a sub-technique's parent's,
+    a parent's sub-techniques'."""
+    from malspark.memory.attck_loader import sub_technique_entries
+
+    tid = str(technique_id or "").strip().upper()
+    if "." in tid:
+        return [tid, _family(tid)]
+    return [tid, *(entry.technique_id for entry in sub_technique_entries(tid))]
+
+
 def _weighed_phrases(
     technique_id: str,
     phrases_by_id: Mapping[str, tuple[frozenset[str], ...]],
     families: Mapping[str, int],
 ) -> tuple[dict[str, Fraction], ...]:
-    from malspark.memory.attck_loader import sub_technique_entries
-
-    tid = str(technique_id or "").strip().upper()
-    ids = [tid, _family(tid)] if "." in tid else [tid]
-    if "." not in tid:
-        ids.extend(entry.technique_id for entry in sub_technique_entries(tid))
     found: list[dict[str, Fraction]] = []
-    for one in ids:
+    for one in _described_ids(technique_id):
         for phrase in phrases_by_id.get(one, ()):
             weighed = {
                 stem: Fraction(1, families[stem])
@@ -3237,7 +3314,11 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
     weight (see above). A word of the technique's tactic (:data:`_TACTIC_ACT_STEMS`)
     counts beside one of the technique's own.
     """
-    phrases = (*description_phrases(technique_id), *_wider_description_phrases(technique_id))
+    phrases = (
+        *description_phrases(technique_id),
+        *_wider_description_phrases(technique_id),
+        *_catalogue_description_phrases(technique_id),
+    )
     if not phrases:
         return False
     acts = _tactic_act_stems(technique_id)
@@ -3408,16 +3489,32 @@ def _names_a_procedure(text: str, technique_id: str, stems: Collection[str]) -> 
     )
 
 
+@cache
+def _short_names(technique_id: str) -> frozenset[str]:
+    """The short forms the catalogue's text gives the technique's name and, for a
+    sub-technique, its parent's, as it writes them: "WMI" is a word of the name."""
+    from malspark.memory.technique_words import load_words
+
+    held = load_words()
+    tid = str(technique_id or "").strip().upper()
+    return frozenset(
+        short for one in {tid, _family(tid)} if one in held for short in held[one].short
+    )
+
+
 def _shares_a_name_term(text: str, technique_id: str, attck: Any) -> bool:
     """Whether ``text`` shares a term with the technique's capability terms, catalogue
-    name or tactic phrase, or writes enough of the words the vendored data
-    describes it with (:func:`described_by_its_words`)."""
+    name (its short form too) or tactic phrase, or writes enough of the words the
+    vendored data describes it with (:func:`described_by_its_words`)."""
     _name, stems, forms = _name_terms(technique_id, attck)
+    short = _short_names(technique_id)
     pattern = behaviour_pattern(technique_id, attck)
     return (
         (pattern is not None and pattern.search(text) is not None)
         or any(
-            _stem(word) in stems or word.lower() in forms
+            _stem(word) in stems
+            or word.lower() in forms
+            or not short.isdisjoint((word, word.removesuffix("s")))
             for word in re.findall(r"[A-Za-z0-9]+", text)
             if len(word) >= 3
         )
@@ -3453,7 +3550,10 @@ def claim_does_not_describe_violation(
     weighed by how few technique families write them, its sub-techniques'
     words read for a parent ("strings XOR-encoded, decoded at run time from
     their blobs" under Obfuscated Files or Information;
-    :func:`described_by_its_words`). And so does one that cites an entry whose
+    :func:`described_by_its_words`). Both read the catalogue's own words for
+    every technique too (``memory.technique_words``: "vssadmin delete" under
+    Inhibit System Recovery), and the name counts in the short form the
+    catalogue gives it ("WMI"). And so does one that cites an entry whose
     row names the technique (``rows``) and says in its own words what the row
     is called (:func:`said_by_a_cited_row`). Only a sentence that shares none of
     them is a finding, once: "accesses the PEB to bypass sandboxing" under OS

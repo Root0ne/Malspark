@@ -842,12 +842,19 @@ overwrites, names the ids a previous release had, the release that retired them
 and, where the bundle states one, the id that revoked them — so an older
 report's `T1562.001` is reported as retired rather than as an invented id, and
 the data builders can retarget it mechanically.
+`data/attck_technique_words.json`, written by the same script from the same
+bundles, holds for each technique the words the catalogue's description and
+detection text use for how it is done: the identifiers, programs and command
+lines few technique families write, the content words few of them write, and the
+short form the text gives the technique's own name. It holds no sentence of the
+catalogue and nothing of its procedure examples; only the check that asks
+whether a claim describes its technique reads it.
 `src/malspark/memory/attck_loader.py` downloads and caches each domain's STIX
 bundle under `~/.cache/malspark/attck/` (or `MALSPARK_ATTCK_CACHE`) for the ranked
 index alone — `tools.knowledge.resolve_technique` and the alignment gate — and
 consults it for platforms only when a real id is missing from the vendored
 table. Enterprise is required; Mobile and ICS are additive, and a box that can
-reach neither keeps working with a narrower catalog. Regenerate all three files
+reach neither keeps working with a narrower catalog. Regenerate all four files
 with `uv run python scripts/knowledge/prepare_attck_malware_fixtures.py`.
 
 A failed index build is remembered for `validation.index_retry_seconds`

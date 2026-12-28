@@ -14,7 +14,7 @@ from pathlib import Path
 
 import pytest
 
-from malspark.memory import attck_loader
+from malspark.memory import attck_loader, technique_words
 
 
 @pytest.fixture(autouse=True)
@@ -191,12 +191,13 @@ class TestTheVendoredTechniqueTable:
         assert attck_loader.tactic_entry("enterprise", "not-a-tactic") is None
         assert attck_loader.tactic_entry("enterprise", "") is None
 
-    def test_the_three_vendored_files_say_which_release_they_came_from(self) -> None:
+    def test_the_vendored_files_say_which_release_they_came_from(self) -> None:
         versions = set()
         for path in (
             attck_loader.VALID_IDS_FILE,
             attck_loader.TECHNIQUES_FILE,
             attck_loader.RETIRED_IDS_FILE,
+            technique_words.WORDS_FILE,
         ):
             raw = json.loads(path.read_text(encoding="utf-8"))
             versions.add(raw["_meta"]["attck_version"])

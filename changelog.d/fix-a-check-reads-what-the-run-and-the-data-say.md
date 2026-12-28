@@ -7,6 +7,10 @@
   match; and what other technique cards say of it. "Loads its modules with
   LoadLibrary" is no longer asked under Shared Modules. A claim that only repeats
   a rule's tag is still asked. The judge's technique question reads the same.
+  For every technique the check also reads the words ATT&CK's own description and
+  detection text use for how it is done, stored without a sentence of them in
+  `data/attck_technique_words.json`: "vssadmin delete" is no longer asked under
+  Inhibit System Recovery, nor "WMI" under Windows Management Instrumentation.
 - **A technique claim may cite any entry the run issued.** An entry another
   agent's call produced is the run's evidence, and a technique claim citing it is
   no longer told that it cites none. An id cited in brackets in the claim's

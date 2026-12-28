@@ -383,9 +383,15 @@ decide.
    behaviour was not seen, run or used ("imported but never referenced", "but
    no request was seen"), which ends at a full stop, a semicolon or a "but" after
    those words ("the caller is not read, but it calls ..."): those are asked the does-not-describe question as
-   before, and the absence question reads only what it read before. The vendored
-   ATT&CK table holds names, tactics and platforms only, so the catalogue's
-   descriptions, detection text and procedure examples are not read, and the
+   before, and the absence question reads only what it read before. The
+   catalogue's own words are read for every technique
+   (`data/attck_technique_words.json`, built from its description and detection
+   text; no sentence of them is stored): the identifiers, programs and command
+   lines that at most two technique families write, a command line wherever the
+   sentence writes it (`vssadmin delete` under Inhibit System Recovery), and the
+   short form the text gives the technique's own name (`WMI`). They are weighed
+   among themselves, since most words of a card are in the texts of many of the
+   catalogue's families. The catalogue's procedure examples are not read, and the
    capa rules are downloaded beside the repository, not vendored. The words
    are built once per technique.
    A sentence also describes its technique by the plain words the vendored
@@ -413,7 +419,10 @@ decide.
    each id's own texts, a wider set is read, weighed among the wider sets: what
    another technique's card says tells the id apart, and the words joined in
    the calls the API catalogue lists for it (`GetLogicalDrives`: "logical",
-   "drive"). The words an identifier of the sentence joins are read as its words
+   "drive"). A third set, by the same rule, is the content words of the
+   catalogue's own description and detection text for every technique, weighed
+   among themselves within the id's ATT&CK domain. The words an identifier of the
+   sentence joins are read as its words
    (`SeRestorePrivilege` writes "privilege"), and under a discovery technique
    "enumeration" counts as a second word beside one of the technique's own.
    A sentence also describes its technique where the claim cites an entry of
