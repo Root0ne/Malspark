@@ -330,7 +330,9 @@ and the console's Network page show that some addresses were withheld for size. 
 every top-level block no path starts in as a `report.<block>` channel, whole: a
 list's items are its rows as they are, any other block is one row. The analyst
 reads these through `sandbox_channels` and the pack's channels section, and
-nothing is concluded from them for the analyst. A kept block is held once, by
+nothing is concluded from them for the analyst. A report with no channels part, a
+section that holds nothing, and a list of `sandbox_services_and_tasks` whose own
+parts the report lacks are named under `absent`, never answered as empty. A kept block is held once, by
 reference to the parsed report, never copied or wrapped row by row, and the
 document writes each value out once.
 

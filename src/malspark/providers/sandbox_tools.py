@@ -388,6 +388,8 @@ def sandbox_report_section(
             "sections": sorted(str(k) for k in report),
         }
     value = report[key]
+    if value is None:
+        return {"section": key, **_absent(key)}
     if isinstance(value, list):
         rows, meta = _page(value, offset, limit)
         return {
@@ -2275,7 +2277,22 @@ def sandbox_services_and_tasks(
                 services.append(name)
     deduped_services = list(dict.fromkeys(services))
     out: dict[str, Any] = {"total": len(deduped_services) + len(tasks) + len(commands)}
+    # A list whose own parts the report does not hold is named absent, never answered empty.
+    sources = {
+        "services": ("summary.created_services", "summary.started_services", "calls"),
+        "tasks": ("summary.executed_commands",),
+        "commands": ("summary.executed_commands",),
+    }
+    absent = {
+        key: parts
+        for key, parts in sources.items()
+        if _absent_of(report, *parts, normalised_by=normalised_by)
+    }
+    if absent:
+        out.update(_absent(*dict.fromkeys(part for parts in absent.values() for part in parts)))
     for key, rows in (("services", deduped_services), ("tasks", tasks), ("commands", commands)):
+        if key in absent:
+            continue
         page, meta = _page(rows, offset, limit)
         out[key] = page
         if meta:
@@ -2295,13 +2312,14 @@ def sandbox_channels(
     ``android.permissions``, ``linux.systemd``, ``macos.launchd`` and whatever
     else a sandbox has to say that the report's other parts have no home for.
     Called with no name it lists what exists, which is how an agent discovers a
-    channel it did not know to ask for.
+    channel it did not know to ask for. A report with no channels part is answered
+    as one that does not hold it, whichever channel is asked for.
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
     channels = place(report, "channels")
     if not isinstance(channels, dict):
-        return {"channels": [], "rows": []}
+        return _absent("channels")
     available = sorted(str(k) for k in channels)
     key = str(name).strip()
     if not key:
