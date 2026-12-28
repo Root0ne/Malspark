@@ -114,6 +114,14 @@ migrating: the release built is the one after that image's, which changes no
 on-disk format, so buckets, objects, versions, policies and object lock
 settings read unchanged.
 
+## A stack that runs Redis 7
+
+The stack now runs `redis:8-alpine`. It starts on the same `redis_data` volume
+and reads what Redis 7 wrote: queued jobs, kept results, event streams and
+counters stay, with the time each has left. This goes one way: once Redis 8 has
+rewritten its files, Redis 7 no longer starts on them. Going back needs a copy
+of the volume from before the upgrade, or an empty volume.
+
 ## From an environment-file deployment
 
 Settings are not imported from a `.env` deployment. To move one, enter its

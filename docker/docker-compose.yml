@@ -92,10 +92,10 @@ services:
       retries: 5
 
   # ─────────────────────────────────────────────
-  # Redis 7 — Task queue, PubSub, cache
+  # Redis 8 — Task queue, PubSub, cache
   # ─────────────────────────────────────────────
   redis:
-    image: redis:7-alpine@sha256:c5d34a98396a4775e223c74e929162c35c5a2182901ba26b50ade939941ce14b
+    image: redis:8-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
     container_name: malspark-redis
     restart: unless-stopped
     command:
