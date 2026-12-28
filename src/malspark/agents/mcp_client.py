@@ -27,7 +27,7 @@ from typing import Any, cast
 from anyio import BrokenResourceError, ClosedResourceError, EndOfStream
 from anyio.abc import ObjectReceiveStream
 from langchain_core.tools import BaseTool
-from mcp import ClientSession, StdioServerParameters
+from mcp import ClientSession, McpError, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from pydantic import Field, ValidationError
 
@@ -303,6 +303,10 @@ SESSION_TERMINATED = 32600
 _PROCESS_LOOK_SECONDS = 0.1
 _LAST_OUTPUT_SECONDS = 2.0
 
+# How long a server is given to answer a ping once the process it was started
+# as has ended: one that is there and idle answers at once.
+_PING_SECONDS = 3.0
+
 
 def _process_behind(transport: Any) -> Any | None:
     """The process an entered ``stdio_client`` runs, or ``None`` where it cannot be found.
@@ -327,6 +331,20 @@ def _has_ended(process: Any) -> bool:
     """Whether ``process`` itself ended, whatever still holds the streams it had."""
     popen = getattr(process, "popen", None)
     return (process.returncode if popen is None else popen.poll()) is not None
+
+
+async def _answers_a_ping(session: Any) -> bool:
+    """Whether a server still answers on ``session``, be it with an error or no valid result.
+
+    ``False`` where no answer came in time or the ping could not be written.
+    """
+    try:
+        await asyncio.wait_for(session.send_ping(), _PING_SECONDS)
+    except (McpError, ValidationError):
+        return True
+    except Exception:  # noqa: BLE001 — whatever kept the answer away, none came
+        return False
+    return True
 
 
 def _with_paths_now(value: Any, now: Mapping[str, str]) -> Any:
@@ -897,10 +915,15 @@ class MCPLangChainToolkit:
         process the server started can hold open long after it: every call
         would then wait out its clock on a server that is gone. What the
         server had written is read out first, and the calls it answered with
-        it keep their answers. Asked by looking, since waiting for the process
-        waits for its streams too on some versions of the event loop. A task
-        of its own that no call waits for: should it fail, the connection goes
-        on unwatched.
+        it keep their answers. A launcher ends too, and the server it started
+        goes on with the streams: one that answers a ping then is left alone,
+        and the end of its output is what says that it is gone. A server that
+        does nothing else while a call is under way does not answer in time,
+        and its connection is ended as that of one that is gone.
+
+        Asked by looking, since waiting for the process waits for its streams
+        too on some versions of the event loop. A task of its own that no call
+        waits for: should it fail, the connection goes on unwatched.
         """
         while not _has_ended(process):
             await asyncio.sleep(_PROCESS_LOOK_SECONDS)
@@ -908,7 +931,8 @@ class MCPLangChainToolkit:
         while quiet < 2 and time.monotonic() < until and not incoming.ended:
             await asyncio.sleep(_PROCESS_LOOK_SECONDS)
             quiet, seen = (quiet + 1 if incoming.received == seen else 0), incoming.received
-        if incoming.ended:
+        serves = not incoming.ended and await _answers_a_ping(session)
+        if serves or incoming.ended:
             return
         incoming.ended = True
         logger.warning(

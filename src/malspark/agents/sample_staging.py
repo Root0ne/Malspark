@@ -342,6 +342,12 @@ async def stage_sample(
     earlier = _STAGED.get((str(job_id), server_key))
     if earlier is not None and earlier.digest == digest:
         _note_where(job_id, server_key, earlier.path, path)
+    elif earlier is not None and (str(job_id), server_key) in _MOVED:
+        # Another file: a path that named the one before it, wherever that one
+        # was moved, is the new one's or nobody's now. The one before it is
+        # uploaded again should it be asked for.
+        del _MOVED[(str(job_id), server_key)]
+        _CACHE.pop((job_id, server_key, earlier.digest), None)
     _STAGED[(str(job_id), server_key)] = _Staged(sample_path, digest, path, stagings)
     return path
 

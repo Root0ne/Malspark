@@ -4,7 +4,7 @@ The tools an agent holds stay the objects they were and read the session when
 they are called, so the agent notices one failed call and no more. What the
 server lists and says of itself is read again, and a file it takes somewhere else
 is used there. A server whose process ended is noticed while a process it started
-still holds its output. Callers that
+still holds its output, and one whose launcher ended goes on being used. Callers that
 find the server gone together cause one attach. A server that does not come
 back is rested by its breaker as any failing one is. What was open on the old
 process is opened again, or its note is dropped, never assumed.
@@ -30,12 +30,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from anyio import BrokenResourceError
 from mcp import McpError
 from mcp.client.stdio import StdioServerParameters, stdio_client
 from mcp.types import ErrorData
 
 from malspark.agents.mcp_client import (
     SESSION_TERMINATED,
+    MCPLangChainToolkit,
     _has_ended,
     _process_behind,
     _session_unusable,
@@ -83,8 +85,9 @@ def arrived() -> str:
     return "arrived"
 
 @mcp.tool()
-def leave_with_a_child() -> str:
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+def leave_with_a_child(input_too: bool = True) -> str:
+    sleeps = [sys.executable, "-c", "import time; time.sleep(60)"]
+    child = subprocess.Popen(sleeps, stdin=None if input_too else subprocess.DEVNULL)
     (here / "child").write_text(str(child.pid))
     os._exit(0)
 
@@ -111,8 +114,10 @@ def open_program(path: str) -> str:
 @mcp.tool()
 async def slow() -> str:
     (here / "slow").touch()
-    await anyio.sleep(120)
-    return "late"
+    with anyio.move_on_after(120):
+        while not (here / "go-on").exists():
+            await anyio.sleep(0.05)
+    return f"late {os.getpid()}"
 
 @mcp.tool()
 def put_sample(filename: str, content_b64: str, sha256: str = "") -> str:
@@ -123,6 +128,15 @@ def put_sample(filename: str, content_b64: str, sha256: str = "") -> str:
 for hidden in HIDDEN:
     mcp.remove_tool(hidden)
 mcp.run(transport="streamable-http" if port else "stdio")
+"""
+# Starts the server on its own streams, and ends once a call of ``slow`` is under way.
+LAUNCHER = """
+import subprocess, sys, time
+from pathlib import Path
+
+subprocess.Popen([sys.executable, *sys.argv[1:]], stdin=sys.stdin, stdout=sys.stdout)
+while not (Path(sys.argv[2]) / "slow").exists():
+    time.sleep(0.05)
 """
 PATH = "/samples/a.bin"
 
@@ -146,9 +160,9 @@ def _bounded(scenario: Any, seconds: float = 60.0) -> Any:
     return box["result"]
 
 
-def _script(folder: Path) -> Path:
-    script = folder / "server.py"
-    script.write_text(SOURCE, encoding="utf-8")
+def _script(folder: Path, name: str = "server.py", source: str = SOURCE) -> Path:
+    script = folder / name
+    script.write_text(source, encoding="utf-8")
     return script
 
 
@@ -163,16 +177,18 @@ async def _until(true: Callable[[], bool]) -> None:
 class _Kit:
     """The server attached for one agent, and what it left on disk."""
 
-    def __init__(self, here: Path, *others: Path, url: str = "") -> None:
+    def __init__(self, here: Path, *others: Path, url: str = "", launcher: str = "") -> None:
         self.here = here
         settings = Settings(_env_file=None)
         settings.mcp.servers = {}
         for name, folder in zip((SERVER, OTHER), (here, *others), strict=False):
-            script = _script(folder)
+            args = [str(_script(folder)), str(folder)]
+            if launcher:
+                args.insert(0, str(_script(folder, "launcher.py", launcher)))
             where: dict[str, Any] = (
                 {"transport": "http", "url": url}
                 if url
-                else {"command": sys.executable, "args": [str(script), str(folder)]}
+                else {"command": sys.executable, "args": args}
             )
             settings.mcp.servers[name] = MCPServerConfig(
                 enabled=True,
@@ -507,14 +523,15 @@ class TestWhatTheServerSaysOfItself:
 
 
 class TestAChildThatHoldsTheOutput:
-    def test_the_server_s_end_is_noticed_at_once(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("input_too", [True, False])
+    def test_the_server_s_end_is_noticed_at_once(self, tmp_path: Path, input_too: bool) -> None:
         async def scenario() -> tuple[_Kit, str, float, str]:
             async with _Kit(tmp_path) as kit:
                 try:
                     other = asyncio.create_task(kit.ask("slow"))
                     await _until((tmp_path / "slow").exists)
                     began = time.monotonic()
-                    failed = await kit.ask("leave_with_a_child")
+                    failed = await kit.ask("leave_with_a_child", input_too=input_too)
                     waited = await other
                     took = time.monotonic() - began
                     assert running(int((tmp_path / "child").read_text()))
@@ -564,6 +581,65 @@ class TestAChildThatHoldsTheOutput:
         before, failed, after = _bounded(scenario)
 
         assert "pid " in before and "connects again" in failed and "pid " in after
+
+
+class TestALauncher:
+    def test_the_server_it_started_goes_on_with_the_call_it_ended_in(self, tmp_path: Path) -> None:
+        def watched() -> bool:
+            names = {getattr(task.get_coro(), "__name__", "") for task in asyncio.all_tasks()}
+            return "_watch_the_process" in names
+
+        async def scenario() -> tuple[_Kit, str, str]:
+            async with _Kit(tmp_path, launcher=LAUNCHER) as kit:
+                assert watched()
+                waiting = asyncio.create_task(kit.ask("slow"))
+                await _until(lambda: not watched())
+                (tmp_path / "go-on").touch()
+                return kit, await waiting, await kit.ask("pid")
+
+        kit, answer, after = _bounded(scenario)
+
+        assert len(kit.launches) == 1, "it was never attached again"
+        assert f"late {kit.launches[0]}" in answer and f"pid {kit.launches[0]}" in after
+
+    @pytest.mark.parametrize(
+        ("ping", "serves"),
+        [
+            ("answered", True),
+            ("answered with an error", True),
+            ("not answered", False),
+            ("not written", False),
+        ],
+    )
+    def test_an_answer_to_a_ping_is_what_says_that_a_server_goes_on(
+        self,
+        ping: str,
+        serves: bool,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        async def send_ping() -> None:
+            if ping == "answered with an error":
+                raise _said(-32601)
+            if ping == "not answered":
+                await asyncio.sleep(60)
+            if ping == "not written":
+                raise BrokenResourceError
+
+        monkeypatch.setattr("malspark.agents.mcp_client._PING_SECONDS", 0.05)
+        ended, told = SimpleNamespace(returncode=0), []
+        incoming = SimpleNamespace(received=0, ended=False)
+        session = SimpleNamespace(
+            send_ping=send_ping, _response_streams={1: SimpleNamespace(send_nowait=told.append)}
+        )
+        toolkit = MCPLangChainToolkit(label=SERVER)
+
+        _bounded(lambda: toolkit._watch_the_process(ended, incoming, session))
+
+        assert incoming.ended is not serves
+        assert len(told) == (0 if serves else 1), "a waiting call is answered where it is gone"
+        assert ("holds its output open" in caplog.text) is not serves
+        assert not any(record.exc_info for record in caplog.records)
 
 
 class TestWhatWasOpen:

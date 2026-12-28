@@ -122,11 +122,36 @@ def test_a_failure_that_is_not_the_file_s_structure_is_not_called_broken(said: s
     assert normalise_error({"error": said})["error"]["code"] != BROKEN_FORMAT
 
 
-def test_a_whole_zip_is_listed_as_before(tmp_path: Path) -> None:
+def _zip() -> bytes:
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w") as archive:
         archive.writestr("a.txt", "a")
+    return out.getvalue()
 
-    answer = binary.archive_list(_file(tmp_path, "a.zip", out.getvalue()))
+
+def test_a_whole_zip_is_listed_as_before(tmp_path: Path) -> None:
+    answer = binary.archive_list(_file(tmp_path, "a.zip", _zip()))
 
     assert (answer["format"], answer["total"]) == ("zip", 1)
+
+
+@pytest.mark.parametrize(
+    "blob",
+    [
+        _zip()[: _zip().index(b"PK\x01\x02")],
+        _zip()[: _zip().index(b"PK\x05\x06")],
+        _zip() + b"\x00" * 70_000,
+        b"PK\x03\x04" + CODE,
+    ],
+    ids=["its members alone", "its end alone missing", "with other data behind it", "no zip"],
+)
+@pytest.mark.parametrize("reader", [binary.archive_list, binary.document_info, binary.apk_info])
+def test_a_zip_that_does_not_end_with_its_directory_is_not_said_to_be_none(
+    tmp_path: Path, reader: Callable[[str], dict[str, Any]], blob: bytes
+) -> None:
+    said = reader(_file(tmp_path, "piece.bin", blob))["error"]
+
+    assert said == binary.NO_ZIP
+    assert "no zip archive follows" not in said
+    for what_it_may_be in ("cut short", "other data follows it", "there is none"):
+        assert what_it_may_be in said

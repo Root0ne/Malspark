@@ -28,12 +28,13 @@ a count can be reconciled without guessing which of the answer's own numbers it
 should be read against and without a tool's own key being overwritten.
 
 **Cost.** Deciding what to drop is arithmetic: one walk measures every list
-and every long string whole, and prefix sums, measured only as far as the part
-that is kept, say what a given cut saves. The document is serialised once at
-the start, once at the end, once more to use the room an estimate left over,
-and a few times more at most to correct one. A document the shortening cannot help — its keys alone
-over the limit — is recognised by one subtraction before any of that work, so
-the hopeless case costs a parse rather than minutes of re-serialising.
+and every long string whole, those inside a list with it, and prefix sums,
+measured only as far as the part that is kept, say what a given cut saves. The
+document is serialised once at the start, once at the end, once more to use the
+room an estimate left over, and a few times more at most to correct one. A
+document the shortening cannot help — its keys alone over the limit — is
+recognised by one subtraction before any of that work, so the hopeless case
+costs a parse rather than minutes of re-serialising.
 
 Two things bound the whole: a size ceiling, because the deadline below cannot
 pre-empt the one ``json.loads`` everything depends on and an answer large
@@ -347,68 +348,37 @@ def _walk(document: dict[str, Any], write: _Write, at: str = "") -> list[_Candid
 
     Depth-first in declaration order, so the result is deterministic. A value
     under ``error`` is skipped whole, and so is anything that is neither a list
-    nor a string long enough to be a payload rather than a label. ``at`` is the
-    path of ``document`` itself, for one that is an element of the answer.
+    nor a string long enough to be a payload rather than a label. What a list
+    holds is not walked: it goes with its element, and the one element a cut
+    keeps in part is walked by itself (``_part_of``). So a walk measures no
+    character twice, however deep the document is. ``at`` is the path of
+    ``document`` itself, for one that is an element of the answer.
     """
     found: list[_Candidate] = []
 
     # An explicit stack, not recursion: a document nested deeper than the
     # interpreter's recursion limit is still walked. Each frame is the
-    # iterator over one container's children and the path of that container;
-    # a child is visited, after it is judged, before its next sibling, which
-    # is the depth-first declaration order a recursion gives.
-    stack: list[tuple[Any, str, dict[str, Any] | None]] = [(iter(document.items()), at, document)]
+    # iterator over one object's values and the path of that object; a value
+    # is visited, after it is judged, before its next sibling, which is the
+    # depth-first declaration order a recursion gives.
+    stack: list[tuple[Any, str, dict[str, Any]]] = [(iter(document.items()), at, document)]
     while stack:
         children, path, holder = stack[-1]
         step = next(children, None)
         if step is None:
             stack.pop()
             continue
-        if holder is not None:
-            key, value = step
-            name = str(key)
-            if name == _NEVER_TOUCHED:
-                continue
-            here = f"{path}/{_escaped(name)}"
-            is_list = isinstance(value, list) and bool(value)
-            if is_list or (isinstance(value, str) and len(value) >= _MIN_SHORTENABLE_STRING):
-                found.append(
-                    _Candidate(
-                        holder,
-                        name,
-                        here,
-                        value=value,
-                        whole=len(write(value)) - 2,
-                    )
-                )
-        else:
-            index, value = step
-            here = f"{path}/{index}"
-        if isinstance(value, dict):
-            stack.append((iter(value.items()), here, value))
-        elif isinstance(value, list):
-            stack.append((iter(enumerate(value)), here, None))
-    return found
-
-
-def _topmost(candidates: list[_Candidate]) -> list[_Candidate]:
-    """The candidates no other candidate contains.
-
-    Giving a list entirely gives everything under it, so a floor computed by
-    summing every candidate counts a nested list twice — once inside its
-    ancestor and once on its own — and reads as though the document could
-    shrink further than it can. The walk is depth-first in declaration order,
-    so a candidate is nested exactly when another candidate\'s path is a
-    prefix of its own.
-    """
-    out: list[_Candidate] = []
-    covered = ""
-    for candidate in sorted(candidates, key=lambda c: c.path):
-        if covered and candidate.path.startswith(covered):
+        key, value = step
+        name = str(key)
+        if name == _NEVER_TOUCHED:
             continue
-        out.append(candidate)
-        covered = f"{candidate.path}/"
-    return out
+        here = f"{path}/{_escaped(name)}"
+        is_list = isinstance(value, list) and bool(value)
+        if is_list or (isinstance(value, str) and len(value) >= _MIN_SHORTENABLE_STRING):
+            found.append(_Candidate(holder, name, here, value=value, whole=len(write(value)) - 2))
+        elif isinstance(value, dict):
+            stack.append((iter(value.items()), here, value))
+    return found
 
 
 def _still_there(document: Any, path: str) -> Any:
@@ -716,17 +686,15 @@ def _room_for_bookkeeping(candidates: list[_Candidate], write: _Write) -> int:
     """What the bookkeeping and the flag are expected to cost, as an estimate.
 
     Priced before anything is decided, so the room they need is room the
-    arithmetic has already accounted for, and priced over the top-most
-    candidates because those are the ones a cut reaches first and the ones a
-    descendant\'s row is folded into when its ancestor gives everything.
-    Normally an over-estimate — every number is at its widest — and sometimes a
-    small under-estimate, when a partial cut of an ancestor leaves room for
-    descendants to be recorded as well. Either way the passes below absorb it: this decides how much to cut, and the dump decides whether
-    that was enough.
+    arithmetic has already accounted for. Normally an over-estimate — not
+    every value has to give — and sometimes a small under-estimate, when a
+    row's second count is a long one. Either way the passes below absorb it:
+    this decides how much to cut, and the dump decides whether that was enough.
     """
-    # Kept at one unit short of whole, whose two counts are as wide as any.
-    rows = [(candidate, candidate.units - 1) for candidate in _topmost(candidates)]
-    block = _bookkeeping(rows)
+    # Kept at one unit short of whole: a value kept whole has no row. By path, as
+    # values of one size are cut, so the rows priced are the ones written.
+    in_order = sorted(candidates, key=lambda c: c.path)
+    block = _bookkeeping([(candidate, candidate.units - 1) for candidate in in_order])
     # The map, its key, the quotes and separators around it, and the flag.
     return len(write(block)) + len(BOOKKEEPING_KEY) + 8 + len(_TRUNCATED) + 10
 
@@ -761,15 +729,6 @@ def _kept_within(candidate: _Candidate, room: int, write: _Write) -> int:
     return kept if candidate.is_list else _safe_string_cut(candidate.value, kept)
 
 
-def _in_an_emptied(path: str, emptied: set[str]) -> bool:
-    """Whether a list that gave everything held the value at ``path``."""
-    while emptied and path:
-        path = path.rpartition("/")[0]
-        if path in emptied:
-            return True
-    return False
-
-
 def _cut_values(
     candidates: list[_Candidate], must_save: int, write: _Write, deadline: float, depth: int = 0
 ) -> list[tuple[_Candidate, int]]:
@@ -778,18 +737,14 @@ def _cut_values(
     Lists before strings, largest first inside each: a list has units the tool
     chose and a string has only characters, so the one that loses less meaning
     per character saved goes first. Returns each cut value with what it keeps;
-    a cut inside a list's last element stands before the list's own.
+    the cuts inside a list's last element stand directly before the list's own.
     """
     cut: list[tuple[_Candidate, int]] = []
-    emptied: set[str] = set()
     for candidate in sorted(candidates, key=lambda c: (not c.is_list, -c.whole, c.path)):
         if must_save <= 0:
             break
         if time.monotonic() >= deadline:
             raise _OutOfTime
-        # Gone with the list that held it: it has nothing left to save.
-        if _in_an_emptied(candidate.path, emptied):
-            continue
         kept = _kept_within(candidate, candidate.whole - must_save, write)
         if kept >= candidate.units:
             continue
@@ -812,8 +767,6 @@ def _cut_values(
                         inner.holder, inner.key = value, kept
                 cut.extend(part[1])
                 kept += 1
-            if not kept:
-                emptied.add(candidate.path)
         candidate.holder[candidate.key] = value
         cut.append((candidate, kept))
     return cut
@@ -825,8 +778,9 @@ def _part_of(
     """A list's element cut to ``room`` characters, its rows of the map included.
 
     ``None`` where it holds nothing that may be cut, or too little of it would
-    be left. An object keeps every key and gives from its lists and long
-    strings as the answer itself does; a string or a list gives from its end.
+    be left; the element is then as it was. An object keeps every key and gives
+    from its lists and long strings as the answer itself does; a string or a
+    list gives from its end.
     """
     if room < _MIN_PART_CHARS or depth > _PART_DEPTH:
         return None
@@ -843,28 +797,49 @@ def _part_of(
     if not candidates:
         return None
     must_save = size + _room_for_bookkeeping(candidates, write) - room
-    if must_save > sum(candidate.whole for candidate in _topmost(candidates)):
+    if must_save > sum(candidate.whole for candidate in candidates):
         return None
     cut = _cut_values(candidates, must_save, write, deadline, depth)
-    # An element emptied of what it held says less than a row left out does.
+    # An element emptied of what it held says less than a row left out does. It
+    # gets it back: the list may still have room for the whole of it.
     if not any(kept for _candidate, kept in cut):
+        for candidate, _kept in cut:
+            candidate.holder[candidate.key] = candidate.value
         return None
     return holder[0], cut
 
 
-def _grow(cut: list[tuple[_Candidate, int]], room: int, write: _Write) -> tuple[int, int] | None:
+def _ends_in_a_part(cut: list[tuple[_Candidate, int]], index: int) -> bool:
+    """Whether the list cut at ``index`` keeps its last element in part.
+
+    The cuts inside that element stand directly before the list's own
+    (:func:`_cut_values`), and a cut the document no longer holds is taken out
+    of ``cut`` together with every other one inside the same element, so the
+    one before the list's own says it.
+    """
+    candidate, kept = cut[index]
+    if not candidate.is_list or not index:
+        return False
+    last, before = f"{candidate.path}/{kept - 1}", cut[index - 1][0].path
+    return before == last or before.startswith(f"{last}/")
+
+
+def _grow(
+    cut: list[tuple[_Candidate, int]], room: int, write: _Write, deadline: float
+) -> tuple[int, int] | None:
     """Which of ``cut`` can keep more in ``room`` characters, and how much; ``None`` for none.
 
     A list whose last element is kept in part has nothing after it to add: the
     cut inside that element stands before it and is the one that grows. A value
     kept in part grows before one that gave everything, so no emptied value
-    comes back as a fragment while another can be read further.
+    comes back as a fragment while another can be read further. ``None`` too
+    once the deadline passed: the answer is inside its limit as it stands, and
+    only the room it left stays unused.
     """
-    paths = {candidate.path for candidate, _kept in cut}
     for index, (candidate, kept) in sorted(enumerate(cut), key=lambda row: row[1][1] == 0):
-        if candidate.is_list and any(p.startswith(f"{candidate.path}/{kept - 1}/") for p in paths):
-            continue
-        if candidate.is_list and f"{candidate.path}/{kept - 1}" in paths:
+        if time.monotonic() >= deadline:
+            return None
+        if _ends_in_a_part(cut, index):
             continue
         more = _kept_within(candidate, candidate.cost_of(kept, write) + room, write)
         # Never whole: a value whole again would be a row about nothing.
@@ -939,11 +914,8 @@ def shorten_json_document(
     room = _room_for_bookkeeping(candidates, write)
     # Everything that could give, given entirely, against what the document
     # would still weigh: one subtraction, before a single unit is measured.
-    # This is the shape that used to run to the end of every list. Only the
-    # top-most candidates are summed — a nested list's cost is already inside
-    # its ancestor's, and counting it twice says the document can shrink
-    # further than it can.
-    if base - sum(candidate.whole for candidate in _topmost(candidates)) + room > limit:
+    # This is the shape that used to run to the end of every list.
+    if base - sum(candidate.whole for candidate in candidates) + room > limit:
         return Shortening(text, False)
 
     ours = _our_key(document)
@@ -957,7 +929,7 @@ def shorten_json_document(
 
     # The room the map was given is an estimate, and what it did not use is
     # the answer's: the last cut gives that much less, where it still fits.
-    grown = _grow(cut, limit - len(result) - _GROWTH_MARGIN, write)
+    grown = _grow(cut, limit - len(result) - _GROWTH_MARGIN, write, deadline)
     if grown is not None and time.monotonic() < deadline:
         index, more = grown
         candidate = cut[index][0]

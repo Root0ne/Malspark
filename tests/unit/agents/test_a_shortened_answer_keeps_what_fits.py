@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from functools import partial
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from malspark.agents import output_shortening
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, shorten_json_document
 from tests.linear_cost import assert_scales
 
@@ -89,6 +92,19 @@ def test_a_small_row_is_kept_whole_or_not_at_all() -> None:
     assert set(kept[BOOKKEEPING_KEY]) == {"/rows"}
 
 
+def test_a_row_is_whole_again_where_nothing_worth_keeping_was_left_of_it() -> None:
+    calls = [{f"key_{n:03d}": n for n in range(350)}]
+    rows = [{"name": f"f{n}", "calls": calls} for n in range(6)]
+    # Room is left aside for a row of the map for each of these; none is cut, so the rows get it.
+    answer = {"rows": rows, **{f"small_{n:02d}": [n] for n in range(40)}}
+    text = json.dumps(answer)
+
+    for limit in range(3_000, 30_000, 97):
+        kept = json.loads(shorten_json_document(text, limit).text)
+
+        assert kept["rows"] == rows[: len(kept["rows"])], limit
+
+
 def test_a_row_that_reports_an_error_is_never_cut() -> None:
     rows = [{"error": {"code": "x", "message": "m" * 30_000}, "log": _code(90_000)}]
 
@@ -107,18 +123,55 @@ def test_a_text_no_encoder_takes_is_shortened_to_one_it_does() -> None:
     assert json.loads(result.text)["text"].startswith("\udc80\u00e9")
 
 
+def test_time_that_runs_out_over_the_room_left_costs_no_more_than_that_room(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now, measured = [0.0], []
+    monkeypatch.setattr(output_shortening, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    written, kept_within = output_shortening._written_within, output_shortening._kept_within
+
+    def written_late(*args: Any) -> str | None:
+        text = written(*args)
+        now[0] = 60.0
+        return text
+
+    def noted(*args: Any) -> int:
+        measured.append(now[0])
+        return kept_within(*args)
+
+    monkeypatch.setattr(output_shortening, "_written_within", written_late)
+    monkeypatch.setattr(output_shortening, "_kept_within", noted)
+
+    result = shorten_json_document(json.dumps(SHAPES["a batch of texts"]), LIMIT)
+
+    assert result.shortened and not result.timed_out
+    assert set(json.loads(result.text)) >= set(SHAPES["a batch of texts"])
+    assert measured and max(measured) == 0.0, "nothing is measured once the time is out"
+
+
+def _nested(levels: int) -> dict[str, Any]:
+    process: dict[str, Any] = {"command": "c" * 500}
+    for _ in range(levels):
+        process = {"command": "c" * 500, "children": [process]}
+    return process
+
+
 @pytest.mark.parametrize(
-    "build",
+    ("build", "part"),
     [
-        lambda n: {"code": _code(n * 100)},
-        lambda n: {"rows": [{"code": _code(n * 100)}]},
-        lambda n: {"rows": [{"n": i, "calls": [i]} for i in range(n * 3)]},
+        (lambda n: {"code": _code(n * 100)}, 2),
+        (lambda n: {"rows": [{"code": _code(n * 100)}]}, 2),
+        (lambda n: {"rows": [{"n": i, "calls": [i]} for i in range(n * 3)]}, 2),
+        (lambda n: {f"k{i}": ["m" * 300] for i in range(n // 5)}, 20),
+        (lambda n: _nested(n // 100), 2),
     ],
-    ids=["one text", "one row", "many rows"],
+    ids=["one text", "one row", "many rows", "many lists, all cut", "lists in lists"],
 )
-def test_the_cost_grows_with_the_answer(build: Callable[[int], dict[str, Any]]) -> None:
+def test_the_cost_grows_with_the_answer(build: Callable[[int], dict[str, Any]], part: int) -> None:
     def run(size: int) -> Callable[[], Any]:
         text = json.dumps(build(size))
-        return lambda: shorten_json_document(text, len(text) // 2, budget_seconds=60.0)
+        call = partial(shorten_json_document, text, len(text) // part, budget_seconds=60.0)
+        assert call().shortened
+        return call
 
     assert_scales(run, 5_000, factor=8)

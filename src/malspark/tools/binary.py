@@ -1244,7 +1244,12 @@ NO_ARCHIVE = (
 # A local file header, a central directory record, an empty archive's end record
 # and a spanned archive's marker: what a zip, or a piece cut out of one, begins with.
 _ZIP_MAGICS = (b"PK\x03\x04", b"PK\x01\x02", b"PK\x05\x06", b"PK\x07\x08")
-NO_ZIP = NO_ARCHIVE.format(format="zip", why="it has no end of central directory record")
+# A zip is read from the directory at its end, so what a file without one is cannot be said.
+NO_ZIP = (
+    "zip read failed: the first bytes are those of a zip archive and no directory of one stands "
+    "at the end (no end of central directory record): the archive is cut short, other data "
+    "follows it, or there is none"
+)
 
 
 def _packed_format(head: bytes) -> str:
