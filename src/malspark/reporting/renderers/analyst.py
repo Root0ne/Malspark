@@ -49,6 +49,7 @@ from malspark.reporting.detection_signatures import (
     not_drafted_sentence,
     rule_standing,
 )
+from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
 from malspark.reporting.models import (
     DetectionRule,
@@ -525,6 +526,14 @@ _BEHIND: dict[str, tuple[str, ...]] = {
     "attack": ("MITRE ATT&CK mapping",),
     "limitations": ("Limitations and analysis notes", "Run summary"),
     "appendix": ("Evidence index", "References"),
+}
+
+# The section 5 headings that name a malicious purpose, as they read under a Benign verdict.
+_BENIGN_HEADINGS: dict[str, str] = {
+    "Packing, obfuscation and anti-analysis": "Encoding, privileges and environment checks",
+    "Persistence": "Settings kept between runs",
+    "Discovery": "File and system queries",
+    "Payloads and dropped files": "Files it carries or writes",
 }
 
 # The figures whose section this report prints; every other figure is drawn
@@ -1988,6 +1997,11 @@ class _Analyst:
         def numbered() -> str:
             return f"5.{next(number)}"
 
+        benign = is_benign(report)
+
+        def titled(title: str) -> str:
+            return _BENIGN_HEADINGS[title] if benign else title
+
         if report.capabilities_narrative:
             body = [self._prose(p) + "\n" for p in report.capabilities_narrative if p.strip()]
             blocks.extend(self._subsection(numbered(), "Overview", [], body))
@@ -1999,7 +2013,7 @@ class _Analyst:
         if any(sub is not None and sub.body.strip() for sub in prose) or cipher:
             blocks.extend(
                 self._subsection(
-                    numbered(), "Packing, obfuscation and anti-analysis", prose, cipher
+                    numbered(), titled("Packing, obfuscation and anti-analysis"), prose, cipher
                 )
             )
         if ta is not None and ta.string_resolution is not None:
@@ -2011,16 +2025,16 @@ class _Analyst:
         persistence = self._persistence()
         prose = [ta.persistence_detail] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or persistence:
-            blocks.extend(self._subsection(numbered(), "Persistence", prose, persistence))
+            blocks.extend(self._subsection(numbered(), titled("Persistence"), prose, persistence))
         commands = self._commands_started()
         prose = [ta.discovery] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or commands:
-            blocks.extend(self._subsection(numbered(), "Discovery", prose, commands))
+            blocks.extend(self._subsection(numbered(), titled("Discovery"), prose, commands))
         payloads = self._payloads()
         prose = [ta.payloads] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or payloads:
             blocks.extend(
-                self._subsection(numbered(), "Payloads and dropped files", prose, payloads)
+                self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
         if ta is not None:
             ransomware = _states_ransomware(report)

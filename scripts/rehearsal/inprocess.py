@@ -244,7 +244,8 @@ def empty_evidence_sections(
     mark; this is the product's own reading of the stored report, so a section
     it lists was never the model's to write.
     """
-    from malspark.reporting.evidence_bundles import bundle_for, is_empty
+    from malspark.reporting.composer import nothing_to_say
+    from malspark.reporting.evidence_bundles import bundle_for
     from malspark.reporting.models import MalwareReport
     from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
@@ -268,7 +269,9 @@ def empty_evidence_sections(
     return [
         section
         for section in COMPOSED
-        if is_empty(bundle_for(section, report, report.technical_evidence, isr))
+        if nothing_to_say(
+            section, bundle_for(section, report, report.technical_evidence, isr), report
+        )
     ]
 
 

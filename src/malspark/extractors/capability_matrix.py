@@ -371,10 +371,10 @@ def build_capability_matrix(
             # evidence gives it under any verdict.
             not_published = benign_technique_reason(
                 not_published,
-                f"the judge kept it when asked ({decided.reason.strip()})"
+                f"{_JUDGE_KEPT_IT} ({decided.reason.strip()})"
                 if decided is not None and decided.decision == "keep" and decided.reason.strip()
                 else "",
-                f"the judge described it: {described[tid]}" if described.get(tid) else "",
+                f"{_JUDGE_DESCRIBED_IT}: {described[tid]}" if described.get(tid) else "",
             )
         cells.append(
             CapabilityCell(
@@ -594,9 +594,28 @@ BENIGN_TECHNIQUE_REASON = (
 )
 
 
+# How the judge's own words about a technique open after that reason.
+_JUDGE_KEPT_IT = "the judge kept it when asked"
+_JUDGE_DESCRIBED_IT = "the judge described it"
+
+
 def benign_technique_reason(*said: str) -> str:
     """The Benign verdict's reason for a cell, then each of ``said`` that is not empty, whole."""
     return "; ".join([BENIGN_TECHNIQUE_REASON, *(text for text in said if text)])
+
+
+def only_the_verdict_withholds(not_published: str) -> bool:
+    """Whether a cell is unpublished for the Benign verdict alone (:func:`benign_technique_reason`).
+
+    The capability is then one the run stands by: nothing dropped it, and what
+    follows the verdict's reason, if anything, is the judge keeping or
+    describing it.
+    """
+    said = str(not_published or "").strip()
+    if not said.startswith(BENIGN_TECHNIQUE_REASON):
+        return False
+    after = said.removeprefix(BENIGN_TECHNIQUE_REASON).removeprefix("; ")
+    return not after or after.startswith((_JUDGE_KEPT_IT, _JUDGE_DESCRIBED_IT))
 
 
 # The note on a technique an earlier run on this sample also reported when no

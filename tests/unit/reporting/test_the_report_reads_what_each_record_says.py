@@ -510,8 +510,8 @@ def test_a_profile_count_is_stated_only_when_measured(
     from malspark.reporting.evidence_bundles import bundle_for
 
     profiles = {
-        "capability_profile_of_import_table",
-        "capability_profile_of_names_resolved_at_runtime_not_imports",
+        "names_in_the_import_table_by_catalogue_group",
+        "names_resolved_at_runtime_not_imports_by_catalogue_group",
     }
     unmeasured = bundle_for(section, _report(static=StaticAnalysis()), {}, None)["facts"]
     assert not profiles & set(unmeasured)
@@ -522,5 +522,5 @@ def test_a_profile_count_is_stated_only_when_measured(
     )
     stated = bundle_for(section, measured, {}, None)["facts"]
     assert {fact: stated[fact] for fact in profiles & set(stated)} == {
-        "capability_profile_of_import_table": dict.fromkeys(categories, 0)
+        "names_in_the_import_table_by_catalogue_group": dict.fromkeys(categories, 0)
     }

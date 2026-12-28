@@ -1354,20 +1354,29 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   value no entry is known to hold is left out. The encryption, discovery,
   evasion and persistence sections are shown their categories' counts in each
   capability profile the run measured, under the key that names its scope:
-  `capability_profile_of_import_table` (the import table's names) and
-  `capability_profile_of_names_resolved_at_runtime_not_imports` (the names the
+  `names_in_the_import_table_by_catalogue_group` (the import table's names) and
+  `names_resolved_at_runtime_not_imports_by_catalogue_group` (the names the
   run resolved at runtime). A profile that was measured states every category
   of the section, a zero included; a profile that was not measured is not
   named. The string-resolution section is shown both whole profiles under the
   same two keys, and every other section shown the import table's whole
-  profile is shown it under `capability_profile_of_import_table`. The
+  profile is shown it under `names_in_the_import_table_by_catalogue_group`. The
   encryption, discovery and
   evasion sections are also shown `sandbox_called_<category>_api_count`: the
   APIs a sandbox API reading (kind
   `sandbox_api_calls`) recorded called, by the category an API catalogue
   answer of the run (kind `api_catalogue`) gave each name
   (`DynamicBehavior.api_capabilities`), so a sandbox-only crypto call asks the
-  encryption section. A zero count is not shown and asks nothing. The
+  encryption section. A zero count is not shown and asks nothing. The technique
+  ids a rule's author tagged a matched rule with stand under a heading of their
+  own (`TAGGED BY RULES`), each with what the run decided of it, and not among
+  the parsers' facts. A prose section is written only where the run has
+  something of its subject to say (`evidence_bundles.opens_section`): a claim
+  that asserts something of it, a technique of it the run stands by, or a
+  finding in the file or an act of the sample's own processes; counts, rule
+  tags and tool answers no claim was drawn from open none. Under a Benign
+  verdict the sections about hiding and staying open on what the run found
+  alone, and no section's title names a malicious purpose. The
   encryption section is also shown `crypto_finding_entries`: every answered
   entry of a crypto-finding kind (`crypto_constants`), whichever server or
   pack step wrote it, so a published constant set found in the file asks the

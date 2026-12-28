@@ -143,9 +143,12 @@ from malspark.reporting.evidence_bundles import (
     JUDGE_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
+    RULE_DECISIONS,
+    RULE_FACTS,
     VALUE_HOLDERS_FACT,
     bundle_for,
     is_empty,
+    opens_section,
     sample_flow_fact,
     sandbox_entry_ids,
     sandbox_item_observation,
@@ -153,6 +156,7 @@ from malspark.reporting.evidence_bundles import (
     sandbox_start_matcher,
     sandbox_start_question,
 )
+from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.models import (
     C2Channel,
     CliFlag,
@@ -453,6 +457,23 @@ _PROSE_SECTIONS: dict[str, str] = {
     "payloads": "Payloads and Dropped Files",
 }
 
+# The titles that name a malicious purpose, as they read under a Benign verdict.
+_BENIGN_TITLES: dict[str, str] = {
+    "packing_obfuscation": "Packing and Encoding",
+    "discovery": "File and System Queries",
+    "persistence_detail": "Settings Kept Between Runs",
+    "evasion_antiforensics": "Settings, Privileges and Checks of the Environment",
+    "command_and_control": "Network Connections",
+    "payloads": "Files It Carries or Writes",
+}
+
+
+def section_title(section: str, report: MalwareReport) -> str:
+    """A prose section's title, which names no malicious purpose under a Benign verdict."""
+    title = _PROSE_SECTIONS[section]
+    return _BENIGN_TITLES.get(section, title) if is_benign(report) else title
+
+
 # Every section ``ReportComposer.compose`` writes, in its order: one call each
 # unless its answer is asked again. The spend ceiling keeps what these calls
 # will cost aside from the start of the job (``SpendMeter.plan_tail``).
@@ -707,6 +728,8 @@ UPLOAD_FACTS_HEADING = "UPLOAD FACTS (from the platform's record of what it subm
 # The headings of the facts a model stated: the judge's, and the rows the analysts listed.
 JUDGE_FACTS_HEADING = "STATED BY THE JUDGE (a model's assessment, not a parser's value):"
 ANALYST_FACTS_HEADING = "LISTED BY THE ANALYSTS (another model's output, as the claims are):"
+# The heading of the technique ids rules are tagged with, each with what the run decided of it.
+RULE_FACTS_HEADING = "TAGGED BY RULES (the rule author's label, not a parser's value):"
 
 
 def _bundle_text(
@@ -760,13 +783,16 @@ def _bundle_text(
     # A model's statements stand apart: the rule that ranks the facts speaks of parsers' values.
     judged = {k: v for k, v in facts.items() if k in bundle.get(JUDGE_FACTS, ())}
     listed = {k: v for k, v in facts.items() if k in ANALYST_FACTS}
-    measured = {k: v for k, v in facts.items() if k not in judged and k not in listed}
+    tagged = {k: v for k, v in facts.items() if k in RULE_FACTS}
+    apart = {**judged, **listed, **tagged}
+    measured = {k: v for k, v in facts.items() if k not in apart}
     # With no fact to list, the parsers' heading stands only where no other block does.
-    alone = bool(measured) and not any({**judged, **listed}.values())
+    alone = bool(measured) and not any(apart.values())
     for heading, block in (
         ("DETERMINISTIC FACTS:", measured),
         (JUDGE_FACTS_HEADING, judged),
         (ANALYST_FACTS_HEADING, listed),
+        (RULE_FACTS_HEADING, tagged),
     ):
         # A fact that holds nothing is left out; ``False`` and ``0`` are
         # facts (no packer was detected, the import table held no import).
@@ -777,6 +803,9 @@ def _bundle_text(
         for k, v in shown_facts.items():
             said = _source_note(sources[k]) if k in sources else ""
             lines.append(f"- {k}: {_fact_line(k, v)}{said}")
+        if block is tagged:
+            decided = bundle.get(RULE_DECISIONS) or {}
+            lines.extend(f"- {tid}: {quoted_value(said)}" for tid, said in decided.items())
         lines.append("")
     claims = bundle.get("claims") or []
     if claims:
@@ -1400,6 +1429,19 @@ def section_bundle(
     return bundle
 
 
+def nothing_to_say(section: str, bundle: dict[str, Any], report: MalwareReport) -> bool:
+    """Whether a section is left out unasked.
+
+    A section of records with nothing to record answers with an empty object
+    and prints nothing, so any evidence is enough to ask it. A prose section
+    has to write a text, so it is asked only where the run has something of
+    its subject to say (:func:`opens_section`).
+    """
+    return is_empty(bundle) or (
+        section in _PROSE_SECTIONS and not opens_section(section, bundle, report)
+    )
+
+
 class ReportComposer:
     """Authors the professional spine section-by-section. Async; per-section
     timeout + deterministic skip. Never raises to the caller."""
@@ -1768,7 +1810,7 @@ class ReportComposer:
                     ],
                     _prose(section, title),
                 )
-                for section, title in _PROSE_SECTIONS.items()
+                for section, title in ((s, section_title(s, report)) for s in _PROSE_SECTIONS)
             ),
             _Planned(
                 "configuration",
@@ -2107,7 +2149,7 @@ class ReportComposer:
         members: dict[str, list[int]] = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
-            if is_empty(bundle):
+            if nothing_to_say(planned.section, bundle, report):
                 continue
             key = planned.schema.__name__ if structured else ""
             members.setdefault(key, []).append(index)
@@ -2171,7 +2213,7 @@ class ReportComposer:
         every wait is sized before any section has answered.
         """
         bundle = self._bundle(section, report, isr_reports)
-        if is_empty(bundle):
+        if nothing_to_say(section, bundle, report):
             return None
         from malspark.pipeline.run_state import with_run_state
 

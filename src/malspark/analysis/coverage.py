@@ -325,6 +325,11 @@ def negative_clauses(text: str) -> list[str]:
     return [clause for clause, negative in _clauses(text) if negative]
 
 
+def asserted_clauses(text: str) -> list[str]:
+    """The clauses of ``text`` that do not read as negative (:func:`negative_clauses`)."""
+    return [clause for clause, negative in _clauses(text) if not negative]
+
+
 def states_a_negative(text: str) -> bool:
     """Whether any clause of ``text`` reads as negative (:func:`negative_clauses`)."""
     return bool(negative_clauses(text))

@@ -218,6 +218,24 @@ _SECTION_CLAIM_KEYWORDS: dict[str, tuple[str, ...]] = {
     "payloads": ("payload", "drop", "carve", "embedded", "stage", "download", "inject", "overlay"),
 }
 
+# The ATT&CK tactics each prose section describes, and the sections that are about
+# techniques of their own whatever tactic those carry.
+_SECTION_TACTICS: dict[str, frozenset[str]] = {
+    "discovery": frozenset({"discovery"}),
+    "persistence_detail": frozenset({"persistence"}),
+    "evasion_antiforensics": frozenset({"defense-evasion", "stealth", "defense-impairment"}),
+    "communications": frozenset({"command-and-control", "exfiltration"}),
+    "command_and_control": frozenset({"command-and-control", "exfiltration"}),
+}
+_SECTION_TECHNIQUES = {
+    "packing_obfuscation": frozenset({"T1027", "T1140"}),
+    "encryption_scheme": frozenset({"T1486"}),
+}
+_OWN_SECTION = frozenset().union(*_SECTION_TECHNIQUES.values())
+# The sections about hiding and staying. Under a Benign verdict a claim that touches
+# their words mostly says what was looked for, so only what the run found opens them.
+_HIDING_SECTIONS = frozenset({"packing_obfuscation", "persistence_detail", "evasion_antiforensics"})
+
 
 # The key of a claim the mediator ruled on at the round limit
 # (``ClaimEvidence.limit_rulings``) that holds its evidence without the
@@ -1105,11 +1123,24 @@ def _bundle_for(
             "binary": base,
             "facts": facts,
             "fact_sources": _fact_sources(facts, report, tech_ev),
+            RULE_DECISIONS: _rule_decisions(facts, report),
         },
         report,
         tech_ev,
         isr_reports,
     )
+
+
+def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:
+    """What the run decided of each technique a rule's tag gives the section."""
+    from malspark.reporting.judge_decision import technique_decisions
+
+    decided = technique_decisions(report)
+    return {
+        tid: decided.get(tid.upper(), "no row in the report's technique table")
+        for key in RULE_FACTS
+        for tid in facts.get(key) or []
+    }
 
 
 def _with_functions(
@@ -1147,6 +1178,10 @@ def _index_of(report: MalwareReport) -> dict[str, Any]:
 
 # The bundle's key for the facts the judge, a model, stated; no parser measured them.
 JUDGE_FACTS = "judge_facts"
+# The facts that are technique ids a rule's author tagged the rule with, and the bundle's key
+# for what the run decided of each.
+RULE_FACTS = ("discovery_techniques", "evasion_techniques")
+RULE_DECISIONS = "rule_decisions"
 # The facts that are rows the analysts listed.
 ANALYST_FACTS = ("persistence_assessed",)
 
@@ -1922,8 +1957,8 @@ _SANDBOX_CALLED_CATEGORIES: dict[str, tuple[str, ...]] = {
 # run resolved at runtime instead (``static.api_capabilities_resolved``). A
 # count under a key that names no scope reads as true of the sample whole, and
 # an import-table zero then denies the names the run resolved.
-IMPORT_TABLE_PROFILE_FACT = "capability_profile_of_import_table"
-RESOLVED_PROFILE_FACT = "capability_profile_of_names_resolved_at_runtime_not_imports"
+IMPORT_TABLE_PROFILE_FACT = "names_in_the_import_table_by_catalogue_group"
+RESOLVED_PROFILE_FACT = "names_resolved_at_runtime_not_imports_by_catalogue_group"
 
 
 class _ImportTableCounts(dict[str, int]):
@@ -1987,7 +2022,7 @@ _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
     "static_import_count": ("imports", "delay_imports"),
 }
 # The facts that list technique ids, each id with entries of its own.
-_TECHNIQUE_FACTS = frozenset({"discovery_techniques", "evasion_techniques"})
+_TECHNIQUE_FACTS = frozenset(RULE_FACTS)
 # The other facts of these sections that no entry is recorded for.
 _UNTRACED_FACTS = frozenset({"obfuscation_indicators", "persistence_mechanisms"})
 
@@ -2350,3 +2385,80 @@ def _opens_section(value: Any) -> bool:
     if isinstance(value, _ImportTableCounts):
         return any(value.values())
     return bool(value)
+
+
+# The facts that name where to look or who else was busy, not what the sample did.
+_POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT})
+_NETWORK_FACTS = frozenset({"domains", "ips", "urls", "user_agents"})
+
+
+def opens_section(section: str, bundle: dict[str, Any], report: MalwareReport) -> bool:
+    """Whether a run has something to say in a section that is written as prose.
+
+    One of three opens it: an analyst's claim that asserts something of its
+    subject, a technique of its subject the run stands by, or something found
+    in the file or done by the sample's own processes. A count, a catalogue's
+    group of names, a rule's tag and a tool's answer nobody drew a claim from
+    are shown inside an opened section and open none.
+    """
+    from malspark.reporting.judge_decision import is_benign, standing_techniques
+
+    benign = is_benign(report)
+    return (
+        any(_claim_opens(section, claim, benign) for claim in bundle.get("claims") or [])
+        or any(_is_about(section, tid) for tid in standing_techniques(report))
+        or any(
+            _fact_opens(key, value, report, benign)
+            for key, value in (bundle.get("facts") or {}).items()
+        )
+    )
+
+
+def _claim_opens(section: str, claim: Mapping[str, Any], benign: bool) -> bool:
+    """Whether a claim asserts something of the section's subject, in its own sentence.
+
+    A statement folded into the section names no analyst: its technique placed
+    it there, and under a Benign verdict that technique's own decision counts.
+    """
+    from malspark.analysis.coverage import asserted_clauses
+
+    if benign and section in _HIDING_SECTIONS:
+        return False
+    if not claim.get("agent"):
+        return not benign
+    keywords = _SECTION_CLAIM_KEYWORDS.get(section, ())
+    return any(mentions(clause, keywords) for clause in asserted_clauses(claim.get("claim") or ""))
+
+
+def _is_about(section: str, technique_id: str) -> bool:
+    """Whether a technique is of the section's subject, by its own id or by its tactic."""
+    from malspark.memory.attck_loader import technique_entry
+
+    base = technique_id.partition(".")[0]
+    if base in _OWN_SECTION:
+        return base in _SECTION_TECHNIQUES.get(section, frozenset())
+    entry = technique_entry(technique_id)
+    return entry is not None and not _SECTION_TACTICS.get(section, frozenset()).isdisjoint(
+        entry.tactics
+    )
+
+
+def _fact_opens(key: str, value: Any, report: MalwareReport, benign: bool) -> bool:
+    """Whether one fact is a finding in the file or an act of the sample's own processes."""
+    if not value or key in _TECHNIQUE_FACTS or key in _POINTER_FACTS:
+        return False
+    if isinstance(value, dict | int | float):  # a count, or counts by group
+        return False
+    if key == "dropped_files":
+        return any(
+            isinstance(op, dict)
+            and op.get("operation") == "write"
+            and op.get(SAMPLE_TREE_KEY) is not False
+            for op in (report.dynamic.file_operations if report.dynamic else [])
+        )
+    if key in _NETWORK_FACTS and benign:
+        # An address a benign program holds is a string; a connection it made is an act.
+        return _sample_tree_made_a_flow(report)
+    if key == "ips" and report.network is not None:
+        return any(ip.sample_process_tree is not False for ip in report.network.ips)
+    return True
