@@ -319,7 +319,10 @@ Two producers use it:
   model's context window leaves after the section's output budget and the rest
   of its prompt, evenly; no count cuts a section's claims. A claim reaches a
   section by the technique its analyst listed and that technique's tactics in the
-  vendored catalogue, or by a word of its text or evidence. A full window shows
+  vendored catalogue, or by a word of its text or evidence. In a small window the
+  claims that came by a technique alone give way first, and the tool answers keep
+  nearly all the room they had without them; a line says how many claims are not
+  shown. A full window shows
   a sentence in place of a claim or an answer, and the run summary's budget
   line says how they are sized. A section's facts (its techniques, network
   values, process lines and command lines, persistence, capability profile,
@@ -403,29 +406,37 @@ Two producers use it:
 
   The run's record decides before a section does. A rewrite that denies a named
   value its sentence affirms, or drops it beside a denial of it, is refused where
-  an entry the sentence cites holds the value (`agreement.rewrite_denies_entry`),
-  and so is every rewrite that makes the same denial on the same source. A value
-  that tells nothing apart is not read: the names the platform gave the sample, a
-  program every Windows host carries, a drive, a value most entries hold. A
-  rewrite that denies the family the judge decided on a debate round, an earlier
-  step, is refused as well (`agreement.rewrite_denies_judge`). A sentence such a
-  rewrite was refused for twice stands as its writer wrote it, in every passage.
-  An open question an analyst filed states nothing: no sentence is rewritten on
-  one alone. Beside a refusal that opens the retry, every rewrite that adds or
-  loses a denial on another model's words is shown the rows of the entries cited
-  on either side (`agreement.entry_rows_shown`, a question and no finding): an
-  entry of up to 5,000 characters whole, of a longer one up to four rows that
-  hold a value the sentence names, 6,000 characters a sentence and 24,000 a
-  retry, with what did not fit named. The retry's answer may name such an entry
-  as its source.
+  a row of an entry the sentence cites shows of the value what is denied
+  (`agreement.rewrite_denies_entry`), and so is every rewrite that makes the same
+  denial on the same source. A row of a process outside the sample's own tree, a
+  call that failed, a value listed in a string or import table, and the echo of a
+  search's own arguments show no act; a denial of an act on such a row stands. A
+  value that tells nothing apart is not read: the names the platform gave the
+  sample, a program every Windows host carries, a drive, a value most entries
+  hold. A rewrite that denies the family the judge decided on a debate round, an
+  earlier step, is refused as well (`agreement.rewrite_denies_judge`). A sentence
+  such a rewrite was refused for twice stands as its writer wrote it, in every
+  passage. An open question an analyst filed states nothing: no sentence is
+  rewritten on one alone, unless the rewrite cites an entry of its passage and
+  says what was not established. The label the run gave a question ("is an open
+  question filed as tool_failed") is printed as "was not established". Beside a
+  refusal that opens the retry, every rewrite that adds or loses a denial on
+  another model's words is shown the rows of the entries cited on either side
+  (`agreement.entry_rows_shown`, a question and no finding): an entry of up to
+  5,000 characters whole, of a longer one up to four rows that hold a value the
+  sentence names, 6,000 characters a sentence and 24,000 a retry, the rows beside
+  a refusal counted with them and what did not fit named. Nothing is asked where
+  no row can be shown. The rows are part of an entry, so the entry is no source an
+  answer may name.
 
   A section's denial of an act is set beside the rows that record it. Where a
-  section denies an act (or a kind of check) that a claim, an ATT&CK note, the
-  judge's technique or another passage states on an entry, and a row of that
-  entry holds a value of the statement, the question lists the row as a fact
-  (`entry.N`) and asks for the denial to say what was searched, or to go. After
-  two refusals the sentence is left out and recorded (`agreement.dropped`). The
-  statement alone decides nothing, and no technique the judge dropped returns.
+  section denies an act that a claim, an ATT&CK note, the judge's technique or
+  another passage states on an entry, and a row of the sample's own process tree
+  in that entry records that act on a value of the statement, the question lists
+  the row as a fact (`entry.N`) and asks for the denial to say what the entry
+  shows, or to go. After two refusals the sentence is left out and recorded
+  (`agreement.dropped`). The statement alone decides nothing, and no technique the
+  judge dropped returns.
 
   A section that says a run's records were not read for it and denies in the same
   text an act they could show is asked once, while it is written, to take the
