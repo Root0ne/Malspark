@@ -49,6 +49,7 @@ from malspark.analysis.corroboration import corroborated as stands_on_two
 from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import RootCount, layers_and_roots, run_roots
 from malspark.analysis.technique_ids import says_no_technique, written_technique_id
+from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.logger import logger
 from malspark.extractors.act_rows import (
     NO_ROW_CODE,
@@ -302,7 +303,9 @@ def build_capability_matrix(
             and decided is None
             and not unread
         )
-        # The check's finding the question carried, when it was asked with one.
+        # The check's finding the question carried, when it was asked with one: said
+        # where the judge dropped the technique, as what it was asked after, and no
+        # doubt beside a published one (``validation.RECORDED_NOT_LISTED``).
         undescribed = (
             (review.undescribed.get(tid, "") if review is not None else "") if asked else ""
         )
@@ -391,8 +394,6 @@ def build_capability_matrix(
             # and nothing of this run stands behind it. The same rule as the
             # earlier run: a fact beside the row, never a reason either way.
             notes.append(SIMILAR_CASE_UNSUPPORTED_NOTE)
-        if undescribed and not not_published:
-            notes.append(undescribed)
         if foreign and not not_published:
             notes.append(foreign)
         # The row it names, and whether a later part of the answer says otherwise.
@@ -1555,8 +1556,10 @@ def judge_questions(
                 continue
             questions.setdefault(tid, TechniqueQuestion(tid, "claimed")).mentions.append(mention)
     if attck is not None:
+        technique_rows = TechniqueRows(ledger or ())
         for tid, rows in by_technique.items():
-            check = _undescribed(tid, [claim for _agent, claim, _mention in rows], attck, sample)
+            claims = [claim for _agent, claim, _mention in rows]
+            check = _undescribed(tid, claims, attck, sample, technique_rows)
             if not check:
                 continue
             if not ask_undescribed:
@@ -1728,14 +1731,19 @@ def _foreign(
 
 
 def _undescribed(
-    technique_id: str, claims: list[Any], attck: Any, sample: dict[str, Any] | None = None
+    technique_id: str,
+    claims: list[Any],
+    attck: Any,
+    sample: dict[str, Any] | None = None,
+    technique_rows: TechniqueRows | None = None,
 ) -> str:
     """The check's finding when every claim in ``claims`` is asked the does-not-describe question.
 
     Asked as the analysts' check asks it (``claim_asked_whether_it_describes``):
     a claim that reads as absence, or whose id the catalogue does not know or
     the sample cannot host, is asked its own question instead, and a
-    technique with such a claim carries no finding. ``""`` otherwise.
+    technique with such a claim carries no finding. ``technique_rows`` reads the
+    entries the claims cite, as that check reads them. ``""`` otherwise.
     """
     try:
         from malspark.pipeline.validation import (
@@ -1744,7 +1752,8 @@ def _undescribed(
         )
 
         if not claims or not all(
-            claim_asked_whether_it_describes(claim, technique_id, attck, sample) for claim in claims
+            claim_asked_whether_it_describes(claim, technique_id, attck, sample, technique_rows)
+            for claim in claims
         ):
             return ""
         return undescribed_technique_finding(technique_id, attck, len(claims))
@@ -1962,6 +1971,7 @@ def settle_mapped_techniques(
     rows: ActRows | None = None
     ledger_ids = [str(getattr(e, "id", "") or "") for e in ledger or ()]
     lookups = _lookups(ledger, [d.technique_id for d in decisions if d.decision == "map"])
+    technique_rows = TechniqueRows(ledger or ())
     for index, decision in enumerate(decisions):
         if decision.decision != "map":
             continue
@@ -1974,6 +1984,7 @@ def settle_mapped_techniques(
                 attck=attck,
                 sample=sample,
                 lookups=lookups.get(decision.technique_id.upper(), set()),
+                rows=technique_rows,
             )
         except Exception as exc:  # noqa: BLE001 — unchecked is not published
             logger.warning(

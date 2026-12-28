@@ -7,8 +7,9 @@ the whole claim as that one sentence, so a static claim that names the
 technique's call in one sentence and adds "This is a code path only and was
 not observed." in the next was asked whether it describes its technique: a
 paid run asked twelve such claims, and every analyst kept its id. The
-not-seen reading now reaches the sentence it stands in; a sentence that says
-so of its own words is asked as before.
+not-seen reading now reaches the statement it stands in, to a full stop, a
+semicolon or a "but" after it; one that says so of its own words is asked as
+before.
 
 Every sentence here is made up for the test.
 """
@@ -61,6 +62,10 @@ def _asked(text: str, technique: str) -> bool:
             "Three further decodings are not referenced by code.",
             "T1027",
         ),
+        # A semicolon ends a statement as a full stop does.
+        ("Routine 0x4a10 calls HttpSendRequestA; the reply was not observed.", "T1071.001"),
+        # What follows a "but" is said beside what was not seen.
+        ("The caller is not read, but 0x4a10 calls HttpSendRequestA.", "T1071.001"),
     ],
 )
 def test_a_not_seen_sentence_leaves_the_sentence_before_it_read(text: str, technique: str) -> None:

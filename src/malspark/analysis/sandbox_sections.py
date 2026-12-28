@@ -1131,6 +1131,27 @@ def cited_item_ids(text: str) -> list[str]:
     return list(found)
 
 
+def with_items_qualified(text: str, detonations: Mapping[str, str], *, cited: bool = False) -> str:
+    """``text`` with each item id of ``detonations`` written with the detonation it is mapped to.
+
+    The ids are lower-cased, as :func:`item_ids_in` gives them; every other
+    character stays as written. ``cited`` rewrites only what a statement cites
+    in brackets, as :func:`cited_item_ids` reads it.
+    """
+
+    def _one(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return qualified(detonations.get(said.lower(), ""), said)
+
+    def _part(found: re.Match[str]) -> str:
+        said = found.group(0)
+        return ITEM_ID_RE.sub(_one, said) if is_item_id(said) else said
+
+    if not cited:
+        return ITEM_ID_RE.sub(_one, text)
+    return _BRACKETED_RE.sub(lambda group: re.sub(r"[^,;\[\]]+", _part, group.group(0)), text)
+
+
 def is_item_id(text: str) -> bool:
     """Whether ``text`` is written as an item id."""
     return bool(ITEM_ID_RE.fullmatch(str(text or "").strip()))

@@ -310,13 +310,20 @@ def _print_run_summary_inline(run_summary_dict: dict) -> None:
             typer.echo(f"  {tid:14s} {', '.join(corroboration_sources(row))}")
 
     if validation:
-        from malspark.pipeline.validation import unresolved_total
+        from malspark.pipeline.validation import (
+            listed_findings,
+            not_listed_clause,
+            unresolved_total,
+        )
 
-        unresolved = validation.get("unresolved") or []
+        recorded = validation.get("unresolved") or []
+        unresolved = listed_findings(recorded)
+        not_listed = not_listed_clause(recorded)
         typer.echo(
             f"\nValidation: {validation.get('retries', 0)} feedback retr"
             f"{'y' if validation.get('retries', 0) == 1 else 'ies'} | "
             f"{unresolved_total(unresolved)} unresolved"
+            + (f" | recorded, not listed: {not_listed}" if not_listed else "")
         )
         for row in unresolved[:3]:
             typer.echo(

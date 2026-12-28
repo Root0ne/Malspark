@@ -16,6 +16,11 @@ a negating word of its own clause. Generic English words (``very``, ``few``,
 ``made``) never count. A claim of another behaviour is asked as before: the
 change only adds what a sentence may share with its technique.
 
+What else the vendored data writes of an id is read beside its own texts: what
+another technique's card says tells it apart, and the words joined in the calls
+the API catalogue lists for it. The words an identifier joins are read as words
+of the sentence, and a discovery technique's sentence may say "enumeration".
+
 Every sentence here is made up for the test.
 """
 
@@ -65,6 +70,13 @@ def _asked(text: str, technique: str) -> bool:
          "T1071.001"),
         ("The beacon sends its URL and a user agent string from the configuration.",
          "T1071.001"),
+        # Another card's word for what tells this technique apart.
+        ("The routine injects into the live browser session it finds.", "T1185"),
+        # The words the listed calls join, and those an identifier joins.
+        ("The routine keeps the count of logical drives of the host.", "T1082"),
+        ("The option enables SeRestorePrivilege for the process.", "T1134"),
+        # The act of the tactic, beside a word of the technique's own.
+        ("Every drive is opened in turn, a drive enumeration.", "T1082"),
     ],
 )  # fmt: skip
 def test_a_claim_in_one_technique_s_words_is_not_asked(text: str, technique: str) -> None:
@@ -104,6 +116,9 @@ def test_a_claim_in_one_technique_s_words_is_not_asked(text: str, technique: str
         ("No URL was requested and no transfer over the network was observed.", "T1071.001"),
         ("No executable memory is allocated and nothing is mapped.", "T1620"),
         ("A walk of each loaded module's export table was not observed in this run.", "T1027"),
+        # The act of a tactic says nothing of which of its techniques.
+        ("The loop is an enumeration of the open windows.", "T1012"),
+        ("An enumeration of drives, and each is overwritten.", "T1489"),
         # A program or a call is a procedure word, read only as one.
         ("The string table holds `cmd.exe` and `reg.exe` among the names it skips.", "T1059.003"),
         ("The routine passes the cmd.exe path to a child process; the spawn is not observed.",

@@ -5,8 +5,9 @@ judge kept wrong ids it had never been told about: OS Credential Dumping on
 "accesses the PEB to bypass sandboxing". The analysts were asked and kept
 their ids, which is their answer. What the judge had not been shown is that no
 claim naming the technique describes it. It now is, once, in the question it
-is already asked after its verdict: keep or drop, with a reason, and the report
-shows the answer, the reason and the check's finding beside the row.
+is already asked after its verdict: keep or drop, with a reason. The report
+shows the answer and the reason, and of a technique the judge dropped what it was
+asked after; the check's finding is no doubt beside a published one.
 """
 
 from __future__ import annotations
@@ -176,15 +177,17 @@ class TestTheReportShowsTheAnswer:
         finding = "no claim naming it uses the catalogue's terms for it"
         assert finding in cells[UNDESCRIBED].not_published
 
-    def test_a_kept_technique_is_published_with_the_finding_and_the_reason(self) -> None:
+    def test_a_kept_technique_is_published_with_the_judge_s_reason_alone(self) -> None:
         review, _ = _ask(f"{UNDESCRIBED}: keep: the PEB walk reads LSASS\n{LEFT_OUT}: keep: yes")
 
         cells, published = _cells(review)
 
+        # The check's finding is the review's: no doubt beside a published technique.
         assert UNDESCRIBED in published
-        note = cells[UNDESCRIBED].note
-        assert "no claim naming it uses the catalogue's terms for it" in note
-        assert "kept by the judge when asked (the PEB walk reads LSASS)" in note
+        assert cells[UNDESCRIBED].note == (
+            "kept by the judge when asked (the PEB walk reads LSASS)"
+        )
+        assert review is not None and review.undescribed[UNDESCRIBED]
 
     def test_the_markdown_carries_both(self) -> None:
         review, _ = _ask(f"{UNDESCRIBED}: drop: nothing reads credentials\n{LEFT_OUT}: drop: no")

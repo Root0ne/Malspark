@@ -15,7 +15,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   evidence columns, the import-table rules among its rows; §9 the indicators;
   §10 detection; §11 recommendations; §12 attribution with the similarity
   scores and the background; §13 limitations, where the tool failures, the
-  evidence bounds, every unresolved finding and the export decisions are said;
+  evidence bounds, the unresolved findings and the export decisions are said;
   and four appendices — the evidence index with every ledger section, the run
   summary, the references and the methodology. Every H2 ends with its voice, one
   of nine tags (`renderers/markdown.py:VOICES`): *Measured*, *Observed in
@@ -1541,12 +1541,14 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   names the producer of the number and is appended in step with it, so a
   relationship with no number never names the judge as the producer of an
   analyst's. An unresolved `stix.credit_without_claim` about a technique prints
-  beside its row, as the `attck.*` findings do. A finding is matched to a row
-  by what it is about: every technique check sets the violation's `subject`
-  to the technique id, and the row takes the findings whose `subject` is its
-  id. A stored row without one matches only the `TECHNIQUE <id>` its message
-  opens with. An `attck.unknown_id` message names the closest real techniques,
-  and matched on its words it printed "unresolved" on their valid rows.
+  beside its row, as the `attck.*` findings do, except that of a check whose
+  findings are counted and not listed (`validation.RECORDED_NOT_LISTED`). A
+  finding is matched to a row by what it is about: every technique check sets
+  the violation's `subject` to the technique id, and the row takes the findings
+  whose `subject` is its id. A stored row without one matches only the
+  `TECHNIQUE <id>` its message opens with. An `attck.unknown_id` message names
+  the closest real techniques, and matched on its words it printed "unresolved"
+  on their valid rows.
   An id the catalogue rejects is not published and says why: "no entry for
   this id in any domain", or, for an id `data/attck_retired_ids.json` carries,
   what happened to it (`attck_loader.retired_reason`: the release that retired

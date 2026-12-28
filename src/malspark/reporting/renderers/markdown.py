@@ -2376,12 +2376,21 @@ class MarkdownRenderer:
 
         validation = summary.get("validation") or {}
         # Each identical finding once, with how many times it was left: a
-        # record stored before the run summary folded them is folded here.
-        from malspark.pipeline.validation import folded_rows, unresolved_total
+        # record stored before the run summary folded them is folded here. The
+        # findings of a check more often wrong than right are counted, not listed
+        # (``validation.RECORDED_NOT_LISTED``).
+        from malspark.pipeline.validation import (
+            folded_rows,
+            listed_findings,
+            not_listed_clause,
+            unresolved_total,
+        )
 
         unresolved = folded_rows(
             [row for row in (validation.get("unresolved") or []) if isinstance(row, dict)]
         )
+        not_listed = not_listed_clause(unresolved)
+        unresolved = listed_findings(unresolved)
         exports = [row for row in unresolved if str(row.get("code", "")).startswith("stix.")]
         others = [row for row in unresolved if row not in exports]
         # A question the producer answered as it allows is not left unresolved:
@@ -2401,6 +2410,7 @@ class MarkdownRenderer:
                     if advisory_total
                     else ""
                 )
+                + (f"; recorded, not listed: {not_listed}" if not_listed else "")
                 + (f"; checks that could not run: {', '.join(not_run)}" if not_run else "")
                 + "."
             )
@@ -7492,10 +7502,13 @@ def _attack_row(
     # row: the ATT&CK checks, and the judge crediting a source that never
     # named it. Matched on what the finding is about (``subject``), because
     # its message can name other techniques — an unknown id's names the
-    # closest real ones — and those rows are not what it is about.
+    # closest real ones — and those rows are not what it is about. A finding
+    # that is recorded and not listed is no doubt beside the row either.
+    from malspark.pipeline.validation import listed_findings
+
     notes = [
         str(r.get("code"))
-        for r in ctx.unresolved
+        for r in listed_findings(ctx.unresolved)
         if str(r.get("code", "")).startswith(_TECHNIQUE_FINDING_CODES)
         and _finding_technique(r) == cell.technique_id.upper()
     ]
