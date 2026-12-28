@@ -2682,9 +2682,10 @@ _CALL_MARKS = re.compile(r"(?<=[A-Za-z0-9_])\(\s*\)")
 class NameReading:
     """A name a negated sentence writes (or, pointing back, the sentence before it writes),
     which holds the sentence to what the ledger holds of it: ``kind`` is "api", "export",
-    "text", "data" or "string", ``key`` the name as the ledger holds it (an API's lowered
-    name, an export's address in hex, a text lowered, a routine and its data addresses, a
-    strings row's offset and file), ``shown`` as the sentence writes it."""
+    "text", "data" or "string", ``key`` the name as the ledger holds it (an API's key,
+    ``RunNames.api_key``, an export's address in hex, a text lowered, a routine and its
+    data addresses, a strings row's offset and file), ``shown`` as the sentence writes
+    it."""
 
     sentence: str
     kind: str
@@ -2710,37 +2711,44 @@ def _named_here(text: str, start: int, end: int) -> bool:
 
 def _held_names(text: str, names: Any, exports_denied: bool = False) -> list[tuple[str, str, str]]:
     """``(kind, key, shown)`` of each name the run holds that ``text`` writes, once each:
-    an API or an export by its name as the ledger writes it, one spelled like a word of
-    prose ("connect", "Sleep", "run") only as code or beside a word saying it is a
-    function (``function_map._named_as_a_function``); every export where
+    an API in any spelling an answer may hold it in (``RunNames.api_key``) or an export
+    by its name as the ledger writes it, one spelled like a word of prose ("connect",
+    "Sleep", "run") only as code or beside a word saying it is a function
+    (``function_map._named_as_a_function``); every export where
     ``exports_denied`` (a negated clause denies something of what it writes with the word
     the export table is held under) and the text names none ("Which export the loader
     calls is not established"); a decoded text by its quoted words. Each occurrence is
     read where it stands, so the text is walked once."""
     from malspark.agents.function_map import _WORD_NAME
-    from malspark.reporting.ledger_entities import NAME_FLOOR
+    from malspark.analysis.function_index_reads import WRITTEN_NAME, plain_name
 
-    out: dict[tuple[str, str], str] = {}
+    # Each name's key and words, by its kind and the spelling the text writes it in.
+    out: dict[tuple[str, str], tuple[str, str]] = {}
     done: set[str] = set()
-    for match in _NAME_TOKEN.finditer(text):
-        token = match.group(0)
+    for match in WRITTEN_NAME.finditer(text):
+        written = match.group(0)
+        # The word alone; an import by ordinal is no word without its library.
+        token = written if "!" in written else match.group(1)
         if token in done:
             # Each word is read until it is found: a name written many times is one name.
             continue
-        api = names.apis.get(token.lower()) if len(token) >= NAME_FLOOR else None
+        key = names.api_key(written)
+        api = names.apis.get(key)
         export = names.exports.get(token)
         prose = bool(_WORD_NAME.fullmatch(token))
         cued: bool | None = None
         if api is not None and ("api", token.lower()) not in out:
-            if prose or token != api.name:
-                cued = _named_here(text, match.start(), match.end())
+            own = api.name.rpartition("!")[2]
+            if prose or plain_name(written, names.libraries).rpartition("!")[2] != own:
+                cued = _named_here(text, match.start(), match.end(1))
             if cued is not False and (cued or not prose):
-                out[("api", token.lower())] = api.name
+                same = token.lower() == api.name.lower()
+                out[("api", token.lower())] = (key, api.name if same else token)
         if export is not None and ("export", hex(export.address)) not in out:
             if prose and cued is None:
-                cued = _named_here(text, match.start(), match.end())
+                cued = _named_here(text, match.start(), match.end(1))
             if not prose or cued:
-                out[("export", hex(export.address))] = token
+                out[("export", hex(export.address))] = (hex(export.address), token)
         if (api is None or ("api", token.lower()) in out) and (
             export is None or ("export", hex(export.address)) in out
         ):
@@ -2749,12 +2757,12 @@ def _held_names(text: str, names: Any, exports_denied: bool = False) -> list[tup
         # The word must be what a clause denies something of: "the export tables of the
         # DLLs" a hash set was not reproduced against is no export of the sample's.
         for address, export in names.by_address.items():
-            out.setdefault(("export", hex(address)), ", ".join(export.names))
+            out.setdefault(("export", hex(address)), (hex(address), ", ".join(export.names)))
     for match in _QUOTED.finditer(text):
         quoted = match.group(1).strip()
         if quoted.lower() in names.texts:
-            out.setdefault(("text", quoted.lower()), quoted)
-    return [(kind, key, shown) for (kind, key), shown in out.items()]
+            out.setdefault(("text", quoted.lower()), (quoted.lower(), quoted))
+    return [(kind, key, shown) for (kind, _spelled), (key, shown) in out.items()]
 
 
 @lru_cache(maxsize=256)
@@ -3049,8 +3057,9 @@ def _no_index_read(names: Any, ids: bool) -> str:
 def _how_index_read(names: Any) -> str:
     """How an index of another form than the pack's rows was read, and what is not kept of
     the others; ``""`` where the pack's own rows are read whole and every other answer was
-    read. The entries are named only where they are not the ones the sentence names as the
-    index already; an index whole for its own answers alone is said to be theirs."""
+    read to its last line. The entries are named only where they are not the ones the
+    sentence names as the index already; an index whole for its own answers alone is said
+    to be theirs."""
     from malspark.analysis.function_index_reads import ANSWERS_INDEX
 
     reads = names.index_reads
@@ -3058,6 +3067,8 @@ def _how_index_read(names: Any) -> str:
     said = reads.said(ids=entries != names.index_entry)
     missing = reads.missing()
     unread = f"; no routine was read from {missing}" if missing else ""
+    if reads.odd:
+        unread += f"; a routine's line could not be read in {reads.odd_lines()}"
     if not said:
         return unread
     whose = ANSWERS_INDEX if reads.complete() and not names.index_whole else "it"
@@ -3183,7 +3194,7 @@ def _api_fact(
             if len(listings) >= _CALL_LISTINGS or routine not in listed:
                 continue
             code = _routine_code(entries, routine, listed[routine], bases)
-            words = [held.name]
+            words = names.written(key)
             if slot is not None:
                 words.extend(f"{s:x}" for s in address_spellings(slot, bases) if s >= 0x1000)
             lines = _call_lines(code, words, names.slots, bases) if code.strip() else ""
@@ -3565,6 +3576,8 @@ def _name_passages(
     # The sentences each fact speaks to, by its id, in the order they are read: set on
     # the facts once every sentence is read, so each costs one look.
     speaks: dict[str, dict[str, None]] = {}
+    # The spellings the sentences write each fact's API in.
+    spelled: dict[str, dict[str, None]] = {}
     readings: list[NameReading] = []
     used = 0
     left = 0
@@ -3634,6 +3647,8 @@ def _name_passages(
                 fid = _fact(reading.kind, reading.key, sentence)
                 if fid is not None:
                     named.setdefault(sentence, []).append(fid)
+                    if reading.kind == "api":
+                        spelled.setdefault(fid, {})[reading.shown] = None
             # The strings rows at the addresses it names: shown for any sentence, held on a
             # negated one only, as a denial of a name is (T-749).
             strings = [NameReading(sentence, *name) for name in _strings_named(sentence, names)]
@@ -3656,6 +3671,7 @@ def _name_passages(
         _fact(kind, key, sentence)
     for fact in out:
         fact.speaks_to = tuple(speaks[fact.id])
+        fact.names = tuple(dict.fromkeys([*fact.names, *spelled.get(fact.id, ())]))
     if left:
         out.append(
             Passage(

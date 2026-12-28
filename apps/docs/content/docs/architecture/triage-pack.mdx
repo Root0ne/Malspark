@@ -383,13 +383,17 @@ was asked for with a filter or a start the platform knows by name (`query`,
 pack's entry states more routines than were read, or an answer holds a line the
 platform cannot read, a name is denied only among the routines read, and an index
 whole for its own answers alone is said to be theirs. An answer no routine can be
-read from is named beside the ones that were read. An import is one name in every
-spelling: with its library or without, by ordinal (`#115`, `Ordinal_115`), and
-with an import slot's or a calling convention's marks (`__imp_Name`, `_Name@8`). Where two answers list different routines, or different calls
-in one routine, both are read and each call is cited to the answer that lists
-it; this holds beside the pack's own whole rows too, so a call one answer lists
-is never said to be listed nowhere. The writer's line is left out where its
-bound has no room for it beside the pack.
+read from is named beside the ones that were read, and so is one with a line that
+could not be. An import is one name in every spelling: with its library or without,
+by ordinal (`#115`, `Ordinal_115`), and with an import slot's or a calling
+convention's marks (`__imp_Name`, `_Name@8`), in an answer and in a report's
+sentence alike. An ordinal keeps its library (`LIB.dll!Ordinal_115`): the number
+written alone is the one import that has it, and where two libraries of the file do,
+or an export does, nothing is said of it. Where two answers list different routines,
+or different calls in one routine, both are read and each call is cited to the
+answer that lists it; this holds beside the pack's own whole rows too, so a call one
+answer lists is never said to be listed nowhere. The writer's line is left out where
+its bound has no room for it beside the pack.
 "No function index was read" is said only where no answer is there; an entry
 that lists no routine is named with why (dropped, failed, not shown, no code
 read). A text line counts a routine's strings without writing them, so its
@@ -878,9 +882,11 @@ line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
 its default of 0, like a tool answer's cap) with a last line saying how many
 entries were left out and that their full output is a tool call away. A line
 says how far its check went: a code signature is "not verified" unless the answer
-says it was, a YARA hit carries its rule's description, a catalogue behaviour the
-share of benign files that show it, and where a detonation ran in several tasks the
-processes and the TCP and UDP flows are counted for each. The
+says it was, and a YARA hit carries its rule's description, cut with `…` past 160
+characters. A catalogue behaviour carries the share of benign files whose imports
+hold it, however this file came by the names, and a technique the share its rarest
+matched rule fires on. Where the sandbox's rows name their task, the processes and
+the TCP and UDP flows are counted for each task. The
 decoded strings are one line: the counts, then each string quoted as
 `"string"@offset` (a decoded string's call site, a stack or tight string's
 routine, relative to the image base) grouped by the routine that produced it,

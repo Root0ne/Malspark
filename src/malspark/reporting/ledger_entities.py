@@ -51,6 +51,8 @@ from malspark.analysis.function_index_reads import (
     IndexReads,
     index_reads,
     library_stem,
+    name_key,
+    number_key,
     plain_name,
     unlisted,
 )
@@ -186,6 +188,9 @@ class RunNames:
     bases: tuple[int, ...] = ()
     # The libraries the sample's import lists name (``function_index_reads.library_stem``).
     libraries: frozenset[str] = frozenset()
+    # Each number an import by ordinal has, with the imports and the exports of the run
+    # that have it (:func:`_hold_numbers`).
+    numbered: dict[str, dict[str, None]] = field(default_factory=dict)
     # The text keys the index ties to each routine, in the order it lists them.
     texts_of: dict[int, list[str]] = field(default_factory=dict)
     # Each address a decoded row holds a text at, with the entries holding it, and every
@@ -225,15 +230,62 @@ class RunNames:
         return not self.decoded_entries or len(self.bases) == 1
 
     def api(self, name: str) -> ApiHeld | None:
-        """The API the run holds under ``name`` (case aside), or ``None``."""
-        return self.apis.get(name.lower())
+        """The API the run holds under ``name`` (:meth:`api_key`), or ``None``."""
+        return self.apis.get(self.api_key(name))
+
+    def api_key(self, name: str) -> str:
+        """The key of the API ``name`` writes, in any spelling an answer may hold it in,
+        else ``""``. A number written without its library is the one import's that has it:
+        where two of the run do, or an export does, it names none, and nothing is held of
+        either import while an answer writes that number alone."""
+        key = name_key(name, self.libraries)
+        number = number_key(key)
+        having = self.numbered.get(number, {})
+        if len(having) > 1 and (key == number or number in self.apis):
+            return ""
+        if key == number and having:
+            key = next(iter(having))
+        return key if key in self.apis else ""
+
+    def written(self, key: str) -> list[str]:
+        """The spellings a listing's line may name the API of ``key`` in: its name; an
+        import by ordinal by ``#`` too, and by the number alone where no other of the run
+        has it."""
+        name = self.apis[key].name
+        number = number_key(key)
+        if not number:
+            return [name]
+        alone = [name.rpartition("!")[2]] if self.api_key(number) == key else []
+        said = dict.fromkeys([name, *alone])
+        return [*said, *(each.replace("Ordinal_", "#") for each in said)]
 
 
 def _api(names: RunNames, name: str) -> ApiHeld | None:
     plain = plain_name(name, names.libraries)
-    if len(plain) < NAME_FLOOR:
+    if len(plain.rpartition("!")[2]) < NAME_FLOOR:
         return None
-    return names.apis.setdefault(plain.lower(), ApiHeld(name=plain))
+    return names.apis.setdefault(name_key(name, names.libraries), ApiHeld(name=plain))
+
+
+def _hold_numbers(names: RunNames) -> None:
+    """The number of each import by ordinal, with what has it (``RunNames.numbered``). What
+    an answer holds of a number alone is the import's where one library's has it."""
+    for key in names.apis:
+        if number := number_key(key):
+            names.numbered.setdefault(number, {})[key] = None
+    for number, having in names.numbered.items():
+        if number not in having or len(having) != 2:
+            continue
+        del having[number]
+        alone, held = names.apis.pop(number), names.apis[next(iter(having))]
+        listed = {call.routine for call in held.calls}
+        held.calls.extend(call for call in alone.calls if call.routine not in listed)
+        held.resolved.update(alone.resolved)
+        held.imported.update(alone.imported)
+        held.resolved_in.update(alone.resolved_in)
+    for name in names.exports:
+        if number := number_key(name):
+            names.numbered.setdefault(number, {})[f"export {name}"] = None
 
 
 def _sources(cell: Mapping[str, Any]) -> list[str]:
@@ -482,7 +534,7 @@ def _format_rows(names: RunNames, entry: Any, data: Mapping[str, Any]) -> None:
             names.exports[name] = export
     for row in data.get("imports") or []:
         name = str(row.get("function") or "") if isinstance(row, Mapping) else ""
-        api = _api(names, name)
+        api = _api(names, f"{row.get('dll') or ''}!{name}") if name else None
         if api is not None:
             api.imported[entry_id] = None
 
@@ -586,9 +638,11 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
         stated = data.get("total") if isinstance(data, Mapping) else None
         _index_read_again(names, reads, stated if isinstance(stated, int) else 0)
     else:
-        # The pack's own rows are what was read; an answer no routine can be read from is
-        # named beside them.
-        names.index_reads = IndexReads(unread=reads.unread)
+        # The pack's own rows are what was read; an answer no routine can be read from, or
+        # a line of one that cannot, is named beside them.
+        names.index_reads = IndexReads(
+            unread=reads.unread, odd=tuple(read.entry for read in reads.read if read.odd)
+        )
     if any(read.stated > len(names.rows) or read.odd for read in (*reads.read, *reads.listed)):
         # Beside an answer that states more routines than were read, or holds a routine's
         # line that could not be, no index is whole.
@@ -604,4 +658,5 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
         # Another file's exports and imports are none of the sample's.
         if of_the_sample(entry):
             _format_rows(names, entry, data)
+    _hold_numbers(names)
     return names

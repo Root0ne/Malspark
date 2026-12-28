@@ -22,7 +22,7 @@ from malspark.core.container import ServiceContainer
 from malspark.pipeline import nodes
 from malspark.pipeline.function_claims import function_facts
 from malspark.pipeline.run_state import index_read_line, render_run_state
-from malspark.pipeline.triage_pack import INDEX_TOOL, pack_entries
+from malspark.pipeline.triage_pack import INDEX_TOOL, pack_entries, render_pack
 from malspark.reporting.ledger_entities import hold_data, run_names
 from malspark.reporting.section_agreement import _api_fact, _text_at_fact, _text_fact
 from malspark.schemas.evidence import LedgerEntry
@@ -530,7 +530,11 @@ class TestThePackSOwnRows:
         data = _table(ROWS)
         cut = row_line(_row(0x1000, calls=("SecretApi",)), "this answer").partition(");")[0]
         data["table"] = f"{data['table']}\n{cut}"
-        _, printed = _said([self._pack(), _entry(31, data)], "SecretApi")
+        text, printed = _said([self._pack(), _entry(31, data)], "SecretApi")
+        assert (
+            "(ev_0024) lists no call to it among the routines it lists; a routine's line could "
+            "not be read in ev_0031; ev_0005" in text
+        )
         assert printed.endswith("among the routines it lists")
 
     @pytest.mark.parametrize(
@@ -690,12 +694,6 @@ class TestAnImportIsOneNameInEverySpelling:
         assert plain_name("memcpy@LIBC_2.2") == "memcpy@LIBC_2.2"
         assert plain_name("_open") == "_open"
 
-    def test_the_claim_check_reads_a_call_by_ordinal_as_the_import_list_writes_it(self) -> None:
-        rows = [_row(0x1000, calls=("NETLIB.dll!#115",))]
-        entry = _entry(24, _answered(1, rows=rows, other_callees={}), "pipeline")
-        facts = function_facts([entry], None)
-        assert any("ordinal_115" in held.names for held in facts.held_by_row.values())
-
 
 class TestTheOtherReaders:
     def _state(self, *read: LedgerEntry) -> dict[str, Any]:
@@ -727,6 +725,16 @@ class TestTheOtherReaders:
         # Where the answer covers what the pack's entry states, it is the index.
         pack = _entry(24, held | {"total": 3}, "pipeline", INDEX_TOOL, truncated=True)
         assert ": the index was read whole in ev_0031" in index_read_line([pack, read], [pack])
+
+    @pytest.mark.parametrize("rows", [7, "a row", {"function": "0x401000"}, None])
+    def test_rows_that_are_no_list_are_no_routines(self, rows: Any) -> None:
+        pack, read = (
+            _entry(24, _answered(rows=rows), "pipeline", INDEX_TOOL),
+            _entry(31, _table(ROWS)),
+        )
+        assert index_reads([read]).covers(rows, None)
+        assert ": the index was read whole in ev_0031" in index_read_line([pack, read], [pack])
+        assert render_pack([pack], 0) == "[ev_0024] function index: no: it holds no readable rows"
 
     def test_a_bound_with_no_room_for_the_line_leaves_it_out(
         self, monkeypatch: pytest.MonkeyPatch

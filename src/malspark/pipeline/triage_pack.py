@@ -4029,7 +4029,11 @@ def _index_block(entry: LedgerEntry, room: int | None) -> str | None:
         return line if room is None or len(line) <= room else None
     data = entry.structured
     rows = list(artefact_index.rows_of(data))
-    head = f"[{entry.id}] {_label_of(entry)}: {artefact_index.head_text(data, len(rows))}"
+    said = artefact_index.head_text(data, len(rows))
+    if not isinstance(data.get("rows"), list) and not data.get(artefact_index.NOT_READ):
+        # What was not read counts no routine.
+        said = "no: it holds no readable rows"
+    head = f"[{entry.id}] {_label_of(entry)}: {said}"
     if room is not None and len(head) > room:
         return None
     labels = _rule_labels()
@@ -4819,12 +4823,11 @@ def _pe(data: dict[str, Any]) -> str:
     packers = [
         p.get("name", p) if isinstance(p, dict) else p for p in data.get("packer_signatures") or []
     ]
-    # A list of known packers that names none is no word on whether one was used.
-    parts.append(
-        f"packer signatures {_names(packers)}"
-        if packers
-        else "packer signatures none matched (no proof that none is used)"
-    )
+    if packers:
+        parts.append(f"packer signatures {_names(packers)}")
+    elif data.get("packer_signatures") is not None:
+        # A list of known packers that names none is no word on whether one was used.
+        parts.append("packer signatures none matched (no proof that none is used)")
     overlay = data.get("overlay") or {}
     if isinstance(overlay, dict) and overlay.get("present"):
         parts.append(f"overlay {_n(overlay.get('size'))} bytes")
@@ -5035,12 +5038,19 @@ def _file_names_said(data: dict[str, Any]) -> str:
     return text
 
 
+# How much of what a rule says of itself its line keeps: every shipped rule's text whole.
+_RULE_SAID_CHARS = 160
+
+
 def _rule_described(match: dict[str, Any]) -> str:
     """A matched rule's name with what the rule says of itself, which may say how little it is."""
     name = str(match.get("rule") or match.get("name") or "")
     meta = match.get("meta")
     said = meta.get("description") if isinstance(meta, dict) else None
-    return f'{name} "{_sample(said)}"' if name.strip() and str(said or "").strip() else name
+    if not name.strip() or not str(said or "").strip():
+        return name
+    width = min(_RULE_SAID_CHARS, _detail().text_head or _RULE_SAID_CHARS)
+    return f'{name} "{_sample_text(said, width)}"'
 
 
 def _yara(data: dict[str, Any]) -> str:
@@ -5201,16 +5211,34 @@ def _sigma(data: dict[str, Any]) -> str:
     return text
 
 
+def _benign_share(rate: Any) -> tuple[float, str] | None:
+    """The measured share of benign files an association holds on, and as a line writes it:
+    one that rounds to nothing though a file shows it is not written as none."""
+    share = rate.get("seen_on_benign_percent") if isinstance(rate, dict) else None
+    if isinstance(share, bool) or not isinstance(share, int | float):
+        return None
+    return share, "<0.1%" if not share and rate.get("seen_on_benign_files") else f"{share}%"
+
+
+def _with_shares(shares: dict[str, tuple[float, str] | None], what: str) -> str:
+    """The names, each with its share where one was measured, behind what the shares are of."""
+    head = f" (with the share of benign files {what})" if any(shares.values()) else ""
+    named = [f"{name} {share[1]}" if share else name for name, share in shares.items()]
+    return f"{head} {_names(named)}"
+
+
 def _api_capability(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
     catalogued = [r for r in rows if r.get("category")]
     behaviours = sorted({str(r.get("category")) for r in catalogued})
-    techniques: list[str] = []
+    # Each with the share of the rarest rule the names matched for it.
+    techniques: dict[str, tuple[float, str] | None] = {}
     for row in rows:
         for cited in row.get("techniques") or []:
             tid = str(cited.get("technique_id") or "") if isinstance(cited, dict) else ""
-            if tid and tid not in techniques:
-                techniques.append(tid)
+            if tid:
+                shares = [techniques.get(tid), _benign_share(cited.get("measured"))]
+                techniques[tid] = min(filter(None, shares), default=None)
     # An association from a reference table, not an observation: BitBlt and
     # CreateCompatibleDC are listed under screen capture on any GUI program.
     text = (
@@ -5221,16 +5249,13 @@ def _api_capability(data: dict[str, Any]) -> str:
         text += f" (names {RESOLVED_AT_RUNTIME}, not imports)"
     if behaviours:
         rates = data.get("behaviour_rates")
-        shares = {
-            name: rate["seen_on_benign_percent"]
-            for name, rate in (rates.items() if isinstance(rates, dict) else ())
-            if isinstance(rate, dict) and rate.get("seen_on_benign_percent") is not None
-        }
-        shown = [f"{b} {shares[b]}%" if b in shares else b for b in behaviours]
-        head = " (with the share of benign files measured that show it)" if shares else ""
-        text += f", behaviours{head} {_names(shown)}"
+        rates = rates if isinstance(rates, dict) else {}
+        # The shares are of files that import the names, however this file came by them.
+        held = {name: _benign_share(rates.get(name)) for name in behaviours}
+        text += f", behaviours{_with_shares(held, 'whose imports hold it')}"
     if techniques:
-        text += f", associated techniques {_names(techniques)}"
+        said = _with_shares(techniques, "its rarest matched rule fires on")
+        text += f", associated techniques{said}"
     return text
 
 
@@ -5281,8 +5306,9 @@ def _by_task(
     """``render``'s line, and how many rows of ``lists`` each task of the sandbox holds.
 
     One detonation can run the file in several guests, and a count over all of them
-    is no guest's. Said only where the view holds every row and they name two tasks or
-    more; rows that name none are counted as such.
+    is no guest's, nor is one of a single guest's rows every guest's. Said only where
+    the view holds every row and one names its task; rows that name none are counted
+    as such.
     """
 
     def line(data: dict[str, Any]) -> str:
@@ -5291,7 +5317,7 @@ def _by_task(
         unnamed = tasks.pop("", 0)
         # A list answered in part states its whole count beside it, or the next page.
         paged = data.get("next_offset") is not None or any(f"{key}_total" in data for key in lists)
-        if len(tasks) < 2 or paged:
+        if not tasks or paged:
             return render(data)
         said = [f"{_sample(task)} {_n(count)}" for task, count in tasks.items()]
         if unnamed:

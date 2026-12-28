@@ -2019,7 +2019,8 @@ def function_index(
 
 def rows_of(data: Mapping[str, Any]) -> Sequence[Mapping[str, Any]]:
     """The rows of an index answer, the readable ones only."""
-    return [row for row in data.get("rows") or [] if isinstance(row, Mapping)]
+    rows = data.get("rows")
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
 
 
 # -- the table, as the pack and the analysis server write it ----------------------

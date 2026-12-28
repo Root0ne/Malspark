@@ -59,11 +59,13 @@ __all__ = [
     "ANSWERS_INDEX",
     "INDEX_KIND",
     "STRINGS_COUNTED",
+    "WRITTEN_NAME",
     "IndexRead",
     "IndexReads",
     "index_reads",
     "library_stem",
     "name_key",
+    "number_key",
     "plain_name",
     "table_row",
     "unlisted",
@@ -129,6 +131,12 @@ _QUOTED_NAME = re.compile(_QUOTED)
 # A name with its calling convention written on it, and an import by its ordinal.
 _CONVENTION = re.compile(r"[_@]?([A-Za-z_]\w*+)@\d{1,5}")
 _ORDINAL = re.compile(r"(?:#|ordinal_)0*(\d{1,5})", re.IGNORECASE)
+# A name as a listing or a sentence writes one: a word, with the byte count of its calling
+# convention (``_Name@8``), or an import by ordinal behind its library (``LIB.dll!#9``).
+WRITTEN_NAME = re.compile(
+    r"([A-Za-z_]\w*+)(?:@\d{1,5}(?!\w)|(?:[.\-]\w++){0,12}+!(?:#|ordinal_)\d{1,5}(?!\w))?+",
+    re.ASCII | re.IGNORECASE,
+)
 # What follows the artefacts in every row; a line without it was cut.
 _RELATED = re.compile(r"called by \d{1,9}, calls \d{1,9} functions?(?:;|\Z)")
 
@@ -174,6 +182,8 @@ class IndexReads:
     # The answers in the pack's own form (``rows``): their readers are others, and
     # only the calls they list count here.
     listed: tuple[IndexRead, ...] = ()
+    # The answers beside the pack's own rows with a routine's line that could not be read.
+    odd: tuple[str, ...] = ()
 
     @cached_property
     def _routines(self) -> dict[str, set[int]]:
@@ -252,7 +262,8 @@ class IndexReads:
         """Whether the routines read hold every one of ``rows`` (the pack's own, by their
         addresses) and as many as its index states."""
         read = _routines_of(self._used)
-        held = {_address(r.get("function")) for r in rows or () if isinstance(r, Mapping)}
+        listed = rows if isinstance(rows, list) else ()
+        held = {_address(r.get("function")) for r in listed if isinstance(r, Mapping)}
         return held <= read and (_count(stated) or 0) <= len(read)
 
     def said(self, *, ids: bool = True) -> str:
@@ -294,6 +305,10 @@ class IndexReads:
         if ids:
             return _listed((f"{entry}: {why}" for entry, _by, why in self.unread), "; ")
         return _listed(dict.fromkeys(why for _entry, _by, why in self.unread), "; ")
+
+    def odd_lines(self) -> str:
+        """The entries of :attr:`odd`, the first few named."""
+        return _listed(self.odd)
 
 
 def _routines_of(reads: Iterable[IndexRead]) -> set[int]:
@@ -353,24 +368,35 @@ def plain_name(name: Any, libraries: Container[str] = frozenset()) -> str:
 
     Without its library (``LIB.dll!Name``, and ``lib.Name`` where ``libraries`` holds the
     library's :func:`library_stem`), without the marks of an import slot (``__imp_Name``)
-    and of a calling convention (``_Name@8``, ``@Name@8``), and an import by ordinal
-    (``#115``) as the import list writes it (``Ordinal_115``).
+    and of a calling convention (``_Name@8``, ``@Name@8``). An import by ordinal
+    (``#115``) is written as the import list writes it (``Ordinal_115``) and keeps the
+    library it is named with: two libraries of a file can each have that number.
     """
-    said = str(name or "").rpartition("!")[2].strip()
-    library, _, own = said.rpartition(".")
-    if own and library_stem(library) in libraries:
-        said = own
+    library, _, said = str(name or "").rpartition("!")
+    said = said.strip()
+    before, _, own = said.rpartition(".")
+    if own and library_stem(before) in libraries:
+        library, said = library or before, own
     said = said.removeprefix("__imp_") or said
     if convention := _CONVENTION.fullmatch(said):
         said = convention.group(1)
     if ordinal := _ORDINAL.fullmatch(said):
         said = f"Ordinal_{ordinal.group(1)}"
+        return f"{library.strip()}!{said}" if library.strip() else said
     return said
 
 
 def name_key(name: Any, libraries: Container[str] = frozenset()) -> str:
-    """An API's name as names are compared: in its one spelling, case aside."""
-    return plain_name(name, libraries).lower()
+    """An API's name as names are compared: in its one spelling, case aside, the library
+    of an import by ordinal by its stem (``netlib!ordinal_115``)."""
+    library, mark, own = plain_name(name, libraries).rpartition("!")
+    return f"{library_stem(library)}{mark}{own.lower()}"
+
+
+def number_key(name: Any) -> str:
+    """The number alone of an import by ordinal (``ordinal_115``), ``""`` of any other name."""
+    own = name_key(name).rpartition("!")[2]
+    return own if _ORDINAL.fullmatch(own) else ""
 
 
 def unlisted(

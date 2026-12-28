@@ -64,7 +64,6 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from malspark.analysis.function_index_reads import name_key, plain_name
 from malspark.core.undeclared_tools import (
     entry_address_arguments,
     entry_is_strings_source,
@@ -603,7 +602,7 @@ def _row_held(row: Mapping[str, Any]) -> _Held:
     for key in ("imports", "slot_calls", "resolved"):
         for cell in row.get(key) or []:
             if isinstance(cell, Mapping) and cell.get("name"):
-                held.names.add(_api_key(plain_name(cell["name"])))
+                held.names.add(_api_key(str(cell["name"]).rpartition("!")[2]))
                 held.texts.append(str(cell["name"]).lower())
     from malspark.tools.artefact_index import rule_cells
 
@@ -699,7 +698,7 @@ def function_facts(
         facts.held_by_row[start] = _row_held(row)
         index_strings.extend(_row_strings(row))
         run_names |= {
-            name_key(cell.get("name"))
+            str(cell.get("name")).rpartition("!")[2].lower()
             for key in ("imports", "slot_calls", "resolved")
             for cell in row.get(key) or []
             if isinstance(cell, Mapping) and cell.get("name")

@@ -56,6 +56,9 @@ def test_no_packer_name_is_no_proof_of_no_packer() -> None:
     assert "packer signatures none matched (no proof that none is used)" in _line("pe_info", held)
     held["packer_signatures"] = [{"name": "Squeeze"}]
     assert "packer signatures Squeeze" in _line("pe_info", held)
+    # An answer that holds no such list says nothing of one.
+    del held["packer_signatures"]
+    assert "packer" not in _line("pe_info", held)
 
 
 def test_a_yara_hit_carries_what_its_rule_says_of_itself() -> None:
@@ -69,7 +72,13 @@ def test_a_yara_hit_carries_what_its_rule_says_of_itself() -> None:
     )
 
 
-def test_a_behaviour_carries_the_share_of_benign_files_showing_it() -> None:
+def test_a_rule_s_long_word_of_itself_is_cut_and_said_so() -> None:
+    long = {"rule": "wordy", "meta": {"description": "x" * 300}}
+    line = _line("yara_scan", {"matches": [long], "rule_count": 9})
+    assert line.endswith(f'(wordy "{"x" * 159}…")')
+
+
+def test_a_behaviour_carries_the_share_of_benign_files_importing_it() -> None:
     answer = {
         "capabilities": [
             {"api": "OpenGate", "category": "execution"},
@@ -79,14 +88,35 @@ def test_a_behaviour_carries_the_share_of_benign_files_showing_it() -> None:
     }
     line = _line("api_capability", answer)
     assert (
-        "behaviours (with the share of benign files measured that show it) execution 93.5%, "
+        "behaviours (with the share of benign files whose imports hold it) execution 93.5%, "
         "tunnelling" in line
     )
     del answer["behaviour_rates"]
     assert _line("api_capability", answer).endswith("behaviours execution, tunnelling")
 
 
-class TestACountOverTwoGuestsNamesEach:
+def test_a_technique_carries_the_share_of_the_rarest_rule_matched_for_it() -> None:
+    def cited(technique: str, percent: float, files: int = 40) -> dict[str, Any]:
+        rates = {"seen_on_benign_percent": percent, "seen_on_benign_files": files}
+        return {"technique_id": technique, "measured": rates}
+
+    # The last fires on one file of thousands: that is not none.
+    common = [cited("T1055", 12.5), cited("T1055", 0.5), cited("T1010", 0.0, 1)]
+    answer = {
+        "capabilities": [
+            {"api": "OpenGate", "techniques": common},
+            {"api": "ShutGate", "techniques": [{"technique_id": "T1113"}]},
+        ]
+    }
+    assert _line("api_capability", answer).endswith(
+        "associated techniques (with the share of benign files its rarest matched rule fires "
+        "on) T1055 0.5%, T1010 <0.1%, T1113"
+    )
+    answer["capabilities"] = answer["capabilities"][1:]
+    assert _line("api_capability", answer).endswith("associated techniques T1113")
+
+
+class TestACountNamesTheGuestsItIsOf:
     @staticmethod
     def _processes(*tasks: str, **more: Any) -> dict[str, Any]:
         rows = [{"pid": n, "name": f"p{n}.exe", "task": t} for n, t in enumerate(tasks)]
@@ -96,11 +126,17 @@ class TestACountOverTwoGuestsNamesEach:
         line = _line("sandbox_processes", self._processes("one", "two", "two", ""))
         assert line.endswith("; processes by task: one 1, two 2, no task named 1")
 
+    def test_rows_of_one_guest_name_it(self) -> None:
+        line = _line("sandbox_processes", self._processes("one", "one"))
+        assert line.endswith("; processes by task: one 2")
+        flows = {"tcp": [], "udp": [{"dst": "192.0.2.2", "platform_task": "two"}], "dns": []}
+        assert "; tcp and udp flows by task: two 1" in _line("sandbox_network", flows)
+
     @pytest.mark.parametrize(
         ("tasks", "more"),
-        [(("one", "one"), {}), (("", ""), {}), (("one", "two"), {"next_offset": 2})],
+        [(("", ""), {}), (("one", "two"), {"next_offset": 2})],
     )
-    def test_one_guest_or_a_page_gets_no_count(
+    def test_rows_that_name_no_guest_or_are_a_page_get_no_count(
         self, tasks: tuple[str, ...], more: dict[str, Any]
     ) -> None:
         assert "by task" not in _line("sandbox_processes", self._processes(*tasks, **more))
