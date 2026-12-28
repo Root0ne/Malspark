@@ -5,8 +5,10 @@
   none, a YARA hit carries its rule's own description, a catalogue behaviour the share
   of benign files that show it, and processes and flows are counted for each sandbox
   task. A two-byte `INT 3` right after a call is no longer an anti-analysis finding.
-- **The report's sections are told whose rows their facts are.** The judge's decision
-  and what analysts listed or matched rules tagged stand apart from what parsers read.
+- **The report's sections are told whose each fact is.** What the judge decided or
+  rated, what analysts listed or matched rules tagged, and what the run's record holds
+  stand apart from what parsers and tools read. A family only the sandbox named, and a
+  verdict no judge assessed, are said to be so.
 
 ### Changed
 

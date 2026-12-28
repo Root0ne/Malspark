@@ -18,6 +18,7 @@ from malspark.reporting.composer import (
     LISTED_FACTS_HEADING,
     _bundle_text,
 )
+from malspark.reporting.evidence_bundles import JUDGE_FACTS
 from malspark.schemas.evidence import build_entry
 from malspark.tools.rules import _capa_meta
 
@@ -129,11 +130,12 @@ def test_a_section_is_told_whose_rows_its_facts_are() -> None:
         "persistence_assessed": ["a run key is written"],
         "evasion_techniques": [],
     }
-    text = _bundle_text("mitigations", {"facts": facts})
+    text = _bundle_text("mitigations", {"facts": facts, JUDGE_FACTS: ("ttps", "verdict")})
     parsed, _, rest = text.partition(JUDGED_FACTS_HEADING)
     judged, _, listed = rest.partition(LISTED_FACTS_HEADING)
     assert "DETERMINISTIC FACTS:\n- persistence:" in parsed and "verdict" not in parsed
     assert "- verdict:" in judged and "- ttps:" in judged
     assert "- persistence_assessed:" in listed and "evasion_techniques" not in listed
-    only = _bundle_text("mitigations", {"facts": {"verdict": "Malicious"}})
+    decided = {"facts": {"verdict": "Malicious"}, JUDGE_FACTS: ("verdict",)}
+    only = _bundle_text("mitigations", decided)
     assert "DETERMINISTIC FACTS:" not in only and LISTED_FACTS_HEADING not in only
