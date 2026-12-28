@@ -591,7 +591,7 @@ UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 # past the count of the job's evidence counter, which issues every agent's ids;
 # or a sandbox item id a report known to the check does not hold. An id another
 # agent's call took is the job's and is not asked about. A technique claim whose
-# line names no other entry id is asked the ungrounded-technique question, which
+# block cites no issued entry id is asked the ungrounded-technique question, which
 # then says so, instead of a second one.
 UNISSUED_EVIDENCE_CODE = "isr.unissued_evidence"
 
@@ -767,7 +767,16 @@ def confidence_violation(declined: int, unreadable: Sequence[str]) -> Violation:
     )
 
 
-def _techniques_cited_by_findings(isr: Any, citable: set[str]) -> set[str]:
+def _cites_an_entry_of_the_run(text: str, citable: set[str], issued: int | None) -> bool:
+    """Whether ``text`` writes the id of an entry of this run: one of ``citable``, or,
+    where the job's count of issued ids is known, any id within it."""
+    ids = entry_ids_in(text)
+    if ids & citable:
+        return True
+    return issued is not None and len(unissued_ids(sorted(ids), issued)) < len(ids)
+
+
+def _techniques_cited_by_findings(isr: Any, citable: set[str], issued: int | None) -> set[str]:
     """The techniques the findings block already cites one of this run's entries for.
 
     The structured channel is where the analyst is asked for ids by machine,
@@ -778,7 +787,7 @@ def _techniques_cited_by_findings(isr: Any, citable: set[str]) -> set[str]:
     cited: set[str] = set()
     for finding in getattr(isr, "findings", None) or []:
         ids = " ".join(str(value) for value in (getattr(finding, "evidence_ids", None) or []))
-        if not entry_ids_in(ids) & citable:
+        if not _cites_an_entry_of_the_run(ids, citable, issued):
             continue
         for technique in getattr(finding, "technique_ids", None) or []:
             text = str(technique).strip().upper()
@@ -891,25 +900,33 @@ def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
 
 
 def _cites_a_ledger_entry(
-    claim: Any, cited_by_findings: set[str], citable: set[str], items: ItemIndex | None = None
+    claim: Any,
+    cited_by_findings: set[str],
+    citable: set[str],
+    items: ItemIndex | None = None,
+    issued: int | None = None,
 ) -> bool:
     """Whether a claim points at something the run actually recorded.
 
-    Two ways, and only two. The evidence line is where the claim format asks
-    for the id, and the findings block is where the same analyst may already
-    have cited one for this technique. The claim's own prose is deliberately
-    not searched: "as ev_0001 does not show, this may be injection" is not a
-    citation, and reading it as one is how a validator stops validating. An id
-    the claim sentence writes in brackets counts only for a block with no
-    EVIDENCE line (or one that cleaned to nothing): the reader puts those ids on
-    the evidence line (``base_agent.ledger_ids_cited``), and they are checked
-    here as any id on it is.
+    Three ways, and only three. The evidence line is where the claim format
+    asks for the id; the sentence may cite one in brackets, as an answer whose
+    EVIDENCE line says "as listed" does (``base_agent.ledger_ids_cited``); and
+    the findings block is where the same analyst may already have cited one for
+    this technique. The claim's prose is deliberately not searched: "as ev_0001
+    does not show, this may be injection" is not a citation, and reading it as
+    one is how a validator stops validating.
 
-    The id has to be one this run issued. The feedback names three real ones,
-    so the shape of an id is no proof of anything, and an ``ev_9999`` the run
-    never recorded is a citation of nothing.
+    The id has to be one this run issued, to any agent of the job: an entry
+    another agent's call produced is the run's evidence as much as the
+    analyst's own. The feedback names three real ones, so the shape of an id is
+    no proof of anything, and an ``ev_9999`` the run never recorded is a
+    citation of nothing.
     """
-    if entry_ids_in(str(getattr(claim, "evidence_ref", "") or "")) & citable:
+    from malspark.agents.base_agent import ledger_ids_cited
+
+    line = str(getattr(claim, "evidence_ref", "") or "")
+    sentence = ledger_ids_cited(str(getattr(claim, "claim", "") or ""))
+    if _cites_an_entry_of_the_run(f"{line} {sentence}", citable, issued):
         return True
     # A sandbox item id is cited as an entry is, when the run's report holds it.
     if items is not None and any(items.known(item) for item in _cited_items(claim)):
@@ -1479,11 +1496,14 @@ def _ungrounded(
     cited_by_findings: set[str],
     known: set[str],
     items: ItemIndex | None,
+    issued: int | None,
 ) -> bool:
     """Whether a technique claim is asked for a citation: nothing it cites is the run's."""
     tid = str(getattr(claim, "technique_id", "") or "").strip().upper()
     return bool(
-        tid and citable and not _cites_a_ledger_entry(claim, cited_by_findings, known, items)
+        tid
+        and citable
+        and not _cites_a_ledger_entry(claim, cited_by_findings, known, items, issued)
     )
 
 
@@ -1509,12 +1529,13 @@ def validate_isr(
     rather than failing it: a box that cannot read ATT&CK has a thinner report,
     not a run full of invented violations.
 
-    ``ledger_ids`` are the entries this analyst may cite: what its own tool
+    ``ledger_ids`` are the entries this analyst was shown: what its own tool
     calls produced in this run, and the triage pack's entries, which every
-    agent is shown; ``items`` is the run's sandbox section index, an item of
-    the report (``analysis.sandbox_sections``) being cited as an entry is.
-    They decide one thing: a technique claim
-    that cites none of them is asked for one, and an item id it writes that
+    agent is shown; the question names three of them as examples. ``items`` is
+    the run's sandbox section index, an item of the report
+    (``analysis.sandbox_sections``) being cited as an entry is.
+    A technique claim that cites none of them, and no other entry the job
+    issued (``issued``), is asked for one, and an item id it writes that
     the run's report does not hold is named in that question, as an entry id
     the run never issued is no citation. An analyst with nothing citable at
     all — a measurement profile, which has no tools and no pack — is exempt,
@@ -1525,7 +1546,7 @@ def validate_isr(
     EVIDENCE line or in its sentence, is ``isr.unissued_evidence``, asked once
     per block; an id another agent's call took is within it. So is a sandbox
     item id the report it names an item of does not hold, where ``items`` knows
-    that report. A technique claim whose line names no other entry id is asked
+    that report. A technique claim whose block cites no issued entry is asked
     the ungrounded-technique question, which says so, instead. ``None`` (no
     counter) asks nothing about entry ids.
 
@@ -1544,7 +1565,7 @@ def validate_isr(
     citable = [str(i) for i in (ledger_ids or []) if str(i).strip()]
     known = {i.strip().lower() for i in citable}
     has_items = items is not None and items.holds_items
-    cited_by_findings = _techniques_cited_by_findings(isr, known)
+    cited_by_findings = _techniques_cited_by_findings(isr, known, issued)
     violations: list[Violation] = []
     claims = list(getattr(isr, "claims", None) or [])
     agent = str(getattr(isr, "agent_id", "") or "")
@@ -1600,7 +1621,7 @@ def validate_isr(
         if first_of_block:
             never = _never_issued(claim, issued, items)
             ungrounded = any((never.line, never.sentence, never.items)) and any(
-                _ungrounded(other, citable, cited_by_findings, known, items)
+                _ungrounded(other, citable, cited_by_findings, known, items, issued)
                 for other, at in zip(claims, blocks, strict=True)
                 if at == block
             )
@@ -1638,7 +1659,7 @@ def validate_isr(
         # speculative" — and the judge read them as sixteen techniques and said
         # Malware. The analyst is asked to cite the entry it read the technique
         # from or to drop it; nothing here removes the claim or the id.
-        if _ungrounded(claim, citable, cited_by_findings, known, items):
+        if _ungrounded(claim, citable, cited_by_findings, known, items, issued):
             shown = ", ".join(citable[:3])
             # Named only in a run whose report has items to cite.
             unheld = (

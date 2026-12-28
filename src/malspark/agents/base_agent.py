@@ -11124,13 +11124,15 @@ class BaseAnalyst(BudgetMeter, ABC):
             held = read.get(len(own_entries))
             if held is not None:
                 return held
-            # What this analyst may cite: its own ledger as it stands, the
+            # What this analyst was shown: its own ledger as it stands, the
             # entries its own earlier rounds of this job produced (handed to
             # the job's ledger at their drain, and a revision still rests on
             # them), and the triage pack's entries, which every agent was
-            # shown. Another analyst's entries are not among them. It decides
-            # whether a technique claim that cites nothing is a violation: an
-            # analyst with none has nothing to cite.
+            # shown. Another analyst's entries are not among them, and a claim
+            # citing one cites the run's evidence all the same (``issued``).
+            # It decides whether a technique claim that cites nothing is a
+            # violation (an analyst with none has nothing to cite) and which
+            # ids that question names as examples.
             ledger_ids = analyst_ledger_ids(
                 own_entries,
                 _drained_ids_of(self) or [],

@@ -5,9 +5,10 @@ of the job; an id past that count names no entry at all. A claim citing one is
 asked once (``isr.unissued_evidence``), whether or not it names a technique and
 whatever else its line cites. The check reads the job's issued ids, never the
 analyst's own citable list: an analyst citing another analyst's real entry is
-citing the run's evidence. An id in the sentence is read the same way and is
-still no citation. A sandbox item id (``proc:9``) is asked about where the
-sandbox report it names an item of is known.
+citing the run's evidence, for a technique as for any claim. An id in the
+sentence is read the same way, and is a citation where it stands in brackets. A
+sandbox item id (``proc:9``) is asked about where the sandbox report it names an
+item of is known.
 
 Every sentence and id here is made up for the test.
 """
@@ -30,7 +31,7 @@ from malspark.pipeline.validation import (
     validate_isr,
 )
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, unissued_ids
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding
 
 
 def _claim(evidence: str, technique: str | None = None, text: str = "it reads a file") -> Any:
@@ -168,10 +169,27 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         assert "ev_9999" in found[0].message
         assert "never issued" in found[0].message
 
-    def test_an_issued_id_of_another_agent_beside_it_keeps_both_questions(self) -> None:
-        found = _found(_claim("[ev_0007], [ev_9999]", technique="T1055"))
+    def test_an_issued_id_of_another_agent_is_a_citation(self) -> None:
+        # ev_0007 is another agent's entry: the job issued it, so it is the run's.
+        assert _found(_claim("[ev_0007]", technique="T1055")) == []
 
-        assert sorted(v.code for v in found) == [UNGROUNDED_TECHNIQUE_CODE, UNISSUED_EVIDENCE_CODE]
+        (found,) = _found(_claim("[ev_0007], [ev_9999]", technique="T1055"))
+
+        assert found.code == UNISSUED_EVIDENCE_CODE
+        assert found.subject == "ev_9999"
+
+    def test_a_findings_row_may_cite_another_agent_s_entry(self) -> None:
+        isr = _isr(_claim("an import", technique="T1055"))
+        isr.findings = [Finding(title="injects", technique_ids=["T1055"], evidence_ids=["ev_0007"])]
+
+        assert validate_isr(isr, ledger_ids=["ev_0002"], issued=10) == []
+        (found,) = validate_isr(isr, ledger_ids=["ev_0002"], issued=6)
+        assert found.code == UNGROUNDED_TECHNIQUE_CODE
+
+    def test_without_a_count_only_the_ids_given_are_citations(self) -> None:
+        (found,) = _found(_claim("[ev_0007]", technique="T1055"), issued=None)
+
+        assert found.code == UNGROUNDED_TECHNIQUE_CODE
 
     def test_an_unissued_id_in_the_sentence_joins_that_question(self) -> None:
         (found,) = _found(_claim("[ev_9998]", technique="T1055", text="ev_9999 shows it"))
@@ -180,7 +198,13 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         assert "EVIDENCE names ev_9998, " in found.message
         assert "The claim sentence names ev_9999, " in found.message
 
-    def test_an_id_in_the_sentence_is_no_citation(self) -> None:
+    @pytest.mark.parametrize("cited", ["[ev_0002]", "(ev_0007)", "[ev_0002, ev_0007]"])
+    def test_an_id_the_sentence_cites_in_brackets_is_a_citation(self, cited: str) -> None:
+        claim = _claim("as listed.", technique="T1055", text=f"it injects code {cited}")
+
+        assert _found(claim) == []
+
+    def test_an_id_named_in_the_prose_is_no_citation(self) -> None:
         (issued,) = _found(_claim("an import", technique="T1055", text="ev_0002 shows it"))
         (never,) = _found(_claim("an import", technique="T1055", text="ev_9999 shows it"))
 
