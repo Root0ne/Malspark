@@ -166,8 +166,29 @@ def test_a_denial_added_or_lost_is_asked_with_the_rows_of_both_sides(
     assert "ev_0002, whole: " in found.shown
     assert "The entry decides, not the section." in found.shown
     # The two answers that pass: a keep naming a source the row may name, or the rewrite again.
-    assert "If the rows show what the sentence says, keep it, naming evasion." in found.shown
-    assert "If the rows show what your rewrite says, give the rewrite again." in found.shown
+    assert "If the rows show what the sentence says, keep it, naming evasion; such" in found.shown
+    # Each rewrite here gives up the entry its sentence cites, which the turn refuses beside it.
+    assert "give the rewrite again, what else is refused of it mended." in found.shown
+
+
+def test_the_question_says_what_else_is_refused_of_the_rewrite_and_what_a_refused_keep_leaves() -> (
+    None
+):
+    # A second source the round holds none of: the rewrite given again as it is would fail.
+    place = _passage("conclusion", CLOSING, closing=True)
+    row = _row(place.id, CLOSING, DENYING[0], "evasion", "ev_0001")
+    ids = ["ev_0001", "ev_0002"]
+    found = agreement_violations({"sentences": [row]}, [SECTION, place], ids, None, _entries())
+    assert UNKNOWN_SOURCE_CODE in {v.code for v in found}
+    (asked,) = [v for v in found if v.code == ENTRY_ROWS_CODE]
+    assert "give the rewrite again, what else is refused of it mended." in asked.shown
+    # A sentence no keep passes for: the two ends that are left.
+    held = _passage("evasion_antiforensics", CLOSING, unkept=frozenset({CLOSING}))
+    row = _row(held.id, CLOSING, DENYING[0], "evasion")
+    found = agreement_violations({"sentences": [row]}, [SECTION, held], ids, None, _entries())
+    (asked,) = [v for v in found if v.code == ENTRY_ROWS_CODE]
+    assert "keep it, naming" not in asked.shown
+    assert "rewrite it in your own words on the rows shown, or drop it." in asked.shown
 
 
 # Each a denial the model may give, true or false: code does not say which.
@@ -188,6 +209,7 @@ def test_code_refuses_no_denial_by_itself(rewrite: str, closing: bool) -> None:
     ids = ["ev_0001", "ev_0002"]
     found = agreement_violations(payload, [SECTION, place], ids, None, _entries())
     assert {v.code for v in found} == {ENTRY_ROWS_CODE}
+    assert "what your rewrite says, give the rewrite again. The sources" in found[0].shown
     counts, _records = apply_rows(payload, [SECTION, place], citable=ids, entries=_entries())
     assert counts["rewritten"] == 1 and place.__dict__["written"] == [rewrite]
 
