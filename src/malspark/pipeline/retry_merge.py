@@ -793,16 +793,18 @@ def disputes_after_retry(
 ) -> list[str]:
     """The disputes ``before`` as a retry that wrote ``own`` leaves them.
 
-    A dispute of the retry in words of its own is the new wording of one asked
-    about: the turn asks for those alone, so it takes the place of the next one
-    not written again.
+    Where the retry leaves as many disputes asked about unwritten as it has
+    disputes in words of its own, those are their new wordings, in order. Else
+    nothing says which is whose: the ones asked about stay, and the new ones follow.
     """
     again = _written_again(
         [_asked_words(item) for item in before], [_asked_words(item) for item in own], asked
     )
     taken = set(again.values())
     reworded = [at for at in range(len(own)) if at not in taken]
-    again.update(zip([at for at in sorted(asked) if at not in again], reworded, strict=False))
+    left = [at for at in sorted(asked) if at not in again]
+    if len(left) == len(reworded):
+        again.update(zip(left, reworded, strict=True))
     return _put_again(before, own, again)
 
 

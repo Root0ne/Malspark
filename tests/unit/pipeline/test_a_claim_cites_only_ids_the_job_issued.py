@@ -462,6 +462,21 @@ def test_a_dispute_asked_about_and_left_unwritten_stays() -> None:
 
 
 @pytest.mark.usefixtures("asks")
+def test_one_new_wording_for_two_disputes_asked_about_replaces_neither() -> None:
+    analyst = _Analyst(["DISPUTES:\n- The capture holds no beacon ([ev_0002]).\n"])
+    first = analyst._text_to_isr(FIXED, 1)
+    first.dissent_items = ["[ev_0050] names no key.", "[ev_0051] shows no beacon."]
+
+    result = _checked(analyst, first)
+
+    assert result.dissent_items == [
+        "[ev_0050] names no key.",
+        "[ev_0051] shows no beacon.",
+        "The capture holds no beacon ([ev_0002]).",
+    ]
+
+
+@pytest.mark.usefixtures("asks")
 @pytest.mark.parametrize("corrected", ["ev_0002", "ev_0003"])
 @pytest.mark.parametrize("asked_at", [0, 1])
 def test_of_two_questions_in_the_same_words_the_one_asked_about_is_replaced(
