@@ -96,15 +96,22 @@ export function listedRows<Row extends { code: string }>(rows: readonly Row[]): 
   return rows.filter((row) => !RECORDED_NOT_LISTED.has(row.code));
 }
 
-/** One line for the findings `listedRows` leaves out, by code, or "" when it leaves out none. */
+/**
+ * One line for the findings `listedRows` leaves out: how many of each code, and where their
+ * full text is, or "" when it leaves out none.
+ */
 export function notListedLine(rows: readonly Pick<ValidationRow, "code" | "count">[]): string {
   const counts = new Map<string, number>();
   for (const row of rows) {
     if (!RECORDED_NOT_LISTED.has(row.code)) continue;
     counts.set(row.code, (counts.get(row.code) ?? 0) + Math.max(1, Number(row.count) || 1));
   }
-  const said = [...counts].map(([code, count]) => `${code} (${count})`);
-  return said.length > 0 ? `Recorded, not listed: ${said.join(", ")}.` : "";
+  const said = [...counts].map(
+    ([code, count]) => `${count} ${count === 1 ? "finding" : "findings"} of ${code}`,
+  );
+  return said.length > 0
+    ? `Recorded, not listed: ${said.join(", ")} (full text in validation.unresolved of the run summary JSON).`
+    : "";
 }
 
 /** Whether this row records what the export left out rather than what a producer kept. */

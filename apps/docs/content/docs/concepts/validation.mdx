@@ -73,7 +73,9 @@ continue, and how to compare the two runs.
 - **The run summary** counts the findings by code under
   `run_summary.validation.by_code`, and lists each unresolved one with its
   code and message. Its text form, the command line and the console give the
-  number of `attck.claim_does_not_describe` findings instead of listing them.
+  number of `attck.claim_does_not_describe` findings instead of listing them,
+  and say that their full text is under `validation.unresolved` of the run
+  summary JSON.
 - **The report** prints what stayed unresolved where it affects a reader, such
   as a technique the judge could not support, and gives that code's number the
   same way.

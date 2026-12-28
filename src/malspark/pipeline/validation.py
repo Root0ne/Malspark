@@ -53,8 +53,10 @@ from malspark.analysis.sandbox_sections import (
     cited_item_ids,
     is_item_id,
     item_ids_in,
+    item_index_of,
     qualified,
     split_qualifier,
+    with_items_qualified,
 )
 from malspark.analysis.stated_absence import NONE_CITED, NOT_IN_LABEL, absences_of, ids_as_line
 from malspark.analysis.technique_ids import (
@@ -590,10 +592,11 @@ def technique_facts_note(violations: Sequence[Violation], claims: Iterable[Any],
 UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 
 # A claim's EVIDENCE line or sentence names an entry id the job never issued:
-# past the count of the job's evidence counter, which issues every agent's ids;
-# or a sandbox item id a report known to the check does not hold, written
-# without its detonation where a later one's item is not plainly meant. An id another
-# agent's call took is the job's and is not asked about. A technique claim whose
+# past the count of the job's evidence counter when the answer arrived, which
+# issues every agent's ids; or a sandbox item id a report known to the check does
+# not hold. An id another agent's call took before the answer is the job's and is
+# not asked about, and an item id only one later detonation can be meant by is
+# written with it before the check (``complete_item_citations``). A technique claim whose
 # block cites no issued entry id is asked the ungrounded-technique question, which
 # then says so, instead of a second one.
 UNISSUED_EVIDENCE_CODE = "isr.unissued_evidence"
@@ -829,8 +832,7 @@ class _NeverIssued(NamedTuple):
     ``line`` and ``sentence`` hold entry ids, of the EVIDENCE line and of the claim
     sentence alone; ``items`` the sandbox item ids of both, and ``later`` the ids
     under which later detonations hold an item one of them names without its
-    detonation, where it is open which is meant (:func:`_items_meant`). ``issued``
-    is the job's count.
+    detonation. ``issued`` is the job's count.
     """
 
     line: list[str]
@@ -851,59 +853,99 @@ class _NeverIssued(NamedTuple):
 _DETONATION_NAME_RE = re.compile(r"(?<![\w./\\:-])d[1-9]\d{0,2}(?!\w|\.\w)", re.IGNORECASE)
 
 
-def _items_meant(claim: Any, items: ItemIndex | None) -> dict[str, str]:
-    """Each sandbox item id ``claim`` cites, with the id of the item it means.
+def _items_meant(claim: Any, items: ItemIndex) -> dict[str, str]:
+    """The later detonation each item id ``claim`` cites without one means, where only one can be.
 
-    Those of its EVIDENCE line, then those its sentence cites in brackets. An
-    id a report holds as it is written means itself. One written without its
-    detonation that the first report does not hold is a later detonation's
-    item where no other can be meant: the only detonation that holds it, or,
-    of several, the only one the claim names, or the one whose name stands
-    nearest before the id. A claim that names only detonations that do not
-    hold it is not read as another's. ``""`` where it is open which is meant
-    or no report holds the item.
+    Read for the ids of its EVIDENCE line and those its sentence cites in
+    brackets that the first report does not hold: the only detonation that
+    holds the item, or, of several, the only one the claim names, or the one
+    whose name stands nearest before the id everywhere it is written. An id is
+    left out where that stays open, where no report holds the item, and where
+    the claim names only detonations that do not hold it, or one this run does
+    not have nearest before the id.
     """
     sentence = str(getattr(claim, "claim", "") or "")
-    cited = dict.fromkeys([*_cited_items(claim), *cited_item_ids(sentence)], "")
-    if items is None or not cited:
-        return cited
+    holding = {
+        item: [name for name, report in items.later.items() if report.known(item)]
+        for item in dict.fromkeys([*_cited_items(claim), *cited_item_ids(sentence)])
+        if not split_qualifier(item)[0] and not items.known(item)
+    }
+    if not any(holding.values()):
+        return {}
     named: set[str] = set()
-    # The detonation named nearest before each id, where the id is first written.
-    nearest: dict[str, str] = {}
+    # The detonation named nearest before each place an id is written; "" for none.
+    nearest: dict[str, set[str]] = {}
     for text in (str(getattr(claim, "evidence_ref", "") or ""), sentence):
         names = [(m.start(), m.group(0).lower()) for m in _DETONATION_NAME_RE.finditer(text)]
-        named.update(name for _at, name in names if name == "d1" or name in items.later)
+        named.update(name for _at, name in names)
         starts = [at for at, _name in names]
         for found in ITEM_ID_RE.finditer(text):
             before = bisect.bisect_left(starts, found.start())
-            nearest.setdefault(found.group(0).lower(), names[before - 1][1] if before else "")
-    for item in cited:
-        if items.known(item):
-            cited[item] = item
-        elif not split_qualifier(item)[0]:
-            holding = [name for name, report in items.later.items() if report.known(item)]
-            held = [name for name in holding if name in named] if named else holding
-            if len(held) > 1 and nearest.get(item) in held:
-                held = [nearest[item]]
-            cited[item] = qualified(held[0], item) if len(held) == 1 else ""
-    return cited
+            near = names[before - 1][1] if before else ""
+            nearest.setdefault(found.group(0).lower(), set()).add(near)
+    meant: dict[str, str] = {}
+    for item, names_holding in holding.items():
+        held = [name for name in names_holding if name in named] if named else names_holding
+        near_all = nearest.get(item, set())
+        if near_all - {"", "d1"} - items.later.keys():
+            continue
+        if len(held) > 1 and len(near_all) == 1:
+            held = [name for name in held if name in near_all]
+        if len(held) == 1:
+            meant[item] = held[0]
+    return meant
+
+
+def complete_item_citations(isr: Any, entries: Iterable[Any]) -> None:
+    """Write each sandbox item id the claims of ``isr`` cite with the detonation it means.
+
+    ``proc:84`` becomes ``d2/proc:84`` on the EVIDENCE line and in the brackets
+    of the sentence where only that detonation can be meant (:func:`_items_meant`);
+    every other character stays as written, and an id that is not settled is
+    asked about as written. Done once, as an answer is read: every reader of a
+    citation then looks up one id, and none decides which report it is of.
+    ``entries`` are the triage pack's, whose section indexes say what each
+    detonation's report holds.
+    """
+    citing = [
+        claim
+        for claim in getattr(isr, "claims", None) or []
+        if _cited_items(claim) or cited_item_ids(str(getattr(claim, "claim", "") or ""))
+    ]
+    items = item_index_of(entries) if citing else None
+    if items is None or not items.later:
+        return
+    for claim in citing:
+        meant = _items_meant(claim, items)
+        if meant:
+            claim.evidence_ref = with_items_qualified(claim.evidence_ref, meant)
+            claim.claim = with_items_qualified(claim.claim, meant, cited=True)
 
 
 def _items_not_held(claim: Any, items: ItemIndex | None) -> list[str]:
     """The sandbox item ids a claim cites that the report they name an item of does not hold.
 
-    An id is read as :func:`_items_meant` reads it. An item of a report this
-    check does not have is not judged.
+    An id without a detonation names an item of the first
+    (:func:`complete_item_citations` wrote in the others that are settled). An
+    item of a report this check does not have is not judged.
     """
     if items is None:
         return []
     out: list[str] = []
-    for item, meant in _items_meant(claim, items).items():
+    sentence = str(getattr(claim, "claim", "") or "")
+    for item in dict.fromkeys([*_cited_items(claim), *cited_item_ids(sentence)]):
         detonation, _rest = split_qualifier(item)
         report = items.later.get(detonation) if detonation else items
-        if report is not None and any(report.counts.values()) and not meant:
+        if report is not None and any(report.counts.values()) and not items.known(item):
             out.append(item)
     return out
+
+
+def _issued_to(claim: Any, issued: int | None) -> int | None:
+    """How many entry ids ``claim`` may cite of the ``issued`` the job has issued by now:
+    those it had issued when the claim's answer arrived, where that was recorded."""
+    noted = getattr(claim, "issued", None)
+    return issued if issued is None or noted is None else min(issued, noted)
 
 
 def _never_issued(claim: Any, issued: int | None, items: ItemIndex | None) -> _NeverIssued:
@@ -974,8 +1016,7 @@ def _cites_a_ledger_entry(
     if _cites_an_entry_of_the_run(f"{line} {sentence}", citable, issued):
         return True
     # A sandbox item id is cited as an entry is, when a report of the run holds it.
-    meant = _items_meant(claim, items)
-    if any(meant[item] for item in _cited_items(claim)):
+    if items is not None and any(items.known(item) for item in _cited_items(claim)):
         return True
     technique = str(getattr(claim, "technique_id", "") or "").strip().upper()
     return bool(technique and technique in cited_by_findings)
@@ -1549,7 +1590,9 @@ def _ungrounded(
     return bool(
         tid
         and citable
-        and not _cites_a_ledger_entry(claim, cited_by_findings, known, items, issued)
+        and not _cites_a_ledger_entry(
+            claim, cited_by_findings, known, items, _issued_to(claim, issued)
+        )
     )
 
 
@@ -1589,9 +1632,11 @@ def validate_isr(
     because it has nothing it could cite.
 
     ``issued`` is how many entry ids the job's evidence counter has issued, to
-    every agent of the job. Each id a claim block names past that count, on its
-    EVIDENCE line or in its sentence, is ``isr.unissued_evidence``, asked once
-    per block; an id another agent's call took is within it. So is a sandbox
+    every agent of the job; a claim that keeps the count of when its answer
+    arrived (``ClaimEvidence.issued``) is held to that. Each id a claim block
+    names past that count, on its EVIDENCE line or in its sentence, is
+    ``isr.unissued_evidence``, asked once per block; an id another agent's call
+    took before is within it. So is a sandbox
     item id the report it names an item of does not hold, where ``items`` knows
     that report. A technique claim whose block cites no issued entry is asked
     the ungrounded-technique question, which says so, instead. ``None`` (no
@@ -1616,9 +1661,13 @@ def validate_isr(
     citable = [str(i) for i in (ledger_ids or []) if str(i).strip()]
     known = {i.strip().lower() for i in citable}
     has_items = items is not None and items.holds_items
-    cited_by_findings = _techniques_cited_by_findings(isr, known, issued)
     violations: list[Violation] = []
     claims = list(getattr(isr, "claims", None) or [])
+    # The findings block came with the latest of the answers the claims are of.
+    arrived = [_issued_to(claim, issued) for claim in claims]
+    cited_by_findings = _techniques_cited_by_findings(
+        isr, known, max((n for n in arrived if n is not None), default=issued)
+    )
     agent = str(getattr(isr, "agent_id", "") or "")
     scope = expected_technique_scope(sample)
     # The block each claim was read from: a block whose TECHNIQUE line listed
@@ -1670,7 +1719,7 @@ def validate_isr(
                 )
             )
         if first_of_block:
-            never = _never_issued(claim, issued, items)
+            never = _never_issued(claim, _issued_to(claim, issued), items)
             ungrounded = any((never.line, never.sentence, never.items)) and any(
                 _ungrounded(other, citable, cited_by_findings, known, items, issued)
                 for other, at in zip(claims, blocks, strict=True)
@@ -1713,8 +1762,11 @@ def validate_isr(
         if _ungrounded(claim, citable, cited_by_findings, known, items, issued):
             shown = ", ".join(citable[:3])
             # Named only in a run whose report has items to cite.
-            meant = _items_meant(claim, items)
-            unheld = [i for i in _cited_items(claim) if not meant[i]] if has_items else []
+            unheld = (
+                [i for i in _cited_items(claim) if not items.known(i)]
+                if items is not None and has_items
+                else []
+            )
             unheld = list(dict.fromkeys([*unheld, *never.items]))
             said = (
                 " " + " ".join(ITEM_NOT_IN_RUN.format(item=safe_finding_value(i)) for i in unheld)
@@ -3503,34 +3555,60 @@ def _names_a_procedure(text: str, technique_id: str, stems: Collection[str]) -> 
 
 
 @cache
-def _short_names(technique_id: str) -> frozenset[str]:
+def _short_names(technique_id: str) -> tuple[tuple[frozenset[str], frozenset[str]], ...]:
     """The short forms the catalogue's text gives the technique's name and, for a
-    sub-technique, its parent's, as it writes them: "WMI" is a word of the name."""
+    sub-technique, its parent's, as it writes them ("WMI"), each set with the stems of
+    the words of that technique one may stand beside: those its text writes,
+    however many families write them, and its card's and API rule's."""
     from malspark.memory.technique_words import load_words
 
     held = load_words()
     tid = str(technique_id or "").strip().upper()
-    return frozenset(
-        short for one in {tid, _family(tid)} if one in held for short in held[one].short
+    own = _description_phrases_by_id()[0]
+    return tuple(
+        (
+            frozenset(held[one].short),
+            frozenset(map(_description_stem, held[one].beside)).union(*own.get(one, ()))
+            - {_description_stem(short) for short in held[one].short},
+        )
+        for one in dict.fromkeys((tid, _family(tid)))
+        if one in held and held[one].short
+    )
+
+
+def _writes_its_short_name(text: str, technique_id: str) -> bool:
+    """Whether ``text`` writes a short form of the technique's name beside one more word
+    of the technique: "TLS" and "COM" alone are as often the protocol and a file's ending
+    as Thread Local Storage and the Component Object Model."""
+    names = _short_names(technique_id)
+    if not names:
+        return False
+    written = {
+        form
+        for word in re.findall(r"[A-Za-z0-9]+", text)
+        for form in (word, word.removesuffix("s"))
+    }
+    return any(
+        not short.isdisjoint(written) and bool(_stems_written(text, beside))
+        for short, beside in names
     )
 
 
 def _shares_a_name_term(text: str, technique_id: str, attck: Any) -> bool:
     """Whether ``text`` shares a term with the technique's capability terms, catalogue
-    name (its short form too) or tactic phrase, or writes enough of the words the
+    name or tactic phrase, writes the name's short form beside one more word of the
+    technique (:func:`_writes_its_short_name`), or writes enough of the words the
     vendored data describes it with (:func:`described_by_its_words`)."""
     _name, stems, forms = _name_terms(technique_id, attck)
-    short = _short_names(technique_id)
     pattern = behaviour_pattern(technique_id, attck)
     return (
         (pattern is not None and pattern.search(text) is not None)
         or any(
-            _stem(word) in stems
-            or word.lower() in forms
-            or not short.isdisjoint((word, word.removesuffix("s")))
+            _stem(word) in stems or word.lower() in forms
             for word in re.findall(r"[A-Za-z0-9]+", text)
             if len(word) >= 3
         )
+        or _writes_its_short_name(text, technique_id)
         or described_by_its_words(text, technique_id)
     )
 
@@ -3566,7 +3644,8 @@ def claim_does_not_describe_violation(
     :func:`described_by_its_words`). Both read the catalogue's own words for
     every technique too (``memory.technique_words``: "vssadmin delete" under
     Inhibit System Recovery), and the name counts in the short form the
-    catalogue gives it ("WMI"). And so does one that cites an entry whose
+    catalogue gives it beside one more word of the technique ("a WMI query";
+    :func:`_writes_its_short_name`). And so does one that cites an entry whose
     row names the technique (``rows``) and says in its own words what the row
     is called (:func:`said_by_a_cited_row`). Only a sentence that shares none of
     them is a finding, once: "accesses the PEB to bypass sandboxing" under OS
@@ -19817,12 +19896,20 @@ def listed_findings(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
 
 def not_listed_clause(rows: Sequence[Mapping[str, Any]]) -> str:
     """The findings :func:`listed_findings` leaves out of ``rows``, said where the others
-    are listed, each code with how many: "`attck.claim_does_not_describe` (3)"; ``""`` for none."""
+    are listed, each code with how many, and where their text is: "3 findings of
+    `attck.claim_does_not_describe` (full text in `validation.unresolved` of the run
+    summary JSON)"; ``""`` for none."""
     left_out = {str(row.get("code")) for row in rows if row.get("code") in RECORDED_NOT_LISTED}
-    return ", ".join(
-        f"`{code}` ({unresolved_total([row for row in rows if row.get('code') == code])})"
+    counts = {
+        code: unresolved_total([row for row in rows if row.get("code") == code])
         for code in sorted(left_out)
+    }
+    if not counts:
+        return ""
+    said = ", ".join(
+        f"{count} finding{'' if count == 1 else 's'} of `{code}`" for code, count in counts.items()
     )
+    return f"{said} (full text in `validation.unresolved` of the run summary JSON)"
 
 
 def validation_metrics(

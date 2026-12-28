@@ -50,12 +50,14 @@ def test_no_item_is_a_sentence(shipped: dict[str, Any]) -> None:
     for tid, row in shipped.items():
         if tid == "_meta":
             continue
-        assert set(row) <= {"names", "words", "short"}, tid
+        assert set(row) in ({"names", "words"}, {"names", "words", "short", "beside"}), tid
         # A name is one word, or a program and the word after it; a word is one word.
         assert all(re.fullmatch(r"[A-Za-z][\w-]*(?: [A-Za-z][\w-]*)?", n) for n in row["names"]), (
             tid
         )
-        assert all(re.fullmatch(r"[a-z][\w]*", w) for w in row["words"]), tid
+        assert all(re.fullmatch(r"[a-z][\w]*", w) for w in row["words"] + row.get("beside", [])), (
+            tid
+        )
         assert all(re.fullmatch(r"[A-Z][A-Za-z]{2,}", s) for s in row.get("short", [])), tid
 
 
@@ -80,6 +82,7 @@ def test_the_loader_reads_every_row(shipped: dict[str, Any]) -> None:
 
     assert set(read) == {tid for tid in shipped if tid != "_meta"}
     assert read["T1047"].short == ("WMI",)
+    assert "process" in read["T1047"].beside
     assert "vssadmin delete" in read["T1490"].names
 
 

@@ -8,8 +8,7 @@ analyst's own citable list: an analyst citing another analyst's real entry is
 citing the run's evidence, for a technique as for any claim. An id in the
 sentence is read the same way, and is a citation where it stands in brackets. A
 sandbox item id (``proc:9``) is asked about where the sandbox report it names an
-item of is known; one written without its detonation is a later detonation's
-where the claim leaves open no other.
+item of is known.
 
 Every sentence and id here is made up for the test.
 """
@@ -29,6 +28,7 @@ from malspark.pipeline.validation import (
     UNGROUNDED_TECHNIQUE_CODE,
     UNISSUED_EVIDENCE_CODE,
     Violation,
+    _items_meant,
     validate_isr,
 )
 from malspark.schemas.evidence import EvidenceCounter, LedgerEntry, unissued_ids
@@ -242,25 +242,14 @@ class TestSandboxItemIds:
         {"files": 3}, later={"d2": ItemIndex({"files": 8}), "d3": ItemIndex({"files": 9})}
     )
 
-    def test_an_item_only_one_later_detonation_holds_is_that_one_s(self) -> None:
-        assert self._asked(_claim("[ev_0002], [file:9]"), self.SEVERAL) == []
-        assert self._asked(_claim("[file:9]", technique="T1055"), self.SEVERAL) == []
+    def test_an_item_only_a_later_detonation_holds_is_asked_as_written(self) -> None:
+        # What can be settled is written in as the answer is read
+        # (test_a_sandbox_item_is_written_with_the_one_detonation_it_can_mean.py).
+        (found,) = self._asked(_claim("[ev_0002], [file:9]"), self.SEVERAL)
 
-    @pytest.mark.parametrize(
-        ("evidence", "text"),
-        [
-            ("[ev_0002], [file:7]", "in d2 it reads a file"),
-            ("[ev_0002], [d2/file:4], [file:7]", "it reads a file"),
-            ("[ev_0002], D3: [file:7]", "it reads a file"),
-            # Two are named: the one named nearest before the id is meant.
-            ("[ev_0002], d2: [file:4], d3: [file:7]", "it reads a file"),
-            ("[ev_0002]", "it reads a file (d2 [file:7], d3 [file:9])"),
-        ],
-    )
-    def test_an_item_of_the_detonation_the_claim_names_is_read(
-        self, evidence: str, text: str
-    ) -> None:
-        assert self._asked(_claim(evidence, text=text), self.SEVERAL) == []
+        assert "written with its name: d3/file:9." in found.message
+        assert self._asked(_claim("[ev_0002], [d3/file:9]"), self.SEVERAL) == []
+        assert self._asked(_claim("[d3/file:9]", technique="T1055"), self.SEVERAL) == []
 
     @pytest.mark.parametrize(
         ("evidence", "text"),
@@ -282,18 +271,13 @@ class TestSandboxItemIds:
 
         assert "detonation" not in found.message
 
-    def test_an_item_of_a_detonation_the_claim_does_not_name_is_asked(self) -> None:
-        # The claim speaks of d2, and only d3 holds the item.
-        (found,) = self._asked(_claim("[ev_0002], [file:9]", text="in d2 it reads"), self.SEVERAL)
-
-        assert "written with its name: d3/file:9." in found.message
-
     def test_many_items_cost_their_length(self) -> None:
         def cited(size: int) -> Any:
             written = " ".join(f"d2 [file:{n}]" for n in range(20, 20 + size))
             return _claim(f"[ev_0002] {written}", text="in d3 it reads a file")
 
         assert_scales(cited, 200, lambda claim: self._asked(claim, self.SEVERAL))
+        assert_scales(cited, 200, lambda claim: _items_meant(claim, self.SEVERAL))
 
     @pytest.mark.parametrize("item", ["file:3", "d2/file:1"])
     def test_an_item_the_report_holds_is_not_asked(self, item: str) -> None:
@@ -406,3 +390,30 @@ def test_an_analyst_without_a_counter_is_not_asked() -> None:
 
     assert analyst.seen_turns == []
     assert not [v for v in analyst.validation_findings if v.code == UNISSUED_EVIDENCE_CODE]
+
+
+def test_a_claim_is_held_to_what_was_issued_when_its_answer_arrived(mode: str) -> None:
+    """Another agent of the job takes ids while the answer is checked: none is the claim's."""
+    analyst = _Analyst([FIXED])
+    arrived = analyst._text_to_isr(UNISSUED.replace("ev_0050", "ev_0004"), 0)
+    analyst.evidence_counter.next_id()
+
+    with patch.object(analyst, "_text_to_isr", side_effect=[arrived]):
+        _check(analyst, "")
+
+    assert arrived.claims[0].issued == 3
+    if mode == "feed_back":
+        assert "ev_0004, which this run never issued" in str(analyst.seen_turns[0][-1].content)
+        return
+    (found,) = [v for v in analyst.validation_findings if v.code == UNISSUED_EVIDENCE_CODE]
+    assert "ev_0001 to ev_0003" in found.message
+
+
+def test_the_count_holds_for_a_technique_claim_and_is_not_stored() -> None:
+    late, early = _claim("[ev_0004]", technique="T1055"), _claim("[ev_0004]", technique="T1055")
+    late.note_issued(3)
+    early.note_issued(4)
+
+    assert [v.code for v in _found(late)] == [UNGROUNDED_TECHNIQUE_CODE]
+    assert _found(early) == []
+    assert late.model_dump() == early.model_dump()

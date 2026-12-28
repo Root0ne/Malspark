@@ -5,7 +5,8 @@ tactics and platforms. ``data/attck_technique_words.json`` holds beside it, for
 every technique of the table, the words of the catalogue's description and
 detection text, no sentence of them: the ``names`` (identifiers, programs and
 command lines) and the content ``words`` that few technique families write, and
-where the text gives the technique's own name a ``short`` form, that ("WMI").
+where the text gives the technique's own name a ``short`` form ("WMI"), that and the
+content words of the whole text, ``beside`` one of which it counts.
 ``scripts/knowledge/prepare_attck_malware_fixtures.py`` writes both files from
 the same bundles, so they are of one release.
 
@@ -28,11 +29,12 @@ WORDS_FILE = Path(__file__).resolve().parents[3] / "data" / "attck_technique_wor
 @dataclass(frozen=True)
 class TechniqueWords:
     """One technique's row: its names and short forms as the catalogue writes them, its
-    words in small letters."""
+    words, and those beside a short form, in small letters."""
 
     names: tuple[str, ...] = ()
     words: tuple[str, ...] = ()
     short: tuple[str, ...] = ()
+    beside: tuple[str, ...] = ()
 
 
 def _strings(value: object) -> tuple[str, ...]:
@@ -51,7 +53,7 @@ def read_words(path: Path) -> dict[str, TechniqueWords]:
         return {}
     return {
         str(tid).strip().upper(): TechniqueWords(
-            _strings(row.get("names")), _strings(row.get("words")), _strings(row.get("short"))
+            *(_strings(row.get(field)) for field in ("names", "words", "short", "beside"))
         )
         for tid, row in data.items()
         if not str(tid).startswith("_") and isinstance(row, dict)

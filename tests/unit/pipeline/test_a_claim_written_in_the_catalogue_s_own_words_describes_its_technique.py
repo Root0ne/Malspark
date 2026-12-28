@@ -2,9 +2,9 @@
 
 ``data/attck_technique_words.json`` holds them for every technique, card or no
 card: an identifier, a program or a command line of the text, two content words
-of it, or the short form the text gives the technique's name. Each sentence here
-is asked without that file and not asked with it, and a sentence that writes none
-of them is asked as before.
+of it, or the short form the text gives the technique's name beside one more word
+of the technique. Each sentence here is asked without that file and not asked with
+it, and a sentence that writes none of them is asked as before.
 """
 
 from __future__ import annotations
@@ -56,6 +56,8 @@ def _asked(sentence: str, technique_id: str) -> bool:
 DESCRIBED = [
     # The short form the text gives the technique's name.
     ("T1047", "It starts the next process through WMI."),
+    ("T1047", "It sends a WMI query and reads the answer."),
+    ("T1047", "WMI is used for the deletion of shadow copies."),
     ("T1498", "It takes part in a DoS on the address it is sent."),
     # A program written as something run, a module as something called, an identifier.
     ("T1222.001", "It runs takeown on the folder before it writes there."),
@@ -70,6 +72,11 @@ DESCRIBED = [
 ]
 
 STILL_ASKED = [
+    # A short form that is an everyday term too, with no other word of the technique.
+    ("T1055.005", "It talks to its server over TLS on port 443."),
+    ("T1559.001", "It writes a file whose name ends in .COM."),
+    ("T1047", "It is WMI."),
+    ("T1047", "It holds WMI, and it sends no query."),
     ("T1129", "It opens a window on the desktop."),
     # The program with another word after it, and the program named as an object.
     ("T1490", "It runs vssadmin list shadows and exits."),

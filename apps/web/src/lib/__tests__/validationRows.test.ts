@@ -188,8 +188,9 @@ describe("a finding that is recorded and not listed", () => {
 
   it("is counted in one line, a row that stands for several by its count", () => {
     expect(notListedLine([describes, other, { ...describes, count: "3" }])).toBe(
-      "Recorded, not listed: attck.claim_does_not_describe (4).",
+      "Recorded, not listed: 4 findings of attck.claim_does_not_describe (full text in validation.unresolved of the run summary JSON).",
     );
+    expect(notListedLine([describes])).toContain("1 finding of ");
   });
 
   it("leaves no line where every finding is listed", () => {

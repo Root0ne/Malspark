@@ -28,7 +28,10 @@ from malspark.reporting.renderers.markdown import MarkdownRenderer
 from tests.unit.reporting._report_shapes import rich_report
 
 OTHER = "attck.absence_claim"
-CLAUSE = f"`{CLAIM_DOES_NOT_DESCRIBE_CODE}` (3)"
+CLAUSE = (
+    f"3 findings of `{CLAIM_DOES_NOT_DESCRIBE_CODE}` "
+    "(full text in `validation.unresolved` of the run summary JSON)"
+)
 
 ROWS = [
     {
@@ -86,6 +89,7 @@ class TestTheHelpers:
 
     def test_what_is_left_out_is_counted_by_its_folded_count(self) -> None:
         assert not_listed_clause(ROWS) == CLAUSE
+        assert not_listed_clause(ROWS[2:]).startswith("1 finding of ")
         assert not_listed_clause([ROWS[1]]) == not_listed_clause([]) == ""
 
 

@@ -344,7 +344,8 @@ decide.
    `validation.RECORDED_NOT_LISTED`. The finding is in the record
    (`run_summary.validation.unresolved`, counted in `by_code`), the report's
    Validation line, the run summary's text, the command line and the console say
-   how many there are, and no published technique's row names it. OS Credential
+   how many findings there are and that their full text is in the run summary
+   JSON, and no published technique's row names it. OS Credential
    Dumping on "accesses the PEB … to bypass sandboxing" is asked; so is a true
    claim whose sentence uses none of the technique's words (Ingress Tool Transfer on "downloads and writes a file"), which the analyst may keep.
    A technique's procedure words (`validation.procedure_words`) are the
@@ -394,7 +395,10 @@ decide.
    text; no sentence of them is stored): the identifiers, programs and command
    lines that at most two technique families write, a command line wherever the
    sentence writes it (`vssadmin delete` under Inhibit System Recovery), and the
-   short form the text gives the technique's own name (`WMI`). They are weighed
+   short form the text gives the technique's own name (`WMI`). A short form
+   counts only beside one more word of its technique, from its text, however
+   many families write it, or from its card and API rule ("a WMI query"):
+   `TLS` and `COM` alone are as often the protocol and a file's ending. They are weighed
    among themselves, since most words of a card are in the texts of many of the
    catalogue's families. The catalogue's procedure examples are not read, and the
    capa rules are downloaded beside the repository, not vendored. The words

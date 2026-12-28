@@ -591,6 +591,8 @@ def _parse_answer(run: _Run, agent: str, domain: str, text: str, revision_round:
     analyst.logger = _LOG
     analyst._findings_buffer = []
     analyst._artifacts_buffer = []
+    # The entries an analyst is briefed with: the parser reads the sandbox's items off them.
+    analyst.pack_entries = list(run.pack)
     prose = analyst._capture_findings(text)
     isr = analyst._text_to_isr(prose, revision_round)
     return analyst._drain_findings(isr)
@@ -969,7 +971,7 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
     or not the analyst was shown the finding, and an absence claim is noted
     only when it was (the stored ``asked: false`` rows say which it was not).
     """
-    from malspark.pipeline.validation import settle_validation_marks
+    from malspark.pipeline.validation import complete_item_citations, settle_validation_marks
     from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
     claims: list[Any] = []
@@ -1002,6 +1004,8 @@ def _in_force(run: _Run, agent: str, row: Mapping[str, Any]) -> dict[str, Any]:
         findings=findings,
         artifacts=artifacts,
     )
+    # As the platform reads an answer: a run stored before it did has them as written.
+    complete_item_citations(isr, run.pack)
     run.isrs[agent] = isr
     techniques = bool(_agent_setting(run, agent, "attck_techniques"))
     found = _analyst_checks(run, isr, _own(run, agent, None), techniques, whole=False)

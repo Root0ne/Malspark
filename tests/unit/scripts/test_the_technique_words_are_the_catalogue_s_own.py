@@ -183,6 +183,26 @@ class TestWhatIsLeftOut:
 
         assert {"patched", "tables", "walked"} <= set(row["words"])
 
+    def test_a_name_only_the_analytics_write_in_small_letters_is_left_out_alone(self) -> None:
+        rows = _rows(
+            _technique("T9001", "It wipes a volume."),
+            *_detected_by(
+                "T9001", "A `quux`, `frob zork` or `frobctl` burst; a quuxish profile.quux"
+            ),
+            _named("malware", "Quux"),
+            _named("malware", "Frob Zork"),
+        )
+
+        assert rows["T9001"]["words"] == [
+            "burst",
+            "frobctl",
+            "profile",
+            "quux",
+            "quuxish",
+            "volume",
+            "wipes",
+        ]
+
     def test_a_year_that_dates_no_incident_leaves_the_sentence(self) -> None:
         linked = "[Plugh](https://attack.mitre.org/techniques/T9002)"
         row = _row(f"On Windows Server 2008 and later, {linked} walks the registry.")
@@ -259,10 +279,18 @@ class TestTheShortForm:
 
         assert rows["T9001"]["short"] == ["FVI"]
 
+    def test_every_content_word_of_the_text_is_kept_beside_it(self) -> None:
+        text = "It abuses a Frob Volume Interface (FVI). FVI queries walk."
+        shared = [_technique(f"T91{n:02d}", "It queries.") for n in range(9)]
+        row = _rows(_technique("T9001", text, name="Frob Volume Interface"), *shared)["T9001"]
+
+        assert "queries" not in row["words"]
+        assert row["beside"] == ["abuses", "frob", "interface", "queries", "volume", "walk"]
+
     def test_a_technique_whose_text_gives_none_has_no_such_field(self) -> None:
         rows = _rows(_technique("T9001", "A Zap Log Queue (ZLQ).", name="Frob Volume Interface"))
 
-        assert "short" not in rows["T9001"]
+        assert not {"short", "beside"} & set(rows["T9001"])
 
 
 class TestTheFile:

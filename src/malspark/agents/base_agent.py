@@ -204,6 +204,7 @@ from malspark.pipeline.validation import (
     claims_kept_under_disputes_finding,
     claims_repeated,
     claims_unread_replaced_row,
+    complete_item_citations,
     count_claim_blocks,
     decompiled_functions,
     describe_stands_alone,
@@ -7047,6 +7048,26 @@ class BaseAnalyst(BudgetMeter, ABC):
                 except Exception:  # noqa: BLE001 — a copy never costs the ledger
                     continue
 
+    def _answer_arrived(self, isr: AgentISR) -> AgentISR:
+        """``isr`` as its answer is read, before anything checks or stores its claims.
+
+        Each claim keeps how many entry ids the job had issued by now, and a
+        sandbox item written without the one detonation it can mean is written
+        with it (``validation.complete_item_citations``).
+        """
+        issued = issued_by(getattr(self, "evidence_counter", None))
+        for claim in isr.claims:
+            claim.note_issued(issued)
+        try:
+            complete_item_citations(isr, getattr(self, "pack_entries", None) or ())
+        except Exception as exc:  # noqa: BLE001 — an id left as written is asked about
+            self.logger.warning(
+                "%s: the sandbox items cited were not read (%s).",
+                self.name,
+                describe_exception_for_log(exc),
+            )
+        return isr
+
     def _keep_claims_for_function_map(self, isr: AgentISR) -> AgentISR:
         """``isr``, with its claims kept for the map's one-line summaries."""
         try:
@@ -11330,7 +11351,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 alignment=gate,
                 alignment_threshold=threshold,
                 alignment_margin=margin,
-                # What the job's counter has issued when the answer is checked.
+                # What the job's counter has issued by now; a claim is held to
+                # what it had issued when its answer arrived (``claim.issued``).
                 issued=issued_by(getattr(self, "evidence_counter", None)),
                 technique_rows=ledger.technique_rows,
             )
@@ -14061,7 +14083,8 @@ class BaseAnalyst(BudgetMeter, ABC):
             blocks_without_confidence=read.without_confidence,
             confidence_unreadable=read.confidence_unreadable,
         )
-        isr = self._keep_claims_for_function_map(self._with_claims_read(isr))
+        isr = self._answer_arrived(self._with_claims_read(isr))
+        isr = self._keep_claims_for_function_map(isr)
         # The answer as written, as the lenient reading records it: the
         # validation turn shows the analyst this, and its questions quote
         # lines (an unread TECHNIQUE line) the claims summary does not print.
@@ -14092,7 +14115,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         (``AgentISR.answer_text``, :meth:`_written_answer`).
         """
         written = self._written_answer(text)
-        isr = self._keep_claims_for_function_map(self._parse_answer_text(text, revision_round))
+        isr = self._answer_arrived(self._parse_answer_text(text, revision_round))
+        isr = self._keep_claims_for_function_map(isr)
         isr.note_answer_text(written)
         return isr
 
