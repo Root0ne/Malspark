@@ -285,7 +285,8 @@ User passwords are stored as Argon2 hashes (argon2-cffi `PasswordHasher`).
 Evidence: https://github.com/Root0ne/Malspark/blob/main/apps/api/app/auth/password.py
 
 ### `crypto_random` — Met
-Keys, tokens and nonces come from Python's `secrets` module.
+Keys, tokens and nonces come from Python's `secrets` module, `uuid4` and the key
+generation of the `cryptography` library, all on the operating system's generator.
 Evidence: https://github.com/Root0ne/Malspark/blob/main/apps/api/app/api/v1/audit.py
 
 ### `delivery_mitm` — Met

@@ -106,7 +106,7 @@
   "crypto_password_storage_status": "Met",
   "crypto_password_storage_justification": "User passwords are stored as Argon2 hashes (argon2-cffi `PasswordHasher`). Evidence: https://github.com/Root0ne/Malspark/blob/main/apps/api/app/auth/password.py",
   "crypto_random_status": "Met",
-  "crypto_random_justification": "Keys, tokens and nonces come from Python's `secrets` module. Evidence: https://github.com/Root0ne/Malspark/blob/main/apps/api/app/api/v1/audit.py",
+  "crypto_random_justification": "Keys, tokens and nonces come from Python's `secrets` module, `uuid4` and the key generation of the `cryptography` library, all on the operating system's generator. Evidence: https://github.com/Root0ne/Malspark/blob/main/apps/api/app/api/v1/audit.py",
   "delivery_mitm_status": "Met",
   "delivery_mitm_justification": "Source, releases and images are delivered over HTTPS (GitHub, ghcr.io); release artefacts carry Sigstore signatures and SLSA provenance. Evidence: https://github.com/Root0ne/Malspark/blob/main/RELEASING.md",
   "delivery_unsigned_status": "Met",
