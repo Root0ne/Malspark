@@ -12,7 +12,12 @@ from collections.abc import Callable
 from typing import Any
 
 from malspark.core.pack_steps import effective_steps
-from malspark.pipeline.triage_pack import PIPELINE, index_inputs, render_pack
+from malspark.pipeline.triage_pack import (
+    A_MATCH_IS_A_LEAD,
+    PIPELINE,
+    index_inputs,
+    render_pack,
+)
 from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales
 
@@ -106,6 +111,7 @@ class TestTenTimesTheInput:
         assert render_pack(
             [_matcher(3).model_copy(update={"pack_step": {"v": 1, "id": "m"}})], 0
         ) == (
-            "[ev_0001] match: 3 capabilities over 3 functions (rule 0 @ 0x1000, rule 1 @ 0x1010, "
+            "[ev_0001] match: 3 rules matched over 3 functions (rule 0 @ 0x1000, rule 1 @ 0x1010, "
             "rule 2 @ 0x1020); each rule @ the offsets from the image base where it matched"
+            f"; {A_MATCH_IS_A_LEAD}"
         )

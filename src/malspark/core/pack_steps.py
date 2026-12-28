@@ -184,7 +184,7 @@ PACK_RENDERERS: dict[str, str] = {
     "string_runs": "a count of the printable runs recorded",
     "file_iocs": "indicators found in the file, counted by kind",
     "signature_rules": "signature rule hits over the bytes",
-    "capability_rules": "capability rules, each with the places it matched, and the techniques",
+    "capability_rules": "rules whose pattern stands in the code, with their places and techniques",
     "event_rules": "event rule hits over a sandbox's events",
     "api_catalogue": "reference associations of API names with behaviours and techniques",
     "command_match": "command lines matching a known proxy-execution shape",

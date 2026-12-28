@@ -194,6 +194,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
+from malspark.pipeline.rule_match_statements import statements_block
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
@@ -213,6 +214,7 @@ from malspark.pipeline.triage_pack import (
     PIPELINE,
     CapaSettings,
     FlossSettings,
+    PackEntries,
     PackInputs,
     budgeted_entries,
     failure_reason,
@@ -3166,11 +3168,33 @@ def pack_text(
     The agents' copy ends with the earlier run on this sample, as hypotheses
     (``long_term_memory.earlier_run_block``), when there is one; the
     reporter's never does.
+
+    Both copies hold, under the pack's lines, what the claims in force deny of
+    a matched rule (``rule_match_statements``), in at most a quarter of the
+    bound, taken off the pack's room.
     """
     chars = upstream_chars(container)
     if for_reporter:
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
+    share = max(1, chars // 4) if chars > 0 else 0
+    denied = statements_block(triage_pack._rule_rows(entries), state.get("isr_reports"), share)
+    if not denied:
+        return _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    room = chars if chars <= 0 else max(1, chars - len(denied) - 1)
+    pack = _pack_and_beside(state, container, entries, room, for_reporter=for_reporter)
+    return f"{pack}\n{denied}"
+
+
+def _pack_and_beside(
+    state: AnalysisState,
+    container: ServiceContainer,
+    entries: PackEntries,
+    chars: int,
+    *,
+    for_reporter: bool,
+) -> str:
+    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`)."""
     # The run's reader: the capture line says what the pack's network view,
     # read with it, says of each conversation's address.
     normalised_by = _normalised_by_of(container)

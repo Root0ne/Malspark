@@ -1249,7 +1249,11 @@ async def capa(
     backend: str = "auto",
     carved_path: str = "",
 ) -> dict[str, Any]:
-    """Run capa and report the capabilities it finds, with ATT&CK and MBC metadata."""
+    """Run capa and report the rules that matched, with their ATT&CK and MBC metadata.
+
+    A match is a pattern of code or text found, a lead: it does not show what
+    the code does, whatever the rule is called.
+    """
     # One run per call shape at a time: a retry of the same call joins the run
     # already going, and a run every caller has abandoned is killed with its
     # child (``tools.children``).

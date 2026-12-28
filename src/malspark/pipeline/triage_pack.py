@@ -5064,7 +5064,7 @@ def _capa(data: dict[str, Any]) -> str:
     it, and the rules left out for room are counted with theirs.
     """
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
-    text = f"{len(rows)} capabilities{_over_functions(data)}"
+    text = f"{_n(len(rows))} rule{'' if len(rows) == 1 else 's'} matched{_over_functions(data)}"
     if not rows:
         return text
     head = _detail().list_head
@@ -5077,7 +5077,14 @@ def _capa(data: dict[str, Any]) -> str:
         text += "; each rule @ the offsets from the image base where it matched"
     if any(technique_ids_in(r.get("attck")) for r in rows):
         text += "; in brackets the ATT&CK ids that rule asserts"
-    return text
+    return f"{text}; {A_MATCH_IS_A_LEAD}"
+
+
+# Said at the end of a code-rule line: what a match shows, and what it does not.
+A_MATCH_IS_A_LEAD = (
+    "a match is a pattern of code or text found, a lead and not shown behaviour, whatever "
+    "the rule is called"
+)
 
 
 def _over_functions(data: dict[str, Any]) -> str:

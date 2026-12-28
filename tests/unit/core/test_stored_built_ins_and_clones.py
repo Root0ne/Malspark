@@ -38,6 +38,13 @@ entry you were given holds, and you cite what comes back with its evidence id
 like any other tool result. Weigh a reputation answer as one source: a
 reputation label is not the verdict, and a hash no source knows, or that was
 not looked up, says nothing either way."""
+# The reverser prompt's words on matched rules, now and in the releases that
+# held the former reputation paragraphs.
+_CURRENT_RULE_WORDS = (
+    "the places each code rule matched,",
+    " A\nrule's match is a lead, whatever the rule is called: say what the code does.",
+)
+_FORMER_RULE_WORDS = ("the places each capability rule matched,", "")
 _FORMER_REPUTATION_PARAGRAPHS = (
     """\
 When a reputation tool is among your tools: where an entry you were given
@@ -119,6 +126,8 @@ class TestAFormerSeedPromptIsTheSeed:
             ("reverser", "486bffd12746ef38cdd4bcdc94413e03584a5009abb2e4f5bfde6a6d6d3e2875"),
             # The reverser prompt before it was handed resolved hashes and decoded strings.
             ("reverser", "f0add93b08ffd9897fdb84d80f16f8b956681e28c2c3fbce8276f2746c6388b7"),
+            # The reverser prompt before it called a rule's match a lead.
+            ("reverser", "87bac69bfb44eb1681681154a26b45f63b0be96720d72a945c2ab9a85dd03fbd"),
             # The prompts before a reputation answer the evidence holds was cited by its entry.
             ("reverser", "92a7c46822a62261aa3ece79d887a94190135aaa02e49798ba4d5bc27f0b0c40"),
             ("triage", "43d6e144eb344c175c9b84808e9767e24655d502dec809509e85ed77f9f64518"),
@@ -142,6 +151,10 @@ class TestAFormerSeedPromptIsTheSeed:
         }[key]
         assert _CURRENT_REPUTATION_PARAGRAPH in prompt
         former = prompt.replace(_CURRENT_REPUTATION_PARAGRAPH, paragraph)
+        if key == "reverser":
+            for now, before in zip(_CURRENT_RULE_WORDS, _FORMER_RULE_WORDS, strict=True):
+                assert now in former
+                former = former.replace(now, before)
         assert hashlib.sha256(former.encode()).hexdigest() in FORMER_SEED_PROMPT_DIGESTS[key]
         row = Settings(_env_file=None).agents.definitions[key].model_dump(mode="json")
         row["prompt"] = former

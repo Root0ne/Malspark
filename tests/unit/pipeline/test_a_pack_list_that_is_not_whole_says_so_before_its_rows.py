@@ -35,11 +35,11 @@ LISTS: dict[str, tuple[Callable[[], str], str]] = {
     "slices": (lambda: _macho({"slices": [{}] * 5}), "5 slices: 2 of 5 listed: "),
     "rules": (
         lambda: _capa({"capabilities": RULES}),
-        "5 capabilities, 3 of them not listed (they assert 2 of 3 ids: T1030, T1040) (rule 1 ",
+        "5 rules matched, 3 of them not listed (they assert 2 of 3 ids: T1030, T1040) (rule 1 ",
     ),
     "rules that assert no id": (
         lambda: _capa({"capabilities": [{"rule": "r"}] * 5}),
-        "5 capabilities, 3 of them not listed (r, r)",
+        "5 rules matched, 3 of them not listed (r, r)",
     ),
     "hash places": (
         lambda: _hash_item({"value": "v", "occurrences": PLACES}),
