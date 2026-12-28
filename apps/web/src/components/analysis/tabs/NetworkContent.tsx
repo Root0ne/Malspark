@@ -1,7 +1,7 @@
 "use client";
 
 import { scrollRegion, SCROLL_REGION_FOCUS } from "@/components/ui/scrollRegion";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 import type { ReportDetailDTO } from "@/lib/api";
 import Drawer from "@/components/ui/Drawer";
@@ -31,7 +31,7 @@ import {
   urlHost,
   type HostRow,
 } from "@/components/analysis/networkView";
-import { orderedRequests, requestMaker } from "@/components/analysis/requestMakers";
+import { namesMakers, orderedRequests, requestMaker } from "@/components/analysis/requestMakers";
 import type { NetworkIOCs, NetworkURL, ObservedIn, StringIOC } from "@/types/malware-report";
 
 type Detail =
@@ -54,6 +54,7 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
 
   const mr = report.malware_report;
   const net = mr?.network ?? null;
+  const urls = useMemo(() => orderedRequests(net), [net]);
   // Network IOCs recovered from the sample's static strings (a hard-coded C2
   // domain) live on `static.interesting_strings`, not on the sandbox-only
   // `network` block; they are listed here, labelled as found in the strings.
@@ -70,7 +71,6 @@ export default function NetworkContent({ report }: { report: ReportDetailDTO }) 
   const otherSections = evidenceSections.filter((s) => !covering.includes(s));
   const showsStaticIocs = staticIocs.length > 0 && !isCoveredBySection(reportSections, ["iocs"]);
   const hosts = hostRows(net, forms);
-  const urls = orderedRequests(net);
   const domains = net?.domains ?? [];
   const tls: { kind: string; value: unknown }[] = [
     ...(net?.ja3_fingerprints ?? []).map((v) => ({ kind: "JA3", value: v as unknown })),
@@ -299,6 +299,7 @@ function RequestTable({
   net: NetworkIOCs | null;
   onOpen?: (url: NetworkURL, opener: HTMLElement) => void;
 }) {
+  const makers = useMemo(() => namesMakers(net), [net]);
   return (
     <table className="w-full">
       <thead>
@@ -307,7 +308,7 @@ function RequestTable({
           <Th>Status</Th>
           <Th>URL</Th>
           <Th>User agent</Th>
-          <Th>Made by</Th>
+          {makers && <Th>Made by</Th>}
         </tr>
       </thead>
       <tbody className="divide-y divide-border-light">
@@ -333,9 +334,11 @@ function RequestTable({
             <td className="max-w-[14rem] truncate px-4 py-2 align-top text-xs text-text-muted" title={writtenText(u.user_agent) || undefined}>
               {writtenText(u.user_agent) || "-"}
             </td>
-            <td className="max-w-[20rem] px-4 py-2 align-top text-xs text-text-secondary break-words">
-              {writtenText(requestMaker(net, u))}
-            </td>
+            {makers && (
+              <td className="max-w-[20rem] px-4 py-2 align-top text-xs text-text-secondary break-words">
+                {writtenText(requestMaker(net, u))}
+              </td>
+            )}
           </tr>
         ))}
       </tbody>
@@ -407,7 +410,7 @@ function HostDetail({ row, net }: { row: HostRow; net: NetworkIOCs | null }) {
           <p className="text-xs text-text-muted">Not found</p>
         ) : (
           <div {...scrollRegion("Requests to this host")} className={`-mx-4 overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
-            <RequestTable urls={orderedRequests({ ips: net?.ips ?? [], urls: row.requests })} net={net} />
+            <RequestTable urls={orderedRequests(net, row.requests)} net={net} />
           </div>
         )}
       </div>
@@ -426,7 +429,7 @@ function RequestDetail({ url, hosts, net }: { url: NetworkURL; hosts: HostRow[];
       <Pair label="Method">{writtenText(url.method) || "Not recorded"}</Pair>
       <Pair label="Response status">{url.status ?? "Not recorded"}</Pair>
       <Pair label="User agent">{writtenText(url.user_agent) || "Not recorded"}</Pair>
-      <Pair label="Made by">{writtenText(requestMaker(net, url))}</Pair>
+      {namesMakers(net) && <Pair label="Made by">{writtenText(requestMaker(net, url))}</Pair>}
       {url.source && (
         <Pair label="Seen by">
           {url.source} — {sourceExplanation(url.source)}

@@ -437,6 +437,22 @@ async def test_a_shutdown_while_the_tool_servers_close_keeps_the_answers() -> No
     assert tools.closed_by is task
 
 
+@pytest.mark.asyncio
+async def test_an_event_that_is_never_published_is_logged_with_its_reason() -> None:
+    async def _never(*args: Any) -> None:
+        await asyncio.Event().wait()
+
+    row = _two_domains()
+    with (
+        patch.object(enrich_worker, "ENRICH_CLOSE_GRACE", 0.05),
+        patch("app.worker.analysis_worker._publish_event", _never),
+        patch.object(enrich_worker.logger, "warning") as warned,
+    ):
+        await _enrich(_Db(row), _answers_one)
+    said = [call.args[0] % call.args[1:] for call in warned.call_args_list]
+    assert [line for line in said if "publish failed (TimeoutError" in line]
+
+
 # A tool server that writes a line no reader can decode once ``argv[1]`` exists,
 # then says so in ``argv[2]``.
 BREAKING_SERVER = """

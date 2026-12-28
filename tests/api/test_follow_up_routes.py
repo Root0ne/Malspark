@@ -532,6 +532,40 @@ def test_the_reporter_s_own_share_counts_the_run_and_every_question(
     assert tokens == 70
 
 
+def test_the_reporter_s_unpriced_tokens_count_the_questions_after_the_run_s_events_are_gone(
+    ceiling: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.services import settings_service
+
+    async def _overrides(db: Any) -> dict[str, Any]:
+        return {"llm.agents": {"reporter": {"max_unpriced_tokens": 150_000}}}
+
+    monkeypatch.setattr(settings_service, "load_core_overrides", _overrides)
+    session = ceiling.stored.session
+    session.query(JobEvent).delete()
+    for seq in (2, 3):
+        payload = {**_usage("follow-up", 0.0), "model": "local-model", "input_tokens": 49_950}
+        del payload["priced_usd"]
+        session.add(
+            JobEvent(
+                job_id=ceiling.stored.job.id,
+                seq=seq,
+                type="model_usage",
+                payload=payload,
+                ts=datetime(2026, 10, 23, tzinfo=UTC),
+            )
+        )
+    ceiling.stored.report.run_summary = {
+        "spend": {"agent_ceilings": {"reporter": {"unpriced_tokens": 100_000}}},
+        "tokens": {"llm_calls": 1},
+    }
+    session.commit()
+
+    ceiling.ask()
+
+    assert ceiling.read[-1].reporter[1] == 200_000
+
+
 def test_the_reporter_s_share_of_a_run_that_kept_none_is_its_mean_call_priced(
     ceiling: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

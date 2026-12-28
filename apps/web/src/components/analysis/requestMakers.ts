@@ -63,15 +63,29 @@ function unplacedWords(unplaced: UnplacedTraffic | null | undefined): string {
   return [makersWords(unplaced?.placed), said].filter(Boolean).join(" and ") + (unplaced?.more ? MORE : "");
 }
 
+const reachedBy = new WeakMap<NetworkIOCs["ips"], ReadonlySet<string>>();
+
+/** The addresses the sample's process tree reached, read once for a report's list of them. */
+function reachedAddresses(ips: NetworkIOCs["ips"]): ReadonlySet<string> {
+  let reached = reachedBy.get(ips);
+  if (!reached) {
+    reached = new Set(
+      ips
+        .filter((ip) => ip.source === "sandbox" && ip.sample_process_tree === true)
+        .map((ip) => valueKey(ip.address))
+        .filter(Boolean),
+    );
+    reachedBy.set(ips, reached);
+  }
+  return reached;
+}
+
 /** Whether an observed request is the sample's, and by whom it was made. */
 export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): RequestMaker {
   if (request.sample_process_tree === true) return { own: true, by: BY_THE_SAMPLE };
   const by = makersWords(request.made_by) || unplacedWords(request.unplaced);
   if (by || request.sample_process_tree === false) return { own: false, by: by || NOT_ESTABLISHED };
-  const host = valueKey(urlHost(request.url));
-  const reached = (net?.ips ?? []).some(
-    (ip) => host && valueKey(ip.address) === host && ip.source === "sandbox" && ip.sample_process_tree === true,
-  );
+  const reached = net?.ips ? reachedAddresses(net.ips).has(valueKey(urlHost(request.url))) : false;
   return { own: null, by: reached ? NOT_ESTABLISHED + ADDRESS_REACHED : NOT_ESTABLISHED };
 }
 
@@ -84,12 +98,30 @@ export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, r
 }
 
 /**
- * The requests in the order the report lists them: the sample's own first, then
- * those whose maker is not established, the ones to an address the sample's
- * tree reached before the rest, then the others'. The URLs nobody saw requested
- * come last. Rows of one kind keep the report's order.
+ * Whether any observed request's row says more than that its maker is not
+ * established; where none does, the report's table has no column for it.
  */
-export function orderedRequests(net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined): NetworkURL[] {
+export function namesMakers(net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined): boolean {
+  return (net?.urls ?? []).some((request) => {
+    if (!observed(request)) return false;
+    const { own, by } = requestMadeBy(net, request);
+    return own !== null || by !== NOT_ESTABLISHED;
+  });
+}
+
+/**
+ * The requests (`urls`, all of the block's unless given) in the order the
+ * report lists them: the sample's own first, then those whose maker is not
+ * established, the ones to an address the sample's tree reached before the
+ * rest, then the others'. The URLs nobody saw requested come last. Rows of one
+ * kind keep the report's order, and so do all of them where no row of the block
+ * names a maker.
+ */
+export function orderedRequests(
+  net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined,
+  urls: NetworkURL[] = net?.urls ?? [],
+): NetworkURL[] {
+  if (!namesMakers(net)) return urls;
   const rank = (request: NetworkURL) => {
     if (!observed(request)) return 4;
     const { own, by } = requestMadeBy(net, request);
@@ -97,7 +129,7 @@ export function orderedRequests(net: Pick<NetworkIOCs, "ips" | "urls"> | null | 
     if (own === false) return 3;
     return by === NOT_ESTABLISHED ? 2 : 1;
   };
-  return (net?.urls ?? [])
+  return urls
     .map((request) => ({ request, at: rank(request) }))
     .sort((a, b) => a.at - b.at)
     .map((row) => row.request);
