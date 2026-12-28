@@ -138,7 +138,7 @@ def _whose_act_unstated(
     Such a row says so itself (``sandbox_report.WHOSE_ACT_KEY``); an answer
     recorded before rows did says nothing. Linear in the ledger.
     """
-    from malspark.schemas.sandbox_report import WHOSE_ACT_KEY
+    from malspark.schemas.sandbox_report import WHOSE_ACT_KEY, WHOSE_ACT_NOT_STATED
 
     unstated: set[str] = set()
     placed: set[str] = set()
@@ -150,7 +150,7 @@ def _whose_act_unstated(
         rows = answer.get("signatures") if isinstance(answer, Mapping) else None
         for row in rows if isinstance(rows, list) else ():
             if isinstance(row, Mapping):
-                into = unstated if row.get(WHOSE_ACT_KEY) else placed
+                into = unstated if row.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED else placed
                 into.update(technique_ids_in(row.get("technique_ids")))
     return unstated - placed
 

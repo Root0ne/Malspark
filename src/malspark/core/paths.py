@@ -577,6 +577,8 @@ _WRITTEN_DEPTH = 4
 # A drive whose separator the string writes once: in a string that escapes
 # its backslashes, a path written as it is (``D:\new\report.txt``).
 _WRITTEN_AS_IT_IS = re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:\\(?![\\/\"])")
+# A drive alone, whose backslash may be the one that writes a quote after it.
+_BARE_DRIVE = re.compile(r"[A-Za-z]:\\")
 # One escape of a JSON string: the backslash and the character it writes with.
 _JSON_ESCAPE = re.compile(r"\\.", re.DOTALL)
 # Half of a pair: a JSON string may write one escaped, and no UTF-8 text holds it.
@@ -722,14 +724,25 @@ def host_paths_masked(
         A path read in the string as written may end or start inside an
         escape (``x:\\"1\\"`` ends on the backslash that writes the quote);
         the escape keeps its backslash, so the string closes where it did. A
-        string that would still not read as one is masked whole.
+        drive alone before a quote the string writes (``drive \\"C:\\" is full``)
+        is the words ``C:"`` and no path. A string that would still not read as
+        one is masked whole.
         """
         inside = {escape.start() + 1 for escape in _JSON_ESCAPE.finditer(token)}
+        closes = len(token) - 1
 
         def whole(match: re.Match[str]) -> str:
             said = shown(match)
             if said == match.group():
                 return said
+            end = match.end()
+            if (
+                end in inside
+                and end < closes
+                and token[end] == '"'
+                and _BARE_DRIVE.fullmatch(match.group())
+            ):
+                return match.group()
             return "\\" * (match.start() in inside) + said + "\\" * (match.end() in inside)
 
         masked = pattern.sub(whole, token)

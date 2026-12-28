@@ -11,7 +11,7 @@
  * by a search over their value and notes.
  */
 
-import type { EvidenceSection, StringIOC, StringIOCKind } from "@/types/malware-report";
+import type { ApiTechniqueHit, EvidenceSection, StaticAnalysis, StringIOC, StringIOCKind } from "@/types/malware-report";
 
 /** How many rows each static table draws before offering more. */
 export const STATIC_ROWS_STEP = 10;
@@ -95,4 +95,47 @@ export function filterStrings(
       (kind === "all" || s.kind === kind) &&
       (!q || s.value.toLowerCase().includes(q) || (s.notes ?? "").toLowerCase().includes(q)),
   );
+}
+
+/** One capability profile of function names: whose names it counts, and by category. */
+export interface NameProfile {
+  title: string;
+  counts: [string, number][];
+  evidenceIds: string[];
+}
+
+/** The capability profiles of the names that are no import: resolved at runtime,
+ *  and asked of the catalogue where the import table does not list them. */
+export function namesApartProfiles(data: StaticAnalysis | null | undefined): NameProfile[] {
+  const profile = (title: string, counts?: Record<string, number>, ids?: string[]): NameProfile => ({
+    title,
+    counts: Object.entries(counts ?? {}).sort((a, b) => b[1] - a[1]),
+    evidenceIds: ids ?? [],
+  });
+  return [
+    profile(
+      "Names resolved at runtime from hashes",
+      data?.api_capabilities_resolved,
+      data?.api_capabilities_resolved_evidence_ids,
+    ),
+    profile(
+      "Names the import table does not list",
+      data?.api_capabilities_unlisted,
+      data?.api_capabilities_unlisted_evidence_ids,
+    ),
+  ].filter((p) => p.counts.length > 0);
+}
+
+/** A rule row's matched names, each that is no import saying what it is. */
+export function matchedNames(hit: ApiTechniqueHit): string[] {
+  const resolved = new Set(hit.resolved_apis ?? []);
+  const unlisted = new Set(hit.unlisted_apis ?? []);
+  return (hit.matched_apis ?? []).map((name) =>
+    resolved.has(name) ? `${name} (resolved at runtime)` : unlisted.has(name) ? `${name} (not in the import table)` : name,
+  );
+}
+
+/** Whether some rule row matched a name that is no import. */
+export function matchedBeyondImports(hits: ApiTechniqueHit[]): boolean {
+  return hits.some((h) => Boolean(h.resolved_apis?.length || h.unlisted_apis?.length));
 }

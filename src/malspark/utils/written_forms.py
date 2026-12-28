@@ -33,8 +33,20 @@ from collections.abc import Iterable
 PACK_ESCAPES: dict[str, str] = {'"': '\\"', "\n": "\\n", "\r": "\\r", "\t": "\\t"}
 
 
+def code_escape(ch: str) -> str:
+    """``ch`` by its code point, in digits of one width per form, so the text after it stays apart.
+
+    ``\\xNN`` below U+0100, ``\\uNNNN`` in the rest of the basic plane and
+    ``\\UNNNNNNNN`` beyond it.
+    """
+    code = ord(ch)
+    if code < 0x100:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code < 0x10000 else f"\\U{code:08x}"
+
+
 def _escape(ch: str) -> str:
-    return PACK_ESCAPES.get(ch, ch if ch.isprintable() else f"\\x{ord(ch):02x}")
+    return PACK_ESCAPES.get(ch, ch if ch.isprintable() else code_escape(ch))
 
 
 # Every escape below U+00A0, where control characters run long in practice,
@@ -270,10 +282,10 @@ def _unseen_written(found: re.Match[str]) -> str:
     if "\u2800" <= ch[0] <= "\u28ff":
         # Beside a cell with dots the empty one is seen for what it is: its blank.
         blank = not ch.strip(f"{_EMPTY_CELL} \n")
-        return ch.replace(_EMPTY_CELL, f"\\x{ord(_EMPTY_CELL):02x}") if blank else ch
+        return ch.replace(_EMPTY_CELL, code_escape(_EMPTY_CELL)) if blank else ch
     if _needed(found.string, found.start()):
         return ch
-    return _escape(ch) if not ch.isprintable() else f"\\x{ord(ch):02x}"
+    return _escape(ch) if not ch.isprintable() else code_escape(ch)
 
 
 def unseen_written_out(text: str) -> str:
@@ -281,7 +293,7 @@ def unseen_written_out(text: str) -> str:
 
     A direction override shows ``inv\\u202efdp.exe`` as another name, and a
     zero-width or blank character splits one that looks whole: each is written as
-    ``pack_escaped`` writes it (``\\x202e``), never dropped, so what the reader
+    ``pack_escaped`` writes it (``\\u202e``), never dropped, so what the reader
     sees says it is there. Line breaks and tabs stand, and so does a joiner or a
     non-joiner where the writing needs it (:func:`_belongs`): in a Persian or a
     Hindi word, in an emoji made of several; a selector behind a character it
@@ -496,11 +508,14 @@ def _json_read(text: str) -> str | None:
     return value if isinstance(value, str) and value != text else None
 
 
-# The escapes the pack writes, read back: ``\x`` with as many hex digits as the
-# widest code point takes, and the short forms of ``PACK_ESCAPES``.
+# The escapes the pack writes, read back: ``\x``, ``\u`` and ``\U`` by their code
+# point and the short forms of ``PACK_ESCAPES``. A text stored before the last
+# two were written has ``\x`` with as many hex digits as the code point takes.
 _PACK_READS = {escaped: plain for plain, escaped in PACK_ESCAPES.items()}
 _HEX_DIGITS = len(f"{sys.maxunicode:x}")
-_PACK_ESCAPE_RE = re.compile(rf"\\(?:x([0-9a-fA-F]{{2,{_HEX_DIGITS}}})|[ntr\"])")
+_PACK_ESCAPE_RE = re.compile(
+    rf"\\(?:x([0-9a-fA-F]{{2,{_HEX_DIGITS}}})|u([0-9a-fA-F]{{4}})|U([0-9a-fA-F]{{8}})|[ntr\"])"
+)
 # The printable characters the pack writes as a ``\x`` escape: a token
 # delimiter, an id's underscore and a final backslash (and the quote, by any
 # spelling).
@@ -526,21 +541,28 @@ def pack_reads(text: str) -> tuple[str, ...]:
     """``text`` with the escapes the pack writes read back: each distinct reading, or none.
 
     A model that copied a value out of a pack line in its written-out form
-    (``prev\\x5f2024.doc``, ``invoice\\x202efdp.exe``, ``a\\nb``) is citing
-    the value the sample wrote. The pack writes a character in as few hex
-    digits as it takes, so the digits after an escape may be text. Each ``\\x``
-    run is read at the widest width, from six digits down to two, whose
-    character the pack would have written as an escape. The reading at two
-    digits throughout is asked too. Linear: each escape tries at most six
-    widths.
+    (``prev\\x5f2024.doc``, ``invoice\\u202efdp.exe``, ``a\\nb``) is citing
+    the value the sample wrote. ``\\u`` and ``\\U`` have one width each. A
+    ``\\x`` of a stored text may have more digits than two, and the digits after
+    an escape may be text: each ``\\x`` run is read at the widest width, from
+    six digits down to two, whose character the pack would have written as an
+    escape. The reading at two digits throughout is asked too. Linear: each
+    escape tries at most six widths.
     """
     if "\\" not in text:
         return ()
 
+    def fixed(match: re.Match[str]) -> str:
+        digits = match.group(2) or match.group(3)
+        if digits is None:
+            return _PACK_READS[match.group()]
+        code = int(digits, 16)
+        return chr(code) if _written_as_escape(code) else match.group()
+
     def widest(match: re.Match[str]) -> str:
         digits = match.group(1)
         if digits is None:
-            return _PACK_READS[match.group()]
+            return fixed(match)
         for width in range(len(digits), 1, -1):
             code = int(digits[:width], 16)
             if _written_as_escape(code):
@@ -550,7 +572,7 @@ def pack_reads(text: str) -> tuple[str, ...]:
     def narrow(match: re.Match[str]) -> str:
         digits = match.group(1)
         if digits is None:
-            return _PACK_READS[match.group()]
+            return fixed(match)
         return chr(int(digits[:2], 16)) + digits[2:]
 
     readings: list[str] = []
@@ -561,6 +583,16 @@ def pack_reads(text: str) -> tuple[str, ...]:
     return tuple(readings)
 
 
+def _wider_escapes(text: str) -> str:
+    """``text`` with each character above U+00FF the pack writes out in the ``\\x`` of an older
+    stored text, which has as many digits as the code point takes; ``text`` where it has none."""
+    if text.isprintable():
+        return text
+    return "".join(
+        f"\\x{ord(ch):x}" if ord(ch) > 0xFF and not ch.isprintable() else ch for ch in text
+    )
+
+
 def written_forms(value: str) -> tuple[str, ...]:
     """Every spelling of ``value`` a run's texts may hold it in, the value first.
 
@@ -569,6 +601,13 @@ def written_forms(value: str) -> tuple[str, ...]:
     value itself carries JSON escapes, the value they spell and that value's
     own spellings. Distinct and in that order, so a caller that stops at the
     first hit asks the plain question first.
+
+    Last, the pack's spellings with the wider ``\\x`` of an older stored text
+    (:func:`_wider_escapes`). Each is the whole value as that writer wrote it,
+    every other character in its place, so it is found only where a text spells
+    this value so. No character is written with more than two digits behind
+    ``\\x`` any more, so a newer text spells it only as a control character
+    with the further digits behind it, which the older writer printed alike.
     """
     text = str(value or "")
     if not text:
@@ -602,6 +641,19 @@ def written_forms(value: str) -> tuple[str, ...]:
             sample_written_out(base),
         ):
             if form and form not in forms:
+                forms.append(form)
+    for base in bases:
+        wider = _wider_escapes(base)
+        if wider == base:
+            continue
+        for form in (
+            pack_escaped(wider),
+            pack_escaped(wider, delimiters=True),
+            pack_escaped(wider, ids=True),
+            pack_escaped(wider, delimiters=True, ids=True),
+            sample_written_out(wider),
+        ):
+            if form not in forms:
                 forms.append(form)
     return tuple(forms)
 

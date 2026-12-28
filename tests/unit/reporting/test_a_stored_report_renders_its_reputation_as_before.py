@@ -176,10 +176,10 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table; the STIX did not change.
 STORED_RENDERS = {
-    "run7": ("d86d353cc2e28e0a", "728ef15b3523a2b5", "b15eda451166721a"),
-    "run5": ("dc4d7477f978f8b9", "d16d23a5a3e182f2", "da124711a6423447"),
-    "run4": ("14a64bb5f86cd56b", "08c01a2687ac04ad", "c98bd74e8825a72a"),
-    "local8": ("baf91cb3a27922cf", "7c59de4f96792848", "5ef0ca19f5e5ec42"),
+    "run7": ("0b019b07d08436e9", "d7111c01fad4dd7f", "b15eda451166721a"),
+    "run5": ("a3a6a0cafcfc3a09", "25d117f4e5873b5a", "da124711a6423447"),
+    "run4": ("7ffd0bff2729017b", "26c279269ec9486a", "c98bd74e8825a72a"),
+    "local8": ("5b33fb55b7e62bc5", "8cd927c16414df4f", "5ef0ca19f5e5ec42"),
 }
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")

@@ -294,7 +294,10 @@ decide.
    the first answer. So the record never
    says an item it publishes was withdrawn. A retry read whole as written that
    both writes an item again and withdraws it is a doubt too. The doubts: a
-   retry block with no number or a number written twice, a block left unread,
+   retry block with no number, unless every claim a question was about is
+   answered and the block states values no claim of the answer or numbered
+   retry block holds (it is then a claim the retry adds, numbered after the
+   others), a number written twice, a block left unread,
    a WITHDRAW line not read exactly or naming what the answer has not, a
    number both written and withdrawn, a retry with nothing to read, a retry
    cut at the output cap, a sentence written as written, or what another claim

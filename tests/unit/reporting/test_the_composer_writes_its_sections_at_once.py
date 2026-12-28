@@ -585,7 +585,9 @@ class TestAgainstTheSequentialBase:
     section came to need something to say: the test report gained one claim that gives each
     of them its subject, and that claim is the only change. The commands request was
     re-pinned when its instruction came to leave the command-line options to the flags
-    section and its example to show no option.
+    section and its example to show no option. The Markdown and HTML digests were re-pinned
+    when the identifier table's footer came to say a row is published where the platform found
+    it in an entry it cites, whole or inside a longer run: that line is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

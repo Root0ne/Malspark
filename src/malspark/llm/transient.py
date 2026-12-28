@@ -669,6 +669,21 @@ def answer_held(reply: Any) -> Any:
 _MALFORMED_STATUSES: frozenset[int] = frozenset({400, 422})
 
 
+# The packages whose errors are Python's own or this program's.
+_OWN_PACKAGES = frozenset({"builtins", "asyncio", "concurrent", "malspark"})
+
+
+def _left_a_call(exc: BaseException) -> bool:
+    """Whether ``exc`` left a model's own call, or is an error of a client that makes them."""
+    from malspark.llm.fallback import _TRANSPORT_PACKAGES
+    from malspark.llm.provider_base import provider_error_packages
+
+    packages = provider_error_packages() | _TRANSPORT_PACKAGES
+    return bool(getattr(exc, CALL_FAILED_ATTRIBUTE, False)) or any(
+        package in packages for package, _name in _class_names(exc)
+    )
+
+
 def _failure_said(exc: BaseException) -> str:
     """The failure on the provider's side ``exc`` is, for a reader of the report, or "".
 
@@ -692,6 +707,9 @@ def _failure_said(exc: BaseException) -> str:
                 "the correction is longer than the request that was answered, and does not fit "
                 "the model's context window"
             )
+        if isinstance(exc, ConnectionError) and not any(_left_a_call(one) for one in chain):
+            # A connection this program holds elsewhere: a store, a tool server.
+            return ""
         failed = provider_failure(exc)
         statuses = [status for one in chain if (status := _status_of(one)) is not None]
         if not failed and _MALFORMED_STATUSES.intersection(statuses):
@@ -754,6 +772,41 @@ def provider_fault(exc: BaseException) -> str:
     note_a_window_that_moved(exc)
     status = getattr(exc, "status_code", None)
     return f"{type(exc).__name__}" + (f" {status}" if status else "")
+
+
+def fault_for_log(exc: BaseException) -> str:
+    """What a failed round's log line says of ``exc``, never in a provider's own words.
+
+    A provider, or a gateway before it, can quote the request back, credential
+    included, and an error of this program can quote that one. So a message is
+    kept only where every error it came from is Python's own or this program's
+    and none left a model's call; otherwise each is named by its class and, for
+    a status error, the status (:func:`provider_fault`). A deadline of this
+    program keeps its sentence unless it repeats one of the others.
+    """
+    links: list[BaseException] = []
+    waiting = [exc]
+    while waiting and len(links) < 8:
+        link = waiting.pop(0)
+        if any(link is seen for seen in links):
+            continue
+        links.append(link)
+        before = link.__cause__ or link.__context__
+        waiting += [*([before] if before is not None else ()), *getattr(link, "exceptions", ())]
+    ours = [(type(link).__module__ or "").split(".", 1)[0] in _OWN_PACKAGES for link in links]
+    own = not waiting and all(
+        mine and not getattr(link, CALL_FAILED_ATTRIBUTE, False)
+        for link, mine in zip(links, ours, strict=True)
+    )
+    said = []
+    for link, mine in zip(links, ours, strict=True):
+        text = str(link).strip()
+        others = [words for one in links if one is not link and (words := str(one).strip())]
+        deadline = isinstance(link, TimeoutError) and type(link) is not TimeoutError and mine
+        if not own and (not deadline or any(words in text for words in others)):
+            text = ""
+        said.append(f"{type(link).__name__}: {text}" if text else provider_fault(link))
+    return " <- ".join(said)
 
 
 def note_a_window_that_moved(exc: BaseException) -> None:

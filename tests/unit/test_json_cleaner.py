@@ -6,7 +6,12 @@ import json
 
 import pytest
 
-from malspark.utils.json_cleaner import extract_json, repair_json, safe_parse_json
+from malspark.utils.json_cleaner import (
+    extract_json,
+    json_decode_error,
+    repair_json,
+    safe_parse_json,
+)
 from tests.linear_cost import assert_scales_grown
 
 
@@ -162,3 +167,21 @@ def test_a_comma_before_a_comment_and_a_bracket_is_a_trailing_one() -> None:
 @pytest.mark.parametrize("head", ["", '"', "'", "/*"])
 def test_the_repair_stays_linear(head: str, unit: str) -> None:
     assert_scales_grown(lambda n: head + unit * n, 200_000, repair_json)
+
+
+def test_a_marker_in_the_prose_is_never_taken_for_a_payload_that_does_not_close() -> None:
+    cut = '{"verdict": "Malware", "objects": [{"type": "note"'
+
+    for prose in ("As [1] says: ", "See [0, 1] and {the rest}: "):
+        assert extract_json(prose + cut) == cut
+        assert safe_parse_json(prose + cut) is None
+        said = json_decode_error(prose + cut)
+        assert said is not None and said[2] == cut
+        # What the answer lacks at its very end is added as it is without the prose.
+        ended = prose + '{"verdict": "Malware"'
+        assert safe_parse_json(ended, ended=True) == {"verdict": "Malware"}
+
+
+def test_a_list_of_numbers_stands_before_an_opener_of_the_prose() -> None:
+    assert safe_parse_json("Keep [0, 2] and {the rest") == [0, 2]
+    assert safe_parse_json("Keep [0, 2], [see below") == [0, 2]

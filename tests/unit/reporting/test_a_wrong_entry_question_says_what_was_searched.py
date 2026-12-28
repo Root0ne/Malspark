@@ -8,7 +8,8 @@ string literal inside it writes the value), and the entries the value was found
 whole in. It never says an entry lacks the value. A cited entry with no text is
 named as one the check does not read, and a cited entry known not to be the
 whole answer asks nothing. A value a cited entry holds only inside a longer run
-is asked with that run and the two ends that pass, preferring neither. The
+is said to stand there, with that run, and from twelve characters on nobody is
+asked about it. The
 instruction offers both ends: cite an entry that holds the value as the text
 states it, or keep the citation and say the entry writes it in another
 spelling.
@@ -21,7 +22,6 @@ from typing import Any
 
 from malspark.pipeline.validation import (
     CITATION_NOT_EVIDENCE_CODE,
-    INSIDE_A_TOKEN_ENDS,
     EntryTexts,
     citation_violations,
     wrong_entry_citations,
@@ -132,13 +132,13 @@ class TestEachStateOfTheCitedEntry:
             "(identify_file), which the sentence cites,"
         )
 
-    def test_a_value_inside_a_longer_run_is_asked_with_the_run_and_both_ends(self) -> None:
+    def test_a_value_inside_a_longer_run_is_asked_with_the_run(self) -> None:
         (found,) = _asked("The script runs `del /f /q` [ev_0004].")
 
         assert found.message == (
             "'del /f /q' stands in the answer of ev_0004 (pe_info), which the sentence cites, "
             "only inside a longer run of text: 'pow10del /f /q'; it was found whole in "
-            f"ev_0012 (floss). {INSIDE_A_TOKEN_ENDS}"
+            f"ev_0012 (floss). {ENDS}"
         )
 
 

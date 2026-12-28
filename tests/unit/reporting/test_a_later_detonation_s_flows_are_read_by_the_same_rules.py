@@ -45,7 +45,7 @@ def test_the_sample_s_and_the_launcher_s_flows_keep_their_attribution() -> None:
     assert ips["203.0.113.5"].sample_process_tree is True
     launcher = ips["198.51.100.7"]
     assert launcher.sample_process_tree is False
-    assert launcher.outside_processes == ["powershell.exe (procid 1)"]
+    assert launcher.outside_processes == ["powershell.exe (procid 1 in detonation d2)"]
     assert all([m.detonation for m in ip.observed_in] == ["d2"] for ip in network.ips)
 
 

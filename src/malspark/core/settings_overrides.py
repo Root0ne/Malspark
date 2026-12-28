@@ -875,14 +875,21 @@ def redact_url(text: str, *, by_value: bool = True, literals: Iterable[str] = ()
     Applied to free text (a driver's error message, a config value echoed
     back), not only to values known to be URLs. An address written with no
     scheme (``user:pass@host:8080``) has its userinfo masked too
-    (``settings_masking.masked_bare_userinfo``). Last, every secret value
+    (``settings_masking.masked_bare_userinfo``), and so has a credential its
+    written form marks (``settings_masking.masked_written_credentials``:
+    ``password=T``, ``Bearer T``). Last, every secret value
     this process holds is masked in each of its encoded forms, and each of a
     caller's ``literals`` as written, in one pass
     (``settings_masking.masked_values``); ``by_value=False`` leaves that
     pass out.
     """
-    from malspark.core.settings_masking import masked_bare_userinfo, masked_values
+    from malspark.core.settings_masking import (
+        masked_bare_userinfo,
+        masked_values,
+        masked_written_credentials,
+    )
 
+    text = masked_written_credentials(text)
     redacted = _URL_SPAN.sub(_mask_secret_params, _CREDENTIAL_IN_URL.sub(r"\1***@", text))
     redacted = masked_bare_userinfo(redacted)
     return masked_values(redacted, literals=literals) if by_value else redacted

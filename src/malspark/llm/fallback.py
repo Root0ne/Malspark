@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import re
 import threading
 import time
 from collections.abc import Iterator
@@ -105,8 +106,17 @@ _TIMEOUT_NAMES = frozenset(
 )
 
 # What a provider says when it refuses on content grounds and reports that as
-# an error rather than as an answer.
-_REFUSAL_CODES = ("content_filter", "content_policy", "safety", "refusal")
+# an error rather than as an answer, alone or as whole words of a gateway's own
+# code (``content_filter_violation``).
+_REFUSED_CONTENT = re.compile(
+    r"(?<![a-z0-9])(?:content_filter(?:ed)?|content_policy|safety|refusal)(?![a-z0-9])"
+)
+# The words of a code that is about the request's settings, whatever they set
+# (``invalid_safety_settings``): the request is at fault, not its content.
+_ABOUT_THE_REQUEST = re.compile(
+    r"(?<![a-z0-9])(?:invalid|malformed|missing|unknown|unsupported|settings?|config|"
+    r"configuration|parameters?)(?![a-z0-9])"
+)
 
 # The content blocks that hold a model's reasoning rather than its answer. Each
 # provider writes its own, and only the provider that wrote one can read it.
@@ -168,8 +178,10 @@ def _one(exc: BaseException) -> str | None:
         if status in _PROVIDER_STATUSES:
             return _PROVIDER_STATUSES[status]
         if status in (400, 422):
-            codes = _error_types(exc)
-            if any(word in code for code in codes for word in _REFUSAL_CODES):
+            if any(
+                _REFUSED_CONTENT.search(code) and not _ABOUT_THE_REQUEST.search(code)
+                for code in _error_types(exc)
+            ):
                 return f"the provider refused the request as an error (HTTP {status})"
         return None
     if name in _CONNECTION_NAMES or isinstance(exc, ConnectionError):

@@ -46,7 +46,7 @@ const UNPRINTABLE_RE = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Zl}\p{Zp}\p{Zs}]/u;
 const PACK_ESCAPES: Record<string, string> = { "\n": "\\n", "\r": "\\r", "\t": "\\t" };
 
 /** A ledger id's underscore where a reader would begin one (`schemas.evidence.ENTRY_ID_JOIN_RE`). */
-const ENTRY_ID_JOIN_RE = /(?:(?<![\p{L}\p{N}_])|(?<=\\[ntr"])|(?<=\\x[0-9a-f]{1,6}))ev_(?=\p{Nd})/giu;
+const ENTRY_ID_JOIN_RE = /(?:(?<![\p{L}\p{N}_])|(?<=\\[ntr"])|(?<=\\x[0-9a-f]{1,6}|\\u(?:[0-9a-f]{3,4}|[0-9a-f]{7,8})))ev_(?=\p{Nd})/giu;
 
 /** The platform's run-state markers (`utils.written_forms._RUN_STATE_MARKER_RE`). */
 const RUN_STATE_MARKER_RE = /(?<!=)(={3,})(\s*(?:end\s+)?run\s+state(?![\p{L}\p{N}_])[^=\n]*)(=*)/giu;
@@ -70,9 +70,11 @@ const INERT: Record<string, string> = {
   "}": "\\x7d",
 };
 
+/** A character by its code point, in digits of one width per form (`utils.written_forms.code_escape`). */
 function escaped(ch: string): string {
   const code = ch.codePointAt(0) ?? 0;
-  return PACK_ESCAPES[ch] ?? `\\x${code.toString(16).padStart(2, "0")}`;
+  const [form, width] = code < 0x100 ? ["x", 2] : code < 0x10000 ? ["u", 4] : ["U", 8];
+  return PACK_ESCAPES[ch] ?? `\\${form}${code.toString(16).padStart(Number(width), "0")}`;
 }
 
 /**

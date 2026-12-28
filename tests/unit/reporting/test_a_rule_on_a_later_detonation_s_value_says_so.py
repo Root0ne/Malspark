@@ -82,12 +82,13 @@ def _digest(text: str) -> str:
 class TestOneDetonation:
     # The drafts of this report: a run with one detonation drafts the same
     # bytes. The Sigma draft has no ``tags`` key since no technique names a
-    # value it selects (T-714). The Suricata draft anchors each name (``dotprefix``,
-    # ``endswith``) and matches the URL's host whole.
+    # value it selects (T-714), and its date is written with hyphens. The
+    # Suricata draft anchors each name (``dotprefix``, ``endswith``) and
+    # matches the URL's host whole.
     PINNED = {
         "yara": "096459f5f57d2b9299a8fcc16f56d485e47a43d751194b83509d897ca5c10873",
-        "sigma": "e7d6d0681c9e435315aac28986751e9a1e8bcd8dff9fa2db55067d0b02a41df1",
-        "suricata": "8e54bc278f58df18215febe386d178fca6da6736c7aa5e8e4916d28e1e53c467",
+        "sigma": "5fbb3cff9e5d6a8476261a53a6869768760bbf16c761eb3cd1451ae9d7319fe8",
+        "suricata": "e99f22d7579734ef30735c3e18e90145943a3be151d21e3241210ca285373bdd",
     }
 
     def test_every_draft_is_the_one_drafted_before(self) -> None:

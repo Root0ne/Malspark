@@ -519,7 +519,7 @@ def test_the_row_holds_no_character_the_database_refuses(
     also = {f"core.a{refused}b": "x"} if refused == "\x00" else {}
     _test(world, "tool", entry, **also)
     (row,) = world.rows
-    escape = f"\\x{ord(refused):02x}"
+    escape = "\\x00" if refused == "\x00" else "\\ud800"
     assert row["env"] == [f"A{escape}"]
     assert row["commands"][0].startswith(f"other{escape}mcp ")
     assert row["staged"] == sorted([SERVERS, *([f"core.a{escape}b"] if also else [])])

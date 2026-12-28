@@ -18,8 +18,12 @@ one of these holds:
   host's (a known folder's name, a key Windows keeps).
 * **Whole in an entry it cites.** Code found the value whole in at least one of
   the ledger entries the row cites, when the composer applied the section
-  (:func:`held_in_cited`, recorded as ``HostIdentifier.held_in``); a value only
-  part of a longer one, or held only by an entry the row does not cite, is not.
+  (:func:`held_in_cited`, recorded as ``HostIdentifier.held_in``), or, where
+  nothing but its ends is missing, inside a longer run of letters or digits
+  (strings stored one behind the other without a gap, :func:`place_among_joined_strings`;
+  ``HeldScan.inside``, recorded as ``HostIdentifier.held_inside``), which its answer
+  says; a value that may be a longer one cut short, or is held only by an entry the
+  row does not cite, is not.
   A name, a folder or a file name counts only where both its ends are a value
   delimiter (:func:`delimited_in`): never a word of running text, never a
   URL's path; a path component and a stream after its file's name count.
@@ -110,6 +114,8 @@ def listed_only(answer: Any) -> bool:
 
 # What an exported value of a kind STIX has no object for says.
 NO_STIX_OBJECT = "no STIX object for this kind; carried by /iocs, MISP and Sigma"
+# The same of a row that is listed only, which no Sigma selection names.
+NO_STIX_OBJECT_LISTED = "no STIX object for this kind; carried by /iocs and MISP"
 
 
 @dataclass(frozen=True)
@@ -302,6 +308,62 @@ def _components(value: str) -> list[str]:
     return [part for part in (raw.rstrip(". ") for raw in text.lower().split("\\")) if part]
 
 
+# What may open a path where a log writes its drive or its server: a long path's
+# prefix (``\\?\``, and ``\\?\UNC\`` before a share's server) or the object
+# manager's (``\??\``, also written ``\DosDevices\`` and ``\GLOBAL??\``), each also
+# before a volume's own name; a local device's (``\\.\``) before a drive or a volume; the
+# device of a volume, a shadow copy or a disc (a mounted image is one); and the devices a
+# share is reached through, with the session a redirector names.
+_VOLUME = r"volume\{[^\\/}]*\}(?=[\\/])"
+_PATH_ROOT_RE = re.compile(
+    rf"^(?:[\\/](?:[\\/]\?|\?\?|dosdevices|global\?\?)[\\/](?:UNC[\\/]|{_VOLUME})?"
+    rf"|[\\/]{{2}}\.[\\/](?:(?=[a-z]:)|{_VOLUME})"
+    r"|[\\/]device[\\/](?:harddiskvolume(?:shadowcopy)?\d+|cdrom\d+|(?:mup|lanmanredirector)"
+    r"(?:[\\/];[^\\/]*)*)(?=[\\/]|$))",
+    re.IGNORECASE,
+)
+# The object manager's root, as a long path names it before a device or a link.
+_GLOBAL_ROOT_RE = re.compile(r"^[\\/]{2}[?.][\\/]globalroot(?=[\\/])", re.IGNORECASE)
+# The object manager's link to the system root.
+_SYSTEM_ROOT_LINK_RE = re.compile(r"^[\\/]systemroot(?=[\\/])", re.IGNORECASE)
+# A drive with no separator after it, which names a place under the folder the
+# program stands in on that drive.
+_DRIVE_ALONE_RE = re.compile(r"^[A-Za-z]:(?=[^\\/])")
+# The environment name a path begins with.
+_ENVIRONMENT_ROOT_RE = re.compile(r"^%[^%\\/]+%(?=[\\/]|$)")
+
+
+def without_root(text: str) -> str:
+    """``text`` without a prefix or a volume's name before it: a drive's path as written, a
+    share's from its server, one under the object manager's ``\\SystemRoot`` from
+    ``%SystemRoot%``."""
+    text = _GLOBAL_ROOT_RE.sub("", text, count=1)
+    if _PATH_ROOT_RE.match(text):
+        return _PATH_ROOT_RE.sub("", text, count=1)
+    return _SYSTEM_ROOT_LINK_RE.sub("%SystemRoot%", text, count=1)
+
+
+def _unknown_environment(text: str) -> str:
+    """The environment name ``text`` begins with that the catalogue does not know, or ``""``."""
+    name = _ENVIRONMENT_ROOT_RE.match(text)
+    if name is None or name.group(0).lower() in benign_catalogue().environment_folders:
+        return ""
+    return name.group(0)
+
+
+def as_a_log_writes(text: str) -> str:
+    """``text`` without what opens it and no log writes: the part every log's path ends with.
+
+    A log writes a path from its drive, or a share's from its server. What
+    :func:`without_root` takes off goes, and a drive that names no root, and
+    an environment name the catalogue does not know: a log writes the folder
+    it stands for. One it knows stays for the catalogue to read. The rule
+    drafter and the publish decision both read a path by this.
+    """
+    text = _DRIVE_ALONE_RE.sub("", without_root(text.strip().strip("\"'")))
+    return text[len(_unknown_environment(text)) :]
+
+
 def _system_chain(parts: Sequence[str], catalogue: Catalogue) -> list[bool]:
     """Which of a path's components stand in the %SystemRoot% chain.
 
@@ -402,18 +464,20 @@ def _in_the_users_folder(parts: Sequence[str], at: int) -> bool:
 def past_known_folders(value: str) -> str:
     """The part of a path a log writes the same on every host: past its known folders.
 
-    The leading drive, environment folders, known folders and profile name
-    are dropped (``%APPDATA%\\Vendor\\run.dll`` is ``Vendor\\run.dll``), in the
-    case written, joined by ``\\``; ``""`` when nothing is left.
+    The leading drive, environment folders, known folders and the profile's
+    name in the users folder (:func:`_in_the_users_folder`) are dropped
+    (``%APPDATA%\\Vendor\\run.dll`` is ``Vendor\\run.dll``), in the case
+    written, joined by ``\\``; ``""`` when nothing is left.
     """
     catalogue = benign_catalogue()
     text = value.strip().strip("\"'").replace("/", "\\")
     parts = [part for part in (raw.rstrip(". ") for raw in text.split("\\")) if part]
-    chain = _known_chain([part.lower() for part in parts], catalogue)
+    lowered = [part.lower() for part in parts]
+    chain = _known_chain(lowered, catalogue)
     at = 0
     while at < len(parts) and _known_component(
-        parts[at].lower(),
-        parts[at - 1].lower() if at and not _is_a_file(parts, at) else "",
+        lowered[at],
+        "users" if _in_the_users_folder(lowered, at) else "",
         catalogue,
         chain[at],
     ):
@@ -489,6 +553,10 @@ KNOWN_NAMES_REASON = (
     "every component is a drive, a name Windows gives one of its own folders, "
     "or a user's profile name"
 )
+# How the reason of such a path, or of a file Windows ships, begins where the
+# path opens with an environment name the catalogue does not know: it is true of
+# what follows the name.
+PAST_AN_UNKNOWN_NAME = "past an environment name that names no folder the catalogue knows, "
 
 
 def benign_reason(
@@ -508,7 +576,9 @@ def benign_reason(
     and Windows' own stream, service or pipe for a name; a path every
     component of which is a name the catalogue reads (:data:`KNOWN_NAMES_REASON`),
     or a program Windows ships written bare or in its system folders, for a
-    folder, a file path or a file name; and
+    folder, a file path or a file name, each read past what opens it and no log
+    writes (:func:`as_a_log_writes`; a program directly under an environment
+    name the catalogue does not know is a copy out of place); and
     the sample itself as the sandbox holds it: a file named by the sample's
     digest or by the name it was submitted under.
     """
@@ -523,6 +593,14 @@ def benign_reason(
         if _a_service_settings_subkey(key, catalogue):
             return SERVICE_SUBKEY_REASON
         return ""
+    unknown = ""
+    if kind.shape != "name":
+        opened = _DRIVE_ALONE_RE.sub("", without_root(value.strip().strip("\"'")))
+        unknown = _unknown_environment(opened)
+        if _components(value) and not _components(opened):
+            # A volume's name and nothing on it: a drive.
+            return KNOWN_NAMES_REASON
+        value = opened
     parts = _components(value)
     if not parts:
         return ""
@@ -546,16 +624,23 @@ def benign_reason(
         return ""
     if len(parts) == 1 and parts[0] in catalogue.task_definition_words:
         return "a word of the Task Scheduler's task definition, which every task carries"
-    if _all_known(parts, catalogue):
-        return KNOWN_NAMES_REASON
+    past = parts[1:] if unknown else parts
+    said = PAST_AN_UNKNOWN_NAME if unknown else ""
+    if _all_known(past, catalogue):
+        return said + KNOWN_NAMES_REASON
     if kind.shape == "folder":
         return ""
     name = parts[-1]
-    chain = _system_chain(parts[:-1], catalogue)
-    if name in catalogue.system_binaries and all(
-        _DRIVE_RE.fullmatch(part) is not None or chain[at] for at, part in enumerate(parts[:-1])
+    folders = past[:-1]
+    chain = _system_chain(folders, catalogue)
+    if (
+        name in catalogue.system_binaries
+        and (folders or not unknown)
+        and all(
+            _DRIVE_RE.fullmatch(part) is not None or chain[at] for at, part in enumerate(folders)
+        )
     ):
-        return "a file Windows ships, in the folder Windows keeps it in"
+        return said + "a file Windows ships, in the folder Windows keeps it in"
     stem = name.rsplit(".", 1)[0]
     if stem in sample_digests:
         return "the sandbox's copy of the sample itself, named by its digest"
@@ -793,7 +878,8 @@ def is_generic(kind: HostKind, value: str) -> bool:
 
     A name is read past its object namespace; a file's name with and without
     its extension; a path or a folder with a folder of its own past the known
-    folders is not generic, whatever its last name; a registry key or value is
+    folders is not generic, whatever its last name, read past what opens it and
+    no log writes (:func:`as_a_log_writes`); a registry key or value is
     generic only when its last name is and it stands right under a key every
     installation has (a Run key's ``Updater``), not under a vendor's own key.
     """
@@ -802,8 +888,10 @@ def is_generic(kind: HostKind, value: str) -> bool:
     if kind.shape == "key":
         parent, _, last = _hiveless(value).rpartition("\\")
         return last in generic and parent in catalogue.registry_keys
-    if kind.shape in ("path", "folder") and "\\" in past_known_folders(value).strip("\\"):
-        return False
+    if kind.shape in ("path", "folder"):
+        value = as_a_log_writes(value)
+        if "\\" in past_known_folders(value).strip("\\"):
+            return False
     if kind.shape == "name":
         return _bare_name(kind, value) in generic
     parts = _components(value)
@@ -825,6 +913,9 @@ class StatedHostValue:
     stated: str
     value: str
     held_in: tuple[str, ...] | None
+    # The cited entries that hold the value inside a longer run, where none holds
+    # it whole (``HostIdentifier.held_inside``).
+    held_inside: tuple[str, ...] = ()
     beyond_rows: bool = False
     # The sample's own digests and the name it was submitted under, which the
     # sandbox's copy of it carries.
@@ -847,6 +938,18 @@ class StatedHostValue:
     # (:func:`command_piece`), and the value the record settles it is, or ``""``.
     piece: bool = False
     recorded_as: str = ""
+    # Whether an indicator no answer lists names a process of the sample's tree
+    # with it, and how many indicators no answer lists of a detonation whose
+    # whole report was not read (``DynamicBehavior.indicators_unread``), or was
+    # read for a part of them.
+    unlisted: bool = False
+    unread: int = 0
+    read_in_part: bool = False
+
+    @property
+    def holders(self) -> tuple[str, ...]:
+        """The cited entries the value stands on: those holding it whole, else inside a run."""
+        return self.held_in or self.held_inside
 
     @property
     def table_kind(self) -> str:
@@ -867,18 +970,26 @@ def exported_value(kind: HostKind | None, stated: str) -> str:
 
 def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> StatedHostValue:
     """One ``HostIdentifier`` row of ``report`` as the rule reads it."""
+    from malspark.reporting.renderers.stix_renderer import (
+        indicators_read_in_part,
+        unlisted_of_the_tree,
+    )
+
     kind = typed_kind(getattr(item, "kind", ""))
     stated = str(getattr(item, "value", "") or "").strip()
     held = getattr(item, "held_in", None)
     piece = _piece_of(item, report)
+    value = (piece.recorded_as if piece else "") or exported_value(kind, stated)
+    unread = int(getattr(getattr(report, "dynamic", None), "indicators_unread", 0) or 0)
     return StatedHostValue(
         kind=kind,
         use=_written_use(getattr(item, "use", "")),
         stated=stated,
-        value=(piece.recorded_as if piece else "") or exported_value(kind, stated),
+        value=value,
         piece=piece is not None,
         recorded_as=piece.recorded_as if piece else "",
         held_in=tuple(str(ref) for ref in held) if held is not None else None,
+        held_inside=tuple(str(ref) for ref in getattr(item, "held_inside", None) or ()),
         beyond_rows=beyond_rows,
         sample_digests=_sample_digests(report),
         sample_name=_sample_name(report),
@@ -886,6 +997,9 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         unheld_as=str(getattr(item, "unheld_as", None) or ""),
         cited=len(_cited(getattr(item, "evidence_refs", None) or [], bound=None)),
         launches=_launches(report),
+        unlisted=kind is not None and unlisted_of_the_tree(report, kind.sandbox_kinds, value),
+        unread=unread,
+        read_in_part=bool(unread) and indicators_read_in_part(report),
     )
 
 
@@ -947,6 +1061,22 @@ def _unheld_refusal(stated: StatedHostValue) -> str:
     return words
 
 
+def _what_was_read(stated: StatedHostValue) -> str:
+    """What a sentence about a value adds of the signatures' indicators no answer lists: that
+    one names a process of the sample's tree with it, else how many were not read; ``""`` for
+    neither."""
+    if stated.kind is None or not stated.kind.sandbox_kinds:
+        return ""
+    if stated.unlisted:
+        return f"; {UNLISTED_HOLDS_IT}"
+    if stated.unread:
+        if stated.read_in_part:
+            were = "was" if stated.unread == 1 else "were"
+            return f"; {INDICATORS_READ_IN_PART.format(count=stated.unread, were=were)}"
+        return f"; {INDICATORS_UNREAD.format(count=stated.unread)}"
+    return ""
+
+
 def _launch_words(words: str, detonation: str, launches: Mapping[str, str]) -> str:
     """:data:`ONLY_IN_ITS_LAUNCH_WORDS` for ``detonation``, with its launch text as every surface
     writes one (``detonation_marks.launch_text``) where the report holds it."""
@@ -996,8 +1126,8 @@ def stated_refusal(stated: StatedHostValue, verdict: Any) -> str:
         return "the judge stated no verdict with a confidence"
     if stated.held_in is None:
         return "no whole-value check against its cited entries is recorded for this row"
-    if not stated.held_in:
-        return _unheld_refusal(stated)
+    if not stated.holders:
+        return _unheld_refusal(stated) + _what_was_read(stated)
     if stated.piece and not stated.recorded_as:
         return UNHELD_WORDS[NOT_WHOLE]
     if is_template(stated.stated):
@@ -1033,14 +1163,16 @@ def stated_reason(stated: StatedHostValue) -> str:
 
     kind = stated.kind
     word = kind.word if kind is not None else ""
-    said = (
-        f"stated by the analysis ({word}, {stated.use}), "
-        f"found whole in {', '.join(stated.held_in or ())}"
-    )
+    generic = kind is not None and is_generic(kind, stated.value)
+    entries = ", ".join(stated.holders)
+    found = f"found whole in {entries}" if stated.held_in else FOUND_INSIDE.format(entries=entries)
+    said = f"stated by the analysis ({word}, {stated.use}), {found}"
     if kind is not None and indicator_pattern(kind.table_kind, stated.value) is None:
-        said += f"; {NO_STIX_OBJECT}"
-    if kind is not None and is_generic(kind, stated.value):
+        said += f"; {NO_STIX_OBJECT_LISTED if generic else NO_STIX_OBJECT}"
+    if generic:
         said += f"; {GENERIC_NOTE}"
+    if stated.unread:
+        said += _what_was_read(stated)
     return said
 
 
@@ -1053,6 +1185,15 @@ def analysis_kwargs(report: Any, item: Any, *, beyond_rows: bool = False) -> dic
         "stated": read_stated(item, report, beyond_rows=beyond_rows),
         "verdict": getattr(report, "verdict", None) if confident else UNSTATED_VERDICT,
     }
+
+
+def ends_not_marked(answer: Any) -> str:
+    """What a published answer says of a value it stands on only inside a longer run
+    (:data:`FOUND_INSIDE`), without the entries; ``""`` for any other answer."""
+    from malspark.reporting.renderers.stix_renderer import publishes
+
+    said = str(answer or "")
+    return f"found {ENDS_NOT_MARKED}" if publishes(said) and ENDS_NOT_MARKED in said else ""
 
 
 def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
@@ -1108,7 +1249,7 @@ def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
                         answer = refused
             if publishes(answer):
                 given = platform_given_refusal(
-                    report, stated.table_kind, stated.value, cited=stated.held_in
+                    report, stated.table_kind, stated.value, cited=stated.holders
                 )
                 if given:
                     answer = refused_because(given)
@@ -1300,6 +1441,10 @@ def _delimited_shape(kind: HostKind | None) -> bool:
     return kind is not None and kind.shape in ("name", "folder", "file_name")
 
 
+# What the answer of a published value says where the cited entries hold it only
+# inside a longer run (``StatedHostValue.held_inside``): what is not certain is its ends.
+ENDS_NOT_MARKED = "only inside a longer run of text, which does not mark where it ends"
+FOUND_INSIDE = f"found in {{entries}} {ENDS_NOT_MARKED}"
 # What a refusal says of a value no cited entry holds whole, by what the one scan
 # that wrote ``held_in`` found (:class:`HeldScan`): the value whole only where a
 # cited entry's answer repeats its own call, or only where a cited read of a
@@ -1329,6 +1474,20 @@ NOT_RECORDED_AS_HELD = "no cited entry is recorded as holding its whole value"
 NOT_IN_THE_READ = (
     "its whole value is in none of the first {read} of the {cited} entries it cites, "
     "which are the entries this check reads"
+)
+# What the sandbox's report holds of the value past what the run's answers list, and
+# what was read of it where the whole report was not.
+UNLISTED_HOLDS_IT = (
+    "the sandbox's report holds it in an indicator of a signature that names a process of the "
+    "sample's process tree, which no signatures answer of this run lists"
+)
+INDICATORS_UNREAD = (
+    "who touched it was read only from the indicators the signatures answers list; the sandbox's "
+    "report counts {count} more that no signatures answer lists"
+)
+INDICATORS_READ_IN_PART = (
+    "who touched it was read from the indicators the signatures answers list and a part of the "
+    "others; {count} more that no signatures answer lists {were} not read"
 )
 READ_OF_THE_CITED = "this check reads the first {read} of the {cited} entries it cites"
 # What a cited entry holds whole only in its answer's echo of its own call.
@@ -1370,10 +1529,12 @@ class HeldScan:
     """What one scan of a row's cited entries found: the entries holding its value whole, and,
     where none does, what they hold of it instead (a key of :data:`UNHELD_WORDS`, or
     :data:`NOWHERE` where no cited entry it read holds its text in any spelling; ``""`` where
-    the value was not read)."""
+    the value was not read). ``inside``: where the last is :data:`INSIDE_A_LONGER_RUN`, the
+    entries whose text the value can be read out of (:func:`_stands_inside`)."""
 
     held: tuple[str, ...] = ()
     unheld_as: str = ""
+    inside: tuple[str, ...] = ()
 
 
 def held_in_cited(entries: Any, item: Any) -> list[str]:
@@ -1428,7 +1589,9 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     place in every entry has a space at both ends, outside any recorded command
     line that holds the text, they hold it only between spaces; any other place
     is somewhere this check does not count as the whole value; and where no entry
-    read holds its text in any spelling, :data:`NOWHERE`.
+    read holds its text in any spelling, :data:`NOWHERE`. Where a run is all that is
+    said, the entries it stands in that way outside the echo of their own calls are
+    named (:func:`_stands_inside`): the value is published on them.
     """
     from malspark.agents._indicator_denylists import whole_value_in
     from malspark.pipeline.validation import ECHO_FREE_HOLDS_IT, ECHO_FREE_HOLDS_IT_INSIDE
@@ -1453,6 +1616,7 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     arguments = {lowered, *([bare] if bare else [])}
     out: list[str] = []
     found: list[str] = []
+    inside: list[str] = []
     for ref in cited:
         text = entries.text_of(ref)
         if not text:
@@ -1500,8 +1664,8 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
             # What this entry holds of the text, read only while no entry holds it.
             launched = _launch_echo_of(entries, ref, _held_in_one, forms) if echo else ""
             if launched:
-                inside = echo == ECHO_FREE_HOLDS_IT_INSIDE
-                key = ONLY_IN_ITS_LAUNCH_ELSEWHERE_INSIDE if inside else ONLY_IN_ITS_LAUNCH
+                elsewhere = echo == ECHO_FREE_HOLDS_IT_INSIDE
+                key = ONLY_IN_ITS_LAUNCH_ELSEWHERE_INSIDE if elsewhere else ONLY_IN_ITS_LAUNCH
                 found.append(f"{key}:{launched}")
                 continue
             if echo == ECHO_FREE_HOLDS_IT_INSIDE:
@@ -1519,10 +1683,198 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
             if what in ("", INSIDE_A_LONGER_RUN) and _writes_as_bytes(entries, ref, value):
                 # Its text holds no whole value, its bytes do: said, never exported.
                 what = AS_BYTES
+            if what == INSIDE_A_LONGER_RUN and _stands_inside(entries, ref, value, forms):
+                inside.append(ref)
             found.append(what)
     if out:
         return HeldScan(held=tuple(out))
-    return HeldScan(unheld_as=_unheld_as(found) or NOWHERE)
+    unheld_as = _unheld_as(found) or NOWHERE
+    return HeldScan(
+        unheld_as=unheld_as,
+        inside=tuple(inside) if unheld_as == INSIDE_A_LONGER_RUN else (),
+    )
+
+
+def _stands_inside(entries: Any, ref: str, value: str, forms: Sequence[str]) -> bool:
+    """Whether a cited entry holds ``value`` inside a longer run as the stated-value check
+    reads one (``validation.stated_value_violations``): at least
+    ``absence_answers.QUOTE_FLOOR`` characters, outside the echo of the entry's own call, and
+    certainly one of several strings stored one behind the other
+    (:func:`place_among_joined_strings`)."""
+    from malspark.reporting.absence_answers import QUOTE_FLOOR
+
+    if len(value) < QUOTE_FLOOR:
+        return False
+    parts = _echo_free_parts_of(entries, ref)
+    return place_among_joined_strings(entries, ref, parts, forms, certain=True) is not None
+
+
+# Text of another string before a value: three letters in a row in the letters and digits that run
+# on into it. Fewer are the end of a mark, an escape's, a colour's or a length's ("\n", "[32m",
+# "#012"), behind which the value begins.
+_TEXT_BEFORE_RE = re.compile(r"[^\W\d_]{3}[^\W_]*\Z")
+# A character written by its number, whose digits can be letters too: "\xfd", "%u00ad", "=AD".
+_BY_NUMBER_RE = re.compile(r"(?:\\[xu]|%u?|=)[0-9a-f]{2,8}\Z", re.IGNORECASE)
+_BEFORE_ROOM = 40
+# The length a listing writes beside a literal it points at: 'n = 0x10; p = "..."', 'f("...", 16)'.
+_LENGTH_BESIDE_RE = re.compile(
+    r"[=,(;]\s{0,8}(?:0x(?P<hex>[0-9a-f]{1,4})|(?P<whole>[1-9]\d{0,4}))(?=\s{0,8}[;,)])",
+    re.IGNORECASE,
+)
+_LENGTH_ROOM = 80
+# The longest name Windows takes for a file, a mutex or a service: a longer literal is no name.
+_LONGEST_NAME = 260
+# White space, as itself or as code and a document write it.
+_ESCAPED_SPACE_RE = re.compile(r"\\+([nrt])")
+_A_GAP_RE = re.compile(rf"\s|{_ESCAPED_SPACE_RE.pattern}")
+
+
+def place_among_joined_strings(
+    entries: Any, ref: str, parts: Iterable[str], forms: Sequence[str], *, certain: bool = False
+) -> tuple[str, int, int] | None:
+    """Where one of ``forms`` stands in ``parts``, the texts of a cited entry, as one of several
+    strings stored one behind the other without a gap can: the text, its begin and its end.
+
+    Nothing marks the ends of such a string, so text of its neighbours runs on at both. At
+    one end alone it is the first or the last of its run, or a longer value cut short,
+    and the text cannot tell which; a space at the other end says the second, as in a
+    command line, and so does a mark that is no text of a string
+    (:func:`_text_stands_before`). ``certain`` takes both ends, or the first string of a long
+    literal of code that writes that string's length beside it
+    (:func:`_opens_a_literal_by_its_length`).
+    """
+    from malspark.agents._indicator_denylists import longer_token_places
+    from malspark.reporting import tool_kinds
+
+    entry = _entry_read(entries, ref) if certain else None
+    code = entry is not None and bool(tool_kinds.code_family_kind(entry))
+    for part in _texts_of_joined_strings(entries, ref, parts):
+        for form in forms:
+            for start, before, after in longer_token_places(form, part):
+                end = start + len(form)
+                if before and not _text_stands_before(part, start):
+                    counts = False
+                elif before and after:
+                    counts = True
+                elif certain:
+                    counts = code and after and _opens_a_literal_by_its_length(part, start, end)
+                else:
+                    beside = part[max(start - 1, 0) : start] if after else part[end : end + 1]
+                    # A letter that does not run on is an escape's: "\n".
+                    counts = not (beside.isspace() or beside.isalnum())
+                if counts:
+                    return part, start, end
+    return None
+
+
+def _text_stands_before(text: str, at: int) -> bool:
+    """Whether text of another string stands directly before ``at``, and no mark alone."""
+    room = max(at - _BEFORE_ROOM, 0)
+    return (
+        _TEXT_BEFORE_RE.search(text, room, at) is not None
+        and _BY_NUMBER_RE.search(text, room, at) is None
+    )
+
+
+def _opens_a_literal_by_its_length(text: str, start: int, end: int) -> bool:
+    """Whether the value from ``start`` to ``end`` is the first of the strings a program stores one
+    behind the other, as its code points at it. It opens a literal longer than any name
+    (:data:`_LONGEST_NAME`), which goes on behind it for as many characters again without white
+    space, and the code beside that literal writes the value's own length, in the same statement or
+    the one next to it. A shorter literal may be one name, a part of which any number fits."""
+    if not text.endswith('"', 0, start):
+        return False
+    closing = text.find('"', end)
+    literal = text[start : closing if closing >= 0 else len(text)].rstrip("\\")
+    if len(literal) <= _LONGEST_NAME or _A_GAP_RE.search(text, end, 2 * end - start):
+        return False
+    before = text[max(start - 1 - _LENGTH_ROOM, 0) : start - 1].rpartition('"')[2]
+    behind = (
+        text[closing + 1 : closing + 1 + _LENGTH_ROOM].partition('"')[0] if closing >= 0 else ""
+    )
+    before, behind = (
+        _ESCAPED_SPACE_RE.sub(lambda space: "\n" if space[1] == "n" else " ", code)
+        for code in (before, behind)
+    )
+    if ";" not in before + behind:
+        # A notation without semicolons ends a statement with its line.
+        before, behind = before.replace("\n", ";"), behind.replace("\n", ";")
+    # The code between a number and the literal: at most one statement ends in it.
+    beside = [(found, before[found.end() :]) for found in _LENGTH_BESIDE_RE.finditer(before)]
+    beside += [(found, behind[: found.start() + 1]) for found in _LENGTH_BESIDE_RE.finditer(behind)]
+    length = len(text[start:end].replace("\\\\", "\\"))
+    return any(
+        (int(found["hex"], 16) if found["hex"] else int(found["whole"])) == length
+        for found, between in beside
+        if between.count(";") <= 1
+    )
+
+
+def _entry_read(entries: Any, ref: str) -> Any:
+    """The entry whose answer a cited one is read in: a repeat's, the one that holds it."""
+    key = str(ref).strip().lower()
+    return getattr(entries, "entries", {}).get(getattr(entries, "holder_of", {}).get(key) or key)
+
+
+def _texts_of_joined_strings(entries: Any, ref: str, parts: Iterable[str]) -> Iterator[str]:
+    """``parts``, the texts of a cited entry, as far as strings can stand in them one behind
+    the other without a gap.
+
+    A recorded field marks where its value ends, so a text cut out of one is no
+    such string: none of the texts of an entry of a sandbox kind
+    (``tool_kinds``; a repeat's, the entry that holds its answer) or of a cited
+    sandbox item, and every other text without its command lines
+    (:func:`_without_command_lines`), whatever tool answered it.
+    """
+    from malspark.reporting import tool_kinds
+
+    entry = _entry_read(entries, ref)
+    if _is_item(entries, ref) or (
+        entry is not None and tool_kinds.is_of(entry, "evidence_bundles.SANDBOX_TOOL_PREFIXES")
+    ):
+        return
+    for part in parts:
+        yield _without_command_lines(part)
+
+
+@lru_cache(maxsize=64)
+def _without_command_lines(text: str) -> str:
+    """``text`` without the command lines its process rows record (:func:`recorded_command_lines`)
+    and its list of the commands run; the text itself where it holds neither."""
+    from malspark.schemas.sandbox_document import PROCESS_COMMAND_LINE_PATHS
+
+    if "executed_commands" not in text and not recorded_command_lines(text):
+        return text
+    try:
+        document = json.loads(text)
+    except (TypeError, ValueError, RecursionError):
+        return text
+    paths = [tuple(step.lower() for step in path) for path in PROCESS_COMMAND_LINE_PATHS]
+    stack: list[Any] = [document]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, list):
+            stack.extend(node)
+            continue
+        if not isinstance(node, dict):
+            continue
+        for key in [key for key in node if key.lower() == "executed_commands"]:
+            del node[key]
+        if _is_process_row({key.lower(): None for key in node}):
+            for *above, field in paths:
+                rows = [node]
+                for step in above:
+                    rows = [
+                        held
+                        for row in rows
+                        for key, held in row.items()
+                        if key.lower() == step and isinstance(held, dict)
+                    ]
+                for row in rows:
+                    for key in [key for key in row if key.lower() == field]:
+                        del row[key]
+        stack.extend(node.values())
+    return json.dumps(document, ensure_ascii=False, indent=1)
 
 
 def _named_parts(kind: HostKind | None, lowered: str) -> tuple[str, str]:
@@ -2248,7 +2600,10 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     And ``unheld_as``, from the same scan (:func:`scan_cited`): what the cited
     entries hold of a value none holds whole. ``None`` on every row when the
     run holds no entry text to check against, and on each row past
-    :data:`MAX_STATED_ROWS`; whatever a model wrote there is replaced. The entries
+    :data:`MAX_STATED_ROWS`; whatever a model wrote there is replaced. And
+    ``held_inside``, where nothing else is said of the value: the cited entries it
+    stands in inside a longer run (``HeldScan.inside``), but for a registry key or
+    value stated as a piece of a command, which is no value of its kind. The entries
     are read as the publish route reads them (``EntryTexts.with_launch_echoes``):
     a read of a further detonation also echoes that detonation's launch text.
     And ``recorded_as``, for a registry key or value stated as a piece of a command
@@ -2311,11 +2666,14 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
         # What the same scan found where nothing holds it whole: the refusal's words.
         item.unheld_as = (scan.unheld_as or None) if scan is not None else None
         item.recorded_as = None
+        item.held_inside = None
         if scan is None:
             continue
         kind = typed_kind(getattr(item, "kind", ""))
         stated = str(getattr(item, "value", "") or "").strip()
         if not scan.held:
+            if scan.inside and command_piece(kind, stated, report) is None:
+                item.held_inside = list(scan.inside)
             if kind is not None and kind.table_kind == "registry_value" and hive_names(stated)[0]:
                 said = indicator_fingerprint("registry", stated)
                 item.held_in = [
@@ -2326,7 +2684,8 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
                         for write in _writes_in(ref, echo_free=True)
                     )
                 ]
-                item.unheld_as = None if item.held_in else item.unheld_as
+                if item.held_in:
+                    item.unheld_as = item.held_inside = None
             continue
         piece = command_piece(
             kind, stated, report, (write for ref in scan.held for write in _writes_in(ref))

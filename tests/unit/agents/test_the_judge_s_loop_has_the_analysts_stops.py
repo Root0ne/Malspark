@@ -24,7 +24,7 @@ from malspark.agents.evidence_recorder import RepeatGuard
 from malspark.agents.judge_agent import JudgeAgent
 from malspark.agents.tool_pinning import READ_ONLY_METADATA_KEY
 from malspark.core.config import Settings
-from malspark.core.spend import SpendMeter
+from malspark.core.spend import SpendCeilingStop, SpendMeter
 from malspark.core.token_ledger import TokenLedger
 from malspark.llm.generation_rate import model_name_of
 
@@ -139,7 +139,30 @@ class TestTheJudgesLoopWithNoLimit:
         snapshot = meter.snapshot()
         assert snapshot is not None
         assert meter.reached() or snapshot.get("held_calls")
+        assert record["detail"]
         assert model.turns < 12
+
+    def test_a_turn_the_ceiling_refuses_says_why(self) -> None:
+        model = _Judge(same=False)
+        meter = SpendMeter(
+            0.05,
+            {model_name_of(model): {"input_usd_per_mtok": 1.0, "output_usd_per_mtok": 10.0}},
+            table={},
+        )
+        turns: list[int] = []
+
+        def _admit(**_: Any) -> None:
+            turns.append(1)
+            if len(turns) == 2:
+                raise SpendCeilingStop("nothing is left for the turn")
+
+        meter.admit = _admit  # type: ignore[method-assign]
+
+        judge, _answer = _run(model, TokenLedger(spend=meter))
+
+        (record,) = judge.drain_budget_records()
+        assert meter.reached() is False
+        assert (record["cap"], record["detail"]) == ("spend", "nothing is left for the turn")
 
     def test_a_turn_that_fits_the_ceiling_runs_and_the_running_cost_trips_it(self) -> None:
         model = _Judge(same=False)

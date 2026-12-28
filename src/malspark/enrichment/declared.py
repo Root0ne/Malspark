@@ -550,14 +550,15 @@ def _count(value: Any) -> int | None:
     """``value`` as a whole-number count, or ``None`` when it is no count.
 
     An absent or unreadable count stays absent: reading it as 0 would record
-    "no engine flagged it" for an answer that counted nothing.
+    "no engine flagged it" for an answer that counted nothing, and cutting
+    2.5 to 2 a count the service did not give.
     """
     if isinstance(value, bool) or value is None:
         return None
     if isinstance(value, int):
         return value
     if isinstance(value, float):
-        return int(value)
+        return int(value) if value.is_integer() else None
     if isinstance(value, str):
         try:
             return int(value.strip())
@@ -604,7 +605,7 @@ def read_record(key: str, source: EnrichmentSource, answer: Any) -> dict[str, An
         elif spec.read == "value":
             record[spec.name] = value
         elif spec.read == "whole":
-            if isinstance(value, int):
+            if isinstance(value, int) and not isinstance(value, bool):
                 record[spec.name] = value
         elif isinstance(value, Mapping | list):
             items = list(value.values()) if isinstance(value, Mapping) else list(value)

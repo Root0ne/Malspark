@@ -65,7 +65,7 @@ JUDGE = "the judge did not keep it as an indicator"
 LISTING = (
     f"its row is an analyst's listing ({LISTER}) and the publish rule takes no listing as a source"
 )
-ENTRIES = "ev_0006 (iocs_from_file); ev_0033 (strings)"
+ENTRIES = "ev_0006 (iocs_from_file), ev_0033 (strings)"
 # The words no answer of the publish rule says any more.
 RETIRED = (
     "no tool in this run saw it",

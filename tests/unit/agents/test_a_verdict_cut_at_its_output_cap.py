@@ -31,6 +31,7 @@ from malspark.agents.judge_agent import (
 from malspark.core.config import get_settings
 from malspark.pipeline.outcome import decide_from_bundle, stated_confidence, verdict_reading
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
+from tests.linear_cost import assert_scales
 
 ASSESSMENT = {
     "verdict": "Malware",
@@ -286,3 +287,26 @@ async def test_a_kept_first_answer_keeps_the_limit_it_was_cut_at() -> None:
     assert decide_from_bundle(verdict.bundle) == "Malware"
     (row,) = [v for v in verdict.violations if v.code == VERDICT_CUT_CODE]
     assert "output limit of 900 tokens" in row.message
+
+
+class TestReadingItIsLinear:
+    def test_in_assessments_that_never_close(self) -> None:
+        begun = '{"x_malspark_assessment": {"verdict": "Malware", '
+
+        assert stated_assessment_in(begun * 200) is None
+        assert_scales(lambda size: begun * size, 1500, stated_assessment_in)
+
+    def test_a_whole_one_before_many_that_never_close_is_read(self) -> None:
+        whole = '{"x_malspark_assessment": {"verdict": "Malware", "confidence": 0.8}} '
+
+        read = stated_assessment_in(whole + '"x_malspark_assessment": {"verdict": ' * 40)
+
+        assert read is not None and (read.verdict, read.confidence) == ("Malware", 0.8)
+
+    def test_one_that_holds_another_is_read_to_its_own_end(self) -> None:
+        inner = {"x_malspark_assessment": {"verdict": "no word anybody reads"}}
+        outer = {"verdict": "Malware", "confidence": 0.8, "notes": inner}
+
+        read = stated_assessment_in(json.dumps({"x_malspark_assessment": outer}) + " and")
+
+        assert read is not None and read.verdict == "Malware"

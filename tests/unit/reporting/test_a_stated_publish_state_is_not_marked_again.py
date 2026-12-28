@@ -420,7 +420,7 @@ def _listing_states() -> list[tuple[str, Any]]:
     from malspark.reporting.renderers import stix_renderer as S
 
     lister = "an artifact of the network analyst"
-    entries = "ev_0006 (iocs_from_file); ev_0055 (extract_iocs)"
+    entries = "ev_0006 (iocs_from_file), ev_0055 (extract_iocs)"
     return [
         ("a listed mutex the search found in none", S.listing_reason("mutex", lister)),
         ("a listed mutex the search found", S.listing_reason("mutex", lister, entries)),

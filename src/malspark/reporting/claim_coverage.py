@@ -337,6 +337,16 @@ def claims_not_discussed(
     return [row for row in rows if row is not None]
 
 
+def counted_not_printed(row: Any) -> bool:
+    """Whether the bundle counts an undiscussed claim without printing it.
+
+    One a revision carried forward unwritten is counted for its analyst. One a
+    further turn left as it was (round 0) is printed: no revision passed over it.
+    """
+    since = getattr(row, "carried_since_round", None)
+    return isinstance(since, int) and not isinstance(since, bool) and since > 0
+
+
 def carried_sentence(row: ClaimNotDiscussed, *, name: Callable[[str], str] | None = None) -> str:
     """What the check found for one listed claim, in words.
 

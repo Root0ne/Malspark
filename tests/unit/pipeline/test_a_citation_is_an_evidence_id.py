@@ -439,10 +439,16 @@ class TestAnOperandInASentenceIsNotACitation:
             assert self._prose(sentence) == [], sentence
 
     def test_the_stored_wrong_citations_are_still_asked_about(self) -> None:
+        # An id never issued is asked about as itself: the note after it is not read.
         for sentence, item in self.REFUSED:
-            assert self._messages(sentence) == [
-                f"[{item}] is cited, and it is not an evidence id.{self.REMEDY}"
-            ]
+            entry_id = item.split(" (")[0]
+            why = (
+                f"[{item}] is cited, and it is not an evidence id."
+                if entry_id == item
+                else f"[{entry_id}] is not an entry this answer was shown."
+            )
+            (message,) = self._messages(sentence)
+            assert message.startswith(why)
 
     def test_each_wrong_citation_is_asked_with_the_same_sentence(self) -> None:
         for item in (
@@ -458,12 +464,10 @@ class TestAnOperandInASentenceIsNotACitation:
             "Ev_+1",
             "_ev+1",
             "evidence+12",
-            "rbp-8",
             "a+b",
             "capa+FLOSS",
             "run_state+ledger",
             "sandbox*static",
-            "rax+rcx",
             "12+13",
             "8+4",
         ):

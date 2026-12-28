@@ -230,7 +230,7 @@ class GenericMCPStaticProvider(StaticProvider):
         command = self.server_command()
         if command == cfg.command:
             return ServerHandle(name, cfg)
-        return ServerHandle(name, cfg.model_copy(update={"command": command}))
+        return ServerHandle(name, cfg.model_copy(update={"command": command}), block=cfg)
 
     @classmethod
     def registry_servers(cls, cfg: Any) -> frozenset[str]:
@@ -392,9 +392,8 @@ class GenericMCPStaticProvider(StaticProvider):
         from malspark.core.declared_reading import tools_in_force
         from malspark.core.undeclared_tools import aggregates_of, with_aggregate_notes
 
-        aggregates = aggregates_of(
-            tools_in_force(self.declaration_source, getattr(self._handle, "config", None))
-        )
+        block = getattr(self._handle, "block", None) or getattr(self._handle, "config", None)
+        aggregates = aggregates_of(tools_in_force(self.declaration_source, block))
         if not aggregates:
             return tools
         return with_aggregate_notes(tools, aggregates, {t.name: t.name for t in tools})

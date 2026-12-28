@@ -40,6 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator
 from malspark.agents.tool_fence import QUOTED_VALUE_STATEMENT, quoted_value
 from malspark.core.logger import logger
 from malspark.core.spend import SpendCeilingStop
+from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import safe_finding_value
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
@@ -773,7 +774,7 @@ async def answer_questions(
             [*_said(), said],
         )
     except Exception as exc:  # noqa: BLE001 — a failed round leaves the questions unsettled
-        logger.error("question round: the round failed (%s).", exc)
+        logger.error("question round: the round failed (%s).", fault_for_log(exc))
         return QuestionRound(
             unanswered(questions, f"the question round failed ({type(exc).__name__})"),
             tally,

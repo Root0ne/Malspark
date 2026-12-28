@@ -74,13 +74,15 @@ ENTRY_ID_RE = re.compile(r"\bev_\d{3,}\b", re.IGNORECASE)
 # ``ENTRY_ID_RE`` would begin: ``ev_`` after a word boundary and before a digit,
 # so ``prev_2024`` and ``dev_1`` are left alone. On text whose control characters
 # are already written out, an id that stands right after an escape is matched
-# too: ``\n``, ``\t``, ``\r``, ``\"`` and ``\x`` with any number of hex digits
-# up to the widest code point. One hex digit covers the id whose ``e`` is the
-# escape's own last digit (``\x0e`` then ``v_0003``), which a reader sees as
-# ``ev_0003``.
+# too: ``\n``, ``\t``, ``\r``, ``\"``, ``\x`` with any number of hex digits up
+# to the widest code point, ``\u`` with four and ``\U`` with eight. One digit
+# fewer covers the id whose ``e`` is the escape's own last digit (``\x0e`` then
+# ``v_0003``), which a reader sees as ``ev_0003``.
 _ESCAPE_HEX_DIGITS = len(f"{sys.maxunicode:x}")
 _AFTER_AN_ESCAPE = "|".join(
-    [r'(?<=\\[ntr"])'] + [rf"(?<=\\x[0-9a-f]{{{n}}})" for n in range(1, _ESCAPE_HEX_DIGITS + 1)]
+    [r'(?<=\\[ntr"])']
+    + [rf"(?<=\\x[0-9a-f]{{{n}}})" for n in range(1, _ESCAPE_HEX_DIGITS + 1)]
+    + [rf"(?<=\\u[0-9a-f]{{{n}}})" for n in (3, 4, 7, 8)]
 )
 ENTRY_ID_JOIN_RE = re.compile(rf"(?:(?<!\w)|{_AFTER_AN_ESCAPE})ev_(?=\d)", re.IGNORECASE)
 # The same, only right after an escape: on a line the platform built, whose own
@@ -276,6 +278,9 @@ class EvidenceCounter:
         self.answers = JobAnswers()
         # How long the job's pending calls took to their finished answer.
         self.waits = WaitTimes()
+        # The ids of the calls whose whole answer, as the tool gave it, does not
+        # say that its work is over (``evidence_recorder.settled_as_answered``).
+        self.unsettled: set[str] = set()
 
     def next_id(self) -> tuple[str, int]:
         """The next ``(entry_id, seq)`` pair, seq being 1-based."""
@@ -570,6 +575,17 @@ class LedgerEntry(BaseModel):
         description=(
             "Characters the tool-output guardrail cut from the answer and the embedded text "
             "beside it; 0 for none."
+        ),
+    )
+    documents_dropped: int | None = Field(
+        default=None,
+        # Written only where ``chars_dropped`` is above 0, so any other entry
+        # dumps as it always did.
+        exclude_if=lambda value: value is None,
+        description=(
+            "How many of chars_dropped were the embedded text's, 0 where all were the "
+            "answer's own. None on an entry that lost none, and on one written before the "
+            "number was recorded, which does not say."
         ),
     )
     repeated_of: str | None = Field(
@@ -970,6 +986,8 @@ def build_entry(
     )
     if content is not None:
         structured = content
+    beside_dropped = max(0, int(documents_dropped))
+    dropped = max(0, int(chars_dropped)) + beside_dropped
     return LedgerEntry(
         id=entry_id,
         stage=stage,
@@ -983,8 +1001,9 @@ def build_entry(
         remediation=remediation if error else None,
         output=text,
         embedded_text=embedded,
-        truncated=cut or len(embedded) < len(documents or "") or int(documents_dropped) > 0,
-        chars_dropped=max(0, int(chars_dropped)) + max(0, int(documents_dropped)),
+        truncated=cut or len(embedded) < len(documents or "") or beside_dropped > 0,
+        chars_dropped=dropped,
+        documents_dropped=beside_dropped if dropped else None,
         structured=structured,
         repeated_of=repeated_of,
         ran=(True if repeated_of else None) if ran else False,

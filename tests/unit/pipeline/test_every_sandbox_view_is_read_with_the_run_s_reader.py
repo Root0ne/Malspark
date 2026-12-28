@@ -108,6 +108,7 @@ READER_TAKERS: dict[str, tuple[int | None, str]] = {
     "network_view": (1, ""),
     "processes_view": (1, ""),
     "api_calls_view": (1, ""),
+    "indicators_view": (1, ""),
     "network_from_sandbox_report": (1, "normalised_by"),
     "network_from_ledger": (None, "normalised_by"),
     "judge_sandbox_facts": (None, "sandbox_normalised_by"),

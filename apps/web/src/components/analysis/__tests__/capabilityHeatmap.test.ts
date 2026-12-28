@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
 import {
+  ENTERPRISE_TACTICS,
   corroborationLists,
   associatedBy,
   corroborationSources,
@@ -120,9 +123,37 @@ describe("merging two rows for the same technique", () => {
 });
 
 describe("the columns", () => {
-  it("read the canonical name for a known tactic id", () => {
-    const [tactic] = parseTechniques([row({ tactic_name: "Stealth" })]);
-    expect(tactic.name).toBe("Defense Evasion");
+  it("read the name the report's own rows carry, an older release's too", () => {
+    for (const name of ["Stealth", "Defense Evasion"]) {
+      const [tactic] = parseTechniques([row({ tactic_name: name })]);
+      expect(tactic.name).toBe(name);
+    }
+  });
+
+  it("read the catalogue's name where the rows carry only the id", () => {
+    for (const tactic_name of [undefined, "", "TA0005"]) {
+      const [tactic] = parseTechniques([row({ tactic_name })]);
+      expect(tactic.name).toBe("Stealth");
+    }
+  });
+
+  it("read the first name of two for one id, in one column", () => {
+    const tactics = parseTechniques([
+      row({ technique_id: "T1027", tactic_name: "" }),
+      row({ technique_id: "T1055", tactic_name: "Defense Evasion" }),
+      row({ technique_id: "T1070", tactic_name: "Stealth" }),
+    ]);
+    expect(tactics.map((t) => [t.name, t.techniques.length])).toEqual([["Defense Evasion", 3]]);
+  });
+
+  it("name every tactic as the vendored catalogue does", () => {
+    const table = JSON.parse(
+      readFileSync(join(__dirname, "../../../../../../data/attck_techniques.json"), "utf-8"),
+    );
+    const columns = Object.values(table._tactics.enterprise) as { id: string; name: string; position: number }[];
+    expect(ENTERPRISE_TACTICS).toEqual(
+      columns.sort((a, b) => a.position - b.position).map(({ id, name }) => ({ id, name })),
+    );
   });
 
   it("keep whatever name an unknown tactic supplied", () => {

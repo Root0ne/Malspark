@@ -138,7 +138,7 @@ class TestEachKindOfRecordIsNamedWithItsOwnMakers:
         assert said == (
             "the publish rule counted its requests as made by a process the report does not "
             "list (procid 46) and the flows to 203.0.113.20 (an address it resolved to) as made "
-            f"by a process the report does not list ({named}) (and by further processes each "
+            f"by processes the report does not list ({named}) (and by further processes each "
             "such address's own row names)"
         )
         assert ";" not in said and _restated(said)

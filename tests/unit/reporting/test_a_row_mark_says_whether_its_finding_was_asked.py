@@ -4,15 +4,16 @@ A finding first raised by the answer to a section's only retry is recorded as
 not asked (``"asked": "false"``), but the table rows it names printed the same
 "(unresolved: …)" as a row the model was asked about and kept. The mark now
 reads the row's record: a finding never asked says so. A row whose value a
-cited entry holds only inside a longer run of text, kept after the run was
-shown, is printed where its table prints, the analyst report too, with a mark
-saying so; one first raised with no turn left is marked as not asked and left
-to the bundle.
+cited entry holds only inside a longer run of text is printed as any other, in
+both reports, whether its finding was recorded as asked or not: a reader cannot
+use such a mark, and the finding stands in the bundle's list.
 """
 
 from __future__ import annotations
 
 from typing import Any
+
+import pytest
 
 from malspark.pipeline.validation import (
     STATED_VALUE_INSIDE_A_TOKEN_CODE,
@@ -119,70 +120,6 @@ def test_one_asked_finding_naming_the_row_makes_its_mark_asked() -> None:
     assert "not asked" not in host
 
 
-def test_a_row_kept_after_the_run_was_shown_says_so() -> None:
-    config, host = _rendered(
-        {
-            "code": STATED_VALUE_INSIDE_A_TOKEN_CODE,
-            "message": "identifier 1 (file name: 'ExampleNote.txt') stands in ev_0005 …",
-        },
-    )
-
-    assert (
-        "ev_0005 (the cited entry holds this text inside a longer run; kept after the run was "
-        f"shown: {STATED_VALUE_INSIDE_A_TOKEN_CODE})"
-    ) in host
-    assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in config
-
-
-def test_a_row_kept_where_the_run_was_not_shown_says_only_kept() -> None:
-    _config, host = _rendered(
-        {
-            "code": STATED_VALUE_INSIDE_A_TOKEN_CODE,
-            "message": "identifier 1 (file name: 'ExampleNote.txt') stands in ev_0005 (strings) "
-            "only inside a longer run of text, which is not shown here. Where …",
-        },
-    )
-
-    assert (
-        "ev_0005 (the cited entry holds this text inside a longer run; kept: "
-        f"{STATED_VALUE_INSIDE_A_TOKEN_CODE})"
-    ) in host
-    assert "after the run was shown" not in host
-
-
-def test_the_analyst_report_says_only_kept_where_the_run_was_not_shown() -> None:
-    from malspark.reporting.renderers.layout import ANALYST
-
-    report = _two_tables(asked=True)
-    for row in report.run_summary["validation"]["unresolved"]:
-        row["message"] = (
-            row["message"] + " only inside a longer run of text, which is not shown here."
-        )
-
-    analyst = MarkdownRenderer(layout=ANALYST).render(report)
-
-    note = next(line for line in analyst.splitlines() if "ExampleNote.txt" in line)
-    run_on = next(line for line in analyst.splitlines() if "ExampleRunOn.txt" in line)
-    for line in (note, run_on):
-        assert "the cited entry holds this text inside a longer run; kept" in line
-        assert "after the run was shown" not in line
-
-
-def test_a_row_inside_a_run_never_asked_says_so() -> None:
-    _config, host = _rendered(
-        {
-            "code": STATED_VALUE_INSIDE_A_TOKEN_CODE,
-            "message": "identifier 1 (file name: 'ExampleNote.txt') stands in ev_0005 …",
-            "asked": "false",
-        },
-    )
-
-    assert (
-        "ev_0005 (the cited entry holds this text inside a longer run; not asked: "
-        f"{STATED_VALUE_INSIDE_A_TOKEN_CODE})"
-    ) in host
-
-
 def _two_tables(asked: bool) -> MalwareReport:
     flag = {} if asked else {"asked": "false"}
     return MalwareReport(
@@ -239,28 +176,17 @@ def _two_tables(asked: bool) -> MalwareReport:
     )
 
 
-_KEPT_MARK = "the cited entry holds this text inside a longer run; kept after the run was shown"
-
-
-def test_the_analyst_report_prints_a_row_kept_after_the_run_was_shown() -> None:
+@pytest.mark.parametrize("asked", [True, False])
+def test_a_row_inside_a_run_is_printed_unmarked_in_both_reports(asked: bool) -> None:
     from malspark.reporting.renderers.layout import ANALYST
 
-    analyst = MarkdownRenderer(layout=ANALYST).render(_two_tables(asked=True))
+    report = _two_tables(asked=asked)
 
-    note = next(line for line in analyst.splitlines() if "ExampleNote.txt" in line)
-    run_on = next(line for line in analyst.splitlines() if "ExampleRunOn.txt" in line)
-    assert _KEPT_MARK in note
-    assert _KEPT_MARK in run_on
-    kept = next(line for line in analyst.splitlines() if "ExampleKept.txt" in line)
-    assert _KEPT_MARK not in kept
-
-
-def test_the_analyst_report_leaves_a_row_never_asked_to_the_bundle() -> None:
-    from malspark.reporting.renderers.layout import ANALYST
-
-    analyst = MarkdownRenderer(layout=ANALYST).render(_two_tables(asked=False))
-
-    assert "7000" in analyst
-    assert "ExampleNote.txt" not in analyst
-    assert "ExampleKept.txt" in analyst
-    assert "ExampleRunOn.txt" not in analyst
+    for text in (
+        MarkdownRenderer().render(report),
+        MarkdownRenderer(layout=ANALYST).render(report),
+    ):
+        for value in ("ExampleNote.txt", "ExampleKept.txt", "ExampleRunOn.txt"):
+            row = next(line for line in text.splitlines() if value in line and "|" in line)
+            assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in row
+            assert "longer run" not in row

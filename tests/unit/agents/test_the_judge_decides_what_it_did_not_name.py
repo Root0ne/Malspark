@@ -393,6 +393,23 @@ class TestTheAnswerShapes:
     def test_free_lines(self, line: str, reason: str) -> None:
         assert _read(line) == [(LEFT_OUT, "drop", reason)]
 
+    @pytest.mark.parametrize(
+        ("line", "reason"),
+        [
+            (f'"{LEFT_OUT}": "drop", "reason": "no routine (ev_0012)",', "no routine (ev_0012)"),
+            (f'"{LEFT_OUT}": "drop", "reason": "the \\"seed\\" is set"}}]', 'the "seed" is set'),
+            (f'"{LEFT_OUT}": "drop", "row": "x = 1;", "reason": "no routine"', "no routine"),
+            (f'- {LEFT_OUT}: drop", "reason": "no routine"', "no routine"),
+            (f'"{LEFT_OUT}": "drop",', ""),
+            (f"{LEFT_OUT}: drop. Reason: no routine", "no routine"),
+            (f"{LEFT_OUT}: drop: the only reason: no routine", "the only reason: no routine"),
+        ],
+    )
+    def test_a_line_of_json_that_does_not_parse_gives_the_text_alone(
+        self, line: str, reason: str
+    ) -> None:
+        assert _read(line) == [(LEFT_OUT, "drop", reason)]
+
     def test_a_reasoning_block_is_not_the_answer(self) -> None:
         answer = f"<think>{LEFT_OUT}: keep: maybe</think>\n{LEFT_OUT}: drop: nothing shows it"
         assert _read(answer) == [(LEFT_OUT, "drop", "nothing shows it")]

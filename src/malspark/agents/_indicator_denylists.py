@@ -545,9 +545,15 @@ def inside_a_longer_token_at(literal: str, haystack: str) -> int | None:
     label (``evil.com`` in ``evil.com.br``). Lower-cased, as
     :func:`whole_value_in` compares.
     """
+    return next((start for start, _before, _after in longer_token_places(literal, haystack)), None)
+
+
+def longer_token_places(literal: str, haystack: str) -> Iterator[tuple[int, bool, bool]]:
+    """Each place :func:`inside_a_longer_token_at` reads, in order, with whether the run goes on
+    before it and whether it goes on after it."""
     lowered = str(literal or "").lower()
     if not lowered:
-        return None
+        return
     continues = _continuation_for(lowered)
     hexadecimal = _HEX_DIGITS_RE.fullmatch(lowered) is not None
 
@@ -567,9 +573,8 @@ def inside_a_longer_token_at(literal: str, haystack: str) -> int | None:
         runs_before = not opens and _runs_on(before, lowered[0])
         runs_after = not closes and _runs_on(after, lowered[-1])
         if (opens or runs_before) and (closes or runs_after) and (runs_before or runs_after):
-            return start
+            yield start, runs_before, runs_after
         start = haystack.find(lowered, start + 1)
-    return None
 
 
 def run_around(
@@ -789,20 +794,48 @@ def _is_an_escape(haystack: str, index: int) -> bool:
     not JSON they can: ``c:\\new\\evil.com`` carries the same two characters and
     the backslash is a separator. What tells them apart is the component in
     front of it — a drive root, or another separator — so a backslash that
-    separates two parts of a path is never read as an escape.
+    separates two parts of a path is never read as an escape. A path whose
+    separators are written doubled is in an escaped notation, where a single
+    backslash separates nothing: what follows it is an escape, a four-digit
+    one (``\\u0000``) as well.
     """
-    if (
-        haystack[index : index + 1] != "\\"
-        or haystack[index + 1 : index + 2] not in _ESCAPE_LETTERS
-    ):
+    if haystack[index : index + 1] != "\\":
+        return False
+    if _FOUR_DIGIT_ESCAPE_RE.match(haystack, index):
+        return _writes_its_separators_doubled(haystack, index)
+    if haystack[index + 1 : index + 2] not in _ESCAPE_LETTERS:
         return False
     return not _separates_a_path(haystack, index)
 
 
-def _separates_a_path(haystack: str, index: int) -> bool:
-    """Whether the backslash at ``index`` stands between two parts of a path."""
+# An escape written with the number of its character.
+_FOUR_DIGIT_ESCAPE_RE = re.compile(r"\\u[0-9a-fA-F]{4}")
+# What may stand before the two backslashes a share's name opens with, in a
+# text that escapes nothing (``\\host\new``).
+_OPENS_A_SHARE = frozenset(" \t\r\n\"'`=([{<>|,;")
+
+
+def _writes_its_separators_doubled(haystack: str, index: int) -> bool:
+    """Whether the component before the backslash at ``index`` follows a doubled separator,
+    the backslash itself being single."""
+    if haystack[index + 1 : index + 2] == "\\":
+        return False
+    cut = _component_start(haystack, index)
+    return cut > 2 and haystack[cut - 2 : cut] == "\\\\" and haystack[cut - 3] not in _OPENS_A_SHARE
+
+
+def _component_start(haystack: str, index: int) -> int:
+    """Where the path component that ends at ``index`` starts."""
     cut = index
     while cut > 0 and haystack[cut - 1] not in _ENDS_A_PATH_COMPONENT:
         cut -= 1
+    return cut
+
+
+def _separates_a_path(haystack: str, index: int) -> bool:
+    """Whether the backslash at ``index`` stands between two parts of a path."""
+    if _writes_its_separators_doubled(haystack, index):
+        return False
+    cut = _component_start(haystack, index)
     component = haystack[cut:index]
     return component.endswith(":") or (cut > 0 and haystack[cut - 1] in "\\/")

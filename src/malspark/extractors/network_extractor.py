@@ -1005,6 +1005,8 @@ _LEAST_ADDRESS_NUMBER = 1 << 24
 # only rule that can be applied to a name nobody has tried to resolve.
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$")
 _LABEL_CHARACTERS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789-")
+# The longest name DNS can carry, its dots counted and the root's left out.
+_NAME_LIMIT = 253
 
 # The last label of a name that could exist: two or more letters, or a
 # punycode label. Deliberately a shape and not a list — a 136-entry list of
@@ -1184,9 +1186,14 @@ def host_failure(host: Any, given: Any = None) -> str:
     labels = name.split(".")
     written_labels = _written_labels(labels, written_name)
     for label, written in zip(labels, written_labels, strict=True):
-        if not _LABEL_RE.match(label):
+        if not _LABEL_RE.fullmatch(label):
             return _label_failure(label, written)
-    if not _PUBLIC_SUFFIX_RE.match(labels[-1]):
+    if len(name) > _NAME_LIMIT:
+        return (
+            f"{_quoted_as_read(name, written_name)} is {len(name)} characters long, "
+            f"more than {_NAME_LIMIT}"
+        )
+    if not _PUBLIC_SUFFIX_RE.fullmatch(labels[-1]):
         return (
             f"its last label {_quoted_as_read(labels[-1], written_labels[-1])} is neither "
             "two or more letters a-z nor an xn-- label"

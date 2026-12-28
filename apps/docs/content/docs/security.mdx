@@ -217,7 +217,9 @@ credential (`--api-key T`) and the value of such a `--flag=T` are `***`, and
 so is the value of a credential's `NAME=value` anywhere inside an argument that
 is a command line of its own (`sh -c "export API_KEY=T; run"`);
 every URL's user name, password, query values (the keys stay) and fragment
-are each replaced by `***`; an open mapping's entry whose key names a credential (such as
+are each replaced by `***`, also where the password holds an unescaped `/`; in any
+text the value of a credential's `NAME=value`, the token after `Bearer` and the
+user name and password of a `host:port:user:password` line are `***`; an open mapping's entry whose key names a credential (such as
 `sandbox.cape2.submit_options` or `sandbox.rest.submit.*_fields`) is `***`;
 and every value the event scrub holds as a secret is masked wherever it still
 appears. The fingerprint's per-server digests are taken over the masked

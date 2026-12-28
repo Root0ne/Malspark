@@ -66,12 +66,50 @@ def url_readings(url: bytes) -> list[tuple[int, str | None]]:
     """Where a match of ``_URL_RE`` can end, each with what is said of that reading.
 
     ``http://host/a;b/c`` is one path or a URL and the field after it: both are
-    given, the shorter first, and the longer one says so.
+    given, the shorter first, and the longer one says so. A full stop the match
+    ends on is the sentence's.
     """
     first = _URL_FIELD_END_RE.search(url)
     if first is None:
-        return [(len(url), None)]
+        return [(len(url.rstrip(b".")), None)]
     return [(first.start(), None), (len(url), URL_MAY_END_EARLIER)]
+
+
+# The header of a DER string whose content opens as a URL or an e-mail address:
+# its tag (UTF8String, PrintableString, IA5String, VisibleString, or a name's
+# context tag) and its length, one byte or two.
+_DER_STRING_RE = re.compile(
+    rb"[\x0c\x13\x16\x1a\x80-\x8f](?:([\x08-\x7f])|\x81([\x80-\xff]))"
+    rb"(?=(?i:https?)://|[A-Za-z0-9._%+\-]{1,64}@)"
+)
+# The printable tags a SEQUENCE and a SET open with.
+_DER_NEXT_TAGS = b"01"
+
+
+def without_der_tags(blob: bytes) -> bytes:
+    """``blob`` with the tag behind each DER-encoded URL or address blanked, each byte at its place.
+
+    A certificate writes a URL's length before it and nothing after it, so the
+    tag of the next field, a printable ``0`` or ``1``, reads as its last
+    character. A tag is blanked only where the length ends the text right
+    before it.
+    """
+    tags = [
+        end
+        for header in _DER_STRING_RE.finditer(blob)
+        if (end := header.end() + ord(header.group(1) or header.group(2))) < len(blob)
+        and blob[end] in _DER_NEXT_TAGS
+        and _PRINTABLE_ONLY_RE.fullmatch(blob, header.end(), end)
+    ]
+    if not tags:
+        return blob
+    out = bytearray(blob)
+    for at in tags:
+        out[at] = 0
+    return bytes(out)
+
+
+_PRINTABLE_ONLY_RE = re.compile(rb"[\x21-\x7e]+")
 
 
 def without_url_users(encoded: bytes) -> bytes:
@@ -395,6 +433,7 @@ def iter_string_iocs(
         rows[key] = row
         iocs.append(row)
 
+    blob = without_der_tags(blob)
     for text in _iter_strings(blob):
         for match in _URL_RE.findall(text.encode("ascii", errors="ignore")):
             for end, said in url_readings(match):

@@ -18,12 +18,15 @@ The facts are recorded on the platform's reads of a further detonation
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable, Mapping
 from typing import Any
 
 # The keys the facts stand under in a read of the detonation.
 LAUNCH_TASKS_KEY = "launch_by_task"
 GIVEN_NAMES_KEY = "names_the_platform_gave"
+SUBMITTED_DIGEST_KEY = "submitted_file_sha256"
+_SHA256 = re.compile(r"[0-9a-f]{64}")
 # How each task ran the sample, as the report's processes settle it.
 WITH, WITHOUT, UNSETTLED = "with_arguments", "without_arguments", "not_settled"
 # The launch record's members, and whom each name was given.
@@ -122,9 +125,10 @@ def launch_facts(record: Any) -> dict[str, Any]:
     """What the launch record and the report of a detonation settle of its launch, by key.
 
     :data:`GIVEN_NAMES_KEY`, the names the platform gave the archive's
-    members, by whom each was given; :data:`LAUNCH_TASKS_KEY`, the tasks by
-    how each ran the sample (:func:`launch_by_task`). ``{}`` for a detonation
-    made without a launcher.
+    members, by whom each was given; :data:`SUBMITTED_DIGEST_KEY`, the digest
+    the launch record holds of the file it put in under the sample's name;
+    :data:`LAUNCH_TASKS_KEY`, the tasks by how each ran the sample
+    (:func:`launch_by_task`). ``{}`` for a detonation made without a launcher.
     """
     launch = getattr(record, "launch", None)
     launcher = launch.get("launcher") if isinstance(launch, Mapping) else None
@@ -134,6 +138,9 @@ def launch_facts(record: Any) -> dict[str, Any]:
     names = {whom: str(launcher[key]) for key, whom in _GIVEN if launcher.get(key)}
     if names:
         out[GIVEN_NAMES_KEY] = names
+    digest = str(launcher.get("sample_sha256") or "").strip().lower()
+    if launcher.get("sample_member") and _SHA256.fullmatch(digest):
+        out[SUBMITTED_DIGEST_KEY] = digest
     tasks = launch_by_task(
         getattr(record, "report", None), launcher, str(getattr(record, "arguments", "") or "")
     )
@@ -195,18 +202,28 @@ def tasks_sentence(tasks: Any) -> str:
     return f"of its tasks, {', '.join(said)}"
 
 
-def names_sentence(names: Any) -> str:
-    """That the platform gave the archive's members their names; ``""`` where none is held."""
+def names_sentence(names: Any, digest: Any = "") -> str:
+    """That the platform gave the archive's members their names; ``""`` where none is held.
+
+    ``digest``, where given, is said as the one of the file started under the
+    submitted file's name, so a reader can hold it against the sample's own.
+    """
     from malspark.reporting.detonation_marks import launch_text
 
     held = names if isinstance(names, Mapping) else {}
     given = [f"the {whom} `{launch_text(held[whom])}`" for _, whom in _GIVEN if held.get(whom)]
     if not given:
         return ""
+    sample = held.get(_GIVEN[0][1])
+    same = (
+        f"; the bytes of `{launch_text(sample)}` are the submitted file's, SHA-256 `{digest}`"
+        if sample and digest
+        else ""
+    )
     neither = "neither of the names nor" if len(given) > 1 else "neither the name nor"
     return (
         f"the platform named {_joined(given)}: {neither} the folder the file was started from "
-        "is the sample's choice; a file the sample itself writes is still its own"
+        f"is the sample's choice; a file the sample itself writes is still its own{same}"
     )
 
 
@@ -218,7 +235,10 @@ def launch_note(facts: Any) -> str:
     """
     if not isinstance(facts, Mapping):
         return ""
-    said = (tasks_sentence(facts.get(LAUNCH_TASKS_KEY)), names_sentence(facts.get(GIVEN_NAMES_KEY)))
+    said = (
+        tasks_sentence(facts.get(LAUNCH_TASKS_KEY)),
+        names_sentence(facts.get(GIVEN_NAMES_KEY), facts.get(SUBMITTED_DIGEST_KEY)),
+    )
     return "".join(f" ({one})" for one in said if one)
 
 

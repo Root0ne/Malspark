@@ -103,6 +103,20 @@ def no_configured_secret_outlives_its_test() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def no_loop_clock_outlives_its_test() -> Iterator[None]:
+    """A test's model calls wait by the clock of a loop the test starts, or by none.
+
+    The clock is kept in the context of whatever starts the loop, which for a test
+    that starts one outside a task is the test process: a later test's lost
+    connection was then not waited for, since that loop's time was long over.
+    """
+    from malspark.llm.transient import carrying_loop_clock
+
+    with carrying_loop_clock(None):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def reset_observability_state() -> None:
     """Resets observability counters and throttle state before each test.
 

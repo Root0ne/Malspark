@@ -309,18 +309,34 @@ class _HeldBackend:
         return getattr(self._backend, name)
 
 
-def hold_connections(client: Any, address: Any = None) -> Any:
+def hold_connections(
+    client: Any,
+    address: Any = None,
+    *,
+    proxy_named: bool = False,
+    local_network_direct: bool = False,
+) -> Any:
     """Have every connection ``client`` opens from now on carry :func:`socket_options`.
 
     ``client`` is an httpx (or httpx2) client, sync or async; returned as it
     is otherwise: its own transport and each proxy's are kept, so a proxy read
     from the environment still applies, and the connection to it is held too.
-    An option the client set itself is overridden only where one of these names
-    it. Never raises; a client laid out another way is told of once.
+    One exception: an ``address`` on this machine (:func:`on_this_machine`) is
+    asked past the environment's proxy. ``local_network_direct`` widens it to
+    every address ``core.host_locality`` calls local; without it such a server
+    is asked through the proxy, which may be the only way to it.
+    ``proxy_named`` says the client was given a proxy of its own, which holds
+    for every address. An option the client set itself is overridden only where
+    one of these names it. Never raises; a client laid out another way is told
+    of once.
     """
     try:
         options = socket_options(address)
         mounts = getattr(client, "_mounts", None)
+        if isinstance(mounts, dict) and mounts and not proxy_named:
+            host = host_of(address)
+            if on_this_machine(host) or (local_network_direct and host_locality(host) == LOCAL):
+                client._mounts = mounts = _excepted_from_the_proxy(mounts, host)
         held = [getattr(client, "_transport", None)]
         if isinstance(mounts, dict):
             # ``None`` is an address the environment excepts from its proxy.
@@ -337,6 +353,18 @@ def hold_connections(client: Any, address: Any = None) -> Any:
     except Exception as exc:  # noqa: BLE001 — a client laid out another way keeps its own options
         _not_held(client, exc)
     return client
+
+
+def _excepted_from_the_proxy(mounts: dict[Any, Any], host: str) -> dict[Any, Any]:
+    """``mounts`` with ``host`` excepted from the proxy.
+
+    Written as the client writes a host of ``NO_PROXY``, for that host alone: a
+    redirect to another one goes where the environment says.
+    """
+    pattern = type(next(iter(mounts)))
+    excepted = pattern(f"all://[{host}]" if ":" in host else f"all://{host}")
+    # The most specific pattern first, the order the client reads them in.
+    return dict(sorted({**mounts, excepted: None}.items()))
 
 
 _NOT_HELD: set[str] = set()

@@ -398,15 +398,25 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
         corpus=_held("get_evidence_corpus"),
         spill=_held("get_evidence_spill"),
     )
+    stated = {**record.stated(), **launch_facts(record)}
     reads: list[tuple[str, Any]] = [
         # Each read with the detonation's own reader, as an agent's call of it is.
         *(
-            (tool, partial(read_view, tool, report, record.normalised_by))
+            (
+                tool,
+                partial(
+                    read_view,
+                    tool,
+                    report,
+                    record.normalised_by,
+                    # Which signatures the launch asked for is read from the whole report.
+                    **({"launched": stated} if tool == "sandbox_signatures" else {}),
+                ),
+            )
             for tool in _SANDBOX_VIEWS
         ),
         (SECTIONS_TOOL, partial(section_index, report, record.normalised_by, record.name)),
     ]
-    stated = {**record.stated(), **launch_facts(record)}
     for tool, call in reads:
         started, wall_clock = time.monotonic(), time.time()
         try:

@@ -345,11 +345,11 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table.
 STORED_RENDERS = {
-    "run7": ("d86d353cc2e28e0a", "728ef15b3523a2b5"),
-    "run5": ("dc4d7477f978f8b9", "d16d23a5a3e182f2"),
-    "run4": ("14a64bb5f86cd56b", "08c01a2687ac04ad"),
-    "local8": ("baf91cb3a27922cf", "7c59de4f96792848"),
-    "haiku4": ("77f9155d209cff7f", "ee3b5c2b10a00b25"),
+    "run7": ("0b019b07d08436e9", "d7111c01fad4dd7f"),
+    "run5": ("a3a6a0cafcfc3a09", "25d117f4e5873b5a"),
+    "run4": ("7ffd0bff2729017b", "26c279269ec9486a"),
+    "local8": ("5b33fb55b7e62bc5", "8cd927c16414df4f"),
+    "haiku4": ("94d0cc5705a1244c", "2b922c2379a18dfa"),
 }
 
 

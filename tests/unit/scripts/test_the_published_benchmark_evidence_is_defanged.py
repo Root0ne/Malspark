@@ -165,6 +165,53 @@ def test_an_address_of_an_overlay_network_is_defanged_behind_any_dot() -> None:
     assert clean("and so on...node.onion") == "and so on...node[.]onion"
 
 
+@pytest.mark.parametrize(
+    ("text", "public"),
+    [
+        ('content:"evil|2e|example|2E|com"', 'content:"evil[.]example[.]com"'),
+        (r'pcre:"/\bevil\.example\.com\/gate/"', r'pcre:"/\bevil[.]example[.]com\/gate/"'),
+        (r"[a-z]+\.evil.example\.com$", r"[a-z]+\.evil[.]example[.]com$"),
+        (r"^evil\.com\.?", r"^evil[.]com\.?"),
+        (r'{"rule": "evil\\.com"}', r'{"rule": "evil[.]com"}'),
+        (r"198\.51\.100\.7", "198[.]51[.]100[.]7"),
+        ("198|2e|51|2e|100|2e|7", "198[.]51[.]100[.]7"),
+        # The ending of a file, a folder's own name behind a drive, and a name with no such dot.
+        (r"\/gate\.php", r"\/gate\.php"),
+        (r"C:\work\.app and %APPDATA%\x\.com", r"C:\work\.app and %APPDATA%\x\.com"),
+        (r"\.com", r"\.com"),
+        # A longer dotted number is no address, and a folder, a share or a key no host.
+        (r"1\.2\.3\.4\.5", r"1\.2\.3\.4\.5"),
+        (r"1\\.2\\.3\\.4\\.5", r"1\\.2\\.3\\.4\\.5"),
+        ("1|2e|2|2e|3|2E|4|2e|5", "1|2e|2|2e|3|2E|4|2e|5"),
+        (r"C:\Program Files\x\.com", r"C:\Program Files\x\.com"),
+        (r"\\srv\share\.me", r"\\srv\share\.me"),
+        (r"HKCU\Software\.net", r"HKCU\Software\.net"),
+        (r'{"key": "HKCU\\Software\\.net"}', r'{"key": "HKCU\\Software\\.net"}'),
+        (r"/\bevil\.com/", r"/\bevil[.]com/"),
+        # The blank a pattern escapes before a host, and a folder that begins with its letter.
+        (r"GET\sevil-host\.com", r"GET\sevil-host[.]com"),
+        (r"/^GET\sevil-host\.com/", r"/^GET\sevil-host[.]com/"),
+        (r"(?:get|post)\sevil-host\.com", r"(?:get|post)\sevil-host[.]com"),
+        (r'{"rule": "GET\\sevil-host\\.com"}', r'{"rule": "GET\\sevil-host[.]com"}'),
+        (r"C:\sevil\.com", r"C:\sevil\.com"),
+        (r"C:\DATA\sevil\.com", r"C:\DATA\sevil\.com"),
+        (r"\\SRV\share\.me", r"\\SRV\share\.me"),
+        (r'{"path": "\\\\SRV\\share\\.me"}', r'{"path": "\\\\SRV\\share\\.me"}'),
+        (r"HKCU\software\.net", r"HKCU\software\.net"),
+        (r"C:\Program Files\share\.me", r"C:\Program Files\share\.me"),
+        (r"GET\s\.com", r"GET\s\.com"),
+    ],
+)
+def test_a_host_whose_dots_a_rule_writes_its_own_way_is_defanged(text: str, public: str) -> None:
+    assert clean(text) == public
+    assert clean(public) == public
+
+
+def test_a_run_s_own_host_is_defanged_however_a_rule_writes_its_dots() -> None:
+    own = frozenset({"evil.odd"})
+    assert clean(r"evil\.odd evil|2e|odd evil.odd", own) == "evil[.]odd evil[.]odd evil[.]odd"
+
+
 def test_a_section_of_a_program_is_no_host() -> None:
     for text in ("`.data.rel.ro`", '".note.gnu.property"', "<code>.data.rel.ro</code>"):
         assert clean(text) == text
@@ -806,6 +853,7 @@ def test_a_value_that_only_begins_like_code_is_redacted() -> None:
             "http:\\/",
             "https:\\/\\/a:b",
         ),
+        *("a\\.", "a|2e|", "1\\.", "a\\.com ", "C:\\a\\.com", "\\"),
     ],
 )
 def test_the_time_to_read_a_text_grows_with_its_length(

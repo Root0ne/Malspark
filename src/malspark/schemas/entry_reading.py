@@ -388,7 +388,8 @@ def _answer_stored_whole(entry: Any, stored: tuple[str, ...]) -> bool:
     return "output" in stored and not _dropped(entry) and not _field(entry, "not_shown")
 
 
-def _structure_dropped(entry: Any) -> bool:
+def structure_dropped(entry: Any) -> bool:
+    """Whether the evidence budget dropped a structure the entry kept, by its reference to it."""
     return any(
         isinstance(ref, Mapping) and ref.get("part") == _STRUCTURED_PART
         for ref in _field(entry, "spilled") or ()
@@ -917,7 +918,7 @@ def entry_reading(
             members, missing = _whole_members(document), None
     else:
         members, missing = _whole_members(document), 0
-    if output and _structure_dropped(entry):
+    if output and structure_dropped(entry):
         states.append(STRUCTURE_DROPPED)
     # Read on an entry cut as text too: what still parses says what it says.
     page, unknown = _pages(entry, document, text == SHORTENED)

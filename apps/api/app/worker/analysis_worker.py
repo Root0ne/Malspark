@@ -1485,6 +1485,10 @@ def _evidence_row(
         # call is not a fact about anything.
         truncated=bool(entry.get("truncated", False)),
         chars_dropped=int(entry.get("chars_dropped", 0) or 0),
+        # How many of them were the embedded text's; absent where the entry does not say.
+        documents_dropped=(
+            int(entry["documents_dropped"]) if entry.get("documents_dropped") is not None else None
+        ),
         repeated_of=(str(entry["repeated_of"])[:32] if entry.get("repeated_of") else None),
         symbol=(str(entry["symbol"])[:200] if entry.get("symbol") else None),
         started_at=(float(entry["started_at"]) if entry.get("started_at") else None),

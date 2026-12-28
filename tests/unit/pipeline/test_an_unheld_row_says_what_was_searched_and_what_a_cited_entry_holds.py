@@ -9,13 +9,10 @@ reading takes the span (no number alone other than a whole digest, nothing
 under three characters) and a byte run had a place to hold it, the two kinds
 said apart where a row holds
 both; bytes writing it whole only where chance explains it say so; a span a
-cited entry holds only inside a longer run says so with the run, whatever its
-length, spans beyond the listed ones counted, and the question then offers
-three ends (keep the row where the value is one of several strings joined in
-the run, write the token where the longer token is the value, otherwise cite an
-entry that holds it or leave the row out); a span of one or two characters the
-check reads as a number, and never as a value of its own, is said to be one,
-with what that reading takes. The code and the mark of the row stay. Several
+cited entry holds only inside a longer run, under the length such a text is
+held at, says so with the run, spans beyond the listed ones counted; a span of
+one or two characters the check reads as a number, and never as a value of its
+own, is said to be one, with what that reading takes. The code and the mark of the row stay. Several
 rows and several spans are said one by one. The cited-id question names the
 byte reading, says a by-chance holding as such, and says of an id read as a
 number that none of the cited entries writes it as a compared operand.
@@ -31,7 +28,6 @@ from typing import Any
 from malspark.pipeline.validation import (
     BYTES_HELD_BY_CHANCE,
     ID_NOT_IN_CITED_ENTRY_CODE,
-    INSIDE_A_TOKEN_ENDS,
     STATED_VALUE_UNHELD_CODE,
     EntryTexts,
     cited_id_violations,
@@ -42,11 +38,6 @@ from malspark.schemas.evidence import LedgerEntry
 ASK = (
     "A value in this table is one an entry records as written. Cite an entry that holds each "
     "value the row states, or leave the row out."
-)
-ASK_WITH_A_RUN = (
-    "A value in this table is one an entry records as written. "
-    f"{INSIDE_A_TOKEN_ENDS} Otherwise, cite an entry that holds each value the row states, or "
-    "leave the row out."
 )
 
 
@@ -134,7 +125,7 @@ class TestAWholeValue:
 
         assert found.message == (
             "identifier 1 (Service: 'SyncSvc') stands in ev_0001 (t) only inside a longer run "
-            f"of text: 'launcherSyncSvcHelper'. {ASK_WITH_A_RUN}"
+            f"of text: 'launcherSyncSvcHelper'. {ASK}"
         )
 
     def test_five_characters_inside_a_run_stay_under_the_floor(self) -> None:
@@ -164,7 +155,7 @@ class TestSpans:
             "configuration item 1 (Port: 'alpha7, beta7, 8, 24, SyncSvc'): 'alpha7', 'beta7' "
             "were not found as whole values in the answer of ev_0001 (t), read as written; "
             "'SyncSvc' stands in ev_0001 (t) only inside a longer run of text: "
-            f"'launcherSyncSvcHelper'; '8', '24' {SHORT_NUMBERS}. {ASK_WITH_A_RUN}"
+            f"'launcherSyncSvcHelper'; '8', '24' {SHORT_NUMBERS}. {ASK}"
         )
 
     def test_a_span_written_twice_is_said_once(self) -> None:
@@ -196,7 +187,7 @@ class TestSeveralRows:
             "identifiers 1, 2 cite ev_0001 (t). identifier 1 (Mutex: 'ExampleMutex') was not "
             "found as a whole value in the answer of ev_0001 (t), read as written. identifier 2 "
             "(Service: 'SyncSvc') stands in ev_0001 (t) only inside a longer run of text: "
-            f"'launcherSyncSvcHelper'. {ASK_WITH_A_RUN}"
+            f"'launcherSyncSvcHelper'. {ASK}"
         )
 
 
@@ -242,12 +233,12 @@ class TestTheBytesAreNamedOnlyForValuesTheByteReadingTakes:
         )
 
     def test_a_row_holding_both_kinds_says_each_group_once(self) -> None:
-        found = _one(_item("alpha7, 4431, zq"), BYTE_RUNS)
+        found = _one(_item("alpha7, 4431, zQ"), BYTE_RUNS)
 
         assert found.message == (
-            "configuration item 1 (Port: 'alpha7, 4431, zq'): 'alpha7' was not found as a "
+            "configuration item 1 (Port: 'alpha7, 4431, zQ'): 'alpha7' was not found as a "
             "whole value in the answer of ev_0001 (t), read as written, and as the bytes its "
-            "text writes; '4431', 'zq' were not found as whole values in the answer of ev_0001 "
+            "text writes; '4431', 'zQ' were not found as whole values in the answer of ev_0001 "
             f"(t), read as written. {ASK}"
         )
 

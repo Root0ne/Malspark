@@ -78,7 +78,7 @@ from malspark.llm.context_window import (
     current_agent,
     tokens_for_chars,
 )
-from malspark.llm.transient import not_repeated
+from malspark.llm.transient import fault_for_log, not_repeated
 from malspark.loaders.binary_chunker import (
     SOURCE_SEPARATOR,
     ChunkStrategy,
@@ -247,6 +247,7 @@ from malspark.pipeline.validation import (
     validation_metrics,
     validity_check_available,
 )
+from malspark.providers.detonation import later_reports
 from malspark.reporting.ledger_report import section_is_grounded
 from malspark.reporting.redone_calls import redone_failures
 from malspark.reporting.round_clock import RoundClock, round_clock
@@ -374,7 +375,9 @@ async def _ask_section_agreement(
             evidence_texts=evidence_texts,
         )
     except Exception as exc:  # noqa: BLE001 — the question never costs the report
-        logger.warning("report_node: the section agreement question failed (%s).", exc)
+        logger.warning(
+            "report_node: the section agreement question failed (%s).", fault_for_log(exc)
+        )
         said = f"The section agreement question was not answered ({type(exc).__name__})."
         if said not in report.degradation_reasons:
             report.degradation_reasons.append(said)
@@ -619,6 +622,7 @@ def judge_sandbox_facts(
     sample: Any = None,
     *,
     sandbox_normalised_by: Any = None,
+    later_detonations: Any = None,
 ) -> Any:
     """What the sandbox says about each value it recorded, for the judge's indicator question.
 
@@ -635,7 +639,10 @@ def judge_sandbox_facts(
     published. A block that cannot be read asks nothing of its own values.
     ``sandbox_normalised_by`` is the reader of the job's report, as the job's
     record holds it: the report is read with it, as the report builder reads it.
+    ``later_detonations`` are the further detonations whose report is at hand:
+    who touched a host value is read from each whole report.
     """
+    from malspark.providers.detonation import reports_at_hand
     from malspark.reporting.ledger_projection import (
         dynamic_from_ledger,
         network_from_ledger,
@@ -664,7 +671,9 @@ def judge_sandbox_facts(
         )
         network = None
     try:
-        dynamic = dynamic_from_ledger(answered)
+        dynamic = dynamic_from_ledger(
+            answered, reports_at_hand(sandbox_report, sandbox_normalised_by, later_detonations)
+        )
         persistence = persistence_from_ledger(answered) if dynamic is not None else []
     except Exception as exc:  # noqa: BLE001 — a fact not read asks nothing
         logger.warning(
@@ -5972,12 +5981,12 @@ def make_negotiation_node(
             )
 
         # Two descriptions of one failure, and the difference is who reads
-        # them. The log gets the message — that is the operator's line, on the
-        # operator's host. The event gets the type and nothing else: it is
+        # them. The log gets what the operator may read of it (``fault_for_log``),
+        # on the operator's host. The event gets the type and nothing else: it is
         # fanned out to every browser and kept in a table. Imported before the
-        # ``try``, so the handler still has both names when the failure is the
+        # ``try``, so the handler still has the name when the failure is the
         # first line inside it.
-        from malspark.agents.base_agent import describe_exception_for_log, run_on_agent_loop
+        from malspark.agents.base_agent import run_on_agent_loop
 
         try:
             judge = container.get_judge_agent(role="expert")
@@ -6316,7 +6325,7 @@ def make_negotiation_node(
             # scoreable result instead of aborting an entire batch on one blip.
             label = "timed out" if isinstance(e, TimeoutError) else "failed"
             status = "timeout" if isinstance(e, TimeoutError) else "failed"
-            logger.error("Negotiation %s: %s", label, describe_exception_for_log(e))
+            logger.error("Negotiation %s: %s", label, fault_for_log(e))
             emit_agent_message(
                 container.event_sink,
                 speaker=ROOM_SPEAKER,
@@ -8195,6 +8204,7 @@ def make_judge_node(
                     state.get("sandbox_report"),
                     sample=judge_facts_identity(state),
                     sandbox_normalised_by=_normalised_by_of(container),
+                    later_detonations=later_reports(container),
                 ),
             )
             # A verdict the judge never expressed as a bundle is the thinnest
@@ -8685,7 +8695,7 @@ def make_judge_node(
             # Where the spend ceiling refused to repeat the request that failed,
             # each line below names it after the failure.
             _not_repeated = not_repeated(e)
-            logger.error("Judge verdict %s: %s%s", type(e).__name__, e or "", _not_repeated)
+            logger.error("Judge verdict failed: %s%s", fault_for_log(e), _not_repeated)
             emit_agent_message(
                 container.event_sink,
                 speaker=JUDGE_AGENT_KEY,
@@ -9048,6 +9058,7 @@ def make_report_node(
                 sample_path=state.get("sample_path"),
                 sandbox_report=state.get("sandbox_report"),
                 sandbox_normalised_by=_normalised_by_of(container),
+                later_detonations=later_reports(container),
                 reports=state.get("reports"),
                 isr_reports=isr_reports,
                 stix_output=state.get("stix_output"),
@@ -9257,7 +9268,7 @@ def make_report_node(
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "report_node: NarrativeAgent.generate raised (%s); using fallback.",
-                    exc,
+                    fault_for_log(exc),
                 )
                 narrative_output = None
                 no_summary_because = f"the narrative round failed ({type(exc).__name__})"
@@ -9387,7 +9398,8 @@ def make_report_node(
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
-                    "report_node: ReportComposer.compose raised (%s); spine skipped.", exc
+                    "report_node: ReportComposer.compose raised (%s); spine skipped.",
+                    fault_for_log(exc),
                 )
             _report_tally.merge(getattr(composer, "validation_tally", ValidationTally()))
             # What the spine lost, said where the report says what it is

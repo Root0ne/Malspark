@@ -238,9 +238,15 @@ ends a connection whose server is there and reads nothing for as long, which a b
 server of your own may do: an address on this machine or the local network has
 keepalive alone. An option the system does not offer (macOS and Windows have no
 `TCP_USER_TIMEOUT`) is left out. A client whose layout is not the expected one
-keeps the options its library gives it, which a warning in the log says once. For
-the `openai` adapter the `LANGCHAIN_OPENAI_TCP_*` times do not apply;
-`LANGCHAIN_OPENAI_TCP_KEEPALIVE=0` still has it read the proxy of the environment, which it does not do without it.
+keeps the options its library gives it, which a warning in the log says once. The
+`LANGCHAIN_OPENAI_TCP_*` variables of the `openai` adapter's library do not apply.
+Every adapter reads the proxy of the environment (`HTTPS_PROXY`, `HTTP_PROXY`,
+`ALL_PROXY`, `NO_PROXY`). A model server on this machine (`localhost`, a name under
+`.localhost`, a loopback address) is asked directly, whatever they say. The `openai`
+adapter also asks a server on the local network directly: a private, link-local or
+shared (`100.64.0.0/10`) address, a single-label name such as a compose service, a
+container host name, a name under `.local` or `.internal`. The `anthropic`, `ollama`
+and `gemini` adapters ask such a server through the proxy unless `NO_PROXY` names it.
 
 *Waiting it out.* After the usual attempts a call of a job goes on asking, at
 pauses that grow from five seconds to a minute, until the connection is back or

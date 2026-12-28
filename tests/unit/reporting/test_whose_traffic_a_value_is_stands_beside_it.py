@@ -15,7 +15,12 @@ import pytest
 
 from malspark.reporting.composer import _bundle_text
 from malspark.reporting.evidence_bundles import NO_TRAFFIC_RECORDED, TRAFFIC_MAKERS_FACT, bundle_for
-from malspark.reporting.ledger_projection import _MakerTally, network_from_ledger
+from malspark.reporting.ledger_projection import (
+    NamedProcess,
+    Viewed,
+    _MakerTally,
+    network_from_ledger,
+)
 from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
@@ -120,9 +125,9 @@ class TestANamedProcessStaysBesideAnOpenState:
     @pytest.mark.parametrize("in_part", [False, True])
     def test_many_names_of_one_address_many_processes_reached(self, in_part: bool) -> None:
         def reading(size: int) -> Any:
-            address = _MakerTally()
-            address.unplaced = [f"open.exe (procid {n})" for n in range(size)]
-            address.beside = dict.fromkeys(address.unplaced)
+            address = self._address(size)
+            for named in self._processes(size):
+                address.add_unplaced(named, "")
             return lambda: [_MakerTally().take(address, 16, in_part=in_part) for _ in range(size)]
 
         assert_scales(reading, 1000)
@@ -131,9 +136,14 @@ class TestANamedProcessStaysBesideAnOpenState:
         assert len(name.beside) == 16 and name.more
 
     @staticmethod
-    def _address(processes: int) -> _MakerTally:
+    def _processes(count: int) -> list[NamedProcess]:
+        row = {"process": "open.exe"}
+        return [NamedProcess.of(row, str(n + 1), Viewed()) for n in range(count)]
+
+    def _address(self, processes: int) -> _MakerTally:
         address = _MakerTally()
-        address.beside = {f"open.exe (procid {n})": None for n in range(processes)}
+        for named in self._processes(processes):
+            address.beside.add(named)
         return address
 
 

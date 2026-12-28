@@ -100,6 +100,8 @@ PROVENANCE: list[tuple[str, str]] = [
         r"|confidence_source)$",
         "P",
     ),
+    # The catalogue's tactic ids and names.
+    (r"^report\.tactic_names\.", "P"),
     (r"^report\.identity\.hashes\.", "P"),
     # The operator's reference target, held by the platform's link (written apart).
     (r"^report\.references\[\]\.url$", "P"),
@@ -1049,6 +1051,11 @@ NOT_PRINTED = frozenset(
         "reputation[].names.key",
         "reputation[].summary",
         "reputation[].tool",
+        # The build's record of the entries that hold a row's value: the row is
+        # found by it, and a payload names no entry of the index and no row.
+        "row_entries[].held_by[]",
+        "row_entries[].kind",
+        "row_entries[].value",
         "second_source_reads[].detonation",
         "persistence[].pids[]",
         "second_source_reads[].entry",
@@ -1059,6 +1066,7 @@ NOT_PRINTED = frozenset(
         "sections[].source_server",
         "static.api_capabilities_evidence_ids[]",
         "static.api_capabilities_resolved_evidence_ids[]",
+        "static.api_capabilities_unlisted_evidence_ids[]",
         "static.api_capability_corpus",
         "static.delay_imports[].dll",
         "static.delay_imports[].function",

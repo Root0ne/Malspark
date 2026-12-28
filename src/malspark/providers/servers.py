@@ -438,13 +438,21 @@ READING_SESSION_READ_TIMEOUT_SECONDS = 24 * 3600.0
 class ServerHandle:
     """One configured MCP server, attached for at most one job at a time."""
 
-    def __init__(self, name: str, config: MCPServerConfig) -> None:
+    def __init__(
+        self, name: str, config: MCPServerConfig, *, block: MCPServerConfig | None = None
+    ) -> None:
         # The tools decided for the manifest this handle holds (``tools``),
         # and how many times a manifest was attached: the key it is kept by.
         self._tools_cache: tuple[Any, list[Any]] | None = None
         self._attach_count = 0
         self.name = name
+        # What the server is started or reached by, and the settings block it
+        # stands for, where an adapter completed that for the launch (the
+        # program it found, a working directory). What the server declares and
+        # what is read of its tools is kept and read under the block, which is
+        # what every reader outside this handle holds (``_note_served_declarations``).
         self.config = config
+        self.block = block if block is not None else config
         # The job's count of what may have changed on each server
         # (``schemas.evidence.ServerChanges``), set by the registry: every
         # attach is a fresh process or session whose state no earlier answer
@@ -643,9 +651,9 @@ class ServerHandle:
             "what it declares of its tools is not trusted until the trust is granted again.",
             self.name,
         )
-        self.config = self.config.model_copy(
-            update={"trusts_served_declaration": False, "trust_granted_for": None}
-        )
+        dropped = {"trusts_served_declaration": False, "trust_granted_for": None}
+        self.config = self.config.model_copy(update=dropped)
+        self.block = self.block.model_copy(update=dropped)
 
     def _stages_per_job(self) -> bool:
         """Whether this server writes or reads a staging directory at all.
@@ -1251,7 +1259,7 @@ class ServerHandle:
         register_served(
             self._source_text(),
             held,
-            launch_identity(self.config),
+            launch_identity(self.block),
             read if isinstance(read, Mapping) else None,
             getattr(toolkit, "derived_closed", None) or None,
             program if isinstance(program, Mapping) else None,
@@ -1285,7 +1293,7 @@ class ServerHandle:
         from malspark.core.undeclared_tools import categories_of
 
         return categories_of(
-            tools_in_force(self._source_text(), self.config, held, read, closed, program)
+            tools_in_force(self._source_text(), self.block, held, read, closed, program)
         )
 
     def _source_text(self) -> str:
@@ -1296,7 +1304,7 @@ class ServerHandle:
         """The tool declarations in force for this handle's source; the block's own as fallback."""
         from malspark.core.declared_reading import tools_in_force
 
-        return tools_in_force(self._source_text(), self.config)
+        return tools_in_force(self._source_text(), self.block)
 
     def _note_attach(self) -> None:
         """Count an attach as a possible change of this server, for every answer held of it.
@@ -2130,7 +2138,8 @@ def _handle_tools_in_force(handle: Any) -> Mapping[str, Any]:
     from malspark.core.declared_reading import tools_in_force
 
     source = getattr(handle, "declared_source", None) or f"mcp:{getattr(handle, 'name', '')}"
-    return tools_in_force(str(source), getattr(handle, "config", None))
+    block = getattr(handle, "block", None) or getattr(handle, "config", None)
+    return tools_in_force(str(source), block)
 
 
 def _declared_aggregates(handle: Any) -> dict[str, tuple[str, ...]]:
@@ -2519,7 +2528,7 @@ class ServerRegistry:
             key = (handle.name, id(loop))
             replica = self._loop_handles.get(key)
             if replica is None or replica._owner_loop not in (None, loop):
-                replica = ServerHandle(handle.name, handle.config)
+                replica = ServerHandle(handle.name, handle.config, block=handle.block)
                 # The same server to the job: a rest one loop's calls earned
                 # is a rest for every loop's.
                 replica.guard = handle.guard

@@ -240,20 +240,23 @@
   },
   {
    "function": "malspark.reporting.renderers.stix_renderer:judge_only_reason",
-   "condition": "the refusal of a value only the judge's indicator names, that no row holds and the whole-value search found in no tool answer: that no tool answer in this run holds it, or, where the run kept no text of an answer, that no answer whose text it kept does, with the answers it could not read; or, for a report stored before the search was run for the judge's values, that no tool answer it keeps does; or that only what the search set apart holds it (an answer to a query for it, what a capture's conversation asked its peer for), by its entries",
+   "condition": "the refusal of a value only the judge's indicator names, that no row holds and the whole-value search found in no tool answer: that no tool answer in this run holds it, or, where the run kept no text of an answer, that no answer whose text it kept does, with the answers it could not read; or, for a report stored before the search was run for the judge's values, that no tool answer it keeps does; or that only what the search set apart holds it (an answer to a query for it, what a capture's conversation asked its peer for), by its entries; and how many of the indicators the sandbox's report counts no signatures answer lists, where they were not read for the value or only in part",
    "basis": [
     "the judge's indicators (judge_value_answer: no row holds the value)",
     "the report's tool_sightings, tool_queries and peers_asked for the value's key, or the stored report's kept tool sections",
-    "the report's answers_not_searched"
+    "the report's answers_not_searched",
+    "the indicators the sandbox's report counts beyond its signatures answers, and whether they were read"
    ],
    "test": [
     "tests/unit/reporting/test_what_a_peer_was_asked_for_decides_nothing.py::test_a_value_only_a_conversation_asked_for_is_said_to_be_that",
     "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_no_answer_holds_is_the_judge_s_alone",
     "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_value_only_a_query_for_it_holds_says_so",
     "tests/unit/reporting/test_a_judge_value_is_searched_for_before_it_is_called_the_judge_s_alone.py::test_a_stored_report_says_only_its_kept_sections_were_searched",
-    "tests/unit/reporting/test_a_value_ends_stands_and_counts_as_the_record_holds_it.py::TestTheSearchReadsTheRunSOwnCopy::test_the_reason_says_what_was_not_read"
+    "tests/unit/reporting/test_a_value_ends_stands_and_counts_as_the_record_holds_it.py::TestTheSearchReadsTheRunSOwnCopy::test_the_reason_says_what_was_not_read",
+    "tests/unit/reporting/test_who_touched_a_value_is_read_from_the_whole_report.py::TestWhatIsNotAtHand::test_the_listed_rows_decide_as_before_and_the_reason_says_so",
+    "tests/unit/reporting/test_who_touched_a_value_is_read_from_the_whole_report.py::test_one_indicator_that_no_signatures_answer_lists_is_said_in_the_singular"
    ],
-   "text_digest": "2b39e9e86028295bc03f8c2fe423828b3ac51e9c2f8d0cac819e5eeba1cc8159"
+   "text_digest": "8af9355c3a7250055d3d3f41fd780a3cfba0ef96aec831feb8f3f8a6558b8560"
   },
   {
    "constant": "malspark.reporting.renderers.stix_renderer:SEARCH_READ_NO_ANSWER",

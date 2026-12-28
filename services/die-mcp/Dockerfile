@@ -12,8 +12,9 @@ FROM python:3.13-slim-trixie@sha256:57b29a7c050c4e679e4bea572e14b3965cf4b5839de2
 ARG DIE_VERSION=3.21
 ARG DIE_DEB_SHA256=47ed1299fe0fcdf3549e4077573db9651c228144b22a372729eb014548332fcd
 WORKDIR /opt/die
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'die.deb')" \
-        "https://github.com/horsicq/DIE-engine/releases/download/${DIE_VERSION}/die_${DIE_VERSION}_Debian_13_amd64.deb" && \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/horsicq/DIE-engine/releases/download/${DIE_VERSION}/die_${DIE_VERSION}_Debian_13_amd64.deb" die.deb && \
     echo "${DIE_DEB_SHA256}  die.deb" | sha256sum -c - && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./die.deb && \

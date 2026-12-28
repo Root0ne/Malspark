@@ -475,11 +475,38 @@ def _stored(name: str) -> tuple[MalwareReport, Any]:
 
 @pytest.mark.parametrize("name", _RUNS)
 def test_a_stored_run_builds_its_golden_inventory(name: str) -> None:
-    report, inventory = _stored(name)
+    from scripts.replay.limitation_inventory import read_run
+
+    _report_of_run, inventory = _stored(name)
     golden = json.loads((GOLDEN / f"{name}.json").read_text())
     assert inventory.model_dump(mode="json") == golden["inventory"]
-    rows = printed_rows(inventory, claims_not_discussed=len(report.claims_not_discussed))
-    assert [row.text for row in rows] == golden["printed"]
+    root = stored_runs()
+    assert root is not None
+    assert read_run(root / name) == golden
+
+
+def test_the_replay_counts_the_claims_the_bundle_prints(tmp_path: Path) -> None:
+    from scripts.replay.limitation_inventory import read_run
+
+    from malspark.reporting.models import ClaimNotDiscussed
+
+    ledger = _ledger()
+    report = _report(ledger)
+    report.claims_not_discussed = [
+        ClaimNotDiscussed(agent="reader", claim_number=n, claim="c", carried_since_round=since)
+        for n, since in enumerate((None, 0, 2), 1)
+    ]
+    items = [entry.model_dump(mode="json") for entry in ledger]
+    (tmp_path / "evidence.json").write_text(json.dumps({"total": len(items), "items": items}))
+    (tmp_path / "report.json").write_text(report.model_dump_json())
+
+    said = [text for text in read_run(tmp_path)["printed"] if "not discussed" in text]
+
+    assert said == [
+        "3 analyst claims in force are not discussed in this report; the bundle prints 2 of "
+        "them whole, the JSON report all."
+    ]
+    assert all(text in plain(_section_11(report)) for text in said)
 
 
 # Section B of the scope, per run: failed / redone by the map / answered in part; listed /

@@ -93,7 +93,8 @@ curl -s http://localhost:8000/api/v1/reports/<report id>/signatures/yara \
 In the Markdown, the HTML and the PDF a character that shows nothing or turns the
 text round it (a direction override, a zero-width or blank character, a control
 character other than a line break or a tab) is written out where it stands, as
-`\x202e`: a file name reads as what it is. A joiner or non-joiner stays where the
+`\u202e`: a file name reads as what it is. A line break inside a value printed as
+code is written `\n`. A joiner or non-joiner stays where the
 writing needs it, between two letters of Arabic or of one Indic script and between
 the parts of one emoji; a variation selector behind a character whose form it
 selects (an ideograph, a CJK stop, a Mongolian or Myanmar letter, a sign of
@@ -137,7 +138,8 @@ sample uses, and is withheld. A
 value the sample hid carries `recovered_by`, naming the tool that recovered it
 and its ledger entry. `evidence_ids` lists the ledger entries the run's record
 ties to the row (the entries an analyst's listing cites, the entry a call
-binding was read in, the entries of the tools that recovered a hidden value),
+binding was read in, the entries of the tools that recovered a hidden value, and
+for any other published row the entries whose answers hold its value whole),
 only ids the run's ledger holds, and is empty when the record ties none. `tlp`
 is the report's TLP level by its TLP 2.0 name (`TLP:AMBER`), the one its cover
 prints. The full rule — which kinds exist, when a sandbox address
@@ -169,8 +171,15 @@ may be served on the full list of `/iocs` under the same source, unpublished
 with the rule's refusal and its `type`, where the end of this section says):
 
 - its kind names a host object and the sample creates or writes it;
-- the value is found whole in a ledger entry the row cites — not as part of a
-  longer value, and not only in an entry the row does not cite. A name, a
+- the value is found in a ledger entry the row cites, not only in an entry the
+  row does not cite: whole, or, from twelve characters on, inside a longer run
+  of letters or digits, as in a program that stores its strings one behind the
+  other without a gap. The answer of the second says so: "found in ev_0021 only
+  inside a longer run of text, which does not mark where it ends". The run has to
+  go on at both ends, or the value has to open a literal of more than 260 characters in
+  code that writes the value's length beside it: anything else may be a longer
+  value cut short. A value cut out of a field a sandbox recorded or of a recorded
+  command line is not held either: such a field marks its ends. A name, a
   folder or a file name counts only where its two ends are delimiters that
   pair: a quote, the start or end of the text, a line break and, for a folder or
   a file name, a path separator take each other; an opening `(` or `[` written
@@ -191,7 +200,8 @@ with the rule's refusal and its `type`, where the end of this section says):
   command line but no parent). The check reads the first 16 entries a row
   cites. A row none of them holds whole says, in one of four wordings, what
   the entries read hold instead: "a cited entry holds its text only inside a
-  longer run of letters or digits"; "the cited entries hold it only between
+  longer run of letters or digits" (a shorter value, one that cuts a number, one
+  cut out of a recorded field, or one whose run goes on at one end alone); "the cited entries hold it only between
   spaces, which this check does not count as a value's ends"; "a cited entry
   holds its text, but nowhere this check counts as the whole value"; and "its
   whole value is in none of the entries it cites" only where every cited
@@ -254,7 +264,13 @@ without the separators written before it. A name ordinary software also gives
 its tasks and files (an `Updater` task) is exported with a note that
 it may match ordinary software: it is listed on `/iocs` and in MISP with
 `to_ids` off, and never becomes a matcher on its own — no YARA string, Sigma
-selection, Suricata content or STIX indicator. In STIX a registry value is a
+selection, Suricata content or STIX indicator. A path is read here as the
+drafted rules read it, past what opens it and no log writes (the device of a volume or a disc,
+`\??\`, a drive that names no root, an unknown environment name), so
+`\??\C:\Users\<name>\update.exe` is such a name too, and a file or a folder of
+Windows' own is refused under those openings as it is under a drive. A shipped
+file's name right under an unknown environment name is not: that name may stand
+for any folder. In STIX a registry value is a
 `windows-registry-key` with its value's name and a folder written from a drive or
 a share is a `directory`; a bare folder name, a scheduled task, a named pipe and
 an alternate data stream have no STIX object, their reason says so, and
@@ -334,7 +350,7 @@ table's rows published `yes`, and a value taken from the file's text is
 published only when an observation independent of that text confirms it (a
 sandbox's record, or a cited entry that watched the sample or recovered the
 value, or of a tool that declares no kind, which the row's reason names), a
-value cut out of a longer string only where that observation holds it whole,
+value that stands inside a longer string only where that observation holds it whole,
 and a Sigma selection names a registry key or an
 image path only when the table publishes it or a sandbox recorded it. A Sigma
 selection is a whole value a log records, never a cut one and never a sandbox
@@ -357,27 +373,36 @@ never selected, whatever recorded it, a sandbox included. A write a sandbox
 recorded under such a key is selected by what makes it the sample's: the key
 with the value's name, and what its data names. Every program and file path the
 data of a persistence payload or a written value names is read: a program of the
-sample's own is the process's image in a process-creation draft, and in a
+sample's own is the process's image in a process-creation draft (a script or a
+library, which another program runs, is selected in the `CommandLine`), and in a
 registry-event draft, whose `Image` is the process that wrote the value, it is
 selected where the event records the data (`Details`); a program no data holds
 (a file a task runs) is in no field of a registry event and is left out, with
 why. A program Windows ships is never selected alone, also when written under
 an environment name of the system root (`%SystemRoot%\System32\rundll32.exe`),
 and a further path the data names after it (a library, a script, a second
-program) is selected in the field that records the data, a registry event's
-`Details` or a process's `CommandLine`; data naming nothing specific selects no
+program), one a switch carries (`/i:C:\…\x.sct`) included, is selected in the
+field that records the data, a registry event's
+`Details` or a process's `CommandLine`, as a piece of the data as it was
+written; data naming nothing specific selects no
 image. An unquoted program whose first word begins a rooted path (a drive, an
 environment name, `\\`) and names no file is read with the words after it
 joined by their spaces up to the first that ends in a file name
-(`C:\Program Files\Vendor\svc host.exe`); the first word stands alone at a
+(`C:\Program Files\Vendor\svc host.exe`);
+the first word stands alone at a
 switch (`/…`, `-…`), at a word that begins another rooted path, and where
-the words so far with `.exe` added end in a program Windows ships
-(`%windir%\system32\cmd /c x.bat`). A further name written with no
+it is, with `.exe` added, a program Windows ships in its own folder
+(`%windir%\system32\cmd /c x.bat`), not a folder named like one
+(`C:\Program Files\cmd tools\…`). A further name written with no
 folder is never selected alone. Only a write names a program, never a read.
 Each value written to one key keeps its own name and data. A value is asked about in the
 form the draft prints: a path keeps what a log writes the same on every host
 past the drive and the user's own name (a profile's sub-folders,
-`Users\Public`), a long-path prefix (`\\?\`) is read off, and a path whose
+`Users\Public`), what opens a path and no log writes is read off (a long-path
+or object-manager prefix, `\\?\`, `\\?\GLOBALROOT`, `\??\` or `\DosDevices\`; the device of a
+volume, a shadow copy, a disc or a share, `\Device\HarddiskVolume2`; a drive that names no root, `C:x.exe`; an
+environment name the catalogue does not know; `\SystemRoot\` is read as
+`%SystemRoot%\`), and a path whose
 printed form is a file name Windows ships alone (a file directly under a
 user's profile, or under an environment name such as `%APPDATA%`) is never
 selected, its reason saying so. Last, every printed value is asked the way the
@@ -408,8 +433,13 @@ Sigma, Suricata and Snort), and Sigma documents are one YAML stream separated
 by `---`. `?include=all` serves every draft instead, each with a second comment
 line saying whether the report prints it and why. The console's Export menu
 offers the printed rules of each kind the report prints a rule of, and every
-draft of a kind where one is not printed. Suricata SIDs are numbered per sample from its SHA-256; renumber them
-before loading drafts of several samples into one ruleset.
+draft of a kind where one is not printed. Suricata SIDs are numbered per sample from its SHA-256, one after
+another, inside the range [reserved for local use](https://sidallocation.org/)
+(1000000 to 1999999): the same report always gives the same ids, and two samples
+seldom share one. The range is finite, and your own local rules use it too, so
+check for a repeated id before loading drafts of many samples into one ruleset.
+The YARA drafts of two samples of one family carry one rule name, so rename one
+before loading both.
 
 ## Two confidence figures
 

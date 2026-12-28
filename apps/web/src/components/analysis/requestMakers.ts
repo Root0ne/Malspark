@@ -16,12 +16,16 @@ import type { NetworkIOCs, NetworkURL, TrafficMakers, UnplacedTraffic } from "@/
 import { valueKey } from "./networkFacts";
 import { urlHost } from "./networkView";
 
-/** `stix_renderer.MADE_BY_WHOM`, in its order. */
-const MADE_BY_WHOM: readonly [keyof Omit<TrafficMakers, "more">, string][] = [
-  ["outside", "a process outside the sample's process tree"],
-  ["launcher", "the launcher's process"],
-  ["unlisted", "a process the report does not list"],
-  ["disputed", "a process whose lineage the report's two facts dispute"],
+/** `stix_renderer.MADE_BY_WHOM` and `MADE_BY_SEVERAL`, in their order: one process, several. */
+const MADE_BY_WHOM: readonly [keyof Omit<TrafficMakers, "more">, string, string][] = [
+  ["outside", "a process outside the sample's process tree", "processes outside the sample's process tree"],
+  ["launcher", "the launcher's process", "the launcher's processes"],
+  ["unlisted", "a process the report does not list", "processes the report does not list"],
+  [
+    "disputed",
+    "a process whose lineage the report's two facts dispute",
+    "processes whose lineage the report's two facts dispute",
+  ],
 ];
 const BY_THE_SAMPLE = "the sample's process tree";
 const NOT_ESTABLISHED = "not established";
@@ -45,9 +49,9 @@ export interface RequestMaker {
 const listed = (values: string[] | null | undefined) => (values ?? []).filter((v) => typeof v === "string" && v !== "");
 
 function makersWords(makers: TrafficMakers | null | undefined): string {
-  const parts = MADE_BY_WHOM.flatMap(([kind, whose]) => {
+  const parts = MADE_BY_WHOM.flatMap(([kind, one, several]) => {
     const named = listed(makers?.[kind]);
-    return named.length > 0 ? [`${whose} (${named.join(", ")})`] : [];
+    return named.length > 0 ? [`${named.length > 1 ? several : one} (${named.join(", ")})`] : [];
   });
   return parts.length > 0 ? parts.join(" and ") + (makers?.more ? MORE : "") : "";
 }
@@ -64,7 +68,7 @@ function unplacedWords(unplaced: UnplacedTraffic | null | undefined): string {
   const processes = listed(unplaced?.processes);
   if (processes.length === 0) return "";
   const said =
-    `a process that could not be placed, as only part of ${viewsNamed(unplaced?.views)} was read` +
+    `${processes.length > 1 ? "processes" : "a process"} that could not be placed, as only part of ${viewsNamed(unplaced?.views)} was read` +
     ` (${processes.join(", ")})`;
   return [makersWords(unplaced?.placed), said].filter(Boolean).join(" and ") + (unplaced?.more ? MORE : "");
 }

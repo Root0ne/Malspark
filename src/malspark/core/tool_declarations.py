@@ -2710,13 +2710,19 @@ def launch_identity(cfg: Any) -> str:
     or read by another release, stops reading what was declared before. The command is read as
     the file it runs (:func:`_launched_file`), so two names of one program in
     one directory (``bin/python`` and its link ``bin/python3``) start the same
-    server.
+    server. It is the program the block says its server is started from
+    (``launched_command``), whichever field of the block names it.
     """
     held = {
         name: getattr(cfg, name, None)
         for name in ("transport", "command", "args", "cwd", "url")
         if getattr(cfg, name, None) not in (None, "", [], ())
     }
+    launched = getattr(cfg, "launched_command", None)
+    if callable(launched):
+        held.pop("command", None)
+        if program := launched():
+            held["command"] = program
     if not held:
         return ""
     if getattr(cfg, "trusts_served_declaration", False) is True:

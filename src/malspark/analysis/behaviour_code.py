@@ -368,10 +368,10 @@ def _publish_rule_unlisted(
     table and the capture line, whatever rows of the value name no process. A
     value the block keys no row for (a request's path, a user agent) takes
     the rule's reading of a request's records, over the rows that hold it
-    (``ledger_projection.records_made_by``). An address, a URL whose host is
-    an address and a record of a request to an address take that address's
-    row, as the rule's URL branch does: no request row's own process for
-    them, and no sentence where the block holds no row of the address. A
+    (``ledger_projection.records_made_by``). An address takes its row, and so,
+    as the rule's URL branch reads them, do a URL whose host is an address and
+    a record of a request to one where its own records name no process: no
+    sentence where the block holds no row of the address. A
     value whose records give more than one sentence, or none for one of
     them, is put on no unlisted process. Read only where a network value has
     no row of the sample's tree.
@@ -386,6 +386,7 @@ def _publish_rule_unlisted(
         value_key,
     )
     from malspark.reporting.renderers.stix_renderer import (
+        names_its_process,
         unlisted_reason,
         unlisted_reasons,
         url_address,
@@ -422,15 +423,20 @@ def _publish_rule_unlisted(
             # An address as a host writes it (a port, brackets) is read as a
             # request's host is: the address its row is keyed by.
             one.unlisted = _of_address(request_address({"host": one.value}) or one.value)
-        elif host:
-            one.unlisted = _of_address(host)
         elif key in keyed:
             one.unlisted = said.get(key, "")
+        elif host:
+            one.unlisted = _of_address(host)
         else:
             # One decision of every row the value rides on: each puts it on
             # the same processes the report does not list. Each sentence is
             # its own row's, said once.
-            at = [request_address(record) for record in one.records]
+            # A record that names its own process is read by it, any other to an
+            # address by that address's row.
+            at = [
+                "" if names_its_process(records_made_by([record])) else request_address(record)
+                for record in one.records
+            ]
             decided = [
                 (_of_address(address), _unlisted_of_address(address))
                 for address in dict.fromkeys(a for a in at if a)

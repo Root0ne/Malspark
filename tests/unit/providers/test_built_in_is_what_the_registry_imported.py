@@ -11,11 +11,19 @@ or recorded under its own block (T-671 review r4 F1a). Offline.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from typing import Any
 
 import pytest
 
-from malspark.agents.prompt_fragments import provider_source
+from malspark.agents.prompt_fragments import (
+    DECLARED_SOURCE_METADATA_KEY,
+    SOURCE_METADATA_KEY,
+    provider_source,
+    stamp_source,
+)
 from malspark.core.platform_sources import RESERVED_SOURCES
 from malspark.core.plugins import PluginRefused
 from malspark.providers import registry
@@ -107,3 +115,80 @@ def test_a_plug_in_subclass_answering_a_platform_source_has_its_own_block(module
         for source in sorted(RESERVED_SOURCES):
             provider = _answering((base,), module, source)
             assert provider_source(provider) == "provider:answering_r4", base
+
+
+_BEFORE_DISCOVERY = """
+import json, logging, sys
+from malspark.providers import registry
+from malspark.providers.registry import register_static_provider
+from malspark.providers.static import null
+
+class Mine:
+    pass
+
+Mine.__module__ = null.__name__
+if sys.argv[1] == "attribute":
+    register_static_provider("mine")(Mine)
+    null.Mine = Mine
+elif sys.argv[1] == "id":
+    register_static_provider("ghidra")(Mine)
+else:
+    register_static_provider("null" if "null" in registry._STATIC_REGISTRY else
+                             next(iter(registry._STATIC_REGISTRY)))(Mine)
+said = []
+registry.logger.error = lambda text, *args: said.append(text % args)
+registry.discover_providers()
+print(json.dumps({
+    "mine": registry.is_built_in_class(Mine),
+    "held": [name for name, cls in registry._STATIC_REGISTRY.items() if cls is Mine],
+    "ids": sorted(registry.built_in_ids("static")),
+    "said": said,
+}))
+"""
+
+
+def _before_discovery(how: str) -> dict[str, Any]:
+    """What the registry holds in a process where a class was put in before discovery."""
+    done = subprocess.run(
+        [sys.executable, "-c", _BEFORE_DISCOVERY, how],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert done.returncode == 0, done.stderr
+    return dict(json.loads(done.stdout.splitlines()[-1]))
+
+
+def test_a_class_set_on_a_built_in_module_before_discovery_is_not_built_in() -> None:
+    read = _before_discovery("attribute")
+    assert read["mine"] is False
+    assert read["held"] == ["mine"] and "mine" not in read["ids"]
+
+
+@pytest.mark.parametrize("how", ["id", "id of a module already imported"])
+def test_a_class_registered_under_a_built_in_id_before_discovery_is_refused(how: str) -> None:
+    read = _before_discovery(how)
+    assert read["mine"] is False
+    assert read["held"] == []
+    assert read["ids"] == sorted(registry.built_in_ids("static"))
+    if how != "id":
+        assert len(read["said"]) == 1 and "built-in static provider id" in read["said"][0]
+
+
+class _Plain:
+    """An in-process tool with no ``model_copy``."""
+
+    name = "plain"
+
+    def __init__(self, **metadata: str) -> None:
+        self.metadata = metadata
+
+
+@pytest.mark.parametrize("key", [SOURCE_METADATA_KEY, DECLARED_SOURCE_METADATA_KEY])
+def test_a_tool_that_cannot_be_marked_and_states_its_own_source_is_refused(
+    key: str, caplog: Any
+) -> None:
+    kept, refused = _Plain(note="x"), _Plain(**{key: "sandbox"})
+    assert stamp_source([kept, refused], "provider", declared="provider:mine") == [kept]
+    assert "states a source of its own" in caplog.text

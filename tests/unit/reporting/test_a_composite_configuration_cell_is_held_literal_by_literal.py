@@ -1,4 +1,4 @@
-"""A configuration cell is held span by span; a value standing only inside a longer run is asked.
+"""A configuration cell is held literal by literal; a value inside a longer run is recorded alone.
 
 A configuration cell often states several values in one sentence: a module, a
 fallback and the call that loads them, or a hive written beside its handle.
@@ -9,19 +9,19 @@ C escapes and sign-extended handles into the report.
 
 The rule now:
 
-- a configuration cell of several spans is held when every span of it is held
-  by a cited entry. Only list punctuation is not a span: no span is skipped
-  for its shape, its case or its length, and no word is known to the check. A
+- a configuration cell of several spans is held when every literal of it is held
+  by a cited entry. The writer's plain words are no literal, and no list says
+  which they are: a word with a digit, a mark or a capital inside is one. A
   span holding a backslash or a slash runs to the end of its part, and a
-  number is held only with the span before it. A cell of one span, and an
-  identifier row, are read whole;
+  number is held with the span before it, or alone after a plain word. A cell of
+  one span, and an identifier row, are read whole;
 - a doubled backslash, as a C string writes it, and a 32-bit constant
   sign-extended to 64 bits are spellings of the same value. A leading registry
   hive is held by its other name or its predefined handle only where that
   stands before the rest of the path on the same line of the entry, with no
   other hive's spelling between;
 - a value a cited entry holds only inside a longer run of letters or digits is
-  asked once under its own code, with the run shown and the two ends that pass;
+  recorded under its own code with the run shown, and nobody is asked about it;
   a short one, or one that cuts a number, is asked as any value no entry holds;
 - the question names the spans no cited entry holds and, for a path, the whole
   leading part of it a cited entry holds, where every string of that sentence
@@ -94,7 +94,7 @@ def _texts() -> EntryTexts:
                 "ExampleCounter123456789",
                 "ExampleCache.dat.bak",
                 "evil.exe",
-                "xxExampleUpdaterServiceMainyy",
+                "openExampleUpdaterServiceMainclose",
                 "usageError: --alpha cannot be combined with --gamma, or --beta.zz",
             ),
         ]
@@ -134,13 +134,13 @@ class TestACompositeCell:
         assert stated_value_violations(_items(cell, "ev_0010", "ev_0011"), _texts()) == []
 
     def test_a_composite_cell_with_one_unheld_span_is_still_asked(self) -> None:
-        found = _one(_items("ws2_32.dll (primary), LoadLibraryA", "ev_0010", "ev_0011"))
+        found = _one(_items("ws2_32.dll (LoaderOne), LoadLibraryA", "ev_0010", "ev_0011"))
 
         assert found.code == STATED_VALUE_UNHELD_CODE
         assert found.asked
-        assert "'primary' was not found as a whole value in" in found.message
+        assert "'LoaderOne' was not found as a whole value in" in found.message
 
-    def test_no_span_is_skipped_for_its_shape_case_or_length(self) -> None:
+    def test_a_short_name_in_capitals_is_a_literal_and_a_plain_word_is_none(self) -> None:
         texts = EntryTexts.from_ledger(
             [_code("ev_0020", "CryptEncrypt(h, 0, 1, 0, buf, &n, n); // ChaCha20\n")]
         )
@@ -148,12 +148,12 @@ class TestACompositeCell:
         found = _one(_items("CryptEncrypt with RSA, AES", "ev_0020"), texts)
 
         assert found.code == STATED_VALUE_UNHELD_CODE
-        assert "'with', 'RSA', 'AES' were not found as whole values in" in found.message
+        assert "'RSA', 'AES' were not found as whole values in" in found.message
 
-    def test_a_joining_word_is_a_span_like_any_other(self) -> None:
-        found = _one(_items("ws2_32.dll and wsock32.dll", "ev_0010", "ev_0011"))
+    def test_a_joining_word_is_not_looked_up(self) -> None:
+        cell = _items("ws2_32.dll and wsock32.dll", "ev_0010", "ev_0011")
 
-        assert "'and' was not found as a whole value in" in found.message
+        assert stated_value_violations(cell, _texts()) == []
 
     def test_a_path_runs_to_the_end_of_its_part(self) -> None:
         texts = EntryTexts.from_ledger(
@@ -194,9 +194,9 @@ class TestACompositeCell:
     def test_a_path_with_a_part_after_it_names_that_part(self) -> None:
         texts = EntryTexts.from_ledger([_strings("ev_0023", "C:\\Temp\\a.exe")])
 
-        found = _one(_items("C:\\Temp\\a.exe (dropped)", "ev_0023"), texts)
+        found = _one(_items("C:\\Temp\\a.exe (dropped_one)", "ev_0023"), texts)
 
-        assert "'dropped' was not found as a whole value in" in found.message
+        assert "'dropped_one' was not found as a whole value in" in found.message
 
     def test_quotes_around_a_span_are_no_part_of_it(self) -> None:
         texts = EntryTexts.from_ledger([_code("ev_0024", 'FindWindowA("Pageant", "Pageant");\n')])
@@ -446,33 +446,40 @@ class TestTheQuestion:
         assert "write the value as that entry records it" not in found.message
         assert "Cite an entry that holds each value the row states" in found.message
 
-    def test_one_wrong_span_beside_one_inside_a_run_is_asked(self) -> None:
-        found = _one(_items("ExampleNoteFile-READ.txt, LoadLibraryExW", "ev_0010", "ev_0012"))
+    def test_one_wrong_span_beside_one_inside_a_run_is_asked_alone(self) -> None:
+        asked, recorded = stated_value_violations(
+            _items("ExampleNoteFile-READ.txt, LoadLibraryExW", "ev_0010", "ev_0012"), _texts()
+        )
 
-        assert found.code == STATED_VALUE_UNHELD_CODE
-        assert "'LoadLibraryExW'" in found.message
+        assert asked.code == STATED_VALUE_UNHELD_CODE
+        assert "): 'LoadLibraryExW' was not found as a whole value" in asked.message
+        assert _POOL not in asked.message
+        assert recorded.code == STATED_VALUE_INSIDE_A_TOKEN_CODE
+        assert (
+            "'ExampleNoteFile-READ.txt' stands in ev_0012 (strings) only inside a longer run of "
+            f"text: '{_POOL}'." in recorded.message
+        )
+        assert asked_in_this_mode([asked, recorded]) == [asked]
 
 
 class TestInsideALongerToken:
-    def test_a_value_standing_only_inside_a_longer_run_is_asked_with_the_run(self) -> None:
+    def test_a_value_standing_only_inside_a_longer_run_is_recorded_with_the_run(self) -> None:
         found = _one(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
 
         assert found.code == STATED_VALUE_INSIDE_A_TOKEN_CODE
-        assert found.asked
-        assert asked_in_this_mode([found]) == [found]
+        assert not found.asked
+        assert asked_in_this_mode([found]) == []
         assert found.message.startswith(
             "identifier 1 (string: 'ExampleNoteFile-READ.txt') stands in ev_0012 (strings) only "
             f"inside a longer run of text: '{_POOL}'."
         )
-        # The two answers are said once per question, after every row's fact.
-        assert validation.INSIDE_A_TOKEN_ENDS not in found.message
-        assert validation.INSIDE_A_TOKEN_ENDS in validation.feedback_text([found])
         assert found.statements == ("identifiers.0.value",)
 
-    def test_the_code_is_an_ordinary_asked_code(self) -> None:
+    def test_the_code_is_recorded_and_never_asked(self) -> None:
         assert STATED_VALUE_INSIDE_A_TOKEN_CODE == "report.value_inside_a_longer_token"
         assert STATED_VALUE_INSIDE_A_TOKEN_CODE in KEPT_WITH_A_FINDING
-        assert not hasattr(validation, "ASKED_BY_NO_TURN")
+        assert STATED_VALUE_INSIDE_A_TOKEN_CODE in validation.RECORDED_ONLY_CODES
+        assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in validation.MARKED_IN_PLACE
 
     @pytest.mark.parametrize(
         ("held", "value"),
@@ -488,13 +495,15 @@ class TestInsideALongerToken:
             ("WinDefendUpdaterSvc", "WinDefendUpdater"),
         ],
     )
-    def test_a_prefix_of_another_value_is_asked_with_the_run(self, held: str, value: str) -> None:
+    def test_a_prefix_of_another_value_is_recorded_with_the_run(
+        self, held: str, value: str
+    ) -> None:
         texts = EntryTexts.from_ledger([_strings("ev_0060", held)])
 
         found = _one(_identifiers(value, "ev_0060"), texts)
 
         assert found.code == STATED_VALUE_INSIDE_A_TOKEN_CODE
-        assert found.asked
+        assert not found.asked
         assert repr(safe_finding_value(held)) in found.message
 
     def test_the_run_shown_goes_on_through_a_path_s_backslashes(self) -> None:
@@ -532,14 +541,14 @@ class TestInsideALongerToken:
     def test_a_value_continued_by_punctuation_is_asked_as_not_held(self) -> None:
         assert _one(_identifiers("ExampleCache.dat", "ev_0012")).code == STATED_VALUE_UNHELD_CODE
 
-    def test_a_cell_whose_whole_text_runs_on_is_asked_with_the_run(self) -> None:
+    def test_a_cell_whose_whole_text_runs_on_is_recorded_with_the_run(self) -> None:
         cell = "Error: --alpha cannot be combined with --gamma, or --beta."
 
         found = _one(_items(cell, "ev_0012"))
 
         assert found.code == STATED_VALUE_INSIDE_A_TOKEN_CODE
 
-    def test_each_row_inside_a_run_is_its_own_finding_with_its_value(self) -> None:
+    def test_each_row_inside_a_run_is_its_own_finding(self) -> None:
         payload = {
             "identifiers": [
                 {"kind": "file", "value": "ExampleNoteFile-READ.txt", "evidence_refs": ["ev_0012"]},
@@ -550,8 +559,8 @@ class TestInsideALongerToken:
         first, second = stated_value_violations(payload, _texts())
 
         assert (first.code, second.code) == (STATED_VALUE_INSIDE_A_TOKEN_CODE,) * 2
-        assert first.values == ("ExampleNoteFile-READ.txt",)
-        assert second.values == ("ExampleUpdaterServiceMain",)
+        assert "'ExampleNoteFile-READ.txt'" in first.message
+        assert second.message.startswith("identifier 2 (svc: ")
         assert first.statements == ("identifiers.0.value",)
         assert second.statements == ("identifiers.1.value",)
 
@@ -638,19 +647,20 @@ def _composed(*answers: str) -> tuple[Any, _RawLLM, ReportComposer]:
 
 
 class TestTheComposer:
-    def test_a_row_kept_after_the_run_was_shown_is_recorded_as_asked(self) -> None:
+    def test_a_row_inside_a_run_opens_no_turn_and_is_recorded_as_not_asked(self) -> None:
         answer = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
 
-        result, llm, comp = _composed(answer, answer)
+        result, llm, comp = _composed(answer)
 
-        assert len(llm.sent) == 2
-        assert _POOL in str(llm.sent[1][-1].content)
+        assert len(llm.sent) == 1
         assert result is not None and result.identifiers[0].value == "ExampleNoteFile-READ.txt"
         (row,) = comp.validation_tally.unresolved
         assert row["code"] == STATED_VALUE_INSIDE_A_TOKEN_CODE
-        assert "asked" not in row
+        assert row["asked"] == "false"
+        assert _POOL in row["message"]
+        assert comp.validation_tally.by_code == {STATED_VALUE_INSIDE_A_TOKEN_CODE: 1}
 
-    def test_a_row_first_raised_by_the_retry_is_recorded_as_not_asked(self) -> None:
+    def test_a_row_first_raised_by_the_retry_says_nothing_of_a_turn(self) -> None:
         first = json.dumps(_identifiers("primary", "ev_0012"))
         retry = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
 
@@ -660,44 +670,23 @@ class TestTheComposer:
         (row,) = comp.validation_tally.unresolved
         assert row["code"] == STATED_VALUE_INSIDE_A_TOKEN_CODE
         assert row["asked"] == "false"
+        assert row["message"].endswith(f"'{_POOL}'.")
 
-    def test_a_row_added_in_the_retry_with_the_same_citation_is_not_asked(self) -> None:
-        first = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
-        retry = json.dumps(
-            {
-                "identifiers": [
-                    {
-                        "kind": "string",
-                        "value": "ExampleNoteFile-READ.txt",
-                        "evidence_refs": ["ev_0012"],
-                    },
-                    {
-                        "kind": "string",
-                        "value": "ExampleUpdaterServiceMain",
-                        "evidence_refs": ["ev_0012"],
-                    },
-                ]
-            }
-        )
+    def test_a_question_beside_it_carries_no_word_of_it(self) -> None:
+        both = {
+            "identifiers": [
+                *_identifiers("primary", "ev_0012")["identifiers"],
+                *_identifiers("ExampleNoteFile-READ.txt", "ev_0012")["identifiers"],
+            ]
+        }
+        kept = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
 
-        _result, llm, comp = _composed(first, retry)
+        _result, llm, _comp = _composed(json.dumps(both), kept)
 
-        assert len(llm.sent) == 2
-        kept, added = comp.validation_tally.unresolved
-        assert kept["message"].startswith("identifier 1 (")
-        assert "asked" not in kept
-        assert added["message"].startswith("identifier 2 (")
-        assert added["asked"] == "false"
-
-    def test_a_row_changed_in_the_retry_to_another_inside_value_is_not_asked(self) -> None:
-        first = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0012"))
-        retry = json.dumps(_identifiers("ExampleUpdaterServiceMain", "ev_0012"))
-
-        _result, _llm, comp = _composed(first, retry)
-
-        (row,) = comp.validation_tally.unresolved
-        assert row["code"] == STATED_VALUE_INSIDE_A_TOKEN_CODE
-        assert row["asked"] == "false"
+        question = str(llm.sent[1][-1].content)
+        assert "'primary'" in question
+        assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in question
+        assert _POOL not in question
 
 
 class TestLargeInput:

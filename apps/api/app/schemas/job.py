@@ -560,10 +560,11 @@ class IOCEntry(BaseModel):
     # artefact, ``strings`` for a run of bytes in the file that has the shape
     # of one, ``judge`` for a value the export publishes from the judge's own
     # indicators, ``analysis`` for a host value the report model's identifier
-    # table states that code found whole in an entry the row cites. The
-    # service has always attached it and this model did not declare it, so
-    # ``response_model`` dropped it and a name only the sample's own bytes
-    # knew shipped looking exactly like one the sandbox watched.
+    # table states that code found in an entry the row cites, whole or inside
+    # a longer run of text, which its answer then says. The service has always
+    # attached it and this model did not declare it, so ``response_model``
+    # dropped it and a name only the sample's own bytes knew shipped looking
+    # exactly like one the sandbox watched.
     source: str | None = None
     # Whether the publish rule would publish this row — the same rule the STIX
     # bundle is built with. A feed another system consumes returns only these

@@ -358,7 +358,7 @@ class TestARowIsWhereItStandsInTheList:
 class TestACostNobodyNotices:
     def test_many_bad_items_in_one_body_cost_in_proportion(self) -> None:
         def build(size: int) -> dict[str, str]:
-            return {"body": " ".join(f"Sentence {i} cites [Src{i}]." for i in range(size))}
+            return {"body": " ".join(f"Sentence {i} cites [Src {i}]." for i in range(size))}
 
         def call(payload: dict[str, str]) -> None:
             found = citation_violations(payload, ["ev_0011"], prose=("body",))

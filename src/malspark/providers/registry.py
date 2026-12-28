@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import sys
 import threading
 from collections.abc import Callable
+from types import FrameType
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
@@ -47,8 +49,9 @@ _NAMES_HELD: list[object] = [None, frozenset()]
 # The ids the built-in adapters registered, by kind, once they are imported.
 _BUILT_IN: dict[str, frozenset[str]] = {}
 # The classes the built-in adapters registered, each by identity (``id`` to the
-# class itself), once they are imported (:func:`is_built_in_class`).
+# class itself), once they are imported (:func:`is_built_in_class`), and by kind and id.
 _BUILT_IN_CLASSES: dict[int, type] = {}
+_BUILT_IN_PROVIDERS: dict[tuple[str, str], type] = {}
 # The built-in sandbox adapters' modules, each registering its provider on import.
 _SANDBOX_MODULES: tuple[str, ...] = ("cape2", "mock", "rest", "triage", "upload")
 
@@ -98,6 +101,26 @@ def _refuse_a_plugin_registration(kind: str, name: str, cls: type, current: Any)
             raise PluginRefused(refused)
 
 
+def _record_a_built_in(kind: str, name: str, cls: type, frame: FrameType) -> None:
+    """Record ``cls`` as built in where ``frame``, its registration, is a built-in module's body.
+
+    Read from the module that runs, the one held under its name: a class set
+    on such a module as an attribute, or naming it, registers elsewhere.
+    """
+    from malspark.providers.static import BUILT_IN_MODULES
+
+    own = [f"malspark.providers.sandbox.{module}" for module in _SANDBOX_MODULES]
+    own += [f"malspark.providers.static.{module}" for module in BUILT_IN_MODULES]
+    running = str(frame.f_globals.get("__name__", ""))
+    if (
+        frame.f_code.co_name == "<module>"
+        and any(f"{running}.".startswith(f"{module}.") for module in own)
+        and getattr(sys.modules.get(running), "__dict__", None) is frame.f_globals
+    ):
+        _BUILT_IN_CLASSES[id(cls)] = cls
+        _BUILT_IN_PROVIDERS[(kind, name)] = cls
+
+
 def register_static_provider(name: str):  # type: ignore[no-untyped-def]
     def decorator(cls: type) -> type:
         with _LOCK:
@@ -109,6 +132,7 @@ def register_static_provider(name: str):  # type: ignore[no-untyped-def]
             # the provider is registered, so none is half there.
             _declare(name, cls)
             _STATIC_REGISTRY[name] = cls
+            _record_a_built_in("static", name, cls, sys._getframe(1))
             _VERSION[0] += 1
         return cls
 
@@ -126,6 +150,7 @@ def register_sandbox_provider(name: str):  # type: ignore[no-untyped-def]
             # the provider is registered, so none is half there.
             _declare(name, cls)
             _SANDBOX_REGISTRY[name] = cls
+            _record_a_built_in("sandbox", name, cls, sys._getframe(1))
             _VERSION[0] += 1
         return cls
 
@@ -136,8 +161,8 @@ def is_built_in_class(cls: object) -> bool:
     """Whether ``cls`` is a provider class built into the platform.
 
     A fact the registry records, not something a class says of itself: the
-    exact class objects the built-in adapters' modules registered, recorded
-    by identity once the registry imported them (:func:`_import_built_ins`).
+    exact class objects the built-in adapters' modules registered as they
+    were imported, recorded by identity (:func:`_record_a_built_in`).
     A subclass of one defined elsewhere is not built in, and neither is a
     class whose ``__module__`` names the platform.
     """
@@ -150,16 +175,26 @@ def _held_built_in(cls: object) -> bool:
     return _BUILT_IN_CLASSES.get(id(cls)) is cls
 
 
-def _record_built_in_classes(modules: list[Any]) -> None:
-    """Record each registered class one of the built-in adapters' ``modules`` holds, by identity."""
-    held = {id(value): value for module in modules for value in vars(module).values()}
-    for cls in (*_STATIC_REGISTRY.values(), *_SANDBOX_REGISTRY.values()):
-        if held.get(id(cls)) is cls:
-            _BUILT_IN_CLASSES[id(cls)] = cls
+def _put_the_built_ins_back() -> None:
+    """Refuse each class that took a built-in id before the built-ins were recorded."""
+    for (kind, name), cls in _BUILT_IN_PROVIDERS.items():
+        registry = _STATIC_REGISTRY if kind == "static" else _SANDBOX_REGISTRY
+        if registry.get(name) is cls:
+            continue
+        logger.error(
+            "%s registered under the built-in %s provider id %r and is refused; the built-in "
+            "provider stays.",
+            describe(registry.get(name)),
+            kind,
+            name,
+        )
+        _declare(name, cls)
+        registry[name] = cls
+        _VERSION[0] += 1
 
 
 def _import_built_ins() -> None:
-    """Import the built-in adapters once to trigger their decorators, and record their classes."""
+    """Import the built-in adapters once to trigger their decorators, which record their classes."""
     global _DISCOVERY_DONE
     if _DISCOVERY_DONE:
         return
@@ -168,17 +203,13 @@ def _import_built_ins() -> None:
             return
         from malspark.providers.static import import_built_ins
 
-        modules = [
-            importlib.import_module(f"malspark.providers.sandbox.{name}")
-            for name in _SANDBOX_MODULES
-        ]
-        modules += import_built_ins()
-        _record_built_in_classes(modules)
+        for module in _SANDBOX_MODULES:
+            importlib.import_module(f"malspark.providers.sandbox.{module}")
+        import_built_ins()
+        _put_the_built_ins_back()
 
-        _BUILT_IN["static"] = frozenset(k for k, c in _STATIC_REGISTRY.items() if _held_built_in(c))
-        _BUILT_IN["sandbox"] = frozenset(
-            k for k, c in _SANDBOX_REGISTRY.items() if _held_built_in(c)
-        )
+        for kind in ("static", "sandbox"):
+            _BUILT_IN[kind] = frozenset(name for held, name in _BUILT_IN_PROVIDERS if held == kind)
         _DISCOVERY_DONE = True
 
 

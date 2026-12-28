@@ -1459,6 +1459,7 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
             draft.sources,
             signatures=None if draft.suffix else _collect_signature_names(report),
             observed=draft.observed,
+            open_ended=draft.open_ended,
             left_out=draft.left_out,
             files_left_out=draft.files_left_out,
         )
@@ -1475,6 +1476,7 @@ def _sigma_rule(
     *,
     signatures: list[str] | None = None,
     observed: list[str] | None = None,
+    open_ended: list[str] | None = None,
     left_out: list[tuple[str, str]] | None = None,
     files_left_out: list[tuple[str, str]] | None = None,
 ) -> DetectionRule:
@@ -1483,6 +1485,8 @@ def _sigma_rule(
     ``observed`` names each selected value only a further detonation observed,
     with the detonation and its launch; the description says them after
     everything else it says, and YAML sets them as it sets any text.
+    ``open_ended`` is each selected value the run holds only inside a longer
+    run of text: its end is not certain, and the description says so.
     ``left_out`` is each value narrowing took out of the draft, with why: kept
     on the record and not printed. ``files_left_out`` is each file
     no rule over the creation of files selects, with why (``file_acts``): kept
@@ -1523,10 +1527,12 @@ def _sigma_rule(
         "status": "experimental",
         "description": f"Auto-generated for sha256 {sha256[:12]}"
         + _signatures_named(signatures or [])
+        + _open_ended_named(open_ended or [])
         + _observed_named(observed or [])
         + _files_named(files_left_out or []),
         "author": "Malspark Auto-Generator",
-        "date": report.generated_at.strftime("%Y/%m/%d"),
+        # Written as the Sigma specification writes a date: 2026-01-31.
+        "date": report.generated_at.date(),
         **({"references": lookups} if lookups else {}),
         "logsource": logsource,
         "detection": {**selections, "condition": condition},
@@ -1585,6 +1591,9 @@ class _SigmaDraft:
     # ``<value>: observed in detonation 2, …`` for each selected value only a
     # further detonation observed (:func:`_later_only`).
     observed: list[str] = field(default_factory=list)
+    # Each selected value the analysis states that its entries hold only inside a
+    # longer run of text (``stated_host_values.ends_not_marked``).
+    open_ended: list[str] = field(default_factory=list)
     # Each selected value's source line, as ``sources`` holds it, and what it
     # was read from (:data:`_Held`), by its selection and folded value.
     picked: dict[tuple[str, str], str] = field(default_factory=dict)
@@ -1648,11 +1657,11 @@ def _generic(row: Any) -> bool:
 
 def _stated_value(kind: str, value: str) -> str:
     """What the event writes a stated value as, for its field, or ``""`` when nothing is left."""
-    from malspark.reporting.stated_host_values import past_known_folders
+    from malspark.reporting.stated_host_values import as_a_log_writes, past_known_folders
 
     text = value.strip()
     if kind in ("path", "folder"):
-        text = _without_long_prefix(text)
+        text = as_a_log_writes(text)
     if kind == "path":
         tail = past_known_folders(text)
         return _printed_path(text, "\\" + tail) if tail else ""
@@ -1669,18 +1678,6 @@ def _stated_value(kind: str, value: str) -> str:
         name = re.sub(r"^\\\\[.?]\\pipe\\", "", text, flags=re.IGNORECASE).strip("\\")
         return "\\" + name if name else ""
     return text
-
-
-# A long path's prefix (``\\?\``, and ``\\?\UNC\`` before a share's server),
-# which Windows reads off the path it opens and a log does not write.
-_LONG_PATH_RE = re.compile(r"^\\\\\?\\(UNC\\)?", re.IGNORECASE)
-
-
-def _without_long_prefix(text: str) -> str:
-    """``text`` without a long path's prefix: a drive's path as written, a share's from its
-    server."""
-    match = _LONG_PATH_RE.match(text)
-    return text[match.end() :] if match else text
 
 
 def _printed_path(text: str, shortened: str) -> str:
@@ -2027,18 +2024,26 @@ def _persistence_image_source(mech: PersistenceMechanism, admitted: frozenset[st
 # the path starts: a part that holds none is read once, not from each character.
 _IMAGE_RE = re.compile(r"(?<![^\\/])([^\\/]+\.(?:exe|dll|bat|ps1|vbs|js))", re.IGNORECASE)
 
+# The end of the name of a script or a library, which another program runs: no
+# process has that name.
+_RUN_BY_ANOTHER_RE = re.compile(r"\.(?:dll|bat|ps1|vbs|js)$", re.IGNORECASE)
+
 
 def _named_paths(data: str) -> list[str]:
     """Each program and file path a persistence payload or a value's data names, in order.
 
     Read by :func:`data_words`: each word that names a file, never a URL nor
-    a switch.
+    a switch, and the rooted path a switch carries (``/i:C:\\x\\a.sct``).
     """
     from malspark.schemas.sandbox_report import FILE_NAME_END_RE
 
+    words = [
+        carried.group(1) if (carried := _SWITCH_PATH_RE.match(word)) else word
+        for word in data_words(data)
+    ]
     return [
         word
-        for word in data_words(data)
+        for word in words
         if "://" not in word
         and not word.startswith(("-", "/"))
         and FILE_NAME_END_RE.search(word) is not None
@@ -2047,6 +2052,8 @@ def _named_paths(data: str) -> list[str]:
 
 # What a rooted path begins with: a drive, an environment name, a share.
 _ROOTED_RE = re.compile(r"[A-Za-z]:[\\/]|%[^%\s]+%|\\\\")
+# A switch and the rooted path it carries after its ``:`` or ``=``.
+_SWITCH_PATH_RE = re.compile(rf"[-/]{{1,2}}[^-/\\:=][^/\\:=]*[:=]((?:{_ROOTED_RE.pattern}).*)")
 # A run of characters between white space.
 _SPACED_RE = re.compile(r"\S+")
 
@@ -2075,12 +2082,12 @@ def _unquoted_program(text: str) -> str:
     in a file name (before a comma, which ends a rundll32-style entry): that
     run is the program. The first word stands alone (``""``, the line read
     word by word) where it names a file itself, at a quote, at a switch
-    (``/…``, ``-…``), at a word that begins another rooted path, and where
-    the words so far with the loader's default extension (``.exe``) end in a
-    program Windows ships (``%windir%\\system32\\cmd /c x.bat``, asked of
-    the catalogue); and where no word ends in a file name.
+    (``/…``, ``-…``), at a word that begins another rooted path, and where it
+    is, with the loader's default extension (``.exe``), a program Windows
+    ships in its own folder (``%windir%\\system32\\cmd /c x.bat``, asked of
+    the catalogue whole: ``C:\\Program Files\\cmd tools`` opens a folder
+    named like one); and where no word ends in a file name.
     """
-    from malspark.reporting.stated_host_values import ENDSWITH, shipped_match
     from malspark.schemas.sandbox_report import FILE_NAME_END_RE
 
     if not _ROOTED_RE.match(text):
@@ -2094,8 +2101,7 @@ def _unquoted_program(text: str) -> str:
         head = word.partition(",")[0]
         if FILE_NAME_END_RE.search(head):
             return text[: match.start() + len(head)] if match.start() else ""
-        name = re.split(r"[\\/]", text[: match.start() + len(head)])[-1]
-        if shipped_match("path", ENDSWITH, f"\\{name}.exe"):
+        if not match.start() and _not_specific("selection_payload", f"{head}.exe"):
             return ""
     return ""
 
@@ -2103,10 +2109,30 @@ def _unquoted_program(text: str) -> str:
 def _file_value(word: str, *, rooted: bool) -> str:
     """What an event writes a path the data names as: its file name, after a separator where
     the data writes it under a folder or ``rooted``; past its drive and the user's own name
-    where that name alone is one Windows ships (:func:`_printed_path`)."""
-    text = _without_long_prefix(word)
+    where that name alone is one Windows ships (:func:`_printed_path`). Not ``rooted``, it
+    is a piece of the data as the data writes it."""
+    from malspark.reporting.stated_host_values import as_a_log_writes
+
+    text = as_a_log_writes(word)
     name = re.split(r"[\\/]", text)[-1]
-    return _printed_path(text, ("\\" if rooted or name != text else "") + name)
+    value = _printed_path(text, ("\\" if rooted or name != word else "") + name)
+    return value if rooted else _as_the_data_writes(word, value)
+
+
+def _as_the_data_writes(word: str, value: str) -> str:
+    """``value``, whose components end the path ``word``, with the separators ``word`` writes
+    between them, a repeated one included, and none before them that ``word`` does not hold."""
+    parts = value.split("\\")
+    at = word.rfind(parts[-1])
+    end = at + len(parts[-1])
+    for part in reversed(parts[:-1]):
+        if not part:
+            # What opens the value: one separator, where the data writes any.
+            return word[at - 1 if at and word[at - 1] in "\\/" else at : end]
+        while at and word[at - 1] in "\\/":
+            at -= 1
+        at -= len(part)
+    return word[at:end]
 
 
 def _written_data(report: MalwareReport, admitted: frozenset[str]) -> list[str]:
@@ -2148,10 +2174,12 @@ class _Registered:
         in (by its selection and folded value), and each value no field of it holds.
 
         A process creation records the program as its ``Image`` and the data
-        it runs as its ``CommandLine``. A registry event's ``Image`` is the
-        process that wrote the value, never the program the value names: a
-        program read from the data is selected where the event records the
-        data (``Details``), and a program no data holds is in no field of it.
+        it runs as its ``CommandLine``; a script or a library is run by another
+        program, so no process has its name and the command line holds it. A
+        registry event's ``Image`` is the process that wrote the value, never
+        the program the value names: a program read from the data is selected
+        where the event records the data (``Details``), and a program no data
+        holds is in no field of it.
         """
         named: dict[tuple[str, str], str] = {}
         images: list[str] = []
@@ -2164,7 +2192,9 @@ class _Registered:
                 into.append(value)
 
         for image, data, word in self.images:
-            if category == "process_creation":
+            if category == "process_creation" and _RUN_BY_ANOTHER_RE.search(image):
+                _put("selection_payload", held, data or image, word)
+            elif category == "process_creation":
                 _put("selection_persistence", images, image, word)
             elif data:
                 _put("selection_payload", held, data, word)
@@ -2502,6 +2532,8 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     value left out then is one the catalogue's question took out, since
     containment always keeps the narrower value.
     """
+    from malspark.reporting.stated_host_values import ends_not_marked
+
     registry_targets, registered, held = _sigma_values(report)
 
     def _first(category: str) -> tuple[_SigmaDraft, list[tuple[str, str]]]:
@@ -2524,6 +2556,7 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     if not registry_targets or "selection_registry" not in _narrowed(first)[0]:
         first, unheld = _first("process_creation")
     stated, generic = _stated_drafts(report)
+    open_ended = {_as_exported(r) for r in _stated_rows(report) if ends_not_marked(r.published)}
     drafts: list[_SigmaDraft] = []
     reasons: list[str] = []
     files_left_out: list[tuple[str, str]] = []
@@ -2558,6 +2591,11 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 selections,
                 sources,
                 _observed_values(held for key, held in draft.held.items() if key in kept),
+                [
+                    shown
+                    for key, (shown, _) in draft.held.items()
+                    if key in kept and shown in open_ended
+                ],
                 left_out=left_out,
                 files_left_out=draft.files_left_out,
             )
@@ -2723,6 +2761,16 @@ def _signatures_named(signatures: list[str]) -> str:
     )
 
 
+def _open_ended_named(values: list[str]) -> str:
+    """The clause a Sigma draft's description names its values of no certain end in, or ``""``."""
+    if not values:
+        return ""
+    return (
+        ". Selected values found only inside a longer run of text, which does not mark where "
+        "they end: " + "; ".join(_one_line(value) for value in values)
+    )
+
+
 def _observed_named(observed: list[str]) -> str:
     """The clause a Sigma draft's description names its later-detonation values in, or ``""``."""
     if not observed:
@@ -2776,8 +2824,9 @@ def _sigma_tags(report: MalwareReport, selected: list[str]) -> list[str]:
     ends in any spelling a run's text writes it in
     (``stated_host_values.delimited_in``); a stream's name also after the
     colon that ends its file's name. A tactic is tagged only for a technique
-    kept, from a cell the report published. A draft no technique names has no
-    tag.
+    kept, from a cell the report published, its words joined by hyphens as
+    Sigma 2 writes them (``attack.command-and-control``). A draft no technique
+    names has no tag.
     """
     from malspark.reporting.stated_host_values import delimited_in, encodings
 
@@ -2818,7 +2867,7 @@ def _sigma_tags(report: MalwareReport, selected: list[str]) -> list[str]:
         # the sample cannot host) is no tactic a deployed rule should claim.
         if cell.not_published or cell.technique_id.lower() not in kept:
             continue
-        name = cell.tactic_name.lower().replace(" ", "_").replace("&", "and")
+        name = cell.tactic_name.lower().replace("&", "and").replace(" ", "-")
         tag = f"attack.{name}" if name else ""
         if tag and tag not in seen:
             seen.add(tag)
@@ -2845,7 +2894,13 @@ def _validate_sigma(body: str) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-_SURICATA_SID_BASE = 9_400_000
+# The range of rule ids reserved for local use, which no published ruleset
+# numbers its rules in (https://sidallocation.org, which Suricata's manual
+# refers to for the ranges).
+_LOCAL_SIDS = range(1_000_000, 2_000_000)
+# The most rules one draft holds: one a domain, URL and user agent, and one
+# over all the addresses.
+_MOST_SURICATA_SIDS = 3 * _MAX_SURICATA_RULES + 1
 _SURICATA_MAX_BODY_BYTES = 16_000
 
 
@@ -2906,7 +2961,7 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         "# Review and renumber SIDs before deploying to production.",
     ]
 
-    sid = _SURICATA_SID_BASE + (int(sha256[:8], 16) % 100_000) if sha256 else _SURICATA_SID_BASE
+    sid = _first_sid(sha256)
 
     for domain in domains[:_MAX_SURICATA_RULES]:
         rule = _suricata_dns_rule(domain, sid, sha256, family)
@@ -2985,6 +3040,19 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         compile_error=compile_error,
     )
     return draft, ""
+
+
+def _first_sid(sha256: str) -> int:
+    """The id of a draft's first rule; each further rule takes the next one.
+
+    Read from the sample's digest alone, so a sample's draft keeps its ids on
+    every render, and spread over every place of the local range from which
+    the largest draft still ends inside it. Two samples' ids meet only where
+    their first ids are closer than a draft is long.
+    """
+    places = len(_LOCAL_SIDS) - _MOST_SURICATA_SIDS + 1
+    place = int(hashlib.sha256(sha256.lower().encode()).hexdigest(), 16) % places
+    return _LOCAL_SIDS[place]
 
 
 def _suricata_nothing_left(refusals: list[str], unmatched: int, capped: int, *, cut: bool) -> str:

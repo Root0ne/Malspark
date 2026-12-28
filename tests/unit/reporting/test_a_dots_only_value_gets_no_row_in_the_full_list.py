@@ -23,7 +23,7 @@ REFUSED = "no: not a name that resolves outside the analysed network"
 
 def _stated(value: str, kind: str) -> SimpleNamespace:
     return SimpleNamespace(
-        value=value, table_kind=kind, label=kind or "Install marker", written_kind=kind, held_in=()
+        value=value, table_kind=kind, label=kind or "Install marker", written_kind=kind, holders=()
     )
 
 

@@ -362,6 +362,20 @@ class TestWhichTechniqueIsAskedAbout:
 
         assert "a row tagged with it in ev_0003 names" in _asked(ledger, said)[TID].foreign
 
+    def test_a_tagging_entry_that_lists_no_row_does_not_name_an_untagged_one(self) -> None:
+        # The first entry lists the row with no technique; the next tags it and lists no row.
+        first = _acts(SIGNATURE, _row(87), eid="ev_0002")
+        ledger = [_listing(), first, _stated({SIGNATURE: None}, eid="ev_0003", tid=TID)]
+        said = _isrs("explorer.exe (pid 104) sets it", "[ev_0004]")
+        shell = _acts("Another act", _row(104), eid="ev_0004")
+
+        alone = _asked([*ledger, shell], said)[TID].foreign
+        also = _asked([*ledger, shell, _signatures(_row(87), eid="ev_0005")], said)[TID].foreign
+
+        assert "but a row of a signature tagged with it in ev_0002 names child.exe" in alone
+        # An entry that tags the signature and lists the row is the one named.
+        assert "but a row tagged with it in ev_0005 names child.exe" in also
+
     def test_each_statement_is_read_for_the_process_it_names(self) -> None:
         # The second statement's words hold a negation of something else.
         ledger = [_listing(), _signatures(_row(104), _row(110), _row(87))]
@@ -392,6 +406,8 @@ class TestWhichTechniqueIsAskedAbout:
         both = _claims(("explorer.exe (pid 104) sets it", "[ev_0002]"), (text, "[ev_0002]"))
         assert "but a row tagged with it" in _asked(tagged, both)[TID].foreign
         assert FACT in _asked(FOREIGN, _isrs(text))[TID].foreign
+        # Nor over a tagged row of a process the listing does not hold.
+        assert TID not in _asked([_listing(), _signatures(_row(104), _row(999))], _isrs(text))
 
     def test_an_entry_a_statement_marks_as_not_holding_it_names_no_process(self) -> None:
         ledger = [_listing(), _signatures(_row(104), _row(87))]

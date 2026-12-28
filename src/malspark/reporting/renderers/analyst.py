@@ -28,12 +28,13 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
 from typing import TYPE_CHECKING, Any
 
+from malspark.agents._indicator_denylists import inside_a_longer_token
 from malspark.core.logger import logger
 from malspark.pipeline.validation import NUMERIC_CONFIDENCE_CODE, UNPUBLISHED_VALUE_CODE
 from malspark.reporting.composer_pro import (
@@ -100,7 +101,6 @@ from malspark.reporting.renderers.markdown import (
     _quote_written,
     _ransomware_block,
     _reputation_line,
-    _resolved_only,
     _row,
     _sample_check_line,
     _states_ransomware,
@@ -114,13 +114,14 @@ from malspark.reporting.renderers.markdown import (
     dropped_by,
     dropped_size_cell,
     heading_under,
-    inside_a_token_kept,
     is_carve_note,
     judge_cut_note,
     lost_tools_sentence,
+    names_apart,
     not_started_by_the_sample_line,
     recommends_nothing,
     report_title,
+    rules_on_no_import,
     signed_words,
     started_by_the_sample,
     stored_report_id,
@@ -961,6 +962,71 @@ def _value_words(value: str) -> str:
     if at < len(value):
         said.append(f'"{value[at:]}"')
     return ", then ".join(said)
+
+
+# What a row's label names in brackets: "Service name (ExampleSvc)".
+_NAMED_IN_BRACKETS = re.compile(r"[(\[]([^()\[\]]+)[)\]]")
+# The shortest text whose place inside a longer one says anything: of a string the row's own
+# label names, and of another row's value, which says nothing of this one.
+_NAMED_FLOOR, _OTHER_FLOOR = 4, 8
+
+
+def _runs_over_a_string(label: str, value: str, others: Iterable[str]) -> bool:
+    """Whether a table row's value runs on, by letters or digits, over a string of its own report.
+
+    The string is one the row's ``label`` names in brackets, or the whole value of
+    another row (``others``), written in the same case: the value may then be
+    several strings stored without a gap. A sign and no proof, so such a row is left
+    to the bundle and called nothing. Over a name in the label only a letter counts:
+    a digit writes a size or a version of what is named (``AES256``). Another row's
+    value counts from eight characters on, since a shorter one is a word that longer
+    names hold (``admin``), and only where the text
+    runs into its first letter or digit: a value that begins with another's is as
+    often a longer name of the same kind (a key ``Run`` and a key ``RunOnce``), and
+    one that opens with a separator stands behind a name by its own form (``.exe``).
+    """
+    text = str(value or "").strip()
+    lowered = text.lower()
+
+    def _inside(string: str, floor: int) -> bool:
+        return len(string) >= floor and inside_a_longer_token(string, lowered)
+
+    for named in {found.strip() for found in _NAMED_IN_BRACKETS.findall(str(label or ""))}:
+        if _inside(named, _NAMED_FLOOR) and any(
+            before.isalpha() or after.isalpha() for before, after in _beside_each(named, text)
+        ):
+            return True
+    return any(
+        other[:1].isalnum()
+        and _inside(other, _OTHER_FLOOR)
+        and any(before.isalnum() for before, _after in _beside_each(other, text))
+        for other in {str(other or "").strip() for other in others}
+    )
+
+
+def _beside_each(string: str, text: str) -> Iterator[tuple[str, str]]:
+    """The characters before and after each place ``text`` holds ``string``, ``""`` at an end."""
+    at = text.find(string)
+    while at != -1:
+        end = at + len(string)
+        yield text[at - 1 : at] if at else "", text[end : end + 1]
+        at = text.find(string, at + 1)
+
+
+def _left_out_lines(carried: int, matched: int, several: int, what: str) -> list[str]:
+    """:func:`_left_out_rows`, and the rows left out by :func:`_runs_over_a_string`, one line
+    each; none where no row is."""
+    lines = [_left_out_rows(carried, matched, what)] if carried or matched else []
+    if several:
+        one = several == 1
+        lines.append(
+            f"{several} further {what}{'' if one else 's'} {'is' if one else 'are'} not printed "
+            f"here: {'its value' if one else 'the value of each'} holds, inside a longer run of "
+            f"text, a string its label or another row names; the bundle lists "
+            f"{'it' if one else 'each'}."
+        )
+    # A line of its own each, as Markdown reads one.
+    return [lines[0], "", lines[1]] if len(lines) == 2 else lines
 
 
 def _left_out_rows(carried: int, matched: int, what: str) -> str:
@@ -1889,7 +1955,7 @@ class _Analyst:
             )
         )
         shown = ", ".join(
-            f"{_code_span(self.ctx.plain(_one_line(name)))} {entropy:.2f}"
+            f"{_code_span(self.ctx.plain(str(name)))} {entropy:.2f}"
             + (" (high entropy)" if entropy > _HIGH_ENTROPY else "")
             for name, _, _, entropy in rows
         )
@@ -2164,42 +2230,37 @@ class _Analyst:
             blocks.extend(self._subsection("6.1", "Protocol and endpoints", prose, protocol))
         if ta is not None and ta.configuration:
             body = [_row("Key", "Value", "How obtained"), _divider(3)]
-            carried = matched = 0
+            carried = matched = several = 0
+            others = self._table_values()
             for index, item in enumerate(ta.configuration, start=1):
                 # A row that cites nothing, or whose value none of its cited
                 # entries holds whole, is the bundle's, which prints it with the
-                # finding (T-555), and so is one inside a longer run never asked;
-                # one kept after the run was shown is printed with its mark. The
-                # IOC table's state of each value stays. A row whose text is a
+                # finding (T-555); one a cited entry holds inside a longer run is
+                # printed as any other. The IOC table's state of each value stays. A
+                # row whose text is a
                 # flagged sentence's is the bundle's too, and is counted by whether
                 # it carries the finding itself (T-844).
-                inside = ctx.config_inside.get(index)
-                numbered = (
-                    index in ctx.config_findings or index in ctx.config_unheld or inside is False
-                )
+                numbered = index in ctx.config_findings or index in ctx.config_unheld
                 if numbered or self._flagged_whole(item.key) or self._flagged_whole(item.value):
                     if numbered or self._carries_finding(item, item.key, item.value):
                         carried += 1
                     else:
                         matched += 1
                     continue
+                if _runs_over_a_string(item.key, item.value, others):
+                    several += 1
+                    continue
                 body.append(
                     _row(
                         self._cell(item.key),
-                        self._line(item.value, item.evidence_refs)
-                        + ctx.publish_state(item.value)
-                        + (
-                            f" _({inside_a_token_kept(index not in ctx.config_run_unshown)})_"
-                            if inside
-                            else ""
-                        ),
+                        self._line(item.value, item.evidence_refs) + ctx.publish_state(item.value),
                         item.how_obtained,
                     )
                 )
-            if carried or matched:
-                said = _left_out_rows(carried, matched, "configuration row")
-                # Every row the bundle's: the line alone, with no empty table.
-                body = [*body, "", said] if len(body) > 2 else [said]
+            said = _left_out_lines(carried, matched, several, "configuration row")
+            if said:
+                # Every row the bundle's: the lines alone, with no empty table.
+                body = [*body, "", *said] if len(body) > 2 else said
             blocks.extend([_subheading("6.2", "Configuration"), "", *body, ""])
         if ta is not None and (ta.commands or ta.cli_flags):
             body = []
@@ -2554,7 +2615,7 @@ class _Analyst:
         export the value.
         """
         from malspark.reporting.renderers.stix_renderer import publishes
-        from malspark.reporting.stated_host_values import identifier_values
+        from malspark.reporting.stated_host_values import ends_not_marked, identifier_values
 
         report, ctx = self.report, self.ctx
         rows: list[tuple[str, str, str]] = []
@@ -2580,6 +2641,7 @@ class _Analyst:
                 for part in (
                     ctx.context(ioc),
                     origin,
+                    ends_not_marked(ioc.published),
                     f"recovered by {ctx.recovered(ioc)}" if ioc.recovered_by else "",
                     _observed_cell(ioc.observed_in, ctx),
                 )
@@ -2591,7 +2653,8 @@ class _Analyst:
             rows.append((ctx.value(ioc.type), value, role or "-"))
         identifiers = list(self.ta.host_identifiers) if self.ta is not None else []
         answers = _identifier_answers(report)
-        carried = matched = 0
+        carried = matched = several = 0
+        others = self._table_values()
         values = identifier_values(identifiers, report)
         for index, item in enumerate(identifiers, start=1):
             answer = answers[index - 1] if index <= len(answers) else ""
@@ -2600,17 +2663,12 @@ class _Analyst:
             if stated.strip().lower() in seen or publishes(answer):
                 continue
             # A row that cites nothing, or whose value none of its cited entries
-            # holds whole, is the bundle's, which prints it with the finding (T-555),
-            # and so is one inside a longer run never asked; one kept after the run
-            # was shown is printed with its mark. A row whose value is a flagged
+            # holds whole, is the bundle's, which prints it with the finding (T-555);
+            # one a cited entry holds inside a longer run is printed as any other. A
+            # row whose value is a flagged
             # sentence's text is the bundle's too, and is counted by whether it
             # carries the finding itself (T-844).
-            inside = ctx.identifier_inside.get(index)
-            numbered = (
-                index in ctx.identifier_findings
-                or index in ctx.identifier_unheld
-                or inside is False
-            )
+            numbered = index in ctx.identifier_findings or index in ctx.identifier_unheld
             if numbered or self._flagged_whole(item.value):
                 if numbered or self._carries_finding(
                     item, item.kind, *([item.purpose] if item.purpose.strip() else [])
@@ -2619,6 +2677,9 @@ class _Analyst:
                 else:
                     matched += 1
                 continue
+            if _runs_over_a_string(item.kind, stated, others):
+                several += 1
+                continue
             seen.add(stated.strip().lower())
             role = self._line(item.purpose, item.evidence_refs) if item.purpose.strip() else "-"
             state = ctx.publish_state(stated).strip()
@@ -2626,11 +2687,6 @@ class _Analyst:
             role += (
                 f" _({_inline_safe(said, pipes=False, plain=ctx.plain)}"
                 + (f"; {state[1:-1]}" if state else "")
-                + (
-                    f"; {inside_a_token_kept(index not in ctx.identifier_run_unshown)}"
-                    if inside
-                    else ""
-                )
                 + ")_"
             )
             rows.append((self._cell(item.kind), ctx.plain(_one_line(stated)), role))
@@ -2642,8 +2698,9 @@ class _Analyst:
             for kind, value, role in rows:
                 lines.append(_row(kind, _code_span(value), role))
             lines.append("")
-        if carried or matched:
-            lines.extend([_left_out_rows(carried, matched, "host identifier row"), ""])
+        said_out = _left_out_lines(carried, matched, several, "host identifier row")
+        if said_out:
+            lines.extend([*said_out, ""])
         if recorded:
             # Named by the source the indicator table records for each (T-780).
             count = sum(recorded.values())
@@ -2674,6 +2731,16 @@ class _Analyst:
             ]
         )
         return lines
+
+    def _table_values(self) -> list[str]:
+        """The value of every configuration and identifier row, as the tables state it."""
+        ta = self.ta
+        if ta is None:
+            return []
+        return [
+            *(str(row.value) for row in ta.configuration),
+            *(str(row.value) for row in ta.host_identifiers),
+        ]
 
     def _rules(self) -> list[str]:
         """Each drafted rule by name and what checking it against the sample found.
@@ -2813,6 +2880,7 @@ class _Analyst:
     # -- 10. ATT&CK --------------------------------------------------------
 
     def attack(self) -> str:
+        from malspark.extractors.capability_matrix import tactic_names
         from malspark.reporting.renderers.markdown import _is_mbc_id, _tactic_key
 
         report = self.report
@@ -2840,6 +2908,7 @@ class _Analyst:
         rows: list[str] = []
         seen: set[str] = set()
         held: list[str] = []
+        names = tactic_names(report)
         # The reasons this page shortens to fit, counted as each is cut (``_held``, ``_status``).
         self.shortened = 0
         for cell in sorted(report.capability_matrix, key=_tactic_key):
@@ -2850,7 +2919,7 @@ class _Analyst:
                 held.append(self._held(cell))
                 continue
             claim = str(cell.evidence[0]) if cell.evidence else ""
-            tactic = cell.tactic_name or cell.tactic or "-"
+            tactic = names.get(cell.tactic) or cell.tactic_name or cell.tactic or "-"
             rows.append(
                 _row(
                     _one_line(tactic),
@@ -2872,7 +2941,9 @@ class _Analyst:
             claim = str(mapping.evidence_quotes[0]) if mapping.evidence_quotes else ""
             rows.append(
                 _row(
-                    _one_line(mapping.tactic_name or mapping.tactic or "-"),
+                    _one_line(
+                        names.get(mapping.tactic) or mapping.tactic_name or mapping.tactic or "-"
+                    ),
                     tid,
                     _one_line(mapping.technique_name),
                     self._procedure(claim, _EV_RE.findall(" ".join(mapping.evidence_quotes)), tid)
@@ -3079,6 +3150,9 @@ class _Analyst:
     # -- 11. limitations ---------------------------------------------------
 
     def limitations(self) -> str:
+        from malspark.reporting.claim_coverage import counted_not_printed
+        from malspark.reporting.limitation_inventory import undiscussed_sentence
+
         report, ctx = self.report, self.ctx
         said: list[str] = []
         if report.verdict_not_assessed:
@@ -3106,13 +3180,10 @@ class _Analyst:
         sent = self._left_the_machine()
         if sent:
             said.append(sent)
-        undiscussed = len(getattr(report, "claims_not_discussed", None) or [])
+        undiscussed = list(getattr(report, "claims_not_discussed", None) or [])
         if undiscussed:
-            said.append(
-                f"{undiscussed} analyst claim{'s' if undiscussed != 1 else ''} in force "
-                f"{'are' if undiscussed != 1 else 'is'} not discussed in this report and "
-                f"{'are' if undiscussed != 1 else 'is'} printed whole in the bundle."
-            )
+            counted = sum(map(counted_not_printed, undiscussed))
+            said.append(undiscussed_sentence(len(undiscussed), counted))
         composed = self.ta.analyst_limitations if self.ta is not None else None
         if composed is not None:
             # The composer's scoped paragraph, then every sentence of the
@@ -3155,10 +3226,12 @@ class _Analyst:
         """Section 11 of a report that holds the limitations inventory: each row of it that
         states a limit, one line each from the inventory's own templates, then the
         composer's paragraph and the platform's verdict and degraded-run sentences."""
+        from malspark.reporting.claim_coverage import counted_not_printed
         from malspark.reporting.limitation_inventory import LIST_LABEL, printed_rows
 
         report = self.report
         ctx = self.ctx
+        undiscussed = list(getattr(report, "claims_not_discussed", None) or [])
         # A tool's name, a sandbox's section name, a reason the run recorded and an
         # entry the row names are each written by the inline rule, as the bundle
         # writes them; the template's citations become notes.
@@ -3167,7 +3240,8 @@ class _Analyst:
             quote=lambda text: f'"{ctx.value(" ".join(str(text).split()))}"',
             name=ctx.value,
             entry=lambda held: ctx.value(held, pipes=True),
-            claims_not_discussed=len(getattr(report, "claims_not_discussed", None) or []),
+            claims_not_discussed=len(undiscussed),
+            claims_counted=sum(map(counted_not_printed, undiscussed)),
         )
         lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), ""]
         # What left this machine, from the run's own disclosure record: a row of the list,
@@ -3340,6 +3414,13 @@ class _Analyst:
             kept.append(sentence)
         return " ".join(kept), left
 
+    def _ruled_on_no_import(self) -> dict[str, list[dict[str, Any]]]:
+        """The rules of each technique of the ATT&CK section whose rules all matched no import."""
+        static = self.report.static
+        ruled = rules_on_no_import(static.api_technique_hits if static else ())
+        cells = {cell.technique_id for cell in self.report.capability_matrix}
+        return {tid: rules for tid, rules in ruled.items() if tid in cells}
+
     def _statements(self) -> tuple[list[str], int]:
         """The analysts' statements of the ATT&CK section's rule-matched techniques that add a
         value: each fact once, so one whose values the report already prints is left out.
@@ -3352,10 +3433,7 @@ class _Analyst:
         from malspark.reporting.renderers.markdown import _is_mbc_id, _tactic_key
 
         report = self.report
-        hits = list(report.static.api_technique_hits) if report.static else []
-        by_tid: dict[str, list[dict[str, Any]]] = {}
-        for hit in hits:
-            by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(hit)
+        ruled = self._ruled_on_no_import()
         # A value section 11's measured list names is named there, not discussed (T-601).
         have = set(_VALUE.findall("\n".join(self.described(self.written))))
         named = self._named()
@@ -3364,14 +3442,11 @@ class _Analyst:
         out: list[str] = []
         left = 0
         for cell in sorted(report.capability_matrix, key=_tactic_key):
-            rules = by_tid.get(cell.technique_id) or []
-            if _is_mbc_id(cell.technique_id) or not rules:
-                continue
             # The statements the single-file report prints are these techniques'
-            # only (``_resolved_only_lines``); every other cell's statements are
+            # only (``_no_import_lines``); every other cell's statements are
             # stored and printed nowhere, so the report gains no text here that
             # the single-file report did not print.
-            if not all(_resolved_only(hit) for hit in rules):
+            if _is_mbc_id(cell.technique_id) or cell.technique_id not in ruled:
                 continue
             for number, statement in enumerate(cell.statements, 1):
                 written = _LAYER_LABEL.sub("", str(statement), count=1)
@@ -3448,10 +3523,11 @@ class _Analyst:
                 if left
                 else "Every statement is in the bundle."
             )
+            ruled = [hit for rules in self._ruled_on_no_import().values() for hit in rules]
             lines.append(
-                "_What the analysts wrote naming a technique a rule matched only on names "
-                "resolved at runtime, where a statement names a value this report prints "
-                f"nowhere else. {said}_"
+                "_What the analysts wrote naming a technique a rule matched only on "
+                f"{names_apart(ruled, 'resolved at runtime')}, where a statement names a value "
+                f"this report prints nowhere else. {said}_"
             )
             lines.extend(["", *statements, ""])
         if report.references:

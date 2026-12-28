@@ -61,6 +61,7 @@ def _domain_spans(text: str) -> list[tuple[int, int, str]]:
 
 def _hits(blob: bytes) -> Iterator[_Hit]:
     """Every match ``iter_string_iocs`` makes, in its order, with its span in ``blob``."""
+    blob = S.without_der_tags(blob)
     for text, base, width in _runs(blob):
         encoded = text.encode("ascii", errors="ignore")
 

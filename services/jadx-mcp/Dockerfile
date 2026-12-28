@@ -22,20 +22,22 @@ ARG JRE_ARM64_TGZ_SHA256=14be1f35ebdbd1f6e8d57eb911a3ffb74d6d9aa255abc5daf2b1302
 ARG JADX_VERSION=1.5.6
 ARG JADX_ZIP_SHA256=545ea2be9c242511bc145755cf4bda2485ade42966e096f8b4d3da2a230e8974
 WORKDIR /opt
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) jre_arch=x64 tgz_sha256="${JRE_AMD64_TGZ_SHA256}" ;; \
         arm64) jre_arch=aarch64 tgz_sha256="${JRE_ARM64_TGZ_SHA256}" ;; \
         *) echo "temurin: no Linux runtime is pinned for ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
     esac && \
-    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'jre.tar.gz')" \
-        "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JRE_VERSION}%2B${JRE_BUILD}/OpenJDK21U-jre_${jre_arch}_linux_hotspot_${JRE_VERSION}_${JRE_BUILD}.tar.gz" && \
+    python3 /tmp/fetch.py \
+        "https://github.com/adoptium/temurin21-binaries/releases/download/jdk-${JRE_VERSION}%2B${JRE_BUILD}/OpenJDK21U-jre_${jre_arch}_linux_hotspot_${JRE_VERSION}_${JRE_BUILD}.tar.gz" jre.tar.gz && \
     echo "${tgz_sha256}  jre.tar.gz" | sha256sum -c - && \
     python3 -c "import tarfile; tarfile.open('jre.tar.gz').extractall('.', filter='data')" && \
     mv "jdk-${JRE_VERSION}+${JRE_BUILD}-jre" jre && \
     rm -f jre.tar.gz
 WORKDIR /opt/jadx
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'jadx.zip')" \
-        "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" && \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/skylot/jadx/releases/download/v${JADX_VERSION}/jadx-${JADX_VERSION}.zip" jadx.zip && \
     echo "${JADX_ZIP_SHA256}  jadx.zip" | sha256sum -c - && \
     python3 -c "import pathlib, sys, zipfile; pathlib.Path('jadx.jar').write_bytes(zipfile.ZipFile('jadx.zip').read(f'lib/jadx-{sys.argv[1]}-all.jar'))" "${JADX_VERSION}" && \
     rm -f jadx.zip && \

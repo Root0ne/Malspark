@@ -10,13 +10,22 @@ not a statement.
 
 from __future__ import annotations
 
+import random
+from types import SimpleNamespace
+
+import pytest
+
 from malspark.extractors.capability_matrix import (
     REPEATED_WORDS_SHARE,
     build_capability_matrix,
     independent_statements,
+    judge_questions,
+    normalised_statement,
+    repeats,
 )
 from malspark.reporting.renderers.markdown import _corroborated_words
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding
+from tests.linear_cost import assert_scales
 
 COPIED = "The sample persists by writing a shortcut into the Startup folder."
 
@@ -338,3 +347,59 @@ def test_the_same_text_from_two_layers_is_credited_alike_in_either_order() -> No
     two = independent_statements([("dynamic", COPIED), ("static", COPIED)])
 
     assert set(one[0]) == set(two[0]) and one[1] == two[1] == 1
+
+
+def _one_by_one(statements: list[tuple[str, str]]) -> tuple[list[str], int]:
+    """The rule written plainly: each statement compared with every kept one."""
+    written = [(layer, normalised_statement(text)) for layer, text in statements]
+    kept: list[str] = []
+    credited: set[str] = set()
+    for layer, key in sorted(written, key=lambda row: (-len(row[1].split()), row[1], row[0])):
+        if not any(repeats(key, longer) for longer in kept):
+            kept.append(key)
+            credited.add(layer)
+    layers = dict.fromkeys(layer for layer, _key in written)
+    return [layer for layer in layers if layer in credited], len(written) - len(kept)
+
+
+@pytest.mark.parametrize("words", [6, 14, 60])
+def test_the_count_is_the_one_a_comparison_with_each_gives(words: int) -> None:
+    draw = random.Random(words)
+    vocabulary = [f"w{n}" for n in range(words)]
+    for _ in range(150):
+        base = [draw.choices(vocabulary, k=draw.randint(1, 24)) for _ in range(6)]
+        statements = []
+        for _ in range(24):
+            said = list(draw.choice(base))
+            for _ in range(draw.randint(0, 3)):
+                said[draw.randrange(len(said))] = draw.choice(vocabulary)
+            begin = draw.randrange(len(said))
+            said = draw.choice([said, said[begin:], [*said, *said[:begin]]])
+            statements.append((draw.choice("abcd"), " ".join(said)))
+        assert independent_statements(statements) == _one_by_one(statements)
+
+
+def test_a_technique_named_by_many_claims_is_put_to_the_judge_in_linear_time() -> None:
+    def reports(size: int) -> dict[str, object]:
+        def claim(at: int) -> SimpleNamespace:
+            return SimpleNamespace(
+                claim=f"The sample writes value v{at} beside key k{at} at address {at * 7919:#x}.",
+                evidence_ref="ev_0001",
+                technique_id="T1055",
+                technique_id_valid=True,
+            )
+
+        return {
+            f"a{layer}": SimpleNamespace(
+                agent_id=f"a{layer}",
+                domain=f"a{layer}",
+                claims=[claim(at) for at in range(layer, size, 4)],
+                findings=[],
+            )
+            for layer in range(4)
+        }
+
+    ledger = [SimpleNamespace(id="ev_0001", tool="strings", ok=True, structured={"rows": []})]
+    (question,), _ = judge_questions({"objects": []}, reports(40), ledger=ledger)
+    assert question.roots.startswith("4 layers")
+    assert_scales(reports, 400, lambda isrs: judge_questions({"objects": []}, isrs, ledger=ledger))

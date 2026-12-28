@@ -620,6 +620,11 @@ class TestTheReport:
         # of the methodology of the stored shape.
         # The Markdown re-pinned when a written summary with an empty list of actions came to be
         # said to recommend none: the recommendations of the stored shape.
+        # Re-pinned when a published row came to name the entries that hold its value: three
+        # rows of the rich and hostile shapes, their MISP comments and the build's record.
+        # Re-pinned when a line ending inside a value printed as code came to be written
+        # ``\n`` where it showed as a space: every code span of the hostile Markdown whose
+        # value holds one, and nothing else of it.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the
@@ -641,6 +646,28 @@ class TestTheReport:
 
         assert report.model_dump(mode="json") == golden["dump"]
         assert MarkdownRenderer().render(report) == golden["markdown"]
+
+    @pytest.mark.parametrize(
+        ("answer", "shown"),
+        [
+            ("It runs `cmd.exe /c\ndel x` once.", "`cmd.exe /c del x`"),
+            ("It runs `cmd.exe /c\r\ndel x` once.", "`cmd.exe /c del x`"),
+            ("It does:\n```\npush 1\ncall f\n```\nthen ends.", "` push 1 call f `"),
+        ],
+        ids=["wrapped-span", "wrapped-by-two", "fenced-block"],
+    )
+    def test_a_line_end_in_a_span_of_the_answer_is_a_space(self, answer: str, shown: str) -> None:
+        # The model wrapped its own line there: no character of a sample's value.
+        report = _report()
+        report.question_answers = [
+            QuestionAnswer(question="What is it?", outcome="partial", answer=answer)
+        ]
+
+        markdown = MarkdownRenderer().render(report)
+
+        section = markdown[markdown.index("## Questions") : markdown.index("\n## 1. ")]
+        assert shown in section
+        assert "\\n" not in section
 
     @pytest.mark.parametrize("hostile", HOSTILE_TEXTS)
     @pytest.mark.parametrize("where", ["answer", "question"])

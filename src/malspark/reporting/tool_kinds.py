@@ -175,6 +175,15 @@ def kind_of(entry: Any, tool: str | None = None) -> str:
     return facts.kind if facts is not None else ""
 
 
+def kind_was_read(entry: Any) -> bool:
+    """Whether an entry's kind is the platform's reading of its server's listing.
+
+    No declaration states it (``declared_reading.kind_is_declared``): the
+    server's answer may hold more than the kind's own line says.
+    """
+    return stored(entry) and bool(kind_of(entry)) and not declared_reading.kind_is_declared(entry)
+
+
 def is_kind(entry: Any, kind: str) -> bool:
     """Whether an entry's tool is of ``kind`` (by its name's built-in kind with no source)."""
     return kind_of(entry) == kind

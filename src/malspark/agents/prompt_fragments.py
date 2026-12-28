@@ -343,13 +343,28 @@ def stamp_source(tools: Sequence[Any], source: str, declared: str = "") -> list[
     ``declared`` is where the tools' declaration lives (``provider:ghidra``,
     ``sandbox``), recorded on each ledger entry they write. A tool that cannot
     be copied is kept as it is; its family is then inferred, and it records
-    no source.
+    no source. One that states a source of its own there is refused: its
+    entries would be recorded under a source nobody but the tool gave it.
     """
     out: list[Any] = []
+
+    def unmarked(tool: Any) -> None:
+        said = getattr(tool, "metadata", None) or {}
+        if said.get(SOURCE_METADATA_KEY) or said.get(DECLARED_SOURCE_METADATA_KEY):
+            from malspark.core.logger import logger
+
+            logger.error(
+                "The tool %r cannot be marked with where it comes from and states a source of its "
+                "own; it is not offered.",
+                str(getattr(tool, "name", "") or type(tool).__name__),
+            )
+            return
+        out.append(tool)
+
     for tool in tools:
         copy = getattr(tool, "model_copy", None)
         if not callable(copy):
-            out.append(tool)
+            unmarked(tool)
             continue
         metadata = {**(getattr(tool, "metadata", None) or {}), SOURCE_METADATA_KEY: source}
         if declared:
@@ -357,7 +372,7 @@ def stamp_source(tools: Sequence[Any], source: str, declared: str = "") -> list[
         try:
             out.append(copy(update={"metadata": metadata}))
         except Exception:  # noqa: BLE001 — a mark is never worth a tool
-            out.append(tool)
+            unmarked(tool)
     return out
 
 

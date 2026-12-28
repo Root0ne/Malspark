@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -20,8 +21,11 @@ from langchain_core.runnables import RunnableLambda
 from langchain_core.tools import StructuredTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
 
+from malspark.agents import base_agent
 from malspark.agents.base_agent import BaseAnalyst, cap_in_force, turn_held_cap
+from malspark.llm import context_window
 from malspark.llm.context_window import OutputCap, record_built_cap
+from malspark.llm.fallback import ADMISSION_KEY, FallbackChatModel
 
 BUILT = 32768
 HELD = 40
@@ -112,6 +116,41 @@ class TestALoopTurn:
         binding = RunnableLambda(lambda x: x).bind()
         assert turn_held_cap(binding, MagicMock()) is None
         assert turn_held_cap(None, MagicMock()) is None
+
+
+class TestAModelThatTakesNoCapOfItsOwn:
+    """Its turns cannot be held, and their admission reaches the model behind them all the same."""
+
+    def _bound(self, llm: Any, monkeypatch: pytest.MonkeyPatch) -> Any:
+        monkeypatch.setattr(context_window, "_per_call_cap_field", lambda _llm: None)
+        return base_agent._loop_binding(RunnableLambda(lambda x: x).bind(), llm)
+
+    def test_a_model_list_is_handed_each_turn_s_admission(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        llm = FallbackChatModel()
+        binding = self._bound(llm, monkeypatch)
+        assert binding is not None
+        assert not base_agent._holds_a_turn(binding, llm)
+        admission = object()
+        monkeypatch.setattr(base_agent, "current_admission", lambda: admission)
+        base_agent._hold_the_turn(binding, llm, None)
+        assert binding.kwargs == {ADMISSION_KEY: admission}
+
+    def test_the_ceiling_is_told_the_turn_cannot_be_held(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        analyst = _Analyst(FallbackChatModel())
+        binding = self._bound(analyst.llm, monkeypatch)
+        with patch.object(BaseAnalyst, "_spend_admits", return_value=None) as admits:
+            refresh = analyst._run_state_refresher(None, None, 0.0, held_binding=binding)
+            refresh({"messages": [HumanMessage(content="t")]})
+        assert admits.call_args.kwargs["holdable"] is False
+
+    def test_a_model_that_reads_no_admission_has_no_binding(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        assert self._bound(_HeldModel(), monkeypatch) is None
 
 
 class TestTheKeptTurnIsCheckedAgainstItsOwnHold:

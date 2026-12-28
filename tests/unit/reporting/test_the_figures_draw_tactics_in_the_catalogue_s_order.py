@@ -2,8 +2,9 @@
 
 The ATT&CK update script writes each tactic's column position from the
 bundle's own matrix; the chain and the matrix place a tactic only by that
-position, under the platform's pinned name. A tactic the catalogue gives no
-position is never placed: it is counted as not drawn.
+position, under the name the report's rows give it, else the catalogue's. A
+tactic the catalogue gives no position is never placed: it is counted as not
+drawn.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ _BOLD_11 = {
     "Execution": 62.0,
     "Persistence": 72.4,
     "Privilege Escalation": 123.0,
-    "Defense Evasion": 103.0,
+    "Stealth": 45.0,
     "Defense Impairment": 126.6,
     "Credential Access": 111.0,
     "Discovery": 61.0,
@@ -54,7 +55,7 @@ _NORMAL_11 = {
     "Execution": 55.0,
     "Persistence": 65.0,
     "Privilege Escalation": 110.0,
-    "Defense Evasion": 94.0,
+    "Stealth": 39.2,
     "Defense Impairment": 115.0,
     "Credential Access": 101.0,
     "Discovery": 56.0,
@@ -115,12 +116,12 @@ class TestTheCatalogueCarriesTheOrder:
 
 
 class TestTheAccessor:
-    def test_it_follows_the_vendored_positions_under_the_pinned_names(self) -> None:
+    def test_it_follows_the_vendored_positions_under_the_catalogue_s_names(self) -> None:
         order = tactic_order()
         positions = _vendored_positions("enterprise")
         assert [tid for tid, _name in order] == sorted(positions, key=lambda t: positions[t])
         names = dict(order)
-        assert names["TA0005"] == "Defense Evasion"
+        assert names["TA0005"] == "Stealth"
         assert names["TA0004"] == "Privilege Escalation"
         assert names["TA0011"] == "Command and Control"
 
@@ -156,7 +157,7 @@ class TestTheFiguresPlaceATacticByItsPosition:
         assert chain is not None
         assert _texts(chain.content) == [
             "Reconnaissance",
-            "Defense Evasion",
+            "Stealth",
             "Defense Impairment",
             "Credential Access",
         ]

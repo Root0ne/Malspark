@@ -95,9 +95,18 @@ PUBLICATION_BY_VERDICT: dict[str, VerdictPublication] = {
 NOT_STATED_PUBLICATION = VerdictPublication(UNKNOWN_INDICATOR_TYPE, ANOMALOUS_ACTIVITY)
 
 
+_VERDICT_WORDS = {word.lower(): word for word in VERDICT_VALUES}
+
+
+def verdict_word(verdict: Any) -> str:
+    """The word of :data:`VERDICT_VALUES` ``verdict`` spells in any case; any other as written."""
+    said = str(verdict or "").strip()
+    return _VERDICT_WORDS.get(said.lower(), said)
+
+
 def publication_for(verdict: Any) -> VerdictPublication:
     """What ``verdict`` publishes (:data:`PUBLICATION_BY_VERDICT`); not stated for any other."""
-    return PUBLICATION_BY_VERDICT.get(str(verdict or "").strip(), NOT_STATED_PUBLICATION)
+    return PUBLICATION_BY_VERDICT.get(verdict_word(verdict), NOT_STATED_PUBLICATION)
 
 
 # The sample's own indicator's word per verdict, read off the one table.
@@ -123,7 +132,7 @@ INDICATOR_TYPES: frozenset[str] = frozenset(
 
 def indicator_type_for(verdict: Any) -> str:
     """What the sample's own indicator claims, for the verdict being published."""
-    return INDICATOR_TYPE_BY_VERDICT.get(str(verdict or "").strip(), UNKNOWN_INDICATOR_TYPE)
+    return INDICATOR_TYPE_BY_VERDICT.get(verdict_word(verdict), UNKNOWN_INDICATOR_TYPE)
 
 
 class SeverityVerdict(BaseModel):

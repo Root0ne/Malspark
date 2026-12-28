@@ -253,6 +253,7 @@ from malspark.agents.tool_fence import (
 )
 from malspark.core.logger import logger
 from malspark.core.spend import SpendCeilingStop
+from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import safe_answer_text, safe_finding_value
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
@@ -261,6 +262,7 @@ from malspark.pipeline.validation import (
     _MODIFIER_WORDS,
     _ROUTINE_NOUNS,
     _SUFFIXED_ADDRESS,
+    RECORDED_ONLY_CODES,
     EntryTexts,
     ValidationTally,
     Violation,
@@ -823,7 +825,9 @@ def _verbatim_passages(
     try:
         shown = verbatim_texts(report)
     except Exception as exc:  # noqa: BLE001 — the round asks of every other passage
-        logger.warning("section agreement: the verbatim texts were not read (%s).", exc)
+        logger.warning(
+            "section agreement: the verbatim texts were not read (%s).", fault_for_log(exc)
+        )
         if degradations is not None:
             degradations.append(
                 "The section agreement question was shown none of the texts the analyst "
@@ -7983,6 +7987,18 @@ def _rewrite_violations(
     ]
 
 
+def _asked_of_a_rewrite(
+    text: str, citable: Sequence[str], items: Any, entries: EntryTexts | None
+) -> list[Violation]:
+    """:func:`_rewrite_violations` but those only recorded (``validation.RECORDED_ONLY_CODES``),
+    which refuse no rewrite."""
+    return [
+        violation
+        for violation in _rewrite_violations(text, citable, items, entries)
+        if violation.code not in RECORDED_ONLY_CODES
+    ]
+
+
 def _in_row(statements: Sequence[str], index: int) -> tuple[str, ...]:
     """A rewrite finding's places, which name the rewrite alone, in the answer's row ``index``."""
     return tuple(
@@ -8002,7 +8018,8 @@ def rewrites_violations(
     """Each rewrite's prose findings, its row named in the path; a rewrite of a sentence
     the ledger's lines hold, among ``passages``, is told what becomes of it, and one of a
     sentence another row answers passing every check (:func:`_checked_rows`) asks nothing
-    more (T-600)."""
+    more (T-600). Of a rewrite no check refuses, a finding that is only recorded
+    (``validation.RECORDED_ONLY_CODES``) follows, once, and asks nothing."""
     by_id = {passage.id: passage for passage in passages}
     cut: dict[str, _Sentences] = {}
 
@@ -8035,6 +8052,21 @@ def rewrites_violations(
             for violation in rewritten
         ]
         out.extend(_told_the_end(passage, span[2] if span is not None else None, found, beside=own))
+    refused = {
+        index for index, _row, _of, own, rewritten, _span, _told in checked if own or rewritten
+    }
+    for index, row in _rows(payload):
+        if row.decision != "rewrite" or index in refused:
+            continue
+        out.extend(
+            replace(
+                violation,
+                path=f"sentences.{index}.rewrite",
+                statements=_in_row(violation.statements, index),
+            )
+            for violation in _rewrite_violations(row.rewrite, citable, items, entries)
+            if violation.code in RECORDED_ONLY_CODES
+        )
     return out
 
 
@@ -8737,7 +8769,7 @@ def _checked_rows(
     refuted: Refuted | None = None,
 ) -> tuple[list[_CheckedRow], set[tuple[str, int]]]:
     """Each row with the passage and the sentence it names, its own refusals
-    (:func:`_row_violations`) and its rewrite's (:func:`_rewrite_violations`); and the
+    (:func:`_row_violations`) and its rewrite's (:func:`_asked_of_a_rewrite`); and the
     sentences a row that passed every check answers, read over every row first: such an
     answer stands, and a refused row for the same sentence, before or after it, ends
     nothing and asks nothing more, in a closing passage as in any other (T-600). A row
@@ -8776,7 +8808,7 @@ def _checked_rows(
                 for answer in (_with_sentence(row, unit[2]) for unit in units)
             ]
         rewritten = (
-            _rewrite_violations(row.rewrite, citable, items, entries)
+            _asked_of_a_rewrite(row.rewrite, citable, items, entries)
             if row.decision == "rewrite"
             else []
         )
@@ -9966,7 +9998,7 @@ async def ask_section_agreement(
         logger.warning("section agreement: %s", said)
         return AgreementRound(summary=_shown_none(), tally=tally, degradations=[*_said(), said])
     except Exception as exc:  # noqa: BLE001 — a failed round leaves the report as written
-        logger.error("section agreement: the round failed (%s).", exc)
+        logger.error("section agreement: the round failed (%s).", fault_for_log(exc))
         said = f"The section agreement question was not answered ({type(exc).__name__})."
         return AgreementRound(summary=_shown_none(), tally=tally, degradations=[*_said(), said])
 
@@ -10143,7 +10175,7 @@ async def _ask(
         shown = _without_the_judge(AgreementRow.model_validate(payload["sentences"][0]), by_id)
         if _row_violations(shown, 0, by_id, _sentences):
             return False
-        return read.decision != "rewrite" or not _rewrite_violations(
+        return read.decision != "rewrite" or not _asked_of_a_rewrite(
             shown.rewrite, citable, items, evidence_texts
         )
 
@@ -10178,7 +10210,7 @@ async def _ask(
         logger.warning("section agreement: %s", failed)
         payload, violations, retries = None, [], 0
     except Exception as exc:  # noqa: BLE001 — a failed call answers nothing
-        logger.error("section agreement: the round failed (%s).", exc)
+        logger.error("section agreement: the round failed (%s).", fault_for_log(exc))
         failed = f"The section agreement question was not answered ({type(exc).__name__})."
         payload, violations, retries = None, [], 0
     stands = ""
@@ -10328,11 +10360,15 @@ def _no_turn_left(
     """``violations``, the refusals of the round's last answer, each refusing a row of
     ``payload`` saying that no turn was left to answer it (``said``) and naming the passage and the
     sentence the row was about, so a row the model raised that code refused is not lost
-    without a record (T-717). Any other finding as it was."""
+    without a record (T-717). Any other finding as it was, and one that is only
+    recorded, which refuses nothing."""
     raw = payload.get("sentences") if isinstance(payload, dict) else None
     rows = raw if isinstance(raw, list) else []
     out: list[Violation] = []
     for violation in violations:
+        if violation.code in RECORDED_ONLY_CODES:
+            out.append(violation)
+            continue
         found = _ROW_PATH.match(violation.path)
         row = rows[int(found.group(1))] if found and int(found.group(1)) < len(rows) else None
         sentence = str(_field(row, "sentence") or "").strip() if row is not None else ""
@@ -10480,7 +10516,9 @@ def record_verbatim_unseen(report: MalwareReport) -> None:
     try:
         printed = {text_digest(t.text) for t in verbatim_texts(report) if t.text.strip()}
     except Exception as exc:  # noqa: BLE001 — a count never costs the report
-        logger.warning("section agreement: the printed verbatim texts were not read (%s).", exc)
+        logger.warning(
+            "section agreement: the printed verbatim texts were not read (%s).", fault_for_log(exc)
+        )
         said = (
             "The verbatim texts the analyst report prints were not counted against those the "
             f"section agreement question was shown ({type(exc).__name__})."

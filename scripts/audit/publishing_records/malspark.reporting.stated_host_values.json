@@ -2,7 +2,7 @@
  "entries": [
   {
    "function": "malspark.reporting.stated_host_values:benign_reason",
-   "condition": "why the declared catalogue calls a host value every Windows host's, asked of an analysis row, of a Sigma selection's value and of a path of the file's text: a key or value every installation has, a service's key or a settings subkey exactly one level below it, a path made only of drives, names Windows gives its own folders and a profile name, a file Windows ships in its folder, Windows' own name (a service by its list's criterion, a service Microsoft ships as part of Windows), and the sample as the sandbox holds it",
+   "condition": "why the declared catalogue calls a host value every Windows host's, asked of an analysis row, of a Sigma selection's value and of a path of the file's text: a key or value every installation has, a service's key or a settings subkey exactly one level below it, a path made only of drives, names Windows gives its own folders and a profile name, a file Windows ships in its folder, Windows' own name (a service by its list's criterion, a service Microsoft ships as part of Windows), and the sample as the sandbox holds it; a path is read past what opens it and no log writes, and one under an environment name the catalogue does not know is said to be read past that name",
    "basis": [
     "the value and its vocabulary kind",
     "the declared catalogue data/host_benign_locations_v1.json",
@@ -11,9 +11,10 @@
    "test": [
     "tests/unit/reporting/test_a_location_every_host_has_is_refused_on_every_route.py::TestAServiceSubkey::test_is_refused_in_every_spelling_for_both_registry_kinds",
     "tests/unit/reporting/test_a_location_every_host_has_is_refused_on_every_route.py::TestTheNameMatchingBranchSaysWhatItFound::test_one_wording_for_every_value_it_answers",
-    "tests/unit/reporting/test_a_windows_service_is_refused_by_its_criterion_and_a_stated_service_builds_no_install_draft.py::TestTheRefusalSaysTheCriterion::test_a_listed_service_is_refused_in_the_criterion_s_words"
+    "tests/unit/reporting/test_a_windows_service_is_refused_by_its_criterion_and_a_stated_service_builds_no_install_draft.py::TestTheRefusalSaysTheCriterion::test_a_listed_service_is_refused_in_the_criterion_s_words",
+    "tests/unit/reporting/test_a_path_is_published_and_drafted_from_one_reading.py::TestTheReasonIsTrueOfTheValueAsWritten::test_an_unknown_environment_name_is_not_called_windows_own"
    ],
-   "text_digest": "1d3e35fd0e4fcdb93fc6f2134b7766bf78167eab8c95064e5071b231a8675135"
+   "text_digest": "3ab9ddc25c8292ee8849ba7b3faaaddd3019edf17430197ba5d6bcda99b6477f"
   },
   {
    "constant": "malspark.reporting.stated_host_values:SERVICE_KEY_REASON",
@@ -44,7 +45,7 @@
   },
   {
    "function": "malspark.reporting.stated_host_values:stated_refusal",
-   "condition": "why the rule refuses a host value the analysis states, printed in the identifier table, the analyst report and the full export list: the first of its checks that fails, a value no cited entry holds whole said by what the scan that wrote held_in found (with the count read and the count cited where the row cites more than are read), a stored row without that finding by what its record holds, a registry key or value that is a piece of a command and that no record settles in the words of a text held nowhere as the whole value, and a service row every earlier check lets through by the rule: a service is not published on the analysis's statement alone, since the statement does not tell a service the sample installed from one that already existed",
+   "condition": "why the rule refuses a host value the analysis states, printed in the identifier table, the analyst report and the full export list: the first of its checks that fails, a value no cited entry holds whole, or inside a longer run that is all it lacks (held_inside), said by what the scan that wrote held_in found (with the count read and the count cited where the row cites more than are read), a stored row without that finding by what its record holds, a registry key or value that is a piece of a command and that no record settles in the words of a text held nowhere as the whole value, and a service row every earlier check lets through by the rule: a service is not published on the analysis's statement alone, since the statement does not tell a service the sample installed from one that already existed",
    "basis": [
     "the row's kind, use and value",
     "held_in and unheld_as, written by stated_host_values.scan_cited",
@@ -62,7 +63,7 @@
   },
   {
    "constant": "malspark.reporting.stated_host_values:UNHELD_WORDS",
-   "condition": "the refusal of a stated host value no cited entry holds whole where the scan found it in a cited entry: whole only where the entry's answer repeats what its call asked for, or only where a cited read of a further detonation states that detonation's launch text, named with it (and, where the rest of the answer shows it, elsewhere only inside a longer run of text), only as bytes the entry's text writes, only inside a longer run of letters or digits, only between spaces, or somewhere not counted as the whole value",
+   "condition": "the refusal of a stated host value no cited entry holds whole where the scan found it in a cited entry: whole only where the entry's answer repeats what its call asked for, or only where a cited read of a further detonation states that detonation's launch text, named with it (and, where the rest of the answer shows it, elsewhere only inside a longer run of text), only as bytes the entry's text writes, only inside a longer run of letters or digits (a short value, a cut number, or a run only the entry's own call echoes), only between spaces, or somewhere not counted as the whole value",
    "basis": [
     "HostIdentifier.unheld_as, written by stated_host_values.scan_cited",
     "StatedHostValue.launches, each further detonation of the report's evidence index with its launch text"

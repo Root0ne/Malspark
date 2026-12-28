@@ -35,7 +35,7 @@
     "tests/unit/reporting/test_a_row_left_out_is_given_the_reason_its_row_gives.py::TestTheLineIsTrueOfTheRows::test_a_command_and_a_flag_row_matched_by_text_carry_no_finding",
     "tests/unit/reporting/test_a_row_left_out_is_given_the_reason_its_row_gives.py::TestTheLineIsTrueOfTheRows::test_a_row_that_carries_the_finding_under_its_own_citations"
    ],
-   "text_digest": "b227d5be403536b675bf526bc42f766e54a8260b5f1dfd7af6a26d6d1573681d"
+   "text_digest": "369c68afe53f0c4b242de4cc512c5b3371243d9407fdcdbdb228817e48a88d3c"
   },
   {
    "function": "malspark.reporting.renderers.analyst:_left_out_rows",

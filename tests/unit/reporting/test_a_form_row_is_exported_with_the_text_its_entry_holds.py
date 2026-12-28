@@ -62,7 +62,7 @@ def _ledger() -> list[Any]:
     ]
 
 
-def _built() -> MalwareReport:
+def _built(ledger: list[Any] | None = None) -> MalwareReport:
     return MalwareReportBuilder(
         file_hash="a" * 64,
         file_name="fixture.bin",
@@ -75,7 +75,7 @@ def _built() -> MalwareReport:
         discussion_history=[],
         final_decision="Malware",
         overall_confidence=0.8,
-        evidence_ledger=_ledger(),
+        evidence_ledger=ledger or _ledger(),
     ).build_deterministic()
 
 
@@ -126,6 +126,33 @@ class TestAFormRowCarriesItsEntrysText:
         reads = {read.entry: read for read in _built().second_source_reads or []}
         assert "RUNTIME.typePointers.NEXT" in reads["ev_0002"].holds
         assert "runtime.typepointers.next" not in reads["ev_0002"].holds
+
+
+class TestTheNetworkBlockWritesItTheSame:
+    """The network block, which the narrative reads, names the text the table does."""
+
+    # A name long and mixed enough to be scored as a generated host's.
+    _SCORED = "xkqzvbwjtrpl.QhzgTnvxkw"
+
+    def _names(self) -> dict[str, Any]:
+        sweep = {"iocs": [*_SWEEP["iocs"], {"kind": "domain", "value": self._SCORED}]}
+        ledger = [_entry(1, "iocs_from_file", json.dumps(sweep))]
+        network = _built(ledger).network
+        assert network is not None
+        return {name.fqdn: name for name in network.domains}
+
+    def test_a_form_row_is_written_as_its_entry_holds_it(self) -> None:
+        names = self._names()
+        assert {self._SCORED, "runtime.typePointers.next"} <= set(names)
+        assert not {self._SCORED.lower(), "runtime.typepointers.next"} & set(names)
+
+    def test_a_form_row_is_not_scored_as_a_host(self) -> None:
+        name = self._names()[self._SCORED]
+        assert (name.is_suspicious, name.reason, name.dga_score) == (False, None, None)
+
+    def test_a_host_keeps_its_folded_name_and_its_score(self) -> None:
+        name = self._names()[_HOST.lower()]
+        assert name.dga_score is not None
 
 
 class TestAHostKeepsItsReading:

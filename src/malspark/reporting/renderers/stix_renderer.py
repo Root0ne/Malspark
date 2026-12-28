@@ -116,7 +116,12 @@ from malspark.schemas.isr_models import (
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     is_judge_unconfirmed,
 )
-from malspark.schemas.judgement import indicator_type_for, publication_for
+from malspark.schemas.judgement import (
+    MALWARE_VERDICT,
+    indicator_type_for,
+    publication_for,
+    verdict_word,
+)
 from malspark.schemas.sandbox_report import (
     LINEAGE_STORED_MARKED_BY,
     PLACED_OUTSIDE,
@@ -125,7 +130,7 @@ from malspark.schemas.sandbox_report import (
     SAMPLE_TREE_KEY,
     TRAFFIC_PROCESS_KEY,
     ProcessTrees,
-    process_placement,
+    placement_by_task,
     sample_process_trees,
 )
 from malspark.schemas.stix_models import (
@@ -2122,7 +2127,7 @@ def report_types_for(verdict: str) -> list[str]:
     ("a broad characterization of a threat across multiple facets"), is the
     one that claims no malware instance.
     """
-    return ["malware"] if str(verdict or "") == "Malware" else ["threat-report"]
+    return ["malware"] if verdict_word(verdict) == MALWARE_VERDICT else ["threat-report"]
 
 
 def _published_ids(report: MalwareReport) -> dict[str, str]:
@@ -2844,9 +2849,9 @@ def reads_as_a_host_in_the_bytes(domain: Any) -> bool:
     means something in a byte image.
     """
     labels = str(domain or "").strip().split(".")
-    if len(labels) < 2 or not all(_LOWER_LABEL_RE.match(label) for label in labels):
+    if len(labels) < 2 or not all(_LOWER_LABEL_RE.fullmatch(label) for label in labels):
         return False
-    return _LAST_LABEL_RE.match(labels[-1]) is not None
+    return _LAST_LABEL_RE.fullmatch(labels[-1]) is not None
 
 
 def _mailbox_host_stands(value: Any, corroborated_by: str) -> bool:
@@ -3092,7 +3097,8 @@ def _evidence_reason(
     of the report model's identifier table, read by
     ``stated_host_values.read_stated``). It stands on the analysis's typing
     and on code's checks of it, value by value — a typed kind the export has
-    an object for, created or written, found whole in an entry the row cites,
+    an object for, created or written, found in an entry the row cites (whole,
+    or inside a longer run of text, which its answer then says),
     no template, not every host's, a verdict that publishes
     (``stated_host_values.stated_refusal``) — and on nothing else.
 
@@ -4011,6 +4017,8 @@ def judge_only_reason(
     asked_in: str = "",
     peer_asked_in: str = "",
     not_searched: str = "",
+    unread: int = 0,
+    read_in_part: bool = False,
 ) -> PublishAnswer:
     """The ``no:`` a judge value reads when no row and no tool answer holds it.
 
@@ -4021,7 +4029,10 @@ def judge_only_reason(
     so is a capture that holds it only among what a conversation asked its
     peer for (``peer_asked_in``, :func:`peers_asked_in`). Where the run kept no
     text of an answer (``not_searched``, the report's ``answers_not_searched``),
-    the search read the others, and the sentence says so.
+    the search read the others, and the sentence says so. So it does of the
+    indicators the sandbox's report counts and no signatures answer lists
+    (``unread``), where that report was not read for them, or was read for a
+    part of them (``read_in_part``).
     """
     if asked_in and peer_asked_in:
         unseen = (
@@ -4040,6 +4051,13 @@ def judge_only_reason(
         unseen = "no tool answer this report keeps holds it"
     if not_searched:
         unseen += f" (the text of {not_searched} was not kept)"
+    if unread:
+        counted = f"{unread} indicator{'' if unread == 1 else 's'} that no signatures answer lists"
+        unseen += (
+            f" ({counted} {'was' if unread == 1 else 'were'} not read for it)"
+            if read_in_part
+            else f" (the sandbox's report counts {counted})"
+        )
     return refused(
         f"named only by the judge's indicator; {unseen}, and no second source records it"
     )
@@ -4049,14 +4067,15 @@ def _answers_not_searched(report: Any) -> str:
     """The answers the run's whole-value search could not read, as ``ev_0002 (tool)`` each."""
     rows = [f"{eid} ({tool})" for eid, tool in _field(report, "answers_not_searched") or []]
     more = f" and {len(rows) - 5} more answers" if len(rows) > 5 else ""
-    return "; ".join(rows[:5]) + more
+    return ", ".join(rows[:5]) + more
 
 
 def listed_value_sightings(report: Any, kind: str, value: str) -> tuple[str, str]:
     """Where the run's tools saw a listed value, as the rule names it, and what was searched.
 
     ``(words, searched)``: the entries whose answer holds the value whole,
-    written ``ev_0002 (decompile_function)``, or ``""``; and whether the
+    written ``ev_0002 (decompile_function)``, a comma between two (a ";" parts
+    the reasons of an answer), or ``""``; and whether the
     search covered the run's whole ledger (the report's ``tool_sightings``,
     built at build time) or only the tool sections a stored report keeps,
     which :func:`search_found` names. A search that found nothing and had
@@ -4072,11 +4091,11 @@ def listed_value_sightings(report: Any, kind: str, value: str) -> tuple[str, str
         key = next((k for k in sighting_keys(kind, value) if k in stored), None)
         if key is not None:
             seen = [(str(eid), str(tool)) for eid, tool in stored[key]]
-            words = "; ".join(f"{eid} ({tool})" for eid, tool in seen)
+            words = ", ".join(f"{eid} ({tool})" for eid, tool in seen)
             read = bool(words or answers_the_search_reads(report))
             return words, SEARCHED_THE_RUN if read else SEARCHED_NO_ANSWER
     held = _section_sightings(report, searched_spelling(kind, value))
-    words = "; ".join(f"{ids} ({tool})" for ids, tool in held)
+    words = ", ".join(f"{ids} ({tool})" for ids, tool in held)
     read = bool(words or _tool_section_texts(report))
     return words, SEARCHED_THE_REPORT if read else SEARCHED_NO_SECTION
 
@@ -4219,7 +4238,7 @@ def _recorded_entries(report: Any, field: str, kind: str, value: str, *, as_foun
         return ""
     key = next((k for k in sighting_keys(kind, value) if k in recorded), "")
     form = "{} ({})" if as_found else "{} {}"
-    return "; ".join(form.format(eid, tool) for eid, tool in recorded.get(key) or [])
+    return ", ".join(form.format(eid, tool) for eid, tool in recorded.get(key) or [])
 
 
 def set_apart(report: Any, kind: str, value: str) -> str:
@@ -4231,7 +4250,7 @@ def set_apart(report: Any, kind: str, value: str) -> str:
     """
     queried = query_answers(report, kind, value, as_found=True)
     asked = peers_asked_in(report, kind, value, as_found=True)
-    return "; ".join(filter(None, [queried, asked and f"{ASKED_OF_A_PEER} in {asked}"]))
+    return " and ".join(filter(None, [queried, asked and f"{ASKED_OF_A_PEER} in {asked}"]))
 
 
 # What the rule says of a well-known benign name a published URL carries.
@@ -4545,6 +4564,7 @@ class _Placer:
     """
 
     def __init__(self, report: Any) -> None:
+        from malspark.reporting.detonation_marks import detonation_named
         from malspark.reporting.ledger_projection import FIRST_DETONATION
 
         dynamic = _field(report, "dynamic")
@@ -4558,8 +4578,14 @@ class _Placer:
             **{str(name): list(nodes or []) for name, nodes in kept.items()},
         }
         # A report that carries no ``detonation_trees`` places every record in
-        # the job's own, as it was written.
-        self._apart = bool(kept)
+        # the job's own, as it was written. One whose indicators were read from
+        # a further detonation's report, of which the ledger holds no answer,
+        # has no tree of it and its records marked: they are placed nowhere.
+        self._apart = bool(kept) or any(
+            detonation_named(_field(mark, "detonation")) not in ("", FIRST_DETONATION)
+            for record in _field(dynamic, "indicator_records") or []
+            for mark in _field(record, "observed_in") or []
+        )
         self._trees: dict[str, ProcessTrees] = {}
         self._images: dict[str, dict[str, bool]] = {}
         self._indicators: dict[tuple[str, str, str, str], str | None] = {}
@@ -4822,7 +4848,8 @@ def _host_records(report: Any) -> _HostRecords:
     record that names its writer only by a process name keeps its own
     sentence about the process name). A mark of no detonation's form names none: the
     record is the job's own detonation's. A report that carries no
-    ``detonation_trees`` places every record in the job's own, as it was
+    ``detonation_trees``, and no signature's indicator marked with a further
+    detonation, places every record in the job's own, as it was
     written. In a launched
     detonation the launcher is not the sample: the platform's launch record
     says which process is the launcher's, so a record of its process is placed
@@ -5017,6 +5044,23 @@ MADE_BY_WHOM: dict[str, str] = {
         "a script host naming the launcher, whose attribution is not established"
     ),
 }
+# The same kinds where the sentence speaks of more than one process.
+MADE_BY_SEVERAL: dict[str, str] = {
+    "outside": "processes outside the sample's process tree",
+    "launcher": "the launcher's processes",
+    "unlisted": "processes the report does not list",
+    "disputed": "processes whose lineage the report's two facts dispute",
+    "launcher_unsettled": (
+        "script hosts naming the launcher, whose attribution is not established"
+    ),
+}
+
+
+def _made_by_whom(kind: str, processes: int) -> str:
+    """The words for ``processes`` processes of one ``kind`` (:data:`MADE_BY_WHOM`)."""
+    return (MADE_BY_SEVERAL if processes > 1 else MADE_BY_WHOM)[kind]
+
+
 # Beside a name whose addresses more processes reached than it names
 # (``TrafficMakers.more``).
 MADE_BY_MORE = "; and by further processes each address it resolved to names"
@@ -5028,10 +5072,10 @@ def made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
     ``word`` writes each process name the sandbox wrote.
     """
     parts = []
-    for kind, whose in MADE_BY_WHOM.items():
+    for kind in MADE_BY_WHOM:
         named = [str(p) for p in (_field(makers, kind) or []) if str(p)]
         if named:
-            parts.append(f"{whose} ({', '.join(map(word, named))})")
+            parts.append(f"{_made_by_whom(kind, len(named))} ({', '.join(map(word, named))})")
     if not parts:
         return ""
     more = MADE_BY_MORE if _field(makers, "more") else ""
@@ -5070,10 +5114,10 @@ def name_made_by_reason(makers: Any, word: Callable[[str], str] = str) -> str:
     said: list[str] = []
     for one in sources:
         parts = []
-        for kind, whose in MADE_BY_WHOM.items():
+        for kind in MADE_BY_WHOM:
             named = [str(p) for p in (_field(one, kind) or []) if str(p)]
             if named:
-                parts.append(f"{whose} ({', '.join(map(word, named))})")
+                parts.append(f"{_made_by_whom(kind, len(named))} ({', '.join(map(word, named))})")
         if not parts:
             continue
         kind = _field(one, "source")
@@ -5169,7 +5213,11 @@ def disputed_flow_reason(
         parts.append(
             f"{', '.join(file_only)}, {FILE_ONLY_PROCESS_TEMPLATE.format(sandbox=sandbox)}"
         )
-    whose = "; and by ".join(parts) if names else MADE_BY_WHOM["disputed"]
+    whose = (
+        "; and by ".join(parts)
+        if names
+        else _made_by_whom("disputed", len(marked_only) + len(file_only))
+    )
     if reading is None:
         return FLOW_RULE + FLOW_COUNTED_SOME.format(whose=whose)
     processes = list(_field(reading, "processes") or [])
@@ -5268,8 +5316,9 @@ def _reading_clauses(
     clauses = []
     if placed:
         kinds = []
-        for kind, whose in MADE_BY_WHOM.items():
+        for kind in MADE_BY_WHOM:
             held = [p for p in placed if _field(p, "kind") == kind]
+            whose = _made_by_whom(kind, len(held))
             listed = [n for n in (_flow_process(p, every, word) for p in held) if n]
             if listed and names:
                 kinds.append(FLOW_LISTED.format(said=whose, processes=" and ".join(listed)))
@@ -5422,9 +5471,10 @@ def sandbox_row_kwargs(report: Any, kind: str, value: str, *, what: str = "it") 
         # decides, and the reason names the answer that holds it.
         return _listing_kwargs(report, kind, key, row)
     if kind == "url":
-        # A sandbox URL whose host is an address takes that address's facts.
+        # A sandbox URL whose host is an address takes that address's facts,
+        # where no record of the request names a process.
         host = url_address(value)
-        if _field(row, "source") == "sandbox" and host:
+        if _field(row, "source") == "sandbox" and host and not names_its_process(row):
             # Whose keep it is: the judge's URL itself, answered about its
             # host, or the judge's indicator on the address the URL stands on.
             own = ("url", _value_key("url", value)) in _judge_index(report)
@@ -5588,7 +5638,7 @@ def _address_made_by(
     flows as made by them, with no count of flows.
     """
     reading = _field(row, "flow_reading")
-    whose = MADE_BY_WHOM[kind]
+    whose = _made_by_whom(kind, len(names))
     if names and listed:
         whose = FLOW_LISTED.format(said=whose, processes=", ".join(map(word, names)))
     if reading is None:
@@ -5639,9 +5689,10 @@ def unplaced_traffic_reason(row: Any, kind: str, word: Callable[[str], str] = st
     clauses = []
     placed = _field(unplaced, "placed")
     parts = []
-    for made, whose in MADE_BY_WHOM.items():
+    for made in MADE_BY_WHOM:
         named = [str(p) for p in (_field(placed, made) or []) if str(p)]
         if named:
+            whose = _made_by_whom(made, len(named))
             parts.append(FLOW_LISTED.format(said=whose, processes=", ".join(map(word, named))))
     if parts:
         clauses.append(TRAFFIC_COUNTED_SOME.format(records=records, whose=" and by ".join(parts)))
@@ -5665,10 +5716,10 @@ def _request_makers(
     grammar of the sentence or the cell they stand in.
     """
     parts = []
-    for kind, whose in MADE_BY_WHOM.items():
+    for kind in MADE_BY_WHOM:
         named = [str(p) for p in (_field(makers, kind) or []) if str(p)]
         if named:
-            parts.append(f"{whose} ({', '.join(map(word, named))})")
+            parts.append(f"{_made_by_whom(kind, len(named))} ({', '.join(map(word, named))})")
     if not parts:
         return ""
     return by.join(parts) + (more if _field(makers, "more") else "")
@@ -5701,7 +5752,7 @@ REQUEST_NAMED_BESIDE = "; its records name {processes}, which does not settle wh
 REQUEST_AND = " and "
 REQUEST_MORE = " (and further processes)"
 # A process only a part of a view names (``NetworkURL.unplaced``).
-REQUEST_UNPLACED = "a process that could not be placed, as only part of {views} was read"
+REQUEST_UNPLACED = "{processes} that could not be placed, as only part of {views} was read"
 
 
 def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
@@ -5758,7 +5809,8 @@ def address_made_by(row: Any) -> str:
     if kind not in MADE_BY_WHOM or kind == "disputed":
         return REQUEST_NOT_ESTABLISHED
     named = [str(p) for p in _field(row, f"{kind}_processes") or [] if str(p)]
-    return f"{MADE_BY_WHOM[kind]} ({', '.join(named)})" if named else MADE_BY_WHOM[kind]
+    whose = _made_by_whom(kind, len(named))
+    return f"{whose} ({', '.join(named)})" if named else whose
 
 
 def _unplaced_makers(unplaced: Any) -> str:
@@ -5767,7 +5819,10 @@ def _unplaced_makers(unplaced: Any) -> str:
     if not processes:
         return ""
     views = _views_named([{"detonation": view} for view in _field(unplaced, "views") or [""]])
-    said = f"{REQUEST_UNPLACED.format(views=views)} ({', '.join(processes)})"
+    whose = REQUEST_UNPLACED.format(
+        processes="processes" if len(processes) > 1 else "a process", views=views
+    )
+    said = f"{whose} ({', '.join(processes)})"
     placed = _request_makers(_field(unplaced, "placed"), by=REQUEST_AND, more=REQUEST_MORE)
     more = REQUEST_MORE if _field(unplaced, "more") else ""
     return REQUEST_AND.join(filter(None, (placed, said))) + more
@@ -5781,9 +5836,9 @@ def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:
     a process the report does not list: an address by its reason
     (:func:`address_flow_reason`), a name or a URL by the processes its
     records name (``made_by``) where every one of them is such a process, and
-    a URL whose host is an address (:func:`url_address`) by that address's
-    row, as the rule's URL branch decides it: never by the URL row's own
-    records. Keyed as the rule keys a value (``ledger_projection.value_key``);
+    a URL whose host is an address (:func:`url_address`) and whose own records
+    name no process by that address's row, as the rule's URL branch decides
+    it. Keyed as the rule keys a value (``ledger_projection.value_key``);
     a row of the sample's tree, or of any other reason, is not in it.
     """
     out: dict[tuple[str, str], str] = {}
@@ -5797,13 +5852,22 @@ def unlisted_reasons(network: Any) -> dict[tuple[str, str], str]:
         for row in rows or []:
             key = _value_key(kind, _field(row, named))
             host = url_address(key) if kind == "url" else ""
-            if host and _field(row, "source") == "sandbox":
+            if host and _field(row, "source") == "sandbox" and not names_its_process(row):
                 why = out.get(("ip", _value_key("ip", host)), "")
             else:
                 why = unlisted_reason(kind, row)
             if why:
                 out.setdefault((kind, key), why)
     return out
+
+
+def names_its_process(row: Any) -> bool:
+    """Whether a request's own records say whose it is, or name a process that was not placed."""
+    return (
+        _field(row, "sample_process_tree") is True
+        or bool(url_made_by_reason(_field(row, "made_by")))
+        or bool(unplaced_traffic_reason(row, "url"))
+    )
 
 
 def _on_an_unpublished_address(url: Any, source: Any) -> bool:
@@ -7078,7 +7142,7 @@ def publish_answer(
     with it observed, which their launch text supplies, is refused, whoever
     recorded or named it (``launch_echo.launch_supplied_refusal``, read off
     ``report``, the report the row is of, which every call site passes; an
-    analysis row's cited holders, ``stated.held_in``, are its citations); then
+    analysis row's cited holders, ``stated.holders``, are its citations); then
     a file or stream value named by a name the platform gave a member of an archive it
     submitted is refused (``platform_names.platform_given_refusal``), which
     the analysis's route asks after its placement check instead. A row that
@@ -7121,7 +7185,7 @@ def publish_answer(
         report,
         kind,
         str(value or "").strip(),
-        cited=getattr(stated, "held_in", None) if stated is not None else None,
+        cited=stated.holders if stated is not None else None,
     )
     if supplied:
         return refused(supplied)
@@ -7553,15 +7617,20 @@ def judge_value_answer(
             sourced["seen_in"] = seen
         else:
             where = _searched_where(searched)
+            unread = _field(_field(report, "dynamic"), "indicators_unread") or 0
+            unread = unread if kind in HOST_KINDS else 0
+            in_part = bool(unread) and indicators_read_in_part(report)
             sourced["judge_only"] = (
                 judge_only_reason(
                     where,
                     query_answers(report, kind, text),
                     peers_asked_in(report, kind, text),
                     _answers_not_searched(report),
+                    unread,
+                    in_part,
                 )
                 if where == SEARCHED_THE_RUN
-                else judge_only_reason(where)
+                else judge_only_reason(where, unread=unread, read_in_part=in_part)
             )
     return publish_answer(
         kind,
@@ -7847,7 +7916,6 @@ _EXPORTED_KINDS: dict[tuple[str, str], str] = {
     ("process", "command_line"): "command",
     ("network-traffic", _USER_AGENT_PATH.lower()): "user_agent",
 }
-_HASH_PROPERTY_RE = re.compile(r"^hashes\.'([^']+)'$")
 
 
 @dataclass(frozen=True)
@@ -8019,9 +8087,9 @@ def shape_is_asked_the_rule(comparison: Any) -> bool:
 
 def _exported_kind(comparison: Any) -> tuple[str, str]:
     """The IOC table's kind for a comparison's path, and a digest's algorithm; ``("", "")``."""
-    digest = _HASH_PROPERTY_RE.match(comparison.prop)
+    digest = _ANY_HASH_PROPERTY_RE.match(comparison.prop)
     if comparison.object_type == "file" and digest:
-        return "hash", digest.group(1).upper()
+        return "hash", digest.group(2).upper()
     return _EXPORTED_KINDS.get((comparison.object_type, comparison.prop), ""), ""
 
 
@@ -8320,9 +8388,10 @@ SECOND_SOURCE = "a second source in this run records it"
 # How much of the token a value was cut out of a refusal quotes: what the
 # record keeps of it (``tools.strings.CUT_QUOTED``).
 _CUT_QUOTED = CUT_QUOTED
-# Why a value the sweep cut out of a longer token is refused, as a refusal's
-# first clause says it.
-CUT_REASON = "cut out of a longer string in the file, so not a whole value"
+# Why a value the sweep took out of a longer token is refused, as a refusal's
+# first clause says it: true of a fragment and of a whole path after ``NAME=``
+# alike, which the token's characters do not tell apart.
+CUT_REASON = "it stands inside a longer string in the file, so it is not known to be a whole value"
 
 
 def _quoted_token(token: str) -> str:
@@ -8647,6 +8716,8 @@ LEFT_ACT = "act"
 LEFT_OTHER = "other_process"
 LEFT_UNNAMED = "no_process"
 LEFT_UNREAD = "unread_answer"
+LEFT_UNLISTED = "unlisted_indicator"
+LEFT_ECHO = "call_echo"
 LEFT_OUT: dict[str, tuple[str, str]] = {
     LEFT_COMMAND: ("a command line", "which may only mention it"),
     LEFT_ACT: (
@@ -8659,7 +8730,16 @@ LEFT_OUT: dict[str, tuple[str, str]] = {
     ),
     LEFT_UNNAMED: ("a record", "which names no process the publish rule can read"),
     LEFT_UNREAD: ("an answer", "whose rows the publish rule cannot read"),
+    LEFT_UNLISTED: ("an indicator of a signature", "which no signatures answer of this run lists"),
+    LEFT_ECHO: (
+        "what its call was given",
+        "which its answer repeats (its other fields are not taken as a confirmation of it)",
+    ),
 }
+# Which indicator that is, where its process is of the sample's tree.
+UNLISTED_OF_THE_TREE = (
+    "an indicator of a signature that names a process of the sample's process tree"
+)
 # Why an entry whose kind can confirm a value does not where no claim cites it.
 UNCITED_HOLDER = "and an entry confirms a value only where a claim cites it"
 # How many records of one kind a reason names; it counts the rest.
@@ -8805,8 +8885,13 @@ def _mentioned_in_the_run(
     read = _memo(report, "entry_records", lambda: _entry_records(report, entries))
     only_in: list[tuple[str, str, str, frozenset[str]]] = []
     reads: list[tuple[str, str, str, bool, frozenset[str]]] = []
-    for entry, tool, standing, counted, left in read:
+    for entry, tool, standing, counted, left, entry_kind in read:
         entry_id = str(getattr(entry, "id", "") or "")
+        if _held(counted):
+            said, apart = _recorded_apart_from_its_call(
+                entry, None, _placer(report), entry_kind, _held
+            )
+            counted, left = said.lower(), {why: held.lower() for why, held in apart.items()}
         if _held(counted):
             if _echoed(entry):
                 continue
@@ -8823,13 +8908,14 @@ def _mentioned_in_the_run(
 
 def _entry_records(
     report: Any, entries: Sequence[Any]
-) -> list[tuple[Any, str, str, str, dict[str, str]]]:
-    """Each observing entry, its tool, its standing, its text that counts and the rest by why."""
+) -> list[tuple[Any, str, str, str, dict[str, str], str]]:
+    """Each observing entry, its tool, its standing, its text that counts, the rest by why, and
+    its kind."""
     from malspark.reporting.asked_names import without_asked
     from malspark.reporting.builder import evidence_index_row
 
     placer = _placer(report)
-    out: list[tuple[Any, str, str, str, dict[str, str]]] = []
+    out: list[tuple[Any, str, str, str, dict[str, str], str]] = []
     for entry in map(without_asked, entries):
         named = str(getattr(entry, "tool", "") or "")
         row = evidence_index_row(entry)
@@ -8848,6 +8934,7 @@ def _entry_records(
                 standing,
                 counted.lower(),
                 {why: held.lower() for why, held in left.items()},
+                kind,
             )
         )
     return out
@@ -9003,8 +9090,36 @@ _MAKING_CALL_RE = re.compile(
 )
 
 
+def _recorded_apart_from_its_call(
+    entry: Any, corpus: Any, placer: _Placer, kind: str, given: Callable[[str], bool]
+) -> tuple[str, dict[str, str]]:
+    """:func:`_recorded_text`, what the entry's answer only repeats of its call left out.
+
+    ``given`` says whether the call's arguments hold a value the caller asks
+    about; an answer to any other call is read as it is. What the answer holds
+    with the repeat and not without it is left out by :data:`LEFT_ECHO`.
+    """
+    text, left = _recorded_text(entry, corpus, placer, kind)
+    args = getattr(entry, "args", None)
+    if not args or not given("\n".join(_leaves(args)).lower()):
+        return text, left
+    counted, left = _recorded_text(entry, corpus, placer, kind, echo=False)
+    return counted, left if counted == text else {**left, LEFT_ECHO: text}
+
+
+def _less_its_call(record: Any, args: Any) -> Any:
+    """A record without what repeats the call's arguments at the place the call gives them
+    (``validation._without_call_echoes``); as it is where it cannot be walked."""
+    from malspark.pipeline.validation import _without_call_echoes
+
+    try:
+        return json.loads(_without_call_echoes(json.dumps(record, default=str), args))
+    except (ValueError, TypeError, RecursionError):
+        return record
+
+
 def _recorded_text(
-    entry: Any, corpus: Any, placer: _Placer, kind: str
+    entry: Any, corpus: Any, placer: _Placer, kind: str, *, echo: bool = True
 ) -> tuple[str, dict[str, str]]:
     """What an observing entry holds that can be a second source, and what it holds that cannot.
 
@@ -9019,7 +9134,8 @@ def _recorded_text(
     kind) is not known to number processes as the listing does: its row is left
     out only where the listing places its process outside the tree. An answer
     that is no record (prose, a decoder's text) is read whole. A text that stood
-    beside the answer is read by the same rules, apart from it.
+    beside the answer is read by the same rules, apart from it. ``echo`` false
+    reads a record without what it repeats of the entry's own call.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
 
@@ -9036,6 +9152,8 @@ def _recorded_text(
         records.append(json.loads(said))
     except (ValueError, RecursionError):
         prose = _written_strings(said)
+    if not echo:
+        records = [_less_its_call(record, args) for record in records]
 
     def _by_process(*stating: Any) -> bool:
         # Whether a row must name its process: the kind's rule, or that of the
@@ -9294,7 +9412,8 @@ def second_source_reads(
     only where it states that detonation's launch text
     (``launch_echo.launch_echoed``): such a value is recorded apart
     (``launch_echo``), with the detonation, and the entry is recorded for it
-    even where it holds no other. A value an entry holds only in a record
+    even where it holds no other. An answer that only repeats a value its own
+    call was given holds it no more than the call does. A value an entry holds only in a record
     that confirms nothing is recorded apart too (``only_in``), by what that
     record is (:data:`LEFT_OUT`). Built once at build time and stored on the
     report (``MalwareReport.second_source_reads``): the IOC table, the feed
@@ -9335,7 +9454,13 @@ def second_source_reads(
         if reads_again:
             text = _entry_text(entry, corpus)
         else:
-            text, left = _recorded_text(entry, corpus, placer, kind)
+            text, left = _recorded_apart_from_its_call(
+                entry,
+                corpus,
+                placer,
+                kind,
+                lambda given: bool(_held_asked(asked_as, given, cut, paths)),
+            )
         held = _held_asked(asked_as, text.lower(), cut, paths)
         holds = sorted({asked_as[value] for value in held})
         # What an entry holds only where it confirms nothing, by why.
@@ -9634,8 +9759,9 @@ def _mentions(report: Any) -> list[tuple[str, str, str]]:
     """Each record of the sandbox that confirms nothing: why (:data:`LEFT_OUT`), which, its text.
 
     The other half of :func:`_made_by_the_sample`: every listed process's
-    command line, each read, query or delete, and each write, autostart record
-    and API call no process of the sample's tree is found to have made.
+    command line, each read, query or delete, each write, autostart record
+    and API call no process of the sample's tree is found to have made, and each
+    value of a signature's indicator that no answer lists, which nobody could cite.
     """
     dynamic = _field(report, "dynamic")
     placer = _placer(report)
@@ -9687,7 +9813,49 @@ def _mentions(report: Any) -> list[tuple[str, str, str]]:
             api = str(call.get("api") or "")
             left = _whose(call) if _MAKING_CALL_RE.search(api) else LEFT_ACT
             _say(left, f"the {api or 'API'} call record", [call.get("arguments")])
+    for record in _field(dynamic, "indicator_records") or []:
+        if _field(record, "unlisted"):
+            if any(placer.whose_indicator(record, mark) == "" for mark in placer.marks(record)):
+                _say(LEFT_UNLISTED, UNLISTED_OF_THE_TREE, [_field(record, "value")])
+            else:
+                where = "a signature's indicator no signatures answer of this run lists"
+                _say(LEFT_OTHER, where, [_field(record, "value")])
     return out
+
+
+def indicators_read_in_part(report: Any) -> bool:
+    """Whether the report keeps an indicator no answer lists: those not read
+    (``DynamicBehavior.indicators_unread``) are then not all of them."""
+    return bool(
+        _memo(
+            report,
+            "indicators_read_in_part",
+            lambda: any(
+                _field(record, "unlisted")
+                for record in _field(_field(report, "dynamic"), "indicator_records") or []
+            ),
+        )
+    )
+
+
+def unlisted_of_the_tree(report: Any, kinds: Iterable[str], value: str) -> bool:
+    """Whether a process of the sample's tree is named with a value by an indicator no answer lists.
+
+    ``kinds`` are the kinds the value may be recorded under.
+    """
+
+    def _build() -> frozenset[tuple[str, str]]:
+        placer = _placer(report)
+        return frozenset(
+            key
+            for record in _field(_field(report, "dynamic"), "indicator_records") or []
+            if _field(record, "unlisted")
+            and any(placer.whose_indicator(record, mark) == "" for mark in placer.marks(record))
+            for key in _indicator_keys(str(_field(record, "kind")), str(_field(record, "value")))
+        )
+
+    held: frozenset[tuple[str, str]] = _memo(report, "unlisted_of_the_tree", _build)
+    return any((kind, _value_key(kind, value)) in held for kind in kinds)
 
 
 def _looks_like_real_path(value: str) -> bool:
@@ -9924,17 +10092,17 @@ def _lineage_marks(
     """What the sample's lineage rule says of each process it leaves out of the sample's tree.
 
     By process identity, the properties its observable carries, read per
-    listed process (:func:`process_placement`), never per pid: a process
+    listed process of each task (:func:`placement_by_task`), never per pid: a process
     outside the tree carries :data:`SAMPLE_TREE_PROPERTY` ``false``. A process
     that stands in two places takes the answer nearest the sample's tree. A
     process of the tree carries nothing, nor does a reading of a tree
     process's pid that records no lineage of its own, nor every process of a
-    listing that names no process of the sample: it says nothing either way.
+    task whose listing names no process of the sample: it says nothing either way.
     """
     outside: dict[tuple[int, int, str, str], bool] = {}
-    for node, where in process_placement(roots, file_name, sha256):
+    for node, where in placement_by_task(roots, file_name, sha256):
         if where == PLACED_UNSTATED:
-            return {}
+            continue
         key = process_identity(node)
         outside[key] = outside.get(key, True) and where == PLACED_OUTSIDE
     return {key: {SAMPLE_TREE_PROPERTY: False} for key, held in outside.items() if held}

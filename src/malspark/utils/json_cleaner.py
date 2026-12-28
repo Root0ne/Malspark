@@ -29,10 +29,13 @@ MAX_INPUT_CHARS: int = 2 * 1024 * 1024  # 2 MB
 
 
 _OPEN_CLOSE = {"{": "}", "[": "]"}
+# An object that opens on a key, or a list of such objects or of strings: no
+# bracket of a line of prose.
+_OPENS_JSON_RE = re.compile(r'\{\s*+"|\[\s*+(?:\{\s*+)?"')
 
 
-def _find_balanced(text: str, start: int) -> int | None:
-    """Return the index of the matching closer for ``text[start]`` or ``None``.
+def find_balanced(text: str, start: int, end: int | None = None) -> int | None:
+    """Return the index of the matching closer for ``text[start]`` before ``end``, or ``None``.
 
     Walks the string respecting double-quoted JSON strings, so braces inside
     a string literal do not affect nesting. The quote scan starts at ``start``,
@@ -46,7 +49,7 @@ def _find_balanced(text: str, start: int) -> int | None:
     depth = 0
     in_string = False
     escape = False
-    for i in range(start, len(text)):
+    for i in range(start, len(text) if end is None else end):
         ch = text[i]
         if in_string:
             if escape:
@@ -77,7 +80,8 @@ def extract_json(text: str) -> str:
     next one: a span that is not JSON and looks like prose (no ``"`` and no
     ``:``: ``{placeholder}``, ``[see below]``), or one that reads as JSON but
     is a list of numbers only (``[1]``, ``[0, 1]``) inside a line of prose, in which case a later
-    object or list of structures wins. A payload that begins the answer or a
+    object or list of structures wins, one that never closes too, where it opens
+    as JSON does (:data:`_OPENS_JSON_RE`). A payload that begins the answer or a
     line (or follows a fence), broken or not, is always the answer, so the
     repair and the decode error read it. Each candidate is scanned from its own
     opener, and a skipped span is passed whole, so the walk is linear.
@@ -117,7 +121,7 @@ def _payload(text: str) -> tuple[str, str, int]:
                 line_text = True
             at += 1
             continue
-        end = _find_balanced(text, at)
+        end = find_balanced(text, at)
         if end is None:
             unclosed = at
             break
@@ -141,6 +145,10 @@ def _payload(text: str) -> tuple[str, str, int]:
             weak = span
         line_text = _line_text_after(text, at, end)
         at = end + 1
+    if weak is not None and unclosed >= 0 and _OPENS_JSON_RE.match(text, unclosed):
+        # The prose's own marker stands before the answer, which was cut or
+        # holds a fault: it is what the repair and the decode error read.
+        return text[unclosed:].strip(), text, unclosed
     if weak is not None:
         return weak, text, unclosed
     if first is not None:

@@ -178,6 +178,17 @@ def test_a_declared_output_is_routed_by_its_kind_alone() -> None:
     assert _shown("encryption_scheme", report, isr) == ["find_constants"]
 
 
+def test_an_output_whose_kind_the_platform_alone_read_follows_its_citation_too() -> None:
+    read = {"v": 1, "kind": "crypto_constants", "platform_read": ["kind"]}
+    report = _report(
+        [_capture("find_constants", 4, facts=read)],
+        [_row("ev_0005", "find_constants", facts=read)],
+    )
+    isr = _isr(("The sample persists through a run key.", "ev_0005"))
+    assert _shown("persistence_detail", report, isr) == ["find_constants"]
+    assert _shown("encryption_scheme", report, isr) == ["find_constants"]
+
+
 def test_an_output_with_no_recorded_source_is_routed_by_its_name_as_before() -> None:
     report = _report(
         [_capture("read_autoruns", 4, source=None, facts=None)],

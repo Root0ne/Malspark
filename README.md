@@ -15,8 +15,8 @@
 Malspark is an open-source, self-hosted platform for malware analysis. You
 upload a sample, and a team of AI agents analyses it with real tools such as a
 decompiler, a disassembler and a sandbox, argues over what it found, and a
-judge decides the verdict. Every claim in the report cites the tool call that
-proves it, so each one can be checked.
+judge decides the verdict. The report's findings cite the numbered tool calls
+they rest on, so you can check them.
 
 <p align="center">
   <img src="docs/assets/readme/analysis-overview.webp" alt="The Overview tab of a finished analysis in the Malspark console: the verdict, severity, key findings and recommended actions for a Latrodectus sample" width="900">
@@ -36,9 +36,9 @@ From upload to report, with no human in the loop:
    claims, and the analysts it names revise with the evidence in front of them.
 4. **A judge decides** the verdict, the family and the ATT&CK techniques, and
    drops what the evidence does not support.
-5. **Every claim cites the evidence.** Each tool call is written to an evidence
-   ledger with an id such as `ev_0021`, and every report section names the ids
-   it rests on. The ledger is sealed when the run is stored.
+5. **Findings cite the evidence.** Each tool call is written to an evidence
+   ledger with an id such as `ev_0021`, and the report's findings name the ids
+   they rest on. The ledger is sealed when the run is stored.
 
 The output is a report against MITRE ATT&CK (Markdown, HTML, PDF), a STIX 2.1
 bundle, an IOC feed and detection drafts.

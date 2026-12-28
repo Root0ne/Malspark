@@ -7,6 +7,10 @@ nothing of the platform: each image holds this module, its own `server.py`,
 the program and the packages of `requirements.txt` (installed with
 `--require-hashes`), and nothing else.
 
+`fetch.py` is a step of the image builds alone, mounted for it and kept in no
+image: it downloads the pinned files and asks again, with growing pauses, where
+the other side refuses one. The digest check after it decides.
+
 What every such server does the same way:
 
 | | |

@@ -571,6 +571,7 @@ class TestASignatureOnlyATaskReportLists:
         for row in answer["signatures"]:
             row.pop("sample_process_tree", None)
             row.pop("act_of", None)
+            row.pop("in_tree_as", None)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )

@@ -29,6 +29,7 @@ from malspark.agents.tool_answer_clearing import paged_answer
 from malspark.analysis.pcap_summary import summary_text
 from malspark.core.platform_sources import PACK_SOURCE
 from malspark.llm.context_window import no_room_sentence
+from malspark.reporting.asked_names import AskedNames
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -67,7 +68,7 @@ def _facts(asked: list[dict[str, Any]] | None) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _entry(number: int, tool: str, output: Any, kind: str = "") -> LedgerEntry:
+def _entry(number: int, tool: str, output: Any, kind: str = "", **cut: Any) -> LedgerEntry:
     """An entry of the pack, or of a tool server that declares its tool's ``kind``."""
     entry = build_entry(
         entry_id=f"ev_{number:04d}",
@@ -78,6 +79,7 @@ def _entry(number: int, tool: str, output: Any, kind: str = "") -> LedgerEntry:
         server=None,
         output=output if isinstance(output, str) else json.dumps(output, ensure_ascii=False),
         source=SERVER if kind else PACK_SOURCE,
+        **cut,
     )
     return entry.model_copy(update={"facts": {"v": 1, "kind": kind}}) if kind else entry
 
@@ -254,7 +256,7 @@ _ITS_OWN = ("generated_at", "front_matter", "version_history", "sections", "peer
 # The words that say it, beside a search that found the value in none.
 _ONLY_ASKED = re.compile(
     r" and set apart what a capture's conversation asked its peer for in ev_\d{4} \(\w+\)"
-    r"(?:; ev_\d{4} \(\w+\))*"
+    r"(?:, ev_\d{4} \(\w+\))*"
     r"|(only) what a capture's conversation asked its peer for holds it \([^)]*\)"
 )
 
@@ -334,9 +336,9 @@ def test_a_value_only_a_conversation_asked_for_is_said_to_be_that() -> None:
     said = _row(listed, NAME).published
     assert said.endswith(
         f"found it in none and set apart {APART} in "
-        "ev_0001 (pcap_summary); ev_0002 (read_pcap_summary)"
+        "ev_0001 (pcap_summary), ev_0002 (read_pcap_summary)"
     )
-    entries = "ev_0001 pcap_summary; ev_0002 read_pcap_summary"
+    entries = "ev_0001 pcap_summary, ev_0002 read_pcap_summary"
     assert f"; only {APART} holds it ({entries}), and" in _row(judged, NAME).published
     # An answer to a query for it is named beside them.
     asked = _entry(9, "get_domain_report", {"domain": NAME}).model_copy(
@@ -347,7 +349,7 @@ def test_a_value_only_a_conversation_asked_for_is_said_to_be_that() -> None:
         for isrs, stix in ((_listing(), None), (None, JUDGED))
     )
     assert _row(listed, NAME).published.endswith(
-        f"set apart ev_0009 (get_domain_report); {APART} in ev_0001 (pcap_summary)"
+        f"set apart ev_0009 (get_domain_report) and {APART} in ev_0001 (pcap_summary)"
     )
     assert (
         f"; only the answer to a query for it (ev_0009 get_domain_report) and {APART} "
@@ -397,6 +399,111 @@ def test_a_stored_text_that_holds_a_value_still_holds_it() -> None:
     stored = _entry(1, "pcap_summary", {"summary": f"traffic to {NAME}", "empty": False})
     report = _build([stored], _listing(), JUDGED)
     assert [tuple(held) for held in report.tool_sightings[NAME]] == [("ev_0001", "pcap_summary")]
+
+
+def _in_a_model_s_words(text: str) -> tuple[LedgerEntry, Any]:
+    """The capture's entry whose answer passed the output limit and a model wrote in its place."""
+    entry = _entry(1, "pcap_summary", text, chars_dropped=9_000)
+    assert entry.truncated
+    return entry, _remembered([entry])
+
+
+@pytest.mark.parametrize("opening", ["", "## Capture overview\n\n", "# "])
+def test_prose_a_model_wrote_of_a_capture_lends_no_name(opening: str) -> None:
+    entry, corpus = _in_a_model_s_words(f"{opening}The host asked {PEER} for {NAME}.")
+    names = AskedNames([entry])
+
+    (read,) = names.ledger
+    assert read.output == "" and names.corpus(corpus).text_for(entry.id) == ""
+    assert names.corpus(corpus).parts_of_entry(entry.id) == ()
+    # What the search could not read is named beside its result, not claimed searched.
+    assert names.asked_for({}, [("domain", NAME)]) == {}
+    report = _build([entry], _listing())
+    assert report.answers_not_searched == [(entry.id, entry.tool)]
+
+
+_LISTED = f'[{{"peer": "{PEER}", "note": "{NAME}"}}'
+
+
+@pytest.mark.parametrize(
+    ("answer", "cut"),
+    [
+        pytest.param(f"flows: {PEER} {NAME}{TRUNCATION_MARKER}", {}, id="hard-cut"),
+        pytest.param(f"{_LISTED}, {{{TRUNCATION_MARKER}", {}, id="cut-list"),
+        pytest.param(f"{_LISTED}]", {}, id="shortened-list"),
+        pytest.param(json.dumps({"flows": [NAME], "kept": 1}), {}, id="shortened-document"),
+        # A tool's own whole text: the platform cut the text embedded beside it.
+        pytest.param(
+            f"flows: {PEER} {NAME}",
+            {"chars_dropped": 0, "documents": "Notes.", "documents_dropped": 400},
+            id="whole-beside-a-cut-text",
+        ),
+        # The same where none of that text had room: the entry says whose the cut characters were.
+        pytest.param(
+            f"flows: {PEER} {NAME}",
+            {"chars_dropped": 0, "documents": "", "documents_dropped": 400},
+            id="whole-beside-a-text-left-out",
+        ),
+    ],
+)
+def test_a_cut_answer_of_another_shape_is_read_as_far_as_it_goes(
+    answer: str, cut: dict[str, Any]
+) -> None:
+    entry = _entry(1, "pcap_overview", answer, "pcap", **{"chars_dropped": 9_000, **cut})
+    assert entry.truncated and entry.chars_dropped
+    assert AskedNames([entry]).ledger == [entry]
+    report = _build([entry], _listing())
+    assert [tuple(held) for held in report.tool_sightings[NAME]] == [("ev_0001", "pcap_overview")]
+
+
+@pytest.mark.parametrize("dropped", [0, 400])
+def test_such_prose_beside_an_embedded_text_lends_no_name(dropped: int) -> None:
+    beside = f"Notes.\n- {PEER}:80/tcp"
+    entry = _entry(
+        1,
+        "pcap_overview",
+        f"The host asked {PEER} for {NAME}.",
+        "pcap",
+        chars_dropped=9_000,
+        documents=beside,
+        documents_dropped=dropped,
+    )
+    (read,) = AskedNames([entry]).ledger
+    assert (read.output, read.embedded_text) == ("", beside)
+    report = _build([entry], _listing())
+    assert report.answers_not_searched == [(entry.id, entry.tool)]
+    assert not report.tool_sightings.get(NAME)
+
+
+def test_an_embedded_text_beside_such_prose_is_read_without_the_names() -> None:
+    beside = _capture_text(ASKED).output
+    entry = _entry(1, "pcap_overview", "Prose.", "pcap", chars_dropped=9_000, documents=beside)
+    assert NAME in entry.embedded_text
+    (read,) = AskedNames([entry]).ledger
+    assert read.output == "" and read.embedded_text and NAME not in read.embedded_text
+
+
+@pytest.mark.parametrize(("embedded", "read_as"), [("", ""), ("Notes.", f"flows: {NAME}")])
+def test_an_entry_that_does_not_say_whose_the_cut_was_is_read_by_its_texts(
+    embedded: str, read_as: str
+) -> None:
+    entry = _entry(
+        1, "pcap_overview", f"flows: {NAME}", "pcap", documents=embedded, documents_dropped=400
+    )
+    stored = entry.model_dump(mode="json")
+    del stored["documents_dropped"]
+    older = LedgerEntry.model_validate(stored)
+    assert older.documents_dropped is None
+    (read,) = AskedNames([older]).ledger
+    assert read.output == read_as
+
+
+def test_a_later_page_of_facts_behind_such_prose_keeps_no_name() -> None:
+    facts = _capture(ASKED).output
+    prose = "## Capture overview\n\nOne conversation."
+    entry = _entry(1, "pcap_summary", prose, chars_dropped=9_000)
+    corpus = _remembered([entry], {entry.id: [prose, *_pages(facts)]})
+    assert NAME not in AskedNames([entry]).corpus(corpus).text_of_entry(entry.id)
 
 
 def test_an_entry_that_lists_no_name_is_read_as_it_is() -> None:

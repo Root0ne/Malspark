@@ -87,8 +87,8 @@ SEEDS: tuple[tuple[str, str, str, str, frozenset[str], Callable[[Change], bool]]
     ),
     (
         f"{R}/figures.py",
-        "cols = [(tid, name) for tid, name in _tactic_columns()",
-        'cols = [(tid, name + " SEED-COLUMN") for tid, name in _tactic_columns()',
+        "cols = [(tid, name) for tid, name in _tactic_columns(report)",
+        'cols = [(tid, name + " SEED-COLUMN") for tid, name in _tactic_columns(report)',
         "build",
         frozenset({"html.figure"}),
         _says("SEED-COLUMN"),

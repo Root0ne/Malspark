@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import struct
 import time
 from pathlib import Path
@@ -506,7 +507,7 @@ class TestASwappedRuleMatcher:
         result = self._run(tmp_path, _tools)
         constants = _only(result, crypto_constants.TOOL)
         line = _line(result, constants)
-        assert "agrees with RuleMatch at" in line
+        assert re.search(r"agrees with RuleMatch in ev_\d+ at", line)
         assert "capa" not in line.replace('"capa"', "")
 
 

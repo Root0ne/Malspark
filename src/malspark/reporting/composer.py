@@ -77,7 +77,7 @@ from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
-from malspark.llm.transient import TimeLost
+from malspark.llm.transient import TimeLost, fault_for_log
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
@@ -167,6 +167,7 @@ from malspark.reporting.evidence_bundles import (
     bundle_for,
     is_empty,
     opens_section,
+    raised_outside_the_tree,
     sample_flow_fact,
     sandbox_entry_ids,
     sandbox_item_observation,
@@ -1787,6 +1788,7 @@ class ReportComposer:
         known_ids = [row.id for row in report.evidence_index]
         sandbox_ids = sandbox_entry_ids(report)
         observed_item = sandbox_item_observation(report, self._items)
+        outside_item = raised_outside_the_tree(self._items)
         # Which tool answered each entry, so a question names what a step
         # cites; and what the sandbox says about a flow to each value a step
         # names.
@@ -1943,6 +1945,7 @@ class ReportComposer:
                         tools=entry_tools,
                         flow_fact=flow_fact,
                         observed_item=observed_item,
+                        outside_item=outside_item,
                     ),
                     lambda p: persistence_not_observed_violations(
                         p, saw_no_persistence, section="execution_flow"
@@ -2161,7 +2164,11 @@ class ReportComposer:
                 **({"resize": True} if resize else {}),
             )
         except Exception as exc:  # noqa: BLE001
-            logger.error("ReportComposer: section '%s' failed (%s); SKIPPED.", planned.section, exc)
+            logger.error(
+                "ReportComposer: section '%s' failed (%s); SKIPPED.",
+                planned.section,
+                fault_for_log(exc),
+            )
             self._note_degradation(
                 f"report section '{planned.section}' is missing: the round failed "
                 f"({type(exc).__name__})"
@@ -2513,7 +2520,9 @@ class ReportComposer:
             # ``error``, not ``warning``: a dropped section is missing content
             # in a delivered report, and at warning level in a noisy worker log
             # nobody ever noticed one had gone.
-            logger.error("ReportComposer: section '%s' failed (%s); SKIPPED.", section, exc)
+            logger.error(
+                "ReportComposer: section '%s' failed (%s); SKIPPED.", section, fault_for_log(exc)
+            )
             self._note_degradation(
                 f"report section '{section}' is missing: the round failed ({type(exc).__name__})"
             )
@@ -2742,7 +2751,9 @@ class ReportComposer:
         try:
             found = _found()
         except Exception as exc:  # noqa: BLE001 — a cross-table question is never worth a report
-            logger.warning("ReportComposer: the option tables were not read together (%s).", exc)
+            logger.warning(
+                "ReportComposer: the option tables were not read together (%s).", fault_for_log(exc)
+            )
             return
         if not found:
             return
@@ -2759,7 +2770,8 @@ class ReportComposer:
                     found = _found()
                 except Exception as exc:  # noqa: BLE001
                     logger.warning(
-                        "ReportComposer: the option tables were not read again (%s).", exc
+                        "ReportComposer: the option tables were not read again (%s).",
+                        fault_for_log(exc),
                     )
                     break
             mine = [v for v in found if v.path.split(".", 1)[0] == key]
@@ -2782,7 +2794,9 @@ class ReportComposer:
         try:
             rest = _found()
         except Exception as exc:  # noqa: BLE001
-            logger.warning("ReportComposer: the option tables were not read again (%s).", exc)
+            logger.warning(
+                "ReportComposer: the option tables were not read again (%s).", fault_for_log(exc)
+            )
             return
         for section, (_fields, key) in tables.items():
             mine = [v for v in rest if v.path.split(".", 1)[0] == key]

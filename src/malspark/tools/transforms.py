@@ -67,6 +67,7 @@ from malspark.tools.ioc_spans import string_iocs_with_spans
 from malspark.tools.strings import URL_MAY_END_EARLIER
 from malspark.utils.written_forms import (
     PACK_ESCAPES,
+    code_escape,
     pack_escaped,
     quoted_backslashes_written_out,
 )
@@ -833,7 +834,7 @@ def _bmp_escapes() -> dict[int, str]:
     for code in range(0x10000):
         ch = chr(code)
         if ch == '"' or not ch.isprintable():
-            out[code] = PACK_ESCAPES.get(ch) or f"\\x{code:02x}"
+            out[code] = PACK_ESCAPES.get(ch) or code_escape(ch)
     return out
 
 

@@ -263,8 +263,7 @@ Follow the [upgrade steps](https://malspark.com/docs/upgrades/), and at these po
 ## [1.0.0] - 2026-11-08
 
 The first public release of Malspark: AI agents analyse a malware sample from
-start to finish, and every claim in the report cites the tool call that proves
-it.
+start to finish. The report's findings cite the numbered tool calls they rest on.
 
 ### Added
 

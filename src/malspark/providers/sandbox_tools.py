@@ -35,6 +35,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY, endings_of
+from malspark.analysis.launch_facts import launch_facts
+from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH
 from malspark.analysis.sandbox_sections import ITEMS_TOOL
 from malspark.core.logger import logger
 from malspark.pipeline.sandbox_status import NOT_RUN, sandbox_status
@@ -57,6 +59,9 @@ from malspark.schemas.sandbox_document import (
 from malspark.schemas.sandbox_report import (
     HOST_WITHOUT_FLOW_KEY,
     HOSTS_WITHOUT_FLOW_STATEMENT,
+    IN_TREE_ACTED_ON,
+    IN_TREE_ACTING,
+    IN_TREE_AS_KEY,
     LINEAGE_KEY,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
@@ -1034,6 +1039,9 @@ INDICATOR_KEYS: tuple[str, ...] = (
     INDICATOR_TIMES,
 )
 
+# What an item states of a process only indicators it does not list name.
+_REST_PROCESS_KEYS = ("id", "image", SAMPLE_TREE_KEY, "not_listed", "not_settled")
+
 # Said once, under this key, by an answer that lists an indicator holding what
 # was acted on and no word of what was done with it
 # (``IndicatorFields.act_in_description``). It is on no row and takes none of
@@ -1135,6 +1143,7 @@ class SignatureIndicators:
         self._in_tree: dict[int, bool | None] = {}
         # What each signature's name states of its processes, read once.
         self._named_in_tree: dict[str, bool | None] = {}
+        self._named_in_tree_as: dict[str, str | None] = {}
         if self.fields is None or not isinstance(report, dict):
             self.fields = None
             return
@@ -1406,6 +1415,33 @@ class SignatureIndicators:
         self._named_in_tree[name] = said
         return said
 
+    def in_tree_as(self, name: str) -> str | None:
+        """Whether a process of the sample's tree acts in ``name``'s indicators, or is acted on.
+
+        :data:`IN_TREE_ACTING` where one acts; :data:`IN_TREE_ACTED_ON` where one is only
+        acted on and every acting process is listed outside the tree. ``None``
+        where none is in the tree, or where the report does not settle, or an
+        indicator with a target does not name, who acted. Read once per name.
+        """
+        if name in self._named_in_tree_as:
+            return self._named_in_tree_as[name]
+        acting = {
+            one[PROCESS].get(SAMPLE_TREE_KEY) if isinstance(one.get(PROCESS), dict) else None
+            for one in self.resolved(name)[0]
+            if one.get(PROCESS) or one.get(TARGET)
+        }
+        said = None
+        if self.in_tree(name) is True:
+            said = (
+                IN_TREE_ACTING
+                if True in acting
+                else IN_TREE_ACTED_ON
+                if acting == {False}
+                else None
+            )
+        self._named_in_tree_as[name] = said
+        return said
+
     def holds_text(self, name: str, needle: str) -> bool:
         """Whether one of ``name``'s indicators, as the entry states it, holds ``needle``."""
         return bool(needle) and any(_held_text(one, needle) for one in self.resolved(name)[0])
@@ -1415,7 +1451,10 @@ class SignatureIndicators:
 
         At most ``SIGNATURE_INDICATORS_SHOWN`` in the one order; the rest are
         counted, with the call and the offset that list them
-        (``indicators_left_out``, ``indicators_read``). ``{}`` where none is stated.
+        (``indicators_left_out``, ``indicators_read``), and the processes they
+        name are named there (:meth:`_named_by_the_rest`). The item says on
+        which side of the sample's process tree its processes are, as the
+        view's row does (:meth:`in_tree`). ``{}`` where none is stated.
         """
         if self.fields is None or not isinstance(signature, dict):
             return {}
@@ -1430,14 +1469,53 @@ class SignatureIndicators:
             return {}
         shown = stated[:SIGNATURE_INDICATORS_SHOWN]
         out: dict[str, Any] = {"indicators_stated": sum(times), "indicators": shown}
+        in_tree = self.in_tree(name)
+        if in_tree is not None:
+            out[SAMPLE_TREE_KEY] = in_tree
         left = sum(times) - sum(times[: len(shown)])
         if left:
             out["indicators_left_out"] = {
                 "signature": _written_name(name),
                 "left_out": left,
                 "offset": len(shown),
+                **self._named_by_the_rest(shown, stated[len(shown) :]),
             }
             out["indicators_read"] = INDICATORS_READ.format(page=SIGNATURE_INDICATORS_PAGE)
+        return out
+
+    def _named_by_the_rest(
+        self, shown: list[dict[str, Any]], rest: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """The processes only the indicators an item does not list name, acting or acted on.
+
+        ``processes`` holds each once, in the one order, by its task, its id,
+        its image and its side, at most :data:`SIGNATURE_PIDS_SHOWN` of them
+        with how many there are past that (``processes_total``);
+        ``naming_no_process`` counts the indicators among them that name none.
+        """
+
+        def _of(one: Mapping[str, Any]) -> Iterable[tuple[tuple[str, str], Mapping[str, Any]]]:
+            task = str(one.get(INDICATOR_TASK) or "")
+            for key in (PROCESS, TARGET):
+                if isinstance(one.get(key), dict):
+                    yield (task, str(one[key].get("id"))), one[key]
+
+        held = {key for one in shown for key, _process in _of(one)}
+        named: dict[tuple[str, str], dict[str, Any]] = {}
+        none = 0
+        for one in rest:
+            named_here = list(_of(one))
+            none += not named_here
+            for key, process in named_here:
+                if key not in held and key not in named:
+                    task = {INDICATOR_TASK: key[0]} if key[0] else {}
+                    said = {k: process[k] for k in _REST_PROCESS_KEYS if k in process}
+                    named[key] = {**task, **said}
+        out: dict[str, Any] = {"processes": list(named.values())[:SIGNATURE_PIDS_SHOWN]}
+        if len(named) > SIGNATURE_PIDS_SHOWN:
+            out["processes_total"] = len(named)
+        if none:
+            out["naming_no_process"] = none
         return out
 
 
@@ -1465,8 +1543,11 @@ def _with_indicators(
     signature's name, in one order across the signatures — every process
     pairing first, then those naming one process, then the rest, each group
     by signature and then in the signature's own order — while the whole
-    answer stays within ``room``, stopping at the first that does not fit:
-    what a signature has listed is the head of its own order.
+    answer stays within ``room``. Every signature is given its first
+    indicator before any is given its second, in that order; one whose first
+    does not fit lists none, and the others are still tried. The room left is
+    filled in the same order, stopping at the first that does not fit: what a
+    signature has listed is the head of its own order.
     ``indicators_left_out`` counts, per signature, the indicators past that
     head, with the offset the paged call (``indicators_read``) lists them
     from; where none is listed, each signature's count is what is left out.
@@ -1496,26 +1577,39 @@ def _with_indicators(
         for name in names
     )
     left = room - _size(answer) - counts - _size({"indicators": [], "indicators_left_out": []})
-    listed: list[dict[str, Any]] = []
     head = dict.fromkeys(names, 0)
+
+    def _item(name: str, at: int) -> dict[str, Any]:
+        return {INDICATOR_SIGNATURE: _written_name(name), **indicators.resolved(name)[0][at]}
+
+    def _rank(name: str, at: int) -> int:
+        return indicator_rank(indicators.resolved(name)[0][at])
+
+    # One of each signature first, so none that states many keeps another out.
+    for name in sorted((n for n in names if indicators.resolved(n)[0]), key=lambda n: _rank(n, 0)):
+        cost = _size(_item(name, 0))
+        if cost <= left:
+            head[name] = 1
+            left -= cost
+    listed: list[dict[str, Any]] = []
     # Set at the first indicator that does not fit: none after it is listed.
     full = False
     for rank in range(3):
         for name in names:
-            if full:
-                break
-            stated = indicators.resolved(name)[0]
-            at = head[name]
-            while at < len(stated) and indicator_rank(stated[at]) == rank:
-                item = {INDICATOR_SIGNATURE: _written_name(name), **stated[at]}
+            first = head[name] > 0
+            if first and _rank(name, 0) == rank:
+                listed.append(_item(name, 0))
+            at = max(head[name], 1)
+            while first and at < len(indicators.resolved(name)[0]) and _rank(name, at) == rank:
+                item = _item(name, at)
                 cost = _size(item)
-                if cost > left:
+                if full or cost > left:
                     full = True
                     break
                 listed.append(item)
                 left -= cost
                 at += 1
-            head[name] = at
+            head[name] = at if first else 0
     if not listed:
         return answer
     # The platform's own keys of the answer, after its rows.
@@ -1604,6 +1698,24 @@ def _indicator_page(
     return answer
 
 
+def _asked_for(
+    launched: Mapping[str, Any],
+    report: dict[str, Any],
+    normalised_by: Sequence[str] | None,
+    indicators: SignatureIndicators,
+) -> frozenset[str]:
+    """The signatures the launch arguments asked for, by every indicator the report states."""
+    from malspark.analysis.launch_ordered import asked_by_the_launch
+
+    if not str(launched.get("launched_with") or "").strip():
+        return frozenset()
+    return asked_by_the_launch(
+        launched,
+        sandbox_processes(report, normalised_by=normalised_by).get("processes"),
+        {name: indicators.resolved(name)[0] for name in indicators.names},
+    )
+
+
 def sandbox_signatures(
     report: dict[str, Any] | None,
     offset: int = 0,
@@ -1614,6 +1726,7 @@ def sandbox_signatures(
     process: Any = None,
     contains: Any = "",
     room: int | None = None,
+    launched: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The sandbox's own signature hits, with their severity, and their indicators.
 
@@ -1629,9 +1742,12 @@ def sandbox_signatures(
     only there (:func:`_with_indicators`): the rows are the rows an answer
     without indicators gives, so no row is left out for them. A row states
     itself only whether a process its indicators name is in the sample's
-    process tree (:meth:`SignatureIndicators.in_tree`); one that tags
+    process tree, and whether that one acted or was acted on
+    (:meth:`SignatureIndicators.in_tree`, ``in_tree_as``); one that tags
     techniques and names no process says that whose act they are is not stated
-    (``act_of``). A call naming a
+    (``act_of``), and one the launch arguments of a further detonation asked
+    for says that there (``launched``: what a read of that detonation states of
+    its launch; ``launch_ordered.asked_by_the_launch``). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -1657,6 +1773,9 @@ def sandbox_signatures(
     page, meta = _page(signatures, offset, limit)
     indicators = SignatureIndicators(report, normalised_by) if page else None
     named: dict[str, None] = {}
+    asked: frozenset[str] = frozenset()
+    if launched and indicators is not None and indicators.fields is not None:
+        asked = _asked_for(launched, report, normalised_by, indicators)
     if page:
         for sig in page:
             if not isinstance(sig, dict):
@@ -1699,11 +1818,18 @@ def sandbox_signatures(
                 in_tree = indicators.in_tree(_signature_name(sig))
                 if in_tree is not None:
                     row[SAMPLE_TREE_KEY] = in_tree
+                as_what = indicators.in_tree_as(_signature_name(sig))
+                if as_what is not None:
+                    row[IN_TREE_AS_KEY] = as_what
             # Only where the reader declares where indicators stand: without it, a
             # process one names is not read.
             if tags and not pids and indicators is not None and indicators.fields is not None:
                 if not indicators.process_ids(_signature_name(sig)):
                     row[WHOSE_ACT_KEY] = WHOSE_ACT_NOT_STATED
+            # Read from every indicator the report states: which of them the
+            # room holds says nothing of what the arguments asked for.
+            if _signature_name(sig) in asked:
+                row[WHOSE_ACT_KEY] = ASKED_BY_THE_LAUNCH
             rows.append(row)
     answer: dict[str, Any] = {
         "signatures": rows,
@@ -2845,6 +2971,29 @@ def api_calls_view(
     return read_view("sandbox_api_calls", report, normalised_by)
 
 
+def indicators_view(
+    report: dict[str, Any] | None, normalised_by: Sequence[str] | None, /
+) -> list[dict[str, Any]]:
+    """Every indicator the signatures of ``report`` state, each as an answer lists it.
+
+    What the signatures view has room for is the head of these: a reader that
+    decides by who touched a value reads them all (``reporting.indicator_records``).
+    ``[]`` where the view has no rows. Linear in the report.
+    """
+    if report is None or _no_sandbox_ran(report):
+        return []
+    if not isinstance(place(report, "signatures"), list) or _absent_of(
+        report, "signatures", normalised_by=normalised_by
+    ):
+        return []
+    indicators = SignatureIndicators(report, normalised_by)
+    return [
+        {INDICATOR_SIGNATURE: _written_name(name), **one}
+        for name in indicators.names
+        for one in indicators.resolved(name)[0]
+    ]
+
+
 # Every tool of this source that reads a detonation, each taking the
 # ``detonation`` selector; ``request_detonation`` asks for one and reads none.
 DETONATION_READERS: tuple[str, ...] = (*_VIEW_READERS, ITEMS_TOOL)
@@ -2882,6 +3031,8 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
             return {"error": problem, "tool": "sandbox"}
         if later is None:
             return read_view(tool, report, normalised_by, *args, **kwargs)
+        if tool == "sandbox_signatures":
+            kwargs["launched"] = {**later.stated(), **launch_facts(later)}
         answer = read_view(tool, later.report, later.normalised_by, *args, **kwargs)
         return {**later.stated(), **answer} if isinstance(answer, dict) else answer
 
@@ -2933,7 +3084,9 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
         process did what to which. On a signature's row ``sample_process_tree``
         is true where at least one process its indicators name is in the
         sample's process tree; others may be outside it, and each indicator
-        says which. False: every one is outside. Where the answer has room after every row,
+        says which. False: every one is outside. ``in_tree_as`` says whether one
+        of the tree is ``acting``, or only ``acted on`` by processes outside it.
+        Where the answer has room after every row,
         ``indicators_stated`` maps each signature to how many the report
         states, as many indicators as fit follow in ``indicators``, and
         ``indicators_left_out`` says how many of each signature's are not

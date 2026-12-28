@@ -1,8 +1,9 @@
 """A verdict bundle sent as a JSON string is read as the bundle written plain.
 
 One level of escaping is taken off, and only where the whole answer is that one
-string. A string under a property or beside anything else, one escaped twice and
-one that is not one bundle as written stay the text they are.
+string, alone or as all that an object or a list holds. A string beside anything
+else, one escaped twice and one that is not one bundle as written stay the text
+they are, so a draft beside the final answer is never taken for it.
 """
 
 from __future__ import annotations
@@ -38,8 +39,19 @@ ESCAPED = json.dumps(PLAIN)
         f"\n{ESCAPED}\n",
         f"```json\n{ESCAPED}\n```",
         json.dumps(json.dumps(FIRST, indent=2)),
+        json.dumps({"answer": PLAIN}),
+        json.dumps([PLAIN]),
+        json.dumps({"result": {"content": [PLAIN]}}, indent=1),
     ],
-    ids=["a string", "with blanks", "in a fence", "an indented bundle"],
+    ids=[
+        "a string",
+        "with blanks",
+        "in a fence",
+        "an indented bundle",
+        "all an object holds",
+        "all a list holds",
+        "all a nested object holds",
+    ],
 )
 def test_both_readers_read_it_as_the_plain_one(written: str) -> None:
     assert json.loads(unescaped_bundle(written)) == FIRST
@@ -52,13 +64,15 @@ def test_both_readers_read_it_as_the_plain_one(written: str) -> None:
     [
         PLAIN,
         json.dumps(ESCAPED),
-        json.dumps({"answer": PLAIN}),
+        json.dumps({"draft": json.dumps(BENIGN), "final": PLAIN}),
+        json.dumps({"answer": PLAIN, "note": ""}),
+        json.dumps({"answer": f"{json.dumps(BENIGN)}\n{PLAIN}"}),
         json.dumps(f"{json.dumps(BENIGN)}\n{PLAIN}"),
         json.dumps(PLAIN[:-1]),
         json.dumps('{"type": "bundle", "x": ' + "[" * 100_000),
         json.dumps({"note": PLAIN, "verdict": "Benign"}),
         json.dumps({"type": "bundle", "objects": [{"type": "note", "content": PLAIN}]}),
-        json.dumps([PLAIN]),
+        json.dumps([PLAIN, PLAIN]),
         f"The sample writes {ESCAPED}",
         json.dumps(f"The sample writes {PLAIN}"),
         json.dumps(json.dumps({"type": "note", "of": "bundle", "x": {"type": "bundle"}})),
@@ -68,13 +82,15 @@ def test_both_readers_read_it_as_the_plain_one(written: str) -> None:
     ids=[
         "plain",
         "escaped twice",
-        "under a property",
+        "a draft beside the final one",
+        "beside an empty property",
+        "two bundles under a property",
         "two bundles",
         "a bundle that lacks its end",
         "nested too deep",
         "beside another property",
         "inside a bundle",
-        "in a list",
+        "two in a list",
         "in prose",
         "a string of prose",
         "another object",
@@ -89,8 +105,11 @@ def test_any_other_text_stays_as_it_is(text: str) -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "first",
-    [json.dumps({"answer": json.dumps(BENIGN)}), json.dumps(f"{json.dumps(BENIGN)}\n{PLAIN}")],
-    ids=["under a property", "two bundles"],
+    [
+        json.dumps({"draft": json.dumps(BENIGN), "final": PLAIN}),
+        json.dumps(f"{json.dumps(BENIGN)}\n{PLAIN}"),
+    ],
+    ids=["a draft beside the final one", "two bundles"],
 )
 async def test_the_judge_is_asked_again_for_any_other_form(first: str) -> None:
     verdict = await _verdict(first, FIRST)
@@ -101,7 +120,14 @@ async def test_the_judge_is_asked_again_for_any_other_form(first: str) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("wrap", [json.dumps, lambda text: f"```json\n{json.dumps(text)}\n```"])
+@pytest.mark.parametrize(
+    "wrap",
+    [
+        json.dumps,
+        lambda text: json.dumps({"answer": text}),
+        lambda text: f"```json\n{json.dumps(text)}\n```",
+    ],
+)
 async def test_the_judge_s_round_reads_the_whole_bundle_at_once(wrap: Any) -> None:
     verdict = await _verdict(wrap(json.dumps(BENIGN)))
 

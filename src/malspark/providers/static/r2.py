@@ -441,7 +441,8 @@ class R2StaticProvider(GenericMCPStaticProvider):
         worker whose PATH does not hold radare2's install directory could not
         start. It is resolved here, at the start of the provider, through PATH
         and the places ``r2pm`` installs into, and the handle launches what
-        was found. Not found is a failure that says where it looked; r2
+        was found; what the server lists is kept under the block that names it
+        (``ServerHandle.block``). Not found is a failure that says where it looked; r2
         degrades, so the analyst goes on without it and the run records why.
         """
         # Switched off, the handle attaches nothing; there is nothing to find.
@@ -455,7 +456,6 @@ class R2StaticProvider(GenericMCPStaticProvider):
                 self._handle.config = self._handle.config.model_copy(
                     update={"command": binary.path}
                 )
-                self._cfg = self._handle.config
         super().open(job)
         self.tools = self.get_tools()
 

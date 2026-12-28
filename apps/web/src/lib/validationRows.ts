@@ -55,6 +55,16 @@ const RECORDED_NOT_LISTED: ReadonlySet<string> = new Set([
   "attck.claim_does_not_describe",
 ]);
 
+/**
+ * The codes whose findings no producer is ever asked about.
+ *
+ * Nobody was shown such a finding, so nobody left it unfixed. The same set as the
+ * pipeline's `RECORDED_ONLY_CODES`, which the report counts these rows apart by.
+ */
+const RECORDED_ONLY: ReadonlySet<string> = new Set([
+  "report.value_inside_a_longer_token",
+]);
+
 export interface ValidationRow {
   agent: string;
   code: string;
@@ -74,6 +84,13 @@ export interface ValidationRow {
    *  records its answer and is not a finding left unfixed. A string on the
    *  wire (`"true"`), like `advisory`. */
   answered?: boolean | string;
+  /** `"false"` when the producer was never shown the finding. */
+  asked?: string;
+}
+
+/** Whether this row is a finding nobody is ever asked about, and nobody was. */
+export function isRecordedOnly(row: Pick<ValidationRow, "code" | "asked">): boolean {
+  return RECORDED_ONLY.has(row.code) && row.asked === "false";
 }
 
 /** Whether the platform declined to act on this row. */
@@ -86,9 +103,10 @@ export function isAnswered(row: { answered?: boolean | string }): boolean {
   return row.answered === true || row.answered === "true";
 }
 
-/** The Run record's colour for a row: muted for an answered question, orange otherwise. */
+/** The Run record's colour for a row: muted for an answered question and for a finding
+ *  nobody is asked about, orange otherwise. */
 export function validationRowClass(row: ValidationRow): string {
-  return isAnswered(row) ? "text-text-muted" : "text-status-orange";
+  return isAnswered(row) || isRecordedOnly(row) ? "text-text-muted" : "text-status-orange";
 }
 
 /** The rows a reader is given: all but those of a check whose findings are not listed. */
@@ -129,6 +147,10 @@ export function validationRowText(row: ValidationRow): string {
   // question allowed: not something it left unfixed.
   if (isAnswered(row)) {
     return `answered by ${row.agent} — ${row.code}: ${row.message}`;
+  }
+  // Nobody was shown it, so nobody left it unfixed.
+  if (isRecordedOnly(row)) {
+    return `recorded, not asked (${row.agent}) — ${row.code}: ${row.message}`;
   }
   if (isAdvisory(row)) {
     return `noted for ${row.agent}, nothing dropped — ${row.code}: ${row.message}`;

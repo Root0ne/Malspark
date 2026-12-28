@@ -162,10 +162,22 @@ class TestTheEarlierRefusalsKeepTheirWords:
             "no: the analysis does not show the sample creating or writing it"
         )
 
-    def test_a_value_no_cited_entry_holds_keeps_its_words(self) -> None:
-        report = _report([("service", SERVICE)], texts={"ev_0021": '["examplebackupsvc2"]'})
+    @pytest.mark.parametrize(
+        ("text", "words"),
+        [
+            ('["examplebackupsvc now"]', "no: a cited entry holds its text, but nowhere"),
+            ('["examplebackupsvc2"]', "no: a cited entry holds its text only inside"),
+        ],
+    )
+    def test_a_value_no_cited_entry_holds_keeps_its_words(self, text: str, words: str) -> None:
+        report = _report([("service", SERVICE)], texts={"ev_0021": text})
 
-        assert _answer(report, SERVICE).startswith("no: a cited entry holds its text only inside")
+        assert _answer(report, SERVICE).startswith(words)
+
+    def test_a_service_between_joined_strings_is_refused_as_a_service(self) -> None:
+        report = _report([("service", SERVICE)], texts={"ev_0021": '["runexamplebackupsvcnext"]'})
+
+        assert _answer(report, SERVICE).startswith("no: a service is not published on the")
 
     def test_a_benign_verdict_keeps_its_words(self) -> None:
         report = _report([("service", SERVICE)], verdict="Benign")
@@ -178,7 +190,7 @@ class TestTheEarlierRefusalsKeepTheirWords:
 class TestEveryOtherKindIsAnsweredAsBefore:
     def test_a_task_of_the_same_shape_publishes_and_builds_its_creation_draft(self) -> None:
         report = _report([("scheduled task", TASK), ("service", SERVICE)])
-        date = report.generated_at.strftime("%Y/%m/%d")
+        date = report.generated_at.date().isoformat()
 
         assert _answer(report, TASK) == (
             "yes: stated by the analysis (scheduled task, creates/writes), found whole in "
@@ -211,7 +223,7 @@ class TestEveryOtherKindIsAnsweredAsBefore:
 
     def test_a_pipe_beside_it_keeps_its_draft(self) -> None:
         report = _report([("named pipe", "\\\\.\\pipe\\examplepipe_7731"), ("service", SERVICE)])
-        date = report.generated_at.strftime("%Y/%m/%d")
+        date = report.generated_at.date().isoformat()
 
         assert list(_sigma(report).values()) == [
             "title: Malspark AutoGen - loader (named pipes)\n"

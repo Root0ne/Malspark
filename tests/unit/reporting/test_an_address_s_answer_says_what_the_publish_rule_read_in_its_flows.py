@@ -161,13 +161,13 @@ class TestWhatTheRuleRead:
             RULE + "did not place the process the flows to it name by id (procid 47 pid 2780)"
         )
 
-    def test_a_number_two_programs_hold_is_named_by_its_ids_alone(self) -> None:
+    def test_a_number_two_programs_hold_is_named_by_both(self) -> None:
         flows = [
             _flow(pid=5, **{FLOW_PROCESS_KEY: "x.exe"}),
             _flow(pid=5, dport=2, **{FLOW_PROCESS_KEY: "y.exe"}),
         ]
         assert _said({"tcp": flows}) == (
-            RULE + "did not place the process the flows to it name by id (pid 5)"
+            RULE + "did not place the process the flows to it name by id (x.exe or y.exe pid 5)"
         )
         assert _said({"tcp": [_flow(pid=5, **{FLOW_PROCESS_KEY: "x.exe"})]}) == (
             RULE + "did not place the process a flow to it names by id (x.exe pid 5)"

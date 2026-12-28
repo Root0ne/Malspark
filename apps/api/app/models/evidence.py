@@ -96,6 +96,11 @@ class EvidenceEntry(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     chars_dropped: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0"
     )
+    # How many of them were the embedded text's
+    # (``LedgerEntry.documents_dropped``). NULL where nothing was cut and on
+    # every row older than the column, which does not say; the chain digest
+    # seals it whenever it is stated, 0 included.
+    documents_dropped: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The id of the earlier identical call this one was answered from, when
     # the repeat suppressor served it rather than running the tool again.
     repeated_of: Mapped[str | None] = mapped_column(String(32), nullable=True)

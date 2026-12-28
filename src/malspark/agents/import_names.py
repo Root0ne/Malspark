@@ -52,13 +52,16 @@ class ImportTable:
     def may_hold(self, name: str) -> bool:
         """Whether the table holds ``name``, an ``A`` or ``W`` form counting for the bare name,
         or imports by ordinal from a module that exports it."""
-        if not self.names.isdisjoint((name, f"{name}A", f"{name}W")):
+        forms = (name, f"{name}A", f"{name}W")
+        if not self.names.isdisjoint(forms):
             return True
-        return any(name in _exports().get(module, ()) for module in self.by_ordinal)
+        return any(
+            not _exports().get(module, frozenset()).isdisjoint(forms) for module in self.by_ordinal
+        )
 
 
-def import_table(rows: Iterable[tuple[str, str]], entry: str = "") -> ImportTable | None:
-    """The table of ``(module, function)`` rows, or ``None`` where no row names a function."""
+def table_of_rows(rows: Iterable[tuple[str, str]], entry: str = "") -> ImportTable:
+    """The table of ``(module, function)`` rows; with no named row it holds no name."""
     names: set[str] = set()
     by_ordinal: set[str] = set()
     for module, function in rows:
@@ -66,7 +69,13 @@ def import_table(rows: Iterable[tuple[str, str]], entry: str = "") -> ImportTabl
             names.add(function)
         else:
             by_ordinal.add(module.lower().rsplit(".", 1)[0])
-    return ImportTable(frozenset(names), entry, frozenset(by_ordinal)) if names else None
+    return ImportTable(frozenset(names), entry, frozenset(by_ordinal))
+
+
+def import_table(rows: Iterable[tuple[str, str]], entry: str = "") -> ImportTable | None:
+    """:func:`table_of_rows`, or ``None`` where no row names a function."""
+    table = table_of_rows(rows, entry)
+    return table if table.names else None
 
 
 def import_table_of(entries: Iterable[Any]) -> ImportTable | None:
@@ -125,23 +134,27 @@ class ImportTableReader:
 
 @lru_cache(maxsize=1)
 def _exports() -> Mapping[str, frozenset[str]]:
-    """Each common Windows module, no extension, with its exports in a function name's shape."""
+    """Each common Windows module, no extension, with its exports."""
     from malspark.tools.api_hashes import load_export_names
 
     try:
         dlls = load_export_names().get("dlls") or {}
     except (OSError, ValueError):
         return {}
-    return {
-        str(dll).lower().rsplit(".", 1)[0]: frozenset(n for n in names if _SHAPE.search(n))
+    exports = {
+        str(dll).lower().rsplit(".", 1)[0]: frozenset(map(str, names))
         for dll, names in dlls.items()
     }
+    # The older socket library, which the export catalogue leaves out: its
+    # functions have the names of ws2_32's.
+    exports.setdefault("wsock32", exports.get("ws2_32", frozenset()))
+    return exports
 
 
 @lru_cache(maxsize=1)
 def _export_names() -> frozenset[str]:
-    """Every name of :func:`_exports`."""
-    return frozenset().union(*_exports().values())
+    """Every name of :func:`_exports` in a function name's shape: ``send`` alone is a word."""
+    return frozenset(n for names in _exports().values() for n in names if _SHAPE.search(n))
 
 
 def names_not_imported(text: str, table: ImportTable | None) -> list[str]:
