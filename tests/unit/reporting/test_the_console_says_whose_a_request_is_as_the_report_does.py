@@ -73,6 +73,12 @@ _NETWORK: dict[str, Any] = {
             "unplaced": {"processes": ["procid 4"], "views": ["", "d2"]},
         },
         {"url": "http://part.example/no-process", "unplaced": {"views": ["d2"]}},
+        {"url": "http://none.example/named", "named_beside": ["one.exe (procid 4)"]},
+        {
+            "url": "http://192.0.2.1/reached-and-named",
+            "named_beside": ["one.exe (procid 4)", "procid 5"],
+            "named_beside_more": True,
+        },
     ],
 }
 

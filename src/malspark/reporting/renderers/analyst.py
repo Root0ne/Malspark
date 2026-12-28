@@ -54,6 +54,8 @@ from malspark.reporting.models import (
     DetectionRule,
     LimitationInventory,
     MalwareReport,
+    NetworkDomain,
+    NetworkIP,
     TechnicalSubsection,
     outcome_words,
 )
@@ -64,7 +66,9 @@ from malspark.reporting.renderers.markdown import (
     _NETWORK_KINDS,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    REQUESTS_OF_OTHERS,
     SUMMARY_SUBJECTS,
+    TLS_MAKER_UNSTATED,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -129,6 +133,12 @@ from malspark.utils.sentence_cut import left_out_span
 
 if TYPE_CHECKING:
     from malspark.reporting.renderers.markdown import MarkdownRenderer, _Context
+
+# Said under the requests of a run whose no observed request is recorded as the sample's.
+NO_CHANNEL_OF_THE_SAMPLE = (
+    "No command-and-control channel of the sample was recorded in this run: no record places a "
+    "request above in the sample's process tree."
+)
 
 # Where a pattern that opens with spaces may start: at the first space of a run,
 # never at a later one. A match from a later space is one from the first with
@@ -2297,6 +2307,12 @@ class _Analyst:
                 break
         return lines
 
+    def _reached(self) -> bool:
+        """Whether a name or an address of the network block is the sample's own traffic."""
+        net = self.report.network
+        rows: list[NetworkDomain | NetworkIP] = [*net.domains, *net.ips] if net is not None else []
+        return any(row.source == "sandbox" and row.sample_process_tree for row in rows)
+
     def _requests(self) -> list[str]:
         net = self.report.network
         whose, table = _observed_requests(self.report, self.ctx.plain, status=False)
@@ -2304,10 +2320,13 @@ class _Analyst:
         if table:
             said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
             lines.extend([said, "", *table, ""])
+        if whose == REQUESTS_OF_OTHERS and not self.report.c2_channels and not self._reached():
+            lines.extend([NO_CHANNEL_OF_THE_SAMPLE, ""])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
-            lines.extend(["TLS fingerprints _(observed)_: " + ", ".join(prints) + ".", ""])
+            said = f"TLS fingerprints {TLS_MAKER_UNSTATED} _(observed)_: "
+            lines.extend([said + ", ".join(prints) + ".", ""])
         return lines
 
     # -- 7. conclusion -----------------------------------------------------

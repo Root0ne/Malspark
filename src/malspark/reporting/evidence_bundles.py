@@ -28,7 +28,13 @@ from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
-from malspark.reporting.models import MalwareReport, is_open_question_section
+from malspark.reporting.models import (
+    MalwareReport,
+    NetworkDomain,
+    NetworkIP,
+    NetworkURL,
+    is_open_question_section,
+)
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -806,6 +812,10 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
 # The fact mapping each of the sample's values to the entries holding it
 # (:func:`value_entries`): its values are the sample's, its ids the platform's.
 VALUE_HOLDERS_FACT = "entries_holding"
+# The fact saying whose the traffic of each url, domain and ip is (:func:`_traffic_makers`).
+TRAFFIC_MAKERS_FACT = "traffic_made_by"
+# What it says of a value no sandbox recorded traffic to.
+NO_TRAFFIC_RECORDED = "no traffic recorded: the value is read in the file or in an analyst's answer"
 
 
 # The fact naming the files of a launcher's archive, whose names are the platform's.
@@ -1066,6 +1076,7 @@ def _bundle_for(
                     "ips": [_endpoint(i) for i in (net.ips if net else [])],
                     "urls": [u.url for u in (net.urls if net else [])],
                     "user_agents": (net.user_agents if net else []),
+                    TRAFFIC_MAKERS_FACT: _traffic_makers(report),
                     VALUE_HOLDERS_FACT: _network_holders(report),
                 },
             },
@@ -1804,6 +1815,42 @@ def _network_holders(report: MalwareReport) -> dict[str, list[str]]:
     )
 
 
+def _traffic_makers(report: MalwareReport) -> dict[str, list[str]]:
+    """The urls, domains and ips of the report's network block by whose traffic each is.
+
+    In the words the report's own table of requests gives (``request_made_by``), so a writer
+    is told a request of the guest's system from the sample's. A value whose row does not say
+    where it was read is left out.
+    """
+    from malspark.reporting.renderers.stix_renderer import (
+        address_made_by,
+        one_reading,
+        request_made_by,
+    )
+
+    net = report.network
+    out: dict[str, list[str]] = {}
+    if net is None:
+        return out
+    with one_reading(report):
+        rows: list[tuple[str, NetworkURL | NetworkDomain | NetworkIP]] = [
+            *((u.url, u) for u in net.urls),
+            *((d.fqdn, d) for d in net.domains),
+            *((_endpoint(i), i) for i in net.ips),
+        ]
+        for value, row in rows:
+            if row.source is None:
+                continue
+            if row.source != "sandbox":
+                said = NO_TRAFFIC_RECORDED
+            elif isinstance(row, NetworkIP):
+                said = address_made_by(row)
+            else:
+                said = request_made_by(report, row)[1]
+            out.setdefault(said, []).append(value)
+    return out
+
+
 def _string_entries(report: MalwareReport) -> list[str]:
     """``ev_0012 (floss)`` for every answered entry whose output is the sample's strings."""
     return [
@@ -2053,6 +2100,7 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             "domains": [d.fqdn for d in (net.domains if net else [])],
             "user_agents": (net.user_agents if net else []),
             "string_entries": _string_entries(report),
+            TRAFFIC_MAKERS_FACT: _traffic_makers(report),
             VALUE_HOLDERS_FACT: _network_holders(report),
             **_sandbox_start(report),
         }

@@ -752,6 +752,10 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
     fifth = fourth.model_copy(deep=True)
     assert fifth.network is not None
     fifth.network.ips[0].unlisted_processes = []
+    # A request whose records name a process and leave open whose it is.
+    fifth.network.urls[0].sample_process_tree = None
+    fifth.network.urls[0].made_by = None
+    fifth.network.urls[0].unplaced = None
     # The sixth: the bound domain the export publishes was resolved by a
     # further detonation for a host its launch text supplies, so the launch
     # rule refuses it, printing the launch text and the host.
@@ -1002,6 +1006,7 @@ NOT_PRINTED = frozenset(
         "network.domains[].made_by.outside[]",
         "network.domains[].made_by.unlisted[]",
         "network.domains[].mentioned_by[]",
+        "network.domains[].named_beside[]",
         "network.domains[].observed_in[].detonation",
         "network.domains[].observed_in[].launched_with",
         "network.domains[].unplaced.placed.disputed[]",

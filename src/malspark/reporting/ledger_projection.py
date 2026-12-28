@@ -162,6 +162,30 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     return None
 
 
+def processes_left_open(row: Any) -> list[str]:
+    """The processes a traffic record names without saying whose they are.
+
+    What :func:`traffic_maker` answers ``None`` for while the record names a process: read
+    for the words beside the open state, never for the state.
+    """
+    flows = row.get(TRAFFIC_FLOWS_KEY) if isinstance(row, dict) else None
+    named: list[str] = []
+    for facts in flows if isinstance(flows, list) else [row]:
+        if not isinstance(facts, dict) or traffic_maker(facts) is not None:
+            continue
+        extra = facts.get("extra")
+        held = facts if TRAFFIC_PROCESS_KEY in facts or not isinstance(extra, dict) else extra
+        held = flow_row_read(held)
+        if procid := pid_of(held.get(TRAFFIC_PROCESS_KEY)):
+            image = str(held.get(FLOW_PROCESS_KEY) or "").strip()
+            named.append(
+                _flow_process_named(held, image)
+                if image
+                else f"procid {procid}{_acted_on_words(held)}"
+            )
+    return named
+
+
 def records_made_by(rows: Iterable[Any]) -> NetworkURL:
     """A request row whose process facts are those ``rows`` state, read as a URL's records are.
 
@@ -353,7 +377,7 @@ class _MakerTally:
     other record is the sample's.
     """
 
-    __slots__ = ("named", "more", "sample", "seen", "unplaced", "unstated", "views")
+    __slots__ = ("beside", "named", "more", "sample", "seen", "unplaced", "unstated", "views")
 
     def __init__(self) -> None:
         self.sample = False
@@ -366,6 +390,8 @@ class _MakerTally:
         self.views: list[str] = []
         # Processes of the addresses' flows left unnamed here (``_ADDRESS_MAKERS_NAMED``).
         self.more = False
+        # Processes named by records that leave the state open (:func:`processes_left_open`).
+        self.beside: dict[str, None] = {}
 
     def add(self, answer: bool | tuple[str, str] | None) -> None:
         if answer is True:
@@ -392,8 +418,13 @@ class _MakerTally:
         or not, count as naming no process.
         """
         self.sample |= other.sample
+        self.beside.update(dict.fromkeys(list(other.beside)[:limit]))
+        self.more |= limit is not None and len(other.beside) > limit
         if in_part:
             self.unstated |= other.unstated or bool(other.named) or bool(other.unplaced)
+            held = [name for names in other.named.values() for name in names] + other.unplaced
+            self.beside.update(dict.fromkeys(held[:limit]))
+            self.more |= limit is not None and len(held) > limit
             return
         self.unstated |= other.unstated
         for kind, names in other.named.items():
@@ -422,6 +453,10 @@ class _MakerTally:
             row.sample_process_tree = True
             return
         if self.unstated:
+            # The state stays open, and the processes the records do name stand beside it.
+            named = dict.fromkeys(name for names in self.named.values() for name in names)
+            row.named_beside = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
+            row.named_beside_more = bool(row.named_beside) and self.more
             return
         if self.unplaced:
             placed = TrafficMakers.model_validate(self.named) if self.named else None
@@ -2008,6 +2043,11 @@ def network_from_ledger(
             else:
                 tally.add(answer)
 
+    def _left_open(kind: str, key: str, row: Any, whole: bool) -> None:
+        # What a record names and leaves open, for the words beside an open state.
+        if key and (whole or viewing[0] not in whole_read) and (named := processes_left_open(row)):
+            tallies.setdefault((kind, key), _MakerTally()).beside.update(dict.fromkeys(named))
+
     # The names a DNS or HTTP view named, and the names only the capture's TLS
     # list recorded: a TLS name says nothing about which process made the
     # connection, so a name the capture alone holds is stated as such.
@@ -2067,6 +2107,7 @@ def network_from_ledger(
                 # its maker, and a record naming none says nothing of the name.
                 if key == "dns" and name and _states_a_process(row):
                     _made("domain", value_key("domain", name), traffic_maker(row), whole, "lookups")
+                    _left_open("domain", value_key("domain", name), row, whole)
                 # The addresses the answer gave for it, as the record states them.
                 known_name = domains.get(value_key("domain", name)) if name else None
                 if known_name is None:
@@ -2122,6 +2163,7 @@ def network_from_ledger(
                 if isinstance(row, dict) and address:
                     row = flow_row_read(row)
                     _made("ip", address, traffic_maker(row), whole)
+                    _left_open("ip", address, row, whole)
                     flow_tally.add(index, address, row)
                     stated = row.get(SAMPLE_TREE_KEY)
                     # A page of a view cannot say that no flow to an address
@@ -2159,6 +2201,8 @@ def network_from_ledger(
                     _made("domain", value_key("domain", host), made, whole, "requests")
                 if url:
                     _made("url", _fold_url_host(url), made, whole)
+            _left_open("domain", value_key("domain", host) if host else "", row, whole)
+            _left_open("url", _fold_url_host(url) if url else "", row, whole)
             if _flows_left_out(row):
                 # The request names part of its flow id's processes.
                 for part in (("domain", value_key("domain", host)), ("url", _fold_url_host(url))):

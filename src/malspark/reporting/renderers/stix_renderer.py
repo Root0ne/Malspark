@@ -5679,6 +5679,8 @@ REQUEST_NOT_ESTABLISHED = "not established"
 # Beside a request whose own records do not settle it: a fact of its address,
 # which another process of the guest may have reached too.
 REQUEST_ADDRESS_REACHED = "; the sample's process tree reached its address"
+# Beside an open state whose records name a process (``NetworkURL.named_beside``).
+REQUEST_NAMED_BESIDE = "; its records name {processes}, which does not settle whose it is"
 # A cell lists the processes themselves, under a heading that says "Made by".
 REQUEST_AND = " and "
 REQUEST_MORE = " (and further processes)"
@@ -5688,6 +5690,8 @@ REQUEST_UNPLACED = "a process that could not be placed, as only part of {views} 
 
 def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     """Whether an observed request (``NetworkURL``) is the sample's, and by whom it was made.
+
+    A name's row (``NetworkDomain``) is read the same way, by its traffic's records.
 
     Read from the request's own records alone: ``True`` where one names a
     process of the sample's tree, ``False`` where each names a process and none
@@ -5706,11 +5710,37 @@ def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     ) or _unplaced_makers(_field(row, "unplaced"))
     if by or own is False:
         return False, by or REQUEST_NOT_ESTABLISHED
-    host = url_address(_field(row, "url"))
+    beside = _named_beside(row)
+    host = url_address(_field(row, "url") or "")
     address = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
     if _field(address, "source") == "sandbox" and _field(address, "sample_process_tree") is True:
-        return None, REQUEST_NOT_ESTABLISHED + REQUEST_ADDRESS_REACHED
-    return None, REQUEST_NOT_ESTABLISHED
+        return None, REQUEST_NOT_ESTABLISHED + REQUEST_ADDRESS_REACHED + beside
+    return None, REQUEST_NOT_ESTABLISHED + beside
+
+
+def _named_beside(row: Any) -> str:
+    """The processes the records of an open state name, as its clause; ``""`` for none."""
+    named = [str(p) for p in _field(row, "named_beside") or [] if str(p)]
+    if not named:
+        return ""
+    more = REQUEST_MORE if _field(row, "named_beside_more") else ""
+    return REQUEST_NAMED_BESIDE.format(processes=", ".join(named) + more)
+
+
+def address_made_by(row: Any) -> str:
+    """Whose the flows to an observed address (``NetworkIP``) are, as :func:`request_made_by` says.
+
+    By the kind of process the publish rule's sentence on the address names
+    (:func:`_address_flow`), with the processes the row lists for it.
+    """
+    if _field(row, "sample_process_tree") is True:
+        return REQUEST_BY_THE_SAMPLE
+    outside = _field(row, "sample_process_tree") is False
+    kind = "outside" if outside else _address_flow(row, names=False)[0]
+    if kind not in MADE_BY_WHOM or kind == "disputed":
+        return REQUEST_NOT_ESTABLISHED
+    named = [str(p) for p in _field(row, f"{kind}_processes") or [] if str(p)]
+    return f"{MADE_BY_WHOM[kind]} ({', '.join(named)})" if named else MADE_BY_WHOM[kind]
 
 
 def _unplaced_makers(unplaced: Any) -> str:
@@ -5762,6 +5792,11 @@ def _on_an_unpublished_address(url: Any, source: Any) -> bool:
     """Whether a URL's host is an address the rule refuses as an address."""
     host = url_address(url)
     return bool(host) and not address_is_publishable(host, source)
+
+
+# What the rule says of an address it takes for no indicator, private, reserved or a value
+# that only reads as one. It speaks of the indicator list: the value itself stands in the report.
+NO_INDICATOR_ADDRESS = "not an address this run publishes as an indicator"
 
 
 def url_address(value: Any) -> str:
@@ -7158,9 +7193,9 @@ def _evidence_answer(
     if kind == "url" and failure:
         return refused(HOST_TEST_FOUND.format(reason=failure))
     if kind == "ip" and not address_is_publishable(text, source):
-        return refused("not an address this run may publish")
+        return refused(NO_INDICATOR_ADDRESS)
     if kind == "url" and _on_an_unpublished_address(text, source):
-        return refused(f"its host {url_address(text)} is not an address this run may publish")
+        return refused(f"its host {url_address(text)} is {NO_INDICATOR_ADDRESS}")
     if kind == "domain" and in_published_url and is_well_known_benign_host(text):
         return not_kept_reason(
             f"{BENIGN_NAME_IN_A_URL} ({in_published_url})", mentioned_by, listed_by

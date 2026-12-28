@@ -335,7 +335,7 @@ class TestTheMeasuredProofSitsBesideTheProse:
 class TestMinorLeaks:
     def test_a_private_address_a_model_wrote_is_marked(self) -> None:
         technical = _section(_render(rich_report()), "## 5. Technical analysis")
-        assert "`10[.]0[.]0[.]5` (not an address this run may publish)" in technical
+        assert "`10[.]0[.]0[.]5` (not an address this run publishes as an indicator)" in technical
 
     def test_prose_never_leaves_a_scheme_live_in_front_of_a_defanged_host(self) -> None:
         defang = ProseDefanger([("c2.evil.tld", "domain")])

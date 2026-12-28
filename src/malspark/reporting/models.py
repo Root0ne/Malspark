@@ -772,6 +772,11 @@ class NetworkDomain(BaseModel):
     # (``UnplacedTraffic``): the name is unattributed. Left out of a dump where
     # unset, so a stored report reads as it was written.
     unplaced: UnplacedTraffic | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The processes its records name where they leave open whose it is, and whether they
+    # name more: said beside the open state, and read by no decision. Left out of a dump
+    # where they name none.
+    named_beside: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    named_beside_more: bool = Field(default=False, exclude_if=lambda value: not value)
     # The detonations the name was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
@@ -961,6 +966,11 @@ class NetworkURL(BaseModel):
     made_by: TrafficMakers | None = Field(default=None, exclude_if=lambda value: value is None)
     # As a name's (``NetworkDomain.unplaced``): the request is unattributed.
     unplaced: UnplacedTraffic | None = Field(default=None, exclude_if=lambda value: value is None)
+    # The processes its records name where they leave open whose it is, and whether they
+    # name more: said beside the open state, and read by no decision. Left out of a dump
+    # where they name none.
+    named_beside: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    named_beside_more: bool = Field(default=False, exclude_if=lambda value: not value)
     # The detonations the request was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 

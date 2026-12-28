@@ -1294,7 +1294,8 @@ class MarkdownRenderer:
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
-            measured.extend(["", f"_{OBSERVED}:_ TLS fingerprints " + ", ".join(prints) + "."])
+            said = f"_{OBSERVED}:_ TLS fingerprints {TLS_MAKER_UNSTATED}: "
+            measured.extend(["", said + ", ".join(prints) + "."])
         prose = _section_5_prose(ta, "5.7")
         blocks.append(
             _subsection(
@@ -7137,7 +7138,9 @@ def _endpoint(value: str) -> str:
         # The publish rule's own question, asked of an address a model wrote:
         # a private or reserved one is nothing a consumer could act on.
         if not address_is_publishable(host, ""):
-            return f"{written} (not an address this run may publish)"
+            from malspark.reporting.renderers.stix_renderer import NO_INDICATOR_ADDRESS
+
+            return f"{written} ({NO_INDICATOR_ADDRESS})"
         return written
     # The rule's own reason, the URL's where a URL was read: the parser's, a
     # missing host's or its host's, and the host test's for a host.
@@ -8878,6 +8881,8 @@ def _left_out(total: int, shown: int, what: str) -> list[str]:
 REQUESTS_OF_THE_SAMPLE = "of the sample's process tree"
 REQUESTS_NOT_ESTABLISHED = "whose attribution is not established"
 REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
+# Whose the connections of the TLS fingerprints are: a fingerprint names no process.
+TLS_MAKER_UNSTATED = "of connections whose process the record does not name"
 
 
 def _observed_requests(
@@ -8892,6 +8897,7 @@ def _observed_requests(
     leaves none of them out.
     """
     from malspark.reporting.renderers.stix_renderer import (
+        REQUEST_ADDRESS_REACHED,
         REQUEST_NOT_ESTABLISHED,
         one_reading,
         request_made_by,
@@ -8906,7 +8912,13 @@ def _observed_requests(
         ]
     if not rows:
         return "", []
-    rows.sort(key=lambda r: (r[1] is not True, r[1] is False, r[2] == REQUEST_NOT_ESTABLISHED))
+    rows.sort(
+        key=lambda r: (
+            r[1] is not True,
+            r[1] is False,
+            r[1] is None and REQUEST_ADDRESS_REACHED not in r[2],
+        )
+    )
     own = {is_own for _request, is_own, _by in rows}
     # Whether a row says more than the line above the table does.
     whose, each = "", True

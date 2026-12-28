@@ -27,6 +27,8 @@ const BY_THE_SAMPLE = "the sample's process tree";
 const NOT_ESTABLISHED = "not established";
 const ADDRESS_REACHED = "; the sample's process tree reached its address";
 const MORE = " (and further processes)";
+/** `stix_renderer.REQUEST_NAMED_BESIDE`: what the records of an open state name. */
+const namedBeside = (processes: string) => `; its records name ${processes}, which does not settle whose it is`;
 /** A URL the sample's strings or an analyst name: nobody saw it requested. */
 export const NO_REQUEST_RECORDED = "no request recorded";
 
@@ -72,7 +74,9 @@ export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, 
   const reached = (net?.ips ?? []).some(
     (ip) => host && valueKey(ip.address) === host && ip.source === "sandbox" && ip.sample_process_tree === true,
   );
-  return { own: null, by: reached ? NOT_ESTABLISHED + ADDRESS_REACHED : NOT_ESTABLISHED };
+  const beside = listed(request.named_beside);
+  const named = beside.length > 0 ? namedBeside(beside.join(", ") + (request.named_beside_more ? MORE : "")) : "";
+  return { own: null, by: NOT_ESTABLISHED + (reached ? ADDRESS_REACHED : "") + named };
 }
 
 /** Whether anybody saw the URL requested; a row stored without its source may have been. */
@@ -95,7 +99,7 @@ export function orderedRequests(net: Pick<NetworkIOCs, "ips" | "urls"> | null | 
     const { own, by } = requestMadeBy(net, request);
     if (own === true) return 0;
     if (own === false) return 3;
-    return by === NOT_ESTABLISHED ? 2 : 1;
+    return by.includes(ADDRESS_REACHED) ? 1 : 2;
   };
   return (net?.urls ?? [])
     .map((request) => ({ request, at: rank(request) }))

@@ -8,3 +8,11 @@
   from the steps. A claim carried forward that was contested and not answered
   says so in the ATT&CK table, the list of claims not discussed and the text the
   report's writer reads.
+- **Whose traffic a value is stands beside it.** The writers of the sections on
+  endpoints are given each name, address and request with whose traffic it is.
+  A record that names a process and does not settle whose it is keeps the
+  process beside "not established", in the report and the console. TLS
+  fingerprints are said to be of connections whose process the record does not
+  name, and a run whose every request is another process's says it recorded no
+  channel of the sample. An address that is no indicator is called that in one
+  wording, in tables and in prose.
