@@ -2754,6 +2754,38 @@ def _by_task(rows: Iterable[Any]) -> dict[str, list[dict[str, Any]]]:
     return out
 
 
+def hosts_not_established(roots: Iterable[Any], launcher: Any) -> set[int]:
+    """The listed script hosts whose attribution to ``launcher`` is not established.
+
+    By the ``id`` of each one's node, for a stored listing whose nodes keep no
+    lineage: :func:`attribute_the_launcher`'s own reading of the listing
+    (:data:`LINEAGE_LAUNCHER_UNSETTLED`). Empty for a launch record that does
+    not name the launcher and its hosts.
+    """
+    listed: list[tuple[Any, SandboxProcess]] = []
+    # (a node, the task of the root it is listed under)
+    pending = [(root, str(_node_field(root, "task") or "")) for root in roots]
+    while pending:
+        node, task = pending.pop()
+        proc = SandboxProcess.model_construct(
+            pid=_node_field(node, "pid"),
+            ppid=_node_field(node, "ppid"),
+            name=str(_node_field(node, "name") or ""),
+            command_line=str(_node_field(node, "command_line") or ""),
+            extra={PROCESS_TASK_KEY: task},
+        )
+        listed.append((node, proc))
+        pending.extend((child, task) for child in _node_field(node, "children") or [])
+    report = SandboxReport(provider="stored", source_format="stored")
+    report.processes = [proc for _node, proc in listed]
+    attribute_the_launcher(report, launcher)
+    return {
+        id(node)
+        for node, proc in listed
+        if proc.extra.get(LINEAGE_KEY) == LINEAGE_LAUNCHER_UNSETTLED
+    }
+
+
 def attribute_the_launcher(report: SandboxReport, launcher: Any) -> None:
     """Mark, in place, what in ``report`` is the generated launcher's and what the sample's.
 

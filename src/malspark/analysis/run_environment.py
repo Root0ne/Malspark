@@ -985,7 +985,8 @@ def detonations_record(container: Any) -> list[dict[str, Any]] | None:
       none was asked for;
     * ``provider``, the sandbox provider's declared id; ``task_id``, the task
       its submission answered; ``submission_note``, only where the sample was
-      posted a second time, that the sandbox may hold a second task of it;
+      posted a second time or its task was known by its form alone, that
+      the sandbox may hold a second task of it;
       ``reported``, whether a report came back, and ``failure``, why not,
       where none did;
     * what the provider stated of the run (``SandboxProvider.detonation_facts``,

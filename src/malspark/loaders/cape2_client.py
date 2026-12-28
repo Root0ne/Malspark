@@ -369,7 +369,7 @@ class CAPEv2Client:
         known to be it is the file posted once more; where the tasks cannot be
         listed, or the job was cancelled, it is not. A task can be listed only
         after the look-up, so the note of a second post always says that CAPE
-        may hold two.
+        may hold two. A task known by its form alone is noted as that.
         """
         import httpx
 
@@ -380,7 +380,7 @@ class CAPEv2Client:
             stop_a_cancelled_post,
             wait_to_post_again,
         )
-        from malspark.providers.submission import SECOND_SUBMISSION_NOTE
+        from malspark.providers.submission import SECOND_SUBMISSION_NOTE, TASK_BY_FORM_NOTE
 
         with open(path, "rb") as f:
             sha256 = hashlib.file_digest(f, "sha256").hexdigest()
@@ -400,17 +400,18 @@ class CAPEv2Client:
                     raise
                 first = exc
             wait_to_post_again(first, what=what, sleep=self._sleep)
-            made = self._task_of_the_post(first, sha256, form, mark, posted_at)
+            made, marked = self._task_of_the_post(first, sha256, form, mark, posted_at)
             if made:
-                return made, ""
+                return made, "" if marked else TASK_BY_FORM_NOTE
             stop_a_cancelled_post(what)
             try:
                 answer = post()
             except httpx.TransportError as exc:
                 wait_to_post_again(exc, what=what, sleep=self._sleep)
-                made = self._task_of_the_post(exc, sha256, form, mark, posted_at)
+                made, marked = self._task_of_the_post(exc, sha256, form, mark, posted_at)
                 if made:
-                    return made, SECOND_SUBMISSION_NOTE
+                    by_form = "" if marked else f"; {TASK_BY_FORM_NOTE}"
+                    return made, f"{SECOND_SUBMISSION_NOTE}{by_form}"
                 raise SandboxError(
                     f"{first}; posted once more: {exc}; whether CAPE took the file is unknown"
                 ) from exc
@@ -423,9 +424,9 @@ class CAPEv2Client:
         form: Mapping[str, str],
         mark: str,
         posted_at: datetime,
-    ) -> str | None:
-        """The task the post of ``form`` that failed with ``lost`` made; ``None`` where none is
-        known to be its.
+    ) -> tuple[str | None, bool]:
+        """The task the post of ``form`` that failed with ``lost`` made, ``None`` where none is
+        known to be its; and whether it gave the post's ``mark`` back.
 
         Read from CAPE's tasks of the file (by its SHA-256). The one that gives
         ``mark`` back is the post's, whatever CAPE made of its other fields (it
@@ -469,7 +470,7 @@ class CAPEv2Client:
         else:
             with _POSTS_LOCK:
                 if _IN_FLIGHT[f"{self._base_url}#{sha256}"] > 1:
-                    return None
+                    return None, False
                 answered = frozenset(_ANSWERED_SAMPLES)
             ahead = clock_ahead(response, now)
             made = _one_added_between(
@@ -483,10 +484,10 @@ class CAPEv2Client:
                 (now + ahead + _TASK_CLOCK_SLACK).replace(tzinfo=None),
             )
         if made is None:
-            return None
+            return None, False
         self._answered(made)
         logger.info("CAPEv2Client: the unanswered submission is task %s; going on with it.", made)
-        return made
+        return made, bool(marked)
 
     def _tasks_of(self, sha256: str) -> tuple[Any, list[Any]]:
         """CAPE's tasks of the file with ``sha256``, with the answer that listed them.

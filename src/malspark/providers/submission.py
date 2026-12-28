@@ -242,6 +242,14 @@ SECOND_SUBMISSION_NOTE = (
     "taken the sample, so it was submitted once more: a second task of it may exist, not read"
 )
 
+# What it says of a task taken for the submission's by its form alone: another
+# worker may have sent the same file in the same way.
+TASK_BY_FORM_NOTE = (
+    "the submission was sent and not answered, and the task read is the only one added since "
+    "whose stated form agrees with it: it may be another submission's, and a second task of "
+    "the sample may exist, not read"
+)
+
 _ARGUMENTS_MASK = "[the launch arguments, withheld]"
 _LAUNCHER_MASK = "[the launcher text, withheld]"
 # The shortest value the masking looks for: a shorter one (``1``, ``-v``) is

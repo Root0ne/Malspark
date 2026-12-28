@@ -58,9 +58,11 @@ field, or `sandbox.cape2.submit_options` sets a `custom` of its own, a task is
 taken up only where every field of the form it states agrees with what was sent
 (the package, the options, the platform, the machine, the time limit), and it is
 the only such task added since the submission. CAPE writes that time without its
-zone, so it must fit in UTC or in the worker's own zone. Where no task is known
-to be the submission's, the file is submitted once more. Where the tasks cannot
-be listed, nothing is sent again.
+zone, so it must fit in UTC or in the worker's own zone. Another worker can have
+sent the same file in the same way, so the run's record then says that the task
+was known by its form alone and may be another submission's (`submission_note`).
+Where no task is known to be the submission's, the file is submitted once more.
+Where the tasks cannot be listed, nothing is sent again.
 
 A generic REST sandbox names no call that lists its tasks: after a connection
 that broke the file is submitted once more; one that was only not answered in
@@ -306,10 +308,14 @@ with the `pids` of the processes whose calls did what the row says. How many
 rows only read or open a key (`rows_read_only`), and how many of those each
 process is behind (`read_by`, the ten busiest, and `read_by_total`, how many
 there are, where they are more), stands once beside the rows; where one process
-is behind them all it is named there and on none of them. The report's registry
-rows name their processes either way (`RegistryMod.pids`), and the console says
-"wrote to the registry" only of the processes behind a create, a modify or a
-delete.
+is behind them all it is named there and on none of them. Where the answer is
+over the limit of the agent's tool answers, the agent's copy goes without the
+`pids` of the rows that only read or open a key, and without a `null` value on
+them; `read_row_pids` says so, and a smaller page (`offset`, `limit`) shows them.
+The call's ledger entry keeps them on every row the copy shows. The report's
+registry rows name their processes either way (`RegistryMod.pids`), and the
+console says "wrote to the registry" only of the processes behind a create, a
+modify or a delete.
 
 A network kind the report has no list of is named `absent` (whether there was
 any is not known) only where no row of its other network lists states it. A

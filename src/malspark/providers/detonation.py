@@ -62,7 +62,8 @@ class DetonationRecord:
     submit_returned: bool = False
     # What the provider says of how the sample was submitted
     # (``SandboxProvider.submission_note``): that the sandbox may hold a second
-    # task of it, where it was posted a second time. Empty for nothing.
+    # task of it, where it was posted a second time or its task was known by its
+    # form alone. Empty for nothing.
     submission_note: str = ""
     # The step of the graph a further detonation was carried out on entry of,
     # and when: its own start and end (Unix time) and duration, so a reader can

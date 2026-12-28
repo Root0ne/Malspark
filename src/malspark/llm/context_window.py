@@ -132,6 +132,7 @@ __all__ = [
     "note_answer_structure",
     "note_answer_whole",
     "note_call_began",
+    "note_entry_structure",
     "Beside",
     "CallAnswer",
     "output_limit",
@@ -1961,6 +1962,9 @@ class CallAnswer:
     for a slot (:func:`note_call_began`); ``None`` where nothing noted it.
     ``beside`` is what the answer holds beside its text, as it was shown
     (:func:`note_answer_beside`).
+    ``entry_structure`` is the structure the call's entry keeps where the
+    answer handed over left out a part of its rows that the entry holds
+    (:func:`note_entry_structure`); ``None`` for an entry read off that answer.
     """
 
     not_shown: int | None = None
@@ -1970,6 +1974,7 @@ class CallAnswer:
     line_room: bool = False
     began: float | None = None
     beside: Beside = NOTHING_BESIDE
+    entry_structure: dict[str, Any] | None = None
 
 
 _CALL_ANSWER: ContextVar[CallAnswer | None] = ContextVar("malspark_call_answer", default=None)
@@ -2005,6 +2010,13 @@ def note_answer_whole(text: str) -> None:
     answer = _CALL_ANSWER.get()
     if answer is not None:
         answer.whole = str(text)
+
+
+def note_entry_structure(structure: dict[str, Any] | None) -> None:
+    """Note, for the call being answered, the structure its entry keeps of the answer."""
+    answer = _CALL_ANSWER.get()
+    if answer is not None:
+        answer.entry_structure = structure
 
 
 def note_answer_structure(content: Any) -> None:

@@ -503,6 +503,7 @@ class EvidenceRecorder:
         hints: Any = None,
         failure_note: Callable[[], str] | None = None,
         beside: Beside = NOTHING_BESIDE,
+        entry_structure: dict[str, Any] | None = None,
     ) -> LedgerEntry:
         """Append one entry and return it, so the caller can quote its id.
 
@@ -551,6 +552,10 @@ class EvidenceRecorder:
         says whether the call failed and what it is as a structure. The lines
         naming the blocks no text can show are no part of the entry. The run's
         corpus holds both apart from the answer's own text.
+
+        ``entry_structure`` is the structure kept in place of ``output``'s own
+        where the model's copy went without a part of its rows
+        (``CallAnswer.entry_structure``).
 
         A call with a ``null`` the tool boundary dropped or the transport
         withheld (``agents.null_arguments``) names each such field on
@@ -602,6 +607,8 @@ class EvidenceRecorder:
             note = failure_note()
             if note:
                 entry.remediation = f"{entry.remediation}; {note}" if entry.remediation else note
+        if entry_structure is not None and entry.structured is not None:
+            entry.structured = entry_structure
         entry._spill = self.spill
         if self.spill is not None and not repeated_of:
             self._keep_whole(
@@ -3303,6 +3310,7 @@ def _record_tool(
         mark: Any = None,
         fresh: bool = False,
         beside: Beside = NOTHING_BESIDE,
+        entry_structure: dict[str, Any] | None = None,
     ) -> str:
         text = result_text(value)
         raw = _was_repaired(kwargs)
@@ -3372,6 +3380,7 @@ def _record_tool(
             whole=whole,
             whole_structure=whole_structure,
             beside=NOTHING_BESIDE if same else beside,
+            entry_structure=None if same else entry_structure,
         )
         # The rest of the answer, inside the room its own text left of the
         # call's limit, and what of it did not fit.
@@ -3689,6 +3698,7 @@ def _record_tool(
                     mark=mark,
                     fresh=fresh,
                     beside=call_answer.beside,
+                    entry_structure=call_answer.entry_structure,
                 )
             except SampleNotOpened as exc:
                 if not taken and _answered_too_late(token):
@@ -3763,6 +3773,7 @@ def _record_tool(
                     mark=mark,
                     fresh=fresh,
                     beside=call_answer.beside,
+                    entry_structure=call_answer.entry_structure,
                 )
             except asyncio.CancelledError:
                 # The loop is over and the call with it. It was made, so it is

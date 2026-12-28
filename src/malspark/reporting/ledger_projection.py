@@ -3677,20 +3677,22 @@ def with_process_sides(document: Any) -> Any:
 def _sides_stated(stored: Any, read: Any, file_name: str, sha256: str) -> Any:
     """One detonation's stored process tree, each process stating the side the rule gives it.
 
-    ``read`` is ``stored`` with the platform's launch marks read. The rule is
-    ``sandbox_report.process_sides``, over each task's processes on their
-    own, since a pid is the task's. ``stored`` itself where one of its
+    ``read`` is ``stored`` with the platform's launch marks read, and is the
+    answer where those state a side: a process they leave unsaid stays so. The
+    rule is ``sandbox_report.process_sides``, over each task's processes on
+    their own, since a pid is the task's. ``stored`` itself where one of its
     processes states a side already, or where the rule settles none.
     """
     if not isinstance(stored, list) or not isinstance(read, list):
         return stored
-    pending: list[Any] = list(stored)
-    while pending:
-        node = pending.pop()
-        if isinstance(node, Mapping):
-            if node.get(SAMPLE_TREE_KEY) is not None:
-                return stored
-            pending.extend(node.get("children") or [])
+    for tree in (stored, read):
+        pending: list[Any] = list(tree)
+        while pending:
+            node = pending.pop()
+            if isinstance(node, Mapping):
+                if node.get(SAMPLE_TREE_KEY) is not None:
+                    return tree
+                pending.extend(node.get("children") or [])
     sides = process_sides([root for root in read if isinstance(root, Mapping)], file_name, sha256)
     if not sides:
         return stored

@@ -469,7 +469,7 @@ def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
     from malspark.reporting.platform_names import uploads_of
 
     launched = {
-        str(upload.get("detonation") or "") or FIRST_DETONATION
+        str(upload.get("detonation") or "") or FIRST_DETONATION: upload["launch_launcher"]
         for upload in uploads_of(report.get("run_summary"))
         if isinstance(upload.get("launch_launcher"), dict)
     }
@@ -477,26 +477,31 @@ def _launch_marks_read(report: dict[str, Any]) -> dict[str, Any]:
         return report
     read = dict(dynamic)
     if FIRST_DETONATION in launched:
-        read["process_tree"] = _marks_stated(dynamic.get("process_tree"))
+        read["process_tree"] = _marks_stated(
+            dynamic.get("process_tree"), launched[FIRST_DETONATION]
+        )
     trees = dynamic.get("detonation_trees")
     if isinstance(trees, dict):
         read["detonation_trees"] = {
-            name: _marks_stated(nodes) if name in launched else nodes
+            name: _marks_stated(nodes, launched[name]) if name in launched else nodes
             for name, nodes in trees.items()
         }
     return {**report, "dynamic": read}
 
 
-def _marks_stated(nodes: Any) -> Any:
+def _marks_stated(nodes: Any, launcher: Any) -> Any:
     """A stored tree's nodes, each ``marked`` one stating it is in the sample's tree.
 
     The launch record marked every process of the sample's, so of the others
     each one the listing settles states its side too
-    (``sandbox_report.process_sides``).
+    (``sandbox_report.process_sides``), but for a script host whose attribution
+    to the ``launcher`` of the record is not established
+    (``sandbox_report.hosts_not_established``): of it nothing is said, as in a
+    new run.
     """
     if not isinstance(nodes, list):
         return nodes
-    from malspark.schemas.sandbox_report import process_sides
+    from malspark.schemas.sandbox_report import hosts_not_established, process_sides
 
     out: list[Any] = []
     # (a stored node's list, the list its reading is written to)
@@ -515,7 +520,11 @@ def _marks_stated(nodes: Any) -> Any:
                 pending.append((node["children"], children))
                 node["children"] = children
             into.append(node)
-    sides = process_sides([root for root in out if isinstance(root, dict)], whole=True)
+    roots = [root for root in out if isinstance(root, dict)]
+    sides = process_sides(roots, whole=True)
+    if sides:
+        for host in hosts_not_established(roots, launcher):
+            sides.pop(host, None)
     walked: list[Any] = [*out]
     while walked:
         node = walked.pop()

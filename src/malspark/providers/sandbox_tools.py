@@ -2990,6 +2990,51 @@ def _answer_sizer(container: Any) -> Any:
         return None
 
 
+# Beside registry rows whose ``pids`` the model's copy goes without, for the room.
+READ_ROW_PIDS_KEY = "read_row_pids"
+READ_ROW_PIDS_LEFT_OUT = (
+    "left out for the room, and so is a null value, where a row only reads or opens "
+    "a key; a smaller page (offset, limit) shows them"
+)
+
+
+def _without_read_pids(answer: Any) -> dict[str, Any] | None:
+    """``answer`` without the ``pids`` of the registry rows that only read or open a key.
+
+    :data:`READ_ROW_PIDS_KEY` says so; ``read_by`` still counts the rows of
+    each process. A ``value`` of ``None`` on such a row goes too: that makes
+    the room the key takes, so the key costs no row. ``None`` where no such
+    row names a process.
+    """
+    rows = answer.get("registry") if isinstance(answer, dict) else None
+    if not isinstance(rows, list):
+        return None
+    reads = [row.get("operation") not in _VALUE_OPERATIONS for row in rows]
+    if not any(read and "pids" in row for read, row in zip(reads, rows, strict=True)):
+        return None
+    bare = [
+        {key: held for key, held in row.items() if key != "pids" and (key, held) != ("value", None)}
+        if read
+        else row
+        for read, row in zip(reads, rows, strict=True)
+    ]
+    return {**answer, "registry": bare, READ_ROW_PIDS_KEY: READ_ROW_PIDS_LEFT_OUT}
+
+
+def _with_read_pids(shown: str, answer: dict[str, Any]) -> dict[str, Any] | None:
+    """The model's copy ``shown`` as its entry holds it: its rows as ``answer`` gives them.
+
+    A copy that was cut holds the first of the rows. ``None`` where it is no document.
+    """
+    from malspark.schemas.evidence import parse_structured
+
+    copy = parse_structured(shown)
+    if not isinstance(copy, dict) or not isinstance(copy.get("registry"), list):
+        return None
+    copy.pop(READ_ROW_PIDS_KEY, None)
+    return {**copy, "registry": answer["registry"][: len(copy["registry"])]}
+
+
 # The arguments every view pages by, named in the notice a shortened answer
 # carries so the rows it left out are one call away.
 _PAGING = ("offset", "limit")
@@ -3004,12 +3049,17 @@ def _sized(func: Any, sizer: Any, narrowing: tuple[str, ...] = _PAGING) -> Any:
     arguments in ``narrowing`` (``offset`` and ``limit`` for the paged views),
     so every row stays reachable. An answer whole but for its one sentence on
     the indicators (:data:`INDICATORS_STATEMENT_KEY`) is given without it, so
-    that sentence never has a row cut.
+    that sentence never has a row cut. A registry answer over the limit is
+    given without the ``pids`` of the rows that only read
+    (:func:`_without_read_pids`), so they never have a row cut either; the
+    call's entry keeps them (``note_entry_structure``).
     """
     import functools
 
+    from malspark.agents.output_shortening import shorten_json_document
     from malspark.agents.tool_fence import view_room
     from malspark.core.safe_json import dumps
+    from malspark.llm.context_window import note_answer_whole, note_entry_structure
 
     if sizer is None:
         return func
@@ -3024,6 +3074,17 @@ def _sized(func: Any, sizer: Any, narrowing: tuple[str, ...] = _PAGING) -> Any:
             bare = dumps(rows, default=str)
             if len(text) + view_room(text) > limit >= len(bare) + view_room(bare):
                 text = bare
+        # Over the limit written without its whitespace too, which the guardrail tries first.
+        if (
+            limit is not None
+            and 0 < limit < len(text) + view_room(text)
+            and (less := _without_read_pids(value)) is not None
+            and not shorten_json_document(text, 1, cap=limit).compacted
+        ):
+            shown = sizer._apply_output_guardrail(dumps(less, default=str), narrowing)
+            note_answer_whole(text)
+            note_entry_structure(_with_read_pids(shown, value))
+            return shown
         return sizer._apply_output_guardrail(text, narrowing)
 
     return _answer

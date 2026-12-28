@@ -5,8 +5,14 @@
   registry and mutex views now state each process's id and its parent's, which read as none. A
   registry row names the processes that did what it says; for the rows that only read or open a key,
   the answer also says once how many each process is behind (`read_by`, `rows_read_only`), and where
-  one process is behind them all, only there. The console says "wrote to the registry" of a process
-  behind a write, no longer of one that only read.
+  one process is behind them all, only there. An answer over the limit of the agent's tool answers
+  goes without those rows' process ids, so they never push another row out, and says so
+  (`read_row_pids`); the call's ledger entry and the report keep them. The console says "wrote to
+  the registry" of a process behind a write, no longer of one that only read.
+- **A stored report of a launched run states the side of each process its listing settles.** The
+  launch record marked the sample's processes alone, so the others read as not said; they now read as not
+  the sample's (`sample_process_tree: false`), but for a script host whose attribution to the
+  launcher was not established: of it nothing is said.
 - **A command line the listing does not settle is said as such.** The line under the sample's
   commands counted a process whose parent's id several processes carry as "not attributed to the
   sample"; it now says that the listing does not say whether it is the sample's.
@@ -14,7 +20,8 @@
   asked for its tasks of the file before the file is sent again, and the one the submission made is
   gone on with: each submission sends a random text in CAPE's `custom` field, by which its task is
   known, and where a task gives no text back, only one whose whole form agrees with the sent one is
-  taken for it. A generic REST sandbox names no such call: the file is sent once more. Whenever a
+  taken for it, and the run's record says that it may be another submission's. A generic REST
+  sandbox names no such call: the file is sent once more. Whenever a
   file is sent once more after a submission that was sent, to any sandbox, Triage included, the
   run's record says that a second task may exist (`submission_note`); a job cancelled meanwhile
   sends nothing again. A submission no connection was made for sent nothing: it is waited for and

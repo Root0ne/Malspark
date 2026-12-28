@@ -35,7 +35,7 @@ from malspark.providers.sandbox.triage import (
     _in_flight,
     fetch_budget,
 )
-from malspark.providers.submission import SECOND_SUBMISSION_NOTE
+from malspark.providers.submission import SECOND_SUBMISSION_NOTE, TASK_BY_FORM_NOTE
 
 DROPPED = httpx.RemoteProtocolError("dropped")
 SLOW = httpx.ReadTimeout("slow")
@@ -159,7 +159,8 @@ class TestCape:
         client = _cape(service, f"taken-{type(lost).__name__}")
         assert client.submit(sample) == "8"
         assert service.asked == ["POST", "GET"] and service.slept == [2.0]
-        assert client.submission_note("8") == ""
+        # The task states no text of the post's: another worker's reads the same.
+        assert client.submission_note("8") == TASK_BY_FORM_NOTE
 
     @pytest.mark.parametrize("listed", [_tasks(), _tasks((7, LONG_AGO)), {"data": ""}])
     def test_a_file_it_did_not_take_is_posted_once_more(self, sample: Path, listed: Any) -> None:
@@ -216,6 +217,14 @@ class TestCape:
         assert service.asked == ["POST", "GET", "POST", "GET"]
         assert client.submission_note("8") == SECOND_SUBMISSION_NOTE
 
+    def test_the_second_post_s_task_known_by_its_form_alone_is_noted_as_that(
+        self, sample: Path
+    ) -> None:
+        listed = [_tasks(), lambda sent: {"data": [_silent(_row(8, sent))]}]
+        client = _cape(_Service([DROPPED], listed), "second-by-form")
+        assert client.submit(sample) == "8"
+        assert client.submission_note("8") == f"{SECOND_SUBMISSION_NOTE}; {TASK_BY_FORM_NOTE}"
+
     def test_a_task_added_while_the_tasks_were_listed_is_the_post_s(
         self, sample: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -259,13 +268,16 @@ class TestTheTaskIsKnownToBeThePosts:
 
     FORM: dict[str, Any] = {"package": "exe", "options": "arguments=/mine", "timeout": 300}
 
-    def _taken(self, sample: Path, listed: Any, **form: Any) -> str | None:
-        """The listed task the submission goes on with; ``None`` where it posts again."""
+    def _taken(
+        self, sample: Path, listed: Any, *, note: str = TASK_BY_FORM_NOTE, **form: Any
+    ) -> str | None:
+        """The listed task the submission goes on with, noted as known by its form alone but
+        for ``note``; ``None`` where it posts again."""
         service = _Service([SLOW, _posted(99)], [listed])
         client = _cape(service, uuid.uuid4().hex)
         task = client.submit(sample, **(form or self.FORM))
         assert service.asked == ["POST", "GET", *(["POST"] if task == "99" else [])]
-        assert client.submission_note(task) == (SECOND_SUBMISSION_NOTE if task == "99" else "")
+        assert client.submission_note(task) == (SECOND_SUBMISSION_NOTE if task == "99" else note)
         return None if task == "99" else task
 
     @pytest.mark.parametrize("custom", ["absent", None, "", "another post's"])
@@ -300,11 +312,11 @@ class TestTheTaskIsKnownToBeThePosts:
             )
             return {"data": [_row(9, sent, custom=""), made, _row(7, sent, custom="lab")]}
 
-        assert self._taken(sample, listed) == "8"
+        assert self._taken(sample, listed, note="") == "8"
 
     def test_of_several_one_post_made_the_first_is(self, sample: Path) -> None:
         listed = [lambda sent: {"data": [_row(i, sent) for i in (10, 9, 8)]}]
-        assert self._taken(sample, listed[0]) == "8"
+        assert self._taken(sample, listed[0], note="") == "8"
 
     def test_the_mark_is_random_and_one_submission_s(self, sample: Path) -> None:
         service = _Service([DROPPED, _posted(1), _posted(2)], [_tasks()])
