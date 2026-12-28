@@ -23,7 +23,15 @@ import contextlib
 import re
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import (
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+    Sequence,
+)
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
@@ -169,7 +177,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.stated_host_values import with_held_in
-from malspark.schemas.evidence import read_text
+from malspark.schemas.evidence import ENTRY_ID_RE, read_text
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
@@ -760,11 +768,8 @@ def _bundle_text(
     for heading, group in _facts_by_writer(facts, bundle.get(JUDGE_FACTS) or ()):
         lines.append(heading)
         for k, v in group.items():
-            # A fact that holds nothing is left out; ``False`` and ``0`` are
-            # facts (no packer was detected, the import table held no import).
-            if v or isinstance(v, bool | int | float):
-                said = _source_note(sources[k]) if k in sources else ""
-                lines.append(f"- {k}: {_fact_line(k, v)}{said}")
+            said = _source_note(sources[k]) if k in sources else ""
+            lines.append(f"- {k}: {_fact_line(k, v)}{said}")
         lines.append("")
     claims = bundle.get("claims") or []
     if claims:
@@ -951,25 +956,71 @@ RECORD_FACTS_HEADING = "FACTS OF THE RUN'S RECORD, AS THE BUNDLE HOLDS THEM:"
 def _facts_by_writer(
     facts: Mapping[str, Any], judged: Collection[str] = ()
 ) -> list[tuple[str, dict[str, Any]]]:
-    """A section's facts, those parsers read first, each group with its heading; a group no
-    parser read is left out where it holds nothing.
+    """A section's facts, those parsers read first, each group with its heading.
 
-    ``judged`` are the keys the judge stated in this report (``evidence_bundles.judge_stated``):
-    a verdict or a family it did not state is a fact of the record, and says whose it is.
+    A fact that holds nothing is left out; ``False`` and ``0`` are facts (no packer was
+    detected, the import table held no import). A group left with none goes too, but for the
+    parsers' heading where they were asked and no other group stands. ``judged`` are the keys
+    the judge stated in this report (``evidence_bundles.judge_stated``): a verdict or a family
+    it did not state is a fact of the record, and says whose it is.
     """
+    parsed = "DETERMINISTIC FACTS:"
     groups: dict[str, dict[str, Any]] = {
-        "DETERMINISTIC FACTS:": {},
+        parsed: {},
         JUDGED_FACTS_HEADING: {},
         LISTED_FACTS_HEADING: {},
         RECORD_FACTS_HEADING: {},
     }
+    asked = False
     for key, value in facts.items():
+        heading = LISTED_FACTS_HEADING if key in LISTED_FACTS else RECORD_FACTS_HEADING
         if key in READ_FACTS or key == CODE_AROUND_FACT:
-            groups["DETERMINISTIC FACTS:"][key] = value
-        elif value or isinstance(value, bool | int | float):
-            heading = LISTED_FACTS_HEADING if key in LISTED_FACTS else RECORD_FACTS_HEADING
-            groups[JUDGED_FACTS_HEADING if key in judged else heading][key] = value
-    return [(heading, group) for heading, group in groups.items() if group]
+            heading, asked = parsed, True
+        elif key in judged:
+            heading = JUDGED_FACTS_HEADING
+        if value or isinstance(value, bool | int | float):
+            groups[heading][key] = value
+    held = [(heading, group) for heading, group in groups.items() if group]
+    return held or ([(parsed, {})] if asked else [])
+
+
+# The note as an answer copies it; what it names is read by its form below.
+_COPIED_NOTE_RE = re.compile(r"[ \t]?\((?:source: ([^()\n]*)|" + SOURCE_NOT_NAMED + r")\)")
+
+
+def without_copied_notes(answer: Any, prose: Iterable[str]) -> Any:
+    """``answer`` with each of the platform's notes its ``prose`` fields copied
+    (:func:`_source_note`) written as the citation it stands for, ``[ev_0007]``, or left out
+    where it names no entry.
+
+    A bracket that names no entry in the note's own form is the writer's and stays.
+    """
+    if not isinstance(answer, dict):
+        return answer
+    written = {
+        name: _COPIED_NOTE_RE.sub(_note_as_citation, answer[name])
+        for name in prose
+        if isinstance(answer.get(name), str)
+    }
+    return {**answer, **written}
+
+
+def _note_as_citation(note: re.Match[str]) -> str:
+    """One copied note as :func:`without_copied_notes` writes it."""
+    if note.group(1) is None:
+        return ""
+    ids: list[str] = []
+    for part in note.group(1).split("; "):
+        named = part.rsplit(": ", 1)[-1]
+        held = [name.strip() for name in named.split(",")]
+        if named.strip() == SOURCE_NOT_NAMED:
+            continue
+        if not all(ENTRY_ID_RE.fullmatch(name) for name in held):
+            return note.group(0)
+        ids.extend(held)
+    cited = f"[{', '.join(dict.fromkeys(ids))}]" if ids else ""
+    before = note.string[max(0, note.start() - len(cited)) : note.start()]
+    return f" {cited}" if cited and before != cited else ""
 
 
 def _fact_line(key: str, value: Any) -> str:
@@ -2762,7 +2813,8 @@ class ReportComposer:
                 # below and its retry turn is sent. Every other finding is
                 # only checked: a section that over-claims is no better for
                 # having come from the path that usually works.
-                answer = result.model_dump()
+                answer = without_copied_notes(result.model_dump(), prose)
+                result = result.model_copy(update={name: answer[name] for name in prose})
                 found = self._section_findings(
                     answer, schema, prose, entries, citable, answers, validators
                 )
@@ -2938,7 +2990,7 @@ class ReportComposer:
                     f"report section '{section or schema.__name__}' dropped the keys "
                     f"{named}, which its schema does not declare"
                 )
-            return kept
+            return without_copied_notes(kept, prose)
 
         def _validate(payload: Any) -> list[Violation]:
             # A declined section is an empty one, not a broken one: the model

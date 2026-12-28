@@ -79,6 +79,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_signatures, signature_identity_without_processes
+from malspark.reporting.judge_decision import judge_stated_the_verdict
 from malspark.reporting.models import (
     DefensiveRecommendation,
     KeyFinding,
@@ -232,7 +233,7 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "Write in calm, technical prose suitable for a SOC handover. "
     "STRICT RULES:\n"
     "1. DO NOT invent capabilities, families, or TTPs. Only describe what the "
-    "deterministic evidence below supports. A sandbox answer with nothing in it is "
+    "evidence below supports. A sandbox answer with nothing in it is "
     "not an execution: describe sandbox behaviour, seen or absent, only where a "
     "sandbox entry above records some. " + QUOTED_VALUE_STATEMENT + "\n"
     "2. Every MITRE ATT&CK technique you cite must appear in parentheses with "
@@ -466,6 +467,12 @@ def build_prompt_text(
     return "\n".join(lines)
 
 
+# Whose each block of the prompt is: the verdict and what is stated with it are the judge's, a
+# model's; what follows is what the run's tools recorded and the platform's code made of it.
+JUDGE_STATEMENTS_HEADING = "STATED BY THE JUDGE"
+RECORDED_HEADING = "RECORDED BY THE TOOLS AND THE CODE"
+
+
 def findings_lines(
     report: MalwareReport,
     isr_reports: Any = None,
@@ -479,30 +486,46 @@ def findings_lines(
     same facts. ``answers`` is the round's read of the IOC table
     (:func:`_published_or_none`), read here where none is handed.
     """
-    lines: list[str] = [
-        "DETERMINISTIC FINDINGS",
-        "----------------------",
-        f"Verdict: {report.verdict}",
+    family = (
+        "Attribution family: "
+        + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
+        + " "
+        + (
+            "(confidence not assessed)"
+            if report.attribution.family_confidence is None
+            else f"(confidence {report.attribution.family_confidence:.2f})"
+        )
+    )
+    # A family the sandbox named, where the judge named none, is no statement of the judge's.
+    of_the_sandbox = report.attribution.family_source == "sandbox"
+    verdict = [
+        (
+            f"Verdict: not assessed ({report.verdict_not_assessed})"
+            if report.verdict_not_assessed
+            else f"Verdict: {report.verdict}"
+        ),
         (
             "Overall confidence: not assessed"
             if report.overall_confidence is None
             else f"Overall confidence: {report.overall_confidence:.2f}"
         ),
+    ]
+    # Nor is a verdict the run published without one of the judge's.
+    of_the_judge = judge_stated_the_verdict(report)
+    lines: list[str] = [
+        JUDGE_STATEMENTS_HEADING,
+        "-" * len(JUDGE_STATEMENTS_HEADING),
+        *(verdict if of_the_judge else []),
         (f"Severity: {report.severity.rating}" if report.severity else "Severity: not assessed"),
         # The category is a model's word: quoted as any value from outside.
         "Malware category: "
         + (quoted_value(report.malware_category) if report.malware_category else "unknown"),
-        (
-            "Attribution family: "
-            + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
-            + " "
-            + (
-                "(confidence not assessed)"
-                if report.attribution.family_confidence is None
-                else f"(confidence {report.attribution.family_confidence:.2f})"
-            )
-        ),
+        *([] if of_the_sandbox else [family]),
         "",
+        RECORDED_HEADING,
+        "-" * len(RECORDED_HEADING),
+        *([] if of_the_judge else [*verdict, ""]),
+        *([family, ""] if of_the_sandbox else []),
     ]
 
     # Every published fact below is shown whole: no count and no character cut

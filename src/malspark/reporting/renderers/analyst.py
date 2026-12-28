@@ -50,10 +50,14 @@ from malspark.reporting.detection_signatures import (
     rule_standing,
 )
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
+from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
 from malspark.reporting.models import (
     DetectionRule,
     LimitationInventory,
     MalwareReport,
+    NetworkDomain,
+    NetworkIP,
+    NetworkURL,
     TechnicalSubsection,
     outcome_words,
 )
@@ -65,6 +69,7 @@ from malspark.reporting.renderers.markdown import (
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
     SUMMARY_SUBJECTS,
+    TLS_MAKER_UNSTATED,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -101,6 +106,7 @@ from malspark.reporting.renderers.markdown import (
     _titled_format,
     _value_parts,
     _whole,
+    analysts_words,
     confidence_word,
     dropped_by,
     dropped_size_cell,
@@ -128,6 +134,12 @@ from malspark.utils.sentence_cut import left_out_span
 
 if TYPE_CHECKING:
     from malspark.reporting.renderers.markdown import MarkdownRenderer, _Context
+
+# Said under the requests of a run whose every observed request is known to be another's.
+NO_CHANNEL_OF_THE_SAMPLE = (
+    "No command-and-control channel of the sample was recorded in this run: no record places a "
+    "request above in the sample's process tree."
+)
 
 # Where a pattern that opens with spaces may start: at the first space of a run,
 # never at a later one. A match from a later space is one from the first with
@@ -1773,7 +1785,7 @@ class _Analyst:
         summary = report.run_summary or {}
         profile = summary.get("profile") or {}
         analysts = [str(a) for a in profile.get("analysts") or []]
-        team = f" ({len(analysts)} analyst{'s' if len(analysts) != 1 else ''})" if analysts else ""
+        team = f" ({len(analysts)} analysts)" if len(analysts) > 1 else ""
         kind = _inline_safe(ident.file_type, plain=ctx.plain)
         # Said as it happened: a run stopped before its verdict stage had no judge and no
         # report model write (``verdict_not_assessed``).
@@ -1785,11 +1797,8 @@ class _Analyst:
         )
         said = (
             f"This report covers one file, {name} ({kind}, {ident.file_size_bytes:,} bytes), "
-            "submitted for analysis and examined by an automated team of language-model "
-            f"analysts{team} working over tool servers; {who}"
-            + ctx.sandbox_sentence()
-            + " A step or finding read from the code is marked assessed; one a sandbox watched "
-            "is marked observed."
+            f"submitted for analysis and examined by {analysts_words(report)}"
+            f"{team} working over tool servers; {who}" + ctx.sandbox_sentence() + self._marks_said()
         )
         lost = lost_tools_sentence(report, ctx)
         if lost:
@@ -1905,6 +1914,36 @@ class _Analyst:
 
     # -- 4. execution flow -------------------------------------------------
 
+    def _step_observed(self, step: Any) -> bool:
+        """Whether a step of the execution flow is printed as observed.
+
+        A step called observed that the voice check left standing, or that no sandbox
+        observation stands behind, is printed as assessed; the single-file report, which the
+        bundle prints, keeps the finding (T-555).
+        """
+        return (
+            step.voice == "observed"
+            and str(step.order) not in self.ctx.flow_findings
+            and self.ctx.sandbox_observed
+        )
+
+    def _marks_said(self) -> str:
+        """How the steps of the execution flow are marked, counted from the steps printed."""
+        steps = list(self.ta.execution_flow) if self.ta is not None else []
+        if not steps:
+            return ""
+        observed = sum(1 for step in steps if self._step_observed(step))
+        marks = [
+            f"{n} {'is' if n == 1 else 'are'} marked {words}"
+            for n, words in (
+                (observed, "observed in the sandbox"),
+                (len(steps) - observed, "assessed, the report model's reading of the evidence"),
+            )
+            if n
+        ]
+        whole = f"the {len(steps)} steps" if len(steps) > 1 else "the one step"
+        return f" Of {whole} of the execution flow, {' and '.join(marks)}."
+
     def flow(self) -> str:
         steps = list(self.ta.execution_flow) if self.ta is not None else []
         self._prints("execution_flow")
@@ -1924,15 +1963,7 @@ class _Analyst:
             edges = [f"    s{n} --> s{n + 1}" for n in range(1, len(labels))]
             lines.extend([*_fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid"), ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
-            # A step called observed that the voice check left standing, or that
-            # no sandbox observation stands behind, is printed as assessed; the
-            # single-file report, which the bundle prints, keeps the finding (T-555).
-            observed = (
-                step.voice == "observed"
-                and str(step.order) not in self.ctx.flow_findings
-                and self.ctx.sandbox_observed
-            )
-            mark = "observed" if observed else "assessed"
+            mark = "observed" if self._step_observed(step) else "assessed"
             said = f"{self._line(step.action, step.evidence_refs)} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
@@ -2277,6 +2308,37 @@ class _Analyst:
                 break
         return lines
 
+    def _no_channel_of_the_sample(self) -> bool:
+        """Whether every observed request is known to be another's and no traffic is the sample's.
+
+        A process the sandbox records the sample's tree acting on may act for it, and one whose
+        lineage is disputed, or that a part of a view alone names, is not known to be another's.
+        Nor is an observed address whose maker the record does not state.
+        """
+        net = self.report.network
+        if net is None or self.report.c2_channels:
+            return False
+        rows: list[NetworkURL | NetworkDomain | NetworkIP] = [*net.urls, *net.domains, *net.ips]
+        observed = [row for row in rows if row.source == "sandbox"]
+        if any(row.sample_process_tree for row in observed) or any(
+            ACTED_ON_BY_THE_SAMPLE in held.model_dump_json()
+            for held in (*observed, *net.named_beside.values())
+        ):
+            return False
+        if any(
+            row.sample_process_tree is None and not row.unlisted_processes
+            for row in observed
+            if isinstance(row, NetworkIP)
+        ):
+            return False
+        requests = [row for row in observed if isinstance(row, NetworkURL)]
+        return bool(requests) and all(
+            row.sample_process_tree is False
+            and row.made_by is not None
+            and not (row.made_by.disputed or row.made_by.more)
+            for row in requests
+        )
+
     def _requests(self) -> list[str]:
         net = self.report.network
         whose, table = _observed_requests(self.report, self.ctx.plain, status=False)
@@ -2284,10 +2346,13 @@ class _Analyst:
         if table:
             said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
             lines.extend([said, "", *table, ""])
+        if self._no_channel_of_the_sample():
+            lines.extend([NO_CHANNEL_OF_THE_SAMPLE, ""])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
-            lines.extend(["TLS fingerprints _(observed)_: " + ", ".join(prints) + ".", ""])
+            said = f"TLS fingerprints {TLS_MAKER_UNSTATED} _(observed)_: "
+            lines.extend([said + ", ".join(prints) + ".", ""])
         return lines
 
     # -- 7. conclusion -----------------------------------------------------

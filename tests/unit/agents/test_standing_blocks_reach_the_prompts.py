@@ -22,7 +22,7 @@ from malspark.pipeline.run_state import RUN_STATE_BEGIN, RUN_STATE_END
 from malspark.pipeline.triage_pack import PACK_HEADING, PIPELINE
 from malspark.reporting.composer import ReportComposer
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
-from malspark.reporting.narrative_agent import NarrativeAgent
+from malspark.reporting.narrative_agent import JUDGE_STATEMENTS_HEADING, NarrativeAgent
 from malspark.schemas.evidence import build_entry, format_entry_id
 
 FACTS = f"{PACK_HEADING}\n[ev_0001] identity: pe windows, 1,536 bytes\n[ev_0003] signature: none"
@@ -268,12 +268,12 @@ class TestTheReportRounds:
         assert (
             human.index(RUN_STATE_BEGIN)
             < human.index(PACK_HEADING)
-            < human.index("DETERMINISTIC FINDINGS")
+            < human.index(JUDGE_STATEMENTS_HEADING)
         )
         packed = agent._build_prompt(_report(), FACTS)
-        assert str(packed[1].content).startswith(FACTS + "\n\nDETERMINISTIC FINDINGS")
+        assert str(packed[1].content).startswith(FACTS + "\n\n" + JUDGE_STATEMENTS_HEADING)
         bare = agent._build_prompt(_report())
-        assert str(bare[1].content).startswith("DETERMINISTIC FINDINGS")
+        assert str(bare[1].content).startswith(JUDGE_STATEMENTS_HEADING)
 
     def test_every_composer_section_leads_with_the_pack(self) -> None:
         composer = ReportComposer.__new__(ReportComposer)

@@ -31,6 +31,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import chain, islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -64,6 +65,7 @@ from malspark.reporting.models import (
     FlowReading,
     ImportRow,
     MakerSource,
+    NamedBeside,
     NetworkDomain,
     NetworkIOCs,
     NetworkIP,
@@ -160,6 +162,30 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     if held.get(PROCESS_UNLISTED_KEY) is True:
         return ("unlisted", named)
     return None
+
+
+def processes_left_open(row: Any) -> list[str]:
+    """The processes a traffic record names without saying whose they are.
+
+    What :func:`traffic_maker` answers ``None`` for while the record names a process: read
+    for the words beside the open state, never for the state.
+    """
+    flows = row.get(TRAFFIC_FLOWS_KEY) if isinstance(row, dict) else None
+    named: list[str] = []
+    for facts in flows if isinstance(flows, list) else [row]:
+        if not isinstance(facts, dict) or traffic_maker(facts) is not None:
+            continue
+        extra = facts.get("extra")
+        held = facts if TRAFFIC_PROCESS_KEY in facts or not isinstance(extra, dict) else extra
+        held = flow_row_read(held)
+        if procid := pid_of(held.get(TRAFFIC_PROCESS_KEY)):
+            image = str(held.get(FLOW_PROCESS_KEY) or "").strip()
+            named.append(
+                _flow_process_named(held, image)
+                if image
+                else f"procid {procid}{_acted_on_words(held)}"
+            )
+    return named
 
 
 def records_made_by(rows: Iterable[Any]) -> NetworkURL:
@@ -283,6 +309,10 @@ def rows_by_maker(entry: LedgerEntry) -> RowsByMaker | None:
     return RowsByMaker(rows, tree, outside, unlisted)
 
 
+# What stands after the name of a process the sandbox records the sample's tree acting on.
+ACTED_ON_BY_THE_SAMPLE = ", which the sandbox records a process of the sample's tree acting on: "
+
+
 def _acted_on_words(row: Mapping[str, Any]) -> str:
     """The sandbox's record of the sample's processes acting on the one a row names, as the words
     after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
@@ -301,11 +331,7 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
     if not said:
         return ""
     more = " and further processes of the tree" if row.get(ACTED_ON_MORE_KEY) else ""
-    return (
-        ", which the sandbox records a process of the sample's tree acting on: "
-        + " and ".join(said)
-        + more
-    )
+    return ACTED_ON_BY_THE_SAMPLE + " and ".join(said) + more
 
 
 def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
@@ -353,7 +379,7 @@ class _MakerTally:
     other record is the sample's.
     """
 
-    __slots__ = ("named", "more", "sample", "seen", "unplaced", "unstated", "views")
+    __slots__ = ("beside", "named", "more", "sample", "seen", "unplaced", "unstated", "views")
 
     def __init__(self) -> None:
         self.sample = False
@@ -366,6 +392,8 @@ class _MakerTally:
         self.views: list[str] = []
         # Processes of the addresses' flows left unnamed here (``_ADDRESS_MAKERS_NAMED``).
         self.more = False
+        # Processes named by records that leave the state open (:func:`processes_left_open`).
+        self.beside: dict[str, None] = {}
 
     def add(self, answer: bool | tuple[str, str] | None) -> None:
         if answer is True:
@@ -392,8 +420,13 @@ class _MakerTally:
         or not, count as naming no process.
         """
         self.sample |= other.sample
+        self.beside.update(dict.fromkeys(islice(other.beside, limit)))
+        self.more |= limit is not None and len(other.beside) > limit
         if in_part:
             self.unstated |= other.unstated or bool(other.named) or bool(other.unplaced)
+            held = [*other.named.values(), other.unplaced]
+            self.beside.update(dict.fromkeys(islice(chain.from_iterable(held), limit)))
+            self.more |= limit is not None and sum(map(len, held)) > limit
             return
         self.unstated |= other.unstated
         for kind, names in other.named.items():
@@ -436,6 +469,14 @@ class _MakerTally:
             return
         row.sample_process_tree = False
         row.made_by = TrafficMakers.model_validate({**self.named, "more": self.more})
+
+    def left_beside(self) -> NamedBeside | None:
+        """The processes the records name where :meth:`state` leaves the value open."""
+        if self.sample or not self.unstated:
+            return None
+        named = dict.fromkeys(name for names in self.named.values() for name in names)
+        held = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
+        return NamedBeside(processes=held, more=self.more) if held else None
 
 
 def _maker_sources(
@@ -2008,6 +2049,11 @@ def network_from_ledger(
             else:
                 tally.add(answer)
 
+    def _left_open(kind: str, key: str, row: Any, whole: bool) -> None:
+        # What a record names and leaves open, for the words beside an open state.
+        if key and (whole or viewing[0] not in whole_read) and (named := processes_left_open(row)):
+            tallies.setdefault((kind, key), _MakerTally()).beside.update(dict.fromkeys(named))
+
     # The names a DNS or HTTP view named, and the names only the capture's TLS
     # list recorded: a TLS name says nothing about which process made the
     # connection, so a name the capture alone holds is stated as such.
@@ -2067,6 +2113,7 @@ def network_from_ledger(
                 # its maker, and a record naming none says nothing of the name.
                 if key == "dns" and name and _states_a_process(row):
                     _made("domain", value_key("domain", name), traffic_maker(row), whole, "lookups")
+                    _left_open("domain", value_key("domain", name), row, whole)
                 # The addresses the answer gave for it, as the record states them.
                 known_name = domains.get(value_key("domain", name)) if name else None
                 if known_name is None:
@@ -2122,6 +2169,7 @@ def network_from_ledger(
                 if isinstance(row, dict) and address:
                     row = flow_row_read(row)
                     _made("ip", address, traffic_maker(row), whole)
+                    _left_open("ip", address, row, whole)
                     flow_tally.add(index, address, row)
                     stated = row.get(SAMPLE_TREE_KEY)
                     # A page of a view cannot say that no flow to an address
@@ -2159,6 +2207,8 @@ def network_from_ledger(
                     _made("domain", value_key("domain", host), made, whole, "requests")
                 if url:
                     _made("url", _fold_url_host(url), made, whole)
+            _left_open("domain", value_key("domain", host) if host else "", row, whole)
+            _left_open("url", _fold_url_host(url) if url else "", row, whole)
             if _flows_left_out(row):
                 # The request names part of its flow id's processes.
                 for part in (("domain", value_key("domain", host)), ("url", _fold_url_host(url))):
@@ -2273,6 +2323,8 @@ def network_from_ledger(
                     tally.take(flows, _ADDRESS_MAKERS_NAMED, in_part=domain.resolved_ips_partial)
                     counted.append((spelled.get(address_key(address), address), flows))
             tally.state(domain)
+            if (left := tally.left_beside()) is not None:
+                network.named_beside[domain.fqdn] = left
             if domain.made_by is not None:
                 domain.made_by.sources = _maker_sources(
                     [source_tallies.get((kind, key)) for kind in ("requests", "lookups")],
@@ -2280,7 +2332,10 @@ def network_from_ledger(
                 )
     for request in network.urls:
         if request.source == "sandbox":
-            tallies.get(("url", _fold_url_host(request.url)), _MakerTally()).state(request)
+            url_tally = tallies.get(("url", _fold_url_host(request.url)), _MakerTally())
+            url_tally.state(request)
+            if (left := url_tally.left_beside()) is not None:
+                network.named_beside[request.url] = left
     for ip in network.ips:
         answers = makers.get(("ip", ip.address), [])
         if (
@@ -2435,8 +2490,35 @@ def _strings_in(value: Any) -> Iterator[str]:
         yield str(value)
 
 
+def answers_kept_apart(
+    ledger: Iterable[LedgerEntry], corpus: Any
+) -> tuple[dict[str, str], list[tuple[str, str]]]:
+    """The answers the byte budget left out of the ledger, as the run's own copy holds them.
+
+    Two values: the text of each successful entry that no longer holds its answer
+    (``schemas.evidence.holds_its_answer``), by its id, read from ``corpus``; and the
+    ``(entry id, tool)`` of each one the copy holds nothing of, which no search can read.
+    """
+    from malspark.agents.run_evidence_corpus import read_of_entry
+    from malspark.schemas.evidence import holds_its_answer
+
+    held: dict[str, str] = {}
+    unread: list[tuple[str, str]] = []
+    for entry in ledger:
+        if not entry.ok or not entry.truncated or holds_its_answer(entry):
+            continue
+        text = read_of_entry(corpus, entry.id) if corpus is not None else ""
+        if text:
+            held[entry.id] = text
+        else:
+            unread.append((entry.id, entry.tool))
+    return held, unread
+
+
 def tool_sightings(
-    ledger: list[LedgerEntry], values: Iterable[tuple[str, str]]
+    ledger: list[LedgerEntry],
+    values: Iterable[tuple[str, str]],
+    kept_apart: Mapping[str, str] | None = None,
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, list[tuple[str, str]]]]:
     """For each ``(kind, value)``, keyed by :func:`value_key`: the entries whose answer holds it.
 
@@ -2446,7 +2528,8 @@ def tool_sightings(
     set apart where the search found the value in none.
 
     Every successful entry is read — its structured answer's strings and its
-    text — and a value is found only as a value of its own
+    text, and the text ``kept_apart`` holds of it (:func:`answers_kept_apart`)
+    — and a value is found only as a value of its own
     (``whole_value_in``), so a longer token that happens to contain it does
     not count. An entry whose call arguments hold the value is not a sighting
     of it: a lookup's answer repeats the question it was asked. A value no
@@ -2459,7 +2542,13 @@ def tool_sightings(
         (
             entry.id,
             entry.tool,
-            " ".join([*_strings_in(entry.structured), read_text(entry)]).lower(),
+            " ".join(
+                [
+                    *_strings_in(entry.structured),
+                    read_text(entry),
+                    (kept_apart or {}).get(entry.id, ""),
+                ]
+            ).lower(),
             " ".join(_strings_in(entry.args)).lower(),
         )
         for entry in ledger or []

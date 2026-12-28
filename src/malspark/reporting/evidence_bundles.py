@@ -28,8 +28,15 @@ from malspark.analysis.launch_facts import given_names_facts
 from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
-from malspark.reporting.judge_decision import judge_decision
-from malspark.reporting.models import MalwareReport, NetworkIOCs, is_open_question_section
+from malspark.reporting.judge_decision import judge_stated_the_verdict
+from malspark.reporting.models import (
+    MalwareReport,
+    NetworkDomain,
+    NetworkIOCs,
+    NetworkIP,
+    NetworkURL,
+    is_open_question_section,
+)
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -232,9 +239,10 @@ def _routed(claim: Mapping[str, Any]) -> str:
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
-    A claim the mediator ruled on at the round limit, or one that stands beside
-    a later wording of it, also holds :data:`ROUTED_REF`, its evidence without
-    that note, which routes it; the composer renders the fields above alone.
+    A claim the mediator ruled on at the round limit, one that stands beside a
+    later wording of it, or one contested and not answered, also holds
+    :data:`ROUTED_REF`, its evidence without that note, which routes it; the
+    composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -263,11 +271,13 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             "agent": claim.agent,
             "label": claim.label,
         }
-        if claim.limit_rulings or claim.carried_beside:
-            # Routed by the evidence it had before the rulings, or the values of
-            # a later wording it stands beside, were noted.
+        if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
+            # Routed by the evidence it had before the rulings, the values of a later
+            # wording it stands beside, or the lines that contested it, were noted.
             row[ROUTED_REF] = _noted(
-                dataclasses.replace(claim, limit_rulings=(), carried_beside="")
+                dataclasses.replace(
+                    claim, limit_rulings=(), carried_beside="", carried_contested_by=()
+                )
             )
         return row
 
@@ -850,6 +860,10 @@ JUDGE_FACTS = "judge_facts"
 # The fact mapping each of the sample's values to the entries holding it
 # (:func:`value_entries`): its values are the sample's, its ids the platform's.
 VALUE_HOLDERS_FACT = "entries_holding"
+# The fact saying whose the traffic of each url, domain and ip is (:func:`_traffic_makers`).
+TRAFFIC_MAKERS_FACT = "traffic_made_by"
+# What it says of a value no sandbox recorded traffic to.
+NO_TRAFFIC_RECORDED = "no traffic recorded: the value is read in the file or in an analyst's answer"
 
 
 # The fact naming the files of a launcher's archive, whose names are the platform's.
@@ -1114,6 +1128,7 @@ def _bundle_for(
                     "ips": _seen(net.ips if net else []),
                     "urls": _seen(net.urls if net else []),
                     "user_agents": (net.user_agents if net else []),
+                    TRAFFIC_MAKERS_FACT: _traffic_makers(report),
                     VALUE_HOLDERS_FACT: _network_holders(report),
                     **(_analyst_listed(report, net.domains, net.ips, net.urls) if net else {}),
                 },
@@ -1185,34 +1200,39 @@ def judge_stated(report: MalwareReport) -> tuple[str, ...]:
     """The keys of the section facts that are the judge's in this report.
 
     Its ratings are its own wherever they stand; the verdict, the family and the techniques
-    only where the recorded decision holds them (``judge_decision``).
+    only where it stated the verdict (``judge_decision.judge_stated_the_verdict``), and a
+    family the sandbox named where the judge named none is never its own.
     """
-    decision = judge_decision(report)
-    held = _RATED_FACTS | (_DECIDED_FACTS if decision.assessed else frozenset())
-    return tuple(sorted(held | {"family"} if decision.family else held))
+    if not judge_stated_the_verdict(report):
+        return tuple(sorted(_RATED_FACTS))
+    attr = report.attribution
+    named = {"family"} if attr.family and attr.family_source != "sandbox" else frozenset()
+    return tuple(sorted(_RATED_FACTS | _DECIDED_FACTS | named))
 
 
 def verdict_said(report: MalwareReport) -> str:
-    """The verdict as a section is told it; one the judge's decision does not hold is said to
-    be none of its own in the words the report's head and its degradation reasons use."""
+    """The verdict as a section is told it; one no confidence stands beside says so, and one
+    the judge did not state why, in the words the report's head and its degradation reasons
+    use."""
     from malspark.pipeline.outcome import answer_fault_clause
 
     if report.verdict_not_assessed:
         return f"not assessed ({report.verdict_not_assessed})"
-    if judge_decision(report).assessed:
-        return report.verdict
+    if judge_stated_the_verdict(report):
+        unrated = report.overall_confidence is None
+        return f"{report.verdict} (no confidence assessed)" if unrated else report.verdict
     faults = dict.fromkeys(answer_fault_clause(reason) for reason in report.degradation_reasons)
     why = "; ".join(filter(None, faults)) or "the judge assessed none, or never answered at all"
     return f"{report.verdict} (no confidence assessed: {why})"
 
 
 def family_said(report: MalwareReport) -> str | None:
-    """The family as a section is told it: one the judge's decision does not hold with who
-    named it, as the report's head says it (``renderers.markdown.family_qualifier``)."""
+    """The family as a section is told it: one that is not the judge's (:func:`judge_stated`)
+    with who named it, as the report's head says it (``renderers.markdown.family_qualifier``)."""
     from malspark.reporting.renderers.markdown import family_qualifier
 
     attr = report.attribution
-    if not attr.family or judge_decision(report).family:
+    if not attr.family or "family" in judge_stated(report):
         return attr.family
     whose = "named by the judge" if attr.family_source == "judge" else family_qualifier(attr)
     return f"{attr.family} ({whose})" if whose else attr.family
@@ -1940,6 +1960,42 @@ def _network_holders(report: MalwareReport) -> dict[str, list[str]]:
     )
 
 
+def _traffic_makers(report: MalwareReport) -> dict[str, list[str]]:
+    """The urls, domains and ips of the report's network block by whose traffic each is.
+
+    In the words the report's own table of requests gives (``request_made_by``), so a writer
+    is told a request of the guest's system from the sample's. A value whose row does not say
+    where it was read is left out.
+    """
+    from malspark.reporting.renderers.stix_renderer import (
+        address_made_by,
+        one_reading,
+        request_made_by,
+    )
+
+    net = report.network
+    out: dict[str, list[str]] = {}
+    if net is None:
+        return out
+    with one_reading(report):
+        rows: list[tuple[str, NetworkURL | NetworkDomain | NetworkIP]] = [
+            *((u.url, u) for u in net.urls),
+            *((d.fqdn, d) for d in net.domains),
+            *((_endpoint(i), i) for i in net.ips),
+        ]
+        for value, row in rows:
+            if row.source is None:
+                continue
+            if row.source != "sandbox":
+                said = NO_TRAFFIC_RECORDED
+            elif isinstance(row, NetworkIP):
+                said = address_made_by(row)
+            else:
+                said = request_made_by(report, row)[1]
+            out.setdefault(said, []).append(value)
+    return out
+
+
 def _string_entries(report: MalwareReport) -> list[str]:
     """``ev_0012 (floss)`` for every answered entry whose output is the sample's strings."""
     return [
@@ -2059,6 +2115,7 @@ READ_FACTS: frozenset[str] = frozenset(
         "ips",
         "urls",
         "user_agents",
+        TRAFFIC_MAKERS_FACT,
         VALUE_HOLDERS_FACT,
         "string_entries",
         "host_kind_strings",
@@ -2232,6 +2289,7 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             "domains": _seen(net.domains if net else []),
             "user_agents": (net.user_agents if net else []),
             "string_entries": _string_entries(report),
+            TRAFFIC_MAKERS_FACT: _traffic_makers(report),
             VALUE_HOLDERS_FACT: _network_holders(report),
             **(_analyst_listed(report, net.urls, net.domains) if net else {}),
             **_sandbox_start(report),

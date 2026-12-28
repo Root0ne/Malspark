@@ -572,7 +572,9 @@ class TestAgainstTheSequentialBase:
     again when rule 6 of the system text came to say that the note is for the writer and
     is never copied: that sentence is the only change. Four requests were re-pinned when
     each group of facts came to stand under a heading saying whose it is, and a verdict no
-    confidence stands beside to say so: those are the only changes.
+    confidence stands beside to say so: those are the only changes. The Markdown and HTML
+    digests were re-pinned when the methodology came to say a debate was held only where the
+    run records one: that sentence is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

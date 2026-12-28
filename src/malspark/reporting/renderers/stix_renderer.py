@@ -4007,7 +4007,10 @@ def listing_reason(
 
 
 def judge_only_reason(
-    searched: str = SEARCHED_THE_RUN, asked_in: str = "", peer_asked_in: str = ""
+    searched: str = SEARCHED_THE_RUN,
+    asked_in: str = "",
+    peer_asked_in: str = "",
+    not_searched: str = "",
 ) -> PublishAnswer:
     """The ``no:`` a judge value reads when no row and no tool answer holds it.
 
@@ -4016,7 +4019,9 @@ def judge_only_reason(
     search was run for the judge's values says only that no tool answer it
     keeps holds it. An answer to a query for the value is named as that, and
     so is a capture that holds it only among what a conversation asked its
-    peer for (``peer_asked_in``, :func:`peers_asked_in`).
+    peer for (``peer_asked_in``, :func:`peers_asked_in`). Where the run kept no
+    text of an answer (``not_searched``, the report's ``answers_not_searched``),
+    the search read the others, and the sentence says so.
     """
     if asked_in and peer_asked_in:
         unseen = (
@@ -4027,13 +4032,24 @@ def judge_only_reason(
         unseen = f"only {ASKED_OF_A_PEER} holds it ({peer_asked_in})"
     elif asked_in:
         unseen = f"only the answer to a query for it holds it ({asked_in})"
+    elif searched == SEARCHED_THE_RUN and not_searched:
+        unseen = "no tool answer whose text this run kept holds it"
     elif searched == SEARCHED_THE_RUN:
         unseen = "no tool answer in this run holds it"
     else:
         unseen = "no tool answer this report keeps holds it"
+    if not_searched:
+        unseen += f" (the text of {not_searched} was not kept)"
     return refused(
         f"named only by the judge's indicator; {unseen}, and no second source records it"
     )
+
+
+def _answers_not_searched(report: Any) -> str:
+    """The answers the run's whole-value search could not read, as ``ev_0002 (tool)`` each."""
+    rows = [f"{eid} ({tool})" for eid, tool in _field(report, "answers_not_searched") or []]
+    more = f" and {len(rows) - 5} more answers" if len(rows) > 5 else ""
+    return "; ".join(rows[:5]) + more
 
 
 def listed_value_sightings(report: Any, kind: str, value: str) -> tuple[str, str]:
@@ -5679,6 +5695,8 @@ REQUEST_NOT_ESTABLISHED = "not established"
 # Beside a request whose own records do not settle it: a fact of its address,
 # which another process of the guest may have reached too.
 REQUEST_ADDRESS_REACHED = "; the sample's process tree reached its address"
+# Beside an open state whose records name a process (``NetworkIOCs.named_beside``).
+REQUEST_NAMED_BESIDE = "; its records name {processes}, which does not settle whose it is"
 # A cell lists the processes themselves, under a heading that says "Made by".
 REQUEST_AND = " and "
 REQUEST_MORE = " (and further processes)"
@@ -5688,6 +5706,8 @@ REQUEST_UNPLACED = "a process that could not be placed, as only part of {views} 
 
 def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     """Whether an observed request (``NetworkURL``) is the sample's, and by whom it was made.
+
+    A name's row (``NetworkDomain``) is read the same way, by its traffic's records.
 
     Read from the request's own records alone: ``True`` where one names a
     process of the sample's tree, ``False`` where each names a process and none
@@ -5706,11 +5726,39 @@ def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     ) or _unplaced_makers(_field(row, "unplaced"))
     if by or own is False:
         return False, by or REQUEST_NOT_ESTABLISHED
-    host = url_address(_field(row, "url"))
+    beside = _named_beside(report, row)
+    host = url_address(_field(row, "url") or "")
     address = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
     if _field(address, "source") == "sandbox" and _field(address, "sample_process_tree") is True:
-        return None, REQUEST_NOT_ESTABLISHED + REQUEST_ADDRESS_REACHED
-    return None, REQUEST_NOT_ESTABLISHED
+        return None, REQUEST_NOT_ESTABLISHED + REQUEST_ADDRESS_REACHED + beside
+    return None, REQUEST_NOT_ESTABLISHED + beside
+
+
+def _named_beside(report: Any, row: Any) -> str:
+    """The processes the records of an open state name, as its clause; ``""`` for none."""
+    held = _field(_field(report, "network"), "named_beside") or {}
+    left = held.get(str(_field(row, "url") or _field(row, "fqdn") or ""))
+    named = [str(p) for p in _field(left, "processes") or [] if str(p)]
+    if not named:
+        return ""
+    more = REQUEST_MORE if _field(left, "more") else ""
+    return REQUEST_NAMED_BESIDE.format(processes=", ".join(named) + more)
+
+
+def address_made_by(row: Any) -> str:
+    """Whose the flows to an observed address (``NetworkIP``) are, as :func:`request_made_by` says.
+
+    By the kind of process the publish rule's sentence on the address names
+    (:func:`_address_flow`), with the processes the row lists for it.
+    """
+    if _field(row, "sample_process_tree") is True:
+        return REQUEST_BY_THE_SAMPLE
+    outside = _field(row, "sample_process_tree") is False
+    kind = "outside" if outside else _address_flow(row, names=False)[0]
+    if kind not in MADE_BY_WHOM or kind == "disputed":
+        return REQUEST_NOT_ESTABLISHED
+    named = [str(p) for p in _field(row, f"{kind}_processes") or [] if str(p)]
+    return f"{MADE_BY_WHOM[kind]} ({', '.join(named)})" if named else MADE_BY_WHOM[kind]
 
 
 def _unplaced_makers(unplaced: Any) -> str:
@@ -5762,6 +5810,11 @@ def _on_an_unpublished_address(url: Any, source: Any) -> bool:
     """Whether a URL's host is an address the rule refuses as an address."""
     host = url_address(url)
     return bool(host) and not address_is_publishable(host, source)
+
+
+# What the rule says of an address it takes for no indicator, private, reserved or a value
+# that only reads as one. It speaks of the indicator list: the value itself stands in the report.
+NO_INDICATOR_ADDRESS = "not an address this run publishes as an indicator"
 
 
 def url_address(value: Any) -> str:
@@ -6349,7 +6402,9 @@ def decoded_indicators(text: Any) -> list[str]:
     line or a URL inside a sentence yields its value. Anything else — a
     format string, a user agent, a path — holds none and is no candidate. A
     URL in a longer text that may end earlier is its shorter reading alone: a
-    value here carries no note. A string that is a URL as a whole is one value.
+    value here carries no note. A string that is a URL as a whole is one value,
+    with its shorter reading beside it where a comma or semicolon in its path
+    may end it (:func:`_cut_in_a_query`).
     """
     from malspark.reporting.ledger_projection import cell_network_values
     from malspark.tools.strings import iter_string_iocs
@@ -6358,12 +6413,29 @@ def decoded_indicators(text: Any) -> list[str]:
     if not whole:
         return []
     found = [value for _kind, value in cell_network_values(whole, None)]
+    url = found[0] if found else ""
     found.extend(
         str(row.get("value") or "")
         for row in iter_string_iocs(whole.encode("utf-8", errors="ignore"))
-        if row.get("kind") in ("domain", "ip", "url") and row.get("notes") != URL_MAY_END_EARLIER
+        if row.get("kind") in ("domain", "ip", "url")
+        and row.get("notes") != URL_MAY_END_EARLIER
+        and not (row.get("kind") == "url" and _cut_in_a_query(str(row.get("value")), url))
     )
     return [value for value in dict.fromkeys(found) if value]
+
+
+def _cut_in_a_query(value: str, url: str) -> bool:
+    """Whether ``value`` is ``url`` cut at a comma or semicolon in its query, or at one its query
+    follows: such a mark is the URL's own.
+
+    Not where another URL follows the mark, nor where it stands in the host: a list, both read.
+    """
+    return (
+        url.startswith((f"{value},", f"{value};"))
+        and "?" in url
+        and "://" not in url[len(value) :]
+        and url_host(value) == url_host(url)
+    )
 
 
 def emulation_from_ledger(ledger: Iterable[Any] | None, sample: Any = None) -> EmulatedStrings:
@@ -7158,9 +7230,9 @@ def _evidence_answer(
     if kind == "url" and failure:
         return refused(HOST_TEST_FOUND.format(reason=failure))
     if kind == "ip" and not address_is_publishable(text, source):
-        return refused("not an address this run may publish")
+        return refused(NO_INDICATOR_ADDRESS)
     if kind == "url" and _on_an_unpublished_address(text, source):
-        return refused(f"its host {url_address(text)} is not an address this run may publish")
+        return refused(f"its host {url_address(text)} is {NO_INDICATOR_ADDRESS}")
     if kind == "domain" and in_published_url and is_well_known_benign_host(text):
         return not_kept_reason(
             f"{BENIGN_NAME_IN_A_URL} ({in_published_url})", mentioned_by, listed_by
@@ -7486,6 +7558,7 @@ def judge_value_answer(
                     where,
                     query_answers(report, kind, text),
                     peers_asked_in(report, kind, text),
+                    _answers_not_searched(report),
                 )
                 if where == SEARCHED_THE_RUN
                 else judge_only_reason(where)

@@ -27,8 +27,14 @@ const BY_THE_SAMPLE = "the sample's process tree";
 const NOT_ESTABLISHED = "not established";
 const ADDRESS_REACHED = "; the sample's process tree reached its address";
 const MORE = " (and further processes)";
+/** `stix_renderer.REQUEST_NAMED_BESIDE`: what the records of an open state name. */
+const namedBeside = (processes: string) => `; its records name ${processes}, which does not settle whose it is`;
 /** A URL the sample's strings or an analyst name: nobody saw it requested. */
 export const NO_REQUEST_RECORDED = "no request recorded";
+
+/** What of the network block says whose a request is, beside the request's own row. */
+type RequestFacts = Pick<NetworkIOCs, "ips" | "named_beside">;
+type RequestBlock = RequestFacts & Pick<NetworkIOCs, "urls">;
 
 export interface RequestMaker {
   /** Whether the request is the sample's; `null` where its records do not say. */
@@ -81,19 +87,22 @@ function reachedAddresses(ips: NetworkIOCs["ips"]): ReadonlySet<string> {
 }
 
 /** Whether an observed request is the sample's, and by whom it was made. */
-export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): RequestMaker {
+export function requestMadeBy(net: RequestFacts | null | undefined, request: NetworkURL): RequestMaker {
   if (request.sample_process_tree === true) return { own: true, by: BY_THE_SAMPLE };
   const by = makersWords(request.made_by) || unplacedWords(request.unplaced);
   if (by || request.sample_process_tree === false) return { own: false, by: by || NOT_ESTABLISHED };
   const reached = net?.ips ? reachedAddresses(net.ips).has(valueKey(urlHost(request.url))) : false;
-  return { own: null, by: reached ? NOT_ESTABLISHED + ADDRESS_REACHED : NOT_ESTABLISHED };
+  const left = net?.named_beside?.[request.url];
+  const beside = listed(left?.processes);
+  const named = beside.length > 0 ? namedBeside(beside.join(", ") + (left?.more ? MORE : "")) : "";
+  return { own: null, by: NOT_ESTABLISHED + (reached ? ADDRESS_REACHED : "") + named };
 }
 
 /** Whether anybody saw the URL requested; a row stored without its source may have been. */
 const observed = (request: NetworkURL) => !request.source || request.source === "sandbox";
 
 /** Who made the request, as its row says it. */
-export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): string {
+export function requestMaker(net: RequestFacts | null | undefined, request: NetworkURL): string {
   return observed(request) ? requestMadeBy(net, request).by : NO_REQUEST_RECORDED;
 }
 
@@ -101,7 +110,7 @@ export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, r
  * Whether any observed request's row says more than that its maker is not
  * established; where none does, the report's table has no column for it.
  */
-export function namesMakers(net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined): boolean {
+export function namesMakers(net: RequestBlock | null | undefined): boolean {
   return (net?.urls ?? []).some((request) => {
     if (!observed(request)) return false;
     const { own, by } = requestMadeBy(net, request);
@@ -118,7 +127,7 @@ export function namesMakers(net: Pick<NetworkIOCs, "ips" | "urls"> | null | unde
  * names a maker.
  */
 export function orderedRequests(
-  net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined,
+  net: RequestBlock | null | undefined,
   urls: NetworkURL[] = net?.urls ?? [],
 ): NetworkURL[] {
   if (!namesMakers(net)) return urls;
@@ -127,7 +136,7 @@ export function orderedRequests(
     const { own, by } = requestMadeBy(net, request);
     if (own === true) return 0;
     if (own === false) return 3;
-    return by === NOT_ESTABLISHED ? 2 : 1;
+    return by.includes(ADDRESS_REACHED) ? 1 : 2;
   };
   return urls
     .map((request) => ({ request, at: rank(request) }))

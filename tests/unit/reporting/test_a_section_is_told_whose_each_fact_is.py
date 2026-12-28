@@ -282,6 +282,7 @@ def _unjudged(**over: Any) -> MalwareReport:
         "severity": None,
         "attribution": FamilyAttribution(),
         "degradation_reasons": [],
+        "run_summary": {"verdict_reading": "fallback"},
     }
     return _report(**fields | over)
 
@@ -309,6 +310,11 @@ class TestWhereNoJudgeDecided:
     def test_the_techniques_no_judge_decided_are_the_record_s(self, section: str, key: str) -> None:
         held = _headings(section, _unjudged())
         assert key in held[RECORD_FACTS_HEADING] and key not in held.get(JUDGED_FACTS_HEADING, {})
+
+    @pytest.mark.parametrize("section", ["executive_summary", "summary", "conclusion"])
+    def test_a_verdict_the_judge_stated_without_a_confidence_is_its_own(self, section: str) -> None:
+        held = _headings(section, _report(overall_confidence=None))
+        assert held[JUDGED_FACTS_HEADING]["verdict"] == '"Malware (no confidence assessed)"'
 
     def test_a_run_with_no_verdict_says_so_in_its_place(self) -> None:
         held = _headings("summary", _unjudged(verdict_not_assessed="the run was stopped"))

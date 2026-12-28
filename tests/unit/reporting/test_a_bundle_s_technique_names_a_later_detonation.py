@@ -79,8 +79,8 @@ def test_a_technique_with_no_mark_reads_as_it_did(section: str) -> None:
 # bundle came to name the facts the judge stated (``judge_facts``) and a verdict no confidence
 # stands beside to say so: those are the only changes.
 PINNED = {
-    "executive_summary": "97119ee86ce11be7eeaa46790583d8f451c376e605f3f60c3b52a793a68a1565",
-    "mitigations": "a1cc238e7e27f97809a093504de7a75533503352c12f71f18d5fa01b59f22bca",
+    "executive_summary": "4cd3c6b1f45d259930e98df8e635c1c4045ba15dffd56bafce3d1f2954a4f978",
+    "mitigations": "af26e455bcdb347d1184ab7a04ad144caedc7412f3162d09053d8140b63ef547",
 }
 
 

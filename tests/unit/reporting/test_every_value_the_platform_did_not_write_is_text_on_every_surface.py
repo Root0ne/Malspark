@@ -63,6 +63,7 @@ from malspark.reporting.models import (
     LaunchedDetonation,
     LaunchValue,
     MalwareReport,
+    NamedBeside,
     NetworkDomain,
     ObservedIn,
 )
@@ -752,6 +753,15 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
     fifth = fourth.model_copy(deep=True)
     assert fifth.network is not None
     fifth.network.ips[0].unlisted_processes = []
+    # A request whose records name a process and leave open whose it is.
+    fifth.network.urls[0].sample_process_tree = None
+    fifth.network.urls[0].made_by = None
+    fifth.network.urls[0].unplaced = None
+    fifth.network.named_beside = {
+        fifth.network.urls[0].url: NamedBeside(
+            processes=[tokens.value("report.network.named_beside.key.processes[]")]
+        )
+    }
     # The sixth: the bound domain the export publishes was resolved by a
     # further detonation for a host its launch text supplies, so the launch
     # rule refuses it, printing the launch text and the host.
@@ -973,6 +983,8 @@ NOT_PRINTED = frozenset(
         "evidence_index[].observed_in[].signatures[].revoked_by",
         "evidence_index[].observed_in[].signatures[].technique_id",
         "evidence_index[].source",
+        # Named in the refusal of a value only the judge names, as its entries are.
+        "answers_not_searched[][]",
         "front_matter.authors",
         "front_matter.codename",
         "front_matter.copyright",

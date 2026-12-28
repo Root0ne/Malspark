@@ -20,11 +20,11 @@ import NetworkContent from "../tabs/NetworkContent";
 
 const HELD = JSON.parse(
   readFileSync(join(__dirname, "../../../../../../tests/fixtures/reporting/request_made_by_cases.json"), "utf-8"),
-) as { ips: NetworkIP[]; cases: { request: NetworkURL; own: boolean | null; by: string }[] };
+) as Pick<NetworkIOCs, "named_beside"> & { ips: NetworkIP[]; cases: { request: NetworkURL; own: boolean | null; by: string }[] };
 
 describe("whose a request is", () => {
   it.each(HELD.cases.map((c) => [c.request.url, c] as const))("%s, as the report says it", (_url, c) => {
-    expect(requestMadeBy({ ips: HELD.ips }, c.request)).toEqual({ own: c.own, by: c.by });
+    expect(requestMadeBy({ ips: HELD.ips, named_beside: HELD.named_beside }, c.request)).toEqual({ own: c.own, by: c.by });
   });
 
   const url = (name: string, over: Partial<NetworkURL> = {}) =>

@@ -22,6 +22,20 @@
    "sample_process_tree": true
   }
  ],
+ "named_beside": {
+  "http://none.example/named": {
+   "processes": [
+    "one.exe (procid 4)"
+   ]
+  },
+  "http://192.0.2.1/reached-and-named": {
+   "processes": [
+    "one.exe (procid 4)",
+    "procid 5"
+   ],
+   "more": true
+  }
+ },
  "cases": [
   {
    "request": {
@@ -203,6 +217,22 @@
    },
    "own": null,
    "by": "not established"
+  },
+  {
+   "request": {
+    "url": "http://none.example/named",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; its records name one.exe (procid 4), which does not settle whose it is"
+  },
+  {
+   "request": {
+    "url": "http://192.0.2.1/reached-and-named",
+    "source": "sandbox"
+   },
+   "own": null,
+   "by": "not established; the sample's process tree reached its address; its records name one.exe (procid 4), procid 5 (and further processes), which does not settle whose it is"
   }
  ]
 }
