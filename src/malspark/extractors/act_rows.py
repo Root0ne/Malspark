@@ -348,7 +348,7 @@ _PID_LINE_RE = re.compile(r"\bpid\b\W{0,4}\d+", re.IGNORECASE)
 _EVENT_WORD_RE = re.compile(r"[\\/]\w|\.(?:exe|dll|bat|ps1|sh)\b|\w\(", re.IGNORECASE)
 # A line of it that records a flow: one address, an arrow, another address.
 _FLOW_LINE_RE = re.compile(
-    r"\b\d{1,3}(?:\.\d{1,3}){3}[:.]?\d{0,5}\s{0,4}(?:->|>|\u2192)\s{0,4}\d{1,3}(?:\.\d{1,3}){3}\b"
+    r"\b\d{1,3}(?:\.\d{1,3}){3}[:.]?\d{0,5}\s{0,4}(?:-?>|\u2192)\s{0,4}\d{1,3}(?:\.\d{1,3}){3}\b"
 )
 # A value that is only bytes, a number or an address.
 _NUMBER_RE = re.compile(r"(?:0x)?[0-9a-f\s.]*", re.IGNORECASE)
