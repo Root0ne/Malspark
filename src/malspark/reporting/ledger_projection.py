@@ -865,6 +865,27 @@ def _import_read_partial(entry: LedgerEntry, data: dict[str, Any]) -> str:
     return ""
 
 
+def whole_import_reads(ledger: list[LedgerEntry]) -> list[tuple[str, list[tuple[str, str]]]]:
+    """Each format reading that read the sample's import tables whole: its entry, and each
+    row's module and function."""
+    from malspark.analysis.evidence_roots import files_read
+
+    file_of = files_read(ledger)
+    return [
+        (
+            entry.id,
+            [
+                (str(row.get("dll") or ""), str(row.get("function") or ""))
+                for key in ("imports", "delay_imports")
+                for row in data.get(key) or []
+                if isinstance(row, dict)
+            ],
+        )
+        for entry, data in _payloads(ledger, "format_info")
+        if "imports" in data and file_of(entry) == "" and not _import_read_partial(entry, data)
+    ]
+
+
 def _opt(value: Any) -> str | None:
     text = str(value or "").strip()
     return text or None
@@ -1182,6 +1203,16 @@ def _names_resolved_at_runtime(ledger: list[LedgerEntry], static: StaticAnalysis
         for name, held in _resolver_readings(ledger)
         if held and _canonical(name) not in imported
     }
+
+
+def names_the_run_resolved(ledger: list[LedgerEntry]) -> frozenset[str]:
+    """The function names the run resolved from a stored value or gave a slot the code calls
+    through (``slot_names.slot_names``), compared canonically."""
+    from malspark.analysis.slot_names import slot_names
+
+    slots = (held[0].rpartition("!")[2] for held in slot_names(ledger).values() if held)
+    read = (name for name, held in _resolver_readings(ledger) if held)
+    return frozenset(_canonical(name) for name in (*read, *slots))
 
 
 def _names_read_not_held(ledger: list[LedgerEntry], static: StaticAnalysis) -> set[str]:

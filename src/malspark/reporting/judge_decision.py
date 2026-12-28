@@ -27,11 +27,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from malspark.pipeline.outcome import normalise_verdict
 from malspark.schemas.isr_models import (
     is_judge_dropped,
     is_judge_not_answered,
     is_judge_without_a_row,
 )
+from malspark.schemas.judgement import BENIGN_VERDICT
 
 if TYPE_CHECKING:
     from malspark.reporting.models import MalwareReport
@@ -61,6 +63,52 @@ class JudgeDecision:
     assessed: bool = False
     family: str | None = None
     techniques: tuple[DecidedTechnique, ...] = ()
+
+
+def is_benign(report: MalwareReport) -> bool:
+    """Whether the verdict that stands is Benign."""
+    return normalise_verdict(report.verdict) == BENIGN_VERDICT
+
+
+def technique_decisions(report: MalwareReport) -> dict[str, str]:
+    """What the run decided of each technique of its table: published, or why it is not.
+
+    The reason is the row's own (``CapabilityCell.not_published``).
+    """
+    said = {
+        str(cell.technique_id or "").strip().upper(): (
+            f"not published: {cell.not_published.strip()}"
+            if cell.not_published.strip()
+            else "published"
+        )
+        for cell in report.capability_matrix
+    }
+    said.update(
+        {str(m.technique_id or "").strip().upper(): "published" for m in report.ttp_mappings}
+    )
+    return said
+
+
+def standing_techniques(report: MalwareReport) -> list[str]:
+    """The techniques the run stands by: published, or withheld by a Benign verdict alone."""
+    from malspark.extractors.capability_matrix import only_the_verdict_withholds
+
+    found = [str(m.technique_id or "").strip().upper() for m in report.ttp_mappings]
+    found += [
+        str(cell.technique_id or "").strip().upper()
+        for cell in report.capability_matrix
+        if only_the_verdict_withholds(cell.not_published)
+    ]
+    return [tid for tid in dict.fromkeys(found) if tid]
+
+
+def judge_dropped(report: MalwareReport) -> set[str]:
+    """The techniques the judge dropped when asked, by the rows of the report's table."""
+    return {
+        str(cell.technique_id or "").strip().upper()
+        for cell in report.capability_matrix
+        if is_judge_dropped(cell.not_published)
+    }
 
 
 def judge_decision(report: MalwareReport) -> JudgeDecision:

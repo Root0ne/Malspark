@@ -105,6 +105,7 @@ Not replayed
   identity: the routed file type and platform are read back from the stored report's identity block: routing reads the sample, which the record does not hold
   analysts: analyst_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
   judge: verdict_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
+  narrative: no_recommendation_violations is not replayed: whether an empty list of actions was asked about is not in the stored record, and one given again stands
   composer: section_cut_violation is not replayed: whether the answer ended at the output cap is not in the stored record
   composer: command_value_violations is not replayed: the values the command table is checked against are read from the code its section was shown, and which code that was, within the share of the window each output had, is not in the stored record
   agreement: schema_violations is not replayed: no replay step asks the agreement question again or reads the answers its record keeps (section_agreement.answers): the stored report holds the passages as its rewrites left them, and each rewritten or listed sentence only as a finding row

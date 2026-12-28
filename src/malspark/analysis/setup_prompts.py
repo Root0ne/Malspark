@@ -221,13 +221,13 @@ def setup_prompts(
     judge_tools: Iterable[list[Any]] = (),
 ) -> dict[str, list[str]]:
     """Every system prompt the platform can send for this job, by name, for the placeholder job."""
-    from malspark.reporting.narrative_agent import system_prompt as narrative_prompt
+    from malspark.reporting.narrative_agent import system_prompts as narrative_prompts
 
     return {
         **_constants(),
         "format fragments": format_fragments(),
         "mediator": mediator_prompts(judge_tools),
-        "narrative": [narrative_prompt(None)],
+        "narrative": narrative_prompts(),
         **analyst_prompts(container, analysts),
     }
 

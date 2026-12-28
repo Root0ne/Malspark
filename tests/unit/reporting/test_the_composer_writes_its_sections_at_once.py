@@ -94,7 +94,14 @@ def _isr() -> dict[str, Any]:
                     claim="Encrypts files with AES and drops a ransom note",
                     evidence_ref="detect_crypto_constants",
                     confidence=0.7,
-                )
+                ),
+                # Something to say in each prose section no other evidence opens.
+                ClaimEvidence(
+                    claim="The packed code resolves its imports by hash, carries an "
+                    "anti-debugging check, enumerates drives and registers a service",
+                    evidence_ref="find_anti_analysis_techniques",
+                    confidence=0.6,
+                ),
             ],
         )
     }
@@ -574,7 +581,11 @@ class TestAgainstTheSequentialBase:
     each group of facts came to stand under a heading saying whose it is, and a verdict no
     confidence stands beside to say so: those are the only changes. The Markdown and HTML
     digests were re-pinned when the methodology came to say a debate was held only where the
-    run records one: that sentence is the only change.
+    run records one: that sentence is the only change. Everything was re-pinned when a prose
+    section came to need something to say: the test report gained one claim that gives each
+    of them its subject, and that claim is the only change. The commands request was
+    re-pinned when its instruction came to leave the command-line options to the flags
+    section and its example to show no option.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

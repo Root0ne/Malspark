@@ -62,6 +62,62 @@ def test_the_judge_s_family_is_not_lowered_on_a_debate_round() -> None:
     assert not _refused([again], [_judged(), debate, denied])
 
 
+def _said_otherwise(sentence: str, rewrite: str, family: str = "Greywren") -> list[Any]:
+    debate = _passage("debate.2", "The label rests on one rule [ev_0002].", DEBATE)
+    place = _passage("capability_summary.2", sentence)
+    row = _row("capability_summary.2", sentence, rewrite, "debate.2")
+    return _refused([row], [_judged(family), debate, place])
+
+
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        "The sample is not confirmed as Greywren [ev_0001].",
+        "There is no attribution to Greywren in the run [ev_0001].",
+        "The sample is not Greywren [ev_0001].",
+        "Whether the sample is Greywren was not established [ev_0001].",
+        "Greywren's label is not settled [ev_0001].",
+        "No family was named [ev_0001].",
+    ],
+)
+@pytest.mark.parametrize("family", ["Greywren", "The Greywren"])
+def test_a_denial_of_the_family_is_refused_in_each_form(rewrite: str, family: str) -> None:
+    (found,) = _said_otherwise("The sample is a build of Greywren [ev_0001].", rewrite, family)
+    assert found.code == REWRITE_DENIES_JUDGE_CODE
+
+
+@pytest.mark.parametrize(
+    ("sentence", "rewrite"),
+    [
+        # The family is affirmed; what is denied is a rule that carries its name.
+        (
+            "The sample is attributed to the Greywren family on two rules [ev_0001].",
+            "The sample is attributed to the Greywren family on one rule [ev_0001]; the rule "
+            "family_greywren_win is not among the matches read [ev_0002].",
+        ),
+        # What the family does or holds is no attribution.
+        (
+            "Greywren writes its note to every folder [ev_0001].",
+            "Greywren was not seen to write its note in the run [ev_0002].",
+        ),
+        (
+            "The shadow copies are deleted by Greywren [ev_0001].",
+            "No deletion of the shadow copies by Greywren was recorded [ev_0002].",
+        ),
+        (
+            "Greywren enters over an open port [ev_0001].",
+            "How Greywren enters was not established [ev_0002].",
+        ),
+        (
+            "Greywren's key is built from the time [ev_0001].",
+            "Greywren's key was not identified in the code read [ev_0002].",
+        ),
+    ],
+)
+def test_a_denial_of_something_else_is_no_denial_of_the_family(sentence: str, rewrite: str) -> None:
+    assert not _said_otherwise(sentence, rewrite)
+
+
 @pytest.mark.parametrize("closing", [False, True])
 @pytest.mark.parametrize("whole", ["", "a table cell, every sentence of which is answered"])
 def test_a_sentence_so_refused_stands_as_written_in_every_passage(

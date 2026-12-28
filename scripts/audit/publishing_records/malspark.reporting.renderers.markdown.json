@@ -2,19 +2,54 @@
  "entries": [
   {
    "function": "malspark.reporting.renderers.markdown:_sandbox_held",
-   "condition": "what a held sandbox report lists, counted by kind: its processes, signatures, the rows of its dropped-files list (operation 'write'), the memory regions it dumped (operation 'memory dump'), its mutex names (operation 'mutex'), any other file-operation row and its registry rows, and the network rows the sandbox is the source of; 'listing no process, signature, dropped-files row, mutex name, file-operation row or registry row' where it lists none",
+   "condition": "that a sandbox report is held and what it lists (_sandbox_rows), for a run that read further detonations the report of each (_detonations_held); and of how many domains, IP addresses and URLs the sandbox is the source of, each value once and named by its kind, 'over all detonations' where the run read several",
    "basis": [
-    "the report's dynamic block: process tree, sandbox signatures, file_operations by operation, registry rows",
-    "the network rows whose source is the sandbox"
+    "the report's dynamic block: process tree, sandbox signatures, file_operations by operation, registry rows, detonation_trees",
+    "the network values whose source is the sandbox"
    ],
    "test": [
     "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_rows_of_the_dropped_files_list_are_named_so",
+    "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_the_sandbox_s_domains_addresses_and_urls_are_named_by_their_kind",
+    "tests/unit/reporting/test_the_report_says_what_the_run_did.py::TestEachDetonationIsCountedForItself::test_a_row_is_of_the_detonations_that_observed_it"
+   ],
+   "text_digest": "45184765748528fc66330d6effce4ceaff08805c918a5d74a0e0e38e8aa79684"
+  },
+  {
+   "function": "malspark.reporting.renderers.markdown:_sandbox_rows",
+   "condition": "what one sandbox report lists, counted by kind: its processes, signatures, the rows of its dropped-files list (operation 'write'), the memory regions it dumped (operation 'memory dump'), its mutex names (operation 'mutex'), any other file-operation row and its registry rows",
+   "basis": [
+    "the process tree, the signatures, the file_operations by operation and the registry rows it is given"
+   ],
+   "test": [
     "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_one_row_of_each_list_is_named_by_its_list",
     "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_several_rows_of_each_list",
-    "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_a_memory_region_is_counted_under_its_own_name",
+    "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_a_memory_region_is_counted_under_its_own_name"
+   ],
+   "text_digest": "437c44876fe81392b775f0966f76dc9c2417871c1776f1f8c69cc8e196e2e162"
+  },
+  {
+   "function": "malspark.reporting.renderers.markdown:_detonations_held",
+   "condition": "for a run that read further detonations: how many reports are held and what each lists, the job's own first, a row counted for every detonation that observed it; a further detonation with no row says so without a word on registry rows, which are read from the job's own alone",
+   "basis": [
+    "the dynamic block's detonation_trees",
+    "the observed_in marks of the signatures and file operations"
+   ],
+   "test": [
+    "tests/unit/reporting/test_the_report_says_what_the_run_did.py::TestEachDetonationIsCountedForItself::test_a_row_is_of_the_detonations_that_observed_it",
+    "tests/unit/reporting/test_the_report_says_what_the_run_did.py::TestEachDetonationIsCountedForItself::test_a_detonation_with_no_row_says_so"
+   ],
+   "text_digest": "cc7c87645e9a77831d47554dc8c001dc2476c5c6e9524a6dd34286a3cfa93789"
+  },
+  {
+   "constant": "malspark.reporting.renderers.markdown:_NO_SANDBOX_ROW",
+   "condition": "what a held sandbox report lists where it lists no process, signature, dropped-files row, mutex name, file-operation row or registry row",
+   "basis": [
+    "the counts of _sandbox_rows, all zero"
+   ],
+   "test": [
     "tests/unit/reporting/test_a_sandbox_s_rows_are_named_by_the_list_they_come_from.py::test_a_report_listing_nothing_says_what_it_counted"
    ],
-   "text_digest": "f5f2ba46454c178c7708907013360548c1a76aa1813667c5e71c6358f0842a8f"
+   "text_digest": "9b7e1bf781d9213b86927de9b7440f0474896961cb87f27e37c84d0ac56603b1"
   },
   {
    "function": "malspark.reporting.renderers.markdown:MarkdownRenderer._section_attack",
@@ -87,7 +122,7 @@
     "tests/unit/reporting/test_the_list_note_counts_the_rows_of_its_table.py::test_a_row_s_cells_the_reading_does_not_type_are_not_said_to_be_in_the_section",
     "tests/unit/reporting/test_the_list_note_counts_the_rows_of_its_table.py::TestTheWordsOfEachForm::test_a_row_of_more_than_one_kind_names_the_places_its_rows_show"
    ],
-   "text_digest": "ddcdb160f226d0b7687da86e7843aa1049b2bc20f6dd8b8e51e0fb684e6e4d29"
+   "text_digest": "4e9863d77ed0bf84da2b545f46fb0cca12527bf2221a0cac4f9192345f124392"
   }
  ]
 }

@@ -45,6 +45,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from malspark.agents.base_agent import retry_on_connection_error
+from malspark.agents.import_names import (
+    ImportTable,
+    RunRecord,
+    answer_note,
+    import_table,
+    names_not_imported,
+)
 from malspark.agents.ledger_reads import LedgerReads, StructuredReads, reading_model
 from malspark.agents.tool_fence import (
     QUOTED_VALUE_STATEMENT,
@@ -154,9 +161,12 @@ from malspark.reporting.evidence_bundles import (
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
     READ_FACTS,
+    RULE_DECISIONS,
+    RULE_FACTS,
     VALUE_HOLDERS_FACT,
     bundle_for,
     is_empty,
+    opens_section,
     sample_flow_fact,
     sandbox_entry_ids,
     sandbox_item_observation,
@@ -164,6 +174,7 @@ from malspark.reporting.evidence_bundles import (
     sandbox_start_matcher,
     sandbox_start_question,
 )
+from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.models import (
     C2Channel,
     CliFlag,
@@ -181,7 +192,8 @@ from malspark.reporting.round_clock import RoundClock, correction_held, round_cl
 from malspark.reporting.section_room import claims_fitting, shared_width
 from malspark.reporting.stated_host_values import with_held_in
 from malspark.reporting.unread_denials import denial_without_reading_violations
-from malspark.schemas.evidence import ENTRY_ID_RE, read_text
+from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, read_text
+from malspark.schemas.tool_evidence import CapturedToolOutput
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
@@ -387,7 +399,8 @@ _INSTRUCTIONS: dict[str, str] = {
         "sense, and leave the purpose empty where neither says."
     ),
     "commands": (
-        "Extract the commands the sample accepts from its operator. Where the code you are "
+        "Extract the commands the sample accepts from its operator; its command-line "
+        "options are the flags section's. Where the code you are "
         "shown takes one branch per command value, give each command the value its branch is "
         "taken on as its id, in one base for every row, and describe what that branch's own "
         "code does."
@@ -427,6 +440,22 @@ _INSTRUCTIONS: dict[str, str] = {
         "assessment is, in words. Add no value the sections before it do not state, and "
         "repeat none of their detail."
     ),
+    # Under a Benign verdict, as the narrative round asks then (``narrative_agent``).
+    "summary_benign": (
+        "Write the executive summary: at most eight bullets saying what the program is, what "
+        "was examined and with what result, then, as plain facts, what this run did not check. "
+        "Name no risk, containment or malicious cause that nothing in the evidence points to. "
+        "Each bullet is one line that opens with its subject (the program, a routine, a file, a "
+        "connection) and states one fact with its key value; no counts, scores or confidence "
+        "numbers. Cite each bullet's entries in its evidence_refs."
+    ),
+    "conclusion_benign": (
+        "Write the conclusion: two or three short paragraphs, separated by a blank line, "
+        "saying what the program is, what was examined and with what result, and, as plain "
+        "facts, what this run did not check. Name no risk, containment or malicious cause that "
+        "nothing in the evidence points to. Add no value the sections before it do not state, "
+        "and repeat none of their detail."
+    ),
     "limitations": (
         "Write the limitations: one short paragraph of scoped sentences saying what this "
         "analysis did not establish and why ('in the analysed sample', 'not recovered'). "
@@ -465,6 +494,23 @@ _PROSE_SECTIONS: dict[str, str] = {
     "command_and_control": "Command and Control",
     "payloads": "Payloads and Dropped Files",
 }
+
+# The titles that name a malicious purpose, as they read under a Benign verdict.
+_BENIGN_TITLES: dict[str, str] = {
+    "packing_obfuscation": "Packing and Encoding",
+    "discovery": "File and System Queries",
+    "persistence_detail": "Settings Kept Between Runs",
+    "evasion_antiforensics": "Settings, Privileges and Checks of the Environment",
+    "command_and_control": "Network Connections",
+    "payloads": "Files It Carries or Writes",
+}
+
+
+def section_title(section: str, report: MalwareReport) -> str:
+    """A prose section's title, which names no malicious purpose under a Benign verdict."""
+    title = _PROSE_SECTIONS[section]
+    return _BENIGN_TITLES.get(section, title) if is_benign(report) else title
+
 
 # Every section ``ReportComposer.compose`` writes, in its order: one call each
 # unless its answer is asked again. The spend ceiling keeps what these calls
@@ -523,7 +569,7 @@ _EXAMPLES: dict[str, str] = {
     ),
     "commands": (
         '{"commands": ['
-        '{"id": "--path", "name": "path", "description": "Limits encryption to one directory", '
+        '{"id": "0x02", "name": "path", "description": "Limits encryption to one directory", '
         '"evidence_refs": ["ev_0031"]}]}'
     ),
     "communications": (
@@ -774,6 +820,10 @@ def _bundle_text(
         for k, v in group.items():
             said = _source_note(sources[k]) if k in sources else ""
             lines.append(f"- {k}: {_fact_line(k, v)}{said}")
+        if heading == RULE_FACTS_HEADING:
+            # What the run decided of each technique the rules' tags name.
+            decided = bundle.get(RULE_DECISIONS) or {}
+            lines.extend(f"- {tid}: {quoted_value(said)}" for tid, said in decided.items())
         lines.append("")
     claims = bundle.get("claims") or []
     if claims or bundle.get(CLAIMS_LEFT_OUT):
@@ -802,6 +852,8 @@ def _bundle_text(
             said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
             lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}:")
             lines.append(shown)
+            if t.get("note"):
+                lines.append(f"[platform] {t['note']}")
             lines.extend(_output_facts(t, item_chars)[0])
         lines.append("")
     lines.extend(_function_lines(bundle, measuring=item_chars is not None and item_chars < 0))
@@ -949,11 +1001,12 @@ def _source_note(source: Sequence[str] | Mapping[str, Sequence[str]]) -> str:
     return f" (source: {', '.join(source)})" if source else f" ({SOURCE_NOT_NAMED})"
 
 
-# The headings of the facts no parser read (``evidence_bundles.JUDGED_FACTS``, ``LISTED_FACTS``),
-# and of every other: the record's, true of whatever the bundle holds.
+# The headings of the facts no parser read (``evidence_bundles.JUDGED_FACTS``, ``LISTED_FACTS``,
+# ``RULE_FACTS``), and of every other: the record's, true of whatever the bundle holds.
 JUDGED_FACTS_HEADING = "THE JUDGE'S DECISION (it stands over any claim below; no parser read it):"
-LISTED_FACTS_HEADING = (
-    "LISTED BY ANALYSTS OR TAGGED BY MATCHED RULES (no parser read these, and they outrank no "
+LISTED_FACTS_HEADING = "LISTED BY ANALYSTS (no parser read these, and they outrank no claim):"
+RULE_FACTS_HEADING = (
+    "TAGGED BY MATCHED RULES (the rule author's label; no parser read these, and they outrank no "
     "claim):"
 )
 RECORD_FACTS_HEADING = "FACTS OF THE RUN'S RECORD, AS THE BUNDLE HOLDS THEM:"
@@ -975,15 +1028,20 @@ def _facts_by_writer(
         parsed: {},
         JUDGED_FACTS_HEADING: {},
         LISTED_FACTS_HEADING: {},
+        RULE_FACTS_HEADING: {},
         RECORD_FACTS_HEADING: {},
     }
     asked = False
     for key, value in facts.items():
-        heading = LISTED_FACTS_HEADING if key in LISTED_FACTS else RECORD_FACTS_HEADING
+        heading = RECORD_FACTS_HEADING
         if key in READ_FACTS or key == CODE_AROUND_FACT:
             heading, asked = parsed, True
         elif key in judged:
             heading = JUDGED_FACTS_HEADING
+        elif key in LISTED_FACTS:
+            heading = LISTED_FACTS_HEADING
+        elif key in RULE_FACTS:
+            heading = RULE_FACTS_HEADING
         if value or isinstance(value, bool | int | float):
             groups[heading][key] = value
     held = [(heading, group) for heading, group in groups.items() if group]
@@ -1462,6 +1520,36 @@ def _listen_for_the_first_piece(llm: Any) -> bool:
     return heard
 
 
+def _import_table(report: MalwareReport) -> ImportTable | None:
+    """The sample's import table where an answer of the run read it whole."""
+    static = report.static
+    if static is None or not static.imports_read or static.imports_partial:
+        return None
+    return import_table((row.dll, row.function) for row in (*static.imports, *static.delay_imports))
+
+
+def _with_notes(outputs: list[dict[str, Any]], report: MalwareReport) -> list[dict[str, Any]]:
+    """The captured answers a section is shown, each with the note that belongs beside it."""
+    table = _import_table(report)
+    texts = [read_text(output) for output in outputs]
+    captured: list[LedgerEntry] = []
+    # Every captured answer is read again as an entry, and only where a name has to be told.
+    if any(names_not_imported(text, table) for text in texts):
+        rows = [row for rows in report.technical_evidence.values() for row in rows or []]
+        captured = sorted(
+            (LedgerEntry.from_captured(CapturedToolOutput.model_validate(row)) for row in rows),
+            key=lambda entry: entry.seq,
+        )
+    run = RunRecord(captured)
+    entries = {(entry.tool, read_text(entry)): entry for entry in captured}
+    noted: list[dict[str, Any]] = []
+    for output, text in zip(outputs, texts, strict=True):
+        entry = entries.get((str(output.get("tool") or ""), text))
+        note = answer_note(text, table, entry, run)
+        noted.append({**output, "note": note} if note else output)
+    return noted
+
+
 def section_bundle(
     section: str,
     report: MalwareReport,
@@ -1475,11 +1563,13 @@ def section_bundle(
     analyst statements only the ATT&CK section held (``statements_to_fold``,
     ``folded``: read once per report by the caller), so it states their facts
     where they belong; a channel section is shown the functions the recovering
-    tools name around each network value.
+    tools name around each network value. Each captured answer keeps the note an
+    analyst read beside it (``agents.import_names``).
     """
     if section in ANALYST_SECTIONS:
         return analyst_bundle(section, report, report.technical_evidence, isr_reports)
     bundle = bundle_for(section, report, report.technical_evidence, isr_reports)
+    bundle = {**bundle, "tool_outputs": _with_notes(bundle.get("tool_outputs") or [], report)}
     if folded is None:
         folded = statements_to_fold(report)
     if folded.get(section):
@@ -1492,6 +1582,24 @@ def section_bundle(
                 "facts": {**(bundle.get("facts") or {}), CODE_AROUND_FACT: using},
             }
     return bundle
+
+
+def nothing_to_say(
+    section: str,
+    bundle: dict[str, Any],
+    report: MalwareReport,
+    isr_reports: dict[str, Any] | None = None,
+) -> bool:
+    """Whether a section is left out unasked.
+
+    A section of records with nothing to record answers with an empty object
+    and prints nothing, so any evidence is enough to ask it. A prose section
+    has to write a text, so it is asked only where the run has something of
+    its subject to say (:func:`opens_section`).
+    """
+    return is_empty(bundle) or (
+        section in _PROSE_SECTIONS and not opens_section(section, bundle, report, isr_reports)
+    )
 
 
 class ReportComposer:
@@ -1863,7 +1971,7 @@ class ReportComposer:
                     ],
                     _prose(section, title),
                 )
-                for section, title in _PROSE_SECTIONS.items()
+                for section, title in ((s, section_title(s, report)) for s in _PROSE_SECTIONS)
             ),
             _Planned(
                 "configuration",
@@ -1918,7 +2026,7 @@ class ReportComposer:
             _Planned(
                 "summary",
                 SummaryOut,
-                _INSTRUCTIONS["summary"],
+                _INSTRUCTIONS["summary_benign" if is_benign(report) else "summary"],
                 [
                     lambda p: summary_shape_violations(p),
                     lambda p: summary_value_violations(p, findings_text, held, reader),
@@ -1928,7 +2036,7 @@ class ReportComposer:
             _Planned(
                 "conclusion",
                 ConclusionOut,
-                _INSTRUCTIONS["conclusion"],
+                _INSTRUCTIONS["conclusion_benign" if is_benign(report) else "conclusion"],
                 [lambda p: conclusion_shape_violations(p)],
                 _closing("analyst_conclusion", "Conclusion"),
             ),
@@ -2202,7 +2310,7 @@ class ReportComposer:
         members: dict[str, list[int]] = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
-            if is_empty(bundle):
+            if nothing_to_say(planned.section, bundle, report, isr_reports):
                 continue
             key = planned.schema.__name__ if structured else ""
             members.setdefault(key, []).append(index)
@@ -2266,7 +2374,7 @@ class ReportComposer:
         every wait is sized before any section has answered.
         """
         bundle = self._bundle(section, report, isr_reports)
-        if is_empty(bundle):
+        if nothing_to_say(section, bundle, report, isr_reports):
             return None
         from malspark.pipeline.run_state import with_run_state
 

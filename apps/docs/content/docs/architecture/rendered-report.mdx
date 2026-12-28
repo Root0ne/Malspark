@@ -1233,7 +1233,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `key_findings` (each `{text, evidence_ids}`) — the prompt asks for three to
   six and the schema accepts two, so two good bullets are kept rather than the
   round failing and taking the summary with it — and the
-  recommendations; it is not asked for capability paragraphs. The
+  recommendations; it is not asked for capability paragraphs. Its questions
+  follow the verdict (`narrative_agent.system_prompt`): Malware and Suspicious
+  are asked for the main risk and the containment, Benign for what the program
+  is, what was examined and what was not checked, a run without a verdict for
+  what would settle it, as is one published as Suspicious because the judge's word
+  was not read or not there. An empty list of recommendations is an answer; under
+  Malware it is asked for once more and stands when given again. The
   composer writes the background, the execution flow (`FlowStep{order,
   action, voice, evidence_refs}`, `voice` *observed* or *assessed*), the prose
   subsections for packing, API and string resolution, discovery, persistence,
@@ -1403,20 +1409,37 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   value no entry is known to hold is left out. The encryption, discovery,
   evasion and persistence sections are shown their categories' counts in each
   capability profile the run measured, under the key that names its scope:
-  `capability_profile_of_import_table` (the import table's names) and
-  `capability_profile_of_names_resolved_at_runtime_not_imports` (the names the
+  `names_in_the_import_table_by_catalogue_group` (the import table's names) and
+  `names_resolved_at_runtime_not_imports_by_catalogue_group` (the names the
   run resolved at runtime). A profile that was measured states every category
   of the section, a zero included; a profile that was not measured is not
   named. The string-resolution section is shown both whole profiles under the
   same two keys, and every other section shown the import table's whole
-  profile is shown it under `capability_profile_of_import_table`. The
+  profile is shown it under `names_in_the_import_table_by_catalogue_group`. The
   encryption, discovery and
   evasion sections are also shown `sandbox_called_<category>_api_count`: the
   APIs a sandbox API reading (kind
   `sandbox_api_calls`) recorded called, by the category an API catalogue
   answer of the run (kind `api_catalogue`) gave each name
   (`DynamicBehavior.api_capabilities`), so a sandbox-only crypto call asks the
-  encryption section. A zero count is not shown and asks nothing. The
+  encryption section. A zero count is not shown and asks nothing. The technique
+  ids a rule's author tagged a matched rule with stand under a heading of their
+  own (`TAGGED BY RULES`), each with what the run decided of it, and not among
+  the parsers' facts. A prose section is written only where the run has
+  something of its subject to say (`evidence_bundles.opens_section`): a claim
+  that asserts something of it (a part its negation does not reach counts for
+  itself), a
+  technique of it the run stands by, under a verdict other than Benign the own
+  technique of a kept claim whose row the judge did not drop, or a finding in
+  the file or an act of the sample's own processes; counts, rule tags and tool
+  answers no claim was drawn from open none. Under a Benign verdict the sections
+  about hiding and staying open on what the run found alone; the one about its
+  connections opens on a claim, where a sandbox answered, only if the sample's
+  own process tree made a flow, the claim cites the program's code alone and
+  speaks of connecting, or it says the program connects while the sandbox names
+  no process for a flow; and no section's title names a malicious
+  purpose, in the analyst report or in the evidence bundle
+  (`markdown.BENIGN_HEADINGS`). The
   encryption section is also shown `crypto_finding_entries`: every answered
   entry of a crypto-finding kind (`crypto_constants`), whichever server or
   pack step wrote it, so a published constant set found in the file asks the
@@ -1463,8 +1486,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   when the model's answer outgrew it, and a budget sized at the declared
   maximum alone gave a model whose maximum output reaches its window the
   whole window, leaving the prompt no room. No section schema and no
-  report prompt sets an upper size: the prose fields, the executive summary,
-  the key findings and the recommendations keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
+  report prompt sets an upper size: the prose fields, the executive summary
+  and the key findings keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
   naming the cap, the answer's size (characters, items begun, and — when a
   text field holds fewer values than items were begun — how many of them, at
   least, repeat a value in each text field) and its first 160

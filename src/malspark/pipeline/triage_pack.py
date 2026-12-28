@@ -6450,7 +6450,7 @@ def _decoded_strings(data: dict[str, Any], max_chars: int | None = None) -> str:
     kinds = ", ".join(f"{_n(counts.get(kind, 0))} {kind}" for kind in emulated_strings.KINDS)
     head = (
         f"{_n(total)} recovered by emulation ({kinds}{f'; {looked}' if looked else ''}); "
-        f"{DECODED_STRINGS_PROVENANCE}"
+        f"{emulated_strings.DECODED_IS}; {DECODED_STRINGS_PROVENANCE}"
     )
     offsets = (
         'each as "string"@offset from the image base (a decoded string\'s call site, '
@@ -6789,10 +6789,11 @@ DECODED_BLOBS_PROVENANCE = (
 )
 
 # What the schemes cannot see, said wherever their answer is shown, so an empty
-# or short line is not read as the file holding no other encoded text.
+# or short line is not read as a finding about the whole file; whether the file
+# holds such text is nothing the schemes looked at, so nothing is said of it.
 DECODED_BLOBS_RECALL = (
     "text whose encoded bytes already read as printable text is not decoded by these schemes "
-    "unless a header states where it ends, so other encoded text may remain"
+    "unless a header states where it ends"
 )
 
 

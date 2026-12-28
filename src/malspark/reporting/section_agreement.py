@@ -8523,6 +8523,54 @@ class Refuted:
 # record citing more says nothing of which one the sentence rests on.
 _RECORD_CITES = 8
 _FAMILY_WORD = re.compile(r"\b(?:family|attribution)\b", re.IGNORECASE)
+# A word that says a name is, or is not, given to the sample.
+_ATTRIBUTES = re.compile(
+    r"\b(?:establish|confirm|support|attribut|identif|resolv|determin|assess|label|settl)\w*",
+    re.IGNORECASE,
+)
+# What a clause speaks of when its subject is something of the family's: "how Greywren enters".
+_OF_ITS_DOINGS = re.compile(r"\b(?:how|when|where|why|what|which)\b", re.IGNORECASE)
+
+
+def _name_pattern(family: str) -> str:
+    """The judge's name for the family as a pattern, an article before it left out."""
+    return re.escape(re.sub(r"^(?:the|an?)\s+(?=\S)", "", family.strip(), flags=re.IGNORECASE))
+
+
+def _names_the_family(text: str, family: str) -> bool:
+    """Whether ``text`` speaks of the family: by the word or by the judge's name for it, as a
+    whole word, which a rule named after the family does not hold."""
+    if _FAMILY_WORD.search(text) is not None:
+        return True
+    name = _name_pattern(family)
+    return re.search(rf"(?<!\w){name}(?!\w)", text, re.IGNORECASE) is not None
+
+
+def _denies_the_family(clause: str, family: str) -> bool:
+    """Whether a denied clause denies the family itself.
+
+    It does where it holds the word "family" or "attribution", calls the sample not of that
+    name, or holds the name beside a word of attribution ("not confirmed as Greywren"). What it
+    denies of the family's doings or things is none of that: "Greywren was not seen to write
+    its note", "how Greywren enters was not established", "Greywren's key was not identified".
+    """
+    if _FAMILY_WORD.search(clause) is not None:
+        return True
+    name = _name_pattern(family)
+    if re.search(
+        rf"(?:\bnot|n['’]t)\s+(?:(?:a|an|the)\s+)?{name}(?!\w|['’])", clause, re.IGNORECASE
+    ):
+        return True
+    named = re.search(
+        rf"(?<!\w){name}(?!\w)(?!['’]s?\s+(?!(?:label|name|identification)\b))",
+        clause,
+        re.IGNORECASE,
+    )
+    return (
+        named is not None
+        and _ATTRIBUTES.search(clause) is not None
+        and _OF_ITS_DOINGS.search(clause, 0, named.start()) is None
+    )
 
 
 def _lowers_the_judge(
@@ -8539,12 +8587,11 @@ def _lowers_the_judge(
     if not family or not rounds or facts:
         return []
 
-    def _of_it(text: str) -> bool:
-        return _FAMILY_WORD.search(text) is not None or family.lower() in text.lower()
-
-    if not _of_it(row.sentence) or any(_of_it(c) for c in negated_clauses(row.sentence)):
+    if not _names_the_family(row.sentence, family):
         return []
-    if not any(_of_it(clause) for clause in new_denials(row.sentence, row.rewrite)):
+    if any(_denies_the_family(c, family) for c in negated_clauses(row.sentence)):
+        return []
+    if not any(_denies_the_family(c, family) for c in new_denials(row.sentence, row.rewrite)):
         return []
     named = ", ".join(rounds)
     one = len(rounds) == 1
@@ -8582,7 +8629,7 @@ def _rows_questions(
     out: list[Violation] = []
     # The entries shown whole so far, each with the row it stands beside: shown once a retry.
     whole: dict[str, int] = {}
-    for index, row, passage, own, _rewritten, span, _told in checked:
+    for index, row, passage, own, rewritten, span, _told in checked:
         if (
             row.decision != "rewrite"
             or passage is None
@@ -8649,14 +8696,16 @@ def _rows_questions(
                 path=f"sentences.{index}.rewrite",
                 shown=(
                     f"The entries cited: {'; '.join(parts)}. The entry decides, not the section. "
+                    + "If the rows show what the sentence says, "
                     + (
-                        "If the rows show what the sentence says, keep it, naming "
-                        f"{safe_finding_value(' or '.join(words))}. "
+                        f"keep it, naming {safe_finding_value(' or '.join(words))}; such a keep "
+                        "needs no quote and no other source. "
                         if keeps
-                        else ""
+                        else "rewrite it in your own words on the rows shown, or drop it. "
                     )
-                    + "If the rows show what your rewrite says, give the rewrite again. "
-                    "The sources a row may name stay those listed."
+                    + "If the rows show what your rewrite says, give the rewrite again"
+                    + (", what else is refused of it mended. " if own or rewritten else ". ")
+                    + "The sources a row may name stay those listed."
                 ),
                 question_only=True,
             )

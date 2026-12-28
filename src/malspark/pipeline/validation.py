@@ -9450,6 +9450,9 @@ VALUE_ONLY_IN_CALL_ARGUMENTS_CODE = "report.value_only_in_call_arguments"
 # publish. Asked once with the IOC table's own answer; a value kept after it
 # is recorded beside the recommendation.
 UNPUBLISHED_RECOMMENDATION_CODE = "narrative.unpublished_indicator"
+# A summary under a Malware verdict whose list of actions is empty. Asked once; an
+# empty list given again is the answer, and the report says that no action is recommended.
+NO_RECOMMENDATION_CODE = "narrative.no_recommendation"
 # A recommendation or hunting note that names a technique id this run does not
 # publish. Asked once with the fact; an id kept after it is recorded.
 UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE = "narrative.unpublished_technique"
@@ -9574,6 +9577,7 @@ KEPT_WITH_A_FINDING: frozenset[str] = frozenset(
         DENIAL_WITHOUT_READING_CODE,
         UNPUBLISHED_RECOMMENDATION_CODE,
         UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE,
+        NO_RECOMMENDATION_CODE,
         PERSISTENCE_NOT_OBSERVED_CODE,
         NUMERIC_CONFIDENCE_CODE,
         PROCESS_WORDS_CODE,
@@ -10015,6 +10019,23 @@ def _recommendation_list_question(network: Sequence[str] | None) -> str:
         f"it publishes are: {listed}. Write the recommendation over those, or without the "
         "value."
     )
+
+
+def no_recommendation_violations(payload: Any) -> list[Violation]:
+    """The question an empty list of actions is asked with; a missing list is the schema's."""
+    if not isinstance(payload, Mapping) or payload.get("defensive_recommendations") != []:
+        return []
+    return [
+        Violation(
+            code=NO_RECOMMENDATION_CODE,
+            message="the verdict is Malware and defensive_recommendations is empty.",
+            path="defensive_recommendations",
+            shown=(
+                "Give one entry per action a finding of this run gives a reason for; answer "
+                "with the empty list again only where no finding gives one."
+            ),
+        )
+    ]
 
 
 def recommendation_technique_violations(

@@ -359,9 +359,11 @@ BENCHMARK = Path(".superpowers") / "sdd" / "mandate-2026-09-17" / "benchmark" / 
 # written by the summary's own line (T-710): these records counted the packets toward each
 # peer alone, so each line says the peer was sent them and that what it sent and the other
 # end are not recorded. Every other line of the capture summary is the one dev drew. The
-# tool's indicator table heads its first column with whose kind it prints (T-778).
+# tool's indicator table heads its first column with whose kind it prints (T-778). run7's
+# "Functions examined" line counts the whole function index, which an answer about one routine
+# had replaced: that line is the only change.
 STORED_REBUILDS = {
-    "run7": (89, "f5f95c2eece28f65"),
+    "run7": (89, "71341ca3aaf6f2ef"),
     "run5": (102, "b5777c8407fa49f2"),
     "run4": (92, "8d8792ba1b8140d8"),
     "local8": (40, "8d89c8149fb17c4f"),

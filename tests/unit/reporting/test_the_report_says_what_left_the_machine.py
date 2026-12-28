@@ -339,12 +339,17 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # prints the table's count in the two lines saying what the held sandbox report lists.
 # haiku4 re-pinned when the note on a technique whose cited sources are placed nowhere came to
 # say what such a citation shows is not counted: those words are the only change.
+# Re-pinned when section 5 came to list of each rule engine the matched rules a finding or a
+# published technique names, with what a match says and how many further rules matched; when a
+# count of the sandbox's network rows came to name their kinds; and when the validator's
+# findings on what a claim describes came to be counted instead of printed, their code no
+# longer in the technique table.
 STORED_RENDERS = {
-    "run7": ("bff9f09dec63c45a", "4bd6a1f77dfc769e"),
-    "run5": ("967237627a0887f3", "8b0b43b078596609"),
-    "run4": ("c40089e6e512c7c6", "3e010be2a6089945"),
-    "local8": ("24fa7a43d8606b6e", "ec2ed9879be550b4"),
-    "haiku4": ("7e09b7dd048031d8", "24ae03344694694f"),
+    "run7": ("d86d353cc2e28e0a", "728ef15b3523a2b5"),
+    "run5": ("dc4d7477f978f8b9", "d16d23a5a3e182f2"),
+    "run4": ("14a64bb5f86cd56b", "08c01a2687ac04ad"),
+    "local8": ("baf91cb3a27922cf", "7c59de4f96792848"),
+    "haiku4": ("77f9155d209cff7f", "ee3b5c2b10a00b25"),
 }
 
 

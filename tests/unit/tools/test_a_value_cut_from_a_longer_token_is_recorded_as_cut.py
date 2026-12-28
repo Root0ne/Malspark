@@ -40,9 +40,11 @@ def _rows(blob: bytes, kind: str) -> dict[str, dict[str, object]]:
 def test_a_path_a_word_continues_is_recorded_as_cut_from_its_token() -> None:
     rows = _rows(METRICS, "path")
 
-    assert rows["/cpu/classes/total"]["cut_from"] == (
+    assert rows["/gc/heap/allocs"]["cut_from"] == (
         "/gc/heap/allocs:bytes/cpu/classes/total:cpu-seconds/gc/pauses:seconds"
     )
+    # A slash a word runs into starts no path.
+    assert "/cpu/classes/total" not in rows
 
 
 def test_a_command_s_switches_are_a_cut_of_the_command() -> None:
@@ -56,7 +58,7 @@ def test_a_path_standing_whole_beside_a_cut_one_is_no_cut() -> None:
 
     rows = _rows(blob, "path")
     assert "cut_from" not in rows["C:\\Users\\Public\\Libraries\\relay.dll"]
-    assert rows["/cpu/classes/total"]["cut_from"]
+    assert rows["/gc/heap/allocs"]["cut_from"]
 
 
 def test_quotes_around_a_path_do_not_make_it_a_cut() -> None:
@@ -85,7 +87,7 @@ def test_each_of_two_tokens_in_one_run_is_answered_by_its_own_token() -> None:
     assert token_cuts(text, [(2, 5), (10, 13)]) == ["ab/cd:e", "fg/hi:j"]
     blob = b"\x00/gc/heap/allocs:bytes/cpu/classes/total:cpu-seconds /sched/cpu/classes/user:s\x00"
     rows = _rows(blob, "path")
-    assert rows["/cpu/classes/total"]["cut_from"] == (
+    assert rows["/gc/heap/allocs"]["cut_from"] == (
         "/gc/heap/allocs:bytes/cpu/classes/total:cpu-seconds"
     )
     assert rows["/sched/cpu/classes/user"]["cut_from"] == "/sched/cpu/classes/user:s"

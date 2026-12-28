@@ -618,6 +618,8 @@ class TestTheReport:
         # count the others: the Markdown of the rich and hostile shapes.
         # Re-pinned when the debate came to be said only where the run records one: a sentence
         # of the methodology of the stored shape.
+        # The Markdown re-pinned when a written summary with an empty list of actions came to be
+        # said to recommend none: the recommendations of the stored shape.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

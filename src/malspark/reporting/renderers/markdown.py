@@ -99,6 +99,7 @@ from malspark.reporting.dedupe import (
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
+from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import (
     JUDGE_REASON_WIDTH,
     judge_reasons_shown,
@@ -1047,7 +1048,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.1",
-                "Packing, obfuscation and anti-analysis",
+                heading_under("Packing, obfuscation and anti-analysis", report),
                 _section_5_prose(ta, "5.1"),
                 measured,
                 ctx,
@@ -1182,7 +1183,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.4",
-                "Persistence",
+                heading_under("Persistence", report),
                 _section_5_prose(ta, "5.4"),
                 measured,
                 ctx,
@@ -1206,7 +1207,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.5",
-                "Discovery",
+                heading_under("Discovery", report),
                 _section_5_prose(ta, "5.5"),
                 measured,
                 ctx,
@@ -1307,7 +1308,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.7",
-                "Command and control",
+                heading_under("Command and control", report),
                 prose,
                 measured,
                 ctx,
@@ -1370,7 +1371,7 @@ class MarkdownRenderer:
         blocks.append(
             _subsection(
                 "5.8",
-                "Payloads and dropped files",
+                heading_under("Payloads and dropped files", report),
                 _section_5_prose(ta, "5.8"),
                 measured,
                 ctx,
@@ -1419,7 +1420,7 @@ class MarkdownRenderer:
         if dyn is None:
             lines.append(
                 "The sandbox recorded network activity only; it is in "
-                f"{section_reference('Command and control')} and "
+                f"{_capability_reference('Command and control')} and "
                 f"{section_reference(INDICATORS_TITLE)}." + ctx.partial_sentence()
             )
             return "\n".join(lines)
@@ -2084,10 +2085,13 @@ class MarkdownRenderer:
         recs = report.defensive_recommendations
         mitigations = _attck_mitigation_block(report)
         if not recs:
+            answered = recommends_nothing(report)
             lines = [
-                _heading(11, "Recommendations", MEASURED),
+                _heading(11, "Recommendations", REPORT_MODEL if answered else MEASURED),
                 "",
-                "Not written in this run: the report model gave no recommendation.",
+                NO_ACTION_RECOMMENDED
+                if answered
+                else "Not written in this run: the report model gave no recommendation.",
             ]
             if mitigations:
                 lines.extend(["", mitigations])
@@ -2910,6 +2914,18 @@ _RULE_SECTIONS = tuple(section_key_of_kind(kind) for kind in RULE_TABLES)
 # How the report builder begins the reason for an absent summary. Spelled here
 # rather than imported so the renderer keeps no import of the builder.
 _NO_SUMMARY_PREFIX = "the report model wrote no summary"
+
+# The recommendations section of a report whose model answered with an empty list.
+NO_ACTION_RECOMMENDED = "The report model recommends no action on the findings of this run."
+
+
+def recommends_nothing(report: MalwareReport) -> bool:
+    """Whether the report's model wrote its summary and answered that no action follows."""
+    return (
+        not report.defensive_recommendations
+        and bool(report.executive_summary)
+        and not any(str(r).startswith(_NO_SUMMARY_PREFIX) for r in report.degradation_reasons)
+    )
 
 
 def _inconclusive_reasons() -> tuple[str, ...]:
@@ -6553,7 +6569,7 @@ def analyst_list_note(
             + "."
         )
     shown = {
-        "persistence": f" Its rows are in {section_reference('Persistence')} under Assessed, "
+        "persistence": f" Its rows are in {_capability_reference('Persistence')} under Assessed, "
         f"and its Run keys, tasks and services in {section_reference(INDICATORS_TITLE)} as "
         "the analyst's, each with the publish rule's answer.",
         "values": values,
@@ -6563,6 +6579,11 @@ def analyst_list_note(
         f"_Listed by {who}: a model's table, not a tool's output.{where} No measured table, "
         "count, rule match or capability profile reads it._"
     )
+
+
+def _capability_reference(title: str) -> str:
+    """A reference to a capability subsection under whichever of its headings is printed."""
+    return section_reference(title, BENIGN_HEADINGS[title])
 
 
 def _plain_heading(title: Any) -> str:
@@ -6623,6 +6644,21 @@ def _unquoted(line: str) -> str:
     """
     found = _QUOTE_OPENER.match(line)
     return line if found is None else line[: found.end()] + "\\" + line[found.end() :]
+
+
+# The headings that name a malicious purpose, as both reports print them under a Benign verdict.
+BENIGN_HEADINGS: dict[str, str] = {
+    "Packing, obfuscation and anti-analysis": "Encoding, privileges and environment checks",
+    "Persistence": "Settings kept between runs",
+    "Discovery": "File and system queries",
+    "Command and control": "Network connections",
+    "Payloads and dropped files": "Files it carries or writes",
+}
+
+
+def heading_under(title: str, report: MalwareReport) -> str:
+    """``title`` as it reads under the verdict that stands."""
+    return BENIGN_HEADINGS.get(title, title) if is_benign(report) else title
 
 
 def _absent_subsection(number: str, title: str, line: str) -> str:
