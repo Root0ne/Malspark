@@ -300,7 +300,7 @@ def _run_async(coro: Any, label: str) -> None:
     """
     from malspark.agents.base_agent import run_coro_blocking
 
-    run_coro_blocking(coro, hard_timeout=120.0, label=label)
+    run_coro_blocking(coro, hard_timeout=REATTACH_TIMEOUT, label=label)
 
 
 def _run_async_result(coro: Any, label: str, hard_timeout: float) -> Any:
@@ -342,8 +342,8 @@ _ATTACHED_HANDLES: set[ServerHandle] = set()
 _HOOK_REGISTERED = threading.Event()
 
 
-# How long a server gets to come back up when it is attached again inside a
-# call: as long as a blocking attach waits for its handshake.
+# How long a blocking attach waits for a server's handshake, and as long a
+# server gets to come back up when it is attached again inside a call.
 REATTACH_TIMEOUT = 120.0
 
 

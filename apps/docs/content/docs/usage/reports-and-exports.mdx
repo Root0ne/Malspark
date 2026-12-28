@@ -26,8 +26,9 @@ When no judge gave a verdict at all (it did not answer, or stated none and its
 bundle decides none), `Suspicious` is published in its place, and
 `verdict_not_given` holds why: in the API's answer and report list, in the
 report JSON and in `run_summary`. The field is absent or `null` otherwise. The report's
-verdict line, its methodology, the console's header, the exported STIX report's
-description and a MISP tag (`malspark:verdict-given="no"`) say it beside the word.
+verdict line, its methodology and its run appendix, the command line, the console's
+header, the description of a drafted YARA rule and of the exported STIX report, and a
+MISP tag (`malspark:verdict-given="no"`) say it beside the word.
 Severity, category and family are the judge's; the builder computes no
 replacement for them.
 

@@ -181,6 +181,12 @@ def _read_as(name: str, output: str, args: dict[str, Any] | None = None, **block
     return entry
 
 
+def _and_with_no_kind(entry: Any) -> list[Any]:
+    """An answer, and the same one of a tool that states no kind, as either ledger holds it."""
+    unstated = (None, {"v": 1, "platform_read": []})
+    return [entry, *(entry.model_copy(update={"facts": facts}) for facts in unstated)]
+
+
 def _platform_s_own(n: int, tool: str) -> Any:
     """An answer of a tool the platform serves in process: no server and no source."""
     return _of_kind("", n, tool=tool, server=None, source=None)
@@ -321,27 +327,29 @@ class TestWhatReadsTheSample:
             ("get_export_code", [], CODE),
             ("dump_segments", [], BYTES),
             ("open_file", ["file_path"], "first line of it\nsecond line of it"),
+            ("list_imports", ["name"], "an answer"),
+            ("get_import_strings", [], "an answer"),
         ],
     )
     def test_a_program_tool_nobody_declared_reads_it_whatever_its_name(
         self, name: str, arguments: list[str], answer: str
     ) -> None:
-        entry = _read_as(name, answer, dict.fromkeys(arguments, "0x10"))
-
-        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+        for entry in _and_with_no_kind(_read_as(name, answer, dict.fromkeys(arguments, "0x10"))):
+            assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
 
     @pytest.mark.parametrize("entry", NAMED_AND_NO_MORE.values(), ids=NAMED_AND_NO_MORE)
     def test_an_answer_that_says_no_more_than_the_tool_s_name_is_no_reading(
         self, entry: Any
     ) -> None:
         assert entry.facts["kind"] and "kind" in entry.facts["platform_read"]
-        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is True
+        for told in _and_with_no_kind(entry):
+            assert nothing_read_the_sample([*LOOKED_UP, told], sandbox_report=None) is True
 
     def test_an_answer_of_such_a_tool_the_budget_blanked_may_have_held_more(self) -> None:
-        entry = _read_as("open_file", "opened " * 20, {"file_path": "/a"})
-        assert apply_budget([entry], 1)[0] == 1
+        for entry in _and_with_no_kind(_read_as("open_file", "opened " * 20, {"file_path": "/a"})):
+            assert apply_budget([entry], 1)[0] == 1
 
-        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+            assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
 
     @pytest.mark.parametrize("kind", sorted({**ACT_KINDS, **LAYOUT_KINDS}))
     def test_a_kind_a_declaration_states_is_taken_at_its_word(self, kind: str) -> None:
@@ -374,21 +382,26 @@ class TestWhatReadsTheSample:
         for entry in (of_the_program, one_program):
             assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
 
-    def test_the_sandbox_service_s_own_status_is_no_reading(self) -> None:
+    @pytest.mark.parametrize("source", ["provider:cape2", "mcp:theirs"])
+    @pytest.mark.parametrize(
+        ("tool", "answer", "read"),
+        [
+            ("get_cuckoo_status", "an answer", False),
+            ("get_task_status", '{"status": "pending"}', False),
+            ("get_task_report", "an answer", True),
+            ("get_task_iocs", "an answer", True),
+        ],
+    )
+    def test_a_sandbox_service_s_own_status_is_no_reading(
+        self, source: str, tool: str, answer: str, read: bool
+    ) -> None:
         from malspark.core.declared_reading import facts_record
 
-        def answered(tool: str) -> Any:
-            entry = _of_kind("", 9, tool=tool, source="provider:cape2", server=None)
-            entry.facts = facts_record("provider:cape2", tool)
-            return entry
+        args = {"task_id": 7}
+        entry = _of_kind("", 9, tool=tool, source=source, server=None, output=answer, args=args)
+        entry.facts = facts_record(source, tool)
 
-        for tool, read in (
-            ("get_cuckoo_status", False),
-            ("get_task_status", False),
-            ("get_task_report", True),
-        ):
-            ledger = [*LOOKED_UP, answered(tool)]
-            assert nothing_read_the_sample(ledger, sandbox_report=None) is not read, tool
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is not read
 
     @pytest.mark.parametrize(
         ("answer", "read"),

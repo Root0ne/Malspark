@@ -2477,13 +2477,19 @@ def _record_tool(
     from langchain_core.tools import StructuredTool
 
     from malspark.agents.output_shortening import bounding_arguments, narrowing_arguments
-    from malspark.agents.server_names import ServerNamedTool, server_names, to_server_names
+    from malspark.agents.server_names import (
+        ServerNamedTool,
+        given_at_default,
+        server_names,
+        to_server_names,
+    )
     from malspark.agents.tool_pinning import (
         declared_facts_of,
         declared_name_of,
         declared_source_of,
         server_of,
     )
+    from malspark.core.declared_reading import with_arguments_at_default
 
     func = getattr(tool, "func", None)
     coroutine = getattr(tool, "coroutine", None)
@@ -3377,6 +3383,9 @@ def _record_tool(
             whole_structure=whole_structure,
             beside=NOTHING_BESIDE if same else beside,
         )
+        # What the model left out is filled with the default its tool's listing
+        # states: only here, where the listing is at hand, can the entry say so.
+        entry.facts = with_arguments_at_default(entry.facts, given_at_default(args_schema, kwargs))
         # The rest of the answer, inside the room its own text left of the
         # call's limit, and what of it did not fit.
         under = beside_shown(holder or entry.id, beside) + _charged(beside_left_out(beside))

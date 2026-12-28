@@ -118,8 +118,10 @@ class TestTheDigests:
         # again when their tool tables went: each server declares its tools
         # itself (T-418 PR1b), these fields with them. Ghidra's moved when its
         # block declared its data-label prefix (``data_label_prefixes``, T-426),
-        # and when its tools came to be read from its listing under its
-        # block's statement (T-418 PR4). The knowledge and network servers'
+        # when its tools came to be read from its listing under its block's
+        # statement (T-418 PR4), and when the lists of what its server itself
+        # holds took a kind of their own (``server_listing``); with those read
+        # as ``listing`` it is still 01e22fee1043d4c4. The knowledge and network servers'
         # moved when the environment names they require took the product's new
         # name (T-576); with the previous names they are still b261c17f07e13ef9
         # and 7211e6023885a063.
@@ -132,7 +134,7 @@ class TestTheDigests:
         digests = ToolDeclarations.from_settings(settings).digests()
         assert digests["mcp:knowledge"] == "30ce9bdcc7185ff8"
         assert digests["mcp:network"] == "a0714e209e262efd"
-        assert digests["provider:ghidra"] == "01e22fee1043d4c4"
+        assert digests["provider:ghidra"] == "ff57b3995ab9d51f"
         assert digests["sandbox"] == "d842c662e01a45eb"
 
 

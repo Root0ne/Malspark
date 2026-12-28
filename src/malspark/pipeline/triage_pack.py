@@ -158,9 +158,12 @@ from malspark.analysis.technique_ids import technique_ids_in
 from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
     FACTS_VERSION,
+    arguments_at_default,
     consumer_kinds,
+    declared_name,
     facts_of,
     kind_free_facts,
+    kind_is_declared,
     kind_of,
     reads_as,
 )
@@ -511,19 +514,20 @@ def standing_reasons(
     A failed step's reason goes only when every failed call of the pack behind
     it was made good, and a call is in one of two ways: it was redone
     (``reporting.redone_calls``, the map the run summary's ``evidence.redone``
-    lists it by) by the server that failed, or a later answer of the kind its
-    tool declares, from whichever server and whoever asked, says as much of the
+    lists it by) by the server that failed, or a later answer to the same
+    question, from whichever server and whoever asked, says as much of the
     sample (:func:`_answers_the_step`). Either answer says something: what the
     step was to establish is on the record then, and the run lost nothing. A
     call the budget stopped, or whose server gave no tool to call, is read as
     one that failed; a step with nothing to ask is not.
 
     The reason a server could not be attached goes with the pack's own calls
-    that met it: when each was made good and none but they met it.
-    ``attach_failures`` is how often each server failed to attach in this job
-    (``ServerRegistry.attach_failures``): one more than the pack's calls is an
-    agent that went without the server's tools, and the reason stays. ``None``
-    where nobody counted (a stored run): the ledger alone says.
+    that met it: when each was made good, that server itself has answered since,
+    and none but they met it. ``attach_failures`` is how often each server
+    failed to attach in this job (``ServerRegistry.attach_failures``): one more
+    than the pack's calls is an agent that went without the server's tools, and
+    the reason stays. ``None`` where nobody counted (a stored run): the ledger
+    alone says.
 
     A reason no failed entry of the pack stands behind stays, and so does every
     other one. Never raises.
@@ -549,16 +553,20 @@ def standing_reasons(
             ):
                 redone.add(entry.id)
         made_good: dict[str, bool] = {}
-        met: dict[str, int] = {}
+        met: dict[str, list[int]] = {}
         for entry in failed:
             behind = [failure_reason(_failed_step(entry))]
             if _was_unattached(entry):
                 behind.append(_unattached_reason(str(entry.server)))
-                met[str(entry.server)] = met.get(str(entry.server), 0) + 1
+                met.setdefault(str(entry.server), []).append(entry.seq)
             for reason in behind:
                 made_good[reason] = made_good.get(reason, True) and entry.id in redone
-        for server in met:
-            if attach_failures is not None and attach_failures.get(server, 0) > met[server]:
+        for server, seen in met.items():
+            others = attach_failures is not None and attach_failures.get(server, 0) > len(seen)
+            if others or not any(
+                later.server == server and later.seq > seen[-1] and _answered_well(later)
+                for later in entries
+            ):
                 made_good[_unattached_reason(server)] = False
     except Exception as exc:  # noqa: BLE001 — a redo that could not be read redoes nothing
         logger.warning("triage pack: redone failures were not read (%s).", type(exc).__name__)
@@ -578,32 +586,71 @@ def _answers_the_step(
 ) -> bool:
     """Whether ``later`` says of the sample what the failed call of the pack was to say.
 
-    By the kind both tools declare, never by a name or a server. The answer is
-    whole (not cut, no page of a longer one), says something and is about the
-    sample; two lookups by a hash give the same one. An argument the later call
-    set to anything the failed call did not may have asked for a part, so it
-    makes nothing good; a number it left out bounds nothing, as the answer is
-    whole. What names the subject (a path, a program, a hash) is read by its
-    declared role.
+    By the kind both tools declare, never by a server. Where that kind does not
+    settle the question (:func:`_alone_of_its_kind`) the tool must be the same
+    one by its own name; every lookup of a hash asks the same. An answer to
+    another step of the pack is that step's own. The answer is whole (not cut,
+    no page of a longer one), says something and is about the sample; two
+    lookups by a hash give the same one. An argument the later call set to
+    anything the failed call did not may have asked for a part, so it makes
+    nothing good, unless it is the default its tool's listing states
+    (``declared_reading.arguments_at_default``), which asks for nothing; a number
+    it left out bounds nothing, as the answer is whole. What names the subject (a
+    path, a program, a hash) is read by its declared role.
     """
-    from malspark.reporting.redone_calls import _answers
-
     if later.seq <= failed.seq or not later.ok:
         return False
-    kind = REPUTATION_KIND if _failed_step(failed) == REPUTATION_STEP else kind_of(failed)
+    if later.agent == PIPELINE and _asked_by(later) != _asked_by(failed):
+        return False
+    lookup = _failed_step(failed) == REPUTATION_STEP
+    kind = REPUTATION_KIND if lookup else kind_of(failed)
     if not kind or kind_of(later) != kind:
         return False
-    if not _answers(later) or _says_nothing(later) or not about(later):
+    if not lookup and declared_name(later) != declared_name(failed):
+        if not (kind_is_declared(later) and _alone_of_its_kind(failed)):
+            return False
+    if not _answered_well(later) or not about(later):
         return False
     if read_answer(later.structured, args=later.args).partial:
         return False
     was, now = _asked_beside_the_subject(failed), _asked_beside_the_subject(later)
     if was.pop("hash", None) != now.pop("hash", None):
         return False
+    left_out = ({*was} - {*now}) | arguments_at_default(later)
     return all(
-        was.get(name) == now.get(name) or (name not in now and _is_number(was[name]))
+        was.get(name) == now.get(name)
+        or (name in left_out and (name not in was or _is_number(was[name])))
         for name in {*was, *now}
     )
+
+
+def _asked_by(entry: LedgerEntry) -> tuple[Any, str]:
+    """The step of the pack an entry answers: the stamp of an operator's, and its tool's name."""
+    return (entry.pack_step or {}).get("id"), _failed_step(entry)
+
+
+def _alone_of_its_kind(entry: LedgerEntry) -> bool:
+    """Whether a declaration states an entry's kind, and for no second tool of its source.
+
+    By the declarations in force. A source they do not hold may have others; an
+    entry that recorded no source names none.
+    """
+    from malspark.core.declared_reading import declarations, in_process_tools
+
+    if not kind_is_declared(entry):
+        return False
+    source, kind = str(entry.source or ""), kind_of(entry)
+    if not source:
+        return True
+    tools = in_process_tools(source) or getattr(declarations().source(source), "tools", None)
+    return tools is not None and sum(facts.kind == kind for facts in tools.values()) < 2
+
+
+def _answered_well(entry: LedgerEntry) -> bool:
+    """Whether an entry holds its answer whole, and one that says something."""
+    from malspark.reporting.redone_calls import _answers
+
+    return entry.ok and _answers(entry) and not _says_nothing(entry)
 
 
 def _is_number(value: Any) -> bool:
@@ -613,14 +660,18 @@ def _is_number(value: Any) -> bool:
 def _asked_beside_the_subject(entry: LedgerEntry) -> dict[str, Any]:
     """The arguments a call set, but for the sample's path or program; a digest as ``hash``.
 
-    A lookup nobody could make is filed with the digest alone, as ``sha256``.
+    An empty value sets nothing, nor does a 0 in an argument that pages: no limit,
+    no offset. Any other 0 may name a part, the first of many. A lookup nobody
+    could make is filed with the digest alone, as ``sha256``.
     """
-    facts = facts_of(entry)
-    roles = dict(facts.arguments) if facts is not None else {}
+    from malspark.agents.output_shortening import paging_arguments
+
+    roles = dict(kind_free_facts(entry).arguments)
     asked = {
         str(name): value
         for name, value in (entry.args or {}).items()
         if value not in (None, "", [], {})
+        and not (_is_number(value) and value == 0 and paging_arguments([name]))
     }
     # An argument no declaration says the role of may name another file: it stays.
     for role in ("path", "program"):
@@ -961,10 +1012,10 @@ class _Pack:
         # The job's capture and report as the store holds them: id and why not.
         self._job_files: dict[str, tuple[str, str]] = {}
         # The steps whose server could not be attached, in order, each with
-        # the values of the call that met it (``None``: the lookup), asked once
-        # more at the pack's end; and the steps something they name kept from
-        # running.
-        self._unattached: list[tuple[PackStep, Mapping[str, str] | None]] = []
+        # the values of the call that met it (``None``: the lookup) and that
+        # server, asked once more at the pack's end; and the steps something
+        # they name kept from running.
+        self._unattached: list[tuple[PackStep, Mapping[str, str] | None, str]] = []
         self._again = False
         self._kept_back: set[str] = set()
 
@@ -1190,15 +1241,26 @@ class _Pack:
         A server that closed one connection is often there again by the time the
         rest of the pack has run. Both tries stay in the ledger. An answer takes
         the step's failure away and lets the steps run that named what it
-        establishes; a second failure adds none, and a spent budget asks nobody.
+        establishes; a second failure adds none, and the server's other steps are
+        not asked then. No server is attached again where less of the budget is
+        left than one attach may take, and a spent budget asks nobody.
         """
+        from malspark.providers.servers import REATTACH_TIMEOUT
+
         waiting, self._unattached = self._unattached, []
         answered: set[str] = set()
-        for step, values in waiting:
+        # Each server asked again, and whether it was there.
+        there: dict[str, bool] = {}
+        for step, values, server in waiting:
             cancellation.check(f"before the triage pack's second try of step {step.id}")
-            if self._over_budget() is not None:
-                logger.info("triage pack: %s was not asked again; the budget is spent.", step.id)
-                return
+            if not there.get(server, True):
+                logger.info("triage pack: %s was not asked again; %s is gone.", step.id, server)
+                continue
+            left = self._budget_left()
+            short = left is not None and server not in there and left < REATTACH_TIMEOUT
+            if short or self._over_budget() is not None:
+                logger.info("triage pack: %s was not asked again; no time is left.", step.id)
+                continue
             held = len(self.recorder.entries)
             self._again = True
             try:
@@ -1216,6 +1278,7 @@ class _Pack:
                 self._again = False
             written = self._stamp(step, held)
             self._entries_of.setdefault(step.id, []).extend(written)
+            there[server] = not any(_was_unattached(entry) for entry in written)
             if any(entry.ok for entry in written):
                 failed = REPUTATION_STEP if values is None else step.called
                 if failed in self.result.failed:
@@ -1563,7 +1626,7 @@ class _Pack:
         if not entry.ok and (not _was_not_made(entry) or lost_unmade(entry)):
             self._failed(answer.tool, entry)
             if step is not None and _was_unattached(entry) and not self._again:
-                self._unattached.append((step, dict(values or {})))
+                self._unattached.append((step, dict(values or {}), str(entry.server)))
         mark: dict[str, Any] = {}
         read = {name: values[name] for name in FILE_PLACEHOLDERS if values and values.get(name)}
         if read:
@@ -1807,7 +1870,7 @@ class _Pack:
             if entry.server != PIPELINE:
                 self._failed(REPUTATION_STEP, entry)
                 if _was_unattached(entry) and not self._again:
-                    self._unattached.append((step, None))
+                    self._unattached.append((step, None, str(entry.server)))
             return
         # The count the lookup's declaration read from its answer when the
         # entry was written (``core.reputation``); ``None`` for an answer that

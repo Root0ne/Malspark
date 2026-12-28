@@ -314,6 +314,7 @@ class AnalysisService:
     async def get_user_stats(self, user: User) -> dict[str, Any]:
         """Get analysis statistics for the dashboard."""
         from app.models.report import AnalysisReport
+        from app.services.report_service import why_not_given
 
         # Total jobs
         total_result = await self.db.execute(
@@ -335,9 +336,8 @@ class AnalysisService:
         # failed, and its verdict is not a completed run's verdict. A run no
         # judge gave a verdict (``run_summary.verdict_not_given``) is counted
         # apart: the word on its row stands in for one.
-        not_given = func.count(AnalysisReport.run_summary["verdict_not_given"].astext)
         verdict_result = await self.db.execute(
-            select(AnalysisReport.verdict, func.count(), not_given)
+            select(AnalysisReport.verdict, func.count(), func.count(why_not_given()))
             .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
             .where(AnalysisJob.created_by == user.id, AnalysisJob.status == "completed")
             .group_by(AnalysisReport.verdict)

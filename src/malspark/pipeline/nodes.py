@@ -8342,6 +8342,8 @@ def make_judge_node(
                         and bundle.x_malspark_assessment is not None
                         and normalise_verdict(bundle.x_malspark_assessment.verdict) == decision
                     ),
+                    # For a run whose summary could not be built.
+                    **({"not_given": _not_given} if _not_given else {}),
                 }
 
             # What the analysts and the judge were told and did not fix. Both

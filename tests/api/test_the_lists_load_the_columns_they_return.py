@@ -8,6 +8,7 @@ and every statement they send is recorded.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Iterator
 from types import SimpleNamespace
@@ -154,8 +155,21 @@ def test_a_run_no_judge_gave_a_verdict_is_counted_apart(world: SimpleNamespace) 
 
     assert _stats() == ({"Malware": 1}, 0)
     for report in world.session.scalars(sa.select(AnalysisReport)):
+        report.verdict = "Suspicious"
         report.run_summary = {"verdict_not_given": "the judge did not answer"}
     world.session.commit()
     assert _stats() == ({}, 1)
     listed = world.client.get("/api/v1/reports").json()["items"]
     assert [item["verdict_not_given"] for item in listed] == ["the judge did not answer"]
+
+
+@pytest.mark.parametrize("path", ["dashboard/stats", "reports"])
+def test_a_run_s_summary_is_opened_only_under_the_word_that_may_stand_in(
+    world: SimpleNamespace, path: str
+) -> None:
+    """A stored summary holds the whole run's record; a judge's own word needs none of it."""
+    assert world.client.get(f"/api/v1/{path}").status_code == 200
+    opened = [statement for statement in world.statements if "run_summary" in statement]
+    assert opened
+    guarded = re.compile(r"CASE WHEN \(analysis_reports\.verdict = \?\) THEN .+? END")
+    assert [s for s in opened if "run_summary" in guarded.sub("", s)] == []

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
@@ -19,6 +20,7 @@ from malspark.agents.judge_agent import VERDICT_TIMEOUT_REASON, JudgeVerdict
 from malspark.pipeline.nodes import make_judge_node
 from malspark.pipeline.outcome import VERDICT_REFUSED_BY_CEILING, verdict_not_given
 from malspark.reporting.builder import MalwareReportBuilder
+from malspark.reporting.detection_signatures import build_detection_rules
 from malspark.reporting.misp import build_misp_event
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.renderers import MarkdownRenderer
@@ -31,6 +33,7 @@ from tests.unit.pipeline.test_a_fallback_verdict_assesses_nothing import _Contai
 
 WHY = "the judge did not answer (TimeoutError)"
 UNSTATED = "the judge stated no verdict and the objects of its bundle decide none"
+SAID = f"Suspicious (no verdict was given: {WHY}; the word is published in its place)"
 
 
 def _bundle(objects: list[dict[str, Any]] | None = None, **top: Any) -> Bundle:
@@ -90,6 +93,20 @@ class TestTheRunSummary:
         assert update["final_decision"] == "Suspicious"
         assert update["run_summary"].get("verdict_not_given") == why
 
+    def test_one_that_could_not_be_built_takes_the_reason_from_nobody(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def unbuilt(**_kwargs: Any) -> Any:
+            raise RuntimeError("a part could not be read")
+
+        monkeypatch.setattr("malspark.pipeline.nodes.RunSummaryBuilder", unbuilt)
+        answer = JudgeVerdict(
+            bundle=_bundle(**_fallback("pipeline")), violations=[], retries=0, fed_back={}
+        )
+        update = _judged(return_value=answer)
+        assert not update["run_summary"]
+        assert update["verdict_fallback"]["not_given"] == VERDICT_TIMEOUT_REASON
+
 
 def _report(why: str | None = WHY) -> MalwareReport:
     return MalwareReport(
@@ -146,6 +163,78 @@ class TestTheReport:
         ]
         assert all('malspark:verdict="Suspicious"' in held for held in tags)
         assert ['malspark:verdict-given="no"' in held for held in tags] == [True, False]
+
+
+class TestWhereTheWordIsPrintedByItself:
+    """Outside the report's own header: the reason stands beside the word there too."""
+
+    @pytest.mark.parametrize(
+        ("result", "said"),
+        [
+            ({"run_summary": {"verdict_not_given": WHY}}, SAID),
+            ({"verdict_fallback": {"not_given": WHY}}, SAID),
+            ({"run_summary": {"final_decision": "Suspicious"}}, "Suspicious"),
+        ],
+        ids=["not given", "not given, with no summary", "given"],
+    )
+    def test_the_command_line(
+        self, monkeypatch: pytest.MonkeyPatch, result: dict[str, Any], said: str
+    ) -> None:
+        from typer.testing import CliRunner
+
+        from malspark import cli
+
+        class _App:
+            def __init__(self, **_kwargs: Any) -> None:
+                pass
+
+            def run(self, **_kwargs: Any) -> dict[str, Any]:
+                return {"final_decision": "Suspicious", **result}
+
+            def remember_the_run(self) -> bool:
+                return False
+
+        monkeypatch.setattr(cli, "MalsparkApp", _App)
+        monkeypatch.setattr(cli, "_release", lambda _app: None)
+        ran = CliRunner().invoke(cli.app, ["analyze", "sample_1", "--mock"])
+        assert ran.exit_code == 0, ran.output
+        assert f"--- VERDICT: {said} ---" in ran.output.splitlines()
+
+    @pytest.mark.parametrize(("why", "said"), [(WHY, SAID), ("", "Suspicious")])
+    def test_the_run_summary_s_own_page(self, tmp_path: Path, why: str, said: str) -> None:
+        from malspark.cli import _write_markdown_report
+
+        page = tmp_path / "page.md"
+        summary = {"final_decision": "Suspicious", "verdict_not_given": why}
+        assert _write_markdown_report({"run_summary": summary}, str(page))
+        assert f"**Verdict**: {said}  " in page.read_text(encoding="utf-8").splitlines()
+
+    @pytest.mark.parametrize(("why", "said"), [(WHY, SAID), (None, "Suspicious")])
+    def test_the_full_report_s_appendix(self, why: str | None, said: str) -> None:
+        report = _report(why)
+        report.run_summary = {"final_decision": "Suspicious", "verdict_not_given": why}
+        text = MarkdownRenderer(layout="full").render(report)
+        assert f"- Verdict: {said}" in text.splitlines()
+
+    @pytest.mark.parametrize(
+        ("why", "said"),
+        [
+            (WHY, SAID),
+            (
+                'the judge said "no"\nand no more',
+                SAID.replace(WHY, r"the judge said \"no\" and no more"),
+            ),
+            (None, "Suspicious"),
+        ],
+        ids=["not given", "in two lines with a quote", "given"],
+    )
+    def test_a_drafted_rule_s_description_on_one_line(self, why: str | None, said: str) -> None:
+        report = _report(why)
+        report.malware_category = "loader"
+        rule = next(rule for rule in build_detection_rules(report) if rule.kind == "yara")
+        assert rule.compile_error is None
+        line = f'        description = "Auto-generated, verdict={said}, family=loader"'
+        assert line in rule.body.splitlines()
 
 
 def test_the_run_diff_tells_the_word_given_from_the_word_nobody_gave() -> None:

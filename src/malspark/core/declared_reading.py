@@ -15,7 +15,9 @@ and, where set, ``reader``, ``asserts_techniques``, ``source``,
 ``reads_delay_imports``, ``function_starts``, ``discloses_sample`` and ``effects``.
 ``{"v": 1}`` alone records that the source declares nothing for the tool. Beside them, under
 ``hints``, the hints the tool's own MCP server gave it when it was attached
-(:func:`with_hints`), which are not a declaration.
+(:func:`with_hints`), and under ``at_default`` the arguments the call gave the
+default its listing states (:func:`with_arguments_at_default`), neither of which
+is a declaration.
 
 **The reader** (:func:`facts_of`, :func:`kind_of`, :func:`reads_as`). It reads
 the facts the entry stored, never the reading process's settings, so a run
@@ -48,16 +50,18 @@ persisted depends on the result: by the writer above, for a server or a
 provider block; by an evidence-only
 provider naming the tool its answer is recorded under (a writer too); by the
 report step deciding whether the pack already holds that provider's answers
-(:func:`kinds_declared_by`), which decides only whether the provider runs; and
+(:func:`kinds_declared_by`), which decides only whether the provider runs;
 by the recorder deciding whether a hash resolution's names are the platform's
-own (``platform_owned``) for the job's own scrub, made as the entry is written.
+own (``platform_owned``) for the job's own scrub, made as the entry is written;
+and by the triage pack, while the job runs, deciding whether a failed step's
+kind is its tool's alone (``pipeline.triage_pack.standing_reasons``).
 """
 
 from __future__ import annotations
 
 import json
 import threading
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from functools import cache, lru_cache
 from typing import TYPE_CHECKING, Any
 
@@ -137,6 +141,12 @@ SERVED_CLAIMS_KEY = "served_claims"
 # every record, empty where nothing was read, so a record without it is one whose
 # origin was not recorded.
 READ_KEY = "platform_read"
+# The key of the stored record that names the arguments the call gave the value
+# its tool's own listing states as their default. A call holds every argument of
+# its tool, those the model left out filled with it, and only the listing says
+# which. Of the call, never read as declared (:func:`arguments_at_default`);
+# written only where there is one.
+AT_DEFAULT_KEY = "at_default"
 # The MCP tool annotations a server may give, each a yes or no.
 SERVER_HINTS: tuple[str, ...] = (
     "readOnlyHint",
@@ -421,7 +431,7 @@ def _declared_record(held: Mapping[str, Any]) -> dict[str, Any]:
     record = {
         key: value
         for key, value in held.items()
-        if key not in (SERVED_KEY, SERVED_CLAIMS_KEY, READ_KEY)
+        if key not in (SERVED_KEY, SERVED_CLAIMS_KEY, READ_KEY, AT_DEFAULT_KEY)
     }
     for name in names:
         top, _, sub = name.partition(".")
@@ -519,6 +529,29 @@ def declared_name(entry: Any) -> str:
         if isinstance(original, str) and original:
             return original
     return str(_field(entry, "tool") or _field(entry, "tool_name") or "")
+
+
+def with_arguments_at_default(
+    record: dict[str, Any] | None, names: Iterable[str]
+) -> dict[str, Any] | None:
+    """``record`` with ``names`` kept under :data:`AT_DEFAULT_KEY`; as it was with none."""
+    given = [str(name) for name in names]
+    if record is None or not given:
+        return record
+    return {**record, AT_DEFAULT_KEY: given}
+
+
+def arguments_at_default(entry: Any) -> frozenset[str]:
+    """The arguments an entry's call gave the default its tool's own listing states.
+
+    As the entry stored them. None where the listing states no default, and none
+    for an entry that recorded none: nothing is assumed of either.
+    """
+    held = _field(entry, "facts")
+    names = held.get(AT_DEFAULT_KEY) if isinstance(held, Mapping) else None
+    if not isinstance(names, list | tuple):
+        return frozenset()
+    return frozenset(str(name) for name in names if isinstance(name, str))
 
 
 def server_hints(entry: Any) -> dict[str, bool]:

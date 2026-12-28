@@ -11,7 +11,6 @@ disclosure record and agrees with its upload rows and its isolation part.
 from __future__ import annotations
 
 import asyncio
-import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -271,53 +270,45 @@ def test_every_built_in_tool_declares_its_effects_or_says_why_not() -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "kind"),
+    ("tool", "network"),
     [
-        ("get_cuckoo_status", "status"),
-        ("search_task", ""),
-        ("get_task_status", "analysis_status"),
-        ("get_task_report", ""),
-        ("get_task_iocs", ""),
-        ("get_task_config", ""),
+        ("get_cuckoo_status", "operator_sandbox"),
+        ("search_task", "operator_sandbox"),
+        ("get_task_status", "operator_sandbox"),
+        ("get_task_report", "operator_sandbox"),
+        ("get_task_iocs", "operator_sandbox"),
+        ("get_task_config", "operator_sandbox"),
     ],
 )
 def test_the_cape_sidecar_asks_the_operator_s_own_sandbox(
-    shipped: ToolDeclarations, tool: str, kind: str
+    shipped: ToolDeclarations, tool: str, network: str
 ) -> None:
     facts = facts_record("provider:cape2", tool, declared=shipped)
-    assert facts is not None and facts["kind"] == kind
-    assert facts["effects"] == {
-        "executes": "no",
-        "network": "operator_sandbox",
-        "third_party": "no",
-    }
+    assert facts is not None and facts["kind"] == ""
+    assert facts["effects"] == {"executes": "no", "network": network, "third_party": "no"}
 
 
 @pytest.mark.parametrize("tool", ["get_cuckoo_status", "get_task_status"])
 def test_a_status_the_sidecar_could_not_read_is_filed_as_failed(tool: str) -> None:
-    """A tool of a kind is not read for an error's prose: its block says how it says one."""
-    from malspark.core.config import cape_mcp_block
-    from malspark.providers.declared_errors import declared_failure
+    """The sidecar says an error in prose, which is read of a tool that declares no kind."""
     from malspark.schemas.evidence import build_entry
 
-    patterns = cape_mcp_block().error_patterns
-    failed = declared_failure(patterns, tool, "Error: CAPE API unreachable")
-    assert failed is not None
-    entry = build_entry(
-        entry_id="ev_0001",
-        stage="dynamic",
-        agent="a",
-        server=None,
-        source="provider:cape2",
-        tool=tool,
-        args={},
-        output=json.dumps(failed),
-        ok=True,
-        seq=1,
-    )
-    assert (entry.ok, entry.error) == (False, "Error: CAPE API unreachable")
-    assert declared_failure(patterns, tool, '{"error": false, "data": "reported"}') is None
-    assert declared_failure(patterns, "submit_file", "Error: CAPE API unreachable") is None
+    def filed(output: str) -> tuple[bool, str | None]:
+        entry = build_entry(
+            entry_id="ev_0001",
+            stage="dynamic",
+            agent="a",
+            server=None,
+            source="provider:cape2",
+            tool=tool,
+            args={},
+            output=output,
+            seq=1,
+        )
+        return entry.ok, entry.error
+
+    assert filed("Error: CAPE API unreachable") == (False, "Error: CAPE API unreachable")
+    assert filed('{"error": false, "data": "reported"}') == (True, None)
 
 
 def test_a_submission_to_the_sidecar_s_sandbox_is_told_where_the_disclosure_placed_it(

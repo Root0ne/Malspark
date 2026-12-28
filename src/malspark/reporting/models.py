@@ -2584,10 +2584,9 @@ class MalwareReport(BaseModel):
 
     def verdict_as_published(self) -> str:
         """The verdict's word, saying beside it that nobody gave it where nobody did."""
-        if not self.verdict_not_given:
-            return self.verdict
-        why = " ".join(self.verdict_not_given.split())
-        return f"{self.verdict} (no verdict was given: {why}; the word is published in its place)"
+        from malspark.pipeline.outcome import verdict_as_published
+
+        return verdict_as_published(self.verdict, self.verdict_not_given)
 
     schema_version: Literal["1.0"] = "1.0"
     generated_at: datetime = Field(default_factory=get_utcnow)

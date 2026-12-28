@@ -360,6 +360,17 @@ def verdict_not_given(bundle: Any, *, refused: bool = False) -> str:
     return ""
 
 
+def verdict_as_published(verdict: str, not_given: str | None) -> str:
+    """The verdict's word on one line, saying beside it that nobody gave it where nobody did.
+
+    ``not_given`` is why (:func:`verdict_not_given`); a verdict given is its word alone.
+    """
+    if not not_given:
+        return verdict
+    why = " ".join(not_given.split())
+    return f"{verdict} (no verdict was given: {why}; the word is published in its place)"
+
+
 def _decided_by_the_objects(bundle: Any) -> str:
     """The verdict a bundle's object set decides where the judge stated none, or ``""``."""
     kinds = {getattr(obj, "type", "") for obj in getattr(bundle, "objects", None) or []}
@@ -535,7 +546,24 @@ def _texts(entry: Any) -> list[str] | None:
     return out
 
 
-def _answered_beyond_its_name(entry: Any, kind: str) -> bool:
+def _facts_by_name(entry: Any) -> Any:
+    """What the name of a tool that states no kind gives, with the arguments its call gave.
+
+    Read as a program server's listing is (``core.program_reading.program_facts``),
+    for the one question whether an answer read the sample: for every other the
+    tool declares nothing. ``None`` where the names cannot be read.
+    """
+    from malspark.core.declared_reading import declared_name
+    from malspark.core.program_reading import program_facts
+
+    given: dict[str, Any] = {str(name): {} for name in getattr(entry, "args", None) or {}}
+    try:
+        return program_facts({"name": declared_name(entry), "inputSchema": {"properties": given}})
+    except ValueError:
+        return None
+
+
+def _answered_beyond_its_name(entry: Any, kind: str, roles: Mapping[str, str]) -> bool:
     """Whether a call answered with more than the ``kind`` its tool's name gave says.
 
     Code or bytes in the answer are more, and so is an answer the byte budget
@@ -543,17 +571,15 @@ def _answered_beyond_its_name(entry: Any, kind: str) -> bool:
     several lines is more, and so is a call that names an address to read or one
     that opens and names nothing to open. A list of how the program is laid out,
     or of what its server holds, is asked for whole: a call that asks about one
-    thing in it may be answered with that thing's code.
+    thing in it may be answered with that thing's code. ``roles`` are the roles of
+    the tool's arguments.
     """
     from malspark.core.builtin_declarations import ACT_KINDS, OPENING_KINDS
-    from malspark.core.declared_reading import facts_of
     from malspark.core.undeclared_tools import holds_code
 
     texts = _texts(entry)
     if texts is None or any(holds_code(text) or _BYTES_RE.search(text) for text in texts):
         return True
-    facts = facts_of(entry)
-    roles = facts.arguments if facts is not None else {}
     args = getattr(entry, "args", None) or {}
     given = {str(n) for n, v in args.items() if v not in (None, "") and not isinstance(v, bool)}
     if kind in ACT_KINDS:
@@ -571,17 +597,23 @@ def _reads_the_sample(entry: Any) -> bool:
     """Whether the tool behind an entry reads the sample's code, its text or its behaviour.
 
     By its declared kind (``builtin_declarations.UNREAD_KINDS``, ``ACT_KINDS``
-    and ``LAYOUT_KINDS`` hold those that do not), never by its name; a tool that
-    declares no kind does, and so does one that says it answers the sample's
+    and ``LAYOUT_KINDS`` hold those that do not); a tool that declares no kind
+    does, unless its name says it is an act or lists a layout
+    (:func:`_facts_by_name`), and so does one that says it answers the sample's
     strings, or an answer that holds its text (:func:`_holds_its_text`). A kind
-    its name gave says so little of a tool that the call and its answer are read
+    a name gave says so little of a tool that the call and its answer are read
     too (:func:`_answered_beyond_its_name`). What the platform serves in process for
     the run's own record, and a question put to the team, whose own calls are
     entries of their own, do not (``analysis.tool_effects.is_platform_internal``).
     """
     from malspark.analysis.tool_effects import is_platform_internal
     from malspark.core.builtin_declarations import ACT_KINDS, LAYOUT_KINDS, UNREAD_KINDS
-    from malspark.core.declared_reading import facts_of, kind_is_declared, kind_of
+    from malspark.core.declared_reading import (
+        facts_of,
+        kind_free_facts,
+        kind_is_declared,
+        kind_of,
+    )
     from malspark.reporting.tool_kinds import stored_platform_kind
 
     if is_platform_internal(entry):
@@ -591,9 +623,15 @@ def _reads_the_sample(entry: Any) -> bool:
         return True
     own = kind_of(entry)
     kind = own or stored_platform_kind(entry)
+    stated = kind_is_declared(entry) if own else bool(kind)
+    roles = kind_free_facts(entry).arguments
+    if not kind:
+        named = _facts_by_name(entry)
+        if named is None or named.holds_strings:
+            return True
+        kind, roles = named.kind, named.arguments
     if kind in ACT_KINDS or kind in LAYOUT_KINDS:
-        stated = not own or kind_is_declared(entry)
-        return not stated and _answered_beyond_its_name(entry, kind)
+        return not stated and _answered_beyond_its_name(entry, kind, roles)
     return kind not in UNREAD_KINDS or _holds_its_text(entry, kind)
 
 

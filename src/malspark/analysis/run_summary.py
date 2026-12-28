@@ -1481,6 +1481,9 @@ class RunSummary:
     # read; written to the dict only when set, so a summary without it reads
     # as it always has.
     environment: dict[str, Any] | None = None
+    # Why no judge gave ``final_decision``, where none did
+    # (``pipeline.outcome.verdict_not_given``). Written to the dict only then.
+    verdict_not_given: str = ""
     # ``dedupe`` is deliberately not a field here. What the report folded is
     # counted while the report's sections are built, which happens after this
     # object exists, so the report builder writes ``dedupe`` onto the summary
@@ -1508,6 +1511,8 @@ class RunSummary:
 
     def to_markdown(self) -> str:
         """Render the full run summary as a human-readable Markdown report."""
+        from malspark.pipeline.outcome import verdict_as_published
+
         sample_label = f"{self.file_hash}"
         if self.file_name:
             sample_label = f"{self.file_name} ({self.file_hash})"
@@ -1516,7 +1521,7 @@ class RunSummary:
             "# Malspark Analysis Report",
             "",
             f"**Sample**: `{sample_label}`  ",
-            f"**Verdict**: {self.final_decision}  ",
+            f"**Verdict**: {verdict_as_published(self.final_decision, self.verdict_not_given)}  ",
             f"**STIX objects**: {self.stix_object_count}{self._judge_bundle_note()}  ",
             f"**Elapsed**: {self.elapsed_seconds:.1f}s  ",
             *([f"**Sandbox**: {self.sandbox['statement']}  "] if self.sandbox else []),
@@ -1988,6 +1993,8 @@ class RunSummary:
             result["sandbox_run_limit"] = dict(self.sandbox_run_limit)
         if self.earlier_runs_ignored:
             result["earlier_runs_ignored"] = True
+        if self.verdict_not_given:
+            result["verdict_not_given"] = self.verdict_not_given
         with_isolated_memory(result, self.isolated_memory)
 
         if self.validation:

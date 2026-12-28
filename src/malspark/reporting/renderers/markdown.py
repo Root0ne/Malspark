@@ -2518,6 +2518,8 @@ class MarkdownRenderer:
         return "\n".join(lines).rstrip()
 
     def _appendix_run(self, report: MalwareReport, ctx: _Context | None = None) -> str:
+        from malspark.pipeline.outcome import verdict_as_published
+
         run_summary = report.run_summary or {}
         # The platform's own words around values each set in by itself
         # (:func:`_placed`): its spans kept, every other character Markdown
@@ -2561,7 +2563,8 @@ class MarkdownRenderer:
             lines.append(_item(f"Per stage: {spent_per_stage}"))
         verdict = run_summary.get("final_decision")
         if verdict:
-            lines.append(_item(f"Verdict: {verdict}"))
+            said = verdict_as_published(str(verdict), run_summary.get("verdict_not_given"))
+            lines.append(_item(f"Verdict: {said}"))
         # Said whenever no live sandbox observed the run: a reader of the
         # report's prose has to be able to tell a detonation that did nothing
         # from none at all.

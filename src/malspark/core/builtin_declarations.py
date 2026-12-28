@@ -562,7 +562,8 @@ MOVING_KINDS: dict[str, str] = {
 # behaviour, each with what it says instead. A run that holds answers of these
 # kinds alone has not examined its sample, whatever its analysts wrote
 # (``pipeline.outcome.nothing_read_the_sample``). Every other kind reads the
-# sample, and so does a tool that declares none.
+# sample, and so does a tool that declares none and whose name gives none of the
+# kinds below.
 #
 # Only kinds a declaration states: what the platform's shipped tools declare,
 # what an operator's block does, and what a reputation server's look-ups are
@@ -1042,26 +1043,17 @@ _PROVIDER_BLOCKS: dict[str, dict[str, Any]] = {
     # kind gives no reading, so it reads the name no other way than the
     # VirusTotal server's ``submit_file``, which the legacy reading by name
     # takes first. Each tool of its workflow declares its effects, and no kind,
-    # so every other reading of them is as it was, but for the two that say how
-    # the service or a task stands: theirs says that they read nothing of the
-    # sample, and the block says how their answers say "error".
+    # so every other reading of them is as it was.
     "cape2_mcp": {
         "roles": ["sandbox"],
         "prompt_fragment": CAPE_WORKFLOW,
-        "error_patterns": [
-            {
-                "match": r"(?i:error): .*",
-                "code": TOOL_FAILED,
-                "tools": ["get_cuckoo_status", "get_task_status"],
-            }
-        ],
         "tool_facts": _with_effects(
             {
-                "get_cuckoo_status": {"kind": "status"},
+                "get_cuckoo_status": {},
                 "get_task_config": {},
                 "get_task_iocs": {},
                 "get_task_report": {},
-                "get_task_status": {"kind": "analysis_status"},
+                "get_task_status": {},
                 "search_task": {},
                 "submit_file": {"discloses_sample": True},
             },

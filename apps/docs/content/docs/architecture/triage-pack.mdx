@@ -847,18 +847,25 @@ degradation reason `triage.<tool>_failed`, the next tool runs, and a reputation
 lookup that has no enabled server is an entry saying so rather than a silence.
 A server that could not be attached, or that does not offer the step's tool, was
 sent no request: the entry says `not run: the server gave no tool to call` and
-why, and the step still failed. One that could not be attached is asked once
-more after the last step, within the pack's budget; both tries stay in the
-ledger, an answer takes the failure away, and a step that waited on that answer
-runs then.
+why, and the step still failed. One that could not be attached is tried once
+more after the last step, where the pack's budget leaves the time one attach may
+take. A server that is there again is asked each step that missed it; one still
+gone is asked none after the first. Both tries stay in the ledger, an answer
+takes the failure away, and a step that waited on that answer runs then.
 A failure that a later answer made good before the verdict is no longer a
 degradation reason: it neither marks the run degraded nor tells the judge to
 weigh its confidence. The answer is of the same call to the same server (it is
-then listed in `run_summary.evidence.redone`), or of any tool of the same
-declared kind, whichever server gave it and whoever asked, where it is whole,
-not empty, about the sample and asked for no less. The reason that a server
-could not be attached goes with it, unless an agent met the failure too and
-went without that server's tools.
+then listed in `run_summary.evidence.redone`), or it answers the same question,
+whichever server gave it and whoever asked, where it is whole, not empty, about
+the sample and asked for no less. A tool of the same declared kind answers the
+same question. Where the kind was read off a tool's name, or the failed tool's
+source declares it for more than one tool, only the tool of the same name does. A
+reputation lookup is answered by any lookup of the same hash, and the answer to
+another step of the pack is that step's alone. An argument at the default its
+tool's listing states, and a limit or an offset of 0, ask for the whole; any
+other argument the failed call did not set may have asked for a part. The reason
+that a server could not be attached goes with the step's once that same server
+has answered, unless an agent met the failure too and went without its tools.
 An answer of a server step or of the reputation lookup that the tool-output
 guardrail cut is recorded as cut, and its line says how much was left out
 before it states what is there. A lookup's counts are read from the whole

@@ -202,12 +202,17 @@ def analyze(
     finally:
         _release(malspark_app)
 
-    # Core verdict
+    # Core verdict, and that nobody gave it where nobody did
+    from malspark.pipeline.outcome import verdict_as_published
+
     decision = result.get("final_decision", "Unknown")
+    not_given = (result.get("run_summary") or {}).get("verdict_not_given") or (
+        result.get("verdict_fallback") or {}
+    ).get("not_given")
     iterations = result.get("iteration_count", 0)
     consensus = result.get("is_consensus", False)
 
-    typer.echo(f"\n--- VERDICT: {decision} ---")
+    typer.echo(f"\n--- VERDICT: {verdict_as_published(decision, not_given)} ---")
     typer.echo(f"Negotiation rounds: {iterations}")
     typer.echo(
         NOT_APPLICABLE_SENTENCE
@@ -457,6 +462,7 @@ def _write_markdown_report(result: dict, report_path: str) -> bool:
             operator_choices=[str(r) for r in run_summary_dict.get("operator_choices") or []],
             earlier_runs_ignored=run_summary_dict.get("earlier_runs_ignored") is True,
             environment=run_summary_dict.get("environment") or None,
+            verdict_not_given=run_summary_dict.get("verdict_not_given") or "",
         )
 
         Path(report_path).write_text(summary.to_markdown(), encoding="utf-8")
