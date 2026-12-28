@@ -1227,6 +1227,25 @@ turn, each once, and what the analyst answers stands.
     that function. Listed are the callees of those routines no listing holds,
     from the analyst's own listings and the pack's function index, and the
     functions no listing holds on the path from a stated start down to them.
+  - *The program's own code.* Where the function index states which functions
+    the file's own function table places in the program's own code
+    (`own_functions`), every one of those no listing of any analyst of the job
+    holds is listed instead, whether or not a call to it is known
+    (`agents/own_code.py`): what another analyst has read up to that moment
+    counts, also in a parallel stage. They are ranked by the artefacts and the
+    texts of the tables the index ties to them, compared by power of two, then
+    by size, then by address. A function around a routine read that the table
+    names as not the program's (the runtime's, a library's) is left out and
+    counted; one it does not name follows the program's own. A listing holds a
+    function when its call reads whole functions, at an address in it or by
+    its name; a number of instructions or bytes from an address does not, nor
+    does a listing of a function that calls it. Where the index states no such
+    functions and no call is known, the functions the index lists with an
+    artefact or a size stand in, ranked the same way. In both lists what
+    another analyst of the job was already asked about stands last, and the
+    question says how many those are. The run state every agent reads and the
+    report's limitations say how many of the program's own functions have no
+    listed code and name the first, only while some has none.
   - *The rank.* First the functions on the path from a start down to a
     routine read: the analyst read what lies below each, so its code is a
     gap in a chain it followed. Then what the run already ties to the
@@ -1257,7 +1276,9 @@ turn, each once, and what the analyst answers stands.
     the other questions, and is asked only where that turn can carry the
     analyst's tools with three steps or more left.
   - *The record.* The loop's record (`run_summary.budget.<agent>.callees_question`)
-    keeps how many were listed, those shown and those read after it; an
+    keeps how many were listed, those shown and those read after it, and, where
+    the program's own functions are stated, how many the run had read before
+    the question and after it, and how many were left out; an
     answered row in the validation findings says the same. In the console the
     list is the agent's correction line, its reads are its own tool calls, and
     the line ends `answered` with what it chose. An answer with nothing unread

@@ -33,11 +33,13 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import tiktoken
 from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from langchain_core.messages import BaseMessage
 
 from malspark.agents.callees_question import (
+    CALLEES_SHOWN,
     NOT_RUN_FAILED,
     NOT_RUN_NO_TOOLS,
     UNREAD_CALLEES_CODE,
@@ -6995,6 +6997,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 entries(),
                 list(getattr(self, "pack_entries", None) or ()),
                 definition=definition,
+                job=BaseAnalyst._others_code_entries(self),
+                put_to_others=BaseAnalyst._callees_put_to_others(self, job),
             )
         except Exception as exc:  # noqa: BLE001 — a fact left out never costs the turn
             self.logger.warning("%s: the unread-callees check could not run (%s).", self.name, exc)
@@ -7007,6 +7011,50 @@ class BaseAnalyst(BudgetMeter, ABC):
                 BaseAnalyst._state_callees_not_run(self, found.not_run, job)
             return None
         return found
+
+    def _other_analysts(self) -> list[Any]:
+        """The job's other analysts, as its container holds them now; none outside a job."""
+        built = getattr(getattr(self, "_container", None), "analysts_built", None)
+        found = built() if callable(built) else None
+        return [a for a in found if a is not self] if isinstance(found, list) else []
+
+    def _others_code_entries(self) -> list[Any]:
+        """What the job's other agents read of the code up to now, once per entry.
+
+        The entries each analyst of the job keeps for its map and its running
+        loop's as they stand, so one of a parallel stage counts what another
+        has read, then the run's ledger this analyst was briefed with (an
+        earlier stage's, or one a resumed run stored).
+        """
+        from malspark.agents.function_map import keeps_for_the_map
+
+        job = str(getattr(self, "_job_id", None) or "job")
+        rows: list[Any] = []
+        for other in BaseAnalyst._other_analysts(self):
+            # Read as they stand: what another analyst keeps is its own to empty.
+            if getattr(other, "_function_map_job", "") == job:
+                rows.extend(list(getattr(other, "_function_map_rows", None) or ()))
+            rows.extend(list(getattr(other, "_live_map_entries", None) or ()))
+        source = getattr(self, "run_state_source", None)
+        for row in (source.get("evidence_ledger") if isinstance(source, Mapping) else None) or ():
+            with contextlib.suppress(ValidationError):
+                rows.append(
+                    row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+                )
+        held: dict[str, Any] = {}
+        for entry in rows:
+            if keeps_for_the_map(entry):
+                held.setdefault(str(entry.id), entry)
+        return list(held.values())
+
+    def _callees_put_to_others(self, job: str) -> frozenset[int]:
+        """The functions the job's other analysts were asked about with a reason already."""
+        return frozenset(
+            address
+            for other in BaseAnalyst._other_analysts(self)
+            if getattr(other, "_callees_asked_job", None) == job
+            for address in getattr(other, "_callees_put", None) or ()
+        )
 
     def _callees_without_tools(self, tooled: bool) -> str:
         """Why the turn being asked cannot carry the tools to read a function with, or ``""``.
@@ -11397,7 +11445,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             if not callees_asked_here:
                 return []
             pack = list(getattr(self, "pack_entries", None) or ())
-            record, answered = callees_asked_record(callees_asked_here[0], _code_entries(), pack)
+            record, answered = callees_asked_record(
+                callees_asked_here[0],
+                _code_entries(),
+                pack,
+                job=BaseAnalyst._others_code_entries(self),  # type: ignore[arg-type]
+            )
             if record:
                 BaseAnalyst._note_on_last_loop(  # type: ignore[arg-type]
                     self, "callees_question", record
@@ -12532,6 +12585,9 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if callees_to_ask is not None and any(
                     v.code == UNREAD_CALLEES_CODE for v in violations
                 ):
+                    self._callees_put = tuple(
+                        c.address for c in callees_to_ask.ranked[:CALLEES_SHOWN]
+                    )
                     self._callees_asked_job = job
                     callees_asked_here.append(callees_to_ask)
                 shown.extend(violations)

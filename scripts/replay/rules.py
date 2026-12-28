@@ -509,6 +509,8 @@ class _Own:
     image_bases: tuple[int, ...]
     issued: int | None
     technique_rows: Any
+    # Every agent's entries up to the answer: what the run's listings hold by then.
+    run_entries: list[Any] = field(default_factory=list)
 
 
 def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
@@ -534,6 +536,7 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     # The platform's own derivations; an analyst's earlier rounds are among its
     # own entries here, which the ledger holds whole.
     image_bases = run_image_bases(own, image_bases_in(pack))
+    run_entries = _ledger_until(run, until)
     return _Own(
         entries=own,
         ledger_ids=analyst_ledger_ids(own, [], [e.id for e in pack]),
@@ -541,7 +544,8 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
         decompiled=decompiled_functions(own),
         image_bases=image_bases,
         issued=_issued(run, until),
-        technique_rows=TechniqueRows(_ledger_until(run, until)),
+        technique_rows=TechniqueRows(run_entries),
+        run_entries=run_entries,
     )
 
 
@@ -656,7 +660,9 @@ def _analyst_checks(
     )
     callees = None
     if whole and agent and agent not in run.callees_asked:
-        listed = callees_to_read(getattr(isr, "claims", None) or (), own.entries, run.pack)
+        listed = callees_to_read(
+            getattr(isr, "claims", None) or (), own.entries, run.pack, job=own.run_entries
+        )
         callees = listed if listed.ranked else None
     found = v.analyst_answer_checks(
         isr,

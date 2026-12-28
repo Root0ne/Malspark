@@ -332,7 +332,13 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # in the helper where it is built, and its bound sentence is counts and a
     # module constant; the answered row's count of those left is a count.
     ("agents/callees_question.py", "unread_callees_violation"): frozenset({"listed", "bound"}),
-    ("agents/callees_question.py", "callees_asked_record"): frozenset({"left_unread"}),
+    # The question about the program's own functions is built the same way: its
+    # opening and its bound are counts and the platform's own words. So are the
+    # words the answered row says what was asked about and what the run read in.
+    ("agents/callees_question.py", "_code_violation"): frozenset({"what", "listed", "bound"}),
+    ("agents/callees_question.py", "callees_asked_record"): frozenset(
+        {"left_unread", "around", "ran"}
+    ),
     # How many more denials stand beside the one quoted.
     ("reporting/unread_denials.py", "denial_without_reading_violations"): frozenset({"more"}),
     # A bullet's place in the summary, counted from one.

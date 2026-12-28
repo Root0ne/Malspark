@@ -39,6 +39,16 @@ module turns that fact into one question before the analyst's answer stands:
   to the one calling more functions itself, then to the lower address. No
   address, tool or sample is special to the platform.
 
+Where the function index states which functions are the program's own code
+(``agents.own_code``), the list is another one: every own function no listing
+of any analyst of the job holds, called by a read routine or not, since a
+routine reached through a closure or a pointer is nobody's stated callee.
+They are ranked by what the index ties to them by power of two, then by size.
+A function around a read routine that the file's table names as not the
+program's is left out and counted. Where no call is known at all, the
+functions the index lists that no listing holds are ranked the same way. What
+another analyst of the job was already asked about stands last in both.
+
 The question lists at most :data:`CALLEES_SHOWN` of them, says how many there
 are, and gives each its reason in the platform's own words: addresses and
 counts, never a name or a string the sample or a tool wrote. The analyst
@@ -58,7 +68,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -73,6 +83,14 @@ from malspark.agents.function_map import (
     one_spelling,
     same_function,
 )
+from malspark.agents.own_code import (
+    OwnCode,
+    functions_listed,
+    library_functions,
+    own_code,
+    weight,
+)
+from malspark.analysis.program_map import ProgramMap, program_map
 from malspark.core.agent_category import CODE_READER, declared_category
 from malspark.core.declared_reading import kind_of
 from malspark.core.undeclared_tools import (
@@ -104,8 +122,9 @@ __all__ = [
 
 # An analyst reading code stopped on its own with the main-path callees of
 # routines it read unread. Those functions, ranked by the main path and by
-# the artefacts the run ties to them, are listed to it, once per job, and it
-# decides whether to read them.
+# the artefacts the run ties to them, or, where the file's own function table
+# says which functions are the program's, those of them no analyst read, are
+# listed to it, once per job, and it decides whether to read them.
 UNREAD_CALLEES_CODE = "isr.callees_not_read"
 
 # How many functions the question lists at most; the question says how many
@@ -114,6 +133,13 @@ CALLEES_SHOWN = 12
 
 # Of those, how many places go to the nearest of the rest by distance alone.
 NEAREST_KEPT = 2
+
+# What a question's list was read from: the calls around the routines read, the
+# program's own functions the index states, or, where no call is known, the
+# functions the index lists.
+FROM_CALLS = "calls"
+FROM_OWN_CODE = "own_code"
+FROM_INDEX = "index"
 
 # How many of the functions past those the question names by address alone,
 # in rank order; it says how many more there are.
@@ -151,7 +177,8 @@ class CalleeToRead:
     (``None``: no start reaches it); ``called_from`` how many functions call
     it; ``calls`` how many it calls. ``artefacts`` is what the function
     index states as its own, ``reached`` the artefacts of the unread
-    functions reached only through it.
+    functions reached only through it. ``size`` is the bytes of its code the
+    index states; ``own`` whether it is the program's own code.
     """
 
     address: int
@@ -163,6 +190,13 @@ class CalleeToRead:
     on_path: bool = False
     artefacts: int = 0
     reached: int = 0
+    size: int = 0
+    own: bool = False
+
+    def code_rank(self) -> tuple[bool, int, int, int]:
+        """The order where the index says whose code it is, or no call is known: the program's
+        own, then more artefacts by power of two, then larger, then the lower address."""
+        return (not self.own, -self.artefacts.bit_length(), -self.size, self.address)
 
     def distance(self) -> int | None:
         """Calls from the nearest start, plus one per further caller; ``None``: unreached."""
@@ -196,6 +230,11 @@ class CalleeToRead:
             said.append(f"{self.artefacts} artefact(s)")
         elif self.reached:
             said.append(f"{self.reached} artefact(s) only through it")
+        if self.size:
+            said.append(f"{self.size} bytes")
+        if not self.callers and not self.on_path:
+            # Listed for what it is, not for a call: it is around nothing read.
+            return "; ".join(said) or "no artefact"
         if self.callers:
             # One caller by address, and the counts before the start's
             # address: a bound on the row cuts the start first.
@@ -259,6 +298,16 @@ class CalleesFound:
     ranked: tuple[CalleeToRead, ...] = ()
     starts: str = STARTS_NONE
     not_run: str = ""
+    # What the list was read from (``FROM_*``). Of the program's own functions:
+    # how many the index states and how many a listing of the job holds; how
+    # many functions around the routines read were left out because the file's
+    # own table names them as not the program's; and how many of the list were
+    # put to another analyst of the job already and stand last.
+    source: str = FROM_CALLS
+    own_stated: int = 0
+    own_read: int = 0
+    library: int = 0
+    put_before: int = 0
 
     def says_why(self) -> bool:
         """Whether its reason is one the run states (:func:`states_why`)."""
@@ -697,6 +746,9 @@ def callees_to_read(
     entries: Sequence[Any],
     pack: Sequence[Any] = (),
     definition: Any = None,
+    *,
+    job: Sequence[Any] = (),
+    put_to_others: Collection[int] = (),
 ) -> CalleesFound:
     """The unread functions around the routines the analyst read, ranked.
 
@@ -707,6 +759,13 @@ def callees_to_read(
     only where no answer states one. ``definition`` is the analyst's, handed
     to :func:`reads_code`. Empty when the analyst reads no code, and when
     every function around what it read is read.
+
+    Where the index states the program's own functions, those no listing of
+    ``entries`` or of ``job`` (the other analysts' entries up to now) holds are
+    the list, whether or not a call to them is known (:func:`_own_to_read`);
+    where no call is known, the functions the index lists (:func:`_index_to_read`).
+    ``put_to_others`` are the functions another analyst of the job was asked
+    about already: they stand last in those two lists.
     """
     own = list(entries)
     code, why = reads_code(definition, own)
@@ -734,9 +793,15 @@ def callees_to_read(
         for callee in graph.get(routine, ()):
             if callee not in read:
                 callers.setdefault(callee, []).append(routine)
+    index = program_map(pack)
+    program = own_code(index, [*own, *job])
+    if program:
+        return _own_to_read(program, found, callers, path, depths, said_starts, put_to_others)
     if not callers and not path:
-        stated = any(graph.get(r) for r in read)
-        return CalleesFound(starts=said_starts, not_run="" if stated else NOT_RUN_NO_CALLS)
+        if any(graph.get(r) for r in read):
+            return CalleesFound(starts=said_starts)
+        rest = _index_to_read(index, [*own, *job], put_to_others)
+        return rest or CalleesFound(starts=said_starts, not_run=NOT_RUN_NO_CALLS)
     unread = {*callers, *path}
     held = _artefact_counts(found.context, bases)
     behind = _reached_only_through(graph, found.callers_of, read, held, starts)
@@ -758,6 +823,82 @@ def callees_to_read(
         )
     out.sort(key=CalleeToRead.rank)
     return CalleesFound(_with_nearest(out), said_starts)
+
+
+def _own_to_read(
+    code: OwnCode,
+    found: _Reading,
+    callers: Mapping[int, Sequence[int]],
+    path: Collection[int],
+    depths: Mapping[int, tuple[int, int]],
+    starts: str,
+    put_to_others: Collection[int],
+) -> CalleesFound:
+    """The program's own functions no listing of the job holds, and the functions around the
+    routines read that no listing holds and the file's table names as nobody's.
+
+    A function the table names as another's (the runtime's, a library's) is
+    left out and counted; an own one around a routine read keeps that reason.
+    """
+    stated = code.index.functions
+    around = {*callers, *path}
+    library = around & library_functions(code.index)
+    others = {at for at in around - library if at not in code.listed}
+    others -= {f.function.address for f in code.functions}
+    out: list[CalleeToRead] = []
+    for address in {*others, *(function.address for function in code.unread())}:
+        depth, start = depths.get(address, (None, None))
+        function = stated.get(address)
+        out.append(
+            CalleeToRead(
+                address=address,
+                callers=tuple(sorted(callers.get(address, ()))),
+                depth=depth,
+                start=start,
+                called_from=len(found.callers_of.get(address, ())),
+                calls=len(found.graph.get(address, ())),
+                on_path=address in path,
+                artefacts=weight(function) if function is not None else 0,
+                size=function.size if function is not None else 0,
+                own=function is not None and function.own,
+            )
+        )
+    ranked, put_before = _put_last(out, put_to_others)
+    return CalleesFound(
+        ranked,
+        starts,
+        source=FROM_OWN_CODE,
+        own_stated=len(code.functions),
+        own_read=len(code.read()),
+        library=len(library),
+        put_before=put_before,
+    )
+
+
+def _index_to_read(
+    index: ProgramMap, entries: Sequence[Any], put_to_others: Collection[int]
+) -> CalleesFound | None:
+    """The functions the index lists with an artefact or a size and no listing of ``entries``
+    holds, for a program none of whose calls is known; ``None`` where there is none."""
+    listed = functions_listed(index, entries)
+    out = [
+        CalleeToRead(at, (), None, None, 0, 0, artefacts=weight(function), size=function.size)
+        for at, function in index.functions.items()
+        if at not in listed and (weight(function) or function.size)
+    ]
+    if not out:
+        return None
+    ranked, put_before = _put_last(out, put_to_others)
+    return CalleesFound(ranked, source=FROM_INDEX, put_before=put_before)
+
+
+def _put_last(
+    found: list[CalleeToRead], put_to_others: Collection[int]
+) -> tuple[tuple[CalleeToRead, ...], int]:
+    """``found`` by :meth:`CalleeToRead.code_rank`, the ones another analyst was asked about
+    last, and how many those are: two analysts are asked about different code first."""
+    ranked = sorted(found, key=lambda c: (c.address in put_to_others, c.code_rank()))
+    return tuple(ranked), sum(1 for c in ranked if c.address in put_to_others)
 
 
 def _with_nearest(ranked: list[CalleeToRead]) -> tuple[CalleeToRead, ...]:
@@ -826,6 +967,8 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     ranked = found.ranked
     if not ranked:
         return None
+    if found.source != FROM_CALLS:
+        return _code_violation(found)
     shown = ranked[:CALLEES_SHOWN]
     left = len(ranked) - len(shown)
     # Each item is the platform's own words (addresses and counts), held to
@@ -869,38 +1012,118 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     )
 
 
+def _code_violation(found: CalleesFound) -> Violation:
+    """The question about the program's own functions nobody read, or, where no call is known,
+    about the functions the index lists: held to the same bounds, as advisory, asked once."""
+    ranked = found.ranked
+    shown = ranked[:CALLEES_SHOWN]
+    others = ranked[len(shown) : len(shown) + OTHERS_NAMED]
+    beyond = len(ranked) - len(shown) - len(others)
+    listed = "; ".join(safe_finding_value(f"{hex(c.address)} ({c.reason()})") for c in shown)
+    if found.source == FROM_OWN_CODE:
+        own = sum(1 for c in ranked if c.own)
+        what = (
+            f"No listing of this run holds {own} of the {found.own_stated} functions the "
+            "file's function table places in the program's own code"
+        )
+        if len(ranked) > own:
+            what += f", nor {len(ranked) - own} other function(s) around the routines you read"
+    else:
+        what = (
+            "No call from the routines you read is known. No listing of this run holds "
+            f"{len(ranked)} function(s) the function index lists"
+        )
+    bound = (
+        f" The other {len(ranked) - len(shown)}, in rank order: "
+        + ", ".join(hex(c.address) for c in others)
+        + (f", and {beyond} more." if beyond > 0 else ".")
+        if others
+        else ""
+    )
+    if found.put_before:
+        bound += f" The last {found.put_before} were put to another analyst too."
+    if found.library:
+        bound += (
+            f" Left out: {found.library} function(s) around the routines you read that the "
+            "table names as not the program's own."
+        )
+    return Violation(
+        code=UNREAD_CALLEES_CODE,
+        message=(
+            f"{what}. Ranked by artefacts and texts, by power of two, then size: {listed}."
+            f"{bound} Decide whether any matters to this analysis: you may read any of them "
+            "with your tools and add or change claims for what their code does with its "
+            "values (names, paths, commands, constants), citing the entries that list it, or "
+            "leave them unread and change nothing. This is asked once."
+        ),
+        advisory=True,
+    )
+
+
 def callees_asked_record(
-    found: CalleesFound, now: Sequence[Any], pack: Sequence[Any] = ()
+    found: CalleesFound,
+    now: Sequence[Any],
+    pack: Sequence[Any] = (),
+    *,
+    job: Sequence[Any] = (),
 ) -> tuple[dict[str, Any], Violation | None]:
     """What became of the question: the loop's record and the run's answered row.
 
     ``found`` is what the question was put about; ``now`` the entries after
     the analyst answered. Of the functions listed, the ones a listing in
-    ``now`` holds were read since. ``({}, None)`` when none was listed.
+    ``now`` holds were read since. ``job`` is the other analysts' entries up
+    to now: with them the record says how much of the program's own code the
+    run had read before the question and has read after it. ``({}, None)``
+    when none was listed.
     """
     if not found.ranked:
         return {}, None
     shown = found.ranked[:CALLEES_SHOWN]
-    reading = _reading(now, pack)
-    read = [
-        hex(c.address)
-        for c in shown
-        if _held_in(c.address, reading.read, reading.bases) is not None
-    ]
+    if found.source == FROM_CALLS:
+        reading = _reading(now, pack)
+        read = [
+            hex(c.address)
+            for c in shown
+            if _held_in(c.address, reading.read, reading.bases) is not None
+        ]
+    else:
+        index = program_map(pack)
+        listed = functions_listed(index, now)
+        read = [hex(c.address) for c in shown if c.address in listed]
     record: dict[str, Any] = {
         "listed": len(found.ranked),
         "shown": [hex(c.address) for c in shown],
         "shown_at_most": CALLEES_SHOWN,
         "read_after": read,
     }
+    around = "around the routines it read"
+    ran = ""
+    if found.source != FROM_CALLS:
+        record["source"] = found.source
+        around = "the function index lists"
+    if found.source == FROM_OWN_CODE:
+        after = len(own_code(index, [*now, *job]).read())
+        record["own_functions"] = {
+            "stated": found.own_stated,
+            "read_before": found.own_read,
+            "read_after": after,
+        }
+        record["not_the_programs_own"] = found.library
+        around = "of the program's own code or around the routines it read"
+        ran = (
+            f" Of the {found.own_stated} functions of the program's own code, the run had "
+            f"read {found.own_read} before the question and {after} after it."
+        )
+    if found.put_before:
+        record["put_to_another_before"] = found.put_before
     left_unread = len(shown) - len(read)
     answered = Violation(
         code=UNREAD_CALLEES_CODE,
         message=(
-            f"Asked once about {len(found.ranked)} unread function(s) around the routines it "
-            f"read ({len(shown)} listed), the analyst read {len(read)} of those listed "
+            f"Asked once about {len(found.ranked)} unread function(s) {around} "
+            f"({len(shown)} listed), the analyst read {len(read)} of those listed "
             f"({', '.join(safe_finding_value(a) for a in read) or 'none'}) and left "
-            f"{left_unread} unread by its own choice."
+            f"{left_unread} unread by its own choice.{ran}"
         ),
         answered=True,
     )

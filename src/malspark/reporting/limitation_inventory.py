@@ -17,7 +17,10 @@ before the report's prose is written, and stored on the report
   call have none (``agreement_facts.ledger_facts``), and the first of those on
   the path from a start the run's answers state, by the rank the analysts'
   unread-callees question uses (``callees_question.callees_to_read``), never by
-  how many routines call one.
+  how many routines call one. Where the file's own function table states the
+  program's own functions, how many of those have no listed code instead, and
+  the first by what the index ties to them (``agents.own_code``), as the run
+  state says it.
 * **Recorded limitations**: the tools the run could not offer with the reason
   it recorded, the tools the job's configuration withheld (the operator's
   choice), and every other limitation the run recorded, split by
@@ -194,6 +197,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     """The inventory of ``report``'s run, read off its ledger ``entries`` and the report
     as built (its recorded limitations, its open questions table, its sandbox blocks)."""
     from malspark.agents.function_map import one_spelling
+    from malspark.agents.own_code import own_code_of_ledger
     from malspark.reporting.agreement_facts import ledger_facts
     from malspark.reporting.evidence_bundles import sandbox_recorded
     from malspark.reporting.limitation_facts import limitation_facts
@@ -208,6 +212,8 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     # A question about a routine is not answered by a part of its code.
     in_part = {routine.address for routine in found.listed if routine.in_part}
     whole = {address: ids for address, ids in listed.items() if address not in in_part}
+    code = own_code_of_ledger(entries)
+    own_unread = [function.address for function in code.unread()]
     return LimitationInventory(
         entries=len(entries),
         trimmed=_count(evidence.get("trimmed")) or 0,
@@ -226,7 +232,11 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
         listed=len(listed),
         listed_in_part=len(in_part),
         unread=len(unread),
-        unread_first=_first_on_the_start_path(entries, unread, bases),
+        # Where a part of the program's own code is unread, the row names that instead.
+        unread_first=[] if own_unread else _first_on_the_start_path(entries, unread, bases),
+        own_stated=len(code.functions),
+        own_unread=len(own_unread),
+        own_unread_first=own_unread[:_FIRST_UNREAD],
         **_reasons(report),
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
@@ -538,14 +548,29 @@ def _failed_rows(
     return out
 
 
+def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
+    """The code row where the file's own table states the program's own functions: how many of
+    them have no listed code, as the run state says it, in place of the routines called."""
+    of = f"of the {_number(inv.own_stated)} functions of the program's own code"
+    if not inv.own_unread:
+        return InventoryRow(CODE, f"{listed}; none {of} is without one.")
+    text = (
+        f"{listed}; {_number(inv.own_unread)} {of} {_plural(inv.own_unread, 'has', 'have')} "
+        f"none, first by what they hold: {_hexes(inv.own_unread_first, inv.image_bases)}."
+    )
+    return InventoryRow(CODE, text, printed=True)
+
+
 def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
-    if not inv.listed and not inv.unread:
+    if not inv.listed and not inv.unread and not inv.own_unread:
         return []
     listed = (
         f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
         "listed code"
         + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
     )
+    if inv.own_stated and (inv.own_unread or not inv.unread):
+        return [_own_code_row(inv, listed)]
     if not inv.unread:
         text = f"{listed}; no routine they call is without one."
     else:
