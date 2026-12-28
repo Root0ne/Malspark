@@ -27,6 +27,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
+import json
 import logging
 import re
 import threading
@@ -180,6 +182,7 @@ from malspark.schemas.isr_models import AgentISR, retry_added_marker
 from malspark.schemas.stix_models import Bundle
 
 if TYPE_CHECKING:
+    from malspark.extractors.act_rows import ActRows
     from malspark.memory.long_term_memory import MemoryStore
 
 # Rows the judge's parse settles itself, so the retry is never spent on them:
@@ -1571,8 +1574,9 @@ MEDIATOR_LOOKUP_ONCE = (
 # The question asked once after the verdict about the techniques the verdict's
 # bundle does not carry (the ones an analyst claimed, and the ones named only on
 # a finding) and the ones no claim naming them describes, by the ATT&CK check's
-# finding. The judge decides; with no answer nothing is withheld. The system
-# text says exactly what the question shows.
+# finding. The judge decides, on one row of one entry for each it keeps or
+# maps (``extractors.act_rows``). The system text says exactly what the
+# question shows.
 _TECHNIQUE_QUESTION_HEAD = (
     "You are the Chief Malware Judge. Your verdict is given. The analysts named some "
     "techniques that your bundle does not carry, some that appear only on an "
@@ -1582,7 +1586,8 @@ _TECHNIQUE_QUESTION_HEAD = (
     "publishes it. You are shown the run state and the pack, the analysts' reports as "
     "your verdict call was shown them, your verdict and the techniques your bundle "
     "carries, and for each technique the claims or findings that name it with the "
-    "text of every evidence entry they cite. "
+    "text of every evidence entry they cite. Code an analyst read on the same routine and "
+    "did not cite is listed under the technique. "
 )
 # The question offers ``read_evidence`` over the run's ledger
 # (``agents.ledger_reads``); a model that cannot bind it is asked with the
@@ -1597,15 +1602,17 @@ TECHNIQUE_QUESTION_SYSTEM_WITHOUT_TOOLS = (
 # The answer's form: a JSON array the reader parses.
 TECHNIQUE_ANSWER_FORM = (
     "Answer with one JSON array and nothing else, one object per technique above:\n"
-    '[{"id": "<technique id>", "decision": "keep", "reason": "<why>"}]\n'
-    'The decision is "keep" or "drop". Keep a technique the evidence shown here shows '
-    "the sample doing; drop one it does not, and say why in the reason. A technique "
-    "you leave out is reported as it would be without this question, marked as not "
-    "confirmed by you."
-)
-# The same where a technique's own line says that leaving it out withholds it.
-TECHNIQUE_ANSWER_FORM_BY_LINE = TECHNIQUE_ANSWER_FORM.replace(
-    "you leave out is reported", "you leave out, unless its own line says otherwise, is reported"
+    '[{"id": "<technique id>", "decision": "keep", "evidence_id": "<ledger entry id>", '
+    '"row": "<the line or field of that entry, copied as it stands>", '
+    '"reason": "<what the sample does in that row>"}]\n'
+    'The decision is "keep" or "drop". For each technique ask: which row shows the sample '
+    "doing this? Keep it only if you can name that row, and copy it. The row is a line of "
+    "code that does the act, or a record of the run in which a process of the sample does "
+    "it. A rule match, a signature's name, a stored string, or a routine that only starts "
+    "another routine nobody read shows no act by itself. A tool the sample started that "
+    "does this as a side effect of another job is not the sample doing it. If the rows show "
+    "a wider or a different act than the technique names, drop it. A technique with no such "
+    "row, or one you leave out, is not published, and the report says so."
 )
 # Said after the system text only when the question lists such a technique.
 TECHNIQUE_QUESTION_FOREIGN_NOTE = (
@@ -1622,8 +1629,10 @@ TECHNIQUE_QUESTION_CHECKED_NOTE = (
 )
 TECHNIQUE_MAP_FORM = (
     'A checked technique is decided "map" or "decline": {"id": "<technique id>", '
-    '"decision": "map", "evidence_ids": ["<ledger entry id>"], "reason": "<what those '
-    'entries show the sample doing>"}. A map cites at least one entry of this run and is '
+    '"decision": "map", "evidence_ids": ["<ledger entry id>"], "evidence_id": "<the one of '
+    'them that shows it>", "row": "<the line or field of that entry, copied as it stands>", '
+    '"reason": "<what those entries show the sample doing>"}. A map cites at least one entry '
+    "of this run, names the row that shows the act as a keep does, and is "
     "checked as a claim of the technique is; one that fails a check, or one you leave "
     "out, is not published. An entry that only passed the id in its call's arguments "
     "(a lookup of it) is not an entry it rests on."
@@ -1634,6 +1643,10 @@ CHECKED_LEFT_OUT_NOTICE = (
     "NOTE: {count} more technique(s) an agent checked are not asked here; each is "
     "recorded as not asked, with why, and is not published."
 )
+# Said under a technique some analyst read code for that nothing cites
+# (``extractors.act_rows.ReadCode``): the entries, by who read them.
+QUESTION_OFFERED = "also read by {agent} and not cited: {entries}. {ask}"
+QUESTION_OFFERED_ASK = "Name one of these if it shows the act."
 # The heading of the entries the final claims cite, of each agent that passed
 # a checked technique, listed once under the techniques.
 QUESTION_CLAIM_ENTRIES_HEADING = "ENTRIES THE FINAL CLAIMS OF THOSE AGENTS CITE"
@@ -1861,8 +1874,9 @@ def technique_question_text(
     by id, under the techniques, and the answer's form then says how a
     checked technique is mapped or declined (``TECHNIQUE_MAP_FORM``).
     ``checked_left_out`` is how many checked techniques the question left out,
-    said under the techniques. A list with no checked question reads as it did
-    before there were any.
+    said under the techniques. The entries a question offers (``offered``) are
+    listed under it by id; the text of one is listed with the cited entries'
+    only where ``evidence`` holds it.
     """
     from malspark.extractors.capability_matrix import checked_question_line
     from malspark.extractors.foreign_techniques import FOREIGN_ASK
@@ -1870,6 +1884,7 @@ def technique_question_text(
     shown = {str(k).lower(): _as_evidence(v) for k, v in (evidence or {}).items()}
     lines = ["TECHNIQUES TO DECIDE"]
     cited: list[str] = []
+    offered_ids: list[str] = []
     # Per agent that passed a checked technique, the entries its final claims cite.
     claim_entries: dict[str, list[str]] = {}
     for n, question in enumerate(questions, 1):
@@ -1890,6 +1905,8 @@ def technique_question_text(
             listed = ", ".join(ids) if ids else "none cited"
             lines.append(f"   - {agent}: {' '.join(str(text).split())} (evidence: {listed})")
             cited.extend(i.lower() for i in ids if i.lower() not in cited)
+        lines.extend(f"   {line}" for line in offered_lines(question))
+        offered_ids.extend(o.entry_id for o in getattr(question, "offered", None) or ())
         roots = str(getattr(question, "roots", "") or "")
         if roots:
             lines.append(f"   {QUESTION_ROOTS_LABEL} {roots}")
@@ -1914,6 +1931,7 @@ def technique_question_text(
             + (", ".join(ids) if ids else "its final claims cite no entry")
             for agent, ids in claim_entries.items()
         )
+    cited += [i for i in dict.fromkeys(offered_ids) if i in shown and i not in cited]
     if cited:
         lines += ["", "EVIDENCE CITED"]
         if any(needs_fence(e.text) for e in (shown.get(i) for i in cited) if e is not None):
@@ -1937,11 +1955,64 @@ def technique_question_text(
             if marks:
                 heading += " — " + "; ".join(marks)
             lines.append(f"{heading}\n{fenced(entry_id, entry.text)}")
-    by_line = any(getattr(question, "foreign", "") for question in questions)
-    form = TECHNIQUE_ANSWER_FORM_BY_LINE if by_line else TECHNIQUE_ANSWER_FORM
+    form = TECHNIQUE_ANSWER_FORM
     if any(question.kind == "checked" for question in questions):
         form += "\n" + TECHNIQUE_MAP_FORM
     return "\n".join(lines) + "\n\n" + form
+
+
+def offered_lines(question: Any) -> list[str]:
+    """What a question says of the code read on its routines and not cited, a line per reader."""
+    from malspark.pipeline.events import safe_finding_value
+
+    by_agent: dict[str, list[str]] = {}
+    for offer in getattr(question, "offered", None) or ():
+        routine = safe_finding_value(offer.routine)
+        what = (
+            f"{routine}, a routine its claims or entries name"
+            if offer.same
+            else f"refers to {routine}"
+        )
+        by_agent.setdefault(offer.agent or "an unnamed agent", []).append(
+            f"{offer.entry_id} ({offer.tool}, {what})"
+        )
+    return [
+        QUESTION_OFFERED.format(agent=agent, entries="; ".join(said), ask=QUESTION_OFFERED_ASK)
+        for agent, said in by_agent.items()
+    ]
+
+
+def _with_offered(
+    questions: Sequence[Any],
+    shown: Mapping[str, QuestionEvidence],
+    known: Mapping[str, QuestionEvidence],
+    room: int | None,
+) -> tuple[dict[str, QuestionEvidence], int]:
+    """``shown`` with the text of each offered entry that lists a named routine, where it fits.
+
+    Whole or not at all, in the order offered, and never in the place of a
+    cited entry's text: one left out is listed by its id under its technique,
+    to be read there. The second value is the characters they take of ``room``.
+    """
+    out = dict(shown)
+    taken = 0
+    for offer in (o for q in questions for o in getattr(q, "offered", None) or () if o.same):
+        entry = known.get(offer.entry_id)
+        if entry is None or not entry.text or offer.entry_id in out:
+            continue
+        # The fence, the entry's heading and its marks beside the text.
+        weight = len(fenced(offer.entry_id, entry.text)) + len(offer.tool) + _HEADING_ROOM
+        if room is not None and taken + weight > room:
+            continue
+        # The text as the cited ones hold it: put through the view, unfenced.
+        view = escaped(entry.text) if needs_fence(entry.text) else json_view(entry.text)
+        out[offer.entry_id] = entry._replace(text=view)
+        taken += weight
+    return out, taken
+
+
+# What an entry's heading under EVIDENCE CITED takes at most beside its tool's name.
+_HEADING_ROOM = 200
 
 
 def _without_reasoning(text: str) -> str:
@@ -1949,61 +2020,294 @@ def _without_reasoning(text: str) -> str:
     return _THINK_RE.sub("", str(text or ""))
 
 
-def _json_values(text: str) -> list[Any]:
-    """Every JSON array or object written in ``text``, outermost only, in order.
+def _rows_of(value: Any) -> list[dict[str, Any]]:
+    """The ``{id, decision, reason}`` objects one JSON value holds, in order.
 
-    Read with the decoder at each opening bracket, so a bracketed id in the
-    prose before the answer does not hide it; an answer that reads as none is
-    given the repo's repair pass (``utils.json_cleaner.safe_parse_json``).
+    An array of objects, an object holding one under ``decisions``, or an
+    object keyed by technique id; none for a value that is no such answer.
     """
-    import json
+    rows: list[dict[str, Any]] = []
+    if isinstance(value, dict) and isinstance(value.get("decisions"), list):
+        value = value["decisions"]
+    if isinstance(value, list):
+        rows = [row for row in value if isinstance(row, dict)]
+    elif isinstance(value, dict):
+        rows = [
+            {"id": key, **(item if isinstance(item, dict) else {"decision": item})}
+            for key, item in value.items()
+            if _TECHNIQUE_ID_RE.fullmatch(str(key).strip().replace("/", "."))
+        ]
+    if any(_TECHNIQUE_ID_RE.search(str(row.get(k) or "")) for row in rows for k in _ID_KEYS):
+        return rows
+    return []
 
+
+# The keys an answer's row object is written with (``TECHNIQUE_ANSWER_FORM``,
+# ``TECHNIQUE_MAP_FORM`` and the other names they are read under).
+_ANSWER_KEYS = (
+    r"id|technique_id|technique|decision|reason|row|line|quote"
+    r"|evidence_id|entry_id|entry|evidence_ids|evidence|entries"
+)
+# Where a row object opens: at such a key, or under its technique's id. One
+# copied inside a row's text stands behind a quotation mark or a colon.
+_ROW_START_RE = re.compile(
+    rf"(?:\"(T\d{{4}}(?:[./]\d{{3}})?)\"\s*+:\s*+)?\{{\s*+['\"](?:{_ANSWER_KEYS})['\"]\s*+:",
+    re.IGNORECASE,
+)
+# A field of a row object that does not parse: its key, after a brace or a comma.
+_ROW_FIELD_RE = re.compile(rf"[{{,]\s*+\"({_ANSWER_KEYS})\"\s*+:\s*+")
+
+
+# The escapes a field's text is read back from; a lone backslash is one.
+_ROW_ESCAPE_RE = re.compile(r'\\(["\\/nrt])')
+
+
+def _row_character(match: re.Match[str]) -> str:
+    return {"n": "\n", "r": "\r", "t": "\t"}.get(match.group(1), match.group(1))
+
+
+class _AnswerRow(NamedTuple):
+    """One row object of an answer, and how sure its reading is.
+
+    ``whole``: it reads as it stands, and so does all before it. Behind a part
+    that does not, a row may be the text another row copies, and so may any
+    row where text goes on right behind one. ``decided``: its technique and
+    decision are the answer's own words, which they also are in the first row
+    that does not read, where they stand before its texts.
+    """
+
+    fields: dict[str, Any]
+    whole: bool = True
+    decided: bool = True
+
+
+_BLANKS = " \t\r\n"
+# A quotation mark no backslash escapes.
+_QUOTE_RE = re.compile(r'(?<!\\)(?:\\\\)*"')
+# What may follow a row object: another, the end of what holds it, or a new line,
+# and never the rest of a string.
+_AFTER_ROW_RE = re.compile(
+    r"\s*+(?:\Z|[{`]|,\s*+(?:[{\]}]|\"T\d{4}|\Z)|[\]}][\]}\s]*+(?!\"))|[ \t\r]*+\n\s*+(?![\",])"
+)
+
+
+def _before_blanks(text: str, at: int, least: int) -> int:
+    """The place of the last character of ``text`` up to ``at`` that is no blank."""
+    while at >= least and text[at] in _BLANKS:
+        at -= 1
+    return at
+
+
+def _closes_a_row(text: str, at: int, least: int) -> bool:
+    """Whether ``text`` up to ``at`` ends a row object on a string, a comma after it or not."""
+    if at > least and text[at] == ",":
+        at = _before_blanks(text, at - 1, least)
+    if at <= least or text[at] != "}":
+        return False
+    at = _before_blanks(text, at - 1, least)
+    return at >= least and text[at] == '"'
+
+
+def _row_starts(text: str, at: int) -> list[re.Match[str]]:
+    """Where the row objects of an answer open in ``text`` from ``at`` on.
+
+    One that opens while a string of the row before it is open is that row's
+    text, unless the text before it closes a row.
+    """
+    starts: list[re.Match[str]] = []
+    quotes, counted = 0, at
+    for match in _ROW_START_RE.finditer(text, at):
+        before = _before_blanks(text, match.start() - 1, at)
+        broke = "\n" in text[before + 1 : match.start()]
+        if before >= at and not broke and text[before] not in "[{,}`":
+            continue
+        if starts:
+            quotes += sum(1 for _ in _QUOTE_RE.finditer(text, counted, match.start()))
+            counted = match.start()
+            if quotes % 2 and not _closes_a_row(text, before, at):
+                continue
+        starts.append(match)
+        quotes, counted = 0, match.start()
+    return starts
+
+
+# Where the string of a row's last field ends in a cut answer: at the end, or
+# before a next field the cut left no value of.
+_LAST_FIELD_END_RE = re.compile(
+    r'(?<!\\)(?:\\\\)*"(?=\s*(?:\}?\s*\]?\s*|,\s*(?:"\w*(?:"\s*:?\s*)?)?)\Z)'
+)
+
+
+def _row_by_fields(segment: str, *, cut: bool = False) -> dict[str, Any]:
+    """The fields of a row object that does not parse, each up to where the next one opens.
+
+    A key is read where it first stands, so what a copied row holds of the
+    same name is that row's text. ``cut`` says that the output limit ended the
+    answer in this row: a quoted row it stopped inside is not read, and a
+    reason it stopped inside ends in the mark of a cut.
+    """
+    from malspark.utils.marked_cut import CUT_MARK
+
+    fields: list[tuple[str, int, int]] = []
+    for match in _ROW_FIELD_RE.finditer(segment):
+        if match.group(1) not in {name for name, _at, _value in fields}:
+            fields.append((match.group(1), match.start(), match.end()))
+    row: dict[str, Any] = {}
+    for index, (name, _at, value) in enumerate(fields):
+        last = index + 1 == len(fields)
+        said = segment[value : len(segment) if last else fields[index + 1][1]].strip()
+        stopped = False
+        if last and cut and said.startswith('"'):
+            end = _LAST_FIELD_END_RE.search(said, max(1, len(said) - _LAST_FIELD_ROOM))
+            stopped = end is None
+            said = said if end is None else said[: end.end()]
+        elif last:
+            said = said.rstrip("`").rstrip().removesuffix("]").rstrip().rstrip(",").rstrip()
+            said = said.removesuffix("}").rstrip()
+        if said.startswith('"'):
+            if last and name != "reason" and (stopped or not said[1:].endswith('"')):
+                # Cut inside an id, a word or a quoted row: what is left of it
+                # names another, or is not the row.
+                if stopped or name not in _ROW_KEYS:
+                    continue
+            said = said[1:].removesuffix('"')
+        row[name] = _ROW_ESCAPE_RE.sub(_row_character, said).strip()
+        if stopped and row[name]:
+            row[name] += CUT_MARK
+    return row
+
+
+# How much of a cut answer's end is searched for the end of its last string.
+_LAST_FIELD_ROOM = 80
+
+
+def _decides_first(row: Mapping[str, Any], *, keyed: bool) -> bool:
+    """Whether a row's technique and decision stand before every text it copies or writes."""
+    own = list(itertools.takewhile(lambda name: name not in (*_ROW_KEYS, "reason"), row))
+    return "decision" in own and (keyed or any(name in own for name in _ID_KEYS))
+
+
+def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[_AnswerRow], bool]:
+    """The row objects written in ``text`` from ``at`` on, each read by itself, and whether all parse.
+
+    One that is no JSON is read as an answer whose strings hold unescaped
+    characters (``utils.json_cleaner.safe_parse_json``), and where that has
+    more than one reading, by its fields. One nested deeper than the decoder
+    reads ends the reading: no answer is.
+    """
     from malspark.utils.json_cleaner import safe_parse_json
 
     decoder = json.JSONDecoder()
-    values: list[Any] = []
-    index = 0
-    while index < len(text):
-        if text[index] not in "[{":
-            index += 1
+    rows: list[_AnswerRow] = []
+    parsed = sure = apart = True
+    starts = _row_starts(text, at)
+    read_to = at
+    for index, start in enumerate(starts):
+        if start.start() < read_to:
             continue
+        last = index + 1 == len(starts)
+        brace = text.index("{", start.start())
+        keyed = {"id": start.group(1)} if start.group(1) else {}
+        row: Any = None
+        try:
+            row, read_to = decoder.raw_decode(text, brace)
+        except RecursionError:
+            return rows, False
+        except ValueError:
+            segment = text[brace : len(text) if last else starts[index + 1].start()]
+            body = segment[: segment.rfind("}") + 1]
+            row = safe_parse_json(body, ended=not (cut and last), alone=True) if body else None
+            read_to = brace + len(body)
+            if not isinstance(row, dict) or not row.get("decision"):
+                row, parsed = _row_by_fields(segment, cut=cut and last), False
+                decided = sure and _decides_first(row, keyed=bool(keyed))
+                sure = False
+                if row:
+                    rows.append(_AnswerRow({**keyed, **row}, whole=False, decided=decided))
+                continue
+        apart = apart and _AFTER_ROW_RE.match(text, read_to) is not None
+        if row:
+            rows.append(_AnswerRow({**keyed, **row}, whole=sure, decided=sure))
+    return (rows if apart else _unsure(rows)), parsed and apart
+
+
+def _unsure(rows: Iterable[_AnswerRow]) -> list[_AnswerRow]:
+    """``rows`` where the answer's form does not say which of them is its own."""
+    return [_AnswerRow(row.fields, whole=False, decided=False) for row in rows]
+
+
+def _decided_in(rows: Iterable[_AnswerRow]) -> set[str]:
+    """The techniques ``rows`` give a decision for, in whatever words."""
+    return {_row_technique(row.fields) for row in rows if row.fields.get("decision")} - {""}
+
+
+# Where a JSON answer may open: a list of objects, or an object with a field.
+_ANSWER_OPENS_RE = re.compile(r'\[(?=\s*+\{)|\{(?=\s*+")')
+
+
+def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], bool]:
+    """The rows a JSON answer in ``text`` states, in order, and whether it was read whole.
+
+    A JSON value that reads as an answer (:func:`_rows_of`) is one, fenced or
+    bare, read with the decoder wherever one may open, so a bracketed id in
+    the prose before it does not hide it. None is taken behind a row object
+    that does not parse: it may be that row's text. Where none reads, or more
+    of an answer follows it, the row objects are read one by one: one that is
+    broken, or that the output limit (``cut``) stopped, costs no other. Not
+    whole is an answer with a row that does not parse, an array that never
+    does, or one that was cut before its end.
+
+    What is read later takes the place of what stands before it only where it
+    decides every technique that does (:func:`_decided_in`): a restated
+    answer. Else it may be the rest of the answer or a text it quotes, so its
+    rows are added as unsure and the answer is not whole.
+    """
+    from malspark.utils.json_cleaner import safe_parse_json
+
+    decoder = json.JSONDecoder()
+    found: list[_AnswerRow] = []
+    decided: set[str] = set()
+    end = index = 0
+    apart = True
+    while opens := _ANSWER_OPENS_RE.search(text, index):
+        index = opens.start()
         try:
             value, after = decoder.raw_decode(text, index)
+        except RecursionError:
+            # Nested deeper than the decoder reads: no answer is.
+            return _unsure(found), False
         except ValueError:
+            if _ROW_START_RE.match(text, index):
+                break
             index += 1
             continue
-        values.append(value)
+        if rows := _rows_of(value):
+            later, end = [_AnswerRow(row) for row in rows], after
+            # A string goes on behind it: then it is what that string copies.
+            copied = text.startswith('"', after)
+            named = _decided_in(later)
+            if not found or (not copied and decided <= named):
+                found, decided = _unsure(later) if copied else later, named
+                apart = not copied
+            else:
+                found.extend(_unsure(later))
+                decided |= named
+                apart = False
         index = after
-    if not any(isinstance(v, list | dict) and v for v in values):
-        repaired = safe_parse_json(text)
-        if repaired is not None:
-            values.append(repaired)
-    return values
-
-
-def _json_rows(text: str) -> list[dict[str, Any]]:
-    """Each ``{id, decision, reason}`` object a JSON answer in ``text`` holds, in order.
-
-    An array of objects, an object holding one under ``decisions``, or an
-    object keyed by technique id; fenced or bare. The last JSON value that
-    reads as any of these is the answer.
-    """
-    found: list[dict[str, Any]] = []
-    for value in _json_values(text):
-        rows: list[dict[str, Any]] = []
-        if isinstance(value, dict) and isinstance(value.get("decisions"), list):
-            value = value["decisions"]
-        if isinstance(value, list):
-            rows = [row for row in value if isinstance(row, dict)]
-        elif isinstance(value, dict):
-            rows = [
-                {"id": key, **(item if isinstance(item, dict) else {"decision": item})}
-                for key, item in value.items()
-                if _TECHNIQUE_ID_RE.fullmatch(str(key).strip().replace("/", "."))
-            ]
-        if any(_TECHNIQUE_ID_RE.search(str(row.get(k) or "")) for row in rows for k in _ID_KEYS):
-            found = rows
-    return found
+    starts = _row_starts(text, end)
+    if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
+        if len(rows) >= len(starts):
+            return [_AnswerRow(row) for row in rows], bool(starts) or not cut
+    if not starts:
+        return found, apart
+    loose, parsed = _loose_rows(text, end, cut=cut)
+    opened = text[end : starts[0].start()].rstrip().endswith("[")
+    whole = parsed and not opened and not cut
+    if not found or not loose:
+        return [*found, *loose], apart and whole
+    if whole and decided <= _decided_in(loose):
+        return loose, True
+    return [*found, *_unsure(loose)], False
 
 
 # A decision as the answer's record holds it.
@@ -2023,18 +2327,48 @@ def _as_decision(word: str) -> _Decision:
 _ID_KEYS = ("id", "technique_id", "technique")
 
 
+class _Named(NamedTuple):
+    """The entry and the row of it an answer names for a keep or a map, as it wrote them."""
+
+    evidence_id: str = ""
+    row: str = ""
+
+
+_NOTHING_NAMED = _Named()
+
+# The keys a JSON row may name its one entry and that entry's row under.
+_ENTRY_KEYS = ("evidence_id", "entry_id", "entry", "evidence_ids", "evidence", "entries")
+_ROW_KEYS = ("row", "line", "quote")
+
+
+def _row_named(row: Mapping[str, Any]) -> _Named:
+    """The entry and row one JSON row names: the first ledger id it writes, and the row's text."""
+    entries = next((ids for k in _ENTRY_KEYS if (ids := _entry_ids(row.get(k)))), [])
+    text = next((row[k] for k in _ROW_KEYS if row.get(k)), "")
+    if isinstance(text, list):
+        text = "\n".join(str(part) for part in text)
+    elif not isinstance(text, str):
+        # A row copied as the JSON object it is.
+        text = json.dumps(text, ensure_ascii=False)
+    return _Named(entries[0] if entries else "", text.strip())
+
+
+def _row_technique(row: Mapping[str, Any]) -> str:
+    """The technique one JSON row names, or ``""``."""
+    for key in _ID_KEYS:
+        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
+        if match:
+            return _technique_id(match)
+    return ""
+
+
 def _row_decision(row: Mapping[str, Any]) -> tuple[str, _Decision, str] | None:
     """``(id, keep|drop, reason)`` for one JSON row, or ``None`` when it states none.
 
     The ``decision`` field is read as one whole word — keep, drop, kept or
     dropped — and anything else ("do not keep; drop") states no decision.
     """
-    tid = ""
-    for key in _ID_KEYS:
-        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
-        if match:
-            tid = _technique_id(match)
-            break
+    tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
     if not tid or word.lower() not in ("keep", "kept", "drop", "dropped"):
         return None
@@ -2116,12 +2450,7 @@ def _row_map_decision(row: Mapping[str, Any]) -> tuple[str, _MapDecision, str, l
     ``evidence_ids`` (or ``evidence``, ``entries``), never ones its reason
     writes.
     """
-    tid = ""
-    for key in _ID_KEYS:
-        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
-        if match:
-            tid = _technique_id(match)
-            break
+    tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
     if not tid or word.lower() not in ("map", "mapped", "decline", "declined"):
         return None
@@ -2135,6 +2464,12 @@ _LEADING_ENTRIES_RE = re.compile(
     r"^[\s|*_`:=\-\u2013\u2014\u2192>,;()\[\]]*"
     r"((?:ev_\d{3,}(?:[\s,;()\[\]]|and\b)*)+)",
     re.IGNORECASE,
+)
+
+
+# A quoted row right after those ids: in quotation marks or in backticks.
+_LEADING_ROW_RE = re.compile(
+    r"^[\s|*_:=\-\u2013\u2014\u2192>,;()\[\]]*(?:\"([^\"\n]+)\"|`([^`\n]+)`)"
 )
 
 
@@ -2200,6 +2535,8 @@ class TechniqueAnswerRow(BaseModel):
 
     id: str
     decision: str
+    evidence_id: str = ""
+    row: str = ""
     reason: str = ""
 
 
@@ -2224,6 +2561,23 @@ class TechniqueMapAnswer(BaseModel):
 _Stated = tuple[str, _Decision | _MapDecision, str, list[str]]
 
 
+def _line_named(stated: _Stated) -> _Named:
+    """The entry and quoted row a free line's decision is led by; its reason keeps both.
+
+    ``keep: ev_0004 "the copied line": the reason``. A line that names no entry
+    there names none, whatever its reason writes.
+    """
+    _tid, _word, reason, entries = stated
+    if not entries:
+        leading = _LEADING_ENTRIES_RE.match(reason)
+        if leading is None:
+            return _Named()
+        entries, reason = _entry_ids(leading.group(1)), reason[leading.end() :]
+    quoted = _LEADING_ROW_RE.match(reason)
+    row = next((g for g in quoted.groups() if g), "") if quoted is not None else ""
+    return _Named(entries[0], row.strip())
+
+
 def _stated(
     kept: tuple[str, _Decision, str] | None,
     mapped: tuple[str, _MapDecision, str, list[str]] | None,
@@ -2241,16 +2595,37 @@ def _stated(
     return None
 
 
-def _decision(stated: _Stated) -> Any:
-    """One stated decision as the review records it: a keep or drop, or a map or decline."""
+def _decision(stated: _Stated, named: _Named = _NOTHING_NAMED) -> Any:
+    """One stated decision as the review records it: a keep or drop, or a map or decline.
+
+    ``named`` is the entry and row it names, kept on a keep and a map alone; a
+    map rests on that entry too, and one that names none there names the first
+    of its entries.
+    """
     from malspark.schemas.stix_models import CheckedDecision, TechniqueDecision
 
     tid, word, reason, entries = stated
     if word == "map" or word == "decline":
+        if word == "decline":
+            named = _Named()
+        listed = list(dict.fromkeys([*entries, *([named.evidence_id] if named[0] else [])]))
         return CheckedDecision(
-            technique_id=tid, decision=word, reason=reason, evidence_ids=list(entries)
+            technique_id=tid,
+            decision=word,
+            reason=reason,
+            evidence_ids=listed,
+            evidence_id=named.evidence_id,
+            row=named.row,
         )
-    return TechniqueDecision(technique_id=tid, decision=word, reason=reason)
+    if word == "drop":
+        named = _Named()
+    return TechniqueDecision(
+        technique_id=tid,
+        decision=word,
+        reason=reason,
+        evidence_id=named.evidence_id,
+        row=named.row,
+    )
 
 
 def _structured_decisions(
@@ -2276,7 +2651,7 @@ def _structured_decisions(
         if stated is None or stated[0] not in wanted:
             continue
         found.pop(stated[0], None)
-        found[stated[0]] = _decision(stated)
+        found[stated[0]] = _decision(stated, _row_named(read))
     return sorted(found.values(), key=lambda d: wanted.index(d.technique_id))
 
 
@@ -2331,46 +2706,185 @@ def _fit_evidence(texts: dict[str, str], room: int | None) -> tuple[dict[str, st
     return shown, notice
 
 
+class TechniqueReading(NamedTuple):
+    """What one answer states: its decisions, and the asked techniques it could not be read for.
+
+    ``doubted`` are the techniques it keeps or maps in a row that was not read
+    whole: where the entry and row read of it do not stand, the judge may have
+    named others. ``contradicted`` are those it keeps or maps for certain and a
+    later part, not read for certain, drops or declines.
+    """
+
+    decisions: list[Any]
+    unread: list[str]
+    doubted: frozenset[str] = frozenset()
+    contradicted: frozenset[str] = frozenset()
+
+
+def _reading_of(
+    decisions: list[Any],
+    asked: Sequence[str],
+    *,
+    whole: bool,
+    unreadable: Collection[str] = (),
+    rows_asked: bool = False,
+) -> TechniqueReading:
+    """``decisions`` with the techniques whose decision could not be read told apart.
+
+    Those are the ``unreadable`` ones, which the answer names with no decision
+    that is one word, and in an answer not read ``whole`` every one it states
+    none for: it may have said one in the part that is lost. Of such an answer
+    a keep or a map that names no entry or no row, where the question asked for
+    them (``rows_asked``), is not read either.
+    """
+    if not whole and rows_asked:
+        decisions = [
+            d
+            for d in decisions
+            if d.decision not in ("keep", "map") or (d.evidence_id and d.row.strip())
+        ]
+    decided = {d.technique_id for d in decisions}
+    named = {str(tid).upper() for tid in (unreadable if whole else asked)}
+    return TechniqueReading(
+        decisions, [t for tid in asked if (t := str(tid).upper()) in named - decided]
+    )
+
+
+class _StatedRow(NamedTuple):
+    """One decision an answer states, with the entry and row named and how sure it is read."""
+
+    stated: _Stated
+    named: _Named
+    whole: bool = True
+    decided: bool = True
+
+
+def _settled_rows(stated: Sequence[_StatedRow]) -> list[_StatedRow]:
+    """Of an answer that is not read whole, the one decision of each technique that is sure.
+
+    What reads as a row there may be text of the sample another row copies, and
+    no such text takes a technique away: one is dropped or declined only by the
+    answer's own words, with nothing beside them that says otherwise, and what
+    those words keep or map no later part undoes. A technique decided in two
+    ways else has no decision that can be read.
+    """
+    by_id: dict[str, list[_StatedRow]] = {}
+    for one in stated:
+        by_id.setdefault(one.stated[0], []).append(one)
+    settled = []
+    for rows in by_id.values():
+        own = [r for r in rows if r.decided]
+        held = own or rows
+        words = {r.stated[1] for r in held}
+        if words <= {"keep", "map"} or (own and {r.stated[1] for r in rows} == words):
+            if len(words) == 1:
+                settled.append(held[-1])
+    return settled
+
+
+def _contradicted_in(stated: Iterable[_StatedRow]) -> frozenset[str]:
+    """The techniques a row that is not sure drops or declines."""
+    return frozenset(
+        r.stated[0] for r in stated if not r.decided and r.stated[1] in ("drop", "decline")
+    )
+
+
 def read_technique_answer(
     text: str, asked: Sequence[str], mappable: Collection[str] = ()
 ) -> list[Any]:
-    """The decisions ``text`` states for the ``asked`` techniques.
+    """The decisions ``text`` states for the ``asked`` techniques (:func:`technique_reading`)."""
+    return technique_reading(text, asked, mappable).decisions
+
+
+def technique_reading(
+    text: str,
+    asked: Sequence[str],
+    mappable: Collection[str] = (),
+    *,
+    cut: bool = False,
+    rows_asked: bool = False,
+) -> TechniqueReading:
+    """The decisions ``text`` states for the ``asked`` techniques, and those it cannot be read for.
 
     A reasoning block is taken out first. A JSON answer is read when there is
-    one; otherwise each line is read on its own. The last answer for an id
-    wins, since a model restates before it concludes. Each reason is kept
-    whole, as written, and a decision with no reason has an empty one. A
-    technique that was not asked is not read. An id in ``mappable`` (a
-    checked technique) is read only as ``map`` with its entries or
-    ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
-    other form states nothing, and the id is left undecided.
+    one, object by object where it does not parse as a whole
+    (:func:`_answer_rows`); otherwise each line is read on its own. The last
+    answer for an id wins, since a model restates before it concludes. Each
+    reason is kept whole, as written, and a decision with no reason has an
+    empty one. A technique that was not asked is not read. An id in
+    ``mappable`` (a checked technique) is read only as ``map`` with its entries
+    or ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
+    other form states nothing, and the id is left undecided. The entry and row
+    a keep or a map names are read beside it (``_row_named``, ``_line_named``).
+    ``cut`` says that the output limit ended the answer. Of an answer that is
+    not read whole, only what is sure is taken (:func:`_settled_rows`).
     """
     body = _without_reasoning(text)
     wanted = {str(tid).upper() for tid in asked}
     mapped = {str(tid).upper() for tid in mappable}
-    rows = _json_rows(body)
+    rows, whole = _answer_rows(body, cut=cut)
+    unreadable: set[str] = set()
+    stated: list[_StatedRow] = []
     if rows:
         # A JSON answer is read as JSON only: a row whose decision is not one
         # word states none, and the JSON's own lines are not read again.
-        stated = [
-            d
-            for row in rows
-            if (d := _stated(_row_decision(row), _row_map_decision(row), mapped)) is not None
-        ]
+        for row in rows:
+            kept, map_ = _row_decision(row.fields), _row_map_decision(row.fields)
+            decision = _stated(kept, map_, mapped)
+            if decision is not None:
+                named = _row_named(row.fields)
+                stated.append(_StatedRow(decision, named, row.whole, row.decided))
+            elif kept is None and map_ is None and (tid := _row_technique(row.fields)):
+                unreadable.add(tid)
     else:
+        is_json = '"decision"' in body or _ROW_START_RE.search(body) is not None
+        whole = whole and not cut and not is_json
         stated = [
-            d
+            _StatedRow(d, _line_named(d), whole, not is_json)
             for line in body.splitlines()
             if (d := _stated(_line_decision(line), _line_map_decision(line), mapped)) is not None
         ]
     found: dict[str, Any] = {}
-    for read in stated:
-        if read[0] not in wanted:
+    doubted: set[str] = set()
+    for one in stated if whole else _settled_rows(stated):
+        tid = one.stated[0]
+        if tid not in wanted:
             continue
-        found.pop(read[0], None)
-        found[read[0]] = _decision(read)
+        found.pop(tid, None)
+        found[tid] = _decision(one.stated, one.named)
+        if not one.whole:
+            doubted.add(tid)
     order = [str(t).upper() for t in asked]
-    return sorted(found.values(), key=lambda d: order.index(d.technique_id))
+    reading = _reading_of(
+        sorted(found.values(), key=lambda d: order.index(d.technique_id)),
+        asked,
+        whole=whole,
+        unreadable=unreadable,
+        rows_asked=rows_asked,
+    )
+    standing = {d.technique_id for d in reading.decisions if d.decision in ("keep", "map")}
+    return reading._replace(
+        doubted=frozenset(doubted),
+        contradicted=frozenset() if whole else _contradicted_in(stated) & standing,
+    )
+
+
+def _without_doubted(
+    reading: TechniqueReading, asked: Sequence[str], rows: ActRows
+) -> TechniqueReading:
+    """``reading`` with each doubted keep or map whose row does not stand told as not read."""
+    lost = {
+        d.technique_id
+        for d in reading.decisions
+        if d.technique_id in reading.doubted
+        and d.decision in ("keep", "map")
+        and rows.check(d.evidence_id, d.row).refused
+    }
+    return TechniqueReading(
+        [d for d in reading.decisions if d.technique_id not in lost],
+        [t for tid in asked if (t := str(tid).upper()) in lost or t in reading.unread],
+        contradicted=reading.contradicted - lost,
+    )
 
 
 # The judge's system prompt. A module constant so that
@@ -5850,11 +6364,19 @@ class JudgeAgent(BudgetMeter):
         processes outside that tree stand behind is asked about with that
         fact, carried by the bundle or not.
 
+        Each keep and each map names one entry and the row of it that shows the
+        act (``extractors.act_rows``); one whose row does not stand is recorded
+        so and not published, and neither is a technique an answer leaves out.
+        A technique's question offers the code read on its routines that its
+        claims do not cite: by id, and with its text where the window has room
+        left after everything else.
+
         Returns the :class:`~malspark.schemas.stix_models.TechniqueReview`, or
         ``None`` when there is nothing to ask or record. A question that times
         out or fails, or an answer in no form that can be read, is recorded as
-        unanswered and withholds nothing but a technique put to the judge with
-        that last fact, which is published only on a keep. Never raises.
+        unanswered and withholds a technique put to the judge with that last
+        fact, which is published only on a keep, and a claimed one no cited
+        entry of which holds a row that can show an act. Never raises.
 
         One tool-free call with the verdict's framing — the run state and the
         pack leading its one human turn — and the verdict's sizing. A provider
@@ -5868,6 +6390,8 @@ class JudgeAgent(BudgetMeter):
             bundle_technique_ids,
             checked_question_line,
             judge_questions,
+            questions_without_a_row,
+            settle_kept_techniques,
             settle_mapped_techniques,
         )
         from malspark.pipeline.outcome import decide_from_bundle
@@ -5908,6 +6432,23 @@ class JudgeAgent(BudgetMeter):
             q.technique_id: checked_question_line(q) for q in questions if q.kind == "checked"
         }
         answer_model: type[BaseModel] = TechniqueMapAnswer if checked else TechniqueAnswer
+        known = {str(k).lower(): _as_evidence(v) for k, v in (evidence_texts or {}).items()}
+        known_texts = {i: e.text for i, e in known.items() if e.ok}
+        # Without an entry in the run's ledger no row can be checked: the
+        # answer then decides as its keeps, drops and maps say.
+        rows_asked = bool(ledger)
+
+        def _no_row() -> list[str]:
+            # Which techniques no answer costs the report: the ones nothing
+            # cited for could have shown the judge the act.
+            if not rows_asked:
+                return []
+            try:
+                return questions_without_a_row(questions, dumped, ledger, known_texts)
+            except Exception as exc:  # noqa: BLE001 — unread, nothing is withheld
+                self.logger.warning("Judge technique rows not read (%s).", type(exc).__name__)
+                return []
+
         if verdict_timed_out:
             return TechniqueReview(
                 asked=asked,
@@ -5915,6 +6456,8 @@ class JudgeAgent(BudgetMeter):
                 unanswered=TECHNIQUE_QUESTION_NOT_ASKED,
                 not_asked=not_asked,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
 
         carried = sorted(bundle_technique_ids(dumped))
@@ -5923,7 +6466,6 @@ class JudgeAgent(BudgetMeter):
             reports or {}, isr_reports, evidence_summary, degradation_note
         )
         lead = f"{_standing_blocks(run_state, facts_block)}{_identity_prefix(sample)}"
-        known = {str(k).lower(): _as_evidence(v) for k, v in (evidence_texts or {}).items()}
         cited = list(
             dict.fromkeys(i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids)
         )
@@ -6053,6 +6595,14 @@ class JudgeAgent(BudgetMeter):
         # The technique cards are reference beside the claims: they go in only
         # where the window has room left after the reports and the evidence,
         # so they never shorten either.
+        fitted, offered_chars = _with_offered(
+            questions,
+            fitted,
+            known,
+            None
+            if evidence_room is None
+            else evidence_room - sum(len(t) for t in texts.values()) - checked_chars,
+        )
         question_text = technique_question_text(
             questions, fitted, notice=notice, checked_left_out=left_out
         )
@@ -6060,7 +6610,9 @@ class JudgeAgent(BudgetMeter):
             without_cards = technique_question_text(
                 questions, fitted, notice=notice, cards=False, checked_left_out=left_out
             )
-            left = evidence_room - sum(len(t) for t in texts.values()) - checked_chars
+            left = (
+                evidence_room - sum(len(t) for t in texts.values()) - checked_chars - offered_chars
+            )
             if len(question_text) - len(without_cards) > left:
                 self.logger.info(
                     "JudgeAgent technique question: the technique cards (%d characters) are "
@@ -6103,6 +6655,8 @@ class JudgeAgent(BudgetMeter):
                 unanswered=f"not asked: {stop}",
                 not_asked=not_asked,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
         turns_sent = [0]
 
@@ -6201,6 +6755,8 @@ class JudgeAgent(BudgetMeter):
                 not_asked=not_asked,
                 shortened=notice or None,
                 checked=checked,
+                rows_asked=rows_asked,
+                without_a_row=_no_row(),
             )
 
         try:
@@ -6222,9 +6778,31 @@ class JudgeAgent(BudgetMeter):
         except Exception as exc:  # noqa: BLE001 — a question that failed has no answer
             self.logger.error("JudgeAgent technique question failed (%s).", type(exc).__name__)
             return _unanswered(f"the question failed ({type(exc).__name__})")
-        decisions = _structured_decisions(parsed, asked, checked)
-        if not decisions:
-            decisions = read_technique_answer(_answer_text(answer), asked, checked)
+        # An answer the output limit stopped, or one whose JSON is broken, may
+        # have decided what cannot be read of it: those techniques stand as if
+        # the question had no answer, never as left out of it.
+        cut = _was_cut(answer, cap)
+        reading = _reading_of(
+            _structured_decisions(parsed, asked, checked),
+            asked,
+            whole=not cut,
+            rows_asked=rows_asked,
+        )
+        if not reading.decisions:
+            reading = technique_reading(
+                _answer_text(answer), asked, checked, cut=cut, rows_asked=rows_asked
+            )
+        if rows_asked and reading.doubted:
+            from malspark.extractors.act_rows import ActRows
+
+            reading = _without_doubted(reading, asked, ActRows(ledger, known_texts))
+        decisions, unread = reading.decisions, reading.unread
+        if unread:
+            self.logger.warning(
+                "JudgeAgent's answer%s could not be read for: %s",
+                " stopped at the output limit and" if cut else "",
+                ", ".join(unread),
+            )
         self.logger.info(
             "JudgeAgent answered for %d of %d technique(s): %s",
             len(decisions),
@@ -6242,11 +6820,22 @@ class JudgeAgent(BudgetMeter):
             not_asked=not_asked,
             shortened=notice or None,
             checked=checked,
+            rows_asked=rows_asked,
+            unread=unread,
+            contradicted=sorted(reading.contradicted),
+            without_a_row=[tid for tid in _no_row() if tid in unread] if unread else [],
         )
-        # Each map is checked as an analyst's claim of its technique is; one that
-        # fails a check is recorded as declined by it and never published.
+        # Each keep stands on the row it names, and each map is checked as an
+        # analyst's claim of its technique is, its row too; one that fails a
+        # check is recorded so and never published.
         return settle_mapped_techniques(
-            review, dumped, isr_reports, routed, ledger=ledger, attck=attck
+            settle_kept_techniques(review, ledger, known_texts),
+            dumped,
+            isr_reports,
+            routed,
+            ledger=ledger,
+            attck=attck,
+            texts=known_texts,
         )
 
     def _output_left(self, turns: list[Any]) -> int | None:

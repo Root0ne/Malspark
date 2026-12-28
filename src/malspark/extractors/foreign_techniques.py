@@ -81,7 +81,7 @@ PERHAPS_ONE = ", which may be one of those processes"
 FOREIGN_ASK = (
     "{fact}. Keep or map it only if an entry of this run ties the act to the sample (a row that "
     "names a process of the sample's tree as doing it, a process the sample started or injected, a "
-    "service or task it installed), and name that entry in the reason. This one is not published "
+    "service or task it installed), and name that entry and that row. This one is not published "
     "if you leave it out of the answer."
 )
 

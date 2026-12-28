@@ -5,8 +5,9 @@ bundle left out, and listed three techniques that appeared only on findings,
 which no check had ever asked about. After the verdict the judge is asked
 once, in one question, about both kinds — keep or drop, with a reason — and the
 report publishes per its answer. A dropped technique says so in the judge's
-words; with no answer nothing is withheld, and the row says the judge did not
-confirm it.
+words; with no answer to a question put without the run's ledger nothing is
+withheld, and the row says the judge did not confirm it. With the ledger each
+keep stands on a row of an entry (``test_a_kept_technique_names_the_row_that_shows_it``).
 """
 
 from __future__ import annotations

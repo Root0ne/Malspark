@@ -312,7 +312,14 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.sentence_ends import close_end, ends_sentence, pieces
 from malspark.schemas.evidence import entry_ids_in
-from malspark.schemas.isr_models import JUDGE_NOT_ANSWERED_MARKER
+from malspark.schemas.isr_models import (
+    JUDGE_ANSWER_NOT_READ_MARKER,
+    JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+    JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+    JUDGE_NOT_ANSWERED_MARKER,
+    NO_ANSWER_AND_NO_ROW_REASON,
+    UNREAD_ANSWER_AND_NO_ROW_REASON,
+)
 from malspark.utils.sentence_cut import left_out_span
 from malspark.utils.written_forms import pack_escaped, pack_reads
 
@@ -952,7 +959,7 @@ def judge_passages(decision: JudgeDecision) -> list[Passage]:
     """The judge's decision as the round is shown it, one passage each: the verdict with its
     confidence band, the family or none, then each technique published, by id and name, and
     each the judge dropped with the record's words, which say so, the judge's reason among
-    them (T-717), or did not answer about, likewise.
+    them (T-717), or did not answer about, or named no row for, likewise.
     None for a decision the run did not record. A dropped technique rests on the entries its
     reason cites, which its words show; no other passage of the judge's cites any."""
     out: list[Passage] = []
@@ -8164,8 +8171,14 @@ def prompt_text(passages: Sequence[Passage]) -> str:
         lines.append(_CLOSING_TASK.format(ids=", ".join(f"[{pid}]" for pid in closing)))
     if any(p.kind == JUDGE for p in passages):
         lines.append(_JUDGE_TASK)
-        if any(p.kind == JUDGE and JUDGE_NOT_ANSWERED_MARKER in p.text for p in passages):
+        if any(
+            p.kind == JUDGE and marker in p.text
+            for p in passages
+            for marker in (JUDGE_NOT_ANSWERED_MARKER, JUDGE_ANSWER_NOT_READ_MARKER)
+        ):
             lines.append(_UNANSWERED_TASK)
+        if any(p.kind == JUDGE and _names_no_row(p.text) for p in passages):
+            lines.append(_NO_ROW_TASK)
     if any(p.verbatim and not p.source_only for p in passages):
         lines.append(_VERBATIM_TASK)
     if any(p.source_only for p in passages):
@@ -8221,6 +8234,25 @@ _UNANSWERED_TASK = (
     "A technique the judge was asked about and gave no answer on is not published either: a "
     "sentence stating it as the sample's behaviour is listed as one on a dropped technique is."
 )
+
+# Added where the decision holds a technique no row that shows the act was named for.
+_NO_ROW_TASK = (
+    "A technique for which no row of an entry shows the act is not published either: a "
+    "sentence stating it as the sample's behaviour is listed as one on a dropped technique is."
+)
+
+
+def _names_no_row(text: str) -> bool:
+    """Whether a judge passage holds the record of a technique no row was named for."""
+    return any(
+        marker in text
+        for marker in (
+            JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+            JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+            NO_ANSWER_AND_NO_ROW_REASON,
+            UNREAD_ANSWER_AND_NO_ROW_REASON,
+        )
+    )
 
 
 # What the round asks of the conclusion and the limitations, every sentence of which

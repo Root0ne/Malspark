@@ -212,16 +212,25 @@ def test_the_block_names_published_techniques_by_id_and_name_and_lists_no_cites(
     assert "- [judge.verdict] the judge's verdict: Benign, moderate confidence\n" in block
 
 
-def test_a_technique_the_judge_was_asked_about_and_did_not_answer_is_shown() -> None:
+@pytest.mark.parametrize(
+    ("unread", "said"),
+    [(False, "gave no answer"), (True, "its answer could not be read for it")],
+    ids=["no answer", "an answer not read"],
+)
+def test_a_technique_the_judge_was_asked_about_and_did_not_answer_is_shown(
+    unread: bool, said: str
+) -> None:
     report = report_of()
     assert agreement._UNANSWERED_TASK not in prompt_text(passages_of(report))
-    report.capability_matrix[0].not_published = judge_not_answered_reason("a fact [ev_0301]")
+    report.capability_matrix[0].not_published = judge_not_answered_reason(
+        "a fact [ev_0301]", unread=unread
+    )
 
     shown = {p.id: p for p in passages_of(report)}[DROPPED]
     text = prompt_text(passages_of(report))
 
     assert shown.label == "a technique the judge did not publish"
-    assert '"not answered: the judge was asked about it and gave no answer' in shown.text
+    assert f'"not answered: the judge was asked about it and {said}' in shown.text
     assert "dropped" not in shown.text
     assert text.count(agreement._UNANSWERED_TASK) == 1
     row = _row(NAMING, "drop", reason="The judge gave no answer on it.")

@@ -13,7 +13,8 @@ here:
 - each technique published (``ttp_mappings``), and each the judge dropped, which the
   capability matrix keeps out of that list with the judge's reason in its own words
   (``CapabilityCell.not_published``, ``isr_models.judge_dropped_reason``), or was asked about
-  and did not answer where only its keep publishes it (``judge_not_answered_reason``). The judge's
+  and did not answer (``judge_not_answered_reason``), or kept or mapped on no row that shows the
+  act (``judge_without_a_row_reason``, ``NO_ANSWER_AND_NO_ROW_REASON``). The judge's
   technique answer itself (``x_malspark_technique_review``) is read once, where the matrix
   is built, and kept by no other stored record; a technique the judge declined to map
   was carried by nothing and has no row.
@@ -26,7 +27,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from malspark.schemas.isr_models import is_judge_dropped, is_judge_not_answered
+from malspark.schemas.isr_models import (
+    is_judge_dropped,
+    is_judge_not_answered,
+    is_judge_without_a_row,
+)
 
 if TYPE_CHECKING:
     from malspark.reporting.models import MalwareReport
@@ -41,7 +46,7 @@ class DecidedTechnique:
     name: str
     published: bool
     # A dropped technique's record, the judge's reason in its own words, or that the judge
-    # gave no answer; "" when published.
+    # gave no answer or named no row that shows the act; "" when published.
     said: str = ""
 
 
@@ -85,7 +90,10 @@ def judge_decision(report: MalwareReport) -> JudgeDecision:
         tid = str(cell.technique_id or "").strip().upper()
         if not tid or tid in seen:
             continue
-        if not (is_judge_dropped(cell.not_published) or is_judge_not_answered(cell.not_published)):
+        if not any(
+            read(cell.not_published)
+            for read in (is_judge_dropped, is_judge_not_answered, is_judge_without_a_row)
+        ):
             continue
         seen.add(tid)
         techniques.append(

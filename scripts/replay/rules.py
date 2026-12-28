@@ -1262,20 +1262,38 @@ def _stored_review(run: _Run) -> Any:
 
     The review is the judge's second answer, about the techniques its bundle
     left out; the stored record keeps only what the matrix wrote of it: which
-    techniques it dropped, kept or left unconfirmed, and its reasons.
+    techniques it dropped, kept or left unconfirmed, its reasons, the entry a
+    keep names a row of, and what the row check found.
     """
+    from malspark.extractors.act_rows import NO_ROW_CODE
     from malspark.schemas.isr_models import (
+        JUDGE_ANSWER_UNREAD_NOTE,
+        JUDGE_CONTRADICTED_NOTE,
+        JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+        JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+        JUDGE_ROW_NOTE,
+        NO_ANSWER_AND_NO_ROW_REASON,
+        UNREAD_ANSWER_AND_NO_ROW_REASON,
         is_judge_unconfirmed,
         judge_dropped_reason,
         judge_kept_note,
         judge_not_answered_reason,
     )
-    from malspark.schemas.stix_models import TechniqueDecision, TechniqueReview
+    from malspark.schemas.stix_models import CheckedDecision, TechniqueDecision, TechniqueReview
 
     dropped, kept = judge_dropped_reason(""), judge_kept_note("")
-    not_answered = judge_not_answered_reason("")
+    left_out = judge_not_answered_reason("")
+    not_answered = f"{left_out}, asked after "
+    not_read = judge_not_answered_reason("", unread=True) + ", asked after "
     asked: list[str] = []
     decisions: list[Any] = []
+    checked: list[Any] = []
+    without_a_row: list[str] = []
+    unread: list[str] = []
+    contradicted: list[str] = []
+    unconfirmed = False
+    # Whether any cell says what only a question that asked for the row decides.
+    rows_asked = False
     foreign: dict[str, str] = {}
     for cell in (run.stored.report or {}).get("capability_matrix") or []:
         if not isinstance(cell, dict):
@@ -1299,16 +1317,65 @@ def _stored_review(run: _Run) -> Any:
             asked.append(tid)
             foreign[tid] = not_published[len(not_answered) :]
             continue
+        if not_published.startswith(not_read):
+            asked.append(tid)
+            foreign[tid] = not_published[len(not_read) :]
+            unread.append(tid)
+            rows_asked = True
+            continue
+        if not_published == left_out:
+            asked.append(tid)
+            rows_asked = True
+            continue
+        if not_published in (NO_ANSWER_AND_NO_ROW_REASON, UNREAD_ANSWER_AND_NO_ROW_REASON):
+            asked.append(tid)
+            without_a_row.append(tid)
+            if not_published == UNREAD_ANSWER_AND_NO_ROW_REASON:
+                unread.append(tid)
+            rows_asked = True
+            continue
+        if not_published.startswith(JUDGE_MAPPED_WITHOUT_A_ROW_MARKER):
+            asked.append(tid)
+            rows_asked = True
+            checked.append(
+                CheckedDecision(
+                    technique_id=tid,
+                    decision="decline",
+                    reason=str(next(iter(cell.get("evidence") or ()), "")),
+                    evidence_ids=list(cell.get("evidence_ids") or ()),
+                    declined_by_check=NO_ROW_CODE,
+                    check_finding=_reason_after(not_published, JUDGE_MAPPED_WITHOUT_A_ROW_MARKER),
+                )
+            )
+            continue
         kept_note = next((n for n in notes if n.startswith(kept)), None)
+        row_note = next((n for n in notes if n.startswith(JUDGE_ROW_NOTE)), "")
         if kept_note is not None:
             asked.append(tid)
+            if JUDGE_CONTRADICTED_NOTE in notes:
+                contradicted.append(tid)
+            refused = not_published.startswith(JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
+            entry_id, _, finding = row_note[len(JUDGE_ROW_NOTE) :].partition(", ")
+            if refused:
+                finding = _reason_after(not_published, JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
+            rows_asked = rows_asked or refused or bool(row_note)
             decisions.append(
                 TechniqueDecision(
-                    technique_id=tid, decision="keep", reason=_reason_after(kept_note, kept)
+                    technique_id=tid,
+                    decision="keep",
+                    reason=_reason_after(kept_note, kept),
+                    evidence_id=entry_id,
+                    declined_by_check=NO_ROW_CODE if refused else "",
+                    check_finding=finding,
                 )
             )
         elif is_judge_unconfirmed(str(cell.get("note") or "")):
             asked.append(tid)
+            if JUDGE_ANSWER_UNREAD_NOTE in notes:
+                unread.append(tid)
+                rows_asked = True
+            else:
+                unconfirmed = True
     if not asked:
         return None
     run.name(
@@ -1316,7 +1383,22 @@ def _stored_review(run: _Run) -> Any:
         "the judge's technique review, a second answer of the judge's, is not stored; its "
         "decisions are read back from the stored capability matrix",
     )
-    return TechniqueReview(asked=list(dict.fromkeys(asked)), decisions=decisions, foreign=foreign)
+    return TechniqueReview(
+        asked=list(dict.fromkeys(asked)),
+        decisions=decisions,
+        foreign=foreign,
+        checked_decisions=checked,
+        rows_asked=rows_asked,
+        without_a_row=without_a_row,
+        unread=unread,
+        contradicted=contradicted,
+        # A technique published unconfirmed beside one the row check decided is
+        # one of a question that had no answer at all, unless its row says that
+        # the answer could not be read for it.
+        unanswered="read back from the stored matrix"
+        if set(without_a_row) - set(unread) or (rows_asked and unconfirmed)
+        else None,
+    )
 
 
 def _verdict_fallback(bundle: Any, decision: str, codes: set[str]) -> dict[str, Any] | None:
