@@ -504,11 +504,13 @@ class _Own:
     listed: list[Any]
     facts: Any
     facts_failed: str
+    technique_rows: Any
 
 
 def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     """The analyst's own entries up to ``before`` (all of them when ``None``), and the pack's."""
     from malspark.analysis.sandbox_sections import item_index_of
+    from malspark.analysis.technique_rows import TechniqueRows
     from malspark.pipeline.validation import (
         analyst_ledger_ids,
         decompiled_functions,
@@ -562,6 +564,11 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
         listed=listed,
         facts=facts,
         facts_failed=failed,
+        technique_rows=TechniqueRows(
+            entry
+            for entry in run.ledger
+            if until is None or entry.started_at is None or float(entry.started_at) <= until
+        ),
     )
 
 
@@ -667,6 +674,7 @@ def _analyst_checks(
         alignment_threshold=float(_setting("validation.alignment_threshold")),
         alignment_margin=float(_setting("validation.alignment_margin")),
         issued=_issued(run),
+        technique_rows=own.technique_rows,
     )
     callees = None
     if whole and agent and agent not in run.callees_asked:

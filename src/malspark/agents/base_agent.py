@@ -94,6 +94,7 @@ from malspark.analysis.stated_absence import (
     stated_absences,
 )
 from malspark.analysis.technique_ids import ID_BODY, is_technique_id
+from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.config import get_settings
 from malspark.core.exceptions import AgentLoopCancelled, AnalystError, SampleNotOpened
 from malspark.core.input_meter import TOOL_LOOP, request_parts
@@ -11113,6 +11114,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             facts: Any
             facts_failed: str
             own: Any
+            technique_rows: Any
 
         read: dict[int, _Ledger] = {}
 
@@ -11185,8 +11187,20 @@ class BaseAnalyst(BudgetMeter, ABC):
                     facts_failed = facts_unread(exc)
                     self.logger.warning("%s: function claims %s.", self.name, facts_failed)
                     facts = None
+            # Every entry a claim may cite: the pack's, this analyst's and, off
+            # the state it was briefed with, the run's.
+            state = getattr(self, "run_state_source", None)
+            briefed = state.get("evidence_ledger") if isinstance(state, Mapping) else None
             held = _Ledger(
-                ledger_ids, decompiled, exits, image_bases, listed, facts, facts_failed, own_entries
+                ledger_ids,
+                decompiled,
+                exits,
+                image_bases,
+                listed,
+                facts,
+                facts_failed,
+                own_entries,
+                TechniqueRows([*(briefed or ()), *pack, *own_entries]),
             )
             read[len(own_entries)] = held
             return held
@@ -11318,6 +11332,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 alignment_margin=margin,
                 # What the job's counter has issued when the answer is checked.
                 issued=issued_by(getattr(self, "evidence_counter", None)),
+                technique_rows=ledger.technique_rows,
             )
 
         # The unread callees of what the answer describes are asked once per

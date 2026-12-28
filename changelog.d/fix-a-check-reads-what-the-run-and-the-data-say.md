@@ -1,5 +1,12 @@
 ### Fixed
 
+- **Fewer claims are asked whether they describe a technique they plainly describe.**
+  The check now also reads the entry the claim cites, where a rule or a
+  signature names that technique and the claim says what the row is called; the
+  calls the API catalogue lists for the technique; what the shipped string rules
+  match; and what other technique cards say of it. "Loads its modules with
+  LoadLibrary" is no longer asked under Shared Modules. A claim that only repeats
+  a rule's tag is still asked. The judge's technique question reads the same.
 - **A technique claim may cite any entry the run issued.** An entry another
   agent's call produced is the run's evidence, and a technique claim citing it is
   no longer told that it cites none. An id cited in brackets in the claim's

@@ -345,8 +345,15 @@ decide.
    A technique's procedure words (`validation.procedure_words`) are the
    calls, classes and artefacts the vendored data that ties an id to its
    procedures writes for it: the technique card's requirements and indicators
-   and the API catalogue's rule for the id (not its import lists), plus a
-   sub-technique's parent's. Only identifiers are taken: a name with a capital
+   and the API catalogue's rule for the id, plus a
+   sub-technique's parent's. More is read beside them: the identifiers in what the
+   shipped string rules that assert the id match (`data/yara_ttp_rules.yaml`:
+   `DisableRealtimeMonitoring` under Disable or Modify Tools) and in what another
+   technique's card tells the id apart by (`LoadLibrary` under Shared Modules);
+   and the calls the
+   API catalogue lists for it, in their ANSI, wide and extended spellings, only
+   where the sentence writes them as called ("asked through
+   GlobalMemoryStatus"), never where it lists an import table. Only identifiers are taken: a name with a capital
    after a small letter or an underscore (`GetComputerName`, `ITaskService`,
    `SecurityCenter2`, `Win32_`), or a module or Windows program name the text
    writes as something run or called (`calls into ntdll's`, `schtasks /create`,
@@ -357,7 +364,8 @@ decide.
    and its sub-techniques) writes it, a call of a module a family's data names
    counted for that family too: measured, one family writes every word except
    `InternetReadFile`, `LdrGetProcedureAddress`, `NtLoadDriver` and
-   `RtlGetVersion`, calls of WinINet or ntdll that two families write. A sentence's word
+   `RtlGetVersion`, calls of WinINet or ntdll that two families write. A word written with its underscore open names a
+   family of classes (`Win32_` is in `Win32_Process`). A sentence's word
    counts in the same shape: an identifier the card writes as an identifier, in
    its ANSI, wide and extended spellings; a program, a module or a call of a
    module the card writes as what is called (`calls into ntdll's …`) only where
@@ -371,9 +379,10 @@ decide.
    Evasion; "file" is in twenty families' names, so `DeleteFileW` shares
    nothing with File Deletion). None of these counts at a place the absence
    reader reads as absent ("does not invoke wmic", "not an ordinary
-   LoadLibrary/GetProcAddress pair"), nor anywhere in a sentence that says the
+   LoadLibrary/GetProcAddress pair"), nor anywhere in a statement that says the
    behaviour was not seen, run or used ("imported but never referenced", "but
-   no request was seen"): those are asked the does-not-describe question as
+   no request was seen"), which ends at a full stop, a semicolon or a "but" after
+   those words ("the caller is not read, but it calls ..."): those are asked the does-not-describe question as
    before, and the absence question reads only what it read before. The vendored
    ATT&CK table holds names, tactics and platforms only, so the catalogue's
    descriptions, detection text and procedure examples are not read, and the
@@ -400,8 +409,24 @@ decide.
    are not what the data says of one technique. They are read as procedure
    words are: none counts in a sentence that says the behaviour was not seen,
    nor a word the absence reader reads as absent or one after a negating word
-   of its own clause ("no string is encoded and nothing is decoded"). Measured
-   on every stored claim with a technique of five runs (1,103 pairs): the
+   of its own clause ("no string is encoded and nothing is decoded"). Beside
+   each id's own texts, a wider set is read, weighed among the wider sets: what
+   another technique's card says tells the id apart, and the words joined in
+   the calls the API catalogue lists for it (`GetLogicalDrives`: "logical",
+   "drive"). The words an identifier of the sentence joins are read as its words
+   (`SeRestorePrivilege` writes "privilege"), and under a discovery technique
+   "enumeration" counts as a second word beside one of the technique's own.
+   A sentence also describes its technique where the claim cites an entry of
+   the run in which a rule or signature names that technique, and says in its
+   own words what the row is called (`validation.said_by_a_cited_row`,
+   `analysis.technique_rows`): the first word of the row's name, its act, and
+   one more, the share of the name written and the weight of those words adding
+   up to one. "Encodes data with a rolling key" on a cited row named "encode
+   data using a rolling key" is read so; a claim that only says that a rule
+   carries the tag, or quotes the row's name, is asked. An entry cited after
+   `NOT IN:` is left out, and so is a row that asserts nothing of the sample.
+   The judge's technique question and the check of a technique the judge maps
+   read the same rows and words. Measured on every stored claim with a technique of five runs (1,103 pairs): the
    question fell from 399 to 292 asked, and on a hand-labelled sample of 100
    asked pairs from 73 asked of true claims to 42, every one of the 27 asked of
    claims that do not describe their technique still asked.

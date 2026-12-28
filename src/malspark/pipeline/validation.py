@@ -67,6 +67,7 @@ from malspark.analysis.technique_ids import (
     technique_ids_in,
     written_technique_id,
 )
+from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.declared_reading import (
     bare_name,
     consumer_kinds,
@@ -1565,6 +1566,7 @@ def validate_isr(
     items: ItemIndex | None = None,
     issued: int | None = None,
     claim_sentences: bool = False,
+    technique_rows: TechniqueRows | None = None,
 ) -> list[Violation]:
     """What is wrong with one analyst's structured answer.
 
@@ -1594,6 +1596,10 @@ def validate_isr(
     that report. A technique claim whose block cites no issued entry is asked
     the ungrounded-technique question, which says so, instead. ``None`` (no
     counter) asks nothing about entry ids.
+
+    ``technique_rows`` reads the rows of the run's asserting tools: a claim
+    that says what a row it cites is called, where the row names its technique,
+    describes that technique (:func:`said_by_a_cited_row`).
 
     ``sample`` carries the routed ``platform`` and ``file_type``; a known
     technique whose catalogue domain or platforms cannot apply to them is
@@ -1780,7 +1786,7 @@ def validate_isr(
                 # technique is asked this one. The weak-alignment challenge,
                 # when it is on, may still be asked of the same claim.
                 undescribed = claim_does_not_describe_violation(
-                    claim, tid, attck, path=path, listed=listed
+                    claim, tid, attck, path=path, listed=listed, rows=technique_rows
                 )
                 if undescribed is not None:
                     violations.append(undescribed)
@@ -2515,9 +2521,13 @@ def _name_terms(technique_id: str, attck: Any) -> tuple[str, set[str], set[str]]
 # technique it maps (``data/api_attck_map_v1.json``). The vendored ATT&CK table
 # holds a technique's name, tactics and platforms only: no description, no
 # detection text, no procedure examples, no data sources; the capa rules are
-# downloaded beside the repository, not vendored. The API catalogue's import
-# lists are not read: an import list names what a program imports, and a
-# sentence that lists resolved imports names them whatever it claims.
+# downloaded beside the repository, not vendored. Two more are read beside them
+# (``_tied_words_by_id``): what the shipped string rules that assert an id match
+# (``data/yara_ttp_rules.yaml``) and what another technique's card tells it apart
+# by ("a program loads the module through LoadLibrary"), and the calls the API
+# catalogue lists for it, those only where the sentence writes them as called: an
+# import list names what a program imports, and a sentence that lists resolved
+# imports names them whatever it claims.
 #
 # A word is taken only where it names a call, a class or an artefact: an
 # identifier with a capital after a small letter or an underscore
@@ -2568,18 +2578,27 @@ _NOT_SEEN_RE = re.compile(
 )
 
 
+# Where a statement of its own ends, for that reading: a sentence's end or a semicolon.
+_NOT_SEEN_END_RE = re.compile(r"(?<=[.!?])\s+(?=[A-Z(`\"“'])|\n+|;\s+")
+_NOT_SEEN_CONTRAST_RE = re.compile(r",\s+but\b", re.IGNORECASE)
+
+
 def _said_not_seen(text: str) -> Callable[[int], bool]:
     """For ``text``, whether the sentence a position stands in says the behaviour was
-    not seen (``_NOT_SEEN_RE``). Each sentence is searched once."""
-    starts = [0, *(found.end() for found in _SENTENCE_BREAK_RE.finditer(text))]
+    not seen (``_NOT_SEEN_RE``). Each sentence is searched once; a semicolon ends one
+    ("it writes the file; the write was not observed" says the first half is so), and
+    so does a "but" after those words ("the routine is not read, but it is called")."""
+    starts = [0, *(found.end() for found in _NOT_SEEN_END_RE.finditer(text))]
     ends = [*starts[1:], len(text)]
-    unseen = [
-        _NOT_SEEN_RE.search(text, start, end) is not None
-        for start, end in zip(starts, ends, strict=True)
-    ]
+    # Where in each sentence the reading ends: its start where nothing says so.
+    unseen_to: list[int] = []
+    for start, end in zip(starts, ends, strict=True):
+        said_at = _NOT_SEEN_RE.search(text, start, end)
+        contrast = _NOT_SEEN_CONTRAST_RE.search(text, said_at.end(), end) if said_at else None
+        unseen_to.append(contrast.start() if contrast else end if said_at else start)
 
     def said(at: int) -> bool:
-        return unseen[bisect.bisect_right(starts, at) - 1]
+        return at < unseen_to[bisect.bisect_right(starts, at) - 1]
 
     return said
 
@@ -2598,21 +2617,33 @@ class ProcedureWords:
     identifiers: frozenset[str] = frozenset()
     programs: frozenset[str] = frozenset()
     exports: frozenset[str] = frozenset()
+    # The identifiers the shipped string rules for the technique match and another
+    # card tells it apart by, and the calls the API catalogue lists for it, each by
+    # its plain name (:func:`_call_name`).
+    markers: frozenset[str] = frozenset()
+    calls: frozenset[str] = frozenset()
 
     def places(self, text: str) -> list[tuple[int, int]]:
         """Where ``text`` names one of these, in the same shape the source writes them:
         an identifier the card writes as an identifier; a call of a module the card
         names, and a program or module, only where the sentence writes it as
         something run or called (``_run_or_called``): "the kill list holds
-        wmic.exe" and "the hash table holds NtUnmapViewOfSection" name objects."""
+        wmic.exe" and "the hash table holds NtUnmapViewOfSection" name objects. A
+        marker counts as an identifier does, a call the API catalogue lists only
+        where the sentence writes it as called."""
         found: list[tuple[int, int]] = []
         for match in _PROCEDURE_WORD_RE.finditer(text):
             word = match.group(0)
             lowered = word.lower()
-            if lowered in self.identifiers:
+            # A word the data writes with its underscore open names a family
+            # of classes: "Win32_" is in "Win32_Process".
+            head, underscore, _rest = lowered.partition("_")
+            opened = head + underscore if underscore else lowered
+            named = lowered in self.identifiers or opened in self.identifiers
+            if named or _call_name(word) in self.markers:
                 if _PROCEDURE_SHAPE_RE.search(word):
                     found.append(match.span())
-            elif lowered in self.exports:
+            elif lowered in self.exports or _call_name(word) in self.calls:
                 if _PROCEDURE_SHAPE_RE.search(word) and _run_or_called(text, match):
                     found.append(match.span())
             elif lowered in self.programs and _run_or_called(text, match):
@@ -2640,6 +2671,100 @@ def _procedure_sources() -> dict[str, list[str]]:
         if technique_id and row.get("rule"):
             texts.setdefault(technique_id, []).append(str(row["rule"]))
     return texts
+
+
+def _api_lists() -> dict[str, list[str]]:
+    """The calls the API catalogue lists for each technique id it maps."""
+    from malspark.core.paths import resolve_data
+    from malspark.tools.knowledge import DEFAULT_API_ATTCK_MAP
+
+    try:
+        document = json.loads(resolve_data(DEFAULT_API_ATTCK_MAP).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        # Said where the catalogue's rules are read (``_procedure_sources``).
+        return {}
+    listed: dict[str, list[str]] = {}
+    for row in document.get("techniques") or []:
+        technique_id = str(row.get("technique_id") or "").strip().upper()
+        listed.setdefault(technique_id, []).extend(str(api) for api in row.get("apis") or [])
+    return listed
+
+
+@lru_cache(maxsize=1)
+def _listed_calls() -> frozenset[str]:
+    """The plain name of every call the API catalogue lists."""
+    return frozenset(_call_name(api) for apis in _api_lists().values() for api in apis)
+
+
+def _sibling_criteria() -> dict[str, list[str]]:
+    """What each card says of another technique to tell it apart, by that technique's id,
+    a part that says what it is not left out."""
+    from malspark.memory.technique_cards import load_cards
+
+    criteria: dict[str, list[str]] = {}
+    for card in load_cards().values():
+        for sibling in card.siblings:
+            told = _NEGATED_PHRASE_RE.sub(" ", sibling.criterion)
+            criteria.setdefault(sibling.technique_id, []).append(told)
+    return criteria
+
+
+def _string_rule_markers() -> dict[str, list[str]]:
+    """What the shipped string rules that assert a technique id match, by that id."""
+    from malspark.analysis.yara_layer import YaraLayer
+    from malspark.core.paths import resolve_data
+    from malspark.tools.rules import DEFAULT_YARA_RULES
+
+    try:
+        rules = YaraLayer.rules_from_yaml(resolve_data(DEFAULT_YARA_RULES))
+    except (ImportError, OSError, ValueError) as exc:
+        logger.warning("validation: the string rules could not be read (%s).", exc)
+        return {}
+    markers: dict[str, list[str]] = {}
+    for rule in rules:
+        technique_id = str(rule.technique_id or "").strip().upper()
+        if technique_id:
+            markers.setdefault(technique_id, []).extend(str(p) for p in rule.patterns)
+    return markers
+
+
+# A call's ANSI, wide and extended endings.
+_CALL_ENDING_RE = re.compile(r"(?<=[a-z])(?:Ex)?[AW]?\Z")
+
+
+def _call_name(word: str) -> str:
+    """``word`` as a call's plain name: ``GlobalMemoryStatusEx`` is ``globalmemorystatus``."""
+    return _CALL_ENDING_RE.sub("", word, count=1).lower()
+
+
+@lru_cache(maxsize=1)
+def _tied_words_by_id() -> dict[str, tuple[frozenset[str], frozenset[str]]]:
+    """Each technique's markers (the identifiers in what its string rules match and in what
+    another technique's card says of it) and listed calls, as plain names, those the
+    data of more than ``PROCEDURE_WORD_MAX_FAMILIES`` families writes left out. Read once."""
+    markers: dict[str, set[str]] = {}
+    for texts_by_id in (_string_rule_markers(), _sibling_criteria()):
+        for technique_id, texts in texts_by_id.items():
+            markers.setdefault(technique_id, set()).update(
+                _call_name(match.group(0))
+                for text in texts
+                for match in _PROCEDURE_WORD_RE.finditer(text)
+                if _PROCEDURE_SHAPE_RE.search(match.group(0))
+            )
+    calls = {tid: {_call_name(api) for api in apis} for tid, apis in _api_lists().items()}
+    families: dict[str, set[str]] = {}
+    for held in (markers, calls):
+        for technique_id, words in held.items():
+            for word in words:
+                families.setdefault(word, set()).add(_family(technique_id))
+
+    def kept(words: set[str]) -> frozenset[str]:
+        return frozenset(w for w in words if len(families[w]) <= PROCEDURE_WORD_MAX_FAMILIES)
+
+    return {
+        tid: (kept(markers.get(tid, set())), kept(calls.get(tid, set())))
+        for tid in {*markers, *calls}
+    }
 
 
 @lru_cache(maxsize=1)
@@ -2785,7 +2910,10 @@ def procedure_words(technique_id: str) -> ProcedureWords:
         programs |= kept
         called |= own_called & kept
     modules = _module_exports() if called else {}
+    tied = [_tied_words_by_id().get(one, (frozenset(), frozenset())) for one in ids]
     return ProcedureWords(
+        markers=frozenset().union(*(markers for markers, _calls in tied)),
+        calls=frozenset().union(*(calls for _markers, calls in tied)),
         identifiers=frozenset(w + s for w in identifiers for s in _CALL_SPELLINGS),
         programs=frozenset(programs),
         exports=frozenset(
@@ -2954,6 +3082,51 @@ def _description_stems(text: str) -> set[str]:
     return {stem for stem, _match in _description_words(text)}
 
 
+def _joined_stems(word: str) -> set[str]:
+    """The description stems of the words an identifier joins: ``GetLogicalDrives``
+    writes "logical" and "drive"."""
+    if not _JOINED_IDENTIFIER_RE.search(word):
+        return set()
+    stopwords = _description_stopwords()
+    return {
+        _description_stem(part)
+        for part in _JOINED_WORD_RE.findall(word)
+        if len(part) >= 3 and part.lower() not in stopwords
+    }
+
+
+@lru_cache(maxsize=1)
+def _wider_phrases_by_id() -> tuple[dict[str, tuple[frozenset[str], ...]], dict[str, int]]:
+    """:func:`_description_phrases_by_id` over each id's own stems and its wider ones
+    (:func:`_wider_stems`) together. Read once."""
+    held = {tid: set().union(*own) for tid, own in _description_phrases_by_id()[0].items()}
+    for technique_id, stems in _wider_stems().items():
+        held.setdefault(technique_id, set()).update(stems)
+    families: dict[str, set[str]] = {}
+    for technique_id, stems in held.items():
+        for stem in stems:
+            families.setdefault(stem, set()).add(_family(technique_id))
+    return (
+        {tid: (frozenset(stems),) for tid, stems in held.items() if stems},
+        {stem: len(found) for stem, found in families.items()},
+    )
+
+
+def _wider_stems() -> dict[str, set[str]]:
+    """The stems the vendored data writes for a technique id outside its own texts: what
+    another technique's card says tells it apart, and the words its listed calls join."""
+    stems = {
+        technique_id: set().union(*(_description_stems(told) for told in criteria))
+        for technique_id, criteria in _sibling_criteria().items()
+    }
+    for technique_id, apis in _api_lists().items():
+        for api in apis:
+            stems.setdefault(technique_id, set()).update(
+                _joined_stems(_CALL_ENDING_RE.sub("", api))
+            )
+    return stems
+
+
 @lru_cache(maxsize=1)
 def _description_phrases_by_id() -> tuple[dict[str, tuple[frozenset[str], ...]], dict[str, int]]:
     """Every technique id's description stems as one set, by id, and how many
@@ -2991,9 +3164,23 @@ def description_phrases(technique_id: str) -> tuple[dict[str, Fraction], ...]:
     reads the parent's name); for a parent, its sub-techniques' too, since a
     sentence that describes a sub-technique describes its parent.
     """
+    return _weighed_phrases(technique_id, *_description_phrases_by_id())
+
+
+@cache
+def _wider_description_phrases(technique_id: str) -> tuple[dict[str, Fraction], ...]:
+    """:func:`description_phrases` with what else the data writes of each id
+    (:func:`_wider_stems`), weighed among the wider sets."""
+    return _weighed_phrases(technique_id, *_wider_phrases_by_id())
+
+
+def _weighed_phrases(
+    technique_id: str,
+    phrases_by_id: Mapping[str, tuple[frozenset[str], ...]],
+    families: Mapping[str, int],
+) -> tuple[dict[str, Fraction], ...]:
     from malspark.memory.attck_loader import sub_technique_entries
 
-    phrases_by_id, families = _description_phrases_by_id()
     tid = str(technique_id or "").strip().upper()
     ids = [tid, _family(tid)] if "." in tid else [tid]
     if "." not in tid:
@@ -3047,7 +3234,44 @@ def _negated_in_its_clause(text: str) -> Callable[[int], bool]:
 def described_by_its_words(text: str, technique_id: str) -> bool:
     """Whether ``text`` writes enough of the words the vendored texts of one
     technique id describe ``technique_id`` with, by their number and their
-    weight (see above).
+    weight (see above). A word of the technique's tactic (:data:`_TACTIC_ACT_STEMS`)
+    counts beside one of the technique's own.
+    """
+    phrases = (*description_phrases(technique_id), *_wider_description_phrases(technique_id))
+    if not phrases:
+        return False
+    acts = _tactic_act_stems(technique_id)
+    written = _stems_written(text, {stem for phrase in phrases for stem in phrase} | acts)
+    for phrase in phrases:
+        hits = [weight for stem, weight in phrase.items() if stem in written]
+        hits.extend([DESCRIPTION_WEIGHT_NEEDED] * len((acts & written) - phrase.keys()))
+        if (
+            len(hits) >= DESCRIPTION_STEMS_NEEDED
+            and sum(hits) >= DESCRIPTION_WEIGHT_NEEDED
+            and written & phrase.keys()
+        ):
+            return True
+    return False
+
+
+# The word a report writes a tactic's act with, by the tactic: "drive
+# enumeration" is a discovery of drives. It says the tactic, never which of its
+# techniques, so it counts only beside a word of the technique's own.
+_TACTIC_ACT_STEMS: dict[str, frozenset[str]] = {"discovery": frozenset({"enumerat"})}
+
+
+def _tactic_act_stems(technique_id: str) -> frozenset[str]:
+    from malspark.memory.attck_loader import technique_entry
+
+    entry = technique_entry(str(technique_id or "").strip().upper())
+    tactics = entry.tactics if entry is not None else ()
+    return frozenset().union(*(_TACTIC_ACT_STEMS.get(str(t), frozenset()) for t in tactics))
+
+
+def _stems_written(text: str, vocabulary: Collection[str]) -> set[str]:
+    """The stems of ``vocabulary`` that ``text`` writes of the sample, in its words and in
+    the words its identifiers join (not those of a call the API catalogue lists: a
+    call is read only where it is written as called, :class:`ProcedureWords`).
 
     Read as a procedure word is read: nothing counts in a sentence that says the
     behaviour was not seen, run or used (``_said_not_seen``), and a word named to
@@ -3055,14 +3279,10 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
     hit (:func:`_named_as_absent`), nor is one after a negating word of its own
     clause ("and nothing is decoded"). The absence reading is asked of the
     clause a word stands in (it reads no further), once per word of the
-    technique's phrases and clause, so a long answer costs its length.
+    vocabulary and clause, so a long answer costs its length.
     """
-    phrases = description_phrases(technique_id)
-    if not phrases:
-        return False
     text = _read_dashes(text)
     unseen = _said_not_seen(text)
-    vocabulary = {stem for phrase in phrases for stem in phrase}
     negated = _negated_in_its_clause(text)
     breaks = [(found.start(), found.end()) for found in _CLAUSE_BREAK_RE.finditer(text)]
     break_ends = [end for _start, end in breaks]
@@ -3070,7 +3290,14 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
     written: set[str] = set()
     asked: set[tuple[str, int]] = set()
     readers: dict[tuple[int, int], _NegationReader] = {}
-    for stem, match in _description_words(text):
+    listed = _listed_calls()
+    joined = (
+        (stem, match)
+        for match in _PROCEDURE_WORD_RE.finditer(text)
+        if _call_name(match.group(0)) not in listed
+        for stem in _joined_stems(match.group(0))
+    )
+    for stem, match in (*_description_words(text), *joined):
         start, end = match.span()
         if stem in written or stem not in vocabulary or negated(start) or unseen(start):
             continue
@@ -3085,10 +3312,49 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
             readers[begin, finish] = _NegationReader(text[begin:finish])
         if not readers[begin, finish].named_as_absent(start - begin, end - begin):
             written.add(stem)
-    for phrase in phrases:
-        hits = [weight for stem, weight in phrase.items() if stem in written]
-        if len(hits) >= DESCRIPTION_STEMS_NEEDED and sum(hits) >= DESCRIPTION_WEIGHT_NEEDED:
-            return True
+    return written
+
+
+# What a sentence quotes: a rule's name in quotes is the tool's word, not the claim's.
+_QUOTED_WORDS_RE = re.compile(r"\"[^\"\n]{1,300}\"|“[^”\n]{1,300}”")
+
+
+def said_by_a_cited_row(claim: Any, technique_id: str, rows: TechniqueRows | None) -> bool:
+    """Whether ``claim`` cites an entry whose own row names ``technique_id``, and says in
+    its own words what that row is called.
+
+    A rule that matched, or a signature that was raised, ties the technique to
+    what it is named for ("encodes data with a rolling key"). The tag alone is no
+    description: a claim that only repeats that a rule carries it, or quotes the
+    rule's name, says nothing of what the sample does. So the claim has to
+    write the name's first word, its act, and one more, and the share of the
+    name it writes, with the weight of those words in the vendored data, has to
+    reach ``DESCRIPTION_WEIGHT_NEEDED``. An entry cited for an absence is left out.
+    """
+    if rows is None:
+        return False
+    from malspark.agents.base_agent import ledger_ids_cited
+
+    sentence = str(getattr(claim, "claim", "") or "")
+    line = str(getattr(claim, "evidence_ref", "") or "")
+    absent = absences_of(claim) or frozenset()
+    written_ids = entry_ids_written(f"{line} {ledger_ids_cited(sentence)}")
+    cited = [entry_id for entry_id in written_ids if entry_id not in absent]
+    named = [
+        list(dict.fromkeys(stem for stem, _match in _description_words(name)))
+        for name in rows.names(cited, technique_id)
+    ]
+    if not named:
+        return False
+    text = _QUOTED_WORDS_RE.sub(lambda quoted: " " * len(quoted.group(0)), sentence)
+    written = _stems_written(text, {stem for stems in named for stem in stems})
+    weights = description_weights(technique_id)
+    for stems in named:
+        said = [stem for stem in stems if stem in written]
+        if len(said) >= DESCRIPTION_STEMS_NEEDED and stems[0] in written:
+            share = Fraction(len(said), len(stems))
+            if share + sum(weights.get(stem, 0) for stem in said) >= DESCRIPTION_WEIGHT_NEEDED:
+                return True
     return False
 
 
@@ -3160,7 +3426,13 @@ def _shares_a_name_term(text: str, technique_id: str, attck: Any) -> bool:
 
 
 def claim_does_not_describe_violation(
-    claim: Any, technique_id: str, attck: Any, *, path: str = "", listed: bool = False
+    claim: Any,
+    technique_id: str,
+    attck: Any,
+    *,
+    path: str = "",
+    listed: bool = False,
+    rows: TechniqueRows | None = None,
 ) -> Violation | None:
     """The question for a claim whose sentence shares no term with the technique it names.
 
@@ -3181,7 +3453,9 @@ def claim_does_not_describe_violation(
     weighed by how few technique families write them, its sub-techniques'
     words read for a parent ("strings XOR-encoded, decoded at run time from
     their blobs" under Obfuscated Files or Information;
-    :func:`described_by_its_words`). Only a sentence that shares none of
+    :func:`described_by_its_words`). And so does one that cites an entry whose
+    row names the technique (``rows``) and says in its own words what the row
+    is called (:func:`said_by_a_cited_row`). Only a sentence that shares none of
     them is a finding, once: "accesses the PEB to bypass sandboxing" under OS
     Credential Dumping. It is asked in a validation turn another finding
     opens, and opens none of its own (:func:`describe_stands_alone`). What
@@ -3203,8 +3477,10 @@ def claim_does_not_describe_violation(
         if listed
         else "give that behaviour's technique or write TECHNIQUE: NONE"
     )
-    if _shares_a_name_term(text, technique_id, attck) or _names_a_procedure(
-        text, technique_id, stems
+    if (
+        _shares_a_name_term(text, technique_id, attck)
+        or _names_a_procedure(text, technique_id, stems)
+        or said_by_a_cited_row(claim, technique_id, rows)
     ):
         named = sibling_named_instead(text, technique_id)
         if named is None:
@@ -3312,7 +3588,11 @@ def undescribed_technique_finding(technique_id: str, attck: Any, claims: int) ->
 
 
 def claim_asked_whether_it_describes(
-    claim: Any, technique_id: str, attck: Any, sample: Mapping[str, Any] | None = None
+    claim: Any,
+    technique_id: str,
+    attck: Any,
+    sample: Mapping[str, Any] | None = None,
+    rows: TechniqueRows | None = None,
 ) -> bool:
     """Whether the analysts' check asks ``claim`` the does-not-describe question.
 
@@ -3328,7 +3608,7 @@ def claim_asked_whether_it_describes(
         return False
     if platform_mismatch_message(tid, attck, expected_technique_scope(sample)):
         return False
-    return claim_does_not_describe_violation(claim, tid, attck) is not None
+    return claim_does_not_describe_violation(claim, tid, attck, rows=rows) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -3368,6 +3648,7 @@ def mapped_technique_violations(
     attck: Any = None,
     sample: Mapping[str, Any] | None = None,
     lookups: Collection[str] = (),
+    rows: TechniqueRows | None = None,
 ) -> list[Violation]:
     """What the analysts' technique checks find on a technique the judge mapped to entries.
 
@@ -3433,7 +3714,12 @@ def mapped_technique_violations(
     return [
         violation
         for violation in validate_isr(
-            isr, attck=attck, ledger_ids=sorted(held), sample=sample, claim_sentences=False
+            isr,
+            attck=attck,
+            ledger_ids=sorted(held),
+            sample=sample,
+            claim_sentences=False,
+            technique_rows=rows,
         )
         if violation.code in MAPPED_TECHNIQUE_CODES
     ]
@@ -20707,6 +20993,8 @@ class AnswerCheckInputs:
     # How many entry ids the job's evidence counter has issued, to every
     # agent; ``None`` where no counter is known (``validate_isr``).
     issued: int | None
+    # The rows of the run's asserting tools, by the entry a claim cites.
+    technique_rows: TechniqueRows | None
 
 
 def analyst_ledger_ids(
@@ -20917,6 +21205,7 @@ def analyst_answer_checks(
             items=inputs.items,
             issued=inputs.issued,
             claim_sentences=True,
+            technique_rows=inputs.technique_rows,
         ),
     ]
 
