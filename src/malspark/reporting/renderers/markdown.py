@@ -160,6 +160,11 @@ from malspark.reporting.renderers.prose_forms import (
     section_reference,
     tidied,
 )
+from malspark.reporting.rule_matches_said import (
+    WHAT_A_MATCH_IS,
+    engine_matches,
+    matches_sentence,
+)
 from malspark.reporting.technique_evidence import (
     evidence_words,
     technique_evidence_ids,
@@ -1954,23 +1959,20 @@ class MarkdownRenderer:
 
     def _section_detection(self, report: MalwareReport, ctx: _Context) -> str:
         blocks: list[str] = []
-        rules = [s for s in report.sections if s.key in _RULE_SECTIONS]
-        if rules:
+        matched = engine_matches(report)
+        if matched:
             body = [_subheading("10.1", "Rules that matched this sample", MEASURED), ""]
-            for section in rules:
-                at = section.columns.index("Rule") if "Rule" in section.columns else 0
-                every = [_one_line(row[at]) for row in section.rows if len(row) > at]
-                names = every[:20]
-                ids = f" ({_ids(section.evidence_ids)})" if section.evidence_ids else ""
-                more = (
-                    f" and {len(every) - 20} more ({section_reference(STATIC_TITLE)})"
-                    if len(every) > 20
-                    else ""
-                )
+            body.extend([WHAT_A_MATCH_IS, ""])
+            for engine in matched:
+                ids = f" ({_ids(list(engine.evidence_ids))})" if engine.evidence_ids else ""
                 body.append(
                     _item(
-                        f"{ctx.value(section.title, pipes=True)}{ids}: "
-                        + ((", ".join(_code_span(ctx.plain(n)) for n in names) + more) or "none")
+                        matches_sentence(
+                            f"{ctx.value(engine.engine, pipes=True)}{ids}",
+                            [_code_span(ctx.plain(name)) for name in engine.named],
+                            engine.others,
+                            where=section_reference(STATIC_TITLE),
+                        )
                     )
                 )
             body.extend(

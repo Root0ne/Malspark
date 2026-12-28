@@ -614,6 +614,8 @@ class TestTheReport:
         # Re-pinned when the link to the file's page on a lookup service came to be named as
         # that link: the references of the rich and hostile shapes.
         # Re-pinned when what the sandbox is the source of came to be named by its kind.
+        # Re-pinned when §10.1 came to name only the matched rules the report rests on and to
+        # count the others: the Markdown of the rich and hostile shapes.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

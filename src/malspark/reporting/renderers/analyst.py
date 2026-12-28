@@ -2601,28 +2601,30 @@ class _Analyst:
         carries (``rule_standing``). A format left without a draft says why
         (``drafts_not_built``).
         """
-        from malspark.reporting.renderers.markdown import _RULE_SECTIONS
+        from malspark.reporting.rule_matches_said import (
+            WHAT_A_MATCH_IS,
+            engine_matches,
+            matches_sentence,
+        )
 
-        matched = [s for s in self.report.sections if s.key in _RULE_SECTIONS]
+        matched = engine_matches(self.report)
         rules = self.report.detection_signatures
         not_built = self.report.drafts_not_built
         if not rules and not matched and not not_built:
             return []
         lines = ["### 8.2 Detection rules", ""]
-        # The rules that matched the sample, by name, as the single-file report
-        # names them; their rows are the bundle's.
-        for section in matched:
-            at = section.columns.index("Rule") if "Rule" in section.columns else 0
-            every = [_one_line(row[at]) for row in section.rows if len(row) > at]
-            names = ", ".join(_code_span(self.ctx.plain(n)) for n in every[:20]) or "none"
-            more = f" and {len(every) - 20} more (in the bundle)" if len(every) > 20 else ""
-            title = self.ctx.value(_one_line(section.title), pipes=True)
-            lines.append(
-                _item(
-                    f"Matched the sample, {title}: {names}{more}"
-                    + self.notes.marker(section.evidence_ids)
-                )
+        # The matched rules the report rests on, by name, one line an engine;
+        # the others are counted and their rows are the bundle's.
+        if matched:
+            lines.extend([WHAT_A_MATCH_IS, ""])
+        for engine in matched:
+            said = matches_sentence(
+                self.ctx.value(engine.engine, pipes=True),
+                [_code_span(self.ctx.plain(name)) for name in engine.named],
+                engine.others,
+                where="the bundle",
             )
+            lines.append(_item(said + self.notes.marker(list(engine.evidence_ids))))
         if matched and (rules or not_built):
             lines.append("")
         for rule in rules:
