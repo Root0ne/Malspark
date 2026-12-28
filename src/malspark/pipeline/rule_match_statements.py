@@ -580,6 +580,41 @@ def statements_on(
     return out
 
 
+def denials_by_rule(ledger: Iterable[Any], isr_reports: Mapping[str, Any] | None) -> dict[str, str]:
+    """Per matched rule a claim in force denies, the labels of those claims as a row says them.
+
+    Read over every rule answer of ``ledger``, whichever agent asked for it:
+    ``static claim 5, dynamic claim 6``, with ``(disputed)`` after them where
+    another claim takes the match as true.
+    """
+    from malspark.pipeline import triage_pack
+    from malspark.pipeline.validation import image_bases_in
+    from malspark.schemas.evidence import LedgerEntry
+
+    entries: list[LedgerEntry] = []
+    for row in ledger or ():
+        try:
+            entries.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
+        except ValueError:
+            logger.debug("A ledger row that is no entry holds no rule match.")
+    labels: dict[str, dict[str, None]] = {}
+    disputed: set[str] = set()
+    for statement in statements_on(
+        triage_pack._rule_rows(entries),
+        isr_reports,
+        bases=image_bases_in(entries),
+        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
+    ):
+        for rule in statement.rules:
+            labels.setdefault(rule, {})[statement.label] = None
+            if statement.disputed_by:
+                disputed.add(rule)
+    return {
+        rule: ", ".join(said) + (" (disputed)" if rule in disputed else "")
+        for rule, said in labels.items()
+    }
+
+
 def _shown(statements: list[Statement]) -> list[Statement]:
     """At most :data:`PER_RULE` statements a rule, in the order the claims stand."""
     # A sentence that names a place comes before one that names the rule alone.

@@ -2840,6 +2840,12 @@ class MalwareReport(BaseModel):
     # after the body is composed (``reporting.claim_coverage``) and printed in
     # a section of their own; empty on a report stored before the field existed.
     claims_not_discussed: list[ClaimNotDiscussed] = Field(default_factory=list)
+    # Per matched rule a claim in force denies, those claims by their labels
+    # (``pipeline.rule_match_statements.denials_by_rule``), printed in the rule's
+    # rows. Left out of the dump when empty.
+    denied_rule_matches: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # What the run could not do, measured once from the ledger before the report's
     # prose is written (``reporting.limitation_inventory``). ``None``, and left out of
     # the dump, on a report stored before it existed, which renders as it did.

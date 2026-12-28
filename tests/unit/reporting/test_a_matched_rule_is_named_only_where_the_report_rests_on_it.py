@@ -3,16 +3,19 @@
 A rule match says a pattern was found, not that the program does what the rule
 is called. What is held here, for every engine whose rows a rule table holds:
 
-* a rule a kept finding or the body names without denying it, and one behind a
-  published technique, is named; every other matched rule is counted;
+* a rule a kept finding or the body states without denying it, and one behind a
+  published technique, is named; every other matched rule is counted, one a
+  sentence only repeats the match of among them;
 * a rule a finding names only to deny it is counted, whatever its row asserts;
 * the words say what a match is and call nothing a capability;
-* the table of the rule hits keeps every row.
+* the table of the rule hits keeps every row, and says which claims deny it.
 """
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+
+import pytest
 
 from malspark.reporting.models import (
     CapabilityCell,
@@ -23,8 +26,10 @@ from malspark.reporting.models import (
     SampleIdentity,
 )
 from malspark.reporting.renderers import MarkdownRenderer
-from malspark.reporting.renderers.layout import ANALYST, FULL
+from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
+from malspark.reporting.reported_matches import only_reported
 from malspark.reporting.rule_matches_said import WHAT_A_MATCH_IS, engine_matches
+from tests.linear_cost import assert_scales_grown
 
 RULES = [
     ("", "contain loop", "", ""),
@@ -105,7 +110,10 @@ def test_rules_no_finding_names_are_counted_in_one_sentence() -> None:
 
 
 def test_a_rule_a_finding_or_the_body_names_is_named() -> None:
-    report = _report(["The rule Encode Data Twice matched at 0x4010."], key="It matched file_apis.")
+    report = _report(
+        ["The routine at 0x4010 encodes each block twice, as Encode Data Twice says."],
+        key="It walks the folders with the calls file_apis lists.",
+    )
     assert _named(report) == {"Matcher": (("encode data twice",), 4), "Bytes": (("file_apis",), 0)}
     said = _section(report, ANALYST, "### 8.2 Detection rules")
     assert (
@@ -123,8 +131,67 @@ def test_a_rule_a_finding_only_denies_is_counted() -> None:
     denied = "The match open remote shell is not supported by the code at 0x4760."
     report = _report([denied], techniques=("T1059.003",))
     assert _named(report)["Matcher"] == ((), 5)
-    both = _report([denied, "The rule open remote shell matched and the code connects out."])
+    both = _report([denied, "The code connects out and starts cmd.exe: open remote shell."])
     assert _named(both)["Matcher"] == (("open remote shell",), 4)
+    repeated = _report([denied, "Matcher reports open remote shell."], techniques=("T1059.003",))
+    assert _named(repeated)["Matcher"] == ((), 5)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Matcher reports open remote shell at 0x4760 [ev_0008].",
+        "The rule Open Remote Shell matched at 0x4760.",
+        "Matcher labels a routine as 'open remote shell' (T1059.003) at 0x4760;",
+        "The Matcher rule 'open remote shell' is recorded under T1059.003 [ev_0008].",
+        "Command shell [T1059.003]: a rule matcher reports open remote shell at 0x4760.",
+        "The file imports GetProcAddress, and Matcher matches 'open remote shell'.",
+        "Matcher reports list files at 0x4010, contain loop at 0x4020, and open remote shell.",
+        "T1059.003 matches are open remote shell at 0x4760 and 0x4770.",
+    ],
+)
+def test_a_sentence_that_only_repeats_the_match_states_no_behaviour(said: str) -> None:
+    assert _named(_report([], key=said))["Matcher"] == ((), 5)
+    assert _named(_report([said]))["Matcher"] == ((), 5)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The code at 0x4760 opens a remote shell, which Matcher reports as open remote shell.",
+        "It starts cmd.exe with its handles on a socket (open remote shell at 0x4760).",
+        "The handler opens a shell to a remote host: Matcher reports open remote shell at 0x4760.",
+        "Matcher's open remote shell at 0x4760 is the routine that starts cmd.exe.",
+    ],
+)
+def test_a_sentence_that_says_what_the_code_does_names_its_rule(said: str) -> None:
+    assert _named(_report([], key=said))["Matcher"] == (("open remote shell",), 4)
+
+
+def test_a_finding_titled_as_the_rule_states_it() -> None:
+    assert _named(_report(["Encode data twice"]))["Matcher"] == (("encode data twice",), 4)
+
+
+def test_the_reading_of_a_report_is_linear() -> None:
+    for unit in ("rule ", "Matcher reports list files, ", "and ", "  ", "[(", "a; "):
+        assert_scales_grown(
+            lambda n, unit=unit: unit * n + "list files",
+            500,
+            lambda text: only_reported(text, ["list files"], ["Matcher"]),
+        )
+
+
+def test_a_row_says_which_claims_deny_its_match() -> None:
+    report = _report([])
+    plain = MarkdownRenderer(layout=BUNDLE).render(report)
+    assert "Denied by" not in plain
+    assert "denied_rule_matches" not in report.model_dump()
+    report.denied_rule_matches = {"open remote shell": "a_b claim 5, dynamic claim 6 (disputed)"}
+    text = MarkdownRenderer(layout=BUNDLE).render(report)
+    rows = [line for line in text.splitlines() if "open remote shell" in line and "|" in line]
+    assert rows and all("claim 5, dynamic claim 6 (disputed) |" in row for row in rows)
+    others = [line for line in text.splitlines() if "encode data twice" in line and "|" in line]
+    assert others and all(row.endswith("| - |") for row in others)
 
 
 def test_a_table_two_engines_filled_gives_a_line_each() -> None:
@@ -137,7 +204,7 @@ def test_a_table_two_engines_filled_gives_a_line_each() -> None:
 
 
 def test_the_single_file_report_says_the_same_and_keeps_every_row() -> None:
-    report = _report(["The rule encode data twice matched at 0x4010."])
+    report = _report(["Encode data twice"])
     said = _section(report, FULL, "Rules that matched this sample")
     assert WHAT_A_MATCH_IS in said
     assert "`encode data twice`" in said and "4 further rules of this engine" in said

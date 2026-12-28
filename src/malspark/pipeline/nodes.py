@@ -198,7 +198,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
-from malspark.pipeline.rule_match_statements import statements_block
+from malspark.pipeline.rule_match_statements import denials_by_rule, statements_block
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
@@ -9446,6 +9446,13 @@ def make_report_node(
                 )
         except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report
             logger.warning("report_node: the claim coverage was not read (%s).", exc)
+        # What the claims in force say against a rule's match, beside its row.
+        try:
+            report.denied_rule_matches = denials_by_rule(
+                state.get("evidence_ledger") or [], state.get("isr_reports")
+            )
+        except Exception as exc:  # noqa: BLE001 — a note on a row never costs the report
+            logger.warning("report_node: the denied rule matches were not read (%s).", exc)
 
         # Deterministic figures (inline SVG + Ghidra
         # code listings) generated from the report's own data — real charts, no

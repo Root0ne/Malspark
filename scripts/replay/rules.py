@@ -2322,10 +2322,12 @@ class _Row:
 
 def _claims_not_discussed(run: _Run, built: _Built) -> dict[str, list[int]]:
     """Per analyst, the numbers of the claims in force the composed body leaves undiscussed."""
+    from malspark.pipeline.rule_match_statements import denials_by_rule
     from malspark.reporting.claim_coverage import claims_not_discussed
 
     rows = claims_not_discussed(built.report, run.isrs)
     built.report.claims_not_discussed = rows
+    built.report.denied_rule_matches = denials_by_rule(run.ledger, run.isrs)
     out: dict[str, list[int]] = {}
     for row in rows:
         out.setdefault(str(row.agent), []).append(int(row.claim_number))

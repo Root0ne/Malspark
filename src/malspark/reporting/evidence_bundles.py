@@ -1195,7 +1195,7 @@ def _bundle_for(
     # analyst claims to go on, and that is the same failure mode as the
     # conclusion's.
     claims = _section_claims(all_claims, section)
-    facts = _technical_facts(section, report)
+    facts = _tags_a_claim_carries(_technical_facts(section, report), report, isr_reports)
     return _with_functions(
         section,
         {
@@ -1212,6 +1212,32 @@ def _bundle_for(
         tech_ev,
         isr_reports,
     )
+
+
+def _tags_a_claim_carries(
+    facts: dict[str, Any], report: MalwareReport, isr_reports: dict[str, Any] | None
+) -> dict[str, Any]:
+    """``facts`` with, of the techniques rules are tagged with, those the run itself speaks of.
+
+    A tag is the rule author's word for a pattern, and ordinary code matches many
+    rules: a section is handed one only where a claim in force names the technique,
+    its parent or a part of it, or the run stands by it. The rest stay in the table
+    of the rule hits. Without an answer in force there is nothing to hold them to.
+    """
+    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.judge_decision import standing_techniques
+
+    claims = claims_in_force(isr_reports)
+    if not claims or not any(facts.get(key) for key in RULE_FACTS):
+        return facts
+    named = [*standing_techniques(report), *(t for claim in claims for t in claim.technique_ids)]
+    carried = {str(tid).strip().upper().partition(".")[0] for tid in named}
+    return {
+        key: [tid for tid in value if tid.upper().partition(".")[0] in carried]
+        if key in RULE_FACTS and value
+        else value
+        for key, value in facts.items()
+    }
 
 
 def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:

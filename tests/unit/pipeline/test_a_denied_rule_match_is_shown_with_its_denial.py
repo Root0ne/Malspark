@@ -26,6 +26,7 @@ from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.rule_match_statements import (
     HEADING,
     PER_RULE,
+    denials_by_rule,
     statements_block,
     statements_on,
 )
@@ -338,3 +339,16 @@ def test_a_list_of_matched_places_is_read_in_linear_time(said: str) -> None:
         500,
         lambda isr: statements_on(rules, isr),
     )
+
+
+def test_a_row_is_given_the_claims_that_deny_its_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: RULES)
+    reports = _isr(DENIAL, "It reads a file.", DENIAL.replace("hit", "match"))
+    assert denials_by_rule([], reports) == {
+        "open remote shell": "reverser claim 1, reverser claim 3"
+    }
+    reports |= _isr("The code at 0x31c00 opens a remote shell.", agent="static")
+    assert denials_by_rule([{"no": "entry"}], reports) == {
+        "open remote shell": "reverser claim 1, reverser claim 3 (disputed)"
+    }
+    assert denials_by_rule([], {}) == {}
