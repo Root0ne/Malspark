@@ -263,9 +263,13 @@ Where at least ten dropped files carry an ending behind a complete file name
 its rows (`appended_endings`), over the whole list whatever page is asked for:
 how many files carry one, how many different endings there are and how often
 the most frequent occurs, or that one ending is common to all of them. The
-pack's dropped-files line says the same. Only an ending behind a known file
-type counts, and neither a file type (`archive.tar.gz`) nor digits alone
-(`example.so.1`) is one.
+pack's dropped-files line says the same. The names are read twice. First an
+ending behind a known file type counts, unless it is a file type
+(`archive.tar.gz`) or digits alone (`example.so.1`); `.lock`, `.key`, `.old` and
+`.part` count there like any other. Then every file that carries one of the
+endings found counts, whatever type stands before it, and where the files got
+different ones, so does a file whose ending is written like one of them: as
+long, and alike in whether it holds digits and whether it holds capitals.
 
 The dropped-files view lists what the sandbox dumped while the sample ran, by
 any process of the guest: files, and on some sandboxes memory regions too. A

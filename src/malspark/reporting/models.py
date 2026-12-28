@@ -580,7 +580,7 @@ class IndicatorRecord(BaseModel):
     process_id: str
     guest_pid: str = Field(default="", exclude_if=lambda value: not value)
     task: str = Field(default="", exclude_if=lambda value: not value)
-    file_acts: list[Literal["created", "changed", "renamed", "opened"]] = Field(
+    file_acts: list[Literal["created", "written", "changed", "renamed", "opened"]] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -1868,8 +1868,8 @@ class InventoryQuestion(BaseModel):
 
 
 class InventoryTable(BaseModel):
-    """An analyst's table that types addresses, names or URLs and whose kind lists no
-    indicators, so none of its values was read: its kind and how many rows type one."""
+    """An analyst's table that types addresses, names or URLs which the words of its kind
+    keep from being read as indicators: its kind and how many such rows it has."""
 
     model_config = _STRICT_CONFIG
 
@@ -1910,7 +1910,7 @@ class LimitationInventory(BaseModel):
     questions: list[InventoryQuestion] = Field(default_factory=list)
     # Each sandbox task granted less analysis time than was asked.
     short_analyses: list[InventoryShortAnalysis] = Field(default_factory=list)
-    # Each analyst's table of typed network values that was not read as indicators.
+    # Each analyst's table with typed network values that were not read as indicators.
     tables_not_read: list[InventoryTable] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )

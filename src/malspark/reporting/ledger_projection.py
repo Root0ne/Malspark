@@ -2247,7 +2247,10 @@ def network_from_ledger(
     ):
         source = str(getattr(artifact, "source", "") or "").strip()
         by = f"an artifact of the {source} analyst" if source else "an analyst artifact"
+        asked_for = _kind_of(artifact) in _KEEPING_KINDS
         for kind, value in kept_network_values(artifact):
+            if not asked_for and not (sightings or {}).get(value_key(kind, value)):
+                continue
             _add(kind, value, "analyst")
             kept_key = (kind, value.strip().lower().rstrip("."))
             if by not in kept.setdefault(kept_key, []):
@@ -2590,8 +2593,10 @@ def sighting_keys(kind: str, value: Any) -> list[str]:
 # structured list of what it holds to be infrastructure. Nothing else lists —
 # a table of contacted hosts is a transcription of what the sandbox saw, and one
 # live run's analysts wrote exactly such observations down while calling them
-# noise. These kinds are the ones asked for; any other is read by its words
-# (:func:`_keeps_values`). A listing is stated beside the row and never
+# noise. These kinds are the ones asked for. Any other is read by its words
+# (:func:`_keeps_values`), which do not say whose a value is, so of its table a
+# value is taken only where an answer of the run holds it
+# (:func:`network_from_ledger`). A listing is stated beside the row and never
 # publishes it (``_state_who_kept``).
 _KEEPING_KINDS = frozenset(
     {
@@ -2639,10 +2644,10 @@ _TRANSCRIPT_WORDS = frozenset(
 # The words that say a table's values are not indicators, or not known to be.
 _DENYING_WORDS = frozenset(
     """
-    not no non never without benign legitimate legit clean safe known trusted harmless false ruled
-    excluded exclude exclusions ignored ignore filtered rejected discarded dismissed removed
-    skipped unrelated irrelevant unconfirmed unverified allowlist allowlisted whitelist whitelisted
-    allowed noise internal victim
+    not no non never without benign legitimate legit clean good safe trusted harmless false negative
+    expected other decoy decoys ruled excluded exclude exclusions ignored ignore filtered rejected
+    discarded dismissed removed skipped unrelated irrelevant unconfirmed unverified allowlist
+    allowlisted whitelist whitelisted allowed noise
     """.split()
 )
 # The kinds where an untyped cell is read as an address, a name or a URL: a
@@ -3023,8 +3028,9 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     Only an artifact of a keeping kind keeps anything: ``endpoints``,
     ``network``, ``iocs``, ``c2`` and their plain spellings, and a kind whose
     words say the same (:func:`_keeps_values`), read only where a row types
-    its value. A table of what a note says labels its rows in words of its
-    own, so a cell of one that is a whole URL is read as that. A row has at most one
+    its value. A table of notes labels its rows in words of its own, which type
+    nothing: a cell of one that is a whole URL is read, and a typed row only
+    where the kind says besides that it lists indicators. A row has at most one
     type cell: the column a heading names ``type``, or else the first cell that
     names a type ("C2 domain", "IP Address", "ip:port" included). A type
     applies to one value cell only — the heading's value column, or the cell
@@ -3038,31 +3044,35 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
     kind = _kind_of(artifact)
     if not _keeps_values(kind):
         return []
-    by_form = kind not in _KEEPING_KINDS and bool(_kind_words(kind) & _NOTE_WORDS)
-    return _network_values_in(artifact, kind in _BARE_VALUE_KINDS, whole_urls=by_form)
+    words = _kind_words(kind)
+    return _network_values_in(
+        artifact,
+        kind in _BARE_VALUE_KINDS,
+        typed=kind in _KEEPING_KINDS or bool(words & _INDICATOR_WORDS),
+        whole_urls=kind not in _KEEPING_KINDS and bool(words & _NOTE_WORDS),
+    )
 
 
 def typed_rows_not_kept(kind: Any, rows: list[list[str]], columns: list[str]) -> int:
-    """How many rows of an analyst's table type a network value no reader keeps.
+    """How many rows of an analyst's table type a network value the words of its kind keep unread.
 
-    ``0`` for a table whose kind lists indicators: its values reach the IOC
-    table, where the publish rule answers each.
+    ``0`` for a table whose kind lists indicators: its typed rows are read
+    (:func:`kept_network_values`).
     """
-    if _keeps_values(artifact_kind(kind)):
-        return 0
+    tables = [SimpleNamespace(kind=kind, rows=[row], columns=columns) for row in rows]
     return sum(
-        bool(_network_values_in(SimpleNamespace(rows=[row], columns=columns), False))
-        for row in rows
+        bool(_network_values_in(table, False)) and not kept_network_values(table)
+        for table in tables
     )
 
 
 def _network_values_in(
-    artifact: Any, bare: bool, *, whole_urls: bool = False
+    artifact: Any, bare: bool, *, typed: bool = True, whole_urls: bool = False
 ) -> list[tuple[str, str]]:
-    """The network values a table's rows type, by :func:`kept_network_values`'s rules.
+    """The network values a table's rows hold, by :func:`kept_network_values`'s rules.
 
-    ``bare`` reads the untyped cells too, ``whole_urls`` those of them that
-    are a URL with its scheme.
+    ``typed`` reads the value a row types, ``bare`` the untyped cells too, and
+    ``whole_urls`` those of them that are a URL with its scheme.
     """
     rows = _rows_of(artifact)
     single = getattr(artifact, "value", None)
@@ -3093,16 +3103,16 @@ def _network_values_in(
                 value_at = type_at - 1 if type_at > 0 else None
         if word in _OTHER_TYPES:
             continue
-        hint = _TYPE_ALIASES.get(word) if word else None
+        hint = _TYPE_ALIASES.get(word) if word and typed else None
         if hint is not None and value_at is not None:
-            typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            if not typed and headed is None and type_at and value_at == type_at + 1:
+            found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            if not found and headed is None and type_at and value_at == type_at + 1:
                 # Value first, a note after the type ("relay.top", "domain",
                 # "C2"): the cell after the type is no value of it, so the
                 # value is the one before.
                 value_at = type_at - 1
-                typed = _of_kind(cell_network_values(row[value_at], hint), hint)
-            _keep(typed)
+                found = _of_kind(cell_network_values(row[value_at], hint), hint)
+            _keep(found)
         if whole_urls and hint is None:
             for cell in row:
                 if "://" in cell:

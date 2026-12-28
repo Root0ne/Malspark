@@ -33,8 +33,8 @@ before the report's prose is written, and stored on the report
 * **Capture**: the window and packet count of the capture an entry of the
   declared kind ``pcap`` read.
 * **Tables not read**: each analyst's table that types addresses, names or URLs
-  while its kind lists no indicators, by its kind and how many of its rows do
-  (``ledger_projection.typed_rows_not_kept``).
+  and that the words of its kind keep from being read as indicators, by its
+  kind and how many such rows it has (``ledger_projection.typed_rows_not_kept``).
 * **Open questions**: each one filed, with the listings of the routines it
   names; a question every routine of which has listed code is marked so, and
   "after it was filed" where each listing came after its analyst's last entry.
@@ -234,7 +234,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
 
 
 def _tables_not_read(report: MalwareReport) -> list[InventoryTable]:
-    """Each analyst's table that types network values and is of a kind no reader keeps."""
+    """Each analyst's table that types network values the words of its kind keep unread."""
     from malspark.reporting.ledger_projection import typed_rows_not_kept
     from malspark.reporting.ledger_report import artifact_sections, listed_headings, listed_rows
 
@@ -735,8 +735,8 @@ def _tables_row(inv: LimitationInventory, name: Callable[[str], str]) -> list[In
     return [
         InventoryRow(
             TABLES,
-            "Analysts' tables of addresses, names or URLs not read as indicators, since "
-            f"their kind lists none: {listed}.",
+            "Analysts' tables of addresses, names or URLs not read as indicators, by the words "
+            f"of their kind: {listed}.",
             printed=True,
         )
     ]

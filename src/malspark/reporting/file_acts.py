@@ -12,7 +12,8 @@ of the file, or speaks both ways, the name stays
   a process outside the sample's tree.
 * **Listed as dropped or written.** The lists state no act. A file on one stays
   where it was opened besides; a renaming or a change by a process of the
-  sample's tree refuses it.
+  sample's tree refuses it. A sandbox's words that such a process wrote a file
+  list it too, and a row that names no folder is the file of that name.
 * **One content in several folders** under one name is a new file whatever
   stands beside it: a changed original keeps a content of its own.
 * **An ending the run appended.** A name with an ending that many recorded
@@ -37,14 +38,9 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, Literal, NamedTuple
 
-from malspark.analysis.appended_endings import (
-    AppendedEndings,
-    appended_ending,
-    endings_of,
-    last_component,
-)
+from malspark.analysis.appended_endings import AppendedEndings, endings_of, last_component
 
-FileAct = Literal["created", "changed", "renamed", "opened"]
+FileAct = Literal["created", "written", "changed", "renamed", "opened"]
 
 # The words a sandbox says each act of a file in, read as whole words.
 _RENAMED = frozenset({"rename", "renamed", "renames", "renaming", "move", "moved", "moves"})
@@ -55,6 +51,7 @@ _CHANGED = frozenset(
     }
 )  # fmt: skip
 _CREATED = frozenset({"create", "created", "creates", "creation", "drop", "dropped", "drops"})
+_WRITTEN = frozenset({"write", "writes", "writing", "written", "wrote"})
 _OPENED = frozenset({"open", "opened", "opens", "read", "reads"})
 _FILE_WORDS = frozenset({"file", "files"})
 # Words beside which none of the above says what was done with the file: an act
@@ -64,8 +61,8 @@ _NOT_THE_ACT = frozenset(
     {
         "not", "no", "never", "without", "failed", "fails", "cannot", "denied", "attempt",
         "attempts", "attempted", "tries", "tried", "permission", "permissions", "attribute",
-        "attributes", "timestamp", "timestamps", "association", "associations", "owner",
-        "ownership",
+        "attributes", "time", "times", "timestamp", "timestamps", "association", "associations",
+        "owner", "ownership",
     }
 )  # fmt: skip
 _WORD_RE = re.compile(r"[A-Za-z]+")
@@ -92,8 +89,9 @@ def file_act(*said: Any) -> FileAct | None:
     ``said`` are the texts beside the value (a description, an event's name).
     Only words that speak of a file are read, whole: an API's name is one word
     and says neither whether it opened a file or made one. Words that say a
-    creation and another act both, or that the act was not done, say none; a
-    file opened read-only was not changed. Linear.
+    creation and a change or a renaming both, or that the act was not done, say
+    none; a file opened read-only was not changed, and one opened and written
+    to was written. Linear.
     """
     words: set[str] = set()
     for text in said:
@@ -107,6 +105,8 @@ def file_act(*said: Any) -> FileAct | None:
         return "renamed"
     if words & _CHANGED and not {"read", "only"} <= words:
         return "changed"
+    if words & _WRITTEN:
+        return "written"
     return "opened" if words & _OPENED else None
 
 
@@ -168,15 +168,18 @@ def _paths_of(row: Mapping[str, Any]) -> list[str]:
 
 
 class _File(NamedTuple):
-    """A recorded path: as folded text, and where it lies."""
+    """A recorded path: as folded text, where it lies, and whether it is whole, its root named."""
 
     text: str
     place: _Place
+    whole: bool
 
 
 def _file(path: str) -> _File:
-    folded = _folded(path)
-    return _File(folded if folded.startswith("\\") else "\\" + folded, _place(path))
+    folded, place = _folded(path), _place(path)
+    if folded.startswith("\\"):
+        return _File(folded, place, True)
+    return _File("\\" + folded, place, bool(place.volume))
 
 
 @dataclass(frozen=True)
@@ -196,9 +199,10 @@ def file_record(report: Any) -> FileRecord:
     """Read ``report``'s rows of files: a signature's indicators, the dropped and written files.
 
     A creation counts unless its process is stated outside the sample's tree;
-    any other act, which speaks against a name, only where its process is
-    stated inside it.
+    any other act only where its process is stated inside it.
     """
+    from malspark.reporting.ledger_projection import marks_of
+
     dynamic = getattr(report, "dynamic", None)
     acts: list[tuple[_File, FileAct]] = []
     for record in getattr(dynamic, "indicator_records", None) or ():
@@ -221,11 +225,12 @@ def file_record(report: Any) -> FileRecord:
         digest = str(row.get("sha256") or "").strip().lower()
         if not digest or digest == _EMPTY_SHA256:
             continue
-        for run in _detonations(row):
+        for mark in marks_of(row):
             for one in files:
-                folder, _, name = one.place.path.rpartition("\\")
-                held = folders.setdefault((name, digest, run), set())
-                held.add(_Place(one.place.volume, folder))
+                folder, inside, name = one.place.path.rpartition("\\")
+                if inside:  # a name alone says no folder
+                    held = folders.setdefault((name, digest, mark.detonation), set())
+                    held.add(_Place(one.place.volume, folder))
     # A sandbox that keeps the files it saw written names them twice.
     dropped = {one.place.path for one in listed}
     for path in getattr(dynamic, "listed_writes", None) or ():
@@ -241,26 +246,25 @@ def file_record(report: Any) -> FileRecord:
     )
 
 
-def _detonations(row: Mapping[str, Any]) -> list[str]:
-    """The detonations a file's row is marked with, ``""`` for a row that carries no mark."""
-    marks = [mark for mark in row.get("observed_in") or () if isinstance(mark, Mapping)]
-    return [str(mark.get("detonation") or "") for mark in marks] or [""]
-
-
 def _acts_on(record: FileRecord, path: str, element: str) -> tuple[set[FileAct], bool]:
-    """The acts recorded of the file ``path`` names, and whether a list holds it.
+    """The acts recorded of the file ``path`` names, and whether it is listed as written.
 
     A path with its root is that file alone. A name without one is every file
-    a rule over ``element`` (the end of a path) would match.
+    a rule over ``element`` (the end of a path) would match. A listed row
+    without one is the file whose path ends so; words that a file was written
+    list the one path they are said of.
     """
-    place = _place(path)
-    whole = bool(place.volume) or place.path.startswith("\\")
+    this = _file(path)
     wanted = _folded(element)
 
     def _is_it(one: _File) -> bool:
-        return _one_place(one.place, place) if whole else one.text.endswith(wanted)
+        return _one_place(one.place, this.place) if this.whole else one.text.endswith(wanted)
 
-    return {act for one, act in record.acts if _is_it(one)}, any(map(_is_it, record.listed))
+    def _lists_it(one: _File) -> bool:
+        return _is_it(one) or (not one.whole and this.text.endswith(one.text))
+
+    acts = {act for one, act in record.acts if _is_it(one)}
+    return acts, "written" in acts or any(map(_lists_it, record.listed))
 
 
 def never_matched_on(report: Any, record: FileRecord, path: str) -> str:
@@ -273,7 +277,7 @@ def never_matched_on(report: Any, record: FileRecord, path: str) -> str:
         return ""
     # An ending none of the counted files carries may be the sample's own
     # choice, which a recorded creation says.
-    if not record.endings.counts[appended_ending(path)]:
+    if not record.endings.counts[record.endings.of(path)]:
         acts, _listed = _acts_on(record, path, "\\" + last_component(path))
         if "created" in acts:
             return ""
@@ -304,10 +308,11 @@ def left_out_of_file_events(report: Any, record: FileRecord, path: str, element:
 
 
 def seen_only_in_a_detonation(report: Any) -> Callable[[Any], bool]:
-    """Whether every entry behind an IOC-table row is a sandbox's record of a run, asked by row.
+    """Whether only a detonation showed an IOC-table row's value, asked by row.
 
-    ``False`` where the row names no entry: nothing then says where the value
-    was read. The evidence index is read once.
+    So where every entry behind it is a sandbox's record of a run. A row that
+    names no entry says it by its source: the sandbox's record brought it, or
+    nothing tells where the value was read. The evidence index is read once.
     """
     from malspark.analysis.detonation_reads import own_detonation_read
 
@@ -315,9 +320,9 @@ def seen_only_in_a_detonation(report: Any) -> Callable[[Any], bool]:
 
     def _asked(row: Any) -> bool:
         behind = [index[ref] for ref in getattr(row, "evidence_ids", None) or () if ref in index]
-        return bool(behind) and all(
-            entry.observed_in or own_detonation_read(entry) for entry in behind
-        )
+        if not behind:
+            return bool(getattr(row, "source", None) == "sandbox")
+        return all(entry.observed_in or own_detonation_read(entry) for entry in behind)
 
     return _asked
 

@@ -456,16 +456,19 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `kept_by` (the analysts whose artifact lists the value) and `mentioned_by`
   (an analyst's claim holding the value). A value is listed by an analyst's
   artifact (`ledger_projection.kept_network_values`) of a keeping kind only — `endpoints`, `network`, `iocs`, `c2` and their plain
-  spellings (`network_iocs`, `c2_endpoints`, `indicators`), and any kind whose
-  words say the same (`ioc`, `indicator`, `c2`, `endpoint`, `contact`,
-  `address`, `url`, `domain` or their plurals, or a `note`'s table, joined by
-  `_`, `-` or a space), read only where a row types its value, a note's also
-  where a cell is a whole URL. A kind whose words say that the table copies
-  observed traffic (`observed`, `seen`, `contacted`, `traffic`, `dns`,
-  `sandbox`) or that its values are no indicators (`not`, `benign`, `excluded`,
-  `ignored`, `false`) keeps nothing, whatever its other words are. A table that types addresses, names or URLs and is
-  still not read is named in section 11 with its kind and how many of its rows
-  type one (`LimitationInventory.tables_not_read`). A row has one type
+  spellings (`network_iocs`, `c2_endpoints`, `indicators`). Any other kind is
+  read by its words, joined by `_`, `-` or a space, and lists a value only where
+  an answer of the run holds it (`ledger_projection.tool_sightings`): any other
+  gets no row from its table and is asked of no outside source. A word that
+  names indicators (`ioc`, `indicator`, `c2`, `endpoint`, `contact`, `address`,
+  `url`, `domain` or their plurals) has the rows read that type their value, and
+  `note` or `notes` the cells that are a whole URL. A kind whose words say that
+  the table copies observed traffic (`observed`, `seen`, `contacted`, `traffic`,
+  `dns`, `sandbox`) or that its values are no indicators (`not`, `benign`,
+  `expected`, `negative`, `decoy`, `other`, `excluded`, `ignored`) keeps nothing,
+  whatever its other words are. A table with typed addresses, names or URLs that
+  the words of its kind keep from being read is named in section 11 with that
+  kind and how many such rows it has (`LimitationInventory.tables_not_read`). A row has one type
   cell: the column a heading names `type`, or else the first short cell (at
   most three words; a longer one is a note) naming a type, read by its last
   word with a `:port` taken off ("C2 domain" is `domain`, "ip:port" is `ip`).
@@ -925,8 +928,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   It is left out where a process of the sample's tree is recorded to have
   renamed the file or opened it for modification or changed it; where the tree
   only opened it and no list of dropped or written files holds it
-  (`DynamicBehavior.listed_writes`); and where at least ten recorded files
-  carry its ending behind a complete name. A recorded creation admits it
+  (`DynamicBehavior.listed_writes`; the sandbox's words that the tree wrote to
+  that path list it too, and a listed row without a folder is the file of that
+  name); and where at least ten recorded files carry its ending behind a
+  complete name. A recorded creation admits it
   whatever else is recorded, and so does one content under one name in several
   folders of one detonation (a drive's path and the device's are one folder, as
   are two guest users'), except for a name with such an ending. The files left
@@ -936,8 +941,7 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`analysis.appended_endings`), is in no Sigma selection and is no YARA
   string; a YARA string of a file only a detonation showed is taken out when
   the draft's check scans the sample and does not find it, the next published
-  value taking its place until none is missing, and the draft's closing comment
-  counts them. A draft is tagged
+  value taking its place, and the draft's closing comment counts them. A draft is tagged
   only with the techniques whose evidence quotes or roots name a selected
   value (`delimited_in`, a code mark read as a quote), and the tactics of
   their published cells. With no value left the report records why
@@ -1148,7 +1152,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   drafts off the event loop). The draft itself is never scanned: its
   `N of them` lists every match up to the engine's limit of a million per
   string, which a sample repeating a published name could turn into
-  gigabytes; a probe string stops at its first match. The rule's record
+  gigabytes; a probe string stops at its first match. The scan also asks, one
+  probe rule each, for the published values that may take the place of a file
+  name only a detonation showed. Where the sample lacks a string of that sort,
+  the draft is made once more without those it lacks and scanned within what is
+  left of the same budget: two scans for any number of names. Where the second
+  gives no answer, the record states what the first one found and the draft's
+  closing comment says so. The rule's record
   carries `matches_sample` (the whole-condition reporter's answer),
   `matched_by` (the clauses whose reporters held, in the draft's order, empty
   when none did) and `sample_strings` (each string with the offset of its

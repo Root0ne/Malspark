@@ -5,7 +5,9 @@ of them or each its own. Read from the names alone: how many files carry one,
 how many different ones there are and how often the most frequent occurs. The
 dropped-files answer says it in one line before its rows, over the whole list
 whatever page is shown, and the pack's line says it too. An ordinary file
-type's extension is no appended ending.
+type's extension is no appended ending. One found behind a known type is
+counted behind every other type too, and so is one like them where the files
+got different ones: no list of types is complete.
 
 Every value is synthetic.
 """
@@ -26,6 +28,7 @@ from malspark.pipeline.triage_pack import _sandbox_dropped
 from malspark.providers.sandbox_tools import sandbox_dropped_files
 
 OWN = [f"C:\\Data\\example{n}.docx.q{n:03d}zx" for n in range(12)]
+LETTERS = [f"C:\\Data\\example{n}.docx.{'abcdefghijkl'[n]}qzxwv" for n in range(12)]
 ONE = [f"C:\\Data\\example{n}.docx.qzxwvu" for n in range(12)]
 PLAIN = ["C:\\Data\\readme.txt", "C:\\Data\\setup.exe"]
 
@@ -44,6 +47,9 @@ PLAIN = ["C:\\Data\\readme.txt", "C:\\Data\\setup.exe"]
         ("report.docx.", ""),
         ("/usr/lib/libexample.so.1", ""),
         ("access.log.12", ""),
+        ("server.key.qzxw", "qzxw"),
+        ("example.ini.old", "old"),
+        ("example.old", ""),
         ("Example.Service.Helper", ""),
         ("com.example.agent.plist", ""),
         ("example.timer.service", ""),
@@ -85,6 +91,69 @@ class TestWhatIsSaid:
     def test_an_ending_of_other_characters_is_counted_and_not_named(self) -> None:
         said = endings_of([f"a{n}.docx.x`y" for n in range(10)]).sentence()
         assert "`" not in said and said.endswith("one ending, common to all of them")
+
+
+class TestAnEndingBehindATypeNoListKnows:
+    @pytest.mark.parametrize("inner", ["data", "kdbx", "wprp"])
+    @pytest.mark.parametrize("known", [OWN, ONE])
+    def test_it_is_counted_where_a_known_type_carries_it(
+        self, inner: str, known: list[str]
+    ) -> None:
+        unknown = [name.replace(".docx.", f".{inner}.") for name in known]
+        said = endings_of([*known, *unknown, *PLAIN])
+
+        assert (said.files, said.carrying) == (26, 24)
+        assert len(said.counts) == len(endings_of(known).counts)
+        assert said.differs(unknown[0]) is (known is OWN)
+
+    @pytest.mark.parametrize(
+        ("known", "name"),
+        [
+            (OWN, "cache7731.data.q777zx"),
+            (OWN, "cache7731.data.007700"),
+            (OWN, "cache7731.docx.007700"),
+            (LETTERS, "cache7731.data.zqzxwv"),
+        ],
+    )
+    def test_one_of_its_own_is_counted_where_the_files_got_different_ones(
+        self, known: list[str], name: str
+    ) -> None:
+        assert endings_of([*known, name]).carrying == 13
+        assert endings_of(known).differs(name)
+        assert endings_of([*ONE, name]).carrying == 12
+        assert not endings_of([*ONE, name]).shares(name)
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            "Example7731.Service.Helper",
+            "com.example.agent",
+            "/usr/lib/libexample.so.1",
+            "example.log.20261228",
+            "example.tar.gz",
+            "example.final.docx",
+            "example.x64.exe",
+            "example.data",
+            "q001zx",
+        ],
+    )
+    @pytest.mark.parametrize("known", [OWN, LETTERS, ONE])
+    def test_an_ordinary_name_beside_them_is_not(self, name: str, known: list[str]) -> None:
+        said = endings_of([*known, name])
+
+        assert said.carrying == 12
+        assert not said.differs(name) and not said.shares(name)
+
+    @pytest.mark.parametrize("ending", ["lock", "key", "old", "part"])
+    def test_a_type_many_files_carry_behind_a_whole_name_is_appended(self, ending: str) -> None:
+        names = [f"C:\\Data\\example{n}.docx.{ending}" for n in range(40)]
+
+        assert endings_of([*names, *PLAIN]).sentence() == (
+            "40 of the 42 files listed carry an ending appended to a complete file name: one "
+            f"ending (.{ending}), common to all of them"
+        )
+        assert endings_of(names).shares(names[0])
+        assert not endings_of([*names[:1], *PLAIN]).shares(names[0])
 
 
 class TestTheDroppedFilesAnswer:
