@@ -499,9 +499,12 @@ test.describe("Settings → Configuration (admin)", () => {
 
     await importButton.click();
     await expect.poll(() => importBody).not.toBeNull();
+    // The preview was made with no saved value of the key: the import says so, and the
+    // API refuses it (409) where one was saved since.
     expect(importBody).toEqual({
       format: "malspark-settings/1",
       values: { "core.negotiation.max_iterations": 9 },
+      versions: { "core.negotiation.max_iterations": null },
     });
     await expect(dialog.getByText(/Applied 1 setting/)).toBeVisible();
   });
