@@ -76,7 +76,7 @@ LOOKUP_UNREAD = (
 )
 
 # How an agent read the function index itself, where the pack's own entry keeps no rows.
-AGENT_READ_IT = "the index was {how}"
+AGENT_READ_IT = "{whose} was {how}"
 
 RUN_STATE_BEGIN = "=== RUN STATE (derived from the ledger; regenerated each turn) ==="
 RUN_STATE_END = "=== END RUN STATE ==="
@@ -342,7 +342,7 @@ def _lines(
                 index.id,
                 index.structured,
                 dropped=index.truncated,
-                read_again="" if _index_rows_held(index) else index_read_again(rows, pack),
+                read_again="" if _index_rows_held(index) else index_read_again(rows, pack, index),
             )
         )
     # A call that was never made — a skipped lookup, a step after the budget,
@@ -380,11 +380,12 @@ def _index_rows_held(entry: LedgerEntry) -> bool:
     return isinstance(data, Mapping) and isinstance(data.get("rows"), list) and not entry.truncated
 
 
-def index_read_again(rows: Any, pack: list[LedgerEntry]) -> str:
+def index_read_again(rows: Any, pack: list[LedgerEntry], index: LedgerEntry) -> str:
     """How the run's agents read a function index of the sample themselves, ``""`` where
     none did: the entries, who read them, whole or in part, in what form and what that form
-    lacks (``analysis.function_index_reads``)."""
-    from malspark.analysis.function_index_reads import INDEX_KIND, index_reads
+    lacks (``analysis.function_index_reads``). An index whole for their answers alone, where
+    the pack's entry (``index``) states more routines or holds others, is said to be theirs."""
+    from malspark.analysis.function_index_reads import ANSWERS_INDEX, INDEX_KIND, index_reads
     from malspark.reporting.ledger_entities import about_the_sample
 
     asked: list[LedgerEntry] = []
@@ -394,7 +395,13 @@ def index_read_again(rows: Any, pack: list[LedgerEntry]) -> str:
         # A row that is no ledger entry was logged and left out by ``pack_entries``.
         with suppress(ValidationError):
             asked.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
-    return index_reads(asked, about_the_sample(lambda: pack)).said() if asked else ""
+    reads = index_reads(asked, about_the_sample(lambda: pack))
+    how = reads.said()
+    if not how:
+        return ""
+    held = index.structured if isinstance(index.structured, Mapping) else {}
+    theirs = reads.complete() and not reads.covers(held.get("rows"), held.get("total"))
+    return AGENT_READ_IT.format(whose=ANSWERS_INDEX if theirs else "the index", how=how)
 
 
 def index_read_line(rows: Any, pack: list[LedgerEntry]) -> str:
@@ -403,8 +410,8 @@ def index_read_line(rows: Any, pack: list[LedgerEntry]) -> str:
     index = next((entry for entry in reversed(pack) if renderer_of(entry) == INDEX_RENDERER), None)
     if index is None or _index_rows_held(index):
         return ""
-    how = index_read_again(rows, pack)
-    return f"function index, beside [{index.id}]: {AGENT_READ_IT.format(how=how)}" if how else ""
+    how = index_read_again(rows, pack, index)
+    return f"function index, beside [{index.id}]: {how}" if how else ""
 
 
 def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_again: str = "") -> str:
@@ -415,7 +422,7 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
     ``no:`` and why, and still where the whole index is served. How an agent read the
     index itself (``read_again``) is said wherever the entry does not keep its rows whole.
     """
-    again = f" {AGENT_READ_IT.format(how=read_again)};" if read_again else ""
+    again = f" {read_again};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
     if dropped and not isinstance(rows, list):
         return (

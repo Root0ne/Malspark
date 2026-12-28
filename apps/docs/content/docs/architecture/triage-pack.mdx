@@ -375,12 +375,17 @@ is whole only when as many distinct routines were read as the answer states it
 lists, so `total` must be the index's own number of routines holding artefacts,
 never the number a page or a filter returned. An answer proves nothing whole
 when it says itself that it is a page or a cut (`truncated`, `next_offset`, a
-page number, a `total_matched`, `returned` or `total_count` that differs from
-`total`), when it holds a routine's line the platform cannot read, or when it
+page number, a `total_matched` or `returned` that differs from `total`), when it
+states a `total_count` other than `total` (which may count the program's
+functions, so it does not say the index lists others), when it holds a routine's line the platform cannot read, or when it
 was asked for with a filter or a start the platform knows by name (`query`,
 `filter`, `pattern`, `offset`) or a limit it reached. Where an answer or the
-pack's entry states more routines than were read, a name is denied only among
-the routines read. Where two answers list different routines, or different calls
+pack's entry states more routines than were read, or an answer holds a line the
+platform cannot read, a name is denied only among the routines read, and an index
+whole for its own answers alone is said to be theirs. An answer no routine can be
+read from is named beside the ones that were read. An import is one name in every
+spelling: with its library or without, by ordinal (`#115`, `Ordinal_115`), and
+with an import slot's or a calling convention's marks (`__imp_Name`, `_Name@8`). Where two answers list different routines, or different calls
 in one routine, both are read and each call is cited to the answer that lists
 it; this holds beside the pack's own whole rows too, so a call one answer lists
 is never said to be listed nowhere. The writer's line is left out where its

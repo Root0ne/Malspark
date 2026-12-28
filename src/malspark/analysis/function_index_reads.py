@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import Any
@@ -56,11 +56,15 @@ from malspark.tools.artefact_index import (
 from malspark.utils.written_forms import pack_escaped, pack_reads
 
 __all__ = [
+    "ANSWERS_INDEX",
     "INDEX_KIND",
     "STRINGS_COUNTED",
     "IndexRead",
     "IndexReads",
     "index_reads",
+    "library_stem",
+    "name_key",
+    "plain_name",
     "table_row",
     "unlisted",
 ]
@@ -83,6 +87,9 @@ OTHER_FORM = "its answer is in a form the platform reads no routines from"
 # What a routine does with an API its row names, as :func:`unlisted` keeps it apart.
 CALLS = "calls"
 
+# Whose index was read whole where the pack's entry states more routines, or holds others.
+ANSWERS_INDEX = "the index agents asked for"
+
 # The key a row read from a text line holds its number of strings under.
 STRINGS_COUNTED = "strings_counted"
 
@@ -94,7 +101,10 @@ _NAME_CHARS = 60
 _NAME_KEYS = {"slot_calls": CALLS, "imports": CALLS, "resolved": "resolves"}
 # Counts of rows an answer may state beside its ``total``: one that differs says
 # the answer holds a part.
-_ROW_COUNTS = ("total_matched", "matched", "returned", "total_count", "totalCount")
+_ROW_COUNTS = ("total_matched", "matched", "returned")
+# Counts that may be of every function of the program, not of the index's rows: a larger
+# one proves nothing whole, and does not say the index lists others.
+_WIDER_COUNTS = ("total_count", "totalCount")
 # The most a count can be: past it a number is no count of anything in a file.
 _MOST = 1 << 63
 
@@ -116,6 +126,9 @@ _STRINGS = re.compile(
     r"(?:, (\d{1,9}) plain strings? \([^()]*+\))?+; "
 )
 _QUOTED_NAME = re.compile(_QUOTED)
+# A name with its calling convention written on it, and an import by its ordinal.
+_CONVENTION = re.compile(r"[_@]?([A-Za-z_]\w*+)@\d{1,5}")
+_ORDINAL = re.compile(r"(?:#|ordinal_)0*(\d{1,5})", re.IGNORECASE)
 # What follows the artefacts in every row; a line without it was cut.
 _RELATED = re.compile(r"called by \d{1,9}, calls \d{1,9} functions?(?:;|\Z)")
 
@@ -132,8 +145,12 @@ class IndexRead:
     # Routines the answer gave that hold nothing of their own.
     bare: frozenset[int] = frozenset()
     total: int | None = None
-    # The most routines any of the answer's counts states, 0 where it states none.
+    # The most routines any of the answer's counts states, 0 where it states none, and the
+    # most its counts of the index's own rows do.
     stated: int = 0
+    lists: int = 0
+    # Whether a line of it is a routine's and could not be read.
+    odd: bool = False
     # Whether the answer says itself that it is a part, and whether its count of
     # rows can prove an index whole (:func:`_extent`).
     part: bool = False
@@ -204,10 +221,11 @@ class IndexReads:
             adds = [unlisted(at, row, seen) is not None for at, row in read.rows.items()]
             if read.entry in first or any(adds):
                 used.append(read)
-        # Every answer that states more routines than were read is named with those read.
+        # Every answer that states more routines than were read, or holds a routine's line
+        # that could not be read, is named with those read.
         named = {read.entry for read in used}
         known = len(_routines_of(used))
-        used.extend(r for r in self.read if r.entry not in named and r.stated > known)
+        used.extend(r for r in self.read if r.entry not in named and (r.stated > known or r.odd))
         return tuple(used)
 
     def whole(self) -> tuple[IndexRead, ...]:
@@ -218,16 +236,24 @@ class IndexReads:
     def used(self) -> tuple[IndexRead, ...]:
         """The answers a reader takes rows from: the whole ones first, then each that lists a
         routine or a name those before it do not, and each that states more routines than all
-        of them list; every one where none is whole."""
+        of them list or holds a line that could not be read; every one where none is whole."""
         return self._used
 
     def complete(self) -> bool:
         """Whether every index a reader takes rows from is proven whole, and no answer
-        states more routines than were read."""
+        states more routines than were read or holds a line that could not be."""
         known = len(_routines_of(self._used))
         return bool(self._used) and all(
-            read.index in self._whole and read.stated <= known for read in self._used
+            read.index in self._whole and read.stated <= known and not read.odd
+            for read in self._used
         )
+
+    def covers(self, rows: Any, stated: Any) -> bool:
+        """Whether the routines read hold every one of ``rows`` (the pack's own, by their
+        addresses) and as many as its index states."""
+        read = _routines_of(self._used)
+        held = {_address(r.get("function")) for r in rows or () if isinstance(r, Mapping)}
+        return held <= read and (_count(stated) or 0) <= len(read)
 
     def said(self, *, ids: bool = True) -> str:
         """How the index was read, by whom and what the form lacks; ``""`` where none was."""
@@ -250,11 +276,14 @@ class IndexReads:
             form = "as a table"
         if self.complete():
             how, others = "read whole", ""
-        elif any(read.stated > len(listed) for read in reads) or (
+        elif any(read.lists > len(listed) for read in reads) or (
             # What one page leaves out another may list, so only a page alone says it.
             len(reads) == 1 and reads[0].part
         ):
             how, others = "read in part", "; it lists others too"
+        elif (counted := max(read.stated for read in reads)) > len(listed):
+            how = "read"
+            others = f"; it counts {counted}, and whether it lists others is not known"
         else:
             how, others = "read", "; whether it lists others is not known"
         said = f"{how}{where} by {by}, {form} ({count}{others})"
@@ -314,12 +343,42 @@ def _listed(values: Iterable[str], mark: str = ", ") -> str:
     return f"{shown} and {len(every) - _NAMED} more" if len(every) > _NAMED else shown
 
 
-def name_key(name: Any) -> str:
-    """An API's name as names are compared: without its library, case aside."""
-    return str(name or "").rpartition("!")[2].strip().lower()
+def library_stem(library: Any) -> str:
+    """A library's name as libraries are compared: without ``.dll``, case aside."""
+    return str(library or "").strip().lower().removesuffix(".dll")
 
 
-def unlisted(at: int, row: Mapping[str, Any], seen: set[tuple[Any, ...]]) -> dict[str, Any] | None:
+def plain_name(name: Any, libraries: Container[str] = frozenset()) -> str:
+    """An API's name in the one spelling an import list and an index row share.
+
+    Without its library (``LIB.dll!Name``, and ``lib.Name`` where ``libraries`` holds the
+    library's :func:`library_stem`), without the marks of an import slot (``__imp_Name``)
+    and of a calling convention (``_Name@8``, ``@Name@8``), and an import by ordinal
+    (``#115``) as the import list writes it (``Ordinal_115``).
+    """
+    said = str(name or "").rpartition("!")[2].strip()
+    library, _, own = said.rpartition(".")
+    if own and library_stem(library) in libraries:
+        said = own
+    said = said.removeprefix("__imp_") or said
+    if convention := _CONVENTION.fullmatch(said):
+        said = convention.group(1)
+    if ordinal := _ORDINAL.fullmatch(said):
+        said = f"Ordinal_{ordinal.group(1)}"
+    return said
+
+
+def name_key(name: Any, libraries: Container[str] = frozenset()) -> str:
+    """An API's name as names are compared: in its one spelling, case aside."""
+    return plain_name(name, libraries).lower()
+
+
+def unlisted(
+    at: int,
+    row: Mapping[str, Any],
+    seen: set[tuple[Any, ...]],
+    libraries: Container[str] = frozenset(),
+) -> dict[str, Any] | None:
     """``row`` with the names ``seen`` does not hold for the routine at ``at``, ``None`` where
     it adds nothing; what it lists is ``seen`` from then on.
 
@@ -338,7 +397,7 @@ def unlisted(at: int, row: Mapping[str, Any], seen: set[tuple[Any, ...]]) -> dic
         for cell in cells if isinstance(cells, list) else ():
             if not isinstance(cell, Mapping):
                 continue
-            held = (at, does, name_key(cell.get("name")))
+            held = (at, does, name_key(cell.get("name"), libraries))
             if held not in seen:
                 seen.add(held)
                 kept.append(cell)
@@ -477,11 +536,13 @@ def _extent(entry: Any, data: Mapping[str, Any], form: str, given: int) -> tuple
     counts = [_count(data.get(key)) for key in _ROW_COUNTS]
     part = any(marks) and not reading.shortened
     proves = not (marks or reading.malformed or reading.page_unknown)
+    wider = [_count(data.get(key)) for key in _WIDER_COUNTS]
     if form == TABLE:
         differs = any(count is not None and count != total for count in counts)
         after = any(start > 0 for start, _top in (*reading.starts, *reading.block_starts))
         part = part or differs or after
         proves = proves and not _narrowed(args, given)
+        proves = proves and all(count is None or count == total for count in wider)
     return part, proves and not part
 
 
@@ -532,7 +593,9 @@ def _read(entry: Any) -> IndexRead | str:
         rows=rows,
         bare=bare,
         total=_count(data.get("total")),
-        stated=max(_count(data.get(key)) or 0 for key in ("total", *_ROW_COUNTS)),
+        stated=max(_count(data.get(key)) or 0 for key in ("total", *_ROW_COUNTS, *_WIDER_COUNTS)),
+        lists=max(_count(data.get(key)) or 0 for key in ("total", *_ROW_COUNTS)),
+        odd=odd,
         part=part,
         proves=proves and not odd,
         index=repr(

@@ -50,6 +50,8 @@ from malspark.analysis.function_index_reads import (
     STRINGS_COUNTED,
     IndexReads,
     index_reads,
+    library_stem,
+    plain_name,
     unlisted,
 )
 
@@ -182,6 +184,8 @@ class RunNames:
     strings_counted: dict[int, str] = field(default_factory=dict)
     rows_bare: dict[int, str] = field(default_factory=dict)
     bases: tuple[int, ...] = ()
+    # The libraries the sample's import lists name (``function_index_reads.library_stem``).
+    libraries: frozenset[str] = frozenset()
     # The text keys the index ties to each routine, in the order it lists them.
     texts_of: dict[int, list[str]] = field(default_factory=dict)
     # Each address a decoded row holds a text at, with the entries holding it, and every
@@ -226,7 +230,7 @@ class RunNames:
 
 
 def _api(names: RunNames, name: str) -> ApiHeld | None:
-    plain = str(name or "").rpartition("!")[2].strip()
+    plain = plain_name(name, names.libraries)
     if len(plain) < NAME_FLOOR:
         return None
     return names.apis.setdefault(plain.lower(), ApiHeld(name=plain))
@@ -355,7 +359,7 @@ def _index_read_again(names: RunNames, reads: IndexReads, stated: int) -> None:
         for at, listed in read.rows.items():
             routine = one_spelling(at, names.bases)
             rows.add(routine)
-            row = unlisted(routine, listed, seen)
+            row = unlisted(routine, listed, seen, names.libraries)
             if row is None:
                 continue
             names.row_entry.setdefault(routine, read.entry)
@@ -389,7 +393,7 @@ def _calls_listed_elsewhere(names: RunNames, reads: IndexReads) -> None:
     for read in others:
         for at, listed in read.rows.items():
             routine = one_spelling(at, names.bases)
-            row = unlisted(routine, listed, seen)
+            row = unlisted(routine, listed, seen, names.libraries)
             if row is not None:
                 calls = {key: row.get(key) for key in ("slot_calls", "imports")}
                 _named_in(names, routine, calls, read.entry)
@@ -441,6 +445,19 @@ def about_the_sample(pack: Callable[[], Iterable[Any]]) -> Callable[[Any], bool]
         return held[0]
 
     return lambda entry: _about_the_sample(entry, sample)
+
+
+def _libraries(entries: Iterable[Any], of_the_sample: Callable[[Any], bool]) -> frozenset[str]:
+    """The libraries the import lists of the sample name."""
+    found: set[str] = set()
+    for entry in entries:
+        data = getattr(entry, "structured", None)
+        rows = data.get("imports") if isinstance(data, Mapping) else None
+        if not isinstance(rows, list) or not getattr(entry, "ok", True):
+            continue
+        if of_the_sample(entry):
+            found.update(library_stem(row.get("dll")) for row in rows if isinstance(row, Mapping))
+    return frozenset(found - {""})
 
 
 def _format_rows(names: RunNames, entry: Any, data: Mapping[str, Any]) -> None:
@@ -547,13 +564,13 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     the sample (:func:`_about_the_sample`), and the strings rows placed in each file.
     ``bases`` are the image bases the run read, which an address is spelled by
     (``function_map.one_spelling``)."""
-    entries = list(entries)
-    names = RunNames(bases=tuple(bases))
-    # The sample's own file names by the pipeline's pack answers, read once.
-    of_the_sample = about_the_sample(lambda: pack_entries(entries))
-
     from malspark.analysis.evidence_roots import placed_texts
     from malspark.pipeline.triage_pack import pack_entries
+
+    entries = list(entries)
+    # The sample's own file names by the pipeline's pack answers, read once.
+    of_the_sample = about_the_sample(lambda: pack_entries(entries))
+    names = RunNames(bases=tuple(bases), libraries=_libraries(entries, of_the_sample))
 
     names.layouts, placed = placed_texts(entries)
     for text in placed:
@@ -568,8 +585,13 @@ def run_names(entries: Iterable[Any], bases: Sequence[int] = ()) -> RunNames:
     if not isinstance(data, Mapping) or found.index_cut:
         stated = data.get("total") if isinstance(data, Mapping) else None
         _index_read_again(names, reads, stated if isinstance(stated, int) else 0)
-    if any(read.stated > len(names.rows) for read in (*reads.read, *reads.listed)):
-        # Beside an answer that states more routines than were read no index is whole.
+    else:
+        # The pack's own rows are what was read; an answer no routine can be read from is
+        # named beside them.
+        names.index_reads = IndexReads(unread=reads.unread)
+    if any(read.stated > len(names.rows) or read.odd for read in (*reads.read, *reads.listed)):
+        # Beside an answer that states more routines than were read, or holds a routine's
+        # line that could not be, no index is whole.
         names.index_whole = False
     _calls_listed_elsewhere(names, reads)
     for entry in entries:
