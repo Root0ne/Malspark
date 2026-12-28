@@ -51,7 +51,7 @@ def _indicator_entry(entry_id: str = "ev_0007") -> LedgerEntry:
             "indicators": [
                 {
                     "signature": "Contacts a host",
-                    "process": {"id": "84", "image": "powershell.exe"},
+                    "process": {"id": "71", "image": "powershell.exe"},
                     "values": {"domain": NAME, "dst": ADDRESS},
                 }
             ],
@@ -256,7 +256,9 @@ def _live_document(indicator: dict[str, Any]) -> dict[str, Any]:
     live = Path(__file__).resolve().parents[2] / "fixtures" / "sandbox" / "triage_live"
     task = json.loads((live / "behavioral1.json").read_text(encoding="utf-8"))
     overview = json.loads((live / "overview.json").read_text(encoding="utf-8"))
-    (row,) = [s for s in task["signatures"] if s["name"] == "Suspicious use of WriteProcessMemory"]
+    (row,) = [
+        s for s in task["signatures"] if s["name"] == "Writes to the memory of another process"
+    ]
     row["indicators"] = [indicator]
     report = required_reader("triage").read(
         overview, provider="triage", task_id="s1", task_reports={"behavioral1": task}
@@ -267,7 +269,7 @@ def _live_document(indicator: dict[str, Any]) -> dict[str, Any]:
 class TestEveryViewOfTheIndicators:
     """The item reader and the paged call answer the same records, decided as none holds them."""
 
-    INDICATOR = {"procid": 84, "procid_target": 86, "dst": ADDRESS, "domain": NAME}
+    INDICATOR = {"procid": 71, "procid_target": 73, "dst": ADDRESS, "domain": NAME}
 
     def test_the_item_reader_s_answer(self) -> None:
         from malspark.providers.sandbox_tools import sandbox_items
@@ -289,7 +291,7 @@ class TestEveryViewOfTheIndicators:
         answer = sandbox_signatures(
             _live_document(self.INDICATOR),
             normalised_by=("triage", "triage", "tasks"),
-            signature="Suspicious use of WriteProcessMemory",
+            signature="Writes to the memory of another process",
         )
         report = _build([_entry("ev_0006", "sandbox_signatures", answer)])
 
@@ -387,7 +389,7 @@ def _one_indicator(values: dict[str, str], description: str) -> LedgerEntry:
             "indicators": [
                 {
                     "signature": "Contacts a host",
-                    "process": {"id": "84", "image": "powershell.exe"},
+                    "process": {"id": "71", "image": "powershell.exe"},
                     "values": values,
                 }
             ],

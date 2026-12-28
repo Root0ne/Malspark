@@ -7,8 +7,8 @@ each on a row of its own (``dns_request``/``dns_response``,
 Both fill the same model fields. A row of a kind the reader does not read is
 kept whole in a channel of its kind, so it is counted, never dropped.
 
-The live reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission (an archive holding a text file and a
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission (an archive holding a text file and a
 PowerShell script that starts cmd.exe); their DNS and HTTP rows are the guest's
 own certificate-revocation traffic.
 """
@@ -37,8 +37,8 @@ from tests.linear_cost import assert_scales
 
 FIXTURES = Path(__file__).resolve().parents[3] / "fixtures" / "sandbox"
 LIVE = FIXTURES / "triage_live"
-CRL = "http://c.pki.goog/r/r1.crl"
-CRL2 = "http://c.pki.goog/wr2/oBFYYahzgVI.crl"
+CRL = "http://crl.example.net/r/one.crl"
+CRL2 = "http://crl.example.net/sub/TwoPartList.crl"
 
 
 def _json(path: Path) -> Any:
@@ -71,11 +71,11 @@ def _bare(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: v for k, v in row.items() if k != "extra"} for row in rows]
 
 
-# The process facts of the live report's HTTP flow (32): procid 46, not listed.
-FLOW_32 = {
-    "procid": 46,
-    "pid": 2572,
-    "platform_process": "46",
+# The process facts of the live report's HTTP flow (22): procid 58, not listed.
+FLOW_22 = {
+    "procid": 58,
+    "pid": 2690,
+    "platform_process": "58",
     "process_not_listed": True,
     "platform_task": "behavioral1",
 }
@@ -105,18 +105,18 @@ class TestTheLiveGeneration:
     def test_the_dns_question_and_its_answers_are_one_request(self) -> None:
         report = _live()
         (request,) = report.network.dns_requests
-        assert request.questions == [{"request": "c.pki.goog", "type": "IN A"}]
-        assert request.answers == [{"data": "pki-goog.l.google.com"}, {"data": "172.217.76.94"}]
+        assert request.questions == [{"request": "crl.example.net", "type": "IN A"}]
+        assert request.answers == [{"data": "crl-alias.example.org"}, {"data": "198.51.100.94"}]
         # The exchange's own fields, as each of its rows names them; no process
         # facts: the flow it rode on is the guest's resolver.
-        assert request.extra == {"flow": 31, "index": 1}
-        assert report.network.domains == ["c.pki.goog"]
+        assert request.extra == {"flow": 21, "index": 1}
+        assert report.network.domains == ["crl.example.net"]
         dns = sandbox_document(report)["network"]["dns"]
         assert _bare(dns) == [
             {
-                "request": "c.pki.goog",
+                "request": "crl.example.net",
                 "type": "IN A",
-                "answers": [{"data": "pki-goog.l.google.com"}, {"data": "172.217.76.94"}],
+                "answers": [{"data": "crl-alias.example.org"}, {"data": "198.51.100.94"}],
             }
         ]
 
@@ -124,32 +124,32 @@ class TestTheLiveGeneration:
         report = _live()
         assert _bare(report.network.http) == [
             {
-                "host": "c.pki.goog",
-                "uri": "/r/r1.crl",
+                "host": "crl.example.net",
+                "uri": "/r/one.crl",
                 "method": "GET",
                 "status": 200,
                 "port": None,
                 "encrypted": False,
-                "user_agent": "Microsoft-CryptoAPI/10.0",
-                **FLOW_32,
+                "user_agent": "Example-Fetcher/1.0",
+                **FLOW_22,
             },
             {
-                "host": "c.pki.goog",
-                "uri": "/wr2/oBFYYahzgVI.crl",
+                "host": "crl.example.net",
+                "uri": "/sub/TwoPartList.crl",
                 "method": "GET",
                 "status": 200,
                 "port": None,
                 "encrypted": False,
-                "user_agent": "Microsoft-CryptoAPI/10.0",
-                **FLOW_32,
+                "user_agent": "Example-Fetcher/1.0",
+                **FLOW_22,
             },
         ]
         first, second = (row["extra"] for row in report.network.http)
-        assert (first["flow"], first["index"], first["request"]["url"]) == (32, 1, CRL)
-        assert (second["flow"], second["index"], second["request"]["url"]) == (32, 2, CRL2)
+        assert (first["flow"], first["index"], first["request"]["url"]) == (22, 1, CRL)
+        assert (second["flow"], second["index"], second["request"]["url"]) == (22, 2, CRL2)
         # Each answer stays with its request: the two answers' lengths differ.
-        assert "Content-Length: 993" in first["response"]["headers"]
-        assert "Content-Length: 107468" in second["response"]["headers"]
+        assert "Content-Length: 812" in first["response"]["headers"]
+        assert "Content-Length: 90210" in second["response"]["headers"]
 
     def test_no_request_row_of_the_live_report_is_left_unread(self) -> None:
         report = _live()
@@ -163,14 +163,14 @@ class TestTheLiveGeneration:
         assert all(SAMPLE_TREE_KEY not in row for row in report.network.http)
         flows = (*report.network.tcp, *report.network.udp)
         assert all(SAMPLE_TREE_KEY not in row for row in flows)
-        assert {row["procid"] for row in flows} == {36, 46}
+        assert {row["procid"] for row in flows} == {52, 58}
         assert all(row["process_not_listed"] is True for row in (*flows, *report.network.http))
 
     def test_a_request_on_a_flow_of_another_task_takes_nothing_from_it(self) -> None:
         one = _json(LIVE / "behavioral1.json")
         two = _json(LIVE / "behavioral2.json")
-        # The second task's requests name flow 32, which only the first task holds.
-        two["network"]["requests"] = [r for r in one["network"]["requests"] if r["flow"] == 32]
+        # The second task's requests name flow 22, which only the first task holds.
+        two["network"]["requests"] = [r for r in one["network"]["requests"] if r["flow"] == 22]
         report = _read(
             {
                 "behavioral1": {**one, "network": {**one["network"], "requests": []}},
@@ -218,12 +218,12 @@ class TestAMixedReport:
         report = _read({"behavioral1": live})
         assert [q["request"] for r in report.network.dns_requests for q in r.questions] == [
             "old.example",
-            "c.pki.goog",
+            "crl.example.net",
         ]
-        assert report.network.domains == ["old.example", "c.pki.goog"]
+        assert report.network.domains == ["old.example", "crl.example.net"]
         assert [row["host"] + row["uri"] for row in report.network.http] == [
-            "c.pki.goog/r/r1.crl",
-            "c.pki.goog/wr2/oBFYYahzgVI.crl",
+            "crl.example.net/r/one.crl",
+            "crl.example.net/sub/TwoPartList.crl",
             "old.example/gate.php",
         ]
 
@@ -283,7 +283,7 @@ class TestARowOfAnotherKind:
 class TestDownstream:
     def test_the_dns_name_and_the_url_reach_the_ledger_s_network_block(self) -> None:
         view = sandbox_network(sandbox_document(_live()))
-        assert [row["request"] for row in view["dns"]] == ["c.pki.goog"]
+        assert [row["request"] for row in view["dns"]] == ["crl.example.net"]
         entry = build_entry(
             entry_id="ev_0001",
             seq=1,
@@ -296,12 +296,12 @@ class TestDownstream:
         network = network_from_ledger([entry])
         assert network is not None
         domains = {d.fqdn: d for d in network.domains}
-        assert "c.pki.goog" in domains
-        assert "172.217.76.94" in domains["c.pki.goog"].resolved_ips
+        assert "crl.example.net" in domains
+        assert "198.51.100.94" in domains["crl.example.net"].resolved_ips
         urls = {u.url: u for u in network.urls}
         assert CRL in urls and CRL2 in urls
         assert urls[CRL].method == "GET"
-        assert domains["c.pki.goog"].source == "sandbox" and urls[CRL].source == "sandbox"
+        assert domains["crl.example.net"].source == "sandbox" and urls[CRL].source == "sandbox"
 
 
 class TestAnswersArePairedInOrder:

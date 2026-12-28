@@ -12,9 +12,10 @@ as observed from the sample, and the answer says whose it is. Where the report
 names no process, the value is decided as it is without one; where the
 sample's tree made it, it is published.
 
-The live reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission; their DNS and HTTP requests are the guest's
-own certificate-revocation traffic, made by processes the report does not list.
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission; their DNS and HTTP
+requests are the guest's own certificate-revocation traffic, made by processes
+the report does not list.
 """
 
 from __future__ import annotations
@@ -69,19 +70,24 @@ from tests.linear_cost import assert_scales
 
 LIVE = Path(__file__).resolve().parents[2] / "fixtures" / "sandbox" / "triage_live"
 SHA256 = "a" * 64
-CRL = "http://c.pki.goog/r/r1.crl"
-HOST = "c.pki.goog"
+CRL = "http://crl.example.net/r/one.crl"
+HOST = "crl.example.net"
+# The address the fixture's name resolves to is a documentation one, which no run
+# publishes; these tests read it as an address a run may publish.
+DOCUMENTED = "198.51.100.94"
+RESOLVED = "45.33.32.23"
 LAUNCHER = {
     "sample_member": "cmd.exe",
     "launcher_member": "launch.ps1",
     "script_host_images": ["powershell.exe", "pwsh.exe"],
-    "launcher_sha256": "aba6bd87cb5e4c8d594551ce5194d6a120ca721d85d766c0317598e0b5754a6e",
+    "launcher_sha256": "abfaf1c09ddb07bd63c59d064b7ebd192d0793956113816441d56277c8443775",
     "sample_sha256": "",
 }
 
 
 def _json(name: str) -> Any:
-    return json.loads((LIVE / name).read_text(encoding="utf-8"))
+    text = (LIVE / name).read_text(encoding="utf-8")
+    return json.loads(text.replace(DOCUMENTED, RESOLVED))
 
 
 def _sandbox(task: dict[str, Any], launcher: dict[str, Any] | None = None) -> SandboxReport:
@@ -159,36 +165,36 @@ class TestTheLiveReport:
         url = _answer(report, "url", CRL)
         assert url.startswith(
             "no: the publish rule counted its requests as made by a process the report does not "
-            "list (procid 46)"
+            "list (procid 58)"
         )
         # The name: its HTTP requests and the flow to the address it resolved
-        # to (procid 46), each named with its makers; the DNS lookup's flow is
-        # the resolver's (procid 36).
+        # to (procid 58), each named with its makers; the DNS lookup's flow is
+        # the resolver's (procid 52).
         host = _answer(report, "domain", HOST)
         assert host.startswith(
             "no: the publish rule counted its requests as made by a process the report does not "
-            "list (procid 46) and the flows to 172.217.76.94 (an address it resolved to) as made "
-            "by a process the report does not list (procid 46)"
+            f"list (procid 58) and the flows to {RESOLVED} (an address it resolved to) as "
+            "made by a process the report does not list (procid 58)"
         )
         # The rows stay, as recorded, with whose they are.
         (domain,) = [d for d in report.network.domains if d.fqdn == HOST]
         assert domain.sample_process_tree is False
-        assert domain.made_by is not None and domain.made_by.unlisted == ["procid 46"]
+        assert domain.made_by is not None and domain.made_by.unlisted == ["procid 58"]
         (table_row,) = [i for i in report.consolidated_iocs if i.value == CRL]
         assert table_row.published == url
 
     def test_the_address_names_the_process_the_report_does_not_list(self) -> None:
         report = _report(_sandbox(_json("behavioral1.json")))
-        assert _answer(report, "ip", "172.217.76.94").startswith(
+        assert _answer(report, "ip", RESOLVED).startswith(
             "no: the publish rule found a flow to it made by a process the report does not list "
-            "(procid 46)"
+            "(procid 58)"
         )
 
 
 class TestAFlowOfTheStartedProgram:
     def test_publishes_its_requests(self) -> None:
-        # cmd.exe (procid 86), marked as the sample's by the sandbox, made both flows.
-        report = _report(_sandbox(_with_flows(flow_31=86, flow_32=86)))
+        # cmd.exe (procid 73), marked as the sample's by the sandbox, made both flows.
+        report = _report(_sandbox(_with_flows(flow_21=73, flow_22=73)))
         assert publishes(_answer(report, "url", CRL))
         assert f"[url:value = '{CRL}']" in _patterns(report)
         (domain,) = [d for d in report.network.domains if d.fqdn == HOST]
@@ -197,31 +203,30 @@ class TestAFlowOfTheStartedProgram:
 
 class TestTheLauncherSFlow:
     def test_says_it_is_the_launcher_s(self) -> None:
-        report = _report(_sandbox(_with_flows(flow_31=84, flow_32=84), LAUNCHER))
+        report = _report(_sandbox(_with_flows(flow_21=71, flow_22=71), LAUNCHER))
         assert _answer(report, "url", CRL).startswith(
             "no: the publish rule counted its requests as made by the launcher's process "
-            "(powershell.exe (procid 84))"
+            "(powershell.exe (procid 71))"
         )
         assert not any(HOST in p for p in _patterns(report))
 
 
 C2 = "cdn-sync-update.net"
-C2_ADDRESS = "172.217.76.94"
 
 
-def _lookup_only(flow_32: Any, *, port: int = 443) -> dict[str, Any]:
-    """The live task with its name renamed, its DNS lookup alone and flow 32 by ``flow_32``.
+def _lookup_only(flow_22: Any, *, port: int = 443) -> dict[str, Any]:
+    """The live task with its name renamed, its DNS lookup alone and flow 22 by ``flow_22``.
 
-    ``flow_32`` is the procid of the flow to the address the name resolved to;
+    ``flow_22`` is the procid of the flow to the address the name resolved to;
     ``None`` takes the flow out.
     """
     task = json.loads(json.dumps(_json("behavioral1.json")).replace(HOST, C2))
-    flows = [f for f in task["network"]["flows"] if f["id"] != 32 or flow_32 is not None]
+    flows = [f for f in task["network"]["flows"] if f["id"] != 22 or flow_22 is not None]
     for flow in flows:
-        if flow["id"] == 32:
-            flow.update(procid=flow_32, dst=f"{C2_ADDRESS}:{port}", protocols=["tls"])
+        if flow["id"] == 22:
+            flow.update(procid=flow_22, dst=f"{RESOLVED}:{port}", protocols=["tls"])
     task["network"]["flows"] = flows
-    task["network"]["requests"] = [r for r in task["network"]["requests"] if r["flow"] == 31]
+    task["network"]["requests"] = [r for r in task["network"]["requests"] if r["flow"] == 21]
     return task
 
 
@@ -229,25 +234,25 @@ class TestANameIsDecidedByItsRequestsAndTheFlowsToItsAddresses:
     """A DNS request's flow is the guest's resolver, never the program that asked."""
 
     def test_the_sample_s_flow_to_the_resolved_address_publishes_the_name(self) -> None:
-        # The lookup rode on the resolver's flow (procid 36, not listed); cmd.exe
-        # (procid 86, the sample's) reached the address over TLS; no HTTP row.
-        report = _report(_sandbox(_lookup_only(86)))
+        # The lookup rode on the resolver's flow (procid 52, not listed); cmd.exe
+        # (procid 73, the sample's) reached the address over TLS; no HTTP row.
+        report = _report(_sandbox(_lookup_only(73)))
         assert publishes(_answer(report, "domain", C2))
         assert f"[domain-name:value = '{C2}']" in _patterns(report)
         (domain,) = [d for d in report.network.domains if d.fqdn == C2]
         assert domain.sample_process_tree is True and domain.made_by is None
 
     def test_a_name_only_the_launcher_s_flows_reached_is_withheld(self) -> None:
-        report = _report(_sandbox(_lookup_only(84), LAUNCHER))
+        report = _report(_sandbox(_lookup_only(71), LAUNCHER))
         assert _answer(report, "domain", C2).startswith(
-            "no: the publish rule counted the flows to 172.217.76.94 (an address it resolved to) "
-            "as made by the launcher's process (powershell.exe (procid 84))"
+            f"no: the publish rule counted the flows to {RESOLVED} (an address it resolved to) "
+            "as made by the launcher's process (powershell.exe (procid 71))"
         )
         assert not any(C2 in p for p in _patterns(report))
         # The row stays, with whose traffic it is.
         (domain,) = [d for d in report.network.domains if d.fqdn == C2]
         assert domain.made_by is not None and domain.made_by.launcher == [
-            "powershell.exe (procid 84)"
+            "powershell.exe (procid 71)"
         ]
 
     def test_a_name_with_dns_records_alone_is_decided_as_without_a_process(self) -> None:
@@ -260,12 +265,12 @@ class TestANameIsDecidedByItsRequestsAndTheFlowsToItsAddresses:
     def test_a_dns_request_takes_no_process_from_its_flow(self) -> None:
         sandbox = _sandbox(_json("behavioral1.json"))
         (request,) = sandbox.network.dns_requests
-        assert request.extra == {"flow": 31, "index": 1}
+        assert request.extra == {"flow": 21, "index": 1}
 
 
 class TestAReportNamingNoProcess:
     def test_decides_as_without_a_process(self) -> None:
-        report = _report(_sandbox(_with_flows(flow_31=None, flow_32=None)))
+        report = _report(_sandbox(_with_flows(flow_21=None, flow_22=None)))
         (domain,) = [d for d in report.network.domains if d.fqdn == HOST]
         assert domain.sample_process_tree is None and domain.made_by is None
         assert publishes(_answer(report, "url", CRL))
@@ -281,12 +286,16 @@ class TestTheCostIsLinear:
         def make(n: int) -> list[Any]:
             view = {
                 "dns": [
-                    {"request": f"n{i}.example.net", "type": "A", "answers": [{"data": C2_ADDRESS}]}
+                    {
+                        "request": f"n{i}.example.net",
+                        "type": "A",
+                        "answers": [{"data": RESOLVED}],
+                    }
                     for i in range(n)
                 ],
                 "tcp": [
                     {
-                        "dst": C2_ADDRESS,
+                        "dst": RESOLVED,
                         TRAFFIC_PROCESS_KEY: str(1000 + i),
                         PROCESS_UNLISTED_KEY: True,
                     }
@@ -394,13 +403,13 @@ class TestTheJudgeKeepsAWithheldUrlByItsHost:
 
 
 LAUNCHER_ROW = {
-    TRAFFIC_PROCESS_KEY: "84",
+    TRAFFIC_PROCESS_KEY: "71",
     SAMPLE_TREE_KEY: False,
     LINEAGE_KEY: LINEAGE_LAUNCHER,
     "process": "powershell.exe",
 }
-UNLISTED_ROW = {TRAFFIC_PROCESS_KEY: "46", PROCESS_UNLISTED_KEY: True}
-SAMPLE_ROW = {TRAFFIC_PROCESS_KEY: "86", SAMPLE_TREE_KEY: True}
+UNLISTED_ROW = {TRAFFIC_PROCESS_KEY: "58", PROCESS_UNLISTED_KEY: True}
+SAMPLE_ROW = {TRAFFIC_PROCESS_KEY: "73", SAMPLE_TREE_KEY: True}
 DISPUTED_ROW = {TRAFFIC_PROCESS_KEY: "5", LINEAGE_DISPUTED_KEY: "marked", "process": "x.exe"}
 NO_PROCESS_ROW: dict[str, Any] = {}
 MIXED_URL = "http://mixed.example.net/a"
@@ -440,8 +449,8 @@ class TestMixedRecords:
         report = _mixed(http=rows)
         (url,) = report.network.urls
         assert url.sample_process_tree is False and url.made_by is not None
-        assert url.made_by.launcher == ["powershell.exe (procid 84)"]
-        assert url.made_by.unlisted == ["procid 46"]
+        assert url.made_by.launcher == ["powershell.exe (procid 71)"]
+        assert url.made_by.unlisted == ["procid 58"]
         answer = _url_answer(report, MIXED_URL)
         assert answer.startswith("no: the publish rule counted its requests as made by ")
         assert "the launcher's process" in answer and "does not list" in answer
@@ -471,16 +480,16 @@ class TestMixedRecords:
         # What the rule read in each flow is said; it is not put on the unlisted process.
         assert _answer(report, "ip", MIXED_ADDRESS).startswith(
             "no: the publish rule found a flow to it made by a process the report does not list "
-            "(platform_process 46) and read no process id from its other flow"
+            "(platform_process 58) and read no process id from its other flow"
         )
 
     def test_an_address_every_flow_of_which_is_unlisted_names_them(self) -> None:
         report = _mixed(tcp=(UNLISTED_ROW, {**UNLISTED_ROW, TRAFFIC_PROCESS_KEY: "47"}))
         (ip,) = report.network.ips
-        assert ip.unlisted_processes == ["procid 46", "procid 47"]
+        assert ip.unlisted_processes == ["procid 58", "procid 47"]
         assert _answer(report, "ip", MIXED_ADDRESS).startswith(
             "no: the publish rule found flows to it made by a process the report does not list "
-            "(procid 46, procid 47)"
+            "(procid 58, procid 47)"
         )
 
     def test_an_address_the_launcher_and_an_unlisted_process_reached(self) -> None:
@@ -493,7 +502,7 @@ class TestMixedRecords:
         answer = _answer(report, "ip", MIXED_ADDRESS)
         assert answer.startswith(
             "no: the publish rule found flows to it made by the launcher's process (powershell.exe "
-            "platform_process 84) and by a process the report does not list (platform_process 46)"
+            "platform_process 71) and by a process the report does not list (platform_process 58)"
         )
 
 
@@ -504,7 +513,7 @@ class TestATaskListingNoProcess:
         sandbox = _sandbox(task)
         rows = (*sandbox.network.tcp, *sandbox.network.udp, *sandbox.network.http)
         assert rows and all(PROCESS_UNLISTED_KEY not in row for row in rows)
-        assert all(row[TRAFFIC_PROCESS_KEY] in ("36", "46") for row in rows)
+        assert all(row[TRAFFIC_PROCESS_KEY] in ("52", "58") for row in rows)
 
 
 class TestANameSAddressFlows:
@@ -533,13 +542,13 @@ class TestANameSAddressFlows:
 class TestALauncherFlowSharingAnId:
     def test_the_launcher_s_facts_on_a_shared_flow_id_are_marked(self) -> None:
         task = _json("behavioral1.json")
-        (flow_32,) = [f for f in task["network"]["flows"] if f["id"] == 32]
-        task["network"]["flows"].append({**flow_32, "procid": 84})
+        (flow_22,) = [f for f in task["network"]["flows"] if f["id"] == 22]
+        task["network"]["flows"].append({**flow_22, "procid": 71})
         report = _report(_sandbox(task, LAUNCHER))
         url = next(u for u in report.network.urls if u.url == CRL)
         assert url.made_by is not None
-        assert url.made_by.launcher == ["powershell.exe (procid 84)"]
-        assert url.made_by.unlisted == ["procid 46"]
+        assert url.made_by.launcher == ["powershell.exe (procid 71)"]
+        assert url.made_by.unlisted == ["procid 58"]
 
 
 PAGE_NAME = "c2-gate.example.net"
@@ -662,7 +671,7 @@ class TestAViewIsAPageOnlyWhereItsAnswerShowsItWasCut:
         report = _view_read(UNLISTED_ROW, {"offset": 0, "limit": 40})
         (url,) = report.network.urls
         assert url.sample_process_tree is False
-        assert url.made_by is not None and url.made_by.unlisted == ["procid 46"]
+        assert url.made_by is not None and url.made_by.unlisted == ["procid 58"]
         assert _url_answer(report, PAGE_URL) == _url_answer(
             _view_of(UNLISTED_ROW, page=False), PAGE_URL
         )
@@ -716,8 +725,8 @@ class TestAnAddressNamesItsProcessByTheNeutralKey:
         assert "(powershell.exe (procid 1234))" in answer and "None" not in answer
 
     def test_a_stored_row_naming_its_process_by_the_older_field_is_named_by_it(self) -> None:
-        answer = self._reason({"procid": 84, SAMPLE_TREE_KEY: False, "process": "powershell.exe"})
-        assert "(powershell.exe (procid 84))" in answer
+        answer = self._reason({"procid": 71, SAMPLE_TREE_KEY: False, "process": "powershell.exe"})
+        assert "(powershell.exe (procid 71))" in answer
 
     def test_a_row_naming_no_id_is_named_by_its_image_alone(self) -> None:
         answer = self._reason({SAMPLE_TREE_KEY: False, "process": "powershell.exe"})
@@ -742,12 +751,12 @@ def _resolved_in_part(procid: int, launcher: dict[str, Any] | None = None) -> An
     task = _json("behavioral1.json")
     task["network"]["requests"] = [
         {
-            "flow": 31,
+            "flow": 21,
             "index": 1,
             "dns_request": {"questions": [{"name": n, "type": "A"} for n in PARTIAL_NAMES]},
         },
         {
-            "flow": 31,
+            "flow": 21,
             "index": 1,
             "dns_response": {"answers": [{"type": "A", "value": a} for a in PARTIAL_ADDRESSES]},
         },
@@ -764,7 +773,7 @@ def _resolved_in_part(procid: int, launcher: dict[str, Any] | None = None) -> An
 class TestANameResolvedInPart:
     """A name given part of its addresses reads their flows as a page's: the sample's count."""
 
-    @pytest.mark.parametrize(("procid", "launcher"), [(46, None), (84, LAUNCHER)])
+    @pytest.mark.parametrize(("procid", "launcher"), [(58, None), (71, LAUNCHER)])
     def test_another_lineage_s_flows_to_its_addresses_leave_it_as_without_them(
         self, procid: int, launcher: dict[str, Any] | None
     ) -> None:
@@ -777,5 +786,5 @@ class TestANameResolvedInPart:
         assert not whole.resolved_ips_partial and whole.sample_process_tree is False
 
     def test_the_sample_s_flow_to_one_of_its_addresses_publishes_it(self) -> None:
-        partial = _resolved_in_part(86)["q5.example.net"]
+        partial = _resolved_in_part(73)["q5.example.net"]
         assert partial.resolved_ips_partial and partial.sample_process_tree is True

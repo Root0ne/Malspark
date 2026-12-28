@@ -1,31 +1,31 @@
 {
   "analysis": {
-    "score": 3,
+    "score": 4,
     "tags": [
       "discovery",
       "execution"
     ]
   },
-  "build": "d0cc0f9b0",
+  "build": "0a1b2c3d4",
   "sample": {
-    "completed": "2026-11-14T19:32:06Z",
-    "created": "2026-11-14T19:29:32Z",
-    "id": "261114-x7g3qacy8x",
-    "md5": "89df50baed182c18d2cf8307dbc0d56b",
-    "score": 3,
-    "sha1": "dac62f3c4698209450cb546cb306f21dc94fd5a4",
-    "sha256": "f7e2f01f33b124088fe13dc1abef3e8f4d42dd9dab70cd74f41c4390f286698e",
-    "sha512": "5c2c3025826a086f638cb160f645eabfcc91a0cd84b1d1b95c84b55f8c84277ede37c139252d96b507568fec5042e1a0abb7fcd33e98938489860b9ec3760499",
-    "size": 1111,
+    "completed": "2026-01-02T11:02:41Z",
+    "created": "2026-01-02T11:00:00Z",
+    "id": "260102-handwrit02",
+    "md5": "6e41da8684002f33056dce2edf22af22",
+    "score": 4,
+    "sha1": "0606061ae7e958c41b95e659c6cd0eff6852265e",
+    "sha256": "4e14e364288d304b554e1aa4c837d2c5056d77f59e991dfd31181fa7fcc5f58f",
+    "sha512": "57640d77d5310be5063296269635f593d9bb2aa0153349e62d14456cde218ba8767fafe3e261acd25a7c0b2066b1e807b6c81088136384bd2f293f78d6ae1eff",
+    "size": 1040,
     "target": "submission.zip",
-    "tlsh": "T15D21123501BE2C03C5DA633DE876CFD3E4D913C6604EB82615A4A1E9546B84787534B5"
+    "tlsh": "T157640D77D5310BE5063296269635F593D9BB2AA0153349E62D14456CDE218BA8767FAF"
   },
   "signatures": [
     {
-      "desc": "Using powershell.exe command.",
-      "label": "powershell",
-      "name": "Command and Scripting Interpreter: PowerShell",
-      "score": 3,
+      "desc": "A PowerShell host was started.",
+      "label": "script_host",
+      "name": "Script host: PowerShell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -34,10 +34,10 @@
       ]
     },
     {
-      "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-      "label": "cmd_shell_generic",
-      "name": "Executes a command shell one-liner",
-      "score": 3,
+      "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+      "label": "shell_line",
+      "name": "Runs one command line in a shell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -46,10 +46,10 @@
       ]
     },
     {
-      "desc": "Adversaries may check for Internet connectivity on compromised systems.",
-      "label": "internet_connection_discovery",
-      "name": "System Network Configuration Discovery: Internet Connection Discovery",
-      "score": 3,
+      "desc": "The program may ask whether the machine reaches the Internet.",
+      "label": "internet_check",
+      "name": "Guest network: looks for a way to the Internet",
+      "score": 4,
       "tags": [
         "discovery"
       ],
@@ -58,10 +58,10 @@
       ]
     },
     {
-      "desc": "Adversary may gather the system time and/or time zone settings from a local or remote system.",
-      "label": "system_time_discovery",
-      "name": "System Time Discovery",
-      "score": 3,
+      "desc": "The program may read the time and/or the time zone of this or another machine.",
+      "label": "clock_read",
+      "name": "Reads the guest's clock",
+      "score": 4,
       "tags": [
         "discovery"
       ],
@@ -70,42 +70,42 @@
       ]
     },
     {
-      "name": "Suspicious behavior: EnumeratesProcesses"
+      "name": "Process behaviour: ListsProcesses"
     },
     {
-      "name": "Suspicious use of AdjustPrivilegeToken"
+      "name": "Asks for a token privilege"
     },
     {
-      "name": "Suspicious use of WriteProcessMemory"
+      "name": "Writes to the memory of another process"
     }
   ],
   "targets": [
     {
       "iocs": {
         "domains": [
-          "c.pki.goog"
+          "crl.example.net"
         ],
         "ips": [
-          "8.8.8.8",
-          "172.217.76.94"
+          "9.9.9.9",
+          "198.51.100.94"
         ],
         "urls": [
-          "http://c.pki.goog/r/r1.crl",
-          "http://c.pki.goog/wr2/oBFYYahzgVI.crl"
+          "http://crl.example.net/r/one.crl",
+          "http://crl.example.net/sub/TwoPartList.crl"
         ]
       },
-      "md5": "698ab73b941e99b26ba2b557db6e9330",
+      "md5": "04d840a75734fee7d84cabe3d80960de",
       "pick": "unpack001/launch.ps1",
-      "score": 3,
-      "sha1": "bd2e2d40ba7e4e6d8c11cd65805439e5f92715bb",
-      "sha256": "0e60aa6a890ae2419eae133ba99e941fb80bca4fac6bf721c68f8362b3c3f82f",
-      "sha512": "012a268b80071da61fe1ee63b4a7cc2184e14da458be59c9155d27106029e982bd09a32fe5243e6a3f847f4e7d2239e51dbd2e62590b53a72dcc01eea6d34e37",
+      "score": 4,
+      "sha1": "42ead848aefe662627adfb364af1e7aa3f50e061",
+      "sha256": "bff81d64ad91fb7fa42474c289464b7bbd07446d4c536c87d2e6714ee9250cc5",
+      "sha512": "74afc4706a60ced9221181f970b749f45fb4ca7c32668028328ca71d37c08d0b1ed002286826851f0f65dc0899e5099260d17cf1e422971a03b3612ce306b803",
       "signatures": [
         {
-          "desc": "Using powershell.exe command.",
-          "label": "powershell",
-          "name": "Command and Scripting Interpreter: PowerShell",
-          "score": 3,
+          "desc": "A PowerShell host was started.",
+          "label": "script_host",
+          "name": "Script host: PowerShell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -114,10 +114,10 @@
           ]
         },
         {
-          "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-          "label": "cmd_shell_generic",
-          "name": "Executes a command shell one-liner",
-          "score": 3,
+          "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+          "label": "shell_line",
+          "name": "Runs one command line in a shell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -126,10 +126,10 @@
           ]
         },
         {
-          "desc": "Adversaries may check for Internet connectivity on compromised systems.",
-          "label": "internet_connection_discovery",
-          "name": "System Network Configuration Discovery: Internet Connection Discovery",
-          "score": 3,
+          "desc": "The program may ask whether the machine reaches the Internet.",
+          "label": "internet_check",
+          "name": "Guest network: looks for a way to the Internet",
+          "score": 4,
           "tags": [
             "discovery"
           ],
@@ -138,10 +138,10 @@
           ]
         },
         {
-          "desc": "Adversary may gather the system time and/or time zone settings from a local or remote system.",
-          "label": "system_time_discovery",
-          "name": "System Time Discovery",
-          "score": 3,
+          "desc": "The program may read the time and/or the time zone of this or another machine.",
+          "label": "clock_read",
+          "name": "Reads the guest's clock",
+          "score": 4,
           "tags": [
             "discovery"
           ],
@@ -150,16 +150,16 @@
           ]
         },
         {
-          "name": "Suspicious behavior: EnumeratesProcesses"
+          "name": "Process behaviour: ListsProcesses"
         },
         {
-          "name": "Suspicious use of AdjustPrivilegeToken"
+          "name": "Asks for a token privilege"
         },
         {
-          "name": "Suspicious use of WriteProcessMemory"
+          "name": "Writes to the memory of another process"
         }
       ],
-      "size": 778,
+      "size": 731,
       "tags": [
         "discovery",
         "execution"
@@ -169,18 +169,18 @@
         "behavioral1",
         "behavioral2"
       ],
-      "tlsh": "T1FD012076029E381352DF7745BDA4CEC3F8D602DAA0AFAC205559E7C9A09EC0643974F7"
+      "tlsh": "T174AFC4706A60CED9221181F970B749F45FB4CA7C32668028328CA71D37C08D0B1ED002"
     }
   ],
   "tasks": {
-    "261114-x7g3qacy8x-behavioral1": {
-      "backend": "sbx4m64",
+    "260102-handwrit02-behavioral1": {
+      "backend": "sbx0m3",
       "kind": "behavioral",
       "name": "behavioral1",
       "os": "windows10-2004-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win10v2004-20260911-en",
-      "score": 3,
+      "resource": "win10v2004-20260102-en",
+      "score": 4,
       "sigs": 7,
       "status": "reported",
       "tags": [
@@ -190,14 +190,14 @@
       "target": "launch.ps1",
       "timeout": 150
     },
-    "261114-x7g3qacy8x-behavioral2": {
-      "backend": "sbx4m175",
+    "260102-handwrit02-behavioral2": {
+      "backend": "sbx0m4",
       "kind": "behavioral",
       "name": "behavioral2",
       "os": "windows11-ltsc_2024-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win11ltsc2024-20260911-en",
-      "score": 3,
+      "resource": "win11ltsc2024-20260102-en",
+      "score": 4,
       "sigs": 6,
       "status": "reported",
       "tags": [
@@ -207,7 +207,7 @@
       "target": "launch.ps1",
       "timeout": 150
     },
-    "261114-x7g3qacy8x-static1": {
+    "260102-handwrit02-static1": {
       "kind": "static",
       "name": "static1",
       "score": 1,

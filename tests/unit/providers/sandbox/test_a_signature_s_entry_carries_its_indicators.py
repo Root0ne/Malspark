@@ -13,9 +13,9 @@ with what was cut counted, and written out. A report read
 with no declaration, and a stored document read without its reader, answer as
 before.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission: an archive whose launcher (powershell.exe,
-procid 84) starts cmd.exe (procid 86).
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission: an archive whose launcher (powershell.exe,
+procid 71) starts cmd.exe (procid 73).
 """
 
 from __future__ import annotations
@@ -51,12 +51,12 @@ from tests.linear_cost import assert_scales
 
 LIVE = Path(__file__).resolve().parents[3] / "fixtures" / "sandbox" / "triage_live"
 TRIAGE = ("triage", "triage", "tasks")
-WPM = "Suspicious use of WriteProcessMemory"
+WPM = "Writes to the memory of another process"
 LAUNCHER = {
     "sample_member": "cmd.exe",
     "launcher_member": "launch.ps1",
     "script_host_images": ["powershell.exe", "pwsh.exe"],
-    "launcher_sha256": "aba6bd87cb5e4c8d594551ce5194d6a120ca721d85d766c0317598e0b5754a6e",
+    "launcher_sha256": "abfaf1c09ddb07bd63c59d064b7ebd192d0793956113816441d56277c8443775",
     "sample_sha256": "",
 }
 
@@ -103,23 +103,23 @@ class TestTheLiveReport:
         assert indicator == {
             "task": "behavioral1",
             "process": {
-                "id": "84",
-                "guest_pid": "1756",
+                "id": "71",
+                "guest_pid": "5104",
                 "image": "powershell.exe",
                 "sample_process_tree": True,
             },
             "target": {
-                "id": "86",
-                "guest_pid": "3444",
+                "id": "73",
+                "guest_pid": "5212",
                 "image": "cmd.exe",
                 "sample_process_tree": True,
             },
-            "description": "PID 1756 wrote to memory of 3444",
+            "description": "5104 wrote to the memory of 5212",
         }
 
     def test_equal_indicators_are_listed_once_with_their_count(self) -> None:
-        (indicator,) = _rows(_read())["Suspicious behavior: EnumeratesProcesses"]["indicators"]
-        assert indicator["times"] == 2 and indicator["process"]["id"] == "84"
+        (indicator,) = _rows(_read())["Process behaviour: ListsProcesses"]["indicators"]
+        assert indicator["times"] == 2 and indicator["process"]["id"] == "71"
 
     def test_each_task_s_indicators_are_read_in_that_task(self) -> None:
         report = required_reader("triage").read(
@@ -133,8 +133,8 @@ class TestTheLiveReport:
         )
         indicators = _rows(report)[WPM]["indicators"]
         assert [(i["task"], i["process"]["id"], i["target"]["id"]) for i in indicators] == [
-            ("behavioral1", "84", "86"),
-            ("behavioral2", "87", "89"),
+            ("behavioral1", "71", "73"),
+            ("behavioral2", "74", "76"),
         ]
         assert indicators[1]["process"]["image"] == "PowerShell.exe"
 
@@ -148,7 +148,7 @@ class TestTheLiveReport:
 class TestTheReportsProcessId:
     """Triage names a process by the report's process id; the guest's pid is a value."""
 
-    @pytest.mark.parametrize("pid", [1756, 86], ids=["listed guest pid", "another's id"])
+    @pytest.mark.parametrize("pid", [5104, 73], ids=["listed guest pid", "another's id"])
     def test_a_guest_pid_with_no_process_id_names_no_process(self, pid: int) -> None:
         task = _with_signature([{"pid": pid, "description": "x"}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
@@ -156,14 +156,14 @@ class TestTheReportsProcessId:
         assert indicator["values"] == {"pid": str(pid)}
 
     def test_a_target_s_guest_pid_alone_names_no_target(self) -> None:
-        task = _with_signature([{"procid": 84, "pid_target": 3444}])
+        task = _with_signature([{"procid": 71, "pid_target": 5212}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
-        assert indicator["process"]["id"] == "84" and "target" not in indicator
-        assert indicator["values"] == {"pid_target": "3444"}
+        assert indicator["process"]["id"] == "71" and "target" not in indicator
+        assert indicator["values"] == {"pid_target": "5212"}
 
     def test_a_resolved_process_states_its_guest_pid_beside_the_report_s_id(self) -> None:
         (indicator,) = _rows(_read())[WPM]["indicators"]
-        assert (indicator["target"]["id"], indicator["target"]["guest_pid"]) == ("86", "3444")
+        assert (indicator["target"]["id"], indicator["target"]["guest_pid"]) == ("73", "5212")
 
 
 class TestAGuestPidTheProcessStatesIsNotEchoed:
@@ -171,30 +171,30 @@ class TestAGuestPidTheProcessStatesIsNotEchoed:
 
     def test_a_value_equal_to_the_resolved_process_s_guest_pid_is_left_out(self) -> None:
         task = _with_signature(
-            [{"procid": 84, "pid": 1756, "procid_target": 86, "pid_target": 3444}]
+            [{"procid": 71, "pid": 5104, "procid_target": 73, "pid_target": 5212}]
         )
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
-        assert indicator["process"]["guest_pid"] == "1756"
-        assert indicator["target"]["guest_pid"] == "3444"
+        assert indicator["process"]["guest_pid"] == "5104"
+        assert indicator["target"]["guest_pid"] == "5212"
         assert "values" not in indicator
 
     def test_a_value_another_number_than_the_process_s_guest_pid_is_kept(self) -> None:
         task = _with_signature(
-            [{"procid": 84, "pid": 9999, "procid_target": 86, "pid_target": 3444}]
+            [{"procid": 71, "pid": 9999, "procid_target": 73, "pid_target": 5212}]
         )
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["values"] == {"pid": "9999"}
 
     def test_a_value_of_a_process_not_resolved_stays_as_stated(self) -> None:
         task = _with_signature(
-            [{"procid": 84, "pid": 1756, "procid_target": 999, "pid_target": 5555}]
+            [{"procid": 71, "pid": 5104, "procid_target": 999, "pid_target": 5555}]
         )
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["target"] == {"id": "999", "not_listed": True}
         assert indicator["values"] == {"pid_target": "5555"}
 
     def test_a_value_that_is_no_pid_beside_a_process_stating_none_stays(self) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": 999, "pid_target": "n/a"}])
+        task = _with_signature([{"procid": 71, "procid_target": 999, "pid_target": "n/a"}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["values"] == {"pid_target": "n/a"}
 
@@ -220,18 +220,18 @@ class TestAGuestPidTheProcessStatesIsNotEchoed:
             (indicator,) = _rows(_read(), ("silent-box", "silent-box", "tasks"))[WPM]["indicators"]
         finally:
             unregister_report_reader(_Silent.id)
-        assert indicator["process"]["guest_pid"] == "1756"
-        assert indicator["values"] == {"pid": "1756"}
+        assert indicator["process"]["guest_pid"] == "5104"
+        assert indicator["values"] == {"pid": "5104"}
 
 
 class TestTheLaunchLineage:
     def test_a_launcher_run_states_each_process_s_lineage_as_the_process_view_does(self) -> None:
         report = _read()
         attribute_the_launcher(report, LAUNCHER)
-        (indicator,) = _rows(report)["Executes a command shell one-liner"]["indicators"]
+        (indicator,) = _rows(report)["Runs one command line in a shell"]["indicators"]
         assert indicator["process"] == {
-            "id": "86",
-            "guest_pid": "3444",
+            "id": "73",
+            "guest_pid": "5212",
             "image": "cmd.exe",
             LINEAGE_KEY: LINEAGE_SAMPLE,
             "sample_process_tree": True,
@@ -243,7 +243,7 @@ class TestTheLaunchLineage:
             {"procid": 50, "procid_parent": 0, "pid": 500, "image": "C:\\Windows\\explorer.exe"}
         )
         for proc in task["processes"]:
-            if proc["procid"] == 86:
+            if proc["procid"] == 73:
                 proc["procid_parent"] = 50
         report = _read(task)
         attribute_the_launcher(report, LAUNCHER)
@@ -255,22 +255,22 @@ class TestTheLaunchLineage:
 
 class TestEveryIdIsStated:
     def test_an_id_the_task_does_not_list_is_stated_as_not_listed(self) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": 999, "description": "x"}])
+        task = _with_signature([{"procid": 71, "procid_target": 999, "description": "x"}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["target"] == {"id": "999", "not_listed": True}
 
     def test_an_id_listed_twice_in_its_task_is_stated_as_such(self) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": 86}])
-        task["processes"].append({"procid": 86, "procid_parent": 84, "image": "C:\\x\\other.exe"})
+        task = _with_signature([{"procid": 71, "procid_target": 73}])
+        task["processes"].append({"procid": 73, "procid_parent": 71, "image": "C:\\x\\other.exe"})
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
-        assert indicator["target"]["id"] == "86" and "image" not in indicator["target"]
+        assert indicator["target"]["id"] == "73" and "image" not in indicator["target"]
         assert "2 processes" in indicator["target"]["not_settled"]
 
-    @pytest.mark.parametrize("value", [True, 1.5, [86], {"a": 86}, 10**30, "x", -3], ids=repr)
+    @pytest.mark.parametrize("value", [True, 1.5, [73], {"a": 73}, 10**30, "x", -3], ids=repr)
     def test_an_id_of_a_type_that_cannot_be_one_is_not_stated_and_kept_as_a_value(
         self, value: Any
     ) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": value}])
+        task = _with_signature([{"procid": 71, "procid_target": value}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert "target" not in indicator
         assert "procid_target" in indicator["values"]
@@ -278,13 +278,13 @@ class TestEveryIdIsStated:
     def test_an_indicator_naming_no_task_is_read_in_the_one_task_listing_its_id(self) -> None:
         overview = _json("overview.json")
         overview["signatures"].append(
-            {"name": "own marks", "score": 1, "indicators": [{"procid": 86, "ioc": "a"}]}
+            {"name": "own marks", "score": 1, "indicators": [{"procid": 73, "ioc": "a"}]}
         )
         (indicator,) = _rows(_read(overview=overview))["own marks"]["indicators"]
         assert "task" not in indicator
         assert indicator["process"] == {
-            "id": "86",
-            "guest_pid": "3444",
+            "id": "73",
+            "guest_pid": "5212",
             "image": "cmd.exe",
             "sample_process_tree": True,
         }
@@ -294,19 +294,19 @@ class TestEveryIdIsStated:
 class TestTheBounds:
     def test_every_one_the_answer_holds_is_listed_and_the_count_stated(self) -> None:
         count = SIGNATURE_INDICATORS_SHOWN + 24
-        task = _with_signature([{"procid": 84, "description": f"d{i}"} for i in range(count)])
+        task = _with_signature([{"procid": 71, "description": f"d{i}"} for i in range(count)])
         row = _rows(_read(task))[WPM]
         assert len(row["indicators"]) == count and row["indicators_stated"] == count
 
     def test_repeats_of_a_shown_indicator_are_counted_on_it(self) -> None:
-        task = _with_signature([{"procid": 84}] * 40)
+        task = _with_signature([{"procid": 71}] * 40)
         row = _rows(_read(task))[WPM]
         assert row["indicators"] == [
             {
                 "task": "behavioral1",
                 "process": {
-                    "id": "84",
-                    "guest_pid": "1756",
+                    "id": "71",
+                    "guest_pid": "5104",
                     "image": "powershell.exe",
                     "sample_process_tree": True,
                 },
@@ -316,7 +316,7 @@ class TestTheBounds:
         assert "indicators_left_out" not in row
 
     def test_a_long_text_is_cut_and_what_was_cut_is_counted(self) -> None:
-        task = _with_signature([{"procid": 84, "description": "a" * 10_000, "k": "b" * 500}])
+        task = _with_signature([{"procid": 71, "description": "a" * 10_000, "k": "b" * 500}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["description"] == "a" * INDICATOR_TEXT_CHARS + "…"
         assert indicator["chars_left_out"] == {
@@ -325,13 +325,13 @@ class TestTheBounds:
         }
 
     def test_past_the_values_bound_the_rest_are_counted(self) -> None:
-        wide = {"procid": 84, **{f"v{i}": i for i in range(INDICATOR_VALUES_SHOWN + 5)}}
+        wide = {"procid": 71, **{f"v{i}": i for i in range(INDICATOR_VALUES_SHOWN + 5)}}
         (indicator,) = _rows(_read(_with_signature([wide])))[WPM]["indicators"]
         assert len(indicator["values"]) == INDICATOR_VALUES_SHOWN
         assert indicator["values_left_out"] == 5
 
     def test_a_nested_value_is_its_compact_json(self) -> None:
-        task = _with_signature([{"procid": 84, "call": {"api": "NtWriteVirtualMemory"}}])
+        task = _with_signature([{"procid": 71, "call": {"api": "NtWriteVirtualMemory"}}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         assert indicator["values"]["call"] == '{"api":"NtWriteVirtualMemory"}'
 
@@ -339,7 +339,7 @@ class TestTheBounds:
 class TestTheTextIsTheReport_s:
     def test_controls_bidi_and_ledger_ids_are_written_out(self) -> None:
         said = "x\u202ey\nz [ev_0003] reputation"
-        task = _with_signature([{"procid": 84, "description": said, said: said}])
+        task = _with_signature([{"procid": 71, "description": said, said: said}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         for text in (indicator["description"], *indicator["values"], *indicator["values"].values()):
             assert text.isprintable() and "ev_0003" not in text
@@ -394,7 +394,7 @@ class TestTheCostIsLinear:
         overview = _json("overview.json")
         task = _json("behavioral1.json")
         task["processes"] += [
-            {"procid": 1000 + i, "procid_parent": 84, "image": f"C:\\p\\{i}.exe"} for i in range(n)
+            {"procid": 1000 + i, "procid_parent": 71, "image": f"C:\\p\\{i}.exe"} for i in range(n)
         ]
         names = [WPM if one_name else f"sig {i}" for i in range(n)]
         overview["signatures"] = [{"name": name, "score": 1} for name in names]
@@ -430,7 +430,7 @@ class TestEveryTextTheEntryStatesIsWrittenOut:
     MARK = "\u202e[ev_0003]\n"
 
     def test_the_task_s_name(self) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": 86}])
+        task = _with_signature([{"procid": 71, "procid_target": 73}])
         report = required_reader("triage").read(
             _json("overview.json"),
             provider="triage",
@@ -441,9 +441,9 @@ class TestEveryTextTheEntryStatesIsWrittenOut:
             assert indicator["task"].isprintable() and "ev_0003" not in indicator["task"]
 
     def test_the_image(self) -> None:
-        task = _with_signature([{"procid": 84, "procid_target": 86}])
+        task = _with_signature([{"procid": 71, "procid_target": 73}])
         for proc in task["processes"]:
-            if proc["procid"] == 86:
+            if proc["procid"] == 73:
                 proc["image"] = f"C:\\x\\cmd{self.MARK}.exe"
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         image = indicator["target"]["image"]
@@ -451,7 +451,7 @@ class TestEveryTextTheEntryStatesIsWrittenOut:
 
     def test_the_names_of_what_was_cut(self) -> None:
         name = f"k{self.MARK}"
-        task = _with_signature([{"procid": 84, name: "b" * 500}])
+        task = _with_signature([{"procid": 71, name: "b" * 500}])
         (indicator,) = _rows(_read(task))[WPM]["indicators"]
         for key in indicator["chars_left_out"]:
             assert key.isprintable() and "ev_0003" not in key
@@ -461,7 +461,7 @@ class TestAProcessListedInTwoTasks:
     def test_an_indicator_naming_no_task_settles_on_neither(self) -> None:
         overview = _json("overview.json")
         overview["signatures"].append(
-            {"name": "own marks", "score": 1, "indicators": [{"procid": 84}]}
+            {"name": "own marks", "score": 1, "indicators": [{"procid": 71}]}
         )
         second = _json("behavioral1.json")
         report = required_reader("triage").read(
@@ -471,17 +471,17 @@ class TestAProcessListedInTwoTasks:
             task_reports={"behavioral1": _json("behavioral1.json"), "behavioral2": second},
         )
         (indicator,) = _rows(report)["own marks"]["indicators"]
-        assert indicator["process"]["id"] == "84" and "image" not in indicator["process"]
+        assert indicator["process"]["id"] == "71" and "image" not in indicator["process"]
         assert "2 tasks" in indicator["process"]["not_settled"]
 
     def test_an_id_another_task_s_process_has_as_its_guest_pid_names_its_own(self) -> None:
         overview = _json("overview.json")
         overview["signatures"].append(
-            {"name": "own marks", "score": 1, "indicators": [{"procid": 86}]}
+            {"name": "own marks", "score": 1, "indicators": [{"procid": 73}]}
         )
         second = _json("behavioral2.json")
         second["processes"].append(
-            {"procid": 400, "procid_parent": 87, "pid": 86, "image": "b.exe"}
+            {"procid": 400, "procid_parent": 74, "pid": 73, "image": "b.exe"}
         )
         report = required_reader("triage").read(
             overview,
@@ -490,21 +490,21 @@ class TestAProcessListedInTwoTasks:
             task_reports={"behavioral1": _json("behavioral1.json"), "behavioral2": second},
         )
         (indicator,) = _rows(report)["own marks"]["indicators"]
-        assert indicator["process"]["id"] == "86" and "not_settled" not in indicator["process"]
+        assert indicator["process"]["id"] == "73" and "not_settled" not in indicator["process"]
 
 
 class TestThePagedCallOnTheLiveReport:
     def test_a_process_id_lists_the_indicators_acting_on_it_too(self) -> None:
-        page = sandbox_signatures(sandbox_document(_read()), normalised_by=TRIAGE, process="86")
+        page = sandbox_signatures(sandbox_document(_read()), normalised_by=TRIAGE, process="73")
         names = [one["signature"] for one in page["indicators"]]
-        assert WPM in names and "Executes a command shell one-liner" in names
+        assert WPM in names and "Runs one command line in a shell" in names
         (written,) = [one for one in page["indicators"] if one["signature"] == WPM]
-        assert written["target"]["id"] == "86" and written["process"]["id"] == "84"
+        assert written["target"]["id"] == "73" and written["process"]["id"] == "71"
 
     def test_a_guest_pid_names_the_report_s_process_id_to_ask_with(self) -> None:
-        page = sandbox_signatures(sandbox_document(_read()), normalised_by=TRIAGE, process="3444")
+        page = sandbox_signatures(sandbox_document(_read()), normalised_by=TRIAGE, process="5212")
         assert page["matched"] == 0 and page["indicators"] == []
-        assert page["no"] == INDICATORS_GUEST_PID.format(asked="3444", ids="86", first="86")
+        assert page["no"] == INDICATORS_GUEST_PID.format(asked="5212", ids="73", first="73")
 
     def test_a_process_id_no_indicator_names_says_so(self) -> None:
         page = sandbox_signatures(sandbox_document(_read()), normalised_by=TRIAGE, process="9999")
@@ -512,7 +512,7 @@ class TestThePagedCallOnTheLiveReport:
 
     def test_a_process_whose_guest_pid_is_its_own_id_is_asked_by_that_id(self) -> None:
         task = _json("behavioral1.json")
-        task["processes"].append({"procid": 300, "procid_parent": 84, "pid": 300, "image": "a.exe"})
+        task["processes"].append({"procid": 300, "procid_parent": 71, "pid": 300, "image": "a.exe"})
         page = sandbox_signatures(
             sandbox_document(_read(task)), normalised_by=TRIAGE, process="300"
         )
@@ -520,30 +520,30 @@ class TestThePagedCallOnTheLiveReport:
 
     def test_an_id_equal_to_another_process_s_guest_pid_names_its_own_process(self) -> None:
         task = _json("behavioral1.json")
-        task["processes"].append({"procid": 400, "procid_parent": 84, "pid": 86, "image": "b.exe"})
-        page = sandbox_signatures(sandbox_document(_read(task)), normalised_by=TRIAGE, process="86")
+        task["processes"].append({"procid": 400, "procid_parent": 71, "pid": 73, "image": "b.exe"})
+        page = sandbox_signatures(sandbox_document(_read(task)), normalised_by=TRIAGE, process="73")
         (written,) = [one for one in page["indicators"] if one["signature"] == WPM]
-        assert written["target"]["id"] == "86" and "not_settled" not in written["target"]
+        assert written["target"]["id"] == "73" and "not_settled" not in written["target"]
 
     def test_an_offset_past_the_matches_gives_no_reason(self) -> None:
         page = sandbox_signatures(
-            sandbox_document(_read()), normalised_by=TRIAGE, process="86", offset=999
+            sandbox_document(_read()), normalised_by=TRIAGE, process="73", offset=999
         )
         assert page["matched"] == 2 and page["indicators"] == [] and "no" not in page
 
     def test_a_guest_pid_of_processes_in_two_tasks_names_the_first_in_the_report(self) -> None:
         second = _json("behavioral1.json")
         for proc in second["processes"]:
-            if proc["procid"] == 86:
-                proc["procid"] = 186
+            if proc["procid"] == 73:
+                proc["procid"] = 173
         report = required_reader("triage").read(
             _json("overview.json"),
             provider="triage",
             task_id="s1",
             task_reports={"behavioral1": _json("behavioral1.json"), "behavioral2": second},
         )
-        page = sandbox_signatures(sandbox_document(report), normalised_by=TRIAGE, process="3444")
-        assert page["no"] == INDICATORS_GUEST_PID.format(asked="3444", ids="86, 186", first="86")
+        page = sandbox_signatures(sandbox_document(report), normalised_by=TRIAGE, process="5212")
+        assert page["no"] == INDICATORS_GUEST_PID.format(asked="5212", ids="73, 173", first="73")
 
     def test_the_description_and_the_read_line_ask_for_the_report_s_process_id(self) -> None:
         assert "the report's process id" in " ".join(INDICATORS_READ.split())
@@ -558,7 +558,7 @@ class TestASignatureOnlyATaskReportLists:
         task["signatures"] += [
             {
                 "name": f"task only {k}",
-                "indicators": [{"procid": 84, "procid_target": 86, "description": f"t{k}"}],
+                "indicators": [{"procid": 71, "procid_target": 73, "description": f"t{k}"}],
             }
             for k in range(40)
         ]

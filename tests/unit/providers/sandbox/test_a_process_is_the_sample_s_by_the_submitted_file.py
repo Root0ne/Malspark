@@ -173,7 +173,7 @@ class TestAMemberOfASubmittedArchive:
                 for name in ("behavioral1", "behavioral2")
             },
         )
-        assert _stated(sandbox_document(report)) == {84: True, 86: True, 87: True, 89: True}
+        assert _stated(sandbox_document(report)) == {71: True, 73: True, 74: True, 76: True}
 
 
 class TestWhatTheListingDoesNotSettle:

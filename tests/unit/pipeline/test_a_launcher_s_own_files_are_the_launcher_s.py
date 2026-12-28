@@ -11,8 +11,8 @@ digest where the row states one: elsewhere, a file with a member's digest is a
 copy the sample made, and one at the member's place with another digest is the
 member changed.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for two harmless submissions: an archive whose launcher starts cmd.exe
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of two harmless submissions: an archive whose launcher starts cmd.exe
 with a text file beside it (the second also holds ``sub/marker2.txt``).
 cmd.exe stands for the started program here.
 """
@@ -55,15 +55,15 @@ from malspark.schemas.sandbox_report import (
 from tests.linear_cost import assert_scales
 
 LIVE = Path(__file__).resolve().parents[2] / "fixtures" / "sandbox" / "triage_live"
-TEMP = "C:\\Users\\Admin\\AppData\\Local\\Temp"
-PLACE = "c:/users/admin/appdata/local/temp"
+TEMP = "C:\\Users\\Guest\\AppData\\Local\\Temp"
+PLACE = "c:/users/guest/appdata/local/temp"
 HOSTS = ["powershell.exe", "pwsh.exe"]
 # The first submission's launcher, with cmd.exe in the sample's place.
 FIRST = {
     "sample_member": "cmd.exe",
     "launcher_member": "launch.ps1",
     "script_host_images": HOSTS,
-    "launcher_sha256": "aba6bd87cb5e4c8d594551ce5194d6a120ca721d85d766c0317598e0b5754a6e",
+    "launcher_sha256": "abfaf1c09ddb07bd63c59d064b7ebd192d0793956113816441d56277c8443775",
     "sample_sha256": "",
 }
 MARKER = "ed5b8120601641c516d02ed9dc643a59648524248d5e2af877da39ea253c723e"
@@ -73,7 +73,7 @@ SECOND = {
     "sample_member": "marker.txt",
     "launcher_member": "launch.ps1",
     "script_host_images": HOSTS,
-    "launcher_sha256": "0e60aa6a890ae2419eae133ba99e941fb80bca4fac6bf721c68f8362b3c3f82f",
+    "launcher_sha256": "bff81d64ad91fb7fa42474c289464b7bbd07446d4c536c87d2e6714ee9250cc5",
     "sample_sha256": MARKER,
 }
 
@@ -123,7 +123,7 @@ class TestTheLauncherSOwnProcess:
     def test_its_policy_test_script_and_memory_regions_are_the_launcher_s(self) -> None:
         report = _first()
         attribute_the_launcher(report, FIRST)
-        # Every row of both tasks is the script host's (procid 84 and 87).
+        # Every row of both tasks is the script host's (procid 71 and 74).
         assert len(report.dropped_files) == 7
         assert set(_reasons(report).values()) == {DROPPED_BY_LAUNCHER}
         assert all(row[LINEAGE_KEY] == "launcher" for row in report.dropped_files)
@@ -137,20 +137,20 @@ class TestTheLauncherSOwnProcess:
         # declares the fields.
         assert {
             (tuple(row["pids"]), row["task"], row["guest_pid"]) for row in answer["platform_files"]
-        } == {(("84",), "behavioral1", "1756"), (("87",), "behavioral2", "4316")}
+        } == {(("71",), "behavioral1", "5104"), (("74",), "behavioral2", "6108")}
         assert {row[LINEAGE_REASON_KEY] for row in answer["platform_files"]} == {
             DROPPED_BY_LAUNCHER
         }
         # The policy-test script the script host wrote on start, by its digest.
-        policy_test = "96ad1146eb96877eab5942ae0736b82d8b5e2039a80d3d6932665c1a4c87dcf7"
+        policy_test = "f8cb6d83fb53cee8106f96328d0e451209e2316a899125033511da119f8f6f7d"
         assert policy_test in {row["sha256"] for row in answer["platform_files"]}
         assert DROPPED_BY_LAUNCHER == "written by the generated launcher's process"
 
     def test_a_file_the_started_program_writes_is_the_sample_s(self) -> None:
-        written = {"pid": 3444, "procid": 86, "path": f"{TEMP}\\argtest.txt", "sha256": "c" * 64}
+        written = {"pid": 5212, "procid": 73, "path": f"{TEMP}\\first.txt", "sha256": "c" * 64}
         report = _first(written)
         attribute_the_launcher(report, FIRST)
-        (row,) = [r for r in report.dropped_files if r.get("procid") == 86]
+        (row,) = [r for r in report.dropped_files if r.get("procid") == 73]
         assert LINEAGE_KEY not in row and MEMBER_FACT_KEY not in row
         answer = sandbox_dropped_files(sandbox_document(report))
         assert [r["sha256"] for r in answer["dropped"]] == ["c" * 64]
@@ -159,21 +159,21 @@ class TestTheLauncherSOwnProcess:
         # The record of a real run names sample.exe, which no process runs
         # here: the host alone is the launcher's, and its rows with it.
         record = {**FIRST, "sample_member": "sample.exe"}
-        report = _first({"procid": 86, "path": f"{TEMP}\\argtest.txt"})
+        report = _first({"procid": 73, "path": f"{TEMP}\\first.txt"})
         attribute_the_launcher(report, record)
         reasons = _reasons(report)
-        assert reasons.pop(f"{TEMP}\\argtest.txt") is None
+        assert reasons.pop(f"{TEMP}\\first.txt") is None
         assert set(reasons.values()) == {DROPPED_BY_LAUNCHER}
 
     def test_a_row_written_by_the_launcher_and_the_program_is_not_the_launcher_s(self) -> None:
-        report = _first({"pids": [84, 86], "path": f"{TEMP}\\shared.txt"})
+        report = _first({"pids": [71, 73], "path": f"{TEMP}\\shared.txt"})
         # ``pids`` is read where the row names no ``procid``.
         attribute_the_launcher(report, FIRST)
         assert _reasons(report)[f"{TEMP}\\shared.txt"] is None
 
     def test_a_writer_field_holding_a_list_inside_its_list_names_no_writer(self) -> None:
         # Read as text, the inner list's middle item would be the launcher's id.
-        report = _first({"procid": [[1, 84, 1]], "path": f"{TEMP}\\nested.txt"})
+        report = _first({"procid": [[1, 71, 1]], "path": f"{TEMP}\\nested.txt"})
         attribute_the_launcher(report, FIRST)
         assert _reasons(report)[f"{TEMP}\\nested.txt"] is None
 
@@ -268,15 +268,15 @@ class TestAMemberIsThePlatformSOnlyAtItsPlace:
 class TestARowIsReadInItsOwnTask:
     def test_one_id_is_the_launcher_in_one_task_and_the_program_in_the_other(self) -> None:
         one, two = _json("behavioral1.json"), _json("behavioral2.json")
-        # The second task numbers its processes the other way round: 86 is its
-        # script host and 84 the program it started.
-        swap = {87: 86, 89: 84}
+        # The second task numbers its processes the other way round: 73 is its
+        # script host and 71 the program it started.
+        swap = {74: 73, 76: 71}
         for proc in two["processes"]:
             proc["procid"] = swap[proc["procid"]]
             if proc["procid_parent"] in swap:
                 proc["procid_parent"] = swap[proc["procid_parent"]]
-        two["dumped"] = [{"procid": 84, "path": f"{TEMP}\\argtest.txt", "sha256": "c" * 64}]
-        one["dumped"] = [{"procid": 84, "path": f"{TEMP}\\policy.ps1", "sha256": "d" * 64}]
+        two["dumped"] = [{"procid": 71, "path": f"{TEMP}\\first.txt", "sha256": "c" * 64}]
+        one["dumped"] = [{"procid": 71, "path": f"{TEMP}\\policy.ps1", "sha256": "d" * 64}]
         report = _read("overview.json", {"behavioral1": one, "behavioral2": two})
         assert [row[PROCESS_TASK_KEY] for row in report.dropped_files] == [
             "behavioral1",
@@ -285,14 +285,14 @@ class TestARowIsReadInItsOwnTask:
         attribute_the_launcher(report, FIRST)
         assert _reasons(report) == {
             f"{TEMP}\\policy.ps1": DROPPED_BY_LAUNCHER,
-            f"{TEMP}\\argtest.txt": None,
+            f"{TEMP}\\first.txt": None,
         }
 
     def test_a_row_naming_no_task_is_not_the_launcher_s_by_its_writer_and_is_counted(
         self,
     ) -> None:
         report = _first()
-        report.dropped_files.append({"procid": 84, "path": f"{TEMP}\\untasked.txt"})
+        report.dropped_files.append({"procid": 71, "path": f"{TEMP}\\untasked.txt"})
         attribute_the_launcher(report, FIRST)
         assert _reasons(report)[f"{TEMP}\\untasked.txt"] is None
         assert report.extras[UNSETTLED_LAUNCHER_FILES_KEY] == 1
@@ -301,7 +301,7 @@ class TestARowIsReadInItsOwnTask:
 
 class TestWhatTheSampleCouldHaveCausedStaysInView:
     def test_every_row_is_in_the_sample_s_list_or_the_launcher_s(self) -> None:
-        report = _first({"procid": 86, "path": f"{TEMP}\\argtest.txt"})
+        report = _first({"procid": 73, "path": f"{TEMP}\\first.txt"})
         attribute_the_launcher(report, FIRST)
         sample, launcher = _listed(report)
         assert len(sample) + len(launcher) == len(report.dropped_files) == 8
@@ -323,11 +323,11 @@ class TestWhatTheSampleCouldHaveCausedStaysInView:
     def test_a_launcher_process_the_program_wrote_into_keeps_its_files_with_the_sample(
         self,
     ) -> None:
-        # The started program (86) writes into the script host (84) in the
+        # The started program (73) writes into the script host (71) in the
         # first task: what the host wrote there may be the program's doing.
         injected = {
-            "name": "Suspicious use of WriteProcessMemory",
-            "indicators": [{"pid": 3444, "procid": 86, "procid_target": 84}],
+            "name": "Writes to the memory of another process",
+            "indicators": [{"pid": 5212, "procid": 73, "procid_target": 71}],
         }
         report = _first(signatures=[injected])
         attribute_the_launcher(report, FIRST)
@@ -347,15 +347,15 @@ class TestWhatTheSampleCouldHaveCausedStaysInView:
         )
 
     def test_an_indicator_naming_the_host_as_target_and_no_source_reaches_it(self) -> None:
-        unsourced = {"name": "Opens a process", "indicators": [{"procid_target": 84}]}
+        unsourced = {"name": "Opens a process", "indicators": [{"procid_target": 71}]}
         report = _first(signatures=[unsourced])
         attribute_the_launcher(report, FIRST)
         first = [r for r in report.dropped_files if r[PROCESS_TASK_KEY] == "behavioral1"]
         assert {r[LINEAGE_KEY] for r in first} == {LINEAGE_LAUNCHER_UNSETTLED}
 
     def test_the_host_acting_on_its_own_child_does_not_reach_it(self) -> None:
-        # The live report's own WriteProcessMemory: the host (84) writes into
-        # the program it starts (86), which is how it starts it.
+        # The live report's own write into memory: the host (71) writes into
+        # the program it starts (73), which is how it starts it.
         report = _first()
         attribute_the_launcher(report, FIRST)
         assert report.extras[UNSETTLED_LAUNCHER_FILES_KEY] == 0
@@ -363,16 +363,16 @@ class TestWhatTheSampleCouldHaveCausedStaysInView:
 
 class TestTheGuestPathIsShownWhereTheReaderDeclaresIt:
     def test_a_triage_row_shows_its_guest_path(self) -> None:
-        report = _first({"procid": 86, "path": f"{TEMP}\\argtest.txt", "name": "files/0x1.dat"})
+        report = _first({"procid": 73, "path": f"{TEMP}\\first.txt", "name": "files/0x1.dat"})
         document = sandbox_document(report)
         answer = sandbox_dropped_files(document, normalised_by=("triage", "triage", "tasks"))
         paths = {row["name"]: row["path"] for row in answer["dropped"]}
-        assert paths["files/0x1.dat"] == f"{TEMP}\\argtest.txt"
+        assert paths["files/0x1.dat"] == f"{TEMP}\\first.txt"
         attribute_the_launcher(report, FIRST)
         answer = sandbox_dropped_files(
             sandbox_document(report), normalised_by=("triage", "triage", "tasks")
         )
-        assert f"{TEMP}\\__PSScriptPolicyTest_j03iwqiu.gcj.ps1" in {
+        assert f"{TEMP}\\__PSScriptPolicyTest_aaaa1111.bbb.ps1" in {
             row["path"] for row in answer["platform_files"]
         }
 
@@ -390,10 +390,10 @@ class TestAFileTheSampleWritesIsNeverTheMemberSCopy:
     """A row one of whose writers is the sample's process is the sample's, the member stated."""
 
     def test_the_sample_writing_at_the_launcher_member_s_place_is_the_sample_s(self) -> None:
-        row = {"procid": 86, "path": f"{TEMP}\\launch.ps1", "name": "files/a.dat"}
+        row = {"procid": 73, "path": f"{TEMP}\\launch.ps1", "name": "files/a.dat"}
         report = _first(row)
         attribute_the_launcher(report, FIRST)
-        (written,) = [r for r in report.dropped_files if r.get("procid") == 86]
+        (written,) = [r for r in report.dropped_files if r.get("procid") == 73]
         assert LINEAGE_KEY not in written and LINEAGE_REASON_KEY not in written
         assert written[MEMBER_FACT_KEY]["fact"] == MEMBER_WRITTEN
         assert written[MEMBER_FACT_KEY]["member"] == "launch.ps1"
@@ -403,10 +403,10 @@ class TestAFileTheSampleWritesIsNeverTheMemberSCopy:
 
     def test_the_sample_writing_at_the_sample_member_s_place_is_the_sample_s(self) -> None:
         # The record states no digest for the sample member; the row states one.
-        row = {"procid": 86, "pid": 3444, "path": f"{TEMP}\\cmd.exe", "sha256": "e" * 64}
+        row = {"procid": 73, "pid": 5212, "path": f"{TEMP}\\cmd.exe", "sha256": "e" * 64}
         report = _first(row)
         attribute_the_launcher(report, FIRST)
-        (written,) = [r for r in report.dropped_files if r.get("procid") == 86]
+        (written,) = [r for r in report.dropped_files if r.get("procid") == 73]
         assert LINEAGE_KEY not in written
         assert written[MEMBER_FACT_KEY]["fact"] == MEMBER_WRITTEN
         assert written[MEMBER_FACT_KEY]["member"] == "cmd.exe"
@@ -415,10 +415,10 @@ class TestAFileTheSampleWritesIsNeverTheMemberSCopy:
 
     def test_the_sample_writing_another_digest_at_the_place_is_stated_changed(self) -> None:
         launcher_digest = FIRST["launcher_sha256"]
-        row = {"procid": 86, "path": f"{TEMP}\\launch.ps1", "sha256": "f" * 64}
+        row = {"procid": 73, "path": f"{TEMP}\\launch.ps1", "sha256": "f" * 64}
         report = _first(row)
         attribute_the_launcher(report, FIRST)
-        (written,) = [r for r in report.dropped_files if r.get("procid") == 86]
+        (written,) = [r for r in report.dropped_files if r.get("procid") == 73]
         assert written[MEMBER_FACT_KEY]["fact"] == MEMBER_CHANGED
         assert launcher_digest != "f" * 64
 
@@ -460,8 +460,8 @@ class TestTheLauncherIsAnAncestorOfTheSampleSProcess:
         lineage = {
             (p.extra[PROCESS_TASK_KEY], p.pid): p.extra.get(LINEAGE_KEY) for p in report.processes
         }
-        assert lineage[("behavioral1", 84)] == "launcher"
-        assert lineage[("behavioral1", 86)] == "sample"
+        assert lineage[("behavioral1", 71)] == "launcher"
+        assert lineage[("behavioral1", 73)] == "sample"
 
     def test_a_host_the_sample_started_outside_its_tree_is_not_the_launcher_s(self) -> None:
         report = self._report()
@@ -483,7 +483,7 @@ class TestTheLauncherIsAnAncestorOfTheSampleSProcess:
 
 
 # An address a run may publish, which only the host naming the launcher reached.
-ADDRESS = "172.217.76.120"
+ADDRESS = "45.33.32.120"
 
 
 def _one_task(task: dict[str, Any]) -> SandboxReport:
@@ -507,10 +507,10 @@ class TestNoHostAboveTheSampleSProcess:
             {"procid": 50, "procid_parent": 0, "pid": 500, "image": "C:\\Windows\\explorer.exe"}
         )
         for proc in task["processes"]:
-            if proc["procid"] == 86:
+            if proc["procid"] == 73:
                 proc["procid_parent"] = 50
         task["network"]["flows"].append(
-            {"id": 60, "proto": "tcp", "dst": "203.0.113.60:443", "procid": 84}
+            {"id": 60, "proto": "tcp", "dst": "203.0.113.60:443", "procid": 71}
         )
         return task
 
@@ -538,16 +538,16 @@ class TestNoHostAboveTheSampleSProcess:
     def test_the_host_s_rows_stay_in_the_sample_s_view_marked_disputed(self) -> None:
         report = _one_task(self._reversed())
         lineages = _lineages(report)
-        assert lineages[84] == LINEAGE_LAUNCHER_UNSETTLED and lineages[86] == "sample"
+        assert lineages[71] == LINEAGE_LAUNCHER_UNSETTLED and lineages[73] == "sample"
         (flow,) = [f for f in report.network.tcp if f["dst"] == "203.0.113.60"]
         assert flow[LINEAGE_KEY] == LINEAGE_LAUNCHER_UNSETTLED and SAMPLE_TREE_KEY not in flow
-        written = [r for r in report.dropped_files if r.get("procid") == 84]
+        written = [r for r in report.dropped_files if r.get("procid") == 71]
         assert written and all(r[LINEAGE_KEY] == LINEAGE_LAUNCHER_UNSETTLED for r in written)
         dropped, _platform = _listed(report)
         assert {r[LINEAGE_KEY] for r in dropped} == {LINEAGE_LAUNCHER_UNSETTLED}
         # The process view states the host's lineage as not established.
         rows = sandbox_processes(sandbox_document(report))["processes"]
-        (host,) = [row for row in rows if row["pid"] == 84]
+        (host,) = [row for row in rows if row["pid"] == 71]
         assert host[LINEAGE_KEY] == LINEAGE_LAUNCHER_UNSETTLED
 
     def test_the_host_s_address_names_the_host_whose_attribution_is_not_established(
@@ -567,13 +567,13 @@ class TestNoHostAboveTheSampleSProcess:
         answer = _answer(report, "ip", ADDRESS)
         assert answer.startswith(
             "no: the publish rule found a flow to it made by a script host naming the launcher, "
-            "whose attribution is not established (powershell.exe (procid 84))"
+            "whose attribution is not established (powershell.exe (procid 71))"
         )
         # The decision is the one the address had without the host named: no
         # flow of the tree reached it, so it is published only where the judge
         # keeps it.
         (row,) = [ip for ip in report.network.ips if ip.address == ADDRESS]
-        assert row.launcher_unsettled_processes == ["powershell.exe (procid 84)"]
+        assert row.launcher_unsettled_processes == ["powershell.exe (procid 71)"]
         row.launcher_unsettled_processes = []
         unnamed = _answer(report, "ip", ADDRESS)
         assert unnamed.startswith("no: the publish rule found a flow to it made by")
@@ -590,7 +590,7 @@ class TestNoHostAboveTheSampleSProcess:
         (flow,) = [f for f in task["network"]["flows"] if f["id"] == 60]
         flow["dst"] = f"{ADDRESS}:443"
         task["network"]["flows"].append(
-            {"id": 61, "proto": "tcp", "dst": f"{ADDRESS}:443", "procid": 36}
+            {"id": 61, "proto": "tcp", "dst": f"{ADDRESS}:443", "procid": 52}
         )
         report = _report(_one_task(task))
         (row,) = [ip for ip in report.network.ips if ip.address == ADDRESS]
@@ -598,8 +598,8 @@ class TestNoHostAboveTheSampleSProcess:
         # What the rule read in each flow is said; the other flow keeps its number.
         assert _answer(report, "ip", ADDRESS) == (
             "no: the publish rule found flows to it made by a process the report does not list "
-            "(procid 36) and by a script host naming the launcher, whose attribution is not "
-            "established (powershell.exe procid 84), and no model kept it as an indicator"
+            "(procid 52) and by a script host naming the launcher, whose attribution is not "
+            "established (powershell.exe procid 71), and no model kept it as an indicator"
         )
 
     def test_a_page_of_the_view_names_no_host(self) -> None:
@@ -640,7 +640,7 @@ class TestNoHostAboveTheSampleSProcess:
         assert report.model_dump() == before
 
     def test_a_host_the_sample_started_beside_the_real_launcher_stays_outside_it(self) -> None:
-        # The sample's tree starts under the live launcher (84); a second host
+        # The sample's tree starts under the live launcher (71); a second host
         # naming the launcher runs under a service outside the tree.
         task = _json("behavioral1.json")
         task["processes"] += [
@@ -650,7 +650,7 @@ class TestNoHostAboveTheSampleSProcess:
         ]
         report = _one_task(task)
         lineages = _lineages(report)
-        assert lineages[84] == "launcher" and lineages[86] == "sample"
+        assert lineages[71] == "launcher" and lineages[73] == "sample"
         assert lineages[91] is None
         assert sandbox_document(report)["launcher_attribution"] == "established"
 
@@ -661,7 +661,7 @@ class TestTheCostIsLinear:
         def make(n: int) -> SandboxReport:
             one = _json("behavioral1.json")
             one["processes"] += [
-                {"procid": 1000 + i, "procid_parent": 84, "image": f"C:\\d{i}\\cmd.exe"}
+                {"procid": 1000 + i, "procid_parent": 71, "image": f"C:\\d{i}\\cmd.exe"}
                 for i in range(n)
             ]
             one["dumped"] = [
@@ -690,8 +690,8 @@ class TestTheCostIsLinear:
 
 class TestAFileTheSampleWritesUnderAMemberSName:
     def test_a_row_stating_no_whole_path_is_the_sample_s_with_the_member_stated(self) -> None:
-        report = _first({"procid": 86, "name": "launch.ps1"})
+        report = _first({"procid": 73, "name": "launch.ps1"})
         attribute_the_launcher(report, FIRST)
-        (written,) = [r for r in report.dropped_files if r.get("procid") == 86]
+        (written,) = [r for r in report.dropped_files if r.get("procid") == 73]
         assert LINEAGE_KEY not in written
         assert written[MEMBER_FACT_KEY]["fact"] == MEMBER_WRITTEN

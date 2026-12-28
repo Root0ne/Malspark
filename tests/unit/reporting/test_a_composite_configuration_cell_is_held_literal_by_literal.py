@@ -245,13 +245,13 @@ class TestACompositeCell:
 
     def test_a_number_is_never_paired_across_list_punctuation(self) -> None:
         texts = EntryTexts.from_ledger(
-            [_strings("ev_0052", "8.8.8.8", "172.217.76.94", "DNS", "HTTP")]
+            [_strings("ev_0052", "8.8.8.8", "45.33.32.94", "DNS", "HTTP")]
         )
-        cell = "8.8.8.8 (DNS); 172.217.76.94 (HTTP)"
+        cell = "8.8.8.8 (DNS); 45.33.32.94 (HTTP)"
         assert stated_value_violations(_items(cell, "ev_0052"), texts) == []
         # One address no cited entry holds is named alone, paired with nothing.
-        found = _one(_items("8.8.8.8 (DNS); 172.217.76.95 (HTTP)", "ev_0052"), texts)
-        assert "'172.217.76.95' was not found as a whole value in" in found.message
+        found = _one(_items("8.8.8.8 (DNS); 45.33.32.95 (HTTP)", "ev_0052"), texts)
+        assert "'45.33.32.95' was not found as a whole value in" in found.message
 
     def test_a_number_first_in_its_part_is_read_alone(self) -> None:
         # 0x202 pairs with WSAStartup in its part; 0x101 opens the next part and

@@ -483,7 +483,7 @@ class TestWhatTheSharedScrubMasks:
         remember_secret_values([password(20, variant=7)])
         # The live-shaped overview's second task, CAPE's commit and a long id.
         long_id = lowercase_body(48)
-        image = "win11ltsc2024-20260709-en"
+        image = "win11ltsc2024-20260104-en"
         facts = _facts(
             guest={"behavioral2": {"resource": image, "os": "windows11-ltsc_2024-x64"}},
             task_ids={"/info/id": long_id},
@@ -598,12 +598,12 @@ class TestWhatTheSharedScrubMasks:
         self._state(state)
         if state == "populated":
             remember_secret_values([password(20, variant=7)])
-        facts = _facts(guest={"behavioral2": {"resource": "win11ltsc2024-20260709-en"}})
+        facts = _facts(guest={"behavioral2": {"resource": "win11ltsc2024-20260104-en"}})
         (row,) = detonations_record(_held(_record(sandbox_facts=facts))) or []
         assert list(row["guest"]) == ["behavioral2"]
         assert list(row["guest"]["behavioral2"]) == ["resource"]
         assert row["guest"]["behavioral2"]["resource"] == (
-            "win11ltsc2024-20260709-en" if state == "populated" else "***"
+            "win11ltsc2024-20260104-en" if state == "populated" else "***"
         )
 
     @pytest.mark.parametrize("state", ["unpopulated", "failed"])
@@ -707,7 +707,7 @@ class TestWhatTheSharedScrubMasks:
             assert guest[name] == facts["guest"][name], name
 
     def test_a_pair_that_hides_nothing_is_kept_as_stated(self) -> None:
-        facts = _facts(guest={"/info/id": "win10v2004-20260513-en", "os": "windows10-2004-x64"})
+        facts = _facts(guest={"/info/id": "win10v2004-20260103-en", "os": "windows10-2004-x64"})
         (row,) = detonations_record(_held(_record(sandbox_facts=facts))) or []
         assert row["guest"] == facts["guest"]
 
@@ -1023,7 +1023,7 @@ class TestWhatIsReadFromWhere:
     def test_each_triage_task_states_its_own_guest_and_no_start_or_end(self) -> None:
         from tests.unit.providers.sandbox.test_triage_provider import _provider
 
-        # The overview a live API answered: ``resource`` and ``os`` name the
+        # An overview in the shape a live API answers: ``resource`` and ``os`` name the
         # machine, ``target`` the analysed file, ``backend`` the worker.
         overview = (FIX / "triage_overview_dict_tasks.json").read_bytes()
         task = json.loads((FIX / "triage_report_behavioral1.json").read_text(encoding="utf-8"))
@@ -1039,21 +1039,21 @@ class TestWhatIsReadFromWhere:
             return httpx.Response(404)
 
         provider = _provider(handler)
-        facts = stated_by(provider, provider.fetch("260907-slyq5axxbt")) or {}
+        facts = stated_by(provider, provider.fetch("260104-handwrit04")) or {}
         assert facts["guest"] == {
             # The overview row's image and system; the task report's platform.
             "behavioral1": {
-                "resource": "win10v2004-20260513-en",
+                "resource": "win10v2004-20260103-en",
                 "os": "windows10-2004-x64",
                 "platform": "windows",
             },
             "behavioral2": {
-                "resource": "win11ltsc2024-20260709-en",
+                "resource": "win11ltsc2024-20260104-en",
                 "os": "windows11-ltsc_2024-x64",
             },
         }
         text = json.dumps(facts["guest"])
-        assert ".dll" not in text and "sbx4m" not in text
+        assert ".dll" not in text and "sbx0m" not in text
         # No part states one detonation's start or end.
         assert "started" not in facts and "ended" not in facts
         # With the worker's values registered, as in a run, the row keeps each

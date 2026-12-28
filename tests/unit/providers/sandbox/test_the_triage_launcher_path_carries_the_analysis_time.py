@@ -10,8 +10,8 @@ names a configured profile are sent as before, byte for byte. The statement of
 how the time is sent names the fields of the path taken, and the record states
 the time asked and the time granted on every path, so a shorter grant is said.
 
-The live fixture ``triage_live_pick_with_profile_timeout`` is a public
-sandbox's overview of a harmless archive (two text files and a PowerShell
+The fixture ``triage_live_pick_with_profile_timeout`` is written by hand in the
+shape of a live Triage overview of a harmless archive (two text files and a PowerShell
 script that starts cmd.exe) submitted on the launcher path with the time in
 the embedded profile; ``triage_live`` holds the same archive's overview with
 the time only in ``defaults``. Nothing here reaches a network.
@@ -264,7 +264,7 @@ class TestTheRecordOnEveryPath:
 
         def handler(request: httpx.Request) -> httpx.Response:
             if request.method == "POST":
-                return httpx.Response(200, json={"id": "261114-x2ds4scy5t"})
+                return httpx.Response(200, json={"id": "260102-handwrit01"})
             if request.url.path.endswith("overview.json"):
                 return httpx.Response(200, content=overview)
             for name, body in tasks.items():

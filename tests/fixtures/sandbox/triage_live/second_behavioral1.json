@@ -1,33 +1,33 @@
 {
   "version": "0.3.1",
-  "build": "d0cc0f9b0",
+  "build": "0a1b2c3d4",
   "sample": {
-    "id": "261114-x7g3qacy8x",
-    "score": 3,
-    "submitted": "2026-11-14T19:29:32Z",
+    "id": "260102-handwrit02",
+    "score": 4,
+    "submitted": "2026-01-02T11:00:00Z",
     "target": "submission.zip",
-    "size": 778,
-    "md5": "698ab73b941e99b26ba2b557db6e9330",
-    "sha1": "bd2e2d40ba7e4e6d8c11cd65805439e5f92715bb",
-    "sha256": "0e60aa6a890ae2419eae133ba99e941fb80bca4fac6bf721c68f8362b3c3f82f",
-    "sha512": "012a268b80071da61fe1ee63b4a7cc2184e14da458be59c9155d27106029e982bd09a32fe5243e6a3f847f4e7d2239e51dbd2e62590b53a72dcc01eea6d34e37",
-    "tlsh": "T1FD012076029E381352DF7745BDA4CEC3F8D602DAA0AFAC205559E7C9A09EC0643974F7",
+    "size": 731,
+    "md5": "04d840a75734fee7d84cabe3d80960de",
+    "sha1": "42ead848aefe662627adfb364af1e7aa3f50e061",
+    "sha256": "bff81d64ad91fb7fa42474c289464b7bbd07446d4c536c87d2e6714ee9250cc5",
+    "sha512": "74afc4706a60ced9221181f970b749f45fb4ca7c32668028328ca71d37c08d0b1ed002286826851f0f65dc0899e5099260d17cf1e422971a03b3612ce306b803",
+    "tlsh": "T174AFC4706A60CED9221181F970B749F45FB4CA7C32668028328CA71D37C08D0B1ED002",
     "static_tags": [
-      "polyglot"
+      "script"
     ]
   },
   "task": {
     "target": "launch.ps1",
     "pick": "static1/unpack001/launch.ps1",
-    "size": 778,
-    "md5": "698ab73b941e99b26ba2b557db6e9330",
-    "sha1": "bd2e2d40ba7e4e6d8c11cd65805439e5f92715bb",
-    "sha256": "0e60aa6a890ae2419eae133ba99e941fb80bca4fac6bf721c68f8362b3c3f82f",
-    "sha512": "012a268b80071da61fe1ee63b4a7cc2184e14da458be59c9155d27106029e982bd09a32fe5243e6a3f847f4e7d2239e51dbd2e62590b53a72dcc01eea6d34e37",
-    "tlsh": "T1FD012076029E381352DF7745BDA4CEC3F8D602DAA0AFAC205559E7C9A09EC0643974F7"
+    "size": 731,
+    "md5": "04d840a75734fee7d84cabe3d80960de",
+    "sha1": "42ead848aefe662627adfb364af1e7aa3f50e061",
+    "sha256": "bff81d64ad91fb7fa42474c289464b7bbd07446d4c536c87d2e6714ee9250cc5",
+    "sha512": "74afc4706a60ced9221181f970b749f45fb4ca7c32668028328ca71d37c08d0b1ed002286826851f0f65dc0899e5099260d17cf1e422971a03b3612ce306b803",
+    "tlsh": "T174AFC4706A60CED9221181F970B749F45FB4CA7C32668028328CA71D37C08D0B1ED002"
   },
   "analysis": {
-    "score": 3,
+    "score": 4,
     "tags": [
       "discovery",
       "execution"
@@ -42,16 +42,16 @@
       "analog",
       "overview"
     ],
-    "submitted": "2026-11-14T19:29:32Z",
-    "reported": "2026-11-14T19:32:05Z",
-    "max_time_network": 140323,
-    "max_time_kernel": 149157,
-    "backend": "sbx4m64",
-    "resource": "win10v2004-20260911-en",
+    "submitted": "2026-01-02T11:00:00Z",
+    "reported": "2026-01-02T11:02:40Z",
+    "max_time_network": 139000,
+    "max_time_kernel": 148500,
+    "backend": "sbx0m3",
+    "resource": "win10v2004-20260102-en",
     "resource_tags": [
       "arch:x64",
       "arch:x86",
-      "image:win10v2004-20260911-en",
+      "image:win10v2004-20260102-en",
       "locale:en-us",
       "os:windows10-2004-x64",
       "system",
@@ -61,33 +61,33 @@
   },
   "processes": [
     {
-      "procid": 83,
-      "procid_parent": 56,
-      "pid": 4216,
-      "ppid": 3288,
-      "cmd": "powershell.exe -ExecutionPolicy bypass -File C:\\Users\\Admin\\AppData\\Local\\Temp\\launch.ps1",
+      "procid": 68,
+      "procid_parent": 40,
+      "pid": 5540,
+      "ppid": 4988,
+      "cmd": "powershell.exe -NoLogo -File C:\\Users\\Guest\\AppData\\Local\\Temp\\launch.ps1",
       "image": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
       "orig": true,
-      "started": 125,
-      "terminated": 860
+      "started": 130,
+      "terminated": 850
     },
     {
-      "procid": 85,
-      "procid_parent": 83,
-      "pid": 4348,
-      "ppid": 4216,
-      "cmd": "\"C:\\Windows\\System32\\cmd.exe\" /c rem D=[C:\\Users\\Admin\\AppData\\Local\\Temp] MARKER=True SUBMARKER2=True CWD=[C:\\Users\\Admin\\AppData\\Local\\Temp] LIST=[1380279689,acrocef_low,hsperfdata_Admin,Low,Microsoft Visual C++ 2010  x64 Redistributable Setup_10.0.40219,Microsoft Visual C++ 2010  x86 Redistributable Setup_10.0.40219,mozilla-temp-files,OneNote,Outlook Logging,scoped_dir2848_174285554,scoped_dir2848_2068817609,sub,VBE,{6042E1D9-2CB4-4786-9B90-7BEFEB665C69},{C13914EF-ACB2-487C-8CDE-7AC76948B3B1},10aa790a-3bd5-4183-abec-8940789617f3.tmp,18e190413af045db88dfbd29609eb877.db,18e190413af045db88dfbd29609eb877.db.session64,2bcefbb5-ba67-4e85-84ca-ca5b97d173f4.tmp,AdobeSFX.log,aria-debug-4684.log,b9e1f209-9dd1-4caf-9a67-37e92343e304.tmp,BroadcastMsg_1789140104.txt,c1f1bcdf-ed0e-4a26-96ca-98a5752ffa21.tmp,cf77603e-fab2-4807-9535-08fa96c0c628.tmp,cv_debug.log,dd_NDP472-KB4054530-x86-x64-AllOS-ENU_decompression_log.txt,dd_vcredistMSI2832.txt,dd_vcredistMSI285C.txt,dd_vcredistUI2832.txt,dd_vcredistUI285C.txt,e0938302-46fa-4b68-b8ca-1dc411c896ad.tmp,JavaDeployReg.log,jawshtml.html,jusched.log,launch.ps1,mapping.csv,marker.txt,Microsoft .NET Framework 4.7.2 Setup_20260911_151625729.html,Microsoft_Windows_Desktop_Runtime_-_6.0.27_(x64)_20260911151649.log,Microsoft_Windows_Desktop_Runtime_-_6.0.27_(x64)_20260911151649_000_dotnet_runtime_6.0.27_win_x64.msi.log,Microsoft_Windows_Desktop_Runtime_-_6.0.27_(x64)_20260911151649_001_dotnet_hostfxr_6.0.27_win_x64.msi.log,Microsoft_Windows_Desktop_Runtime_-_6.0.27_(x64)_20260911151649_002_dotnet_host_6.0.27_win_x64.msi.log,Microsoft_Windows_Desktop_Runtime_-_6.0.27_(x64)_20260911151649_003_window]",
+      "procid": 70,
+      "procid_parent": 68,
+      "pid": 5636,
+      "ppid": 5540,
+      "cmd": "\"C:\\Windows\\System32\\cmd.exe\" /c rem D=[C:\\Users\\Guest\\AppData\\Local\\Temp] MARKER=True SUBMARKER2=True CWD=[C:\\Users\\Guest\\AppData\\Local\\Temp] LIST=[1000000001,cache_low,perfdata_Guest,Low,Example C++ 0000  x64 Package Setup_1.0.00001,Example C++ 0000  x86 Package Setup_1.0.00001,browser-temp-files,Notes,Mail Logging,scoped_dir1000_100000001,scoped_dir1000_100000002,sub,Macros,{00000000-1111-2222-3333-444444444444},{55555555-6666-7777-8888-999999999999},00000001-0000-0000-0000-000000000001.tmp,00112233445566778899aabbccddeeff.db,00112233445566778899aabbccddeeff.db.session64,00000002-0000-0000-0000-000000000002.tmp,Reader.log,debug-1000.log,00000003-0000-0000-0000-000000000003.tmp,Message_1700000000.txt,00000004-0000-0000-0000-000000000004.tmp,00000005-0000-0000-0000-000000000005.tmp,view_debug.log,setup_EX000-EX0000000-x86-x64-AllOS-ENU_unpack_log.txt,setup_packageMSI1000.txt,setup_packageMSI100A.txt,setup_packageUI1000.txt,setup_packageUI100A.txt,00000006-0000-0000-0000-000000000006.tmp,ScriptReg.log,help.html,updater.log,launch.ps1,table.csv,marker.txt,Example Framework 0.0.1 Setup_20260101_100000000.html,Example_Desktop_Runtime_-_0.0.10_(x64)_20260101100000.log,Example_Desktop_Runtime_-_0.0.10_(x64)_20260101100000_000_example_runtime_0.0.10_win_x64.msi.log,Example_Desktop_Runtime_-_0.0.10_(x64)_20260101100000_001_example_hostfxr_0.0.10_win_x64.msi.log,Example_Desktop_Runtime_-_0.0.10_(x64)_20260101100000_002_example_host_0.0.10_win_x64.msi.log,Example_Desktop_Runtime_-_0.0.10_(x64)_20260101100000_003_window]",
       "image": "C:\\Windows\\System32\\cmd.exe",
       "orig": true,
-      "started": 844,
-      "terminated": 860
+      "started": 830,
+      "terminated": 850
     }
   ],
   "signatures": [
     {
-      "label": "powershell",
-      "name": "Command and Scripting Interpreter: PowerShell",
-      "score": 3,
+      "label": "script_host",
+      "name": "Script host: PowerShell",
+      "score": 4,
       "ttp": [
         "T1059.001"
       ],
@@ -96,16 +96,16 @@
       ],
       "indicators": [
         {
-          "pid": 4216,
-          "procid": 83
+          "pid": 5540,
+          "procid": 68
         }
       ],
-      "desc": "Using powershell.exe command."
+      "desc": "A PowerShell host was started."
     },
     {
-      "label": "cmd_shell_generic",
-      "name": "Executes a command shell one-liner",
-      "score": 3,
+      "label": "shell_line",
+      "name": "Runs one command line in a shell",
+      "score": 4,
       "ttp": [
         "T1059.003"
       ],
@@ -114,16 +114,16 @@
       ],
       "indicators": [
         {
-          "pid": 4348,
-          "procid": 85
+          "pid": 5636,
+          "procid": 70
         }
       ],
-      "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage."
+      "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does."
     },
     {
-      "label": "internet_connection_discovery",
-      "name": "System Network Configuration Discovery: Internet Connection Discovery",
-      "score": 3,
+      "label": "internet_check",
+      "name": "Guest network: looks for a way to the Internet",
+      "score": 4,
       "ttp": [
         "T1016.001"
       ],
@@ -132,16 +132,16 @@
       ],
       "indicators": [
         {
-          "pid": 4348,
-          "procid": 85
+          "pid": 5636,
+          "procid": 70
         }
       ],
-      "desc": "Adversaries may check for Internet connectivity on compromised systems."
+      "desc": "The program may ask whether the machine reaches the Internet."
     },
     {
-      "label": "system_time_discovery",
-      "name": "System Time Discovery",
-      "score": 3,
+      "label": "clock_read",
+      "name": "Reads the guest's clock",
+      "score": 4,
       "ttp": [
         "T1124"
       ],
@@ -150,43 +150,43 @@
       ],
       "indicators": [
         {
-          "pid": 4348,
-          "procid": 85
+          "pid": 5636,
+          "procid": 70
         }
       ],
-      "desc": "Adversary may gather the system time and/or time zone settings from a local or remote system."
+      "desc": "The program may read the time and/or the time zone of this or another machine."
     },
     {
-      "name": "Suspicious behavior: EnumeratesProcesses",
+      "name": "Process behaviour: ListsProcesses",
       "indicators": [
         {
-          "pid": 4216,
-          "procid": 83
+          "pid": 5540,
+          "procid": 68
         },
         {
-          "pid": 4216,
-          "procid": 83
+          "pid": 5540,
+          "procid": 68
         }
       ]
     },
     {
-      "name": "Suspicious use of AdjustPrivilegeToken",
+      "name": "Asks for a token privilege",
       "indicators": [
         {
-          "description": "Token: SeDebugPrivilege",
-          "pid": 4216,
-          "procid": 83
+          "description": "Privilege: SeDebugPrivilege",
+          "pid": 5540,
+          "procid": 68
         }
       ]
     },
     {
-      "name": "Suspicious use of WriteProcessMemory",
+      "name": "Writes to the memory of another process",
       "indicators": [
         {
-          "description": "PID 4216 wrote to memory of 4348",
-          "pid": 4216,
-          "procid": 83,
-          "procid_target": 85
+          "description": "5540 wrote to the memory of 5636",
+          "pid": 5540,
+          "procid": 68,
+          "procid_target": 70
         }
       ]
     }
@@ -195,164 +195,164 @@
   "network": {
     "flows": [
       {
-        "id": 29,
-        "src": "10.127.0.19:63611",
-        "dst": "8.8.8.8:53",
+        "id": 19,
+        "src": "192.0.2.11:50001",
+        "dst": "9.9.9.9:53",
         "proto": "udp",
-        "pid": 1760,
-        "procid": 35,
-        "first_seen": 93586,
-        "last_seen": 93631,
-        "rx_bytes": 107,
+        "pid": 1724,
+        "procid": 51,
+        "first_seen": 91000,
+        "last_seen": 91040,
+        "rx_bytes": 120,
         "rx_packets": 1,
-        "tx_bytes": 56,
+        "tx_bytes": 61,
         "tx_packets": 1,
         "protocols": [
           "dns"
         ],
-        "domain": "c.pki.goog"
+        "domain": "crl.example.net"
       },
       {
-        "id": 30,
-        "src": "10.127.0.19:49913",
-        "dst": "172.217.76.94:80",
+        "id": 20,
+        "src": "192.0.2.11:50002",
+        "dst": "198.51.100.94:80",
         "proto": "tcp",
-        "pid": 2756,
-        "procid": 46,
-        "first_seen": 93632,
-        "last_seen": 93915,
-        "rx_bytes": 113318,
-        "rx_packets": 86,
-        "tx_bytes": 2521,
-        "tx_packets": 46,
+        "pid": 2804,
+        "procid": 58,
+        "first_seen": 91041,
+        "last_seen": 91300,
+        "rx_bytes": 97000,
+        "rx_packets": 69,
+        "tx_bytes": 2400,
+        "tx_packets": 40,
         "protocols": [
           "http"
         ],
-        "domain": "c.pki.goog"
+        "domain": "crl.example.net"
       }
     ],
     "requests": [
       {
-        "flow": 29,
+        "flow": 19,
         "index": 1,
         "dns_request": {
           "domains": [
-            "c.pki.goog"
+            "crl.example.net"
           ],
           "questions": [
             {
-              "name": "c.pki.goog",
+              "name": "crl.example.net",
               "type": "IN A"
             }
           ]
         }
       },
       {
-        "flow": 29,
+        "flow": 19,
         "index": 1,
         "dns_response": {
           "domains": [
-            "c.pki.goog",
-            "pki-goog.l.google.com"
+            "crl.example.net",
+            "crl-alias.example.org"
           ],
           "ip": [
-            "172.217.76.94"
+            "198.51.100.94"
           ],
           "answers": [
             {
-              "name": "c.pki.goog",
+              "name": "crl.example.net",
               "type": "IN CNAME",
-              "value": "pki-goog.l.google.com"
+              "value": "crl-alias.example.org"
             },
             {
-              "name": "pki-goog.l.google.com",
+              "name": "crl-alias.example.org",
               "type": "IN A",
-              "value": "172.217.76.94"
+              "value": "198.51.100.94"
             }
           ]
         }
       },
       {
-        "flow": 30,
+        "flow": 20,
         "index": 1,
         "http_request": {
           "method": "GET",
-          "url": "http://c.pki.goog/r/r1.crl",
-          "request": "GET /r/r1.crl HTTP/1.1",
+          "url": "http://crl.example.net/r/one.crl",
+          "request": "GET /r/one.crl HTTP/1.1",
           "headers": [
-            "Cache-Control: max-age = 3000",
+            "Cache-Control: max-age = 100",
             "Connection: Keep-Alive",
             "Accept: */*",
-            "If-Modified-Since: Wed, 11 Feb 2026 14:38:00 GMT",
-            "User-Agent: Microsoft-CryptoAPI/10.0",
-            "Host: c.pki.goog"
+            "If-Modified-Since: Thu, 01 Jan 2026 08:00:00 GMT",
+            "User-Agent: Example-Fetcher/1.0",
+            "Host: crl.example.net"
           ]
         }
       },
       {
-        "flow": 30,
+        "flow": 20,
         "index": 1,
         "http_response": {
           "status": "200",
           "response": "HTTP/1.1 200 OK",
           "headers": [
             "Accept-Ranges: bytes",
-            "Content-Security-Policy: require-trusted-types-for 'script'; report-uri https://csp.withgoogle.com/csp/cacerts",
+            "Content-Security-Policy: require-trusted-types-for 'script'; report-uri https://policy.example.org/csp/lists",
             "Cross-Origin-Resource-Policy: cross-origin",
-            "Cross-Origin-Opener-Policy: same-origin; report-to=\"cacerts\"",
-            "Report-To: {\"group\":\"cacerts\",\"max_age\":2592000,\"endpoints\":[{\"url\":\"https://csp.withgoogle.com/csp/report-to/cacerts\"}]}",
-            "Content-Length: 993",
+            "Cross-Origin-Opener-Policy: same-origin; report-to=\"lists\"",
+            "Report-To: {\"group\":\"lists\",\"max_age\":1000,\"endpoints\":[{\"url\":\"https://policy.example.org/csp/report-to/lists\"}]}",
+            "Content-Length: 812",
             "X-Content-Type-Options: nosniff",
-            "Server: sffe",
+            "Server: example",
             "X-XSS-Protection: 0",
-            "Date: Sat, 14 Nov 2026 19:01:00 GMT",
-            "Expires: Sat, 14 Nov 2026 19:51:00 GMT",
-            "Cache-Control: public, max-age=3000",
-            "Age: 1807",
-            "Last-Modified: Thu, 01 Oct 2026 14:08:00 GMT",
+            "Date: Fri, 02 Jan 2026 09:30:00 GMT",
+            "Expires: Fri, 02 Jan 2026 09:31:40 GMT",
+            "Cache-Control: public, max-age=100",
+            "Age: 210",
+            "Last-Modified: Thu, 01 Jan 2026 09:00:00 GMT",
             "Content-Type: application/pkix-crl",
             "Vary: Accept-Encoding"
           ]
         }
       },
       {
-        "flow": 30,
+        "flow": 20,
         "index": 2,
         "http_request": {
           "method": "GET",
-          "url": "http://c.pki.goog/wr2/oBFYYahzgVI.crl",
-          "request": "GET /wr2/oBFYYahzgVI.crl HTTP/1.1",
+          "url": "http://crl.example.net/sub/TwoPartList.crl",
+          "request": "GET /sub/TwoPartList.crl HTTP/1.1",
           "headers": [
-            "Cache-Control: max-age = 3000",
+            "Cache-Control: max-age = 100",
             "Connection: Keep-Alive",
             "Accept: */*",
-            "If-Modified-Since: Fri, 11 Sep 2026 12:40:42 GMT",
-            "User-Agent: Microsoft-CryptoAPI/10.0",
-            "Host: c.pki.goog"
+            "If-Modified-Since: Thu, 01 Jan 2026 08:10:00 GMT",
+            "User-Agent: Example-Fetcher/1.0",
+            "Host: crl.example.net"
           ]
         }
       },
       {
-        "flow": 30,
+        "flow": 20,
         "index": 2,
         "http_response": {
           "status": "200",
           "response": "HTTP/1.1 200 OK",
           "headers": [
             "Accept-Ranges: bytes",
-            "Content-Security-Policy: require-trusted-types-for 'script'; report-uri https://csp.withgoogle.com/csp/cacerts",
+            "Content-Security-Policy: require-trusted-types-for 'script'; report-uri https://policy.example.org/csp/lists",
             "Cross-Origin-Resource-Policy: cross-origin",
-            "Cross-Origin-Opener-Policy: same-origin; report-to=\"cacerts\"",
-            "Report-To: {\"group\":\"cacerts\",\"max_age\":2592000,\"endpoints\":[{\"url\":\"https://csp.withgoogle.com/csp/report-to/cacerts\"}]}",
-            "Content-Length: 107468",
+            "Cross-Origin-Opener-Policy: same-origin; report-to=\"lists\"",
+            "Report-To: {\"group\":\"lists\",\"max_age\":1000,\"endpoints\":[{\"url\":\"https://policy.example.org/csp/report-to/lists\"}]}",
+            "Content-Length: 90210",
             "X-Content-Type-Options: nosniff",
-            "Server: sffe",
+            "Server: example",
             "X-XSS-Protection: 0",
-            "Date: Sat, 14 Nov 2026 18:58:03 GMT",
-            "Expires: Sat, 14 Nov 2026 19:48:03 GMT",
-            "Cache-Control: public, max-age=3000",
-            "Age: 1984",
-            "Last-Modified: Sat, 14 Nov 2026 15:22:43 GMT",
+            "Date: Fri, 02 Jan 2026 09:20:00 GMT",
+            "Expires: Fri, 02 Jan 2026 09:21:40 GMT",
+            "Cache-Control: public, max-age=100",
+            "Age: 310",
+            "Last-Modified: Thu, 01 Jan 2026 09:10:00 GMT",
             "Content-Type: application/pkix-crl",
             "Vary: Accept-Encoding"
           ]
@@ -360,94 +360,94 @@
       }
     ],
     "ips": {
-      "135.233.95.135": {
+      "203.0.113.21": {
         "cc": "US",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "150.171.109.71": {
+      "203.0.113.22": {
         "cc": "US",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "172.217.76.94": {
+      "198.51.100.94": {
         "cc": "US",
-        "asn": "AS15169"
+        "asn": "AS64497"
       },
-      "199.232.210.172": {
+      "203.0.113.23": {
         "cc": "US",
-        "asn": "AS54113"
+        "asn": "AS64498"
       },
-      "199.232.214.172": {
+      "203.0.113.3": {
         "cc": "US",
-        "asn": "AS54113"
+        "asn": "AS64498"
       },
-      "20.165.94.63": {
+      "203.0.113.24": {
         "cc": "US",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "23.11.40.157": {
+      "203.0.113.9": {
         "cc": "DE",
-        "asn": "AS33905"
+        "asn": "AS64501"
       },
-      "4.247.188.233": {
+      "203.0.113.10": {
         "cc": "IN",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "40.126.32.140": {
+      "203.0.113.25": {
         "cc": "NL",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "40.84.85.40": {
+      "203.0.113.26": {
         "cc": "US",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "48.211.4.16": {
+      "203.0.113.11": {
         "cc": "US",
-        "asn": "AS8075"
+        "asn": "AS64496"
       },
-      "8.8.8.8": {
+      "9.9.9.9": {
         "cc": "US",
-        "asn": "AS15169"
+        "asn": "AS64497"
       },
-      "92.223.124.62": {
+      "203.0.113.27": {
         "cc": "DE",
-        "asn": "AS199524"
+        "asn": "AS64502"
       }
     }
   },
   "dumped": [
     {
-      "at": 329,
-      "pid": 4216,
-      "procid": 83,
-      "name": "memory/4216-1-0x000002359BF70000-0x000002359BF80000-memory.dmp",
+      "at": 310,
+      "pid": 5540,
+      "procid": 68,
+      "name": "memory/5540-1-0x0000030000000000-0x0000030000010000-memory.dmp",
       "kind": "region",
       "origin": "exception",
-      "addr": 2429273178112,
+      "addr": 3298534883328,
       "length": 65536
     },
     {
-      "at": 329,
-      "pid": 4216,
-      "procid": 83,
-      "name": "memory/4216-0-0x000002359BF70000-0x000002359BF80000-memory.dmp",
+      "at": 310,
+      "pid": 5540,
+      "procid": 68,
+      "name": "memory/5540-0-0x0000030000000000-0x0000030000010000-memory.dmp",
       "kind": "region",
       "origin": "exception",
-      "addr": 2429273178112,
+      "addr": 3298534883328,
       "length": 65536
     },
     {
-      "at": 391,
-      "pid": 4216,
-      "procid": 83,
-      "path": "C:\\Users\\Admin\\AppData\\Local\\Temp\\__PSScriptPolicyTest_vfhvd2rn.0md.ps1",
-      "name": "files/0x000b0000000242c3-5.dat",
+      "at": 390,
+      "pid": 5540,
+      "procid": 68,
+      "path": "C:\\Users\\Guest\\AppData\\Local\\Temp\\__PSScriptPolicyTest_cccc2222.ddd.ps1",
+      "name": "files/0x0001000000000002-5.dat",
       "kind": "martian",
       "origin": "ransom",
-      "md5": "d17fe0a3f47be24a6453e9ef58c94641",
-      "sha1": "6ab83620379fc69f80c0242105ddffd7d98d5d9d",
-      "sha256": "96ad1146eb96877eab5942ae0736b82d8b5e2039a80d3d6932665c1a4c87dcf7",
-      "sha512": "5b592e58f26c264604f98f6aa12860758ce606d1c63220736cf0c779e4e18e3cec8706930a16c38b20161754d1017d1657d35258e58ca22b18f5b232880dec82",
-      "tlsh": "T177A02228CC303B200020C0080A000002C00B800C080C8C0220000A00B20B820002F080",
+      "md5": "429aaa0f718be13978634b15b1b00809",
+      "sha1": "8c506266bc1bdc47ecfc39a2dd0432f1ec26c461",
+      "sha256": "f8cb6d83fb53cee8106f96328d0e451209e2316a899125033511da119f8f6f7d",
+      "sha512": "d7fb7cba87ce4ddc14154cf84186cd74255f18a037753e941b74b8b675d32b94cb64aba6001e4d6f233e8d43ee61ee7b362a18886f85e9579bb1b45bf313b057",
+      "tlsh": "T1D7FB7CBA87CE4DDC14154CF84186CD74255F18A037753E941B74B8B675D32B94CB64AB",
       "size": 60
     }
   ]

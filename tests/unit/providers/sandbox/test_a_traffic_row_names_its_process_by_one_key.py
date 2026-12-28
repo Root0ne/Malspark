@@ -5,7 +5,7 @@ report's process list gives it, under one key (``TRAFFIC_PROCESS_KEY``), read
 from the field its format states it under (a reader's declaration, or a
 mapping's ``field_names``). The launcher's reading and the publish rule read
 that key alone. A process id is compared in one text form on both sides, so a
-flow naming ``"86"`` names the listed process 86; an id of a type that cannot
+flow naming ``"73"`` names the listed process 73; an id of a type that cannot
 be one is not stated, and no report makes the reader raise. Every flow of an
 id a task lists twice is kept: a request riding on it is the sample's when
 any of them is, another lineage's only when all name one, whatever their order.
@@ -39,7 +39,7 @@ from malspark.schemas.sandbox_report import (
 from tests.linear_cost import assert_scales
 
 LIVE = Path(__file__).resolve().parents[3] / "fixtures" / "sandbox" / "triage_live"
-CRL = "http://c.pki.goog/r/r1.crl"
+CRL = "http://crl.example.net/r/one.crl"
 LAUNCHER = {
     "sample_member": "cmd.exe",
     "launcher_member": "launch.ps1",
@@ -78,11 +78,11 @@ def _url(report: SandboxReport) -> Any:
     return next(u for u in network.urls if u.url == CRL)
 
 
-def _with_flow_32(*procids: Any) -> dict[str, Any]:
-    """The live task with its HTTP flow (32) listed once per procid, in that order."""
+def _with_flow_22(*procids: Any) -> dict[str, Any]:
+    """The live task with its HTTP flow (22) listed once per procid, in that order."""
     task = _json("behavioral1.json")
-    flows = [f for f in task["network"]["flows"] if f["id"] != 32]
-    (template,) = [f for f in task["network"]["flows"] if f["id"] == 32]
+    flows = [f for f in task["network"]["flows"] if f["id"] != 22]
+    (template,) = [f for f in task["network"]["flows"] if f["id"] == 22]
     for procid in procids:
         flow = dict(template)
         if procid is None:
@@ -96,15 +96,15 @@ def _with_flow_32(*procids: Any) -> dict[str, Any]:
 
 class TestOneTextForm:
     def test_a_flow_naming_a_listed_number_as_text_is_that_process(self) -> None:
-        report = _read(_with_flow_32("86"))
+        report = _read(_with_flow_22("73"))
         (flow,) = report.network.tcp
         assert flow[SAMPLE_TREE_KEY] is True and PROCESS_UNLISTED_KEY not in flow
-        assert flow[TRAFFIC_PROCESS_KEY] == "86"
+        assert flow[TRAFFIC_PROCESS_KEY] == "73"
         assert all(row[SAMPLE_TREE_KEY] is True for row in report.network.http)
         assert _url(report).sample_process_tree is True
 
     def test_a_process_listed_by_text_is_the_one_a_flow_names_by_number(self) -> None:
-        task = _with_flow_32(86)
+        task = _with_flow_22(73)
         for proc in task["processes"]:
             proc["procid"] = str(proc["procid"])
             proc["procid_parent"] = str(proc["procid_parent"])
@@ -114,32 +114,32 @@ class TestOneTextForm:
         assert _url(report).sample_process_tree is True
 
     def test_a_flow_is_not_listed_only_when_its_id_is_none_of_the_listed_ones(self) -> None:
-        report = _read(_with_flow_32(" 46 "))
+        report = _read(_with_flow_22(" 58 "))
         (flow,) = report.network.tcp
-        assert flow[PROCESS_UNLISTED_KEY] is True and flow[TRAFFIC_PROCESS_KEY] == "46"
+        assert flow[PROCESS_UNLISTED_KEY] is True and flow[TRAFFIC_PROCESS_KEY] == "58"
 
 
 class TestEveryFlowOfAnIdIsKept:
-    @pytest.mark.parametrize("order", [(46, 86), (86, 46)])
+    @pytest.mark.parametrize("order", [(58, 73), (73, 58)])
     def test_a_request_on_an_id_the_sample_s_flow_shares_is_the_sample_s(
         self, order: tuple[int, int]
     ) -> None:
-        url = _url(_read(_with_flow_32(*order)))
+        url = _url(_read(_with_flow_22(*order)))
         assert url.sample_process_tree is True and url.made_by is None
 
-    @pytest.mark.parametrize("order", [(46, 47), (47, 46)])
+    @pytest.mark.parametrize("order", [(58, 59), (59, 58)])
     def test_a_request_on_an_id_only_unlisted_flows_share_names_them_all(
         self, order: tuple[int, int]
     ) -> None:
-        url = _url(_read(_with_flow_32(*order)))
+        url = _url(_read(_with_flow_22(*order)))
         assert url.sample_process_tree is False
-        assert url.made_by is not None and url.made_by.unlisted == ["procid 46", "procid 47"]
+        assert url.made_by is not None and url.made_by.unlisted == ["procid 58", "procid 59"]
 
-    @pytest.mark.parametrize("order", [(46, None), (None, 46)])
+    @pytest.mark.parametrize("order", [(58, None), (None, 58)])
     def test_a_request_on_an_id_a_flow_naming_no_process_shares_states_no_maker(
         self, order: tuple[Any, Any]
     ) -> None:
-        url = _url(_read(_with_flow_32(*order)))
+        url = _url(_read(_with_flow_22(*order)))
         assert url.sample_process_tree is None and url.made_by is None
 
 
@@ -177,7 +177,7 @@ class TestAnIdManyFlowsShare:
 
     @pytest.mark.parametrize("first", [True, False])
     def test_the_sample_s_flow_among_many_is_carried(self, first: bool) -> None:
-        procids = [86, *UNLISTED_40] if first else [*UNLISTED_40, 86]
+        procids = [73, *UNLISTED_40] if first else [*UNLISTED_40, 73]
         url = _url_of(_read(_one_id(procids)))
         assert url.sample_process_tree is True and url.made_by is None
 
@@ -195,10 +195,10 @@ class TestAnIdManyFlowsShare:
         # one tree, the launcher's reading tells them apart.
         task = _one_id([*(2000 + i for i in range(40)), 3000])
         task["processes"] += [
-            {"procid": 2000 + i, "procid_parent": 84, "image": f"C:\\t\\h{i}.exe"}
+            {"procid": 2000 + i, "procid_parent": 71, "image": f"C:\\t\\h{i}.exe"}
             for i in range(40)
         ]
-        task["processes"].append({"procid": 3000, "procid_parent": 86, "image": "C:\\t\\s.exe"})
+        task["processes"].append({"procid": 3000, "procid_parent": 73, "image": "C:\\t\\s.exe"})
         report = _read(task)
         attribute_the_launcher(report, LAUNCHER)
         url = _url_of(report)
@@ -226,7 +226,7 @@ class TestTheSampleSFlowAmongManyUnstatedOnes:
     @pytest.mark.parametrize("first", [True, False])
     def test_the_name_stays_the_sample_s(self, first: bool) -> None:
         unstated = [{TRAFFIC_PROCESS_KEY: str(1000 + i)} for i in range(40)]
-        sample = {TRAFFIC_PROCESS_KEY: "86", SAMPLE_TREE_KEY: True}
+        sample = {TRAFFIC_PROCESS_KEY: "73", SAMPLE_TREE_KEY: True}
         made = _request_process([sample, *unstated] if first else [*unstated, sample], "t1")
         assert sum(1 for facts in made["platform_flows"] if facts.get(SAMPLE_TREE_KEY)) == 1
         report = SandboxReport(provider="triage", source_format="triage")
@@ -334,13 +334,13 @@ class TestAFormatNamingItsProcessUnderAnotherKey:
         # answers), whose own fields name the process that asked.
         report = _read(_json("behavioral1.json"))
         (request,) = report.network.dns_requests
-        request.extra.update({TRAFFIC_PROCESS_KEY: "84", PROCESS_TASK_KEY: "behavioral1"})
+        request.extra.update({TRAFFIC_PROCESS_KEY: "71", PROCESS_TASK_KEY: "behavioral1"})
         attribute_the_launcher(report, LAUNCHER)
         assert request.extra[LINEAGE_KEY] == LINEAGE_LAUNCHER
         assert request.extra[SAMPLE_TREE_KEY] is False
-        name = next(d for d in _network(report).domains if d.fqdn == "c.pki.goog")
+        name = next(d for d in _network(report).domains if d.fqdn == "crl.example.net")
         assert name.made_by is not None
-        assert name.made_by.launcher == ["powershell.exe (procid 84)"]
+        assert name.made_by.launcher == ["powershell.exe (procid 71)"]
 
     def test_a_mapping_declaring_no_such_field_names_no_process(self) -> None:
         mapping = MAPPED.model_copy(update={"field_names": {}})
@@ -437,9 +437,9 @@ class TestAnIdThatCannotBeOne:
         json.dumps(document, default=str)
         _network(report)
 
-    @pytest.mark.parametrize("value", [True, 1.5, [86], {"a": 86}, 10**30, "x"], ids=repr)
+    @pytest.mark.parametrize("value", [True, 1.5, [73], {"a": 73}, 10**30, "x"], ids=repr)
     def test_a_flow_s_process_under_such_a_value_is_not_stated(self, value: Any) -> None:
-        report = _read(_with_flow_32(value))
+        report = _read(_with_flow_22(value))
         (flow,) = report.network.tcp
         assert TRAFFIC_PROCESS_KEY not in flow and SAMPLE_TREE_KEY not in flow
         assert PROCESS_UNLISTED_KEY not in flow

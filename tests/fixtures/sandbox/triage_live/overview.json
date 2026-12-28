@@ -1,30 +1,30 @@
 {
   "analysis": {
-    "score": 3,
+    "score": 4,
     "tags": [
       "execution"
     ]
   },
-  "build": "d0cc0f9b0",
+  "build": "0a1b2c3d4",
   "sample": {
-    "completed": "2026-11-14T19:23:11Z",
-    "created": "2026-11-14T19:20:37Z",
-    "id": "261114-x2ds4scy5t",
-    "md5": "9467b09bce7b5c3d92409b5f3b4a69c1",
-    "score": 3,
-    "sha1": "01ec132d423144f4dbb2c7ab61b06b7125eb9a2f",
-    "sha256": "af3971d0895795de470b404a410e9df676ec16247499ff72689586fdb16d19a6",
-    "sha512": "3848eb69a7f677ca75c06740bc43997ea27691f7a2e88fb1769891a890441ee30404316facbad98a48d5e961d6fadf9e58cd75b4a94fe525164fc48f94ee49b3",
-    "size": 739,
+    "completed": "2026-01-02T10:02:40Z",
+    "created": "2026-01-02T10:00:00Z",
+    "id": "260102-handwrit01",
+    "md5": "d82a2445d26be8aa5345582988592b1d",
+    "score": 4,
+    "sha1": "3c310d95391f64e3bf5f2c543332cc9dd7ef703d",
+    "sha256": "b080ec6cdc5f2992048a2299120267ab1e22ec692d58c5007cea370a92fcbfab",
+    "sha512": "c9771735a0778d15d41f8282de9068f5f333f8cb055c037d74c4a9e8439619ec07d25835dbf3006446aa80b1c2aba926ac187355f4d637a5822680993ed4f6ea",
+    "size": 702,
     "target": "submission.zip",
-    "tlsh": "T14401102A402C9A03C65E0639FD268DE135A913861107B41B12D5B2E02C237A89F9B2F2"
+    "tlsh": "T1C9771735A0778D15D41F8282DE9068F5F333F8CB055C037D74C4A9E8439619EC07D258"
   },
   "signatures": [
     {
-      "desc": "Using powershell.exe command.",
-      "label": "powershell",
-      "name": "Command and Scripting Interpreter: PowerShell",
-      "score": 3,
+      "desc": "A PowerShell host was started.",
+      "label": "script_host",
+      "name": "Script host: PowerShell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -33,10 +33,10 @@
       ]
     },
     {
-      "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-      "label": "cmd_shell_generic",
-      "name": "Executes a command shell one-liner",
-      "score": 3,
+      "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+      "label": "shell_line",
+      "name": "Runs one command line in a shell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -45,42 +45,42 @@
       ]
     },
     {
-      "name": "Suspicious behavior: EnumeratesProcesses"
+      "name": "Process behaviour: ListsProcesses"
     },
     {
-      "name": "Suspicious use of AdjustPrivilegeToken"
+      "name": "Asks for a token privilege"
     },
     {
-      "name": "Suspicious use of WriteProcessMemory"
+      "name": "Writes to the memory of another process"
     }
   ],
   "targets": [
     {
       "iocs": {
         "domains": [
-          "c.pki.goog"
+          "crl.example.net"
         ],
         "ips": [
-          "8.8.8.8",
-          "172.217.76.94"
+          "9.9.9.9",
+          "198.51.100.94"
         ],
         "urls": [
-          "http://c.pki.goog/r/r1.crl",
-          "http://c.pki.goog/wr2/oBFYYahzgVI.crl"
+          "http://crl.example.net/r/one.crl",
+          "http://crl.example.net/sub/TwoPartList.crl"
         ]
       },
-      "md5": "7353b2c3f1ad368f18a10e1f7c62779d",
+      "md5": "d4868342f1ceb70467eaa0d92d69ecc7",
       "pick": "unpack001/launch.ps1",
-      "score": 3,
-      "sha1": "38363c2865c8c79bef1cb180d7d75f842731183a",
-      "sha256": "aba6bd87cb5e4c8d594551ce5194d6a120ca721d85d766c0317598e0b5754a6e",
-      "sha512": "183587544edb955e941677b59400891662b499f7718e27b94b7f02e341094087e36817a06b2dd629c97776bd15d044b38af0785092565c8bfc6913326e8ded6f",
+      "score": 4,
+      "sha1": "2a965593952ff2f1092ca5401f4e1a8a1573d259",
+      "sha256": "abfaf1c09ddb07bd63c59d064b7ebd192d0793956113816441d56277c8443775",
+      "sha512": "6ba0361ed534ee244328224e0916eecc3d771b691ae94119983de4c3bf4037b94e3cd9a4406b40a92fafc1463ce89efa7f9a60c9ff21616934319f89afa69c4f",
       "signatures": [
         {
-          "desc": "Using powershell.exe command.",
-          "label": "powershell",
-          "name": "Command and Scripting Interpreter: PowerShell",
-          "score": 3,
+          "desc": "A PowerShell host was started.",
+          "label": "script_host",
+          "name": "Script host: PowerShell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -89,10 +89,10 @@
           ]
         },
         {
-          "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-          "label": "cmd_shell_generic",
-          "name": "Executes a command shell one-liner",
-          "score": 3,
+          "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+          "label": "shell_line",
+          "name": "Runs one command line in a shell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -101,16 +101,16 @@
           ]
         },
         {
-          "name": "Suspicious behavior: EnumeratesProcesses"
+          "name": "Process behaviour: ListsProcesses"
         },
         {
-          "name": "Suspicious use of AdjustPrivilegeToken"
+          "name": "Asks for a token privilege"
         },
         {
-          "name": "Suspicious use of WriteProcessMemory"
+          "name": "Writes to the memory of another process"
         }
       ],
-      "size": 519,
+      "size": 484,
       "tags": [
         "execution"
       ],
@@ -119,18 +119,18 @@
         "behavioral1",
         "behavioral2"
       ],
-      "tlsh": "T1BEF0202B010CE903464E1520FE6A8C51B8EA914A2053F8061389E3C12C51A5887AE2F3"
+      "tlsh": "T16BA0361ED534EE244328224E0916EECC3D771B691AE94119983DE4C3BF4037B94E3CD9"
     }
   ],
   "tasks": {
-    "261114-x2ds4scy5t-behavioral1": {
-      "backend": "sbx4m63",
+    "260102-handwrit01-behavioral1": {
+      "backend": "sbx0m1",
       "kind": "behavioral",
       "name": "behavioral1",
       "os": "windows10-2004-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win10v2004-20260911-en",
-      "score": 3,
+      "resource": "win10v2004-20260102-en",
+      "score": 4,
       "sigs": 5,
       "status": "reported",
       "tags": [
@@ -139,14 +139,14 @@
       "target": "launch.ps1",
       "timeout": 150
     },
-    "261114-x2ds4scy5t-behavioral2": {
-      "backend": "sbx4m183",
+    "260102-handwrit01-behavioral2": {
+      "backend": "sbx0m2",
       "kind": "behavioral",
       "name": "behavioral2",
       "os": "windows11-ltsc_2024-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win11ltsc2024-20260911-en",
-      "score": 3,
+      "resource": "win11ltsc2024-20260102-en",
+      "score": 4,
       "sigs": 5,
       "status": "reported",
       "tags": [
@@ -155,7 +155,7 @@
       "target": "launch.ps1",
       "timeout": 150
     },
-    "261114-x2ds4scy5t-static1": {
+    "260102-handwrit01-static1": {
       "kind": "static",
       "name": "static1",
       "score": 1,

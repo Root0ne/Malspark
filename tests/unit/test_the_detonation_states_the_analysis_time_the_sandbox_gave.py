@@ -255,7 +255,7 @@ class TestTheReaderReadsTheTimeGranted:
 # What a provider states it asked
 
 
-SAMPLE_ID = "261114-x2ds4scy5t"
+SAMPLE_ID = "260102-handwrit01"
 
 
 class TestTheProviderStatesWhatItAsked:
