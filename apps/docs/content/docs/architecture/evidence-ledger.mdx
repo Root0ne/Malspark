@@ -432,7 +432,14 @@ Beside any answer, an empty or a failed one too, the same line says what the
 index states of the address the call asked about and the answer does not show:
 the text that address lies in and the functions that refer to it, since a search
 for what refers to a place inside a text finds nothing, or the name of the
-function that starts there.
+function that starts there. Where a search by text or by name found nothing or failed,
+the literal texts of its arguments are looked for in the index's texts, function
+names and imports, at most 16 a call and first in the case as written, and what holds
+them is said with the functions that use it. A text the index does not hold either
+is not mentioned, since the index holds what code refers to and not every byte of
+the file; an empty search of a sandbox report, a capture or a reference stays as it
+is. An argument that an earlier answer gave beside an import's name, such as an
+address of its tool's own making, is told that import and the functions that call it.
 Without an index, or with one that states no such text or name, nothing is added.
 
 The coverage record reads the same answers with the same reading

@@ -7536,7 +7536,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         image_range = ImageRangeReader()
         import_table = ImportTableReader()
         # What the pack's function index states at the addresses a code listing
-        # names: the map is read once for the job, what was said once per loop.
+        # names, and of what a call asked for and did not find: the map is read
+        # once for the job, what was said is held for this loop.
         listings = ListingNotes(
             lambda: self._program_map(self._job_key(), list(self.pack_entries or ())),
             lambda: [
@@ -7545,6 +7546,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                 *recorder.entries,
             ],
             lambda: clearing.cleared if clearing is not None else 0,
+            # The sample's own names on each server, which no search is for.
+            lambda: {
+                said
+                for path in (getattr(self, "sample_path_choices", None) or {}).values()
+                if isinstance(path, str)
+                for said in (path, path.replace("\\", "/").rsplit("/", 1)[-1])
+            },
         )
 
         # An agent built outside a container has no counter attached, and one

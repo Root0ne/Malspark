@@ -204,6 +204,49 @@ def test_the_functions_that_refer_to_a_text_are_listed() -> None:
     assert held.referring_to(0x500001) == ()
 
 
+def test_an_import_is_held_with_the_functions_that_call_it() -> None:
+    data = _index()
+    data["rows"][0]["imports"] = [{"name": "CreateFileW", "sources": []}, {"name": 5}, "x"]
+    data["rows"][1]["imports"] = [{"name": "CreateFileW"}, {"name": "ReadFile"}]
+    found = program_map([_entry(data)])
+
+    assert found.imports == {
+        "CreateFileW": (BASE + 0x1000, BASE + 0x2000),
+        "ReadFile": (BASE + 0x2000,),
+    }
+
+
+def test_a_text_searched_for_is_found_in_every_name_and_text_once() -> None:
+    data = _index()
+    data["rows"][0]["imports"] = [{"name": "oneCall"}]
+    data["rows"][0]["text_tables"].append({"at": hex(BASE + 0x6010), "texts": ["one", "counted"]})
+    found = program_map([_entry(data)])
+
+    def held(term: str, **how: bool) -> list[tuple[str, str, int | None, int]]:
+        return [(s.part, s.value, s.address, s.at) for s in found.holding(term, **how)]
+
+    # A text two tables list, or a table and the code, is one text.
+    assert held("one") == [("import", "oneCall", None, 0), ("table", "one", BASE + 0x6000, 0)]
+    assert held("nte") == [("text", "counted", BASE + 0x5000, 3)]
+    assert held("main.") == [
+        ("function", "main.last", BASE + 0x3000, 0),
+        ("function", "main.first", BASE + 0x1000, 0),
+    ]
+    assert held("COUNTED") == [] and len(held("COUNTED", any_case=True)) == 1
+    assert held("") == held("counted\0terminated") == held("absent") == []
+    assert ProgramMap(absent="none").holding("one") == []
+
+
+def test_a_search_is_linear_in_the_texts() -> None:
+    def build(count: int) -> ProgramMap:
+        return ProgramMap(texts={n: ProgramText(n, "aa" * 8) for n in range(count)})
+
+    def read(held: ProgramMap) -> object:
+        return len(ProgramMap(texts=held.texts).holding("a"))
+
+    assert_scales_grown(build, 5_000, read, factor=4)
+
+
 def test_reading_which_text_holds_an_address_is_linear_to_build() -> None:
     def build(count: int) -> ProgramMap:
         # Every text runs to the end of the last: all of them overlap.

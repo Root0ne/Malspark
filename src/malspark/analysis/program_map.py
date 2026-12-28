@@ -28,7 +28,8 @@ base. An answer that lists no rows (an answer for one address, a table of
 text lines, one the evidence budget dropped) is no map, and ``absent`` says
 why there is none. Nothing here is guessed: what the answer does not state is
 not there. Linear in the answer, its texts sorted once; a lookup is a dict, or a
-bisection for the text an address lies in.
+bisection for the text an address lies in. A search for a text
+(:meth:`ProgramMap.holding`) reads every text and name once.
 """
 
 from __future__ import annotations
@@ -49,6 +50,7 @@ __all__ = [
     "ProgramFunction",
     "ProgramMap",
     "ProgramText",
+    "Sighting",
     "TextTable",
     "program_map",
 ]
@@ -104,6 +106,49 @@ class ProgramFunction:
 
 
 @dataclass(frozen=True)
+class Sighting:
+    """One name or text of the index that holds a text searched for.
+
+    ``part`` is ``import``, ``function``, ``text`` or ``table``; ``address`` is
+    where the function, the text or the table of it starts, ``None`` for an
+    import; ``at`` is where in ``value`` the text searched for begins.
+    """
+
+    part: str
+    value: str
+    address: int | None
+    at: int
+
+
+class _Searched:
+    """Names and texts joined into one, so one text is found in all of them in one pass."""
+
+    def __init__(self, held: list[tuple[str, str, int | None]], any_case: bool) -> None:
+        self._held = held
+        self._any_case = any_case
+        values = [value.lower() if any_case else value for _part, value, _address in held]
+        self._joined = "\0".join(values)
+        self._starts: list[int] = []
+        start = 0
+        for value in values:
+            self._starts.append(start)
+            start += len(value) + 1
+
+    def holding(self, term: str) -> list[Sighting]:
+        term = term.lower() if self._any_case else term
+        found: list[Sighting] = []
+        place = self._joined.find(term) if term and "\0" not in term else -1
+        while place >= 0:
+            index = bisect_right(self._starts, place) - 1
+            part, value, address = self._held[index]
+            found.append(Sighting(part, value, address, place - self._starts[index]))
+            if index + 1 == len(self._starts):
+                break
+            place = self._joined.find(term, self._starts[index + 1])
+        return found
+
+
+@dataclass(frozen=True)
 class ProgramMap:
     """The functions, names and texts of one index answer, by virtual address.
 
@@ -118,6 +163,8 @@ class ProgramMap:
     names: Mapping[int, str] = field(default_factory=dict)
     texts: Mapping[int, ProgramText] = field(default_factory=dict)
     tables: Mapping[int, TextTable] = field(default_factory=dict)
+    # Each import a row lists, with the functions that call it.
+    imports: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     absent: str = ""
 
     def __bool__(self) -> bool:
@@ -204,6 +251,35 @@ class ProgramMap:
         """The functions that refer to the text or the table that starts at ``address``."""
         return tuple(self._spelled(self._referring, address) or ())
 
+    @cached_property
+    def _values(self) -> list[tuple[str, str, int | None]]:
+        held: list[tuple[str, str, int | None]] = [("import", n, None) for n in self.imports]
+        held += [("function", name, address) for address, name in self.names.items()]
+        held += [("text", text.text, address) for address, text in self.texts.items()]
+        known = {text.text for text in self.texts.values()}
+        for address, table in self.tables.items():
+            # Tables may overlap: a text is said once, of the first that lists it.
+            fresh = [text for text in dict.fromkeys(table.texts) if text not in known]
+            known.update(fresh)
+            held += [("table", text, address) for text in fresh]
+        return held
+
+    @cached_property
+    def _as_written(self) -> _Searched:
+        return _Searched(self._values, any_case=False)
+
+    @cached_property
+    def _in_any_case(self) -> _Searched:
+        return _Searched(self._values, any_case=True)
+
+    def holding(self, term: str, *, any_case: bool = False) -> list[Sighting]:
+        """Every import, function name and text that holds ``term``, each once.
+
+        What is not found is not absent from the file: the index holds what
+        its functions refer to.
+        """
+        return (self._in_any_case if any_case else self._as_written).holding(term)
+
 
 def _hex(value: Any) -> int | None:
     match = _ADDRESS.fullmatch(value) if isinstance(value, str) else None
@@ -261,6 +337,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     functions: dict[int, ProgramFunction] = {}
     texts: dict[int, ProgramText] = {}
     tables: dict[int, TextTable] = {}
+    imports: dict[str, dict[int, None]] = {}
     for row in data["rows"]:
         address = _hex(row.get("function")) if isinstance(row, Mapping) else None
         if address is None:
@@ -278,6 +355,10 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             held,
             listed,
         )
+        for cell in row.get("imports") or []:
+            called = cell.get("name") if isinstance(cell, Mapping) else None
+            if isinstance(called, str) and called:
+                imports.setdefault(called, {})[address] = None
         for text in held:
             texts.setdefault(text.address, text)
         for table in listed:
@@ -293,6 +374,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         names=names,
         texts=texts,
         tables=tables,
+        imports={name: tuple(functions) for name, functions in imports.items()},
     )
 
 
