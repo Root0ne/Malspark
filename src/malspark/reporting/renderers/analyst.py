@@ -3150,7 +3150,7 @@ class _Analyst:
     # -- 11. limitations ---------------------------------------------------
 
     def limitations(self) -> str:
-        from malspark.reporting.claim_coverage import counted_not_printed
+        from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import undiscussed_sentence
 
         report, ctx = self.report, self.ctx
@@ -3182,8 +3182,7 @@ class _Analyst:
             said.append(sent)
         undiscussed = list(getattr(report, "claims_not_discussed", None) or [])
         if undiscussed:
-            counted = sum(map(counted_not_printed, undiscussed))
-            said.append(undiscussed_sentence(len(undiscussed), counted))
+            said.append(undiscussed_sentence(len(undiscussed), undiscussed_counted(report)))
         composed = self.ta.analyst_limitations if self.ta is not None else None
         if composed is not None:
             # The composer's scoped paragraph, then every sentence of the
@@ -3226,7 +3225,7 @@ class _Analyst:
         """Section 11 of a report that holds the limitations inventory: each row of it that
         states a limit, one line each from the inventory's own templates, then the
         composer's paragraph and the platform's verdict and degraded-run sentences."""
-        from malspark.reporting.claim_coverage import counted_not_printed
+        from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import LIST_LABEL, printed_rows
 
         report = self.report
@@ -3241,7 +3240,7 @@ class _Analyst:
             name=ctx.value,
             entry=lambda held: ctx.value(held, pipes=True),
             claims_not_discussed=len(undiscussed),
-            claims_counted=sum(map(counted_not_printed, undiscussed)),
+            claims_counted=undiscussed_counted(report),
         )
         lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), ""]
         # What left this machine, from the run's own disclosure record: a row of the list,
