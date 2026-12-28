@@ -599,7 +599,7 @@ def test_a_fifty_megabyte_name_is_cut_by_the_answer_guardrail(tmp_path: Path) ->
 
     length = 50 * 1024 * 1024
     target = tmp_path / "big.gz"
-    target.write_bytes(bytes(_gzip_with(0x08, b""))[:10] + b"n" * length + b"\x00" + b"D" * 9)
+    target.write_bytes(_gzip_with(0x08, b"n" * length + b"\x00"))
 
     answer = binary.archive_list(str(target))
     assert len(answer["members"][0]["name"]) == length

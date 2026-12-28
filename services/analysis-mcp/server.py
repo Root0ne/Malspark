@@ -1184,7 +1184,7 @@ def _unpack_under_staging(path: str, sample_digest: str = "") -> dict[str, Any]:
 @mcp.tool(**_DECLARED["archive_list"])
 @reads_a_carved_file
 def archive_list(path: str, limit: int = 500, carved_path: str = "") -> dict[str, Any]:
-    """List a zip, 7z, tar or gzip archive's members without extracting them."""
+    """List a zip, 7z, tar, gzip, bzip2 or xz archive's members without extracting them."""
     return _guard(
         "archive_list",
         binary_tools.archive_list,

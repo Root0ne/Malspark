@@ -340,7 +340,7 @@ class TestMembers:
             {"address": "0x404000", "code": _routine(0x404000, 0x401000, 400)},
         ]
 
-        entry = _shortened({"results": rows}, 3_000)
+        entry = _shortened({"results": rows}, 2_000)
         reading = entry_reading(entry)
 
         book = entry["structured"][our_key_in(entry["structured"])]
@@ -351,6 +351,20 @@ class TestMembers:
         ]
         assert reading.members_not_kept == 2
         assert reading.member("3").state == MEMBER_NOT_KEPT  # type: ignore[union-attr]
+
+    def test_a_row_kept_in_part_holds_text_whose_extent_its_own_row_does_not_say(self) -> None:
+        rows = [
+            {"address": "0x401000", "code": _routine(0x401000, 0x402000, 20)},
+            {"address": "0x402000", "code": _routine(0x402000, 0x405000, 900)},
+        ]
+
+        entry = _shortened({"results": rows}, 6_000)
+        reading = entry_reading(entry)
+
+        book = entry["structured"][our_key_in(entry["structured"])]
+        assert set(book) == {"/results/1/code"}
+        assert [m.state for m in reading.members] == [MEMBER_WHOLE, MEMBER_UNMEASURED]
+        assert reading.members_not_kept == 0
 
     def test_no_member_left_empty_by_the_shortener_reads_as_holding_text(self) -> None:
         document = {

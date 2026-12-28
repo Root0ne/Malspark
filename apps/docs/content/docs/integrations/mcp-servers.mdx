@@ -150,7 +150,8 @@ A tool that cannot answer returns, never raises:
 ```
 
 The codes are `missing_dependency`, `timeout`, `bad_argument`, `no_such_file`,
-`unsupported_format`, `not_configured` and `tool_failed`; a code of your own is
+`unsupported_format`, `broken_format` (the first bytes are a format's and the file
+does not read as one), `not_configured` and `tool_failed`; a code of your own is
 kept as written. A returned error is a failed ledger entry with its remedy, and
 the report header lists each distinct failure once. See [Writing a tool
 server](/docs/configuration/#writing-a-tool-server).

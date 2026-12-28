@@ -35,6 +35,7 @@ BAD_ARGUMENT = "bad_argument"
 NO_SUCH_FILE = "no_such_file"
 PATH_OUTSIDE_ROOTS = "path_outside_roots"
 UNSUPPORTED_FORMAT = "unsupported_format"
+BROKEN_FORMAT = "broken_format"
 NOT_CONFIGURED = "not_configured"
 SERVER_RESTING = "server_resting"
 TOOL_FAILED = "tool_failed"
@@ -81,6 +82,13 @@ REMEDIATIONS: dict[str, str] = {
         "this tool reads another format; call identify_file and use the tool for the "
         "format it reports"
     ),
+    # The file's first bytes are a format's and its structure is not there. Not
+    # sent to identify_file, which reads the format from those same bytes.
+    BROKEN_FORMAT: (
+        "the file is damaged, or is a piece cut out where a format's first bytes happened to "
+        "stand, which is no evidence of a file of that format; read it as data (its strings or "
+        "its bytes), or read the file it was cut from"
+    ),
     NOT_CONFIGURED: (
         "set the credential or setting this tool needs in Settings and run the probe again"
     ),
@@ -121,6 +129,18 @@ _CODE_BY_TEXT: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         NO_SUCH_FILE,
         re.compile(r"no such file|file not found|does not exist|FileNotFoundError", re.I),
+    ),
+    # A reader that took the file for its format by its first bytes and then
+    # could not read it. An encrypted archive, a method the library does not
+    # know, a file the host would not open and a reader that never ran or ran
+    # out of memory are each something else.
+    (
+        BROKEN_FORMAT,
+        re.compile(
+            r"\b(?:zip|7z|gzip|bzip2|xz|OOXML|OLE2|PE|Mach-O) (?:read|parse) failed: "
+            r"(?!the process |PasswordRequired|\w*Unsupported|NotImplementedError|"
+            r"PermissionError|OSError|MemoryError)",
+        ),
     ),
     (
         UNSUPPORTED_FORMAT,

@@ -1419,7 +1419,10 @@ costs another run, while the opposite mistake would leave the agent without its
 result. A failure is pending only when it says to wait or to try again; a status
 or a percentage in it says what went wrong. When a call that ran gives the same
 answer three times in a row, the model is told so as a fact, with the entry
-that holds the first of them (`unchanged_notice`). Answers are compared as the
+that holds the first of them (`unchanged_notice`). Where it is a pending answer
+and other calls of that tool were pending in this run and got their finished
+answer, the same line says how long that took and how long this call has waited
+(`usual_wait`, `WaitTimes`); the call is made each time all the same. Answers are compared as the
 tool gave them, not as they were shown: the room of the conversation shrinks
 with every turn, so one long answer is cut shorter each time and is still the
 same answer, while two that differ only past the cut are two. Whether an

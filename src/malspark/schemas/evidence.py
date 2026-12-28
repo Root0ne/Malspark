@@ -218,6 +218,38 @@ class JobAnswers:
             return found[0], found[1], found[2], found[3], found[5], found[6]
 
 
+class WaitTimes:
+    """How long the calls of a job that were answered pending took to their finished answer.
+
+    Counted from the first time a call was made to the first answer of the
+    same call that says its work is over, whichever agent of the job made
+    either. Kept by tool, so an agent that waits for one is told what the
+    others took. A call that never finished counts for nothing.
+    """
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._since: dict[tuple[Any, Any], float] = {}
+        self._took: dict[Any, list[float]] = {}
+
+    def pending(self, tool: Any, call: Any, started: float) -> float:
+        """Note a pending answer to a call made at ``started``; when that call was first made."""
+        with self._lock:
+            return self._since.setdefault((tool, call), started)
+
+    def finished(self, tool: Any, call: Any, now: float) -> None:
+        """Note a finished answer; of a call that was never pending there is nothing to keep."""
+        with self._lock:
+            since = self._since.pop((tool, call), None)
+            if since is not None:
+                self._took.setdefault(tool, []).append(now - since)
+
+    def took(self, tool: Any) -> list[float]:
+        """The seconds each finished wait for ``tool`` took, shortest first."""
+        with self._lock:
+            return sorted(self._took.get(tool, ()))
+
+
 class EvidenceCounter:
     """The per-job source of entry ids.
 
@@ -242,6 +274,8 @@ class EvidenceCounter:
         # The answers the job's calls hold whole, for an identical call of
         # any agent of the job (``JobAnswers``).
         self.answers = JobAnswers()
+        # How long the job's pending calls took to their finished answer.
+        self.waits = WaitTimes()
 
     def next_id(self) -> tuple[str, int]:
         """The next ``(entry_id, seq)`` pair, seq being 1-based."""

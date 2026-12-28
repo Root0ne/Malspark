@@ -1138,6 +1138,15 @@ tool's, and with no notice, because nothing was left out — and the run summary
 counts it as `tool_output_compacted`. Only a compact form that still does not
 fit meets the shortener, and what the shortener then cuts is the compact form.
 
+The shortener takes away no more than the limit asks for, be the answer one long
+string, many of them, a list of large rows or a nested document. Every key
+stays, long strings are cut and long lists end early, the next row of a list is
+kept in part where there is room for some of it, and what was left out is
+counted beside the place it was taken from. Only where the cut would fall more
+than twelve lists deep is the outermost row left out whole. An agent that was
+handed such an answer is offered `read_evidence` from its next turn, which pages
+through the whole one.
+
 **When the room runs out, the tool phase ends.** Below about a thousand
 characters an answer cannot survive its own notice, so nothing of it is handed
 over. The model is told once, in one sentence, that the conversation has no
@@ -5390,7 +5399,8 @@ raises:
 ```
 
 The codes are `missing_dependency`, `timeout`, `bad_argument`, `no_such_file`,
-`unsupported_format`, `not_configured` and `tool_failed`; a code of your own is
+`unsupported_format`, `broken_format` (the first bytes are a format's and the file
+does not read as one), `not_configured` and `tool_failed`; a code of your own is
 kept as written. `malspark.tools.errors.tool_error(code, message, tool=...)`
 builds the shape with the authored remediation for the code, and each sidecar's
 guard maps an exception it catches to a code. The flat shape, `{"error": "<text>"}`, is read too: the sidecars rewrite it into the

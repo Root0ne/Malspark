@@ -13,7 +13,8 @@ ledger alone:
   calls, by a decompiled listing or a function index answer, that no entry
   reads.
 * **A listed routine** (``agents.function_callees.read_routines``): a routine
-  whose code an entry lists (decompiled or disassembled), with those entries.
+  whose code an entry lists (decompiled or disassembled), with those entries,
+  and how much of it is kept where none of them keeps it whole.
 * **A failed call answered later**: a call for an address that failed, and the
   later call that redid it for that address (``redone_calls.redo_map``, the map
   the run summary names its redone calls by, T-600); for a call no later call
@@ -33,6 +34,7 @@ from typing import Any
 from malspark.agents.function_callees import (
     UnreadCallee,
     call_edges,
+    listed_in_part,
     listing_is_error,
     read_routines,
     unread_callees,
@@ -82,10 +84,15 @@ class AnsweredLater:
 
 @dataclass(frozen=True)
 class ListedRoutine:
-    """A routine at ``address`` whose code the entries ``listed_in`` list."""
+    """A routine at ``address`` whose code the entries ``listed_in`` list.
+
+    ``in_part`` says how much of its code is kept where none of them keeps it
+    whole (``function_callees.listed_in_part``), and is empty for one listed whole.
+    """
 
     address: int
     listed_in: tuple[str, ...]
+    in_part: str = ""
 
 
 @dataclass(frozen=True)
@@ -225,14 +232,18 @@ def ledger_facts(entries: Iterable[Any]) -> LedgerFacts:
     bases = tuple(found.image_bases)
     edges = call_edges(entries)
     redone = tuple(redo_map(entries, bases))
+    routines = read_routines(entries, found, edges)
+    in_part = listed_in_part(entries, routines, found)
     return LedgerFacts(
         unread=tuple(unread_callees(entries, found, edges)),
         answered=tuple(answered_later(entries, bases, redone)),
         image_bases=bases,
         redone=redone,
         listed=tuple(
-            ListedRoutine(address=address, listed_in=tuple(listed))
-            for address, listed in sorted(read_routines(entries, found, edges).items())
+            ListedRoutine(
+                address=address, listed_in=tuple(listed), in_part=in_part.get(address, "")
+            )
+            for address, listed in sorted(routines.items())
         ),
     )
 

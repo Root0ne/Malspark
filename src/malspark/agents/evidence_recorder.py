@@ -2290,13 +2290,15 @@ def unchanged_notice(
     narrowing: Sequence[str] = (),
     *,
     pending: bool = False,
+    usual: str = "",
     last_warning: str = "",
 ) -> str:
     """The fact under a third or later equal answer in a row to one call that ran.
 
     ``times`` counts the answers, the one above included; ``entry_id`` holds
     the first of them. A ``pending`` one is sent nowhere else: asking again is
-    how its answer is fetched. ``last_warning`` is the sentence of the one
+    how its answer is fetched, and ``usual`` says how long that took before in
+    the run (:func:`usual_wait`). ``last_warning`` is the sentence of the one
     before the loop ends as stalled.
     """
     said = (
@@ -2304,8 +2306,37 @@ def unchanged_notice(
         f"the first in [{entry_id}]."
     )
     if pending:
-        return f"{said}{last_warning}"
+        return f"{said}{usual}{last_warning}"
     return f"{said} For something new, {_do_something_else(tool, narrowing)}{last_warning}"
+
+
+def _a_time(seconds: float) -> str:
+    """``seconds`` as a reader says it: in seconds below two minutes, else in minutes."""
+    if seconds < 120:
+        whole = max(1, round(seconds))
+        return f"{whole} second{'' if whole == 1 else 's'}"
+    return f"{round(seconds / 60)} minutes"
+
+
+def usual_wait(tool: str, took: Sequence[float], waited: float) -> str:
+    """How long the finished waits for ``tool`` took in this run, and this one so far; or nothing.
+
+    ``took`` is each finished wait in seconds, shortest first, the middle one
+    said as the usual one. A fact and no advice: the call may be made again
+    at any time.
+    """
+    if not took:
+        return ""
+    usual, longest = _a_time(took[(len(took) - 1) // 2]), _a_time(took[-1])
+    if len(took) == 1:
+        before = f"one call of {tool} that was pending had its finished answer {usual}"
+        after = "after it was first made"
+    else:
+        before = f"{len(took)} calls of {tool} that were pending had their finished answer {usual}"
+        after = "after they were first made" + (
+            f", the longest {longest}" if longest != usual else ""
+        )
+    return f" Earlier in this run {before} {after}; this call was first made {_a_time(waited)} ago."
 
 
 def _read_it_again(entry_id: str) -> str:
@@ -3132,6 +3163,7 @@ def _record_tool(
         failed: bool = False,
         fresh: bool = False,
         pending: bool = False,
+        usual: str = "",
         waited_for: bool = False,
     ) -> str:
         """What is appended to an answer given before, and nothing to one that is new.
@@ -3141,7 +3173,8 @@ def _record_tool(
         was noted. ``times`` is how many times in a row the call has given this
         answer, ``fresh`` an answer from the ledger whose fresh run is open.
         A ``pending`` answer is steered nowhere: its call is to be made again,
-        and it is told only of the end its loop comes to. ``waited_for`` says
+        and it is told only how long that took before in this run (``usual``)
+        and of the end its loop comes to. ``waited_for`` says
         which of the two limits that end is (:func:`may_be_waited_for`).
         """
         if repeats is None:
@@ -3158,6 +3191,7 @@ def _record_tool(
                 times,
                 narrowing,
                 pending=pending,
+                usual=usual,
                 last_warning=ends,
             )
             return f"\n\n{notice}"
@@ -3175,6 +3209,21 @@ def _record_tool(
             holds_less=repeats.repeat_of(name, kwargs) != repeated,
         )
         return f"\n\n{notice}"
+
+    def _usual_wait(
+        kwargs: dict[str, Any], started: float, *, pending: bool, finished: bool
+    ) -> str:
+        """Note a pending or finished answer; for a pending one, how long such calls took so far."""
+        waits = getattr(recorder.counter, "waits", None)
+        if waits is None:
+            return ""
+        tool, call = (server or source or "", declared_name or name), RepeatGuard._key(name, kwargs)
+        if finished:
+            waits.finished(tool, call, time.monotonic())
+        if not pending:
+            return ""
+        since = waits.pending(tool, call, started)
+        return usual_wait(name, waits.took(tool), time.monotonic() - since)
 
     def _takes_fresh_run(kwargs: dict[str, Any]) -> bool:
         """Whether this call is the fresh run an answer served from an earlier entry left owed.
@@ -3386,6 +3435,9 @@ def _record_tool(
         # A repeat holds only a note, which says nothing of the work.
         pending = not entry.repeated_of and awaits_its_answer(judged)
         waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)
+        usual = _usual_wait(
+            kwargs, started, pending=pending and entry.ok, finished=entry.ok and not waited_for
+        )
         # A repeat is noted under the entry that holds its answer, so a later
         # served or refused identical call names that entry, never the repeat.
         _note(
@@ -3478,6 +3530,7 @@ def _record_tool(
             times,
             failed=not entry.ok,
             pending=pending,
+            usual=usual,
             waited_for=waited_for,
         )
         return f"[{entry.id}]\n{text}{said}"

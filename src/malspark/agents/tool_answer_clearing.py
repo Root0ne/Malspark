@@ -48,8 +48,9 @@ recorder's own stamp, since a reference would have no id to name for it.
 and the tool that reads it again (``read_evidence``). The read is filed as a
 repeat of that entry and answered under its id, so no second citable id
 exists. The tool exists in a loop — offered, run or named — only from the
-request that carries its first clear: the loop's graph is built again with it
-before that request (``base_agent``).
+request that carries its first clear, or its first answer that was cut to fit
+and whose whole copy the job's store keeps: the loop's graph is built again
+with it before that request (``base_agent``).
 """
 
 from __future__ import annotations
@@ -78,9 +79,10 @@ READ_EVIDENCE_DESCRIPTION = (
     "run's ledger, such as one your prompt names. For an answer "
     "the conversation shows as [cleared …]: the answer comes back whole under its own "
     "id, as the ledger keeps it, shortened only where the room left for a tool answer "
-    "requires. For an answer longer than one read, pass offset (a byte position, 0 for the "
-    "start) and optionally limit (how many bytes) to read it page by page: each page names "
-    "the offset the next one starts at. Without them the call is the one above."
+    "requires. For an answer that was shortened or cut to fit, or is longer than one read, "
+    "pass offset (a byte position, 0 for the start) and optionally limit (how many bytes) to "
+    "read it page by page: each page names the offset the next one starts at. Without them "
+    "the call is the one above."
 )
 
 # The same for a loop that reads its own entries alone (no run's ledger to read).
@@ -89,9 +91,10 @@ READ_OWN_EVIDENCE_DESCRIPTION = (
     "evidence id it was filed under (evidence_id, for example ev_0001). For an answer "
     "the conversation shows as [cleared …]: the answer comes back whole under its own "
     "id, as the ledger keeps it, shortened only where the room left for a tool answer "
-    "requires. For an answer longer than one read, pass offset (a byte position, 0 for the "
-    "start) and optionally limit (how many bytes) to read it page by page: each page names "
-    "the offset the next one starts at. Without them the call is the one above."
+    "requires. For an answer that was shortened or cut to fit, or is longer than one read, "
+    "pass offset (a byte position, 0 for the start) and optionally limit (how many bytes) to "
+    "read it page by page: each page names the offset the next one starts at. Without them "
+    "the call is the one above."
 )
 
 # What an id the ledger does not hold is answered with.

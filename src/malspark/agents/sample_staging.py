@@ -39,7 +39,7 @@ import math
 import threading
 import time
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -111,11 +111,34 @@ class _Staged:
 # again within the job (:func:`stage_again`). Forgotten with the job's paths.
 _STAGED: dict[tuple[str, str], _Staged] = {}
 
+# ``(job_id, server_key) -> {a path given for the sample: where it is now}``,
+# for a server that took the sample somewhere else when it was sent again. The
+# path the job was first given stays the sample's name on that server, in the
+# tools bound to it, the notes of what was opened and what an open is held to;
+# only what is sent to the server names the new one (:func:`paths_now`).
+_MOVED: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def paths_now(job_id: str, server_key: str) -> dict[str, str]:
+    """Where the job's sample is now on ``server_key``, by each path given for it before."""
+    return _MOVED.get((str(job_id), server_key), {})
+
+
+def _note_where(job_id: str, server_key: str, given: str, path: str) -> None:
+    """Note that the sample, given as ``given`` until now, is at ``path``."""
+    key = (str(job_id), server_key)
+    names = {*_MOVED.get(key, {}), given} - {path}
+    if names:
+        _MOVED[key] = dict.fromkeys(names, path)
+    else:
+        _MOVED.pop(key, None)
+
 
 def clear_cache() -> None:
     """Forget every staged path. For tests and for a server that restarted."""
     _CACHE.clear()
     _STAGED.clear()
+    _MOVED.clear()
 
 
 def forget_job(job_id: str) -> int:
@@ -129,6 +152,8 @@ def forget_job(job_id: str) -> int:
         _CACHE.pop(key, None)
     for staged in [key for key in _STAGED if key[0] == str(job_id)]:
         _STAGED.pop(staged, None)
+    for moved in [key for key in _MOVED if key[0] == str(job_id)]:
+        _MOVED.pop(moved, None)
     return len(stale)
 
 
@@ -314,6 +339,15 @@ async def stage_sample(
         return None
     logger.info("staged sample %s to '%s' at %s for job %s.", digest[:12], server_key, path, job_id)
     _CACHE[(job_id, server_key, digest)] = (path, time.monotonic())
+    earlier = _STAGED.get((str(job_id), server_key))
+    if earlier is not None and earlier.digest == digest:
+        _note_where(job_id, server_key, earlier.path, path)
+    elif earlier is not None and (str(job_id), server_key) in _MOVED:
+        # Another file: a path that named the one before it, wherever that one
+        # was moved, is the new one's or nobody's now. The one before it is
+        # uploaded again should it be asked for.
+        del _MOVED[(str(job_id), server_key)]
+        _CACHE.pop((job_id, server_key, earlier.digest), None)
     _STAGED[(str(job_id), server_key)] = _Staged(sample_path, digest, path, stagings)
     return path
 
@@ -331,18 +365,19 @@ async def stage_again(
     server_key: str,
     handle: Any,
     ask: Callable[[str, dict[str, Any]], Awaitable[Any]],
-) -> tuple[str, str] | None:
-    """Upload the job's sample again to a server that was attached again: its old path and its new.
+) -> None:
+    """Upload the job's sample again to a server that was attached again.
 
-    ``None`` where nothing was staged there. The path trusted until now is
+    Nothing where nothing was staged there. The path trusted until now is
     forgotten first: the server that comes back may not hold the file. The
-    agents' tools are pinned to the old path, so a server that answers with
-    another one is said. Written to the job's record of uploads as the first
-    one was. Raises with what went wrong.
+    agents' tools are pinned to that path, so where the server answers with
+    another one the sample keeps its first path as its name and every call
+    is sent with the new one (:func:`paths_now`). Written to the job's record
+    of uploads as the first one was. Raises with what went wrong.
     """
     staged = _STAGED.get((str(job_id), server_key))
     if staged is None:
-        return None
+        return
     _CACHE.pop((job_id, server_key, staged.digest), None)
     source = Path(staged.source)
     blob = await asyncio.to_thread(source.read_bytes)
@@ -359,17 +394,16 @@ async def stage_again(
         _mark_staging(sent, done=False)
         raise
     _mark_staging(sent, done=True)
-    _CACHE[(job_id, server_key, staged.digest)] = (path, time.monotonic())
-    _STAGED[(str(job_id), server_key)] = replace(staged, path=path)
+    _CACHE[(job_id, server_key, staged.digest)] = (staged.path, time.monotonic())
+    _note_where(job_id, server_key, staged.path, path)
     if path != staged.path:
-        logger.warning(
-            "'%s' was attached again and holds the sample at %s, not at %s, which the tools "
-            "bound before name.",
+        logger.info(
+            "'%s' was attached again and holds the sample at %s; calls that name %s are sent "
+            "with that path.",
             server_key,
             path,
             staged.path,
         )
-    return staged.path, path
 
 
 async def _stage_single(handle: Any, filename: str, blob: bytes, digest: str) -> str | None:
