@@ -161,6 +161,17 @@ def test_beside_a_finding_it_is_asked_and_its_entry_may_be_named_as_the_source()
     assert ENTRY_ROWS_CODE not in done.tally.by_code
 
 
+def test_a_row_refused_for_naming_an_entry_stays_refused_where_the_retry_leaves_it_out() -> None:
+    # The retry shows the rows of ev_0001 for another sentence and answers that one alone: the
+    # first answer's row, given before they were shown, is not taken up on them.
+    twice = _row("execution_flow.1", SAID, SAID[:-1] + " twice.", "ev_0001")
+    first = {"sentences": [_row("key_findings.1", KEY, KEY_LOST, ON), twice, WRONG]}
+    last = {"sentences": [_kept("key_findings.1", KEY)]}
+    report, reporter, _done = _round(first, last)
+    assert "Add-IndexSkip -SkipFolder D:" in str(reporter.turns[1][-1].content)
+    assert SAID in _texts(report)
+
+
 def test_an_entry_no_question_showed_is_no_source() -> None:
     first = {"sentences": [_row("execution_flow.1", SAID, SAID[:-1] + " twice.", "ev_0001"), WRONG]}
     _report, reporter, _done = _round(first, first)

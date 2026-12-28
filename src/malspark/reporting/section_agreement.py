@@ -10152,7 +10152,10 @@ async def _ask(
         ):
             # Refused with the answer it stood in, which the row read alone does not show.
             return False
-        payload = _platform_rewrites({"sentences": [row]}, by_id)
+        # Read against what the first question showed: an entry the retry shows is no source
+        # of an answer given before it, which stays refused for naming it.
+        given = {pid: passage for pid, passage in by_id.items() if pid not in refuted.shown}
+        payload = _platform_rewrites({"sentences": [row]}, given)
         cut: dict[str, _Sentences] = {}
 
         def _sentences(passage: Passage) -> _Sentences:
@@ -10161,8 +10164,8 @@ async def _ask(
             return cut[passage.id]
 
         # As every check reads it: a row naming a judge passage that is no drop, without it.
-        shown = _without_the_judge(AgreementRow.model_validate(payload["sentences"][0]), by_id)
-        if _row_violations(shown, 0, by_id, _sentences):
+        shown = _without_the_judge(AgreementRow.model_validate(payload["sentences"][0]), given)
+        if _row_violations(shown, 0, given, _sentences):
             return False
         return read.decision != "rewrite" or not _rewrite_violations(
             shown.rewrite, citable, items, evidence_texts
