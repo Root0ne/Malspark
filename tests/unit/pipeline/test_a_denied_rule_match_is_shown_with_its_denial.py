@@ -78,6 +78,9 @@ def test_a_denial_names_its_rule_by_the_place_with_or_without_the_image_base() -
     assert found.sentence == "The hit at FUN_14000d8f0 is not RC4."
     assert found.rules == {"encrypt with RC4 stream cipher": ["0xd8f0"]}
     assert found.label == "reverser claim 1"
+    # Written both ways it is one place.
+    (found,) = _on("The hit at 0xd8f0 (0x14000d8f0) is not RC4.")
+    assert found.rules == {"encrypt with RC4 stream cipher": ["0xd8f0"]}
     # No image base of this run: another place, whose last digits are the same.
     assert _on("The hit at 0x5000d8f0 is not RC4.") == []
     assert _on("The hit at 0x10d8f0 is not RC4.") == []
@@ -99,6 +102,10 @@ def test_a_denial_of_one_of_two_rules_at_a_place_names_that_one() -> None:
     ("claim", "rule"),
     [
         ("The rulescan RC4 row at 0xd8f0 is not RC4.", "encrypt with RC4 stream cipher"),
+        (
+            "The rulescan RC4 label at RVA 0xd8f0 is not supported by the decompile.",
+            "encrypt with RC4 stream cipher",
+        ),
         (
             "The rulescan cipher row at 0xe910 is also not RC4: it is a match finder.",
             "encrypt with RC4 stream cipher",
@@ -200,8 +207,10 @@ def test_a_match_another_claim_takes_as_true_is_told_as_disputed(other: str) -> 
     "other",
     [
         'rulescan reports "encrypt with RC4 stream cipher" at 0xd8f0.',
+        "rulescan reports AES encrypt/decrypt and an RC4 stream/block match at 0xd8f0.",
         "The rulescan RC4 row at 0xd8f0 is a model update.",
         "The RC4 row at 0xd8f0 is unresolved.",
+        "The file does not settle: (a) which build it is; (b) what the RC4 code at 0xd8f0 runs.",
         # Another place of the same rule.
         "FUN_0000e910 is an RC4 key schedule.",
         "FUN_0000d8f0 has nine callers.",
@@ -308,4 +317,24 @@ def test_one_long_sentence_is_read_in_linear_time(piece: str) -> None:
         lambda size: _isr(f"The shell hit at 0x31c00 is {piece * size} not a shell."),
         12_000,
         lambda isr: statements_on(RULES, isr),
+    )
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The shell hit at 0x31c00 {} is not a shell.",
+        "The shell hit at 0x31c00 is not a shell. The code at {} opens a shell.",
+    ],
+)
+def test_a_list_of_matched_places_is_read_in_linear_time(said: str) -> None:
+    places = [f"0x{0x40000 + 16 * n:x}" for n in range(4_000)]
+    rules = [
+        *RULES,
+        *({"rule": f"shell loop {n}", "addresses": places[n::40]} for n in range(40)),
+    ]
+    assert_scales(
+        lambda size: _isr(said.format(" ".join(places[:size]))),
+        500,
+        lambda isr: statements_on(rules, isr),
     )

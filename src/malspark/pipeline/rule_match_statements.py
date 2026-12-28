@@ -74,7 +74,9 @@ _COMMON_WORDS = frozenset(
 _DETERMINERS = frozenset(
     "a an the this these both all two three four five six seven eight nine ten other and or".split()
 )
-_PLACED_BY = frozenset("at on in of for from by near offset offsets address addresses va".split())
+_PLACED_BY = frozenset(
+    "at on in of for from by near offset offsets address addresses va rva".split()
+)
 _CLAUSE_LEAD = frozenset("and so therefore thus hence also".split())
 
 _ADVERBS = (
@@ -134,6 +136,8 @@ _LEFT_OPEN = re.compile(
     r"whether|if|would|open)\b|\?",
     re.IGNORECASE,
 )
+# A question put in a list, "(d) what the code at ... runs;", states nothing.
+_ASKED = re.compile(r"\W*(?:\w{1,2}\)\s*)?(?:what|which|whose|who|how|why)\b", re.IGNORECASE)
 # What a place or a match is said to be or to do, before what the rule looks for.
 _IS_OR_DOES = re.compile(
     rf"[\s~*]*(?:{_IS}|(?:implement|perform|run|do|contain|hold|show|carr(?:y|ie))(?:e?s)?\b)"
@@ -382,14 +386,19 @@ def _spoken_of(phrase: str, sentence: str, matches: _Matches) -> dict[str, list[
             if rule in out and written not in out[rule]:
                 out[rule].append(written)
         return out
-    words = _words(phrase)
-    by_place: dict[str, list[str]] = {}
+    # Each rule once at a place, whatever base the phrase writes it with.
+    by_place: dict[str, dict[str, None]] = {}
     for rule, written in stood:
-        by_place.setdefault(written, []).append(rule)
+        by_place.setdefault(written, {})[rule] = None
+    # Counted once a rule, not once a place: a claim can list hundreds of them.
+    named = {rule for rule, _ in stood}
+    shares = [
+        {rule: _shared(said, rule) for rule in named} for said in (_words(phrase), _words(sentence))
+    ]
     for written, held in by_place.items():
-        for said in (words, _words(sentence)):
-            most = max(_shared(said, rule) for rule in held)
-            spoken = [rule for rule in held if _shared(said, rule) == most]
+        for shared in shares:
+            most = max(shared[rule] for rule in held)
+            spoken = [rule for rule in held if shared[rule] == most]
             if most or len(held) == 1:
                 break
         else:
@@ -420,6 +429,11 @@ def _own_words(masked: str, near: Collection[str], matches: _Matches) -> tuple[s
             and all(any(_alike(part, other) for other in own) for part in parts)
         )
 
+    def _stands_beside(at: int) -> bool:
+        # "KSA/PRGA": the second word names the match with the first.
+        joined = at > 0 and masked[held[at - 1][1] : held[at][0]] == "/"
+        return _beside(held[at][2]) or (joined and _beside(held[at - 1][2]))
+
     def _named(at: int) -> bool:
         word = held[at][2]
         return _beside(word) or word in _PLACED_BY or bool(addresses_in(word))
@@ -431,7 +445,7 @@ def _own_words(masked: str, near: Collection[str], matches: _Matches) -> tuple[s
             continue
         before = at
         # Never behind the last word already taken, so each word is read once.
-        while before - 1 > past and _beside(held[before - 1][2]):
+        while before - 1 > past and _stands_beside(before - 1):
             before -= 1
         if before and held[before - 1][2] == "by":
             before = max(0, before - 2)
@@ -478,12 +492,13 @@ def _stated_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
     says the tool reported the match takes no side.
     """
     sure = bool(_NOT_FALSE.search(sentence))
-    if not sure and _LEFT_OPEN.search(sentence):
+    if not sure and (_LEFT_OPEN.search(sentence) or _ASKED.match(sentence)):
         return {}
     stood = matches.at(sentence)
     words = _words(sentence)
     # A place is spoken of for the rules named with it, or for those a word is shared with.
-    near = names_in(sentence, matches.names) or {r for r, _ in stood if _shared(words, r)}
+    standing = {rule for rule, _ in stood}
+    near = names_in(sentence, matches.names) or {r for r in standing if _shared(words, r)}
     if not near:
         return {}
     masked = _masked(sentence)
