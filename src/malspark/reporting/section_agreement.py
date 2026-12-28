@@ -4868,16 +4868,54 @@ def _an_open_question(source: Passage) -> bool:
     return source.kind == FACT and "open question" in source.label
 
 
+# The platform's own label of an open question, as a rewrite copies it off the fact: what the
+# question is about "is an open question, filed as tool_failed", or was "not established; the
+# question is filed as tool_failed".
+_FILED = (
+    r"filed\s+(?:as|after|on)\s+(?:an?\s+)?"
+    r"(?:tool_failed|no[_ ]capable[_ ]tool|failed\s+(?:tool\s+)?call)"
+)
+_OPEN_LABEL = re.compile(
+    r"\b(?:(?P<one>is|was|remains)|are|were|remain)\s+(?:an\s+)?open\s+questions?\b"
+    r"(?:\s+that\s+no\s+(?:capable\s+)?tool\s+answered)?"
+    rf"(?:,?\s+(?:that\s+(?:is|was)\s+)?{_FILED})?",
+    re.IGNORECASE,
+)
+_FILED_BESIDE = re.compile(
+    rf"[;:,]\s+(?:and\s+)?the\s+question(?:\s+about\s+\w+)?\s+(?:is|was)\s+{_FILED}", re.IGNORECASE
+)
+_RUN_WORDS = re.compile(r"\bfiled\b|\bopen\s+question|tool_failed|no_capable_tool", re.IGNORECASE)
+
+
+def _on_open_questions(passage: Passage, sources: Sequence[Passage | None]) -> bool:
+    """Whether a rewrite of ``passage`` rests on open questions alone."""
+    return (
+        not passage.verbatim
+        and bool(sources)
+        and all(s is not None and _an_open_question(s) for s in sources)
+    )
+
+
+def _without_the_label(rewrite: str) -> str:
+    """``rewrite`` saying "was not established" where it copies the label of an open question."""
+    text = _FILED_BESIDE.sub("", rewrite)
+    return _OPEN_LABEL.sub(lambda m: ("was" if m["one"] else "were") + " not established", text)
+
+
 def _open_question_alone(
     row: AgreementRow, index: int, passage: Passage, sources: Sequence[Passage | None]
 ) -> list[Violation]:
     """The refusal of a rewrite resting on open questions alone: what an analyst could not
-    settle, or filed after a failed call, states nothing a sentence could say otherwise of."""
+    settle, or filed after a failed call, states nothing a sentence could say otherwise of.
+    One citing an entry the sentence or its passage cites, in no word of the run's own for
+    the question, says what that entry leaves unsettled, and is read as any other."""
     if (
         row.decision != "rewrite"
-        or passage.verbatim
-        or not sources
-        or not all(s is not None and _an_open_question(s) for s in sources)
+        or not _on_open_questions(passage, sources)
+        or (
+            _RUN_WORDS.search(row.rewrite) is None
+            and set(entry_ids_in(row.rewrite)) & {*entry_ids_in(row.sentence), *passage.cites}
+        )
     ):
         return []
     named = ", ".join(s.id for s in sources if s is not None)
@@ -4888,11 +4926,25 @@ def _open_question_alone(
                 f"row {safe_finding_value(index + 1)} names {safe_finding_value(named)} as what "
                 f"states otherwise than {safe_finding_value(passage.id)}, but an open question "
                 "says what an analyst did not settle: it states nothing, and no sentence is "
-                "rewritten on it. Keep the sentence, or name the source that states otherwise."
+                "rewritten on it. Keep the sentence, name the source that states otherwise, or "
+                "say what was not established, citing an entry the passage cites."
             ),
             path=f"sentences.{index}.sources",
         )
     ]
+
+
+def _decided_by_none(
+    row: AgreementRow, index: int, passage: Passage, sentence: str, by_id: Mapping[str, Passage]
+) -> bool:
+    """Whether a rewrite resting on open questions alone is refused for that, or says once
+    their label is off it what the sentence says (:func:`repeats_sentence`)."""
+    sources = [by_id.get(_form(name)) for name in row.sources]
+    return bool(_open_question_alone(row, index, passage, sources)) or (
+        row.decision == "rewrite"
+        and _on_open_questions(passage, sources)
+        and repeats_sentence(sentence, row.rewrite)
+    )
 
 
 def _ledger_named(passage: Passage, by_id: dict[str, Passage]) -> frozenset[int]:
@@ -5187,14 +5239,7 @@ def _row_violations(
     if row.decision == "rewrite" and _writable(passage):
         # Only a source the passage may rest on grounds its rewrite: a section
         # 5 sentence's, a fact about what the sentence or its rewrite names.
-        # An open question beside them grounds nothing.
-        grounds = [
-            s
-            for s in sources
-            if s is not None
-            and (s.kind in allowed or s.id in speaking)
-            and not _an_open_question(s)
-        ]
+        grounds = [s for s in sources if s is not None and (s.kind in allowed or s.id in speaking)]
         if passage.kind == SECTION_5 and not whole:
             reading = _Reading(row.sentence, passage.text)
             about = [s for s in grounds if _grounds_section_5(s, reading)]
@@ -7543,7 +7588,9 @@ def _platform_rewrites(payload: Any, by_id: dict[str, Passage]) -> Any:
     """The payload with each section 5 rewrite resting on a fact written by the platform:
     the sentence unchanged and the facts' clauses (``_qualified``). Every other row as the
     model wrote it. A rewrite naming a passage of the judge's decision is read without it,
-    as every check and end reads it (:func:`_judge_less`, T-717). One pass over the rows."""
+    as every check and end reads it (:func:`_judge_less`, T-717). One resting on open
+    questions alone says "was not established" for their label (:func:`_without_the_label`).
+    One pass over the rows."""
     rows = payload.get("sentences") if isinstance(payload, dict) else None
     if not isinstance(rows, list):
         return payload
@@ -7578,6 +7625,13 @@ def _platform_rewrites(payload: Any, by_id: dict[str, Passage]) -> Any:
             ]
             if standing and facts:
                 row = {**row, "rewrite": _qualified(standing, facts)}
+        elif (
+            passage is not None
+            and isinstance(row, dict)
+            and row.get("decision") == "rewrite"
+            and _on_open_questions(passage, sources)
+        ):
+            row = {**row, "rewrite": _without_the_label(str(row.get("rewrite") or ""))}
         out.append(row)
     return {**payload, "sentences": out}
 
@@ -8351,12 +8405,10 @@ def _rests_on_a_source(row: AgreementRow, by_id: dict[str, Passage]) -> bool:
     """Whether every source a row names is one a passage written without the code is
     answered by: a fact, a section 5 passage or a debate round it was shown; the judge's
     decision supports a drop alone (T-717)."""
-    sources = [by_id.get(_form(name)) for name in row.sources]
-    # An open question states nothing a sentence could be left out on.
-    stating = [s for s in sources if s is None or not _an_open_question(s)]
-    return bool(stating) and all(
-        source is not None and (source.kind in (FACT, SECTION_5, DEBATE) or source.source_only)
-        for source in stating
+    return bool(row.sources) and all(
+        (source := by_id.get(_form(name))) is not None
+        and (source.kind in (FACT, SECTION_5, DEBATE) or source.source_only)
+        for name in row.sources
     )
 
 
@@ -8388,8 +8440,6 @@ def _unkept_closing_rewrite(
     where the round told the sentence the platform's qualification instead
     (:func:`_unread_end`): that end stands (T-895)."""
     if not passage.closing or _unread_end(passage, sentence, row, by_id):
-        return False
-    if _open_question_alone(row, 0, passage, [by_id.get(_form(name)) for name in row.sources]):
         return False
     refused = any(violation.code != UNKNOWN_SOURCE_CODE for violation in found)
     return (refused and _names_a_source(row, by_id)) or (
@@ -9129,9 +9179,10 @@ def apply_rows(
             counts["not_applied"] += 1
             continue
         if found:
-            if _stands(found):
+            if _stands(found) or _decided_by_none(row, index, passage, span[2], by_id):
                 # What decides the sentence is the entry it cites, or the judge's decision, and
-                # both say what it says: it is neither rewritten nor left out.
+                # both say what it says; an open question decides nothing: it is neither
+                # rewritten nor left out.
                 counts["not_applied"] += 1
                 continue
             if passage.closing and (

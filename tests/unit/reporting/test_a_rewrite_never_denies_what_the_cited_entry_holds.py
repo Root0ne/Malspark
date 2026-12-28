@@ -426,16 +426,62 @@ def test_no_sentence_is_rewritten_on_an_open_question_alone(closing: bool) -> No
         cites=frozenset({"ev_0002"}),
     )
     question.label = "open question an analyst filed on a failed call or a missing tool"
-    row = _row(place.id, said, "The image is an open question [ev_0001] [ev_0002].", "open.1")
+    row = _row(place.id, said, "The image was filed for later [ev_0001] [ev_0002].", "open.1")
     ids = ["ev_0001", "ev_0002"]
     found = agreement_violations({"sentences": [row]}, [SECTION, question, place], ids)
     assert UNKNOWN_SOURCE_CODE in {v.code for v in found}
     counts, _records = apply_rows({"sentences": [row]}, [SECTION, question, place], citable=ids)
     assert (counts["rewritten"], counts["dropped"]) == (0, 0)
-    # Beside a source that states something, the row rests on that source alone.
+    # Beside a source that states something, the question lends its ids as any fact does.
     row["sources"] = ["evasion", "open.1"]
     counts, _records = apply_rows({"sentences": [row]}, [SECTION, question, place], citable=ids)
     assert counts["rewritten"] == 1
+
+
+@pytest.mark.parametrize("closing", [False, True])
+@pytest.mark.parametrize(
+    ("said", "rewrite", "printed"),
+    [
+        (
+            "The unpacked image was whole [ev_0001].",
+            "The content of the image is an open question filed after a failed tool call "
+            "[ev_0001].",
+            "The content of the image was not established [ev_0001].",
+        ),
+        (
+            "The peers were found [ev_0001].",
+            "The peers of the relay are an open question, filed as no_capable_tool [ev_0001].",
+            "The peers of the relay were not established [ev_0001].",
+        ),
+        (
+            "The second start ended well [ev_0001].",
+            "Whether the second start ended was not established; the question is filed as "
+            "tool_failed [ev_0001].",
+            "Whether the second start ended was not established [ev_0001].",
+        ),
+        # A rewrite in no word of the run's own stands as the model wrote it.
+        (
+            "The file is an unmodified relay build [ev_0001].",
+            "The file is a relay build; whether it is unmodified was not checked [ev_0001].",
+            "The file is a relay build; whether it is unmodified was not checked [ev_0001].",
+        ),
+        # Once the label is off it says what the sentence says, which stands.
+        (
+            "The owner of the relay was not established [ev_0001].",
+            "The owner of the relay is an open question, filed as no_capable_tool [ev_0001].",
+            "",
+        ),
+    ],
+)
+def test_the_label_of_an_open_question_is_no_sentence_of_the_report(
+    said: str, rewrite: str, printed: str, closing: bool
+) -> None:
+    place = _passage("limitations", said, closing=closing)
+    question = _passage("open.1", "'What is it?', filed", FACT, cites=frozenset({"ev_0001"}))
+    question.label = "open question an analyst filed on a failed call or a missing tool"
+    row = _row(place.id, said, rewrite, "open.1")
+    apply_rows({"sentences": [row]}, [question, place], citable=["ev_0001"])
+    assert place.__dict__["written"] in ([[printed]] if printed else [[], [said]])
 
 
 def test_the_values_a_sentence_affirms_are_named_ones() -> None:
