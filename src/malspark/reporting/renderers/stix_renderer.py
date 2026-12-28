@@ -6401,27 +6401,41 @@ def decoded_indicators(text: Any) -> list[str]:
     it (``tools.strings.iter_string_iocs``), so ``host:port``, a ``Host:``
     line or a URL inside a sentence yields its value. Anything else — a
     format string, a user agent, a path — holds none and is no candidate. A
-    URL that goes on after a comma or semicolon may end before it, and is its
-    shorter reading alone, a whole string of it too: a value here carries no note.
+    value here carries no note, so a URL that goes on after a comma or
+    semicolon has one reading: of a text that is the URL, the one
+    ``tools.strings.url_end`` gives; inside a longer text, the shorter one.
     """
     from malspark.reporting.ledger_projection import cell_network_values
-    from malspark.tools.strings import iter_string_iocs, url_readings
+    from malspark.tools.strings import iter_string_iocs
 
     whole = str(text or "").strip("\x00").strip()
     if not whole:
         return []
-    found = []
-    for kind, value in cell_network_values(whole, None):
-        # The host is read of the whole text: a mark in the user part ends no URL.
-        ends = url_readings(value.encode("utf-8"))[0][0] if kind == "url" else None
-        shorter = value.encode("utf-8")[:ends].decode("utf-8", errors="ignore")
-        found.append(shorter if ends and url_host(shorter) == url_host(value) else value)
+    read = cell_network_values(whole, None)
+    url = next((value for kind, value in read if kind == "url"), "")
+    found = [value for _kind, value in read]
     found.extend(
         str(row.get("value") or "")
         for row in iter_string_iocs(whole.encode("utf-8", errors="ignore"))
-        if row.get("kind") in ("domain", "ip", "url") and row.get("notes") != URL_MAY_END_EARLIER
+        if row.get("kind") in ("domain", "ip", "url")
+        and row.get("notes") != URL_MAY_END_EARLIER
+        and not _cut_at_a_mark(str(row.get("value") or ""), url)
     )
     return [value for value in dict.fromkeys(found) if value]
+
+
+def _cut_at_a_mark(value: str, url: str) -> bool:
+    """Whether ``value`` is ``url`` cut at a comma or semicolon that belongs to it.
+
+    Not where another URL follows the mark, nor where the mark stands in the host: the text
+    may then be a list, and both readings are given.
+    """
+    return (
+        url.startswith((f"{value},", f"{value};"))
+        and "://" in value
+        and "://" not in url[len(value) :]
+        and url_host(value) == url_host(url)
+    )
 
 
 def emulation_from_ledger(ledger: Iterable[Any] | None, sample: Any = None) -> EmulatedStrings:

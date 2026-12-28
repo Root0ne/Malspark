@@ -79,6 +79,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_signatures, signature_identity_without_processes
+from malspark.reporting.judge_decision import judge_stated_the_verdict
 from malspark.reporting.models import (
     DefensiveRecommendation,
     KeyFinding,
@@ -497,15 +498,24 @@ def findings_lines(
     )
     # A family the sandbox named, where the judge named none, is no statement of the judge's.
     of_the_sandbox = report.attribution.family_source == "sandbox"
-    lines: list[str] = [
-        JUDGE_STATEMENTS_HEADING,
-        "-" * len(JUDGE_STATEMENTS_HEADING),
-        f"Verdict: {report.verdict}",
+    verdict = [
+        (
+            f"Verdict: not assessed ({report.verdict_not_assessed})"
+            if report.verdict_not_assessed
+            else f"Verdict: {report.verdict}"
+        ),
         (
             "Overall confidence: not assessed"
             if report.overall_confidence is None
             else f"Overall confidence: {report.overall_confidence:.2f}"
         ),
+    ]
+    # Nor is a verdict the run published without one of the judge's.
+    of_the_judge = judge_stated_the_verdict(report)
+    lines: list[str] = [
+        JUDGE_STATEMENTS_HEADING,
+        "-" * len(JUDGE_STATEMENTS_HEADING),
+        *(verdict if of_the_judge else []),
         (f"Severity: {report.severity.rating}" if report.severity else "Severity: not assessed"),
         # The category is a model's word: quoted as any value from outside.
         "Malware category: "
@@ -514,6 +524,7 @@ def findings_lines(
         "",
         RECORDED_HEADING,
         "-" * len(RECORDED_HEADING),
+        *([] if of_the_judge else [*verdict, ""]),
         *([family, ""] if of_the_sandbox else []),
     ]
 

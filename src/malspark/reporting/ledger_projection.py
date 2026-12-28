@@ -31,6 +31,7 @@ import json
 import re
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
+from itertools import chain, islice
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
@@ -110,7 +111,7 @@ from malspark.schemas.sandbox_report import (
     request_user_agent,
     section_id,
 )
-from malspark.tools.strings import URL_MAY_END_EARLIER
+from malspark.tools.strings import URL_MAY_END_EARLIER, url_end
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -308,6 +309,10 @@ def rows_by_maker(entry: LedgerEntry) -> RowsByMaker | None:
     return RowsByMaker(rows, tree, outside, unlisted)
 
 
+# What stands after the name of a process the sandbox records the sample's tree acting on.
+ACTED_ON_BY_THE_SAMPLE = ", which the sandbox records a process of the sample's tree acting on: "
+
+
 def _acted_on_words(row: Mapping[str, Any]) -> str:
     """The sandbox's record of the sample's processes acting on the one a row names, as the words
     after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
@@ -326,11 +331,7 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
     if not said:
         return ""
     more = " and further processes of the tree" if row.get(ACTED_ON_MORE_KEY) else ""
-    return (
-        ", which the sandbox records a process of the sample's tree acting on: "
-        + " and ".join(said)
-        + more
-    )
+    return ACTED_ON_BY_THE_SAMPLE + " and ".join(said) + more
 
 
 def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
@@ -419,13 +420,13 @@ class _MakerTally:
         or not, count as naming no process.
         """
         self.sample |= other.sample
-        self.beside.update(dict.fromkeys(list(other.beside)[:limit]))
+        self.beside.update(dict.fromkeys(islice(other.beside, limit)))
         self.more |= limit is not None and len(other.beside) > limit
         if in_part:
             self.unstated |= other.unstated or bool(other.named) or bool(other.unplaced)
-            held = [name for names in other.named.values() for name in names] + other.unplaced
-            self.beside.update(dict.fromkeys(held[:limit]))
-            self.more |= limit is not None and len(held) > limit
+            held = [*other.named.values(), other.unplaced]
+            self.beside.update(dict.fromkeys(islice(chain.from_iterable(held), limit)))
+            self.more |= limit is not None and sum(map(len, held)) > limit
             return
         self.unstated |= other.unstated
         for kind, names in other.named.items():
@@ -3085,7 +3086,10 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
 
 
 def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
-    """What one cell holds: a URL and its host, an address, or a name; nothing otherwise."""
+    """What one cell holds: a URL and its host, an address, or a name; nothing otherwise.
+
+    A URL ends where the one rule for a whole text says (``tools.strings.url_end``).
+    """
     from malspark.extractors.network_extractor import (
         host_is_public,
         host_rides_a_url,
@@ -3096,6 +3100,7 @@ def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
     if not text or " " in text:
         return []
     if "://" in text:
+        text = text[: url_end(text)]
         host = url_host(text)
         out = [("url", text)]
         as_address = _address_of(host) if host else ""

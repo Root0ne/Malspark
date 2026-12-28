@@ -11,9 +11,11 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
 from malspark.reporting.composer import _bundle_text
 from malspark.reporting.evidence_bundles import NO_TRAFFIC_RECORDED, TRAFFIC_MAKERS_FACT, bundle_for
-from malspark.reporting.ledger_projection import network_from_ledger
+from malspark.reporting.ledger_projection import _MakerTally, network_from_ledger
 from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
@@ -23,6 +25,8 @@ from malspark.reporting.models import (
     NetworkIP,
     NetworkURL,
     SampleIdentity,
+    TrafficMakers,
+    UnplacedTraffic,
 )
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer, _endpoint
@@ -113,6 +117,25 @@ class TestANamedProcessStaysBesideAnOpenState:
 
         assert_scales(reading, 200)
 
+    @pytest.mark.parametrize("in_part", [False, True])
+    def test_many_names_of_one_address_many_processes_reached(self, in_part: bool) -> None:
+        def reading(size: int) -> Any:
+            address = _MakerTally()
+            address.unplaced = [f"open.exe (procid {n})" for n in range(size)]
+            address.beside = dict.fromkeys(address.unplaced)
+            return lambda: [_MakerTally().take(address, 16, in_part=in_part) for _ in range(size)]
+
+        assert_scales(reading, 1000)
+        name = _MakerTally()
+        name.take(self._address(40), 16, in_part=in_part)
+        assert len(name.beside) == 16 and name.more
+
+    @staticmethod
+    def _address(processes: int) -> _MakerTally:
+        address = _MakerTally()
+        address.beside = {f"open.exe (procid {n})": None for n in range(processes)}
+        return address
+
 
 class TestAWriterIsToldWhoseTrafficEachValueIs:
     NETWORK = NetworkIOCs(
@@ -179,6 +202,30 @@ class TestTheReportSaysWhoseConnections:
             NetworkIP(address="198.51.100.9", source="sandbox", sample_process_tree=True)
         )
         assert self.CLOSING not in self._render(reached)
+
+    def test_a_request_whose_maker_is_open_leaves_it_unsaid(self) -> None:
+        for maker in ({}, OPEN):
+            mixed = _network(_request(OTHER), _request(maker, "b.example.org"))
+            assert self.CLOSING not in self._render(mixed)
+        view = UnplacedTraffic(processes=["host.exe (procid 8)"], views=["d1"])
+        part = NetworkURL(url="http://b.example.org/x", source="sandbox", unplaced=view)
+        assert self.CLOSING not in self._render(NetworkIOCs(urls=[part]))
+        disputed = NetworkURL(
+            url="http://b.example.org/x",
+            source="sandbox",
+            sample_process_tree=False,
+            made_by=TrafficMakers(disputed=["host.exe (procid 8)"]),
+        )
+        assert self.CLOSING not in self._render(NetworkIOCs(urls=[disputed]))
+
+    def test_a_process_the_sample_acted_on_leaves_it_unsaid(self) -> None:
+        acting = [{"platform_process": "4", "process": "s.exe", "signature": "injection"}]
+        found = _network(
+            _request(OTHER), _request({**OTHER, "acted_on_by": acting}, "b.example.org")
+        )
+
+        assert "acting on: s.exe (procid 4)" in self._render(found)
+        assert self.CLOSING not in self._render(found)
 
 
 def test_an_address_that_is_no_indicator_is_said_so_in_one_wording() -> None:
