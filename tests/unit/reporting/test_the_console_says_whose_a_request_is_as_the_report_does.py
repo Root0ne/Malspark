@@ -73,19 +73,22 @@ _NETWORK: dict[str, Any] = {
             "unplaced": {"processes": ["procid 4"], "views": ["", "d2"]},
         },
         {"url": "http://part.example/no-process", "unplaced": {"views": ["d2"]}},
-        {"url": "http://none.example/named", "named_beside": ["one.exe (procid 4)"]},
-        {
-            "url": "http://192.0.2.1/reached-and-named",
-            "named_beside": ["one.exe (procid 4)", "procid 5"],
-            "named_beside_more": True,
-        },
+        {"url": "http://none.example/named"},
+        {"url": "http://192.0.2.1/reached-and-named"},
     ],
+    "named_beside": {
+        "http://none.example/named": {"processes": ["one.exe (procid 4)"]},
+        "http://192.0.2.1/reached-and-named": {
+            "processes": ["one.exe (procid 4)", "procid 5"],
+            "more": True,
+        },
+    },
 }
 
 
 def cases() -> dict[str, Any]:
     urls = [{**row, "source": "sandbox"} for row in _NETWORK["urls"]]
-    network = NetworkIOCs.model_validate({"ips": _NETWORK["ips"], "urls": urls})
+    network = NetworkIOCs.model_validate({**_NETWORK, "urls": urls})
     report = SimpleNamespace(network=network)
     answers = [request_made_by(report, row) for row in network.urls]
     return {
@@ -96,6 +99,7 @@ def cases() -> dict[str, Any]:
             "test_the_console_says_whose_a_request_is_as_the_report_does.py."
         ),
         "ips": _NETWORK["ips"],
+        "named_beside": _NETWORK["named_beside"],
         "cases": [
             {"request": row, "own": own, "by": by}
             for row, (own, by) in zip(urls, answers, strict=True)

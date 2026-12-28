@@ -64,6 +64,7 @@ from malspark.reporting.models import (
     FlowReading,
     ImportRow,
     MakerSource,
+    NamedBeside,
     NetworkDomain,
     NetworkIOCs,
     NetworkIP,
@@ -453,10 +454,6 @@ class _MakerTally:
             row.sample_process_tree = True
             return
         if self.unstated:
-            # The state stays open, and the processes the records do name stand beside it.
-            named = dict.fromkeys(name for names in self.named.values() for name in names)
-            row.named_beside = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
-            row.named_beside_more = bool(row.named_beside) and self.more
             return
         if self.unplaced:
             placed = TrafficMakers.model_validate(self.named) if self.named else None
@@ -471,6 +468,14 @@ class _MakerTally:
             return
         row.sample_process_tree = False
         row.made_by = TrafficMakers.model_validate({**self.named, "more": self.more})
+
+    def left_beside(self) -> NamedBeside | None:
+        """The processes the records name where :meth:`state` leaves the value open."""
+        if self.sample or not self.unstated:
+            return None
+        named = dict.fromkeys(name for names in self.named.values() for name in names)
+        held = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
+        return NamedBeside(processes=held, more=self.more) if held else None
 
 
 def _maker_sources(
@@ -2317,6 +2322,8 @@ def network_from_ledger(
                     tally.take(flows, _ADDRESS_MAKERS_NAMED, in_part=domain.resolved_ips_partial)
                     counted.append((spelled.get(address_key(address), address), flows))
             tally.state(domain)
+            if (left := tally.left_beside()) is not None:
+                network.named_beside[domain.fqdn] = left
             if domain.made_by is not None:
                 domain.made_by.sources = _maker_sources(
                     [source_tallies.get((kind, key)) for kind in ("requests", "lookups")],
@@ -2324,7 +2331,10 @@ def network_from_ledger(
                 )
     for request in network.urls:
         if request.source == "sandbox":
-            tallies.get(("url", _fold_url_host(request.url)), _MakerTally()).state(request)
+            url_tally = tallies.get(("url", _fold_url_host(request.url)), _MakerTally())
+            url_tally.state(request)
+            if (left := url_tally.left_beside()) is not None:
+                network.named_beside[request.url] = left
     for ip in network.ips:
         answers = makers.get(("ip", ip.address), [])
         if (

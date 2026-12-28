@@ -22,6 +22,20 @@
    "sample_process_tree": true
   }
  ],
+ "named_beside": {
+  "http://none.example/named": {
+   "processes": [
+    "one.exe (procid 4)"
+   ]
+  },
+  "http://192.0.2.1/reached-and-named": {
+   "processes": [
+    "one.exe (procid 4)",
+    "procid 5"
+   ],
+   "more": true
+  }
+ },
  "cases": [
   {
    "request": {
@@ -207,9 +221,6 @@
   {
    "request": {
     "url": "http://none.example/named",
-    "named_beside": [
-     "one.exe (procid 4)"
-    ],
     "source": "sandbox"
    },
    "own": null,
@@ -218,11 +229,6 @@
   {
    "request": {
     "url": "http://192.0.2.1/reached-and-named",
-    "named_beside": [
-     "one.exe (procid 4)",
-     "procid 5"
-    ],
-    "named_beside_more": true,
     "source": "sandbox"
    },
    "own": null,

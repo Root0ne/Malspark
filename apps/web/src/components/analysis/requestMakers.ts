@@ -32,6 +32,9 @@ const namedBeside = (processes: string) => `; its records name ${processes}, whi
 /** A URL the sample's strings or an analyst name: nobody saw it requested. */
 export const NO_REQUEST_RECORDED = "no request recorded";
 
+/** What of the network block says whose a request is, beside the request's own row. */
+type RequestFacts = Pick<NetworkIOCs, "ips" | "named_beside">;
+
 export interface RequestMaker {
   /** Whether the request is the sample's; `null` where its records do not say. */
   own: boolean | null;
@@ -66,7 +69,7 @@ function unplacedWords(unplaced: UnplacedTraffic | null | undefined): string {
 }
 
 /** Whether an observed request is the sample's, and by whom it was made. */
-export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): RequestMaker {
+export function requestMadeBy(net: RequestFacts | null | undefined, request: NetworkURL): RequestMaker {
   if (request.sample_process_tree === true) return { own: true, by: BY_THE_SAMPLE };
   const by = makersWords(request.made_by) || unplacedWords(request.unplaced);
   if (by || request.sample_process_tree === false) return { own: false, by: by || NOT_ESTABLISHED };
@@ -74,8 +77,9 @@ export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, 
   const reached = (net?.ips ?? []).some(
     (ip) => host && valueKey(ip.address) === host && ip.source === "sandbox" && ip.sample_process_tree === true,
   );
-  const beside = listed(request.named_beside);
-  const named = beside.length > 0 ? namedBeside(beside.join(", ") + (request.named_beside_more ? MORE : "")) : "";
+  const left = net?.named_beside?.[request.url];
+  const beside = listed(left?.processes);
+  const named = beside.length > 0 ? namedBeside(beside.join(", ") + (left?.more ? MORE : "")) : "";
   return { own: null, by: NOT_ESTABLISHED + (reached ? ADDRESS_REACHED : "") + named };
 }
 
@@ -83,7 +87,7 @@ export function requestMadeBy(net: Pick<NetworkIOCs, "ips"> | null | undefined, 
 const observed = (request: NetworkURL) => !request.source || request.source === "sandbox";
 
 /** Who made the request, as its row says it. */
-export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, request: NetworkURL): string {
+export function requestMaker(net: RequestFacts | null | undefined, request: NetworkURL): string {
   return observed(request) ? requestMadeBy(net, request).by : NO_REQUEST_RECORDED;
 }
 
@@ -93,7 +97,7 @@ export function requestMaker(net: Pick<NetworkIOCs, "ips"> | null | undefined, r
  * tree reached before the rest, then the others'. The URLs nobody saw requested
  * come last. Rows of one kind keep the report's order.
  */
-export function orderedRequests(net: Pick<NetworkIOCs, "ips" | "urls"> | null | undefined): NetworkURL[] {
+export function orderedRequests(net: (RequestFacts & Pick<NetworkIOCs, "urls">) | null | undefined): NetworkURL[] {
   const rank = (request: NetworkURL) => {
     if (!observed(request)) return 4;
     const { own, by } = requestMadeBy(net, request);

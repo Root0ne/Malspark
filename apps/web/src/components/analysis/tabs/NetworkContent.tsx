@@ -407,7 +407,7 @@ function HostDetail({ row, net }: { row: HostRow; net: NetworkIOCs | null }) {
           <p className="text-xs text-text-muted">Not found</p>
         ) : (
           <div {...scrollRegion("Requests to this host")} className={`-mx-4 overflow-x-auto ${SCROLL_REGION_FOCUS}`}>
-            <RequestTable urls={orderedRequests({ ips: net?.ips ?? [], urls: row.requests })} net={net} />
+            <RequestTable urls={orderedRequests({ ips: net?.ips ?? [], named_beside: net?.named_beside, urls: row.requests })} net={net} />
           </div>
         )}
       </div>
