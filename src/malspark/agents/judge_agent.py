@@ -2236,6 +2236,11 @@ def _unsure(rows: Iterable[_AnswerRow]) -> list[_AnswerRow]:
     return [_AnswerRow(row.fields, whole=False, decided=False) for row in rows]
 
 
+def _decided_in(rows: Iterable[_AnswerRow]) -> set[str]:
+    """The techniques ``rows`` give a decision for, in whatever words."""
+    return {_row_technique(row.fields) for row in rows if row.fields.get("decision")} - {""}
+
+
 # Where a JSON answer may open: a list of objects, or an object with a field.
 _ANSWER_OPENS_RE = re.compile(r'\[(?=\s*+\{)|\{(?=\s*+")')
 
@@ -2243,19 +2248,25 @@ _ANSWER_OPENS_RE = re.compile(r'\[(?=\s*+\{)|\{(?=\s*+")')
 def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], bool]:
     """The rows a JSON answer in ``text`` states, in order, and whether it was read whole.
 
-    The last JSON value that reads as an answer (:func:`_rows_of`) is the
-    answer, fenced or bare, read with the decoder wherever one may open, so a
-    bracketed id in the prose before it does not hide it. None is taken behind
-    a row object that does not parse: it may be that row's text. Where none
-    reads, or more of an answer follows it, the row objects are read one by
-    one: one that is broken, or that the output limit (``cut``) stopped, costs
-    no other. Not whole is an answer with a row that does not parse, an array
-    that never does, or one that was cut before its end.
+    A JSON value that reads as an answer (:func:`_rows_of`) is one, fenced or
+    bare, read with the decoder wherever one may open, so a bracketed id in
+    the prose before it does not hide it. None is taken behind a row object
+    that does not parse: it may be that row's text. Where none reads, or more
+    of an answer follows it, the row objects are read one by one: one that is
+    broken, or that the output limit (``cut``) stopped, costs no other. Not
+    whole is an answer with a row that does not parse, an array that never
+    does, or one that was cut before its end.
+
+    What is read later takes the place of what stands before it only where it
+    decides every technique that does (:func:`_decided_in`): a restated
+    answer. Else it may be the rest of the answer or a text it quotes, so its
+    rows are added as unsure and the answer is not whole.
     """
     from malspark.utils.json_cleaner import safe_parse_json
 
     decoder = json.JSONDecoder()
     found: list[_AnswerRow] = []
+    decided: set[str] = set()
     end = index = 0
     apart = True
     while opens := _ANSWER_OPENS_RE.search(text, index):
@@ -2271,12 +2282,18 @@ def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], boo
             index += 1
             continue
         if rows := _rows_of(value):
-            found, end = [_AnswerRow(row) for row in rows], after
+            later, end = [_AnswerRow(row) for row in rows], after
             # A string goes on behind it: then it is what that string copies.
-            apart = not text.startswith('"', after)
+            copied = text.startswith('"', after)
+            named = _decided_in(later)
+            if not found or (not copied and decided <= named):
+                found, decided = _unsure(later) if copied else later, named
+                apart = not copied
+            else:
+                found.extend(_unsure(later))
+                decided |= named
+                apart = False
         index = after
-    if not apart:
-        found = _unsure(found)
     starts = _row_starts(text, end)
     if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
         if len(rows) >= len(starts):
@@ -2285,7 +2302,12 @@ def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], boo
         return found, apart
     loose, parsed = _loose_rows(text, end, cut=cut)
     opened = text[end : starts[0].start()].rstrip().endswith("[")
-    return [*found, *loose], apart and parsed and not opened and not cut
+    whole = parsed and not opened and not cut
+    if not found or not loose:
+        return [*found, *loose], apart and whole
+    if whole and decided <= _decided_in(loose):
+        return loose, True
+    return [*found, *_unsure(loose)], False
 
 
 # A decision as the answer's record holds it.
@@ -2689,12 +2711,14 @@ class TechniqueReading(NamedTuple):
 
     ``doubted`` are the techniques it keeps or maps in a row that was not read
     whole: where the entry and row read of it do not stand, the judge may have
-    named others.
+    named others. ``contradicted`` are those it keeps or maps for certain and a
+    later part, not read for certain, drops or declines.
     """
 
     decisions: list[Any]
     unread: list[str]
     doubted: frozenset[str] = frozenset()
+    contradicted: frozenset[str] = frozenset()
 
 
 def _reading_of(
@@ -2756,6 +2780,13 @@ def _settled_rows(stated: Sequence[_StatedRow]) -> list[_StatedRow]:
             if len(words) == 1:
                 settled.append(held[-1])
     return settled
+
+
+def _contradicted_in(stated: Iterable[_StatedRow]) -> frozenset[str]:
+    """The techniques a row that is not sure drops or declines."""
+    return frozenset(
+        r.stated[0] for r in stated if not r.decided and r.stated[1] in ("drop", "decline")
+    )
 
 
 def read_technique_answer(
@@ -2824,13 +2855,18 @@ def technique_reading(
         if not one.whole:
             doubted.add(tid)
     order = [str(t).upper() for t in asked]
-    return _reading_of(
+    reading = _reading_of(
         sorted(found.values(), key=lambda d: order.index(d.technique_id)),
         asked,
         whole=whole,
         unreadable=unreadable,
         rows_asked=rows_asked,
-    )._replace(doubted=frozenset(doubted))
+    )
+    standing = {d.technique_id for d in reading.decisions if d.decision in ("keep", "map")}
+    return reading._replace(
+        doubted=frozenset(doubted),
+        contradicted=frozenset() if whole else _contradicted_in(stated) & standing,
+    )
 
 
 def _without_doubted(
@@ -2847,6 +2883,7 @@ def _without_doubted(
     return TechniqueReading(
         [d for d in reading.decisions if d.technique_id not in lost],
         [t for tid in asked if (t := str(tid).upper()) in lost or t in reading.unread],
+        contradicted=reading.contradicted - lost,
     )
 
 
@@ -6779,6 +6816,7 @@ class JudgeAgent(BudgetMeter):
             checked=checked,
             rows_asked=rows_asked,
             unread=unread,
+            contradicted=sorted(reading.contradicted),
             without_a_row=[tid for tid in _no_row() if tid in unread] if unread else [],
         )
         # Each keep stands on the row it names, and each map is checked as an

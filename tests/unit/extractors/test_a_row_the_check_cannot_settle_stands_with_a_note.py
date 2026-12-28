@@ -176,6 +176,13 @@ class TestAnUnknownKind:
     def test_a_kind_that_tells_of_the_file_says_so(self, kind: str, held: Any, row: str) -> None:
         assert _check(_entry(held, kind), row) == RowCheck(note=ROW_OF_THE_FILE)
 
+    def test_an_instruction_a_scan_found_is_not_told_as_a_row_of_the_file(self) -> None:
+        found = {"address": "0x140012340", "instruction": "RDTSC", "function": "FUN_140012300"}
+
+        checked = _check(_entry({"findings": [found]}, "anti_analysis_scan"), found)
+
+        assert checked == WITH_A_NOTE
+
     @pytest.mark.parametrize(
         "held",
         [
@@ -244,6 +251,42 @@ class TestASignature:
         head = {"name": "Deletes copies", "description": f"a.exe started {COMMAND}"}
 
         assert _check(_entry({"signatures": [head]}, "sandbox_signatures"), head) == STANDS
+
+
+SHELL_IMAGE = "C:\\Windows\\System32\\powershell.exe"
+MATCH = {
+    "title": "Shell started without a console",
+    "level": "medium",
+    "tags": ["attack.execution"],
+    "matched_fields": {"Image": SHELL_IMAGE},
+}
+
+
+class TestARuleMatchOnAnEvent:
+    @pytest.mark.parametrize(
+        "row",
+        [
+            MATCH["matched_fields"],
+            f'"matched_fields": {json.dumps(MATCH["matched_fields"])}',
+            f"Image: {SHELL_IMAGE}",
+            MATCH,
+        ],
+        ids=["the fields", "under their key", "as text", "the whole match"],
+    )
+    def test_on_a_process_image_alone_states_that_event(self, row: Any) -> None:
+        assert _check(_entry({"matches": [MATCH]}, "event_rules"), row) == STANDS
+
+    @pytest.mark.parametrize("name", ["title", "level", "tags"])
+    def test_its_own_words_alone_state_none(self, name: str) -> None:
+        entry = _entry({"matches": [MATCH]}, "event_rules")
+
+        assert _check(entry, {name: MATCH[name]}) == RowCheck(NO_EVENT)
+
+    def test_a_signature_s_process_alone_is_still_no_event(self) -> None:
+        mark = {"process_name": SHELL_IMAGE, "event": "started"}
+        entry = _entry({"signatures": [{"name": "x y z", "marks": [mark]}]}, "sandbox_signatures")
+
+        assert _check(entry, {"process_name": SHELL_IMAGE}) == RowCheck(NO_EVENT)
 
 
 ACTOR = {"id": "p3", "image": "C:\\Temp\\a.exe", "platform_lineage": "sample"}

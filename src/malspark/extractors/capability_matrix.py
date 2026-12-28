@@ -63,6 +63,7 @@ from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
     CAPABILITY_NOTE_JOINER,
     JUDGE_ANSWER_UNREAD_NOTE,
+    JUDGE_CONTRADICTED_NOTE,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     NO_ANSWER_AND_NO_ROW_REASON,
@@ -389,17 +390,17 @@ def build_capability_matrix(
             notes.append(undescribed)
         if foreign and not not_published:
             notes.append(foreign)
-        row_note = (
-            judge_row_note(decided.evidence_id, decided.check_finding)
-            if decided is not None and decided.evidence_id and not decided.declined_by_check
-            else ""
-        )
-        if row_note and decided is not None and decided.decision == "map":
-            notes.append(row_note)
+        # The row it names, and whether a later part of the answer says otherwise.
+        beside: list[str] = []
+        if decided is not None and decided.evidence_id and not decided.declined_by_check:
+            beside.append(judge_row_note(decided.evidence_id, decided.check_finding))
+        if review is not None and tid in review.contradicted:
+            beside.append(JUDGE_CONTRADICTED_NOTE)
+        if decided is not None and decided.decision == "map":
+            notes.extend(beside)
         if decided is not None and decided.decision == "keep":
             notes.append(judge_kept_note(decided.reason))
-            if row_note:
-                notes.append(row_note)
+            notes.extend(beside)
         elif asked and decided is None and not not_published:
             notes.extend([JUDGE_ANSWER_UNREAD_NOTE] if unread else [])
             notes.append(JUDGE_UNCONFIRMED_TECHNIQUE_MARKER)

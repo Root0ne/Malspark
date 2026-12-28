@@ -1310,6 +1310,7 @@ def _stored_review(run: _Run) -> Any:
     from malspark.extractors.act_rows import NO_ROW_CODE
     from malspark.schemas.isr_models import (
         JUDGE_ANSWER_UNREAD_NOTE,
+        JUDGE_CONTRADICTED_NOTE,
         JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
         JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
         JUDGE_ROW_NOTE,
@@ -1331,6 +1332,7 @@ def _stored_review(run: _Run) -> Any:
     checked: list[Any] = []
     without_a_row: list[str] = []
     unread: list[str] = []
+    contradicted: list[str] = []
     unconfirmed = False
     # Whether any cell says what only a question that asked for the row decides.
     rows_asked = False
@@ -1392,6 +1394,8 @@ def _stored_review(run: _Run) -> Any:
         row_note = next((n for n in notes if n.startswith(JUDGE_ROW_NOTE)), "")
         if kept_note is not None:
             asked.append(tid)
+            if JUDGE_CONTRADICTED_NOTE in notes:
+                contradicted.append(tid)
             refused = not_published.startswith(JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
             entry_id, _, finding = row_note[len(JUDGE_ROW_NOTE) :].partition(", ")
             if refused:
@@ -1429,6 +1433,7 @@ def _stored_review(run: _Run) -> Any:
         rows_asked=rows_asked,
         without_a_row=without_a_row,
         unread=unread,
+        contradicted=contradicted,
         # A technique published unconfirmed beside one the row check decided is
         # one of a question that had no answer at all, unless its row says that
         # the answer could not be read for it.

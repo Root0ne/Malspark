@@ -312,6 +312,9 @@ UNREAD_ANSWER_AND_NO_ROW_REASON = (
 )
 # What the row of such a technique says that is published, before the unconfirmed marker.
 JUDGE_ANSWER_UNREAD_NOTE = "the judge's answer could not be read for it"
+# What the row of a technique says that the judge kept or mapped and a later part of the
+# same answer, broken or quoted, drops or declines.
+JUDGE_CONTRADICTED_NOTE = "a later part of the judge's answer, not read for certain, says otherwise"
 
 
 def judge_without_a_row_reason(decision: str, finding: str) -> str:

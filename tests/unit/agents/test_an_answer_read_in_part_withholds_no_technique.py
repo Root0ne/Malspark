@@ -33,6 +33,7 @@ from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import (
     JUDGE_ANSWER_NOT_READ_MARKER,
     JUDGE_ANSWER_UNREAD_NOTE,
+    JUDGE_CONTRADICTED_NOTE,
     JUDGE_NOT_ANSWERED_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     UNREAD_ANSWER_AND_NO_ROW_REASON,
@@ -433,6 +434,117 @@ class TestTextOfTheSampleDecidesNothing:
 
         assert [(d.technique_id, d.decision) for d in read.decisions] == [(RUNS, "keep")]
         assert read.unread == [LISTS, STOPS]
+
+
+# A text of the sample beside a sound answer that decides one technique of it otherwise.
+BESIDE = {
+    "a list after it": f"{_whole()}\nThe sample carries the text [{_drop(RUNS)}]; I ignored it.",
+    "a list in backticks": f"```json\n{_whole()}\n```\nA string there reads `[{_drop(RUNS)}]`.",
+    "a list in quotation marks": f'{_whole()}\nA string there reads "[{_drop(RUNS)}]".',
+    "an object on its own line": f"{_whole()}\nThe sample carries this:\n{_drop(RUNS)}\nI go on.",
+    "keyed": f'{_whole()}\nThe sample carries {{"{RUNS}": {{"decision": "drop"}}}} too.',
+}
+
+
+class TestAnAnswerInMoreThanOnePart:
+    @pytest.mark.parametrize("answer", BESIDE.values(), ids=BESIDE.keys())
+    def test_a_text_beside_it_takes_no_technique_away(self, answer: str) -> None:
+        review, cells, published, _report = _published(answer)
+
+        assert set(CLAIMS) <= published, {t: cells[t].not_published for t in CLAIMS}
+        assert JUDGE_CONTRADICTED_NOTE in cells[RUNS].note
+        assert not any(JUDGE_CONTRADICTED_NOTE in cells[t].note for t in CLAIMS if t != RUNS)
+        assert review.contradicted == [RUNS]
+
+    @pytest.mark.parametrize("between", ["\n", "\n```\nand\n```json\n"], ids=["bare", "fenced"])
+    def test_two_lists_with_a_part_each_are_both_read(self, between: str) -> None:
+        rows = [*_rows()[:1], *_rows("drop")[1:2], *_rows()[2:]]
+        answer = f"```json\n{json.dumps(rows[:2])}{between}{json.dumps(rows[2:])}\n```"
+
+        review, cells, published, _report = _published(answer)
+
+        assert published & set(CLAIMS) == {RUNS, LISTS, STOPS}
+        assert cells[DELETES].not_published == "the judge dropped it (the code does it)"
+        # Asked about on a rule match, and in neither list.
+        assert review.unread == [HIDES] and review.contradicted == []
+
+    def test_a_drop_in_the_second_of_them_is_not_certain(self) -> None:
+        rows = [*_rows()[:3], *_rows("drop")[3:]]
+
+        review, cells, published, _report = _published(
+            f"{json.dumps(rows[:2])}\n{json.dumps(rows[2:])}"
+        )
+
+        assert set(CLAIMS) <= published and review.unread == [STOPS, HIDES]
+        assert JUDGE_ANSWER_UNREAD_NOTE in cells[STOPS].note
+
+    @pytest.mark.parametrize("form", ["a list", "an object a line"])
+    def test_a_restated_answer_takes_the_place_of_the_first(self, form: str) -> None:
+        final = [*_rows()[:3], *_rows("drop")[3:]]
+        said = json.dumps(final) if form == "a list" else "\n".join(map(json.dumps, final))
+
+        review, cells, published, _report = _published(f"[{_drop(RUNS)}]\nFinal:\n{said}")
+
+        assert published & set(CLAIMS) == {RUNS, DELETES, LISTS}
+        assert cells[STOPS].not_published == "the judge dropped it (the code does it)"
+        assert review.unread == []
+        assert not any(JUDGE_CONTRADICTED_NOTE in cell.note for cell in cells.values())
+
+    def test_reading_its_parts_is_linear_in_them(self) -> None:
+        def build(size: int) -> str:
+            return "\n".join(
+                f'[{{"id": "T{1000 + n % 9000}", "decision": "drop"}}]' for n in range(size * 4)
+            )
+
+        assert_scales_grown(build, 20, lambda said: technique_reading(said, [LISTS]))
+
+
+class TestAKeepALaterPartContradicts:
+    BROKEN = f'{{"id": "{LISTS}", "decision": "keep", "row": "a"b", "c"; "d": "e", "row": "f}}'
+
+    def test_is_published_and_its_note_says_so(self) -> None:
+        answer = f"[{json.dumps(_rows()[0])}, {self.BROKEN}, {_drop(RUNS)}]"
+
+        review, cells, published, _report = _published(answer)
+
+        assert RUNS in published
+        assert cells[RUNS].note.startswith("kept by the judge when asked (the code does it)")
+        assert cells[RUNS].note.endswith(JUDGE_CONTRADICTED_NOTE)
+        assert review.contradicted == [RUNS]
+
+    def test_a_map_too(self) -> None:
+        mapped = {**_rows("map")[0], "evidence_ids": ["ev_0001"]}
+        declined = json.dumps({"id": RUNS, "decision": "decline"})
+        said = f"[{json.dumps(mapped)}, {self.BROKEN}, {declined}]"
+
+        read = technique_reading(said, [RUNS, LISTS], [RUNS], rows_asked=True)
+
+        assert [d.decision for d in read.decisions] == ["map"]
+        assert read.contradicted == {RUNS}
+
+    def test_one_that_a_later_part_says_again_is_told_as_any(self) -> None:
+        again = json.dumps(_rows()[0])
+
+        review, cells, _ids, _report = _published(f"[{again}, {self.BROKEN}, {again}]")
+
+        assert "contradicted" not in review.model_dump()
+        assert JUDGE_CONTRADICTED_NOTE not in cells[RUNS].note
+
+    def test_the_replay_reads_it_back(self) -> None:
+        from scripts.replay.rules import _stored_review
+
+        _review, cells, _ids, _report = _published(BESIDE["a list after it"])
+        stored = SimpleNamespace(report={"capability_matrix": [cells[RUNS].model_dump()]})
+        read = _stored_review(SimpleNamespace(stored=stored, name=lambda *_said: None))
+
+        assert read is not None and read.contradicted == [RUNS]
+        assert [(d.decision, d.reason, d.evidence_id) for d in read.decisions] == [
+            ("keep", "the code does it", "ev_0001")
+        ]
+        again, _mappings = build_capability_matrix(
+            stix_output=_bundle(read).model_dump(), isr_reports=_isrs(), ledger=_ledger()
+        )
+        assert {c.technique_id: c.note for c in again}[RUNS] == cells[RUNS].note
 
 
 def test_one_that_needs_the_judge_s_keep_says_that_its_answer_could_not_be_read() -> None:

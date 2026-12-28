@@ -281,6 +281,11 @@ class _Quoted:
                 return True
         return False
 
+    def gives(self, values: Iterable[str]) -> bool:
+        """Whether one field of the row is one of the ``values``, whatever it is named."""
+        given = {folded(held) for _keys, held in self.said} - {""}
+        return any(folded(value) in given for value in values)
+
     @property
     def is_label(self) -> bool:
         """Whether every field the row gives is a name, a grade or an actor: no act among them."""
@@ -468,7 +473,6 @@ _FILE_KINDS = _LAYOUT_KINDS | {
     "crypto_constants",
     "iocs_with_context",
     "behaviour_scan",
-    "anti_analysis_scan",
 }
 
 
@@ -639,6 +643,8 @@ class _Shown(NamedTuple):
     the ``others`` holds. ``lenient``: a row not found as quoted is let stand.
     ``note``: what a row of an entry that is not settled is told as.
     ``signatures``: its rows are a sandbox's signatures or a rule's matches.
+    ``matched``: its ``events`` are the values a rule matched in the fields of an
+    event, so a field that gives one states it, one that names a process too.
     ``named`` is what the entry is, for the reader.
     """
 
@@ -651,6 +657,7 @@ class _Shown(NamedTuple):
     others: tuple[str, ...] = ()
     note: str = ROW_KIND_UNREAD
     signatures: bool = False
+    matched: bool = False
     code: bool = False
     named: str = _NO_EVENT
 
@@ -768,7 +775,7 @@ def shown_by(entry: Any, text: str) -> _Shown:
     if kind == "event_rules":
         fields = [m.get("matched_fields") for m in _mappings(data)]
         events = tuple(t for f in fields for t in _texts(f))
-        return _Shown(events=events, signatures=True, named="a rule match")
+        return _Shown(events=events, signatures=True, matched=True, named="a rule match")
     if kind == "sandbox_signatures":
         return _Shown(events=tuple(_signature_events(data)), signatures=True)
     if kind == "sandbox_items":
@@ -942,6 +949,7 @@ class ActRows:
         if (
             shown.any_row
             or quoted.states(shown.events)
+            or (shown.matched and quoted.gives(shown.events))
             or self._is_a_record(entry_id, quoted)
             or (shown.signatures and shown.unsettled and _signature_events(quoted.fields))
         ):
