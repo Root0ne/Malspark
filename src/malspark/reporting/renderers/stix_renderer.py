@@ -1376,7 +1376,7 @@ class ExtendedSTIXRenderer:
         if summary and about is not None:
             note = Note(
                 abstract=(
-                    f"{report.verdict} — confidence "
+                    f"{report.verdict_as_published()} — confidence "
                     + (
                         "not assessed"
                         if report.overall_confidence is None
@@ -1418,7 +1418,7 @@ class ExtendedSTIXRenderer:
                 Report(
                     name=f"Malspark analysis of {sha256[:12] if sha256 else 'sample'}",
                     description=(
-                        f"Verdict: {report.verdict}. "
+                        f"Verdict: {report.verdict_as_published()}. "
                         + (
                             f"Severity {report.severity.rating}."
                             if report.severity

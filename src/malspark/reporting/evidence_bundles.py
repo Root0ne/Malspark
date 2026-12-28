@@ -962,7 +962,7 @@ def _bundle_for(
             "tool_outputs": [],
             "binary": base,
             "facts": {
-                "verdict": report.verdict,
+                "verdict": report.verdict_as_published(),
                 "confidence": (
                     None
                     if report.overall_confidence is None

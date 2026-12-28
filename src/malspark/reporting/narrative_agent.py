@@ -482,7 +482,7 @@ def findings_lines(
     lines: list[str] = [
         "DETERMINISTIC FINDINGS",
         "----------------------",
-        f"Verdict: {report.verdict}",
+        f"Verdict: {report.verdict_as_published()}",
         (
             "Overall confidence: not assessed"
             if report.overall_confidence is None

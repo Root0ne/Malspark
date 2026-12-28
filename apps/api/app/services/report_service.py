@@ -544,6 +544,7 @@ class ReportService:
                 AnalysisReport.created_at,
                 AnalysisReport.mitre_techniques,
                 AnalysisReport.incomplete_reason,
+                AnalysisReport.run_summary["verdict_not_given"].astext.label("verdict_not_given"),
                 findings_count.label("findings_count"),
             )
             .join(AnalysisJob, AnalysisReport.job_id == AnalysisJob.id)
@@ -573,6 +574,8 @@ class ReportService:
                     # A report kept from a job that failed after it was built
                     # says so in the list too; ``None`` for a completed run.
                     "incomplete_reason": row.incomplete_reason,
+                    # Why no judge gave ``verdict``, where none did.
+                    "verdict_not_given": row.verdict_not_given,
                 }
             )
 

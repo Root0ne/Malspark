@@ -82,6 +82,7 @@ from malspark.reporting.renderers.markdown import (
     _left_out,
     _link_target,
     _named_value,
+    _no_verdict_given,
     _observed_cell,
     _observed_requests,
     _one_line,
@@ -1568,6 +1569,8 @@ class _Analyst:
         report = self.report
         if report.verdict_not_assessed:
             return f"not assessed ({_one_line(report.verdict_not_assessed)})"
+        if report.verdict_not_given:
+            return _one_line(report.verdict_as_published())
         said = _confidence_words(report.overall_confidence)
         return f"{_one_line(report.verdict)}" + (f" ({said})" if said else "")
 
@@ -1666,6 +1669,8 @@ class _Analyst:
                 "\n> **[NO VERDICT]** No verdict was assessed: "
                 f"{_one_line(report.verdict_not_assessed)}, so no judge ran."
             )
+        elif report.verdict_not_given:
+            lines.append(_no_verdict_given(report))
         elif report.overall_confidence is None:
             lines.append(
                 "\n> **[NO CONFIDENCE ASSESSED]** The judge assessed no confidence for this "
@@ -1781,6 +1786,9 @@ class _Analyst:
             f"it is partial: {_one_line(report.verdict_not_assessed)}, so no judge stated a "
             "verdict. "
             if report.verdict_not_assessed
+            else f"no judge gave a verdict ({_one_line(report.verdict_not_given)}) and a report "
+            "model wrote the assessed prose. "
+            if report.verdict_not_given
             else "a judge stated the verdict and a report model wrote the assessed prose. "
         )
         said = (
@@ -2990,6 +2998,8 @@ class _Analyst:
         said: list[str] = []
         if report.verdict_not_assessed:
             said.append(f"No verdict was assessed: {_one_line(report.verdict_not_assessed)}.")
+        if report.verdict_not_given:
+            said.append(f"No verdict was given: {_one_line(report.verdict_not_given)}.")
         if report.degraded_mode:
             said.append(_degraded_sentence(report, ctx))
         if report.limitation_inventory is not None:

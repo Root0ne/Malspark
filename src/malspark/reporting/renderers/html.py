@@ -282,6 +282,13 @@ def _cover(report: MalwareReport, title_block: str) -> str:
         f'<span class="cover-verdict">{escape(word)}</span>',
         f'<span class="cover-fact">Confidence <b>{escape(confidence)}</b></span>',
     ]
+    if report.verdict_not_given:
+        # Beside the word, which a judge may state too.
+        facts.insert(
+            1,
+            '<span class="cover-fact">No verdict was given: '
+            f"<b>{escape(report.verdict_not_given)}</b></span>",
+        )
     rating = report.severity.rating if report.severity else None
     if rating in _SEVERITY_RUNGS:
         rung = _SEVERITY_RUNGS.index(rating) + 1

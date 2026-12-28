@@ -116,6 +116,23 @@ def _service() -> Any:
     return svc
 
 
+class TestAVerdictNobodyGave:
+    @pytest.mark.asyncio
+    async def test_the_answer_says_why_beside_the_word(self) -> None:
+        summary = {"verdict_reading": "fallback", "verdict_not_given": "the judge did not answer"}
+        detail = await _detail(_service(), _report_row(summary))
+
+        assert (detail.verdict, detail.verdict_not_given) == (
+            "Suspicious",
+            "the judge did not answer",
+        )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("summary", [None, {}, {"verdict_not_given": ""}])
+    async def test_a_verdict_that_was_given_carries_none(self, summary: Any) -> None:
+        assert (await _detail(_service(), _report_row(summary))).verdict_not_given is None
+
+
 class TestWhatTheApiSends:
     @pytest.mark.asyncio
     async def test_the_reading_reaches_the_response(self) -> None:

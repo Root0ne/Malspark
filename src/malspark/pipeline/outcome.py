@@ -328,6 +328,38 @@ def unstated_verdict_reason(bundle: Any) -> str:
     )
 
 
+# Why nobody gave a verdict, for a judge whose call a spend ceiling refused.
+VERDICT_REFUSED_BY_CEILING = "a spend ceiling refused the judge's call"
+
+
+def judge_did_not_answer(failure: str) -> str:
+    """Why nobody gave a verdict, for a judge whose turn raised: the failure's class alone."""
+    return f"the judge did not answer ({failure})"
+
+
+def verdict_not_given(bundle: Any, *, refused: bool = False) -> str:
+    """Why no judge gave the verdict this run publishes, or ``""`` where one did.
+
+    The inconclusive word is then the platform's, published because a reader
+    of the exports expects one of three. Two bundles hold no verdict at all:
+    the one the platform built with no answer to read (a timeout, or a call a
+    spend ceiling ``refused``), and one that states none and whose objects
+    decide none. A word that could not be read, or a verdict read out of the
+    judge's text or its objects, is the judge's in some measure, and
+    :func:`verdict_reading` says in which.
+    """
+    from malspark.agents.judge_agent import VERDICT_TIMEOUT_REASON
+
+    fallback = getattr(bundle, "x_malspark_fallback_verdict", None)
+    if fallback is not None:
+        if getattr(fallback, "source", "") != "pipeline":
+            return ""
+        return VERDICT_REFUSED_BY_CEILING if refused else VERDICT_TIMEOUT_REASON
+    if verdict_reading(bundle) == VERDICT_READ_UNSTATED and not _decided_by_the_objects(bundle):
+        return f"{UNSTATED_VERDICT_OPENING} and the objects of its bundle decide none"
+    return ""
+
+
 def _decided_by_the_objects(bundle: Any) -> str:
     """The verdict a bundle's object set decides where the judge stated none, or ``""``."""
     kinds = {getattr(obj, "type", "") for obj in getattr(bundle, "objects", None) or []}

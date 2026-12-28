@@ -174,11 +174,13 @@ from malspark.pipeline.outcome import (
     VERDICT_READ_FALLBACK,
     corrected_reasons,
     decide_from_bundle,
+    judge_did_not_answer,
     normalise_verdict,
     read_stated_verdict,
     unrecognised_verdict_reason,
     unstated_verdict_reason,
     verdict_for_run,
+    verdict_not_given,
     verdict_reading,
 )
 from malspark.pipeline.revision_merge import (
@@ -7299,13 +7301,15 @@ def _failed_verdict_summary(
     own_stage: dict[str, Any] | None,
     reasons: list[str],
     choices: Sequence[str] = (),
+    not_given: str = "",
 ) -> dict[str, Any] | None:
     """The run summary of a run whose judge failed, or ``None`` when none can be built.
 
     What the run did is not lost with its verdict: the stages, the spend, the
     tokens, the bounds hit, the triage facts and the sandbox are read from the
     same places the judge's own summary reads them, the verdict is the
-    pipeline's Suspicious, and the run is degraded for ``reasons``. Each block
+    pipeline's Suspicious, said to be nobody's (``not_given``), and the run is
+    degraded for ``reasons``. Each block
     is read apart, so one that cannot be read leaves the others. Never raises.
     """
     try:
@@ -7343,6 +7347,7 @@ def _failed_verdict_summary(
                 logger.debug("failed-verdict summary: %s not read (%s).", name, exc)
         summary = builder.build().to_dict()
         summary["verdict_reading"] = VERDICT_READ_FALLBACK
+        summary["verdict_not_given"] = not_given
         return summary
     except Exception as exc:  # noqa: BLE001 — a summary never fails the fallback verdict
         logger.warning("RunSummary of the failed verdict not built (%s).", exc)
@@ -8306,6 +8311,14 @@ def make_judge_node(
                 _verdict_codes
                 & {VERDICT_FALLBACK_CODE, VERDICT_TIMEOUT_CODE, VERDICT_AGENT_CEILING_CODE}
             )
+            # Why nobody gave the verdict published, where nobody did: a field
+            # of its own in the run summary and the report, because the word
+            # beside it is one a judge may state.
+            _not_given = (
+                verdict_not_given(bundle, refused=VERDICT_AGENT_CEILING_CODE in _verdict_codes)
+                if isinstance(bundle, Bundle)
+                else ""
+            )
             if _stated is not None or _recorded:
                 _verdict_fallback = {
                     "decision": decision,
@@ -8436,6 +8449,8 @@ def make_judge_node(
                 run_summary_dict["verdict_reading"] = (
                     verdict_reading(bundle) if isinstance(bundle, Bundle) else VERDICT_READ_FALLBACK
                 )
+                if _not_given:
+                    run_summary_dict["verdict_not_given"] = _not_given
                 # Read back from the summary as stored, so the line says what
                 # the stored summary and the report say.
                 logger.info("RunSummary built: %s", summary_counts_line(run_summary_dict))
@@ -8543,7 +8558,11 @@ def make_judge_node(
                 display_name=label_of(container, JUDGE_AGENT_KEY),
                 role="judge",
                 text=(
-                    f"Verdict: {decision}."
+                    (
+                        f"No verdict was given: {_not_given}. {decision} is published in its place."
+                        if _not_given
+                        else f"Verdict: {decision}."
+                    )
                     + (
                         " Run flagged as degraded — "
                         + "; ".join(_degradation_reasons)
@@ -8552,7 +8571,7 @@ def make_judge_node(
                         # the confidence it set was in the one it gave.
                         + (
                             ""
-                            if _inconclusive
+                            if _inconclusive or _not_given
                             else " The judge was told this and set its confidence knowing it."
                         )
                         if _degraded_mode
@@ -8644,6 +8663,7 @@ def make_judge_node(
             # and the coverage of a run whose judge failed were absent without
             # notice.
             _judge_failed = f"judge failed ({type(e).__name__}){_not_repeated}"
+            _no_verdict = judge_did_not_answer(type(e).__name__)
             # The reasons may not have been split yet: the judge can fail
             # before the body assembles them.
             _failed_reasons, _moved = split_operator_choices(_degradation_reasons, _not_configured)
@@ -8666,6 +8686,8 @@ def make_judge_node(
                         # The class of the failure and nothing else; the same
                         # rule the published line above follows.
                         "failure": describe_exception(e),
+                        # For a run whose summary could not be built.
+                        "not_given": _no_verdict,
                     },
                     "degraded_mode": True,
                     "degradation_reasons": _failed_reasons,
@@ -8676,6 +8698,7 @@ def make_judge_node(
                         _failed_record.get("stage_results"),
                         _failed_reasons,
                         _failed_choices,
+                        _no_verdict,
                     ),
                     "evidence_ledger": _judge_evidence(),
                     **_judge_budget(container),
@@ -9021,6 +9044,9 @@ def make_report_node(
             # produces. It walks every section of every report, which on a
             # full run is the other half of the report node's loop time.
             report = await asyncio.to_thread(builder.build_deterministic)
+            report.verdict_not_given = report.verdict_not_given or (_fallback or {}).get(
+                "not_given"
+            )
             # Thread the judge node's exact opcode-hash family overlap into the
             # report (deterministic code-reuse links). Best-effort post-build,
             # mirroring how ``similar_samples`` is populated in enrichment.
@@ -9436,7 +9462,7 @@ def make_report_node(
                 else f"{report.overall_confidence:.2f}"
             )
             _final_desc = (
-                f"Verdict: {report.verdict} "
+                f"Verdict: {report.verdict_as_published()} "
                 f"(confidence={_confidence}; "
                 f"severity={report.severity.rating if report.severity else 'not assessed'})"
             )

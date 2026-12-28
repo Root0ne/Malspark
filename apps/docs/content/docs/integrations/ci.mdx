@@ -84,7 +84,7 @@ call. See [Security](/docs/security/#authentication).
 
  ```bash
  REPORT=$(curl -s "$MALSPARK/api/v1/reports/job/$JOB" -H "X-API-Key: $MALSPARK_API_KEY")
- echo "$REPORT" | jq '{verdict, verdict_reading, overall_confidence}'
+ echo "$REPORT" | jq '{verdict, verdict_reading, verdict_not_given, overall_confidence}'
  REPORT_ID=$(echo "$REPORT" | jq -r .id)
 
  curl -s "$MALSPARK/api/v1/reports/$REPORT_ID/iocs" -H "X-API-Key: $MALSPARK_API_KEY" > iocs.json
@@ -105,7 +105,9 @@ call. See [Security](/docs/security/#authentication).
   stated no verdict: the objects of its bundle decided it (`Malware` with a
   malware object, `Suspicious` with indicators, techniques or relationships
   alone), or, when they decide nothing, the inconclusive `Suspicious` was
-  published. An unstated verdict is never `Benign`, and the run's degradation
+  published. **`verdict_not_given`** holds why no judge gave the verdict at all, and
+  is `null` where one did: treat such a `Suspicious` as no answer about the
+  sample. An unstated verdict is never `Benign`, and the run's degradation
   reasons say which case it was.
 - **The IOC feed's default** is only what the publish rule publishes, each row
   with `publish_answer` saying why. That is the set to push to a blocklist; see

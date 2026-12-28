@@ -344,10 +344,11 @@ def build_misp_event(report: Any, attributes: Iterable[dict[str, Any]], *, owner
     analysis is complete (2) and the distribution is the organisation only
     (0): the receiver decides how far it shares. The threat level is
     undefined (4): no field of the report maps to MISP's levels one to one.
-    The tags are the report's TLP level, its verdict and the ATT&CK galaxy
-    clusters its technique attributes carry, each where the report holds it,
-    and a ``file`` object names the sample by its name, its size and the
-    digests its identity holds that no attribute of the event carries already.
+    The tags are the report's TLP level, its verdict, that nobody gave it
+    where nobody did, and the ATT&CK galaxy clusters its technique attributes
+    carry, each where the report holds it, and a ``file`` object names the
+    sample by its name, its size and the digests its identity holds that no
+    attribute of the event carries already.
     """
     identity = getattr(report, "identity", None)
     hashes = getattr(identity, "hashes", None)
@@ -362,6 +363,9 @@ def build_misp_event(report: Any, attributes: Iterable[dict[str, Any]], *, owner
     verdict = str(getattr(report, "verdict", "") or "").strip()
     if verdict:
         tags.append({"name": f'malspark:verdict="{verdict}"'})
+        if getattr(report, "verdict_not_given", None):
+            # The word stands in for a verdict no judge gave.
+            tags.append({"name": 'malspark:verdict-given="no"'})
     for attribute in carried:
         for tag in attribute.get("Tag") or []:
             name = str(tag.get("name") or "")

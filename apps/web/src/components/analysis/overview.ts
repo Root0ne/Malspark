@@ -274,6 +274,7 @@ export const REMARK_TEXT = {
   degraded: "Parts of the analysis returned less than usual; treat the verdict as preliminary.",
   conflict: "The verdict and the severity rating disagree; read the findings before quoting either.",
   inferred: "The analysis did not state this verdict outright; it was inferred, and no confidence is given for it.",
+  notGiven: "No verdict was given; the word shown is published in its place, not a finding.",
   stopped: "The analysis was stopped before it finished.",
   notAssessed: "No verdict was reached; the verdict shown is the report's placeholder, not a finding.",
 } as const;
@@ -303,7 +304,9 @@ export function remarks(report: ReportDetailDTO | null | undefined, job?: JobDTO
     assessedSeverity(report.malware_report),
   );
   if (headline.conflict) out.push({ text: REMARK_TEXT.conflict, detail: null });
-  if (verdictReadingNote(report.verdict_reading)) out.push({ text: REMARK_TEXT.inferred, detail: null });
+  const notGiven = (report.verdict_not_given ?? report.malware_report?.verdict_not_given)?.trim();
+  if (notGiven) out.push({ text: REMARK_TEXT.notGiven, detail: notGiven });
+  else if (verdictReadingNote(report.verdict_reading)) out.push({ text: REMARK_TEXT.inferred, detail: null });
   return out;
 }
 

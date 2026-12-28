@@ -8,6 +8,7 @@ import { analysisRows } from "@/lib/analyses";
 import { timeAgo } from "@/lib/report-utils";
 import { statusTone } from "@/lib/status";
 import { verdictLabel, verdictTone } from "@/lib/verdict";
+import { NO_VERDICT_GIVEN_SHORT } from "@/lib/verdictHeader";
 import { mayLeave } from "@/lib/leaveGuard";
 import { fetchAllPages } from "@/lib/pages";
 import {
@@ -235,6 +236,7 @@ export default function SearchPalette({
         // it is, so that is what the secondary line carries.
         secondary: [
           row.createdAt ? timeAgo(row.createdAt) : "",
+          row.verdictNotGiven ? NO_VERDICT_GIVEN_SHORT : "",
           row.malwareCategory,
           row.id.slice(0, 8),
         ]

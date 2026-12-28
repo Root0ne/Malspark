@@ -242,7 +242,9 @@ describe("the remarks", () => {
       { text: REMARK_TEXT.inferred, detail: null },
     ]);
     expect(remarks({ ...REPORT, verdict_reading: "stated" })).toEqual([]);
-    for (const line of [REMARK_TEXT.conflict, REMARK_TEXT.inferred]) expect(line).not.toMatch(/judge|pipeline/i);
+    const notGiven = { ...REPORT, verdict_reading: "fallback" as const, verdict_not_given: "the judge did not answer" };
+    expect(remarks(notGiven)).toEqual([{ text: REMARK_TEXT.notGiven, detail: "the judge did not answer" }]);
+    for (const line of [REMARK_TEXT.conflict, REMARK_TEXT.inferred, REMARK_TEXT.notGiven]) expect(line).not.toMatch(/judge|pipeline/i);
   });
 
   it("say a stopped run once, with the job's own words as detail", () => {

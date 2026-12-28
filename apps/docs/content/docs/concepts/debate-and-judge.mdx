@@ -164,7 +164,8 @@ states none, the objects of its bundle decide: a malware object reads as
 Malware, and indicators or techniques alone as Suspicious. When they decide
 nothing, the inconclusive verdict, Suspicious, is published, never Benign.
 Either way the run is marked degraded with the reason, and no confidence is
-published.
+published. Where nothing decided it, or the judge never answered, the report and
+the console say beside the word that no verdict was given, and why.
 
 Each technique is checked before it is published. The id must exist in the
 ATT&CK catalogue for the sample's platform, and a claim behind it must

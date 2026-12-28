@@ -135,7 +135,7 @@ def _assessment_facts(report: MalwareReport) -> dict[str, Any]:
         "verdict": (
             f"not assessed ({report.verdict_not_assessed})"
             if report.verdict_not_assessed
-            else report.verdict
+            else report.verdict_as_published()
         ),
         "verdict_confidence": _confidence_words(report.overall_confidence),
         "family": family if family.lower() not in ("", "unknown") else "",

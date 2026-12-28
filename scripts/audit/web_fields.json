@@ -7,6 +7,7 @@
    "fields": [
     {"path": "report:verdict", "ref": "components/analysis/AnalysisHeader.tsx:63"},
     {"path": "report:verdict_reading", "ref": "components/analysis/overview.ts:305"},
+    {"path": "report:verdict_not_given", "ref": "components/analysis/AnalysisHeader.tsx:82"},
     {"path": "report:malware_report.attribution.family", "ref": "components/analysis/AnalysisHeader.tsx:78"},
     {"path": "report:malware_category", "ref": "components/analysis/AnalysisHeader.tsx:111"},
     {"path": "report:malware_report.identity.file_name", "ref": "components/analysis/AnalysisHeader.tsx:79"},

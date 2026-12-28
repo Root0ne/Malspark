@@ -32,6 +32,7 @@ import {
 import { countLabel, formatDuration, timeAgo } from "@/lib/report-utils";
 import { statusTone } from "@/lib/status";
 import { verdictLabel, verdictTone } from "@/lib/verdict";
+import { NO_VERDICT_GIVEN_SHORT } from "@/lib/verdictHeader";
 import CopyButton from "@/components/ui/CopyButton";
 
 const COPY_CLASS =
@@ -361,6 +362,11 @@ function AnalysesList() {
                     {row.verdict && (
                       <span className={`text-xs ${verdictTone(row.verdict).text}`}>
                         {verdictLabel(row.verdict)}
+                        {row.verdictNotGiven && (
+                          <span className="ml-1.5 text-text-muted" title={row.verdictNotGiven}>
+                            {NO_VERDICT_GIVEN_SHORT}
+                          </span>
+                        )}
                         {/* A bare `0` beside a confident verdict said
                             nothing about what the number was. */}
                         {row.confidence !== null && (

@@ -22,6 +22,12 @@ sections can name nothing at all.
 The verdict is one of `Malware`, `Suspicious` or `Benign`. `verdict_reading`
 says how it was read: `stated` when the judge wrote it, and `unrecognised`,
 `unstated` or `fallback` when the judge's answer could not be read as written.
+When no judge gave a verdict at all (it did not answer, or stated none and its
+bundle decides none), `Suspicious` is published in its place, and
+`verdict_not_given` holds why: in the API's answer and report list, in the
+report JSON and in `run_summary`. The field is absent or `null` otherwise. The report's
+verdict line, its methodology, the console's header, the exported STIX report's
+description and a MISP tag (`malspark:verdict-given="no"`) say it beside the word.
 Severity, category and family are the judge's; the builder computes no
 replacement for them.
 
