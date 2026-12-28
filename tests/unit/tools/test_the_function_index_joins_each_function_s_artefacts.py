@@ -103,7 +103,11 @@ class TestTheDecoderReadsEachFunction:
         assert first["function"] == hex(BASE + FIRST)
         assert first["imports"] == [{"name": "CreateMutexW", "sources": [artefact_index.SELF]}]
         assert first["plain_strings"] == [
-            {"text": "a plain setting", "sources": [artefact_index.SELF]}
+            {
+                "text": "a plain setting",
+                "sources": [artefact_index.SELF],
+                "at": hex(BASE + DATA_RVA + 0x40),
+            }
         ]
         assert first["callees"] == [hex(BASE + SECOND)]
         assert first["callers"] == []

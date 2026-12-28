@@ -16,7 +16,8 @@ give it:
   ``size`` (how many bytes of its code were decoded); a text of its
   ``plain_strings`` may have ``at`` (the virtual address it starts at) and
   ``length`` (its bytes, where the code or a header counts them and no
-  terminator ends the text); and ``text_tables`` lists the tables of texts the
+  terminator ends the text), and ``header`` (the address of the pointer and
+  length the code refers to instead of the text); and ``text_tables`` lists the tables of texts the
   function refers to, each with ``at``, ``entries`` and ``texts``.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row.
@@ -65,12 +66,14 @@ class ProgramText:
     """One text the code refers to.
 
     ``length`` is its size in bytes where the code or a header counts it, and
-    ``None`` where a terminator ends it.
+    ``None`` where a terminator ends it. ``header`` is the address of the
+    header the code reaches it through, where it does.
     """
 
     address: int
     text: str
     length: int | None = None
+    header: int | None = None
 
 
 @dataclass(frozen=True)
@@ -135,7 +138,7 @@ class ProgramMap:
         return self._spelled(self.names, address) or ""
 
     def text_at(self, address: int) -> ProgramText | None:
-        """The text that starts at ``address``, where the code refers to one there."""
+        """The text the code refers to that starts at ``address``, or whose header does."""
         return self._spelled(self.texts, address)
 
     def table_at(self, address: int) -> TextTable | None:
@@ -168,7 +171,8 @@ def _texts(row: Mapping[str, Any]) -> tuple[ProgramText, ...]:
     for cell in row.get("plain_strings") or []:
         at = _hex(cell.get("at")) if isinstance(cell, Mapping) else None
         if at is not None and isinstance(cell.get("text"), str):
-            found.append(ProgramText(at, cell["text"], _count(cell.get("length")) or None))
+            length = _count(cell.get("length")) or None
+            found.append(ProgramText(at, cell["text"], length, _hex(cell.get("header"))))
     return tuple(found)
 
 
@@ -218,6 +222,8 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         )
         for text in held:
             texts.setdefault(text.address, text)
+            if text.header is not None:
+                texts.setdefault(text.header, text)
         for table in listed:
             tables.setdefault(table.address, table)
     for address, size in own.items():

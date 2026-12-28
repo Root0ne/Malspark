@@ -42,8 +42,12 @@ What it states, and nothing else:
   operand or an immediate) refers to the text there when the bytes from that
   address read as printable ASCII or UTF-16LE of at least six characters up to
   their terminator, and the address is where that text starts: a plain
-  string. A reference into the middle of a text reads nothing, so texts are
-  disjoint and all of them are read in one pass of the section. A decoded
+  string. A reference into the middle of such a text reads nothing, so these
+  texts are disjoint and all of them are read in one pass of the section. A
+  plain string is also a text whose length the program counts, beside the
+  address in the code or in a header the code refers to, and a table of texts
+  is stated as one (``text_tables``): ``tools.data_texts`` says how each is
+  read and what bounds it. A decoded
   string is one the blob decoder states this function refers to, or one an
   emulator decoded at a call site inside it (a stack or tight string: in the
   function the emulator names).
@@ -118,6 +122,14 @@ from malspark.tools.call_sites import (
     _frame_store,
     decode,
 )
+from malspark.tools.data_texts import (
+    CountReader,
+    Counts,
+    DataText,
+    DataTexts,
+    TextArray,
+    counts_its_texts,
+)
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 
 __all__ = [
@@ -129,6 +141,7 @@ __all__ = [
     "NOT_READ",
     "SELF",
     "SHARED_BYTES",
+    "TEXTS_UNREAD",
     "TOOL",
     "UNDECODED_FUNCTIONS",
     "UNPLACED",
@@ -146,9 +159,6 @@ SELF = "this entry"
 FUNCTION_LISTS_ABSENT = (
     "a disassembler's function list: no: the pack runs before any analyst opens one"
 )
-
-# The shortest run of characters taken as a plain string, as the pack's strings head reads one.
-TEXT_MIN_CHARS = 6
 
 # The sources of the functions, in the order the answer names them.
 _EXCEPTION_DIRECTORY = "exception directory"
@@ -181,6 +191,9 @@ class _Function:
     callees: set[int] = field(default_factory=set)
     imports: set[str] = field(default_factory=set)
     data_refs: set[int] = field(default_factory=set)
+    # The data addresses among them that an instruction takes as a value, each
+    # with the constants beside it that could count a text there (``CountReader``).
+    counts: Counts = field(default_factory=dict)
     undecoded: bool = False
     # The decoding stopped at a byte of the file decoded for another section.
     shared: bool = False
@@ -363,8 +376,10 @@ class _Reader:
         wanted: set[int],
         hashed: Mapping[int, tuple[str, ...]] | None = None,
         entry: int | None = None,
+        counted: bool = False,
     ) -> None:
         self.image = image
+        self.counts = CountReader(image, counted)
         self.sections = _Sections(image)
         self.imports = image.imports_by_slot()
         self.wanted = wanted
@@ -587,8 +602,10 @@ class _Reader:
             data_target = _data_address(self.image, code, at, ins, rva + ins.length)
             if data_target is not None:
                 function.data_refs.add(data_target)
+        self.counts.read(code, at, rva, ins, function.counts)
         if ins.kind == "stop":
-            self._end_run()
+            # Past a conditional branch not taken, registers and slots hold what they held.
+            self._end_run(counts=ins.target[0] != "branch")
 
     def _passed(self, function: _Function, rva: int, callee: tuple[str, Any]) -> None:
         """Record a call through an import or a slot that carries a code address as an argument.
@@ -854,8 +871,10 @@ class _Reader:
             out = [store, *out[1:]]
         return out
 
-    def _end_run(self) -> None:
+    def _end_run(self, counts: bool = True) -> None:
         """End the straight-line run: kept when it holds a hashed value."""
+        if counts:
+            self.counts.end()
         if self.holds_hash:
             self.graph.runs.append(self.events)
         self.events = []
@@ -1270,9 +1289,10 @@ def _read_code(
     seeds: Mapping[str, Iterable[int]],
     wanted: set[int],
     hashed: Mapping[int, tuple[str, ...]] | None = None,
+    counted: bool = False,
 ) -> _Graph:
     entry = next(iter(seeds.get(_ENTRY_POINT, ())), None)
-    reader = _Reader(image, wanted, hashed, entry)
+    reader = _Reader(image, wanted, hashed, entry, counted)
     for begin, end, owner in zip(
         image.function_starts, image.function_ends, image.function_owners, strict=False
     ):
@@ -1287,42 +1307,6 @@ def _read_code(
     return reader.run()
 
 
-# A printable run up to its terminator, ASCII and UTF-16LE: read only as far as
-# the text goes, so a reference into bytes that are not text costs nothing more.
-_ASCII_TEXT = re.compile(rb"[\x20-\x7e\t\r\n]*\x00")
-_WIDE_TEXT = re.compile(rb"(?:[\x20-\x7e\t\r\n]\x00)*\x00\x00")
-
-
-def _text_at(sections: _Sections, rva: int) -> str | None:
-    """The text at ``rva`` in a data section: printable ASCII or UTF-16LE up to its terminator."""
-    section = sections.at(rva)
-    if section is None or section.executable:
-        return None
-    offset = sections.offset(rva)
-    if offset is None:
-        return None
-    limit = section.raw_offset + section.mapped_size
-    data = sections.image.data
-    first = section.raw_offset
-    # Only a reference to where a text starts reads it: the byte (or, for
-    # UTF-16LE, the character) before is not part of the same text. Texts
-    # are then disjoint runs, so all of them together are read in one pass of
-    # the section, however many references point into one long run.
-    if offset == first or not _printable(data[offset - 1]):
-        found = _ASCII_TEXT.match(data, offset, limit)
-        if found is not None and found.end() - 1 - offset >= TEXT_MIN_CHARS:
-            return data[offset : found.end() - 1].decode("ascii")
-    if offset - 2 < first or not (_printable(data[offset - 2]) and data[offset - 1] == 0):
-        found = _WIDE_TEXT.match(data, offset, limit)
-        if found is not None and (found.end() - 2 - offset) // 2 >= TEXT_MIN_CHARS:
-            return data[offset : found.end() - 2].decode("utf-16-le")
-    return None
-
-
-def _printable(byte: int) -> bool:
-    return 0x20 <= byte < 0x7F or byte in (9, 10, 13)
-
-
 # -- joining the run's answers ------------------------------------------------
 
 
@@ -1330,13 +1314,16 @@ def _printable(byte: int) -> bool:
 class _Cell:
     """One artefact of one function, and the entries that state it."""
 
-    kind: str  # "import", "slot", "name", "decoded", "plain" or "rule"
+    kind: str  # "import", "slot", "name", "decoded", "plain", "table" or "rule"
     value: str
     sources: list[str] = field(default_factory=list)
     # For a call through a slot the hash resolution fills: the slot, and the
     # instruction that names it (the store, or the record's address).
     slot: int | None = None
     named_at: int | None = None
+    # For a plain string: where it starts, its bytes where a count ends it, and
+    # the header that leads to it.
+    place: DataText | None = None
 
 
 class _Rows:
@@ -1344,6 +1331,8 @@ class _Rows:
 
     def __init__(self) -> None:
         self.cells: dict[int, dict[tuple[str, str], _Cell]] = {}
+        # The tables of texts each function refers to, as its row states them.
+        self.tables: dict[int, list[TextArray]] = {}
 
     def add(
         self,
@@ -1352,17 +1341,21 @@ class _Rows:
         value: str,
         source: str,
         slot: tuple[int, int] | None = None,
+        text: DataText | None = None,
     ) -> None:
         group = _GROUP[kind]
         cells = self.cells.setdefault(start, {})
         cell = cells.get((group, value))
+        called, named_at = slot if slot is not None else (None, None)
         if cell is None:
             cells[(group, value)] = _Cell(
-                kind, value, [source], *(slot if slot is not None else (None, None))
+                kind, value, [source], slot=called, named_at=named_at, place=text
             )
             return
-        if kind == "decoded" and cell.kind == "plain":
-            cell.kind = "decoded"
+        # One text is one artefact: recovered, else referred to, else in a table.
+        if group == "text" and _KIND_ORDER[kind] < _KIND_ORDER[cell.kind]:
+            cell.kind = kind
+        cell.place = cell.place or text
         if source not in cell.sources:
             cell.sources.append(source)
 
@@ -1375,6 +1368,7 @@ _GROUP = {
     "slot": "slot",
     "plain": "text",
     "decoded": "text",
+    "table": "text",
     "rule": "rule",
 }
 
@@ -1569,7 +1563,8 @@ def index_image(
 
     wanted = _places_wanted(rule_hits, site_strings, hash_data, blob_data, base)
     wanted.update(offset for _, offset in addresses)
-    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data))
+    counted = counts_its_texts(image)
+    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data), counted)
     placer = _Placer(image, graph)
     rows = _Rows()
     unplaced: dict[str, int] = {}
@@ -1594,16 +1589,10 @@ def index_image(
         for start in where:
             rows.add(start, kind, value, source)
 
-    texts: dict[int, str | None] = {}
     for start, function in graph.functions.items():
         for name in sorted(function.imports):
             rows.add(start, "import", _short_import(name), SELF)
-        for target in sorted(function.data_refs):
-            if target not in texts:
-                texts[target] = _text_at(graph.sections, target)
-            text = texts[target]
-            if text is not None:
-                rows.add(start, "plain", text, SELF)
+    unread = _place_texts(image, graph, rows, counted)
 
     for hit in hash_data.get("hits") or []:
         if not isinstance(hit, Mapping):
@@ -1658,6 +1647,8 @@ def index_image(
     data = _answer(
         image, graph, rows, names, unplaced, entry_points, order=order, rules_under=field_name
     )
+    if unread:
+        data[TEXTS_UNREAD] = unread
     if rule_sources:
         data["rule_sources"] = dict(rule_sources)
     # Only the slots some code calls or jumps through are stated.
@@ -1699,6 +1690,40 @@ def index_image(
             _asked(image, graph, placer, rows, names, entry_points, addresses, order, field_name)
         )
     return data
+
+
+def _place_texts(image: Image, graph: _Graph, rows: _Rows, counted: bool) -> int:
+    """Give each function the texts and tables its data references lead to; how many were not read.
+
+    A table's texts are written in the row of every function that refers to
+    it, until the tables written hold as many characters as the file has
+    bytes; a table past that is stated with its entries and no texts.
+    """
+    functions = graph.functions.values()
+    read = DataTexts(
+        image, counted, (f.counts for f in functions), (at for f in functions for at in f.data_refs)
+    )
+    room = len(image.data)
+    left_out = 0
+    for function in functions:
+        for target in sorted(function.data_refs):
+            found = read.texts(target, function.counts)
+            for text in found:
+                rows.add(function.start, "plain", text.text, SELF, text=text)
+            table = None if found else read.table(target, function.counts)
+            if table is None:
+                continue
+            size = sum(map(len, table.texts)) + len(table.texts)
+            if size > room:
+                table = TextArray(table.at, table.entries, ())
+                left_out += 1
+            else:
+                room -= size
+            rows.cells.setdefault(function.start, {})
+            rows.tables.setdefault(function.start, []).append(table)
+            for value in table.texts:
+                rows.add(function.start, "table", value, SELF)
+    return read.unread + left_out
 
 
 # The APIs that start a thread at a routine they are given, with the argument
@@ -1872,6 +1897,7 @@ def _answer(
                 through += 1
                 reached += theirs
         listed = sorted(cells.values(), key=lambda c: (_KIND_ORDER[c.kind], c.value))
+        tables = [_table(t, base) for t in rows.tables.get(start, ())]
         row: dict[str, Any] = {
             "function": va(start),
             "offset": hex(start),
@@ -1882,6 +1908,7 @@ def _answer(
             "decoded_strings": [_cell(c, base) for c in listed if c.kind == "decoded"],
             "plain_strings": [_cell(c, base) for c in listed if c.kind == "plain"],
             rules_key: [_cell(c, base) for c in listed if c.kind == "rule"],
+            **({"text_tables": tables} if tables else {}),
             "callers": [va(c) for c in sorted(callers.get(start, ()))],
             "callees": [va(c) for c in sorted(held.callees if held else ())],
             "indirect": {"artefacts": reached, "through": through},
@@ -1926,7 +1953,7 @@ def _answer(
 
 # The sources when no answer listed function starts.
 _SOURCE_ORDER = (_EXCEPTION_DIRECTORY, _EXPORTS, _ENTRY_POINT, _CALL_TARGETS)
-_KIND_ORDER = {"import": 0, "slot": 1, "name": 2, "decoded": 3, "plain": 4, "rule": 5}
+_KIND_ORDER = {"import": 0, "slot": 1, "name": 2, "decoded": 3, "plain": 4, "table": 5, "rule": 6}
 
 
 def _cell(cell: _Cell, base: int = 0) -> dict[str, Any]:
@@ -1935,6 +1962,24 @@ def _cell(cell: _Cell, base: int = 0) -> dict[str, Any]:
     if cell.slot is not None and cell.named_at is not None:
         out["slot"] = hex(base + cell.slot)
         out["named_at"] = hex(base + cell.named_at)
+    if cell.kind == "plain" and cell.place is not None:
+        out["at"] = hex(base + cell.place.at)
+        if cell.place.length is not None:
+            out["length"] = cell.place.length
+        if cell.place.header is not None:
+            out["header"] = hex(base + cell.place.header)
+    return out
+
+
+def _table(table: TextArray, base: int) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "at": hex(base + table.at),
+        "entries": table.entries,
+        "texts": list(table.texts),
+        "sources": [SELF],
+    }
+    if table.cut:
+        out["texts_shortened"] = table.cut
     return out
 
 
@@ -2046,6 +2091,9 @@ UNDECODED_FUNCTIONS = "undecoded_functions"
 SHARED_BYTES = "functions_in_shared_bytes"
 UNPLACED = "unplaced"
 IMPORTS_CUT = "imports_cut"
+# How many counted texts and tables were not read, or not written, whole: past the
+# bound of what overlapping ones may cost. Absent where every one was.
+TEXTS_UNREAD = "texts_unread"
 CALLS_UNNAMED = "calls_unnamed"
 # Why no function of the image was read; such an answer has no rows at all.
 NOT_READ = "not_read"
@@ -2109,6 +2157,11 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
     if unplaced:
         counted = ", ".join(f"{tool} {n}" for tool, n in unplaced.items())
         said += f"; places no function holds, not counted: {counted}"
+    if data.get(TEXTS_UNREAD):
+        said += (
+            f"; {data[TEXTS_UNREAD]} texts or tables of texts whose length the file states were "
+            "not read or not listed whole: together they are far larger than the file"
+        )
     if data.get(IMPORTS_CUT):
         said += f"; imports: {data[IMPORTS_CUT]}"
     if not rows:
@@ -2180,6 +2233,13 @@ def row_parts(
         if cells:
             noun = one if len(cells) == 1 else many
             texts.append(f"{len(cells)} {noun} ({', '.join(_ids(cells, entry_id))})")
+    tables = [t for t in row.get("text_tables") or [] if isinstance(t, Mapping)]
+    if tables:
+        noun = "table" if len(tables) == 1 else "tables"
+        entries = sum(int(t.get("entries") or 0) for t in tables)
+        texts.append(
+            f"{len(tables)} {noun} of {entries} texts ({', '.join(_ids(tables, entry_id))})"
+        )
     if texts:
         parts.append("refers to " + ", ".join(texts))
     named_by = dict(labels or {})
@@ -2406,7 +2466,7 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     data["joined"] = sorted(answers)
     rows = rows_of(data)
     out = {key: data[key] for key in _SERVED_KEYS}
-    for key in (SHARED_BYTES, IMPORTS_CUT):
+    for key in (SHARED_BYTES, TEXTS_UNREAD, IMPORTS_CUT):
         if data.get(key):
             out[key] = data[key]
     if not readings:
