@@ -246,8 +246,9 @@ class TestATechniqueClaimCitingOnlyUnissuedIds:
         isr.findings = [Finding(title="injects", technique_ids=["T1055"], evidence_ids=["ev_0007"])]
 
         assert validate_isr(isr, ledger_ids=["ev_0002"], issued=10) == []
-        (found,) = validate_isr(isr, ledger_ids=["ev_0002"], issued=6)
-        assert found.code == UNGROUNDED_TECHNIQUE_CODE
+        # Never issued: the claim holds no citation, and the finding is asked about its own.
+        found = validate_isr(isr, ledger_ids=["ev_0002"], issued=6)
+        assert [v.code for v in found] == [UNGROUNDED_TECHNIQUE_CODE, UNISSUED_EVIDENCE_CODE]
 
     def test_without_a_count_only_the_ids_given_are_citations(self) -> None:
         (found,) = _found(_claim("[ev_0007]", technique="T1055"), issued=None)
