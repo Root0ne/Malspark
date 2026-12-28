@@ -76,6 +76,14 @@ def _form(value: Any) -> str | None:
     return text.lower() or None
 
 
+def plain_numbers(text: str) -> list[str]:
+    """The numbers of two digits or more ``text`` names something by, as written: none that
+    counts the word after it, is written in groups or gives a date (:data:`_NUMBER`)."""
+    text = _GROUPED.sub("grouped", text)
+    dated = {d for pair in _DATED.findall(text) for d in pair if d}
+    return [n for n, after in _NUMBER.findall(text) if not content_words(after) and n not in dated]
+
+
 def named_values(sentence: str) -> dict[str, str]:
     """The values the clauses of a sentence that deny something name, by their compared
     spelling, each with the spelling the sentence writes."""

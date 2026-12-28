@@ -488,6 +488,7 @@ def build_capability_matrix(
                 independent_sources=int(row.get("independent_sources", 0) or 0),
                 source_kinds=dict(row.get("source_kinds") or {}),
                 support=support,
+                shown_in=list(row.get("shown_in") or []),
                 retry_only_layers=retry_only,
             )
         )

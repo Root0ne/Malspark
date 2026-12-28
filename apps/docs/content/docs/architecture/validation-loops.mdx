@@ -335,7 +335,12 @@ Two producers use it:
   technique.
   A section's analyst claims and tool answers share what the reporter
   model's context window leaves after the section's output budget and the rest
-  of its prompt, evenly; no count cuts a section's claims. A full window shows
+  of its prompt, evenly; no count cuts a section's claims. A claim reaches a
+  section by the technique its analyst listed and that technique's tactics in the
+  vendored catalogue, or by a word of its text or evidence. In a small window the
+  claims that came by a technique alone give way first, and the tool answers keep
+  nearly all the room they had without them; a line says how many claims are not
+  shown. A full window shows
   a sentence in place of a claim or an answer, and the run summary's budget
   line says how they are sized. A section's facts (its techniques, network
   values, process lines and command lines, persistence, capability profile,
@@ -416,6 +421,38 @@ Two producers use it:
   of its own, and nothing here changes the verdict, the mappings or the matrix.
   A refusal of the round's last answer is recorded with the passage and the
   sentence its row was about, and says that no turn was left to answer it.
+
+  The run's record decides before a section does. Which act a row shows is the
+  model's to read, so code refuses no denial by itself. Beside a refusal that
+  opens the retry, every rewrite that adds or loses a denial on another model's
+  words is shown the rows of the entries cited on either side
+  (`agreement.entry_rows_shown`, a question and no finding): the sentence is to be
+  kept if the rows show what it says, and the rewrite given again if they show what
+  that says. A keep so offered is taken as given, in every passage; no section has
+  to state the same. An entry of up to 5,000 characters is shown whole, once a
+  retry; of a longer one, up to four rows that hold a value the sentence or the
+  rewrite names, each with whose process it is, 6,000 characters a sentence and
+  24,000 a retry, and what did not fit is named. A value that tells nothing apart
+  picks no row: a name the platform gave the sample, a program every Windows host
+  carries, a value most entries hold. Nothing is asked where no row can be shown,
+  and the question opens no turn of its own. The rows are part of an entry, so the
+  entry is no source an answer may name.
+
+  A rewrite that denies the family the judge decided on a debate round, an earlier
+  step, is refused (`agreement.rewrite_denies_judge`), and a sentence it was refused
+  for twice stands as its writer wrote it, in every passage. An open question an
+  analyst filed states nothing: no sentence is rewritten on one alone, unless the
+  rewrite cites an entry of its passage and says what was not established. The
+  label the run gave a question ("is an open question filed as tool_failed") is
+  printed as "was not established" where the sentence stays whole so; any other use
+  of it is refused.
+
+  A section that says a run's records were not read for it and denies in the same
+  text an act they could show is asked once, while it is written, to take the
+  denial out (`section.denial_without_reading`); the sentence saying what the
+  section covers may stay. Where a citation names the wrong entry and a row of
+  the sample's own process tree holds the value, the question also asks about a
+  denial of that act beside it.
 
   A function name the run resolved at runtime from a stored value is not an
   import. `api_capability` takes such names as `resolved_names` and marks them

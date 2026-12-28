@@ -1066,6 +1066,8 @@ def _unbracketed(host: str) -> str:
 # neither, and absent when the report does not say. A platform fact, so it is
 # right or it is not there.
 SAMPLE_TREE_KEY = "sample_process_tree"
+# The key a process row the platform writes holds its command line under.
+COMMAND_LINE_KEY = "command_line"
 # The image of the process outside the sample's tree that made a flow, on
 # the flow's row: which process reached the address, as the report names it.
 FLOW_PROCESS_KEY = "process"
@@ -2508,6 +2510,8 @@ def is_memory_region(row: Mapping[str, Any], reading: Reading | None) -> bool:
 # answer and in the section index; an answer without it was written before the
 # view said which rows are.
 MEMORY_REGIONS_KEY = "memory_regions"
+# How many of the listed rows the platform's own launcher left, in the section index.
+PLATFORM_FILES_KEY = "platform_files"
 
 
 def dumped_from_memory(row: Mapping[str, Any], answer: Mapping[str, Any]) -> bool:

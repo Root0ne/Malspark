@@ -221,6 +221,32 @@ _SECTION_CLAIM_KEYWORDS: dict[str, tuple[str, ...]] = {
 }
 
 
+# The ATT&CK tactics whose techniques a section writes about, by the catalogue's own slugs,
+# and the techniques one section writes about whatever their tactic. A claim reaches a
+# section by what its analyst classified it as first: its sentence may name the act in
+# words no keyword above holds.
+_SECTION_TACTICS: dict[str, frozenset[str]] = {
+    "discovery": frozenset({"discovery"}),
+    "persistence_detail": frozenset({"persistence"}),
+    "evasion_antiforensics": frozenset({"defense-evasion", "stealth", "defense-impairment"}),
+    "communications": frozenset({"command-and-control", "exfiltration"}),
+    "command_and_control": frozenset({"command-and-control", "exfiltration"}),
+}
+# A technique listed here reaches its own section and not its tactic's.
+_SECTION_TECHNIQUES: dict[str, frozenset[str]] = {
+    "packing_obfuscation": frozenset({"T1027", "T1140"}),
+    "encryption_scheme": frozenset({"T1486"}),
+}
+_OWN_SECTION = frozenset().union(*_SECTION_TECHNIQUES.values())
+
+
+# The key of a claim that lists technique ids (``ClaimInForce.technique_ids``), which route
+# it; a claim listing none has no such key.
+TECHNIQUES = "technique_ids"
+# The key of a claim a section is shown by its technique alone, no keyword of the section
+# standing in it: what such claims take of a section's window is bounded
+# (``section_room.claims_fitting``).
+BY_TECHNIQUE = "by_technique"
 # The key of a claim the mediator ruled on at the round limit
 # (``ClaimEvidence.limit_rulings``) that holds its evidence without the
 # rulings' notes. Their reasons name entries and functions the claim itself
@@ -241,8 +267,9 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
 
     A claim the mediator ruled on at the round limit, one that stands beside a
     later wording of it, or one contested and not answered, also holds
-    :data:`ROUTED_REF`, its evidence without that note, which routes it; the
-    composer renders the fields above alone.
+    :data:`ROUTED_REF`, its evidence without that note, and one listing technique
+    ids holds them (:data:`TECHNIQUES`): both route it; the composer renders the
+    fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -264,13 +291,15 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         carried = carried_note(claim)
         return f"{ref} ({carried})" if carried else ref
 
-    def _row(claim: Any) -> dict[str, str]:
-        row = {
+    def _row(claim: Any) -> dict[str, Any]:
+        row: dict[str, Any] = {
             "claim": claim.claim,
             "evidence_ref": _noted(claim),
             "agent": claim.agent,
             "label": claim.label,
         }
+        if claim.technique_ids:
+            row[TECHNIQUES] = claim.technique_ids
         if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
             # Routed by the evidence it had before the rulings, the values of a later
             # wording it stands beside, or the lines that contested it, were noted.
@@ -405,10 +434,41 @@ def mentions(text: str, keywords: tuple[str, ...]) -> bool:
     return False
 
 
-def _filter_claims(claims: list[dict[str, str]], keywords: tuple[str, ...]) -> list[dict[str, str]]:
-    if not keywords:
-        return []
-    return [c for c in claims if mentions(_routed(c), keywords)]
+def _classified_for(claim: Mapping[str, Any], section: str) -> bool:
+    """Whether a technique the claim lists is one ``section`` writes about: named for it, or
+    of one of its tactics by the vendored catalogue."""
+    from malspark.memory.attck_loader import technique_entry
+
+    own = _SECTION_TECHNIQUES.get(section, frozenset())
+    tactics = _SECTION_TACTICS.get(section, frozenset())
+    for technique_id in claim.get(TECHNIQUES) or ():
+        parent = str(technique_id).partition(".")[0]
+        if parent in own:
+            return True
+        entry = technique_entry(technique_id) if tactics and parent not in _OWN_SECTION else None
+        if entry is not None and not tactics.isdisjoint(entry.tactics):
+            return True
+    return False
+
+
+def _filter_claims(
+    claims: list[dict[str, Any]], keywords: tuple[str, ...], section: str = ""
+) -> list[dict[str, Any]]:
+    """The claims shown to ``section``, in the answers' order: by the technique each lists and
+    its tactic (:func:`_classified_for`), marked :data:`BY_TECHNIQUE`, and by ``keywords``
+    for one that is not."""
+    out: list[dict[str, Any]] = []
+    for claim in claims:
+        if mentions(_routed(claim), keywords):
+            out.append(claim)
+        elif section and _classified_for(claim, section):
+            out.append({**claim, BY_TECHNIQUE: True})
+    return out
+
+
+def _section_claims(claims: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
+    """The claims ``section`` is shown (:func:`_filter_claims`), by its own words."""
+    return _filter_claims(claims, _SECTION_CLAIM_KEYWORDS.get(section, ()), section)
 
 
 def cited_entry_ids(claims: list[dict[str, str]]) -> set[str]:
@@ -494,7 +554,7 @@ def _filter_tool_outputs(
                         "symbol": str(o.get("symbol") or ""),
                         **({"entry": _entry(o, index)} if index is not None else {}),
                         # Whole: the composer shares the section's window
-                        # among the answers it shows (``ReportComposer._item_chars``).
+                        # among the answers it shows (``composer._fitted``).
                         "output": "" if batch else str(o.get("output") or ""),
                         **({"embedded_text": embedded} if embedded else {}),
                     }
@@ -609,10 +669,7 @@ def function_table(
             by_address.setdefault(address, []).append(row)
         for entry_id in dict.fromkeys(cite.split(" ", 1)[0] for cite in row.cites):
             by_entry.setdefault(entry_id, []).append(row)
-    section_claims = {
-        section: _filter_claims(claims, _SECTION_CLAIM_KEYWORDS.get(section, ()))
-        for section in _CODE_SECTIONS
-    }
+    section_claims = {section: _section_claims(claims, section) for section in _CODE_SECTIONS}
     for section, picked in section_claims.items():
         for claim in picked:
             for row in _claimed_rows(claim, by_address, by_entry, bases):
@@ -1114,7 +1171,7 @@ def _bundle_for(
         }
     if section in ("communications", "command_and_control"):
         net = report.network
-        claims = _filter_claims(all_claims, _SECTION_CLAIM_KEYWORDS[section])
+        claims = _section_claims(all_claims, section)
         return _with_functions(
             section,
             {
@@ -1144,7 +1201,7 @@ def _bundle_for(
     # A section describing packing that cannot see ``packer_matches`` has only
     # analyst claims to go on, and that is the same failure mode as the
     # conclusion's.
-    claims = _filter_claims(all_claims, _SECTION_CLAIM_KEYWORDS.get(section, ()))
+    claims = _section_claims(all_claims, section)
     facts = _technical_facts(section, report)
     return _with_functions(
         section,
@@ -1176,7 +1233,7 @@ def _with_functions(
     whole, with every entry that listed it; ``function_index``: one row for
     each function another section shows, so the section can still cite it
     (:func:`function_table`). Neither is a tool answer the section's window
-    is shared among (``ReportComposer._item_chars``). A section that reads no
+    is shared among (``composer._fitted``). A section that reads no
     code, and a run with no batch, gets neither key.
     """
     if section not in _CODE_SECTIONS:

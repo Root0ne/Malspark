@@ -1294,6 +1294,9 @@ class TTPMapping(BaseModel):
     independent_sources: int = 0
     source_kinds: dict[str, int] = Field(default_factory=dict)
     support: str = ""
+    # The entries among ``sources`` that are counted nowhere and whose rows of the sample's
+    # own processes hold what a statement says (``validation.shown_not_counted``).
+    shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The layers in ``contributing_layers`` that named it only in claims a
     # tool-less retry added and nothing of their own backs
     # (``validation.retry_claim_unbacked``): listed, never counted as a layer
@@ -1855,7 +1858,9 @@ class InventorySection(BaseModel):
     """One section of the sandbox report's index: its item count, or why it holds none
     (``unavailable``: the report lists it as unavailable from its sandbox; else the report
     does not carry it). ``moved``: the rows the platform moved out of it, by the channel
-    they were moved to; left out of the dump where there are none."""
+    they were moved to. ``regions`` and ``launcher``: how many of the items are dumped memory
+    regions and rows the platform's own launcher left, where the index counts them apart from
+    written files. Each is left out of the dump where there are none."""
 
     model_config = _STRICT_CONFIG
 
@@ -1863,6 +1868,8 @@ class InventorySection(BaseModel):
     items: int | None = None
     unavailable: bool = False
     moved: dict[str, int] = Field(default_factory=dict, exclude_if=lambda value: not value)
+    regions: int = Field(default=0, exclude_if=lambda value: not value)
+    launcher: int = Field(default=0, exclude_if=lambda value: not value)
 
 
 class InventoryCapture(BaseModel):

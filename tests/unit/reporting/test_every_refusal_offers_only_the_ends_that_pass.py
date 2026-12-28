@@ -364,6 +364,8 @@ def _refusals(subject: _Subject, answer: Any) -> list[tuple[str, str, str]]:
             *agreement_violations(payload, passages, citable, None, entries),
             *rewrites_violations(payload, citable, None, entries, passages),
         )
+        # The rows of the entries cited, shown beside a refusal, refuse nothing.
+        if v.code != agreement.ENTRY_ROWS_CODE
     ]
 
 
@@ -2429,6 +2431,8 @@ _RECORDS = frozenset(
         agreement.KEPT_ON_ITS_QUOTE_CODE,
         agreement.JUDGE_LEFT_OUT_CODE,
         agreement.PLACED_BY_SENTENCE_CODE,
+        # A question beside a refusal, and no refusal itself.
+        agreement.ENTRY_ROWS_CODE,
     }
 )
 # The report rounds' prose checks, run on every rewrite; and a procedure's own checks.
@@ -2475,6 +2479,8 @@ def _cannot(kind: str, code: str, decision: str) -> str:
         )
     if code in _PROCEDURE:
         return "a procedure's own checks hold an ATT&CK procedure alone, none of these kinds"
+    if code == agreement.REWRITE_DENIES_JUDGE_CODE:
+        return "no judge's decision is shown with these sentences"
     if code in _REWRITE_ONLY and decision != "rewrite":
         return "only a rewrite is read for what it cites and states"
     if code in (

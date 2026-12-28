@@ -1075,6 +1075,7 @@ NOT_PRINTED = frozenset(
         "ttp_mappings[].observed_in[].signatures[].technique_id",
         "ttp_mappings[].retry_only_layers[]",
         "ttp_mappings[].roots_not_read[]",
+        "ttp_mappings[].shown_in[]",
         "ttp_mappings[].support",
     )
 )

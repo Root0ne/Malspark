@@ -305,6 +305,7 @@ def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
     """The sandbox report's index entry (declared kind ``sandbox_sections``) and its sections."""
     from malspark.analysis.sandbox_sections import index_entry, listed_unavailable
     from malspark.schemas.sandbox_document import MOVED_KEY
+    from malspark.schemas.sandbox_report import MEMORY_REGIONS_KEY, PLATFORM_FILES_KEY
 
     entry = index_entry(entries)
     if entry is None:
@@ -325,7 +326,15 @@ def _sandbox_index(entries: Sequence[Any]) -> dict[str, Any]:
                 for channel, count in (held.items() if isinstance(held, Mapping) else ())
                 if isinstance(count, int) and count > 0
             }
-            out.append(InventorySection(name=str(name), items=int(row["items"]), moved=moved))
+            out.append(
+                InventorySection(
+                    name=str(name),
+                    items=int(row["items"]),
+                    moved=moved,
+                    regions=_count(row.get(MEMORY_REGIONS_KEY)) or 0,
+                    launcher=_count(row.get(PLATFORM_FILES_KEY)) or 0,
+                )
+            )
     return {"sandbox_entry": str(getattr(entry, "id", "") or ""), "sandbox_sections": out}
 
 
@@ -593,9 +602,31 @@ def _recorded_rows(
     return out
 
 
+def _kinds_counted(section: InventorySection) -> str:
+    """A section's items by kind ("1 file, 5 memory regions"), or their number alone where
+    the index names no other kind than a row of the section."""
+    items = section.items or 0
+    files = items - section.regions - section.launcher
+    if not (section.regions or section.launcher) or files < 0:
+        return _number(items)
+    said = [f"{_number(files)} {_plural(files, 'file', 'files')}"]
+    if section.regions:
+        said.append(
+            f"{_number(section.regions)} "
+            f"{_plural(section.regions, 'memory region', 'memory regions')}"
+        )
+    if section.launcher:
+        said.append(
+            f"{_number(section.launcher)} more {_plural(section.launcher, 'row', 'rows')} left by "
+            "the platform's own launcher"
+        )
+    return ", ".join(said)
+
+
 def _held_count(section: InventorySection, name: Callable[[str], str]) -> str:
-    """A section's item count, then the rows the platform moved out of it, by channel."""
-    return _number(section.items or 0) + "".join(
+    """A section's item count, files and memory regions apart where the index tells them
+    apart, then the rows the platform moved out of it, by channel."""
+    return _kinds_counted(section) + "".join(
         f"; {_number(count)} more moved to the channel {name(channel)}"
         for channel, count in section.moved.items()
     )

@@ -1195,6 +1195,7 @@ def _sandbox_sections_sentences() -> str:
             _roots.ITEM_UNSETTLED.format(item="proc:9.2"),
             _roots.REPEAT_UNPLACED.format(item="proc:9.0"),
             _roots.ITEM_NO_PID,
+            _roots.ITEM_LATER_RUN.format(item="d2/proc:9"),
             *(_roots.ITEM_UNPLACED.format(section=name) for name in ss.SECTION_PREFIXES),
             *(
                 ss.NO_NORMALISED.format(provider=provider, section=name)

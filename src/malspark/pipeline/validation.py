@@ -9496,6 +9496,9 @@ ABSENCE_CONTRADICTS_LEDGER_CODE = "report.absence_contradicts_ledger"
 # (``option_number_violations``). The code cannot tell which row is right: each
 # section is asked once, shown both rows, and a row kept stands with the finding.
 OPTION_NUMBERS_DIFFER_CODE = "report.option_numbers_differ"
+# A section that says the records that could show an act were not read for it, and denies the
+# act (``reporting.unread_denials``): the section is asked once for the denial to go.
+DENIAL_WITHOUT_READING_CODE = "section.denial_without_reading"
 
 # The codes a report round's answer is kept with. A broken shape leaves nothing
 # to print; each of these leaves a printable answer with a finding beside it.
@@ -9568,6 +9571,7 @@ KEPT_WITH_A_FINDING: frozenset[str] = frozenset(
         REPEATED_ITEMS_CODE,
         COMMAND_VALUES_CODE,
         OPTION_NUMBERS_DIFFER_CODE,
+        DENIAL_WITHOUT_READING_CODE,
         UNPUBLISHED_RECOMMENDATION_CODE,
         UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE,
         PERSISTENCE_NOT_OBSERVED_CODE,
@@ -12334,6 +12338,7 @@ def wrong_entry_citations(
             Violation(
                 code=CITATION_WRONG_ENTRY_CODE,
                 message=_wrong_entry_message(group, values, runs, entries, found),
+                shown=_denied_beside_its_row(values, holders, entries, spans.get(group, [])),
                 path="citation",
                 quoted=tuple(places),
                 labels=tuple(
@@ -12346,6 +12351,37 @@ def wrong_entry_citations(
             )
         )
     return violations
+
+
+def _denied_beside_its_row(
+    values: Sequence[str], holders: Sequence[str], entries: EntryTexts, spans: Sequence[Span]
+) -> str:
+    """What a question of :func:`wrong_entry_citations` adds where an entry holds a value in a
+    row of the sample's process tree and the text denies the act that row shows; else ``""``.
+
+    The row by the platform's own mark on it (``sandbox_report.SAMPLE_TREE_KEY``), the denial
+    by :func:`~malspark.reporting.unread_denials.denied_act_beside`: an id added to such a
+    sentence leaves its denial standing beside the row.
+    """
+    from malspark.reporting.entry_denials import held_rows
+    from malspark.reporting.unread_denials import denied_act_beside
+
+    for value in values:
+        denial = next(
+            (said for text, a, b in spans if (said := denied_act_beside(text, a, b, value))), ""
+        )
+        if not denial:
+            continue
+        for holder in holders:
+            rows = held_rows(entries.entries.get(entries.holder_of.get(holder) or holder), [value])
+            if any(row.in_tree for row in rows):
+                return (
+                    f"{safe_finding_value(entries.named_whole(holder), whole=True)} holds "
+                    f"{safe_finding_value(repr(value))} in a row of the sample's process tree, "
+                    f"and the text denies the act: {safe_finding_value(denial)!r}. Correct the "
+                    "denial to what the row shows, not the citation alone."
+                )
+    return ""
 
 
 def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> bool:
@@ -20183,8 +20219,9 @@ def corroboration(
     agents = {str(getattr(isr, "agent_id", "") or name) for name, isr in (isrs or {}).items()}
     associations = catalogue_associations(ledger)
     labels = asserting_labels(ledger)
-    from malspark.analysis.evidence_roots import run_roots, summary_of_sources
+    from malspark.analysis.evidence_roots import READING_UNPLACED, run_roots, summary_of_sources
 
+    by_id = {str(getattr(entry, "id", "") or "").lower(): entry for entry in ledger or ()}
     # The ledger's roots, read once for both readings below.
     read = run_roots(list(ledger)) if ledger else None
     # A claim a tool-less retry added is support only where it cites what its
@@ -20248,8 +20285,93 @@ def corroboration(
                 row["source_kinds"] = dict(sorted(summary.kinds.items()))
             if summary.support:
                 row["support"] = summary.support
+            if summary.support and summary.kinds.get(READING_UNPLACED):
+                unplaced = [
+                    source
+                    for source, (reading, _roots) in (traced.get(tid) or {}).items()
+                    if reading == READING_UNPLACED and source not in (absent.get(tid) or ())
+                ]
+                if shown := shown_not_counted(tid, unplaced, backed, by_id):
+                    row["shown_in"] = shown
         out[tid] = row
     return out
+
+
+# A command a statement quotes: two words or more between backticks.
+_QUOTED_COMMAND = re.compile(r"`([^`\n]{4,200})`")
+
+
+def _commands_stated(text: str) -> set[str]:
+    """What a statement says a process ran with: the named values its sentences affirm and
+    the commands of several words it quotes, a sentence denying something left out."""
+    from malspark.reporting.absence_answers import carries_negation
+    from malspark.reporting.entry_denials import affirmed_values, names_no_one
+
+    out: set[str] = set()
+    for sentence, _begin, _end in _sentence_pieces(text):
+        out.update(v for v in affirmed_values(sentence) if not v.isdigit() and not names_no_one(v))
+        if not carries_negation(sentence):
+            out.update(c.strip() for c in _QUOTED_COMMAND.findall(sentence) if " " in c.strip())
+    return out
+
+
+def shown_not_counted(
+    technique_id: str,
+    unplaced: Sequence[str],
+    isrs: Mapping[str, Any] | None,
+    entries: Mapping[str, Any],
+) -> list[str]:
+    """The entries of ``unplaced`` whose process rows hold what a statement naming the
+    technique says.
+
+    A source is placed nowhere when its answer gives no one root the statement's words
+    pick (a search of several processes, an item of a further detonation). That says
+    nothing of what its rows record, so an entry is given here when a row the platform
+    marked as of the sample's process tree has a command line holding what the statement
+    says (:func:`_commands_stated`), other than a process's own name. ``entries`` by
+    lowered id. The count and the support stay as they are.
+    """
+    from malspark.reporting.entry_denials import held_rows
+    from malspark.schemas.sandbox_report import COMMAND_LINE_KEY
+
+    said: dict[str, set[str]] = {}
+    for isr in (isrs or {}).values():
+        for claim in getattr(isr, "claims", None) or []:
+            if str(getattr(claim, "technique_id", "") or "").strip().upper() == technique_id:
+                text = str(getattr(claim, "claim", "") or "")
+                stated = _commands_stated(text)
+                for cited in entry_ids_in(f"{text} {getattr(claim, 'evidence_ref', '') or ''}"):
+                    said.setdefault(cited.lower(), set()).update(stated)
+        for finding in getattr(isr, "findings", None) or []:
+            named = {
+                str(t or "").strip().upper() for t in getattr(finding, "technique_ids", None) or []
+            }
+            if technique_id in named:
+                stated = _commands_stated(
+                    f"{getattr(finding, 'title', '') or ''}. {getattr(finding, 'detail', '') or ''}"
+                )
+                for raw in getattr(finding, "evidence_ids", None) or []:
+                    said.setdefault(str(raw).lower(), set()).update(stated)
+
+    def _base(text: str) -> str:
+        return text.lower().replace("/", "\\").rsplit("\\", 1)[-1]
+
+    def _ran_with(row: Any, value: str) -> bool:
+        lines = [t for k, t in row.fields if k.rsplit(".", 1)[-1] == COMMAND_LINE_KEY]
+        return any(value.lower() in line.lower() for line in lines) and not any(
+            _base(text) == _base(value) for _key, text in row.fields if text not in lines
+        )
+
+    return [
+        source
+        for source in unplaced
+        if (entry := entries.get(source.lower())) is not None
+        and any(
+            row.in_tree and _ran_with(row, value)
+            for value in sorted(said.get(source.lower(), ()))
+            for row in held_rows(entry, (value,))
+        )
+    ]
 
 
 def retry_claim_unbacked(claim: Any, agent: str, ledger: Sequence[Any] | None) -> bool:

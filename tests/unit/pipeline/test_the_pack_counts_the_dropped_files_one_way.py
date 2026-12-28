@@ -54,8 +54,9 @@ def _lines(rows: list[dict[str, Any]], detonation: str) -> tuple[str, str]:
             f"1 files and 1 memory regions, and 2 {LEFT}",
             "4 (drop:1 to drop:4)",
         ),
+        ([FILE, REGION], "1 files and 1 memory regions", "2 (drop:1 to drop:2)"),
     ],
-    ids=["only the launcher's", "one of the launcher's", "both", "both and a region"],
+    ids=["only the launcher's", "one of the launcher's", "both", "both and a region", "a region"],
 )
 def test_both_lines_state_the_same_split(rows: list[dict[str, Any]], words: str, ids: str) -> None:
     line, index = _lines(rows, "d2")

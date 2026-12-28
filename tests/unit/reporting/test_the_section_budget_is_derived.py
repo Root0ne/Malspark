@@ -227,30 +227,31 @@ class TestTheToolAnswersShareTheWindow:
     def test_the_share_is_the_room_left_divided_evenly(self) -> None:
         composer, _built = _composer(16384)
         from malspark.llm.context_window import CHARS_PER_TOKEN
+        from malspark.reporting.composer import _fitted
 
         room = (16384 - 4096) * CHARS_PER_TOKEN - 1000
-        assert composer._item_chars(1000, 3) == room // 3
+        assert composer._items_room(1000) == room
+        long = {"tool_outputs": [{"tool": "x", "output": "y" * 10**5}] * 3}
+        assert _fitted(long, None, room) == (long, room // 3)
 
     def test_a_full_window_shows_no_answer_and_says_so(self) -> None:
-        from malspark.reporting.composer import NO_ROOM_FOR_THE_ANSWER, _bundle_text
+        from malspark.reporting.composer import NO_ROOM_FOR_THE_ANSWER, _bundle_text, _fitted
 
         composer, _built = _composer(16384)
-        chars = composer._item_chars(10**7, 2)
-        text = _bundle_text(
-            "payloads", {"tool_outputs": [{"tool": "x", "output": "y" * 50}]}, None, chars
-        )
+        bundle = {"tool_outputs": [{"tool": "x", "output": "y" * 50}]}
+        bundle, chars = _fitted(bundle, None, composer._items_room(10**7))
+        text = _bundle_text("payloads", bundle, None, chars)
 
         assert chars == 0
         assert NO_ROOM_FOR_THE_ANSWER in text
 
     def test_no_window_shows_each_answer_whole(self) -> None:
-        from malspark.reporting.composer import _bundle_text
+        from malspark.reporting.composer import _bundle_text, _fitted
 
         composer = ReportComposer(llm=None, per_section_timeout=5)  # type: ignore[arg-type]
-        chars = composer._item_chars(100, 1)
-        text = _bundle_text(
-            "payloads", {"tool_outputs": [{"tool": "x", "output": "y" * 5000}]}, None, chars
-        )
+        bundle = {"tool_outputs": [{"tool": "x", "output": "y" * 5000}]}
+        bundle, chars = _fitted(bundle, None, composer._items_room(100))
+        text = _bundle_text("payloads", bundle, None, chars)
 
         assert chars is None
         assert "y" * 5000 in text
@@ -329,7 +330,7 @@ class TestTheClaimsShareTheWindow:
         assert len(shown) == 40
         assert all(line.endswith(CUT_MARK + '"') for line in shown)
         # The system text shares the room with the human turn
-        # (``ReportComposer._item_chars`` counts both).
+        # (``ReportComposer._items_room`` counts both).
         from malspark.reporting.composer import _SYSTEM
 
         whole = len(_SYSTEM) + len(prompt)

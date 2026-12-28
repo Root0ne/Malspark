@@ -219,6 +219,7 @@ from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
     LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
+    PLATFORM_FILES_KEY,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     WHOSE_ACT_KEY,
@@ -6121,7 +6122,8 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
         elif name == "processes":
             forms = sandbox_sections.process_id_forms(row)
             parts.append(f"{named} {count} ({_names(forms)})" if forms else f"{named} {count}")
-        elif launcher := row.get("platform_files"):
+        elif row.get(PLATFORM_FILES_KEY) or row.get(MEMORY_REGIONS_KEY):
+            launcher = row.get(PLATFORM_FILES_KEY) or 0
             regions = row.get(MEMORY_REGIONS_KEY) or 0
             words = dropped_words(count - launcher - regions, regions, launcher)
             ids = f"{prefix}:1" if count == 1 else f"{prefix}:1 to {prefix}:{count}"
