@@ -56,6 +56,7 @@ from malspark.analysis.function_index_reads import (
     plain_name,
     unlisted,
 )
+from malspark.tools.artefact_index import rows_of
 
 __all__ = [
     "RELATION_KEYS",
@@ -297,9 +298,7 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
     """The function index's rows of one answer: each routine's calls, names, texts and callees."""
     spell = names.bases
     rows: set[int] = set()
-    for row in data.get("rows") or []:
-        if not isinstance(row, Mapping):
-            continue
+    for row in rows_of(data):
         start = _hex(row.get("function"))
         if start is None:
             continue

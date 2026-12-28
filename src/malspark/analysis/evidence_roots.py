@@ -693,7 +693,8 @@ def _reader(entry: Any) -> str:
 
 def _rows(data: Any, key: str) -> list[Mapping[str, Any]]:
     rows = data.get(key) if isinstance(data, Mapping) else None
-    return [row for row in rows or [] if isinstance(row, Mapping)]
+    listed = rows if isinstance(rows, list | tuple) else ()
+    return [row for row in listed if isinstance(row, Mapping)]
 
 
 def _row_techniques(row: Any) -> set[str]:

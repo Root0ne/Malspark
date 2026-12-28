@@ -735,6 +735,8 @@ class TestTheOtherReaders:
         assert index_reads([read]).covers(rows, None)
         assert ": the index was read whole in ev_0031" in index_read_line([pack, read], [pack])
         assert render_pack([pack], 0) == "[ev_0024] function index: no: it holds no readable rows"
+        assert not run_names([pack]).callees
+        assert run_names([pack, read]).api(CALLED) is not None
 
     def test_a_bound_with_no_room_for_the_line_leaves_it_out(
         self, monkeypatch: pytest.MonkeyPatch

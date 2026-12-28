@@ -9,6 +9,7 @@ here is synthetic.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
@@ -29,6 +30,7 @@ from malspark.reporting.evidence_bundles import (
     RECORD_FACTS,
     SECTIONS,
     bundle_for,
+    is_empty,
 )
 from malspark.reporting.models import (
     DynamicBehavior,
@@ -38,6 +40,7 @@ from malspark.reporting.models import (
     FamilyAttribution,
     FileHashes,
     InventoryQuestion,
+    JudgeIndicator,
     LimitationInventory,
     MalwareReport,
     NetworkDomain,
@@ -184,6 +187,7 @@ def _reports() -> list[MalwareReport]:
     return [
         _report(),
         _report(limitation_inventory=inventory),
+        _report(judge_indicators=[JudgeIndicator(kind="domain", value=LISTED)]),
         _report(static=_static(packer_matches=[], packer_hint="Squeeze")),
         _report(static=_static(packer_matches=[], packer_checked=True)),
     ]
@@ -316,6 +320,22 @@ class TestWhereNoJudgeDecided:
         assert held[RECORD_FACTS_HEADING]["family"] == '"Vaultling (named by the judge)"'
 
 
+ONLY_LISTED = "network_values_only_an_analyst_listed"
+NAMED_TOO = "network_values_an_analyst_listed_and_an_entry_or_the_judge_names"
+NETWORK_SECTIONS = ("communications", "command_and_control", "configuration", "mitigations")
+_LISTED_NET = NetworkIOCs(domains=[NetworkDomain(fqdn=LISTED, source="analyst")])
+# An answer that holds the host among the indicators of a signature.
+_SIGNATURES = {
+    "reader": [
+        {
+            "tool": "signatures",
+            "seq": 1,
+            "output": json.dumps({"indicators": [{"signature": "contacts", "ioc": LISTED}]}),
+        }
+    ]
+}
+
+
 class TestWhatOnlyAnAnalystListed:
     @pytest.mark.parametrize("section", ["communications", "command_and_control", "configuration"])
     def test_a_host_no_tool_saw_stands_apart_from_the_seen_ones(self, section: str) -> None:
@@ -325,8 +345,63 @@ class TestWhatOnlyAnAnalystListed:
             "network_values_only_an_analyst_listed": f'["{LISTED}"]'
         }
 
-    def test_a_host_only_an_analyst_listed_is_no_network_a_tool_saw(self) -> None:
-        net = NetworkIOCs(domains=[NetworkDomain(fqdn=LISTED, source="analyst")])
-        held = _headings("mitigations", _report(network=net))
-        assert held[READ_HEADING]["has_network"] == "False"
-        assert LISTED in held[LISTED_FACTS_HEADING]["network_values_only_an_analyst_listed"]
+    @pytest.mark.parametrize("section", NETWORK_SECTIONS)
+    def test_a_host_nothing_else_names_is_only_the_analyst_s(self, section: str) -> None:
+        held = _headings(section, _report(network=_LISTED_NET))
+        assert held[LISTED_FACTS_HEADING][ONLY_LISTED] == f'["{LISTED}"]'
+        assert NAMED_TOO not in held.get(RECORD_FACTS_HEADING, {})
+
+    @pytest.mark.parametrize("section", NETWORK_SECTIONS)
+    @pytest.mark.parametrize(
+        "named",
+        [
+            {"judge_indicators": [JudgeIndicator(kind="domain", value=LISTED.upper())]},
+            {"judge_indicators": [JudgeIndicator(kind="url", value=f"https://{LISTED}/a")]},
+            {"technical_evidence": _SIGNATURES, "evidence_index": [_row("ev_0002", "signatures")]},
+        ],
+        ids=["the judge", "the judge's url", "an entry"],
+    )
+    def test_a_listed_host_the_judge_or_an_entry_names_is_not_said_to_be_only_listed(
+        self, section: str, named: dict[str, Any]
+    ) -> None:
+        held = _headings(section, _report(network=_LISTED_NET, **named))
+        assert held[RECORD_FACTS_HEADING][NAMED_TOO] == f'["{LISTED}"]'
+        assert ONLY_LISTED not in held.get(LISTED_FACTS_HEADING, {})
+
+    def test_each_listed_value_stands_once_whichever_names_it(self) -> None:
+        net = NetworkIOCs(
+            domains=[NetworkDomain(fqdn=LISTED, source="analyst")],
+            ips=[
+                NetworkIP(address="192.0.2.8", port=443, source="analyst"),
+                NetworkIP(address="192.0.2.9", source="analyst"),
+            ],
+            urls=[NetworkURL(url="https://other.example/a", source="analyst")],
+        )
+        judged = [JudgeIndicator(kind="ip", value="192.0.2.8")]
+        facts = bundle_for("communications", _report(network=net, judge_indicators=judged))["facts"]
+        assert facts[NAMED_TOO] == ["192.0.2.8:443"]
+        assert facts[ONLY_LISTED] == [LISTED, "192.0.2.9", "https://other.example/a"]
+
+
+class TestWhetherTheRunHasNetwork:
+    @pytest.mark.parametrize(
+        ("net", "said"),
+        [
+            (NetworkIOCs(domains=[NetworkDomain(fqdn=SEEN, source="sandbox")]), "True"),
+            (NetworkIOCs(ips=[NetworkIP(address="192.0.2.7", source="strings")]), "True"),
+            (_LISTED_NET, None),
+            (NetworkIOCs(urls=[NetworkURL(url=f"https://{LISTED}/a", source="analyst")]), None),
+            (NetworkIOCs(), "False"),
+            (None, "False"),
+        ],
+    )
+    def test_it_is_denied_only_where_the_report_holds_no_host(
+        self, net: NetworkIOCs | None, said: str | None
+    ) -> None:
+        bundle = bundle_for("mitigations", _report(network=net))
+        assert _by_heading("mitigations", bundle)[READ_HEADING].get("has_network") == said
+        assert not is_empty(bundle)
+
+    def test_a_listed_host_alone_still_opens_the_section(self) -> None:
+        bare = _report(network=_LISTED_NET, ttp_mappings=[], persistence=[], sections=[])
+        assert not is_empty(bundle_for("mitigations", bare))

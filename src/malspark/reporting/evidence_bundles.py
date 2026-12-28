@@ -29,7 +29,7 @@ from malspark.analysis.sandbox_sections import ItemIndex, split_qualifier
 from malspark.reporting import tool_kinds
 from malspark.reporting.dedupe import distinct_processes
 from malspark.reporting.judge_decision import judge_decision
-from malspark.reporting.models import MalwareReport, is_open_question_section
+from malspark.reporting.models import MalwareReport, NetworkIOCs, is_open_question_section
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
@@ -801,8 +801,10 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
         OTHER_QUESTIONS_FACT,
     }
 )
-# The network values no tool's answer holds, only an analyst's list.
+# The network values whose row stands on an analyst's list alone (its source): those no
+# answered entry is known to hold and the judge kept none of, and those one of them names.
 LISTED_NETWORK_FACT = "network_values_only_an_analyst_listed"
+NAMED_NETWORK_FACT = "network_values_an_analyst_listed_and_an_entry_or_the_judge_names"
 # The section facts no parser read, by whose they are: the composer writes each group, and
 # what was read (:data:`READ_FACTS`), under its own heading, and a key in none of them under
 # the record's, which is true of any. The judge's are its own only where this report's
@@ -835,6 +837,7 @@ RECORD_FACTS: frozenset[str] = frozenset(
         "no_sandbox_observation",
         "degraded_run",
         "verdict_not_assessed",
+        NAMED_NETWORK_FACT,
         REDONE_CALLS_FACT,
         MEASURED_LIST_FACT,
         NOT_PRINTED_FACT,
@@ -1090,8 +1093,8 @@ def _bundle_for(
                 "ttps": [technique_line(m) for m in report.ttp_mappings],
                 "persistence": [p.kind for p in report.persistence],
                 "persistence_assessed": _assessed_persistence(report),
-                "has_network": bool(net and _seen([*net.domains, *net.ips])),
-                **(_only_listed(net.domains, net.ips) if net else {}),
+                **_has_network(net),
+                **(_analyst_listed(report, net.domains, net.ips) if net else {}),
             },
             JUDGE_FACTS: judge_stated(report),
         }
@@ -1112,7 +1115,7 @@ def _bundle_for(
                     "urls": _seen(net.urls if net else []),
                     "user_agents": (net.user_agents if net else []),
                     VALUE_HOLDERS_FACT: _network_holders(report),
-                    **(_only_listed(net.domains, net.ips, net.urls) if net else {}),
+                    **(_analyst_listed(report, net.domains, net.ips, net.urls) if net else {}),
                 },
             },
             report,
@@ -1221,14 +1224,48 @@ def _network_value(row: Any) -> str:
 
 
 def _seen(rows: Iterable[Any]) -> list[str]:
-    """The values of the network rows a tool's answer holds, not one an analyst alone listed."""
+    """The values of the network rows a tool recorded, not one whose row an analyst's list made."""
     return [_network_value(row) for row in rows if row.source != "analyst"]
 
 
-def _only_listed(*kinds: Iterable[Any]) -> dict[str, list[str]]:
-    """The section fact :data:`LISTED_NETWORK_FACT` over the rows of ``kinds``; else nothing."""
-    listed = [_network_value(row) for rows in kinds for row in rows if row.source == "analyst"]
-    return {LISTED_NETWORK_FACT: listed} if listed else {}
+def _has_network(net: NetworkIOCs | None) -> dict[str, bool]:
+    """``has_network`` where it is known: true of a host a tool recorded, false of a report
+    that holds no network value at all. Of any other, listed hosts alone, neither is stated."""
+    if net and _seen([*net.domains, *net.ips]):
+        return {"has_network": True}
+    return {} if net and (net.domains or net.ips or net.urls) else {"has_network": False}
+
+
+def _analyst_listed(report: MalwareReport, *kinds: Iterable[Any]) -> dict[str, list[str]]:
+    """The rows of ``kinds`` an analyst's list made, each under one of two section facts:
+    :data:`NAMED_NETWORK_FACT` where an answered entry holds the value (:func:`value_entries`)
+    or the judge kept it, as the publish rule reads it (``stix_renderer.kept_kwargs``), else
+    :data:`LISTED_NETWORK_FACT`. A fact without a value is left out."""
+    from malspark.reporting.renderers.stix_renderer import kept_kwargs, one_reading
+
+    rows = [row for each in kinds for row in each if row.source == "analyst"]
+    if not rows:
+        return {}
+    holders = _network_holders(report)
+    facts: dict[str, list[str]] = {}
+    with one_reading(report):
+        for row in rows:
+            value = _network_value(row)
+            named = value in holders or kept_kwargs(report, *_network_key(row))["kept_by"]
+            facts.setdefault(NAMED_NETWORK_FACT if named else LISTED_NETWORK_FACT, []).append(value)
+    return facts
+
+
+def _network_key(row: Any) -> tuple[str, str]:
+    """A network row's kind and the key its value is looked up by."""
+    from malspark.reporting.ledger_projection import value_key
+
+    kind, field_name = next(
+        (kind, name)
+        for kind, name in (("url", "url"), ("domain", "fqdn"), ("ip", "address"))
+        if hasattr(row, name)
+    )
+    return kind, value_key(kind, getattr(row, field_name))
 
 
 def _assessed_persistence(report: MalwareReport) -> list[str]:
@@ -2196,7 +2233,7 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             "user_agents": (net.user_agents if net else []),
             "string_entries": _string_entries(report),
             VALUE_HOLDERS_FACT: _network_holders(report),
-            **(_only_listed(net.urls, net.domains) if net else {}),
+            **(_analyst_listed(report, net.urls, net.domains) if net else {}),
             **_sandbox_start(report),
         }
     if section == "host_identifiers":
