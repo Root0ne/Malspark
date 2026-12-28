@@ -1,8 +1,8 @@
 """A Sigma draft selects only on whole values a log records, or says why there is none.
 
 Two stored runs drafted Sigma rules that could match nothing. One selected on a
-sandbox signature's description cut at 80 characters ("…the Active Setu…",
-"…to run on boot…"): a cut value matches no log. The next ones held the
+sandbox signature's description cut at 80 characters ("…runs once for…",
+"…again when the guest…"): a cut value matches no log. The next ones held the
 descriptions whole, and still matched nothing: a signature's name or
 description is the sandbox's reading of what it saw, not a field of any process
 or registry event. A selection is now built only from the registry keys and
@@ -33,23 +33,23 @@ from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.utils.marked_cut import CUT_MARK
 
-# A sandbox's signatures as a stored run carries them: the most severe first,
+# A sandbox's signatures as a stored run carries them, the words made up: the most severe first,
 # two of them longer than the 80 characters a selection value was once cut at
-# (102 and 95 characters).
+# (103 and 101 characters).
 LONG_SIGNATURES = [
-    ("Detect example Loader variant 2", "Detect example Loader variant 2", 10),
-    ("Family: Example loader", "Example is a loader written in C++.", 10),
+    ("Example loader, second build", "Example loader, second build", 10),
+    ("Known family: Example loader", "Example is a loader the made-up sandbox knows.", 10),
     (
-        "Boot or Logon Autostart Execution: Active Setup",
-        "Adversaries may achieve persistence by adding a Registry key to the Active Setup of "
-        "the local machine.",
+        "Starts with the user's session: Active Setup",
+        "The program entered a component under Active Setup, which Windows runs once for each "
+        "user who signs in.",
         8,
     ),
-    ("Unsigned PE", "Checks for missing Authenticode signature.", 3),
+    ("No signature on the PE file", "The file carries no Authenticode data.", 3),
     (
-        "Uses Task Scheduler COM API",
-        "The Task Scheduler COM API can be used to schedule applications to run on boot or at "
-        "set times.",
+        "Calls the task scheduler through COM",
+        "A program that calls this interface can have itself started again when the guest boots "
+        "or at an hour.",
         0,
     ),
 ]

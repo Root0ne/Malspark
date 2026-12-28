@@ -75,6 +75,7 @@ on loopback port 8080.
 | `make typecheck` | mypy over `src/` and `apps/api/`. |
 | `make check` | lint, format check, typecheck, tests — the local mirror of CI. |
 | `make semgrep` | the four rulesets CI runs, at the pinned version, over the same targets. |
+| `make reuse` | `reuse lint` at the pinned version: every file has a copyright holder and a licence in `REUSE.toml`, and `LICENSES/` holds each licence's text. |
 | `make migrate` | `alembic upgrade head` against `DATABASE_URL`. |
 | `make dev-up` / `dev-down` / `dev-logs` | the compose stack with the development overlay, plus the files `COMPOSE_FILE_EXTRA` names. |
 | `make create-admin EMAIL=...` | `malspark create-admin` in the running stack's API container: the first admin account. |
@@ -327,7 +328,7 @@ runs on pushes to
 
 | Job | Contents |
 | :-- | :-- |
-| `quality` | Ruff lint, ruff format check, mypy. Every other job needs it. |
+| `quality` | Ruff lint, ruff format check, the changelog fragments, the licence data (`reuse lint`), mypy. Every other job needs it. |
 | `semgrep` | `p/python`, `p/security-audit`, `p/typescript` and `p/react` at the pinned version, over `src/ apps/api/ services/ scripts/ apps/web/src/`. `.semgrepignore` keeps out what is not source: build output, the Playwright suite (`e2e/*.spec.ts`) and the vitest specs (`__tests__/*.test.ts`). |
 | `test-shard` | `pytest tests/ -q --tb=short` on Python 3.13, with the extras the backend image installs (`yara`, `tools`, `capa`), split over six parallel runners (see *Test shards* below). A step first proves that those libraries import. |
 | `test-shard-map` | Fails unless the shards together collect exactly what `pytest tests/` collects. |

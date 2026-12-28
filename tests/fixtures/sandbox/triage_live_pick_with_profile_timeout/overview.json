@@ -1,6 +1,6 @@
 {
   "analysis": {
-    "score": 8,
+    "score": 9,
     "tags": [
       "adware",
       "discovery",
@@ -10,26 +10,26 @@
       "spyware"
     ]
   },
-  "build": "d0cc0f9b0",
+  "build": "0a1b2c3d4",
   "sample": {
-    "completed": "2026-11-15T20:04:57Z",
-    "created": "2026-11-15T19:54:52Z",
-    "id": "261115-ymzygaat61",
-    "md5": "89df50baed182c18d2cf8307dbc0d56b",
-    "score": 8,
-    "sha1": "dac62f3c4698209450cb546cb306f21dc94fd5a4",
-    "sha256": "f7e2f01f33b124088fe13dc1abef3e8f4d42dd9dab70cd74f41c4390f286698e",
-    "sha512": "5c2c3025826a086f638cb160f645eabfcc91a0cd84b1d1b95c84b55f8c84277ede37c139252d96b507568fec5042e1a0abb7fcd33e98938489860b9ec3760499",
-    "size": 1111,
+    "completed": "2026-01-03T10:10:10Z",
+    "created": "2026-01-03T10:00:00Z",
+    "id": "260103-handwrit03",
+    "md5": "6e41da8684002f33056dce2edf22af22",
+    "score": 9,
+    "sha1": "0606061ae7e958c41b95e659c6cd0eff6852265e",
+    "sha256": "4e14e364288d304b554e1aa4c837d2c5056d77f59e991dfd31181fa7fcc5f58f",
+    "sha512": "57640d77d5310be5063296269635f593d9bb2aa0153349e62d14456cde218ba8767fafe3e261acd25a7c0b2066b1e807b6c81088136384bd2f293f78d6ae1eff",
+    "size": 1040,
     "target": "submission.zip",
-    "tlsh": "T15D21123501BE2C03C5DA633DE876CFD3E4D913C6604EB82615A4A1E9546B84787534B5"
+    "tlsh": "T157640D77D5310BE5063296269635F593D9BB2AA0153349E62D14456CDE218BA8767FAF"
   },
   "signatures": [
     {
-      "desc": "Adversaries may achieve persistence by adding a Registry key to the Active Setup of the local machine.",
-      "label": "modifies_installed_components_registry",
-      "name": "Boot or Logon Autostart Execution: Active Setup",
-      "score": 8,
+      "desc": "The program may add a value below the machine's setup entries to be started at sign-in.",
+      "label": "setup_entry_written",
+      "name": "Autostart: per-user setup entry",
+      "score": 9,
       "tags": [
         "persistence"
       ],
@@ -39,10 +39,10 @@
       ]
     },
     {
-      "desc": "Attempts to read the root path of hard drives other than the default C: drive.",
-      "label": "file_drive_discovery",
-      "name": "Enumerates connected drives",
-      "score": 6,
+      "desc": "Asks for the root of drives beside the usual C: drive.",
+      "label": "drive_list",
+      "name": "Lists the connected drives",
+      "score": 7,
       "ttp": [
         "T1012",
         "T1120",
@@ -50,10 +50,10 @@
       ]
     },
     {
-      "desc": "Using powershell.exe command.",
-      "label": "powershell",
-      "name": "Command and Scripting Interpreter: PowerShell",
-      "score": 3,
+      "desc": "A PowerShell host was started.",
+      "label": "script_host",
+      "name": "Script host: PowerShell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -62,10 +62,10 @@
       ]
     },
     {
-      "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-      "label": "cmd_shell_generic",
-      "name": "Executes a command shell one-liner",
-      "score": 3,
+      "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+      "label": "shell_line",
+      "name": "Runs one command line in a shell",
+      "score": 4,
       "tags": [
         "execution"
       ],
@@ -74,10 +74,10 @@
       ]
     },
     {
-      "desc": "Adversaries may check for Internet connectivity on compromised systems.",
-      "label": "internet_connection_discovery",
-      "name": "System Network Configuration Discovery: Internet Connection Discovery",
-      "score": 3,
+      "desc": "The program may ask whether the machine reaches the Internet.",
+      "label": "internet_check",
+      "name": "Guest network: looks for a way to the Internet",
+      "score": 4,
       "tags": [
         "discovery"
       ],
@@ -86,10 +86,10 @@
       ]
     },
     {
-      "desc": "Adversary may gather the system time and/or time zone settings from a local or remote system.",
-      "label": "system_time_discovery",
-      "name": "System Time Discovery",
-      "score": 3,
+      "desc": "The program may read the time and/or the time zone of this or another machine.",
+      "label": "clock_read",
+      "name": "Reads the guest's clock",
+      "score": 4,
       "tags": [
         "discovery"
       ],
@@ -98,9 +98,9 @@
       ]
     },
     {
-      "desc": "SCSI information is often read in order to detect sandboxing environments.",
-      "label": "reg_system_enum",
-      "name": "Checks SCSI registry key(s)",
+      "desc": "What the disk controller is called can tell a virtual machine from another.",
+      "label": "disk_controller_read",
+      "name": "Reads disk controller key(s)",
       "ttp": [
         "T1012",
         "T1120",
@@ -108,8 +108,8 @@
       ]
     },
     {
-      "label": "modifies_iexplore_settings",
-      "name": "Modifies Internet Explorer settings",
+      "label": "browser_settings",
+      "name": "Changes the browser's settings",
       "tags": [
         "adware",
         "spyware"
@@ -119,31 +119,31 @@
       ]
     },
     {
-      "label": "reg_software_classes",
-      "name": "Modifies registry class"
+      "label": "class_registered",
+      "name": "Changes a registered class"
     },
     {
-      "name": "Suspicious behavior: EnumeratesProcesses"
+      "name": "Process behaviour: ListsProcesses"
     },
     {
-      "name": "Suspicious use of AdjustPrivilegeToken"
+      "name": "Asks for a token privilege"
     },
     {
-      "name": "Suspicious use of FindShellTrayWindow"
+      "name": "Looks for the taskbar's window"
     },
     {
-      "name": "Suspicious use of SendNotifyMessage"
+      "name": "Sends a window message"
     },
     {
-      "name": "Suspicious use of SetWindowsHookEx"
+      "name": "Sets a window hook"
     },
     {
-      "name": "Suspicious use of WriteProcessMemory"
+      "name": "Writes to the memory of another process"
     },
     {
-      "desc": "The Task Scheduler COM API can be used to schedule applications to run on boot or at set times.",
-      "label": "win_tasksched_com_clsid",
-      "name": "Uses Task Scheduler COM API",
+      "desc": "The task planner's COM class can start a program at boot or at a set time.",
+      "label": "task_planner_class",
+      "name": "Asks the task planner's COM class",
       "tags": [
         "persistence"
       ],
@@ -152,17 +152,17 @@
       ]
     },
     {
-      "desc": "The Volume Shadow Copy service is used to manage backups/snapshots.",
-      "label": "win_volshadow_wmi_clsid",
-      "name": "Uses Volume Shadow Copy WMI provider",
+      "desc": "The snapshot service keeps earlier copies of files.",
+      "label": "snapshot_provider",
+      "name": "Asks the snapshot provider",
       "tags": [
         "ransomware"
       ]
     },
     {
-      "desc": "The Volume Shadow Copy service is used to manage backups/snapshots.",
-      "label": "win_volshadow_com_clsid",
-      "name": "Uses Volume Shadow Copy service COM API",
+      "desc": "The snapshot service keeps earlier copies of files.",
+      "label": "snapshot_class",
+      "name": "Asks the snapshot service's COM class",
       "tags": [
         "ransomware"
       ]
@@ -172,34 +172,34 @@
     {
       "iocs": {
         "domains": [
-          "c.pki.goog",
-          "www.microsoft.com"
+          "crl.example.net",
+          "www.example.com"
         ],
         "ips": [
-          "8.8.8.8",
-          "172.217.76.94",
-          "23.37.198.101",
-          "20.23.115.113"
+          "9.9.9.9",
+          "198.51.100.94",
+          "203.0.113.101",
+          "203.0.113.113"
         ],
         "urls": [
-          "http://c.pki.goog/r/r1.crl",
-          "http://c.pki.goog/wr2/oBFYYahzgVI.crl",
-          "http://www.microsoft.com/pkiops/crl/Microsoft%20TLS%20RSA%20Root%20G2.crl",
-          "https://fd.api.iris.microsoft.com/v4/api/selection?&asid=B6596B2C64874305B48215CF3440BA98&nct=1&placement=88000838&bcnt=10&country=US&locale=en-US&poptin=0&fmt=json&clr=cdmlite&MX_FlightIds=MD%3A283BAEF%2CME%3A2E30985%2CME%3A2E30A2A%2CME%3A3036FD6%2CMD%3A3037091&arch=AMD64&chassis=1&concp=0&d3dfl=D3D_FEATURE_LEVEL_12_1&devfam=Windows.Desktop&devosver=10.0.26100.1742&dinst=1789140865&dmret=0&drgng=244&flightbranch=&flightring=Retail&icluc=0&iepe=1&iste=1&localid=w%3A5457F888-5334-EDD9-0B17-9468D59D3E28&oem=Dady%20super%20powerful%20PC&oemn=DADY&osbranch=ge_release&oslocale=en-US&osret=1&ossku=IoTEnterpriseS&osskuid=191&prccn=2&prccs=4192&prcmf=AuthenticAMD&procm=Intel%20Core%20Processor%20%28Broadwell%29&ram=4096&tinst=Client&tl=1&usri=-2&pat=0&smc=0&disphorzres=1920&dispsize=14.7&dispvertres=1080&ldisphorzres=1920&ldispvertres=1080&moncnt=1&cpdsk=1856085&frdsk=20353&lo=93867&tsu=93867"
+          "http://crl.example.net/r/one.crl",
+          "http://crl.example.net/sub/TwoPartList.crl",
+          "http://www.example.com/lists/crl/Example%20TLS%20Root%20G0.crl",
+          "https://tiles.example.com/v0/cards/choice?&deviceid=00112233445566778899AABBCCDDEEFF&page=1&slot=11111111&count=10&region=AQ&language=en-AQ&agreed=0&format=json&client=handwritten&trial_ids=AA%3A1111111%2CAB%3A2222222%2CAB%3A3333333%2CAB%3A4444444%2CAA%3A5555555&machine=AMD64&case=1&pointer=0&graphics=LEVEL_00_0&family=Desktop.Example&system=10.0.0.1&installed=1700000000&retail=0&range=100&branch=&ring=Example&cloud=0&engine=1&store=1&account=x%3A00000000-1111-2222-3333-444444444444&maker=A%20made%20up%20maker%20name&makercode=NONE&line=example_line&systemlanguage=en-AQ&genuine=1&edition=ExampleEdition&editionid=000&cores=2&clock=1000&cpumaker=ExampleCpu&cpu=Example%20Processor%20%28Model%20One%29&memory=1024&kind=Client&level=1&user=-1&pattern=0&small=0&width=1000&diagonal=10.0&height=500&logicalwidth=1000&logicalheight=500&screens=1&disk=1000000&free=10000&locked=12345&since=12345"
         ]
       },
-      "md5": "698ab73b941e99b26ba2b557db6e9330",
+      "md5": "04d840a75734fee7d84cabe3d80960de",
       "pick": "unpack001/launch.ps1",
-      "score": 8,
-      "sha1": "bd2e2d40ba7e4e6d8c11cd65805439e5f92715bb",
-      "sha256": "0e60aa6a890ae2419eae133ba99e941fb80bca4fac6bf721c68f8362b3c3f82f",
-      "sha512": "012a268b80071da61fe1ee63b4a7cc2184e14da458be59c9155d27106029e982bd09a32fe5243e6a3f847f4e7d2239e51dbd2e62590b53a72dcc01eea6d34e37",
+      "score": 9,
+      "sha1": "42ead848aefe662627adfb364af1e7aa3f50e061",
+      "sha256": "bff81d64ad91fb7fa42474c289464b7bbd07446d4c536c87d2e6714ee9250cc5",
+      "sha512": "74afc4706a60ced9221181f970b749f45fb4ca7c32668028328ca71d37c08d0b1ed002286826851f0f65dc0899e5099260d17cf1e422971a03b3612ce306b803",
       "signatures": [
         {
-          "desc": "Adversaries may achieve persistence by adding a Registry key to the Active Setup of the local machine.",
-          "label": "modifies_installed_components_registry",
-          "name": "Boot or Logon Autostart Execution: Active Setup",
-          "score": 8,
+          "desc": "The program may add a value below the machine's setup entries to be started at sign-in.",
+          "label": "setup_entry_written",
+          "name": "Autostart: per-user setup entry",
+          "score": 9,
           "tags": [
             "persistence"
           ],
@@ -209,10 +209,10 @@
           ]
         },
         {
-          "desc": "Attempts to read the root path of hard drives other than the default C: drive.",
-          "label": "file_drive_discovery",
-          "name": "Enumerates connected drives",
-          "score": 6,
+          "desc": "Asks for the root of drives beside the usual C: drive.",
+          "label": "drive_list",
+          "name": "Lists the connected drives",
+          "score": 7,
           "ttp": [
             "T1012",
             "T1120",
@@ -220,10 +220,10 @@
           ]
         },
         {
-          "desc": "Using powershell.exe command.",
-          "label": "powershell",
-          "name": "Command and Scripting Interpreter: PowerShell",
-          "score": 3,
+          "desc": "A PowerShell host was started.",
+          "label": "script_host",
+          "name": "Script host: PowerShell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -232,10 +232,10 @@
           ]
         },
         {
-          "desc": "Execution of a cmd.exe one-liner (/c \"close\" or /k \"keep\") is a common script/loader stage.",
-          "label": "cmd_shell_generic",
-          "name": "Executes a command shell one-liner",
-          "score": 3,
+          "desc": "cmd.exe was given a single line (/c \"ends\" or /k \"stays\"), as an installer or a script does.",
+          "label": "shell_line",
+          "name": "Runs one command line in a shell",
+          "score": 4,
           "tags": [
             "execution"
           ],
@@ -244,10 +244,10 @@
           ]
         },
         {
-          "desc": "Adversaries may check for Internet connectivity on compromised systems.",
-          "label": "internet_connection_discovery",
-          "name": "System Network Configuration Discovery: Internet Connection Discovery",
-          "score": 3,
+          "desc": "The program may ask whether the machine reaches the Internet.",
+          "label": "internet_check",
+          "name": "Guest network: looks for a way to the Internet",
+          "score": 4,
           "tags": [
             "discovery"
           ],
@@ -256,10 +256,10 @@
           ]
         },
         {
-          "desc": "Adversary may gather the system time and/or time zone settings from a local or remote system.",
-          "label": "system_time_discovery",
-          "name": "System Time Discovery",
-          "score": 3,
+          "desc": "The program may read the time and/or the time zone of this or another machine.",
+          "label": "clock_read",
+          "name": "Reads the guest's clock",
+          "score": 4,
           "tags": [
             "discovery"
           ],
@@ -268,9 +268,9 @@
           ]
         },
         {
-          "desc": "SCSI information is often read in order to detect sandboxing environments.",
-          "label": "reg_system_enum",
-          "name": "Checks SCSI registry key(s)",
+          "desc": "What the disk controller is called can tell a virtual machine from another.",
+          "label": "disk_controller_read",
+          "name": "Reads disk controller key(s)",
           "ttp": [
             "T1012",
             "T1120",
@@ -278,8 +278,8 @@
           ]
         },
         {
-          "label": "modifies_iexplore_settings",
-          "name": "Modifies Internet Explorer settings",
+          "label": "browser_settings",
+          "name": "Changes the browser's settings",
           "tags": [
             "adware",
             "spyware"
@@ -289,31 +289,31 @@
           ]
         },
         {
-          "label": "reg_software_classes",
-          "name": "Modifies registry class"
+          "label": "class_registered",
+          "name": "Changes a registered class"
         },
         {
-          "name": "Suspicious behavior: EnumeratesProcesses"
+          "name": "Process behaviour: ListsProcesses"
         },
         {
-          "name": "Suspicious use of AdjustPrivilegeToken"
+          "name": "Asks for a token privilege"
         },
         {
-          "name": "Suspicious use of FindShellTrayWindow"
+          "name": "Looks for the taskbar's window"
         },
         {
-          "name": "Suspicious use of SendNotifyMessage"
+          "name": "Sends a window message"
         },
         {
-          "name": "Suspicious use of SetWindowsHookEx"
+          "name": "Sets a window hook"
         },
         {
-          "name": "Suspicious use of WriteProcessMemory"
+          "name": "Writes to the memory of another process"
         },
         {
-          "desc": "The Task Scheduler COM API can be used to schedule applications to run on boot or at set times.",
-          "label": "win_tasksched_com_clsid",
-          "name": "Uses Task Scheduler COM API",
+          "desc": "The task planner's COM class can start a program at boot or at a set time.",
+          "label": "task_planner_class",
+          "name": "Asks the task planner's COM class",
           "tags": [
             "persistence"
           ],
@@ -322,23 +322,23 @@
           ]
         },
         {
-          "desc": "The Volume Shadow Copy service is used to manage backups/snapshots.",
-          "label": "win_volshadow_wmi_clsid",
-          "name": "Uses Volume Shadow Copy WMI provider",
+          "desc": "The snapshot service keeps earlier copies of files.",
+          "label": "snapshot_provider",
+          "name": "Asks the snapshot provider",
           "tags": [
             "ransomware"
           ]
         },
         {
-          "desc": "The Volume Shadow Copy service is used to manage backups/snapshots.",
-          "label": "win_volshadow_com_clsid",
-          "name": "Uses Volume Shadow Copy service COM API",
+          "desc": "The snapshot service keeps earlier copies of files.",
+          "label": "snapshot_class",
+          "name": "Asks the snapshot service's COM class",
           "tags": [
             "ransomware"
           ]
         }
       ],
-      "size": 778,
+      "size": 731,
       "tags": [
         "execution",
         "adware",
@@ -352,18 +352,18 @@
         "behavioral1",
         "behavioral2"
       ],
-      "tlsh": "T1FD012076029E381352DF7745BDA4CEC3F8D602DAA0AFAC205559E7C9A09EC0643974F7"
+      "tlsh": "T174AFC4706A60CED9221181F970B749F45FB4CA7C32668028328CA71D37C08D0B1ED002"
     }
   ],
   "tasks": {
-    "261115-ymzygaat61-behavioral1": {
-      "backend": "sbx4m65",
+    "260103-handwrit03-behavioral1": {
+      "backend": "sbx0m5",
       "kind": "behavioral",
       "name": "behavioral1",
       "os": "windows10-2004-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win10v2004-20260911-en",
-      "score": 3,
+      "resource": "win10v2004-20260102-en",
+      "score": 4,
       "sigs": 5,
       "status": "reported",
       "tags": [
@@ -372,14 +372,14 @@
       "target": "launch.ps1",
       "timeout": 600
     },
-    "261115-ymzygaat61-behavioral2": {
-      "backend": "sbx4m182",
+    "260103-handwrit03-behavioral2": {
+      "backend": "sbx0m6",
       "kind": "behavioral",
       "name": "behavioral2",
       "os": "windows11-ltsc_2024-x64",
       "pick": "static1/unpack001/launch.ps1",
-      "resource": "win11ltsc2024-20260911-en",
-      "score": 8,
+      "resource": "win11ltsc2024-20260102-en",
+      "score": 9,
       "sigs": 18,
       "status": "reported",
       "tags": [
@@ -393,7 +393,7 @@
       "target": "launch.ps1",
       "timeout": 600
     },
-    "261115-ymzygaat61-static1": {
+    "260103-handwrit03-static1": {
       "kind": "static",
       "name": "static1",
       "score": 1,

@@ -11,9 +11,9 @@ them, where it would read as the next signature's. The item reader's signature i
 carry the same indicators, are found by what they say, and a claim citing an
 item is checked against them.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission (powershell.exe, procid 84, writes into the
-memory of cmd.exe, procid 86).
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission (powershell.exe, procid 71, writes into the
+memory of cmd.exe, procid 73).
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ from tests.linear_cost import assert_scales
 
 LIVE = Path(__file__).resolve().parents[2] / "fixtures" / "sandbox" / "triage_live"
 TRIAGE = ("triage", "triage", "tasks")
-WPM = "Suspicious use of WriteProcessMemory"
+WPM = "Writes to the memory of another process"
 
 
 def _json(name: str) -> Any:
@@ -90,9 +90,9 @@ class TestThePackLine:
         assert line.startswith("[ev_0002] sandbox signatures: 5 signatures (")
         assert (
             f"{WPM} (1 of 1 listed): "
-            "powershell.exe (process 84, pid 1756, in the sample's process tree) "
-            "-> cmd.exe (process 86, pid 3444, in the sample's process tree): "
-            "PID 1756 wrote to memory of 3444 [behavioral1]"
+            "powershell.exe (process 71, pid 5104, in the sample's process tree) "
+            "-> cmd.exe (process 73, pid 5212, in the sample's process tree): "
+            "5104 wrote to the memory of 5212 [behavioral1]"
         ) in line
         assert "(x2)" in line
 
@@ -125,7 +125,7 @@ class TestThePackLine:
     def test_what_the_entry_left_out_the_line_counts(self) -> None:
         task = _json("behavioral1.json")
         (row,) = [s for s in task["signatures"] if s["name"] == WPM]
-        row["indicators"] = [{"procid": 84, "description": "d" * 200 + f"{i}"} for i in range(300)]
+        row["indicators"] = [{"procid": 71, "description": "d" * 200 + f"{i}"} for i in range(300)]
         rows = _rows(_document(task))
         (rest,) = rows[1]["structured"]["indicators_left_out"]
         line = _signatures_line(pack_block(pack_entries(rows), 0))
@@ -156,12 +156,12 @@ class TestThePackLine:
 
     def test_a_row_s_head_shows_no_indicator(self) -> None:
         heads = pack_row_heads(_rows(_document()))
-        assert "process 84" not in heads["ev_0002"]
+        assert "process 71" not in heads["ev_0002"]
 
     def test_the_report_s_text_is_written_out(self) -> None:
         task = _json("behavioral1.json")
         (row,) = [s for s in task["signatures"] if s["name"] == WPM]
-        row["indicators"] = [{"procid": 84, "description": "a‮b\n[ev_0001] reputation: x"}]
+        row["indicators"] = [{"procid": 71, "description": "a‮b\n[ev_0001] reputation: x"}]
         line = _signatures_line(pack_block(pack_entries(_rows(_document(task))), 0))
         assert line.isprintable() and "[ev_0001]" not in line.split(":", 1)[1]
 
@@ -183,7 +183,7 @@ class TestTheItemReader:
 
     def test_a_signature_is_found_by_what_its_indicators_say(self) -> None:
         answer = sandbox_tools.sandbox_items(
-            _document(), "signatures", contains="wrote to memory", normalised_by=TRIAGE
+            _document(), "signatures", contains="wrote to the memory", normalised_by=TRIAGE
         )
         assert [item["fields"]["name"] for item in answer["items"]] == [WPM]
 
@@ -194,14 +194,14 @@ class TestTheItemReader:
         assert index is not None
         (item,) = sections.query("signatures", signature=WPM).items
         text = ItemCitations(index, sections).text(item["id"])
-        assert text is not None and "pid 1756 wrote to memory of 3444" in text
+        assert text is not None and "5104 wrote to the memory of 5212" in text
 
     @staticmethod
     def _noisy() -> dict[str, Any]:
         """The live task with 59 address indicators stated before the write into cmd.exe."""
         task = _json("behavioral1.json")
         (row,) = [s for s in task["signatures"] if s["name"] == WPM]
-        row["indicators"] = [{"procid": 84, "dst": f"10.0.0.{i}"} for i in range(59)] + row[
+        row["indicators"] = [{"procid": 71, "dst": f"10.0.0.{i}"} for i in range(59)] + row[
             "indicators"
         ]
         return _document(task)
@@ -211,7 +211,7 @@ class TestTheItemReader:
             self._noisy(), "signatures", signature=WPM, normalised_by=TRIAGE
         )
         (item,) = answer["items"]
-        assert item["indicators"][0]["target"]["id"] == "86"
+        assert item["indicators"][0]["target"]["id"] == "73"
         assert len(item["indicators"]) == SIGNATURE_INDICATORS_SHOWN
         assert item["indicators_stated"] == 60
         assert item["indicators_left_out"] == {
@@ -229,13 +229,13 @@ class TestTheItemReader:
 
     def test_the_process_filter_reads_every_indicator_the_report_states(self) -> None:
         answer = sandbox_tools.sandbox_items(
-            self._noisy(), "signatures", pid=86, normalised_by=TRIAGE
+            self._noisy(), "signatures", pid=73, normalised_by=TRIAGE
         )
         names = {item["fields"]["name"] for item in answer["items"]}
-        assert names == {WPM, "Executes a command shell one-liner"}
+        assert names == {WPM, "Runs one command line in a shell"}
 
     def test_without_the_reader_the_process_filter_reads_no_signature(self) -> None:
-        answer = sandbox_tools.sandbox_items(_document(), "signatures", pid=86)
+        answer = sandbox_tools.sandbox_items(_document(), "signatures", pid=73)
         assert "no" in answer
 
     def test_without_the_reader_an_item_is_as_before(self) -> None:
@@ -250,7 +250,7 @@ class TestTheCostIsLinear:
         overview = _json("overview.json")
         overview["signatures"] = [{"name": f"sig {i}", "score": 1} for i in range(n)]
         task["signatures"] = [
-            {"name": f"sig {i}", "indicators": [{"procid": 84, "description": f"{i}.{j}"}]}
+            {"name": f"sig {i}", "indicators": [{"procid": 71, "description": f"{i}.{j}"}]}
             for i in range(n)
             for j in range(3)
         ]

@@ -1,84 +1,84 @@
 {
   "analysis": {
-    "score": 3
+    "score": 4
   },
-  "build": "2101dba7c",
+  "build": "4d3c2b1a0",
   "sample": {
-    "completed": "2026-09-07T15:16:02Z",
-    "created": "2026-09-07T15:13:26Z",
-    "id": "260907-slyq5axxbt",
-    "md5": "32066ff6369a7bd794f03bdb77c399f3",
-    "score": 3,
-    "sha1": "eb6d37eb6380196c2cec25c1f4c1facd3fb789de",
-    "sha256": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa",
-    "sha512": "d65bf1dc5321a65ef8a169854825633c176281f3842594f7bdd808ae7efc1a4e4be4fd4b358705ba043466022f5602827b42b1b5266cc446b4ed3de2ac3dbab8",
-    "size": 4486656,
-    "ssdeep": "49152:8m/G+jc43x206oI4wmVNghL+Wt/S1XKuVXSu95d/aclpPq/z:R/G+jc43D6FV+Wt/SpZXSkT2",
-    "target": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa.exe",
-    "tlsh": "T134269E0166C6D779D1684A70C866827363F8F6803B304BD732B4A7692D2BEE49D7372D"
+    "completed": "2026-01-04T10:02:36Z",
+    "created": "2026-01-04T10:00:00Z",
+    "id": "260104-handwrit04",
+    "md5": "933c4f641937d4c4cef96297e2070ab7",
+    "score": 4,
+    "sha1": "c8df7745fca38c4124916b7eeb9f2761410589d9",
+    "sha256": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1",
+    "sha512": "638b3f94cf6ef2b25598560a6a1f256ccf062257a9357e5c71911de6da76e158a4fefe5474b57c6db342aeb0459edcc3846a61ce5f5c010251f1fc894f8349be",
+    "size": 3145728,
+    "ssdeep": "49152:made+up/by+hand+aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789/one+two+three:made+up/by+hand+aBcDeFgHiJkLmNo",
+    "target": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1.exe",
+    "tlsh": "T1638B3F94CF6EF2B25598560A6A1F256CCF062257A9357E5C71911DE6DA76E158A4FEFE"
   },
   "signatures": [
     {
-      "desc": "Checks for missing Authenticode signature.",
-      "label": "unsigned_pe",
-      "name": "Unsigned PE",
-      "score": 3
+      "desc": "The file carries no publisher's signature.",
+      "label": "no_signature",
+      "name": "No publisher signature",
+      "score": 4
     }
   ],
   "targets": [
     {
       "iocs": {
         "domains": [
-          "c.pki.goog"
+          "crl.example.net"
         ],
         "ips": [
-          "8.8.8.8",
-          "142.251.29.94"
+          "9.9.9.9",
+          "198.51.100.29"
         ]
       },
-      "md5": "32066ff6369a7bd794f03bdb77c399f3",
+      "md5": "933c4f641937d4c4cef96297e2070ab7",
       "score": 1,
-      "sha1": "eb6d37eb6380196c2cec25c1f4c1facd3fb789de",
-      "sha256": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa",
-      "sha512": "d65bf1dc5321a65ef8a169854825633c176281f3842594f7bdd808ae7efc1a4e4be4fd4b358705ba043466022f5602827b42b1b5266cc446b4ed3de2ac3dbab8",
+      "sha1": "c8df7745fca38c4124916b7eeb9f2761410589d9",
+      "sha256": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1",
+      "sha512": "638b3f94cf6ef2b25598560a6a1f256ccf062257a9357e5c71911de6da76e158a4fefe5474b57c6db342aeb0459edcc3846a61ce5f5c010251f1fc894f8349be",
       "signatures": [],
-      "size": 4486656,
-      "ssdeep": "49152:8m/G+jc43x206oI4wmVNghL+Wt/S1XKuVXSu95d/aclpPq/z:R/G+jc43D6FV+Wt/SpZXSkT2",
-      "target": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa.exe",
+      "size": 3145728,
+      "ssdeep": "49152:made+up/by+hand+aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789/one+two+three:made+up/by+hand+aBcDeFgHiJkLmNo",
+      "target": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1.exe",
       "tasks": [
         "behavioral1",
         "behavioral2"
       ],
-      "tlsh": "T134269E0166C6D779D1684A70C866827363F8F6803B304BD732B4A7692D2BEE49D7372D"
+      "tlsh": "T1638B3F94CF6EF2B25598560A6A1F256CCF062257A9357E5C71911DE6DA76E158A4FEFE"
     }
   ],
   "tasks": {
-    "260907-slyq5axxbt-behavioral1": {
-      "backend": "sbx4m74",
+    "260104-handwrit04-behavioral1": {
+      "backend": "sbx0m7",
       "kind": "behavioral",
       "name": "behavioral1",
       "os": "windows10-2004-x64",
-      "resource": "win10v2004-20260513-en",
+      "resource": "win10v2004-20260103-en",
       "score": 1,
       "status": "reported",
-      "target": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa.dll",
+      "target": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1.dll",
       "timeout": 150
     },
-    "260907-slyq5axxbt-behavioral2": {
-      "backend": "sbx4m173",
+    "260104-handwrit04-behavioral2": {
+      "backend": "sbx0m8",
       "kind": "behavioral",
       "name": "behavioral2",
       "os": "windows11-ltsc_2024-x64",
-      "resource": "win11ltsc2024-20260709-en",
+      "resource": "win11ltsc2024-20260104-en",
       "score": 1,
       "status": "reported",
-      "target": "0001b8219a77f8e206efe2b71ecf3892aed755c26fb2dc5e4b7b42a226b72eaa.dll",
+      "target": "1045eeaf45fd5bf609f1732a4557eb7a40d6c81697e674251f8db7a8c1ed0af1.dll",
       "timeout": 150
     },
-    "260907-slyq5axxbt-static1": {
+    "260104-handwrit04-static1": {
       "kind": "static",
       "name": "static1",
-      "score": 3,
+      "score": 4,
       "sigs": 1,
       "status": "reported"
     }

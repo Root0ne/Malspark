@@ -1,8 +1,8 @@
 """A digest is its algorithm's length, a file name names a file, and one path is one row.
 
-A recorded run exported ``[file:hashes.'MD5' = '32066ff6369a7bd7']`` — sixteen
-of the thirty-two characters of the real digest. It passed the grounding check
-because the truncated prefix is present in the evidence, and no rule asked
+A recorded run exported ``[file:hashes.'MD5' = '569d902c2ca0e608']`` — sixteen
+of the thirty-two characters of a digest (the value here is made up). It passed
+the grounding check because the truncated prefix is in the evidence, and no rule asked
 whether the literal was a valid length for the algorithm it was written under.
 The same bundle carried ``[file:name = '/Users/']`` and one directory twice,
 once with a trailing separator and once without.
@@ -21,8 +21,8 @@ from malspark.reporting.renderers.stix_renderer import (
 )
 from malspark.schemas.stix_models import Bundle, Indicator
 
-# The real digest of the recorded sample, and the half of it that was exported.
-FULL_MD5 = "32066ff6369a7bd794f03bdb77c399f3"
+# A digest standing for the recorded sample's, and the half of it that was exported.
+FULL_MD5 = "569d902c2ca0e6085b9d3548f5606f87"
 TRUNCATED_MD5 = FULL_MD5[:16]
 
 # The directory the recorded run published, and the same one written twice.

@@ -9,8 +9,8 @@ listed the one file twice. Every view is read through ``read_view``, which
 takes the reader's declaration as a required argument: a call without it does
 not run, and no module reads a view by its function.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission; the rows added here are synthetic.
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission; the rows added here are synthetic.
 """
 
 from __future__ import annotations

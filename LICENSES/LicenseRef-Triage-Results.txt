@@ -1,0 +1,13 @@
+Results of analyses made with the Triage sandbox (https://tria.ge). Its terms of use
+(https://www.recordedfuture.com/legal/terms-of-use, read on 28 December 2026) say in
+section 9.17:
+
+(D) All Analysis Results (or parts thereof) generated via the Service are protected
+intellectual property of Recorded Future.
+
+(E) ANALYSIS RESULTS OF ALL CONTENT SUBMITTED BY USERS WITH EITHER AN INDIVIDUAL
+LICENSE OR A RESEARCHER LICENSE ARE PUBLIC. ALL OTHER ANALYSIS RESULTS SHALL BE PUBLIC.
+
+No licence that lets others pass the results on was found there. Sections 1 and 3 of
+the same terms limit what may be done with the service's output and are to be read
+with these lines.

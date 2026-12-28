@@ -14,8 +14,8 @@ pack reads the view with the job's reader, as an agent's call does, so its
 entry states the same. A long answer is sized as every sibling view's is: the
 rows it does not show are counted and a page names where the rest are.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission; the rows added here are synthetic.
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission; the rows added here are synthetic.
 """
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ NOTE = "C:\\Users\\Admin\\Downloads\\ReadMeForDecrypt.txt"
 DIGEST = "5cd55b0775d76e715b840827d0f3201470df24f2230dce71c7313de7f41761a7"
 WRITTEN = {
     "at": 900,
-    "pid": 3444,
-    "procid": 86,
+    "pid": 5212,
+    "procid": 73,
     "path": NOTE,
     "name": "files/0x0007-934.dat",
     "kind": "martian",
@@ -86,7 +86,7 @@ class TestEachRowKeepsWhatTheSandboxStated:
         assert region["origin"]
 
     def test_a_row_stating_neither_states_none(self) -> None:
-        bare = {"procid": 86, "name": "files/0x9.dat", "path": "C:\\x.dat"}
+        bare = {"procid": 73, "name": "files/0x9.dat", "path": "C:\\x.dat"}
         row = _rows(TASKS, bare)["files/0x9.dat"]
 
         assert "kind" not in row and "origin" not in row
@@ -96,22 +96,22 @@ class TestTheWriterIsTheProcessListsOwnId:
     def test_the_writer_is_its_id_in_its_task_with_the_guest_pid_beside_it(self) -> None:
         row = _rows()[WRITTEN["name"]]
 
-        assert row["pids"] == ["86"]
+        assert row["pids"] == ["73"]
         assert row["task"] == "behavioral1"
-        assert row["guest_pid"] == "3444"
+        assert row["guest_pid"] == "5212"
 
     def test_a_guest_pid_equal_to_the_id_states_no_alias(self) -> None:
-        same = {"procid": 86, "pid": 86, "name": "files/0x7.dat", "path": "C:\\z.dat"}
+        same = {"procid": 73, "pid": 73, "name": "files/0x7.dat", "path": "C:\\z.dat"}
         row = _rows(TASKS, same)["files/0x7.dat"]
 
-        assert row["pids"] == ["86"]
+        assert row["pids"] == ["73"]
         assert "guest_pid" not in row
 
     def test_a_row_naming_its_writer_by_one_number_states_no_alias(self) -> None:
-        only = {"pid": 3444, "name": "files/0x8.dat", "path": "C:\\y.dat"}
+        only = {"pid": 5212, "name": "files/0x8.dat", "path": "C:\\y.dat"}
         row = _rows(TASKS, only)["files/0x8.dat"]
 
-        assert row["pids"] == ["3444"]
+        assert row["pids"] == ["5212"]
         assert "guest_pid" not in row
 
     def test_without_the_job_s_reader_the_generic_fields_are_read(self) -> None:
@@ -119,7 +119,7 @@ class TestTheWriterIsTheProcessListsOwnId:
 
         assert row["path"] == ""
         assert "guest_pid" not in row
-        assert row["pids"] == ["3444"]
+        assert row["pids"] == ["5212"]
 
 
 class TestTheWriterFieldsAreTheReadersDeclaration:
@@ -200,7 +200,7 @@ class TestThePackReadsTheViewWithTheJobsReader:
 
         assert row["path"] == NOTE
         assert row["origin"] == "ransom"
-        assert (row["pids"], row["task"]) == (["86"], "behavioral1")
+        assert (row["pids"], row["task"]) == (["73"], "behavioral1")
 
 
 class TestALongAnswerIsSizedAsEverySiblingViewIs:

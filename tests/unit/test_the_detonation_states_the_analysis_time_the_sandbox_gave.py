@@ -255,7 +255,7 @@ class TestTheReaderReadsTheTimeGranted:
 # What a provider states it asked
 
 
-SAMPLE_ID = "261114-x2ds4scy5t"
+SAMPLE_ID = "260102-handwrit01"
 
 
 class TestTheProviderStatesWhatItAsked:
@@ -282,7 +282,7 @@ class TestTheProviderStatesWhatItAsked:
 
         provider = _provider(handler, **over)
         provider._sleep = lambda _s: None
-        provider._now_utc = lambda: datetime(2026, 11, 14, 19, 25, 0, tzinfo=UTC)
+        provider._now_utc = lambda: datetime(2026, 1, 2, 10, 0, 0, tzinfo=UTC)
         return provider
 
     @staticmethod
@@ -323,7 +323,7 @@ class TestTheProviderStatesWhatItAsked:
 
         # An id no other submission of this process was answered with.
         own = f"{SAMPLE_ID}-own"
-        held = [{"id": own, "sha256": sha, "submitted": "2026-11-14T19:25:02Z"}]
+        held = [{"id": own, "sha256": sha, "submitted": "2026-01-02T10:00:02Z"}]
         provider = self._provider(dropped, held, analysis_seconds=420)
         assert provider.submit(path) == own
         facts = stated_by(provider, provider.fetch(own)) or {}

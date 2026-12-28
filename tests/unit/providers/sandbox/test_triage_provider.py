@@ -881,9 +881,9 @@ def test_a_dropped_response_is_reconciled_against_the_owned_samples(tmp_path):
                         "submitted": "2026-09-07T15:00:00Z",
                     },
                     {
-                        "id": "260907-slyq5axxbt",
+                        "id": "260907-listedone1",
                         "sha256": sha,
-                        "submitted": "2026-09-07T15:13:26Z",
+                        "submitted": "2026-09-07T15:13:30Z",
                     },
                     {"id": "260907-other", "sha256": "b" * 64, "submitted": "2026-09-07T15:14:00Z"},
                 ]
@@ -892,11 +892,11 @@ def test_a_dropped_response_is_reconciled_against_the_owned_samples(tmp_path):
 
     provider = _provider(handler)
     provider._sleep = lambda _s: None
-    # Posted at 15:13:20: the listed sample of 15:13:26 can be this submission,
+    # Posted at 15:13:20: the listed sample of 15:13:30 can be this submission,
     # the one of 15:00 cannot.
     provider._now_utc = lambda: datetime(2026, 9, 7, 15, 13, 20, tzinfo=UTC)
 
-    assert provider.submit(path) == "260907-slyq5axxbt"
+    assert provider.submit(path) == "260907-listedone1"
     assert len(posts) == 1, "a reconciled submission must not be posted twice"
 
 

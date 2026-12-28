@@ -9,8 +9,8 @@ read and the first one stated wins; a reader that declares none, and a row
 none of whose declared fields is stated, reads ``size``; a row stating none
 states no size, and the report prints "not recorded" for it.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission; the rows added here are synthetic.
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission; the rows added here are synthetic.
 """
 
 from __future__ import annotations
@@ -31,9 +31,9 @@ from tests.unit.providers.test_the_dropped_files_view_keeps_each_row_s_path_orig
 
 REGION = {
     "at": 901,
-    "pid": 3444,
-    "procid": 86,
-    "name": "memory/3444-1-0x0000000000400000-0x0000000000500000-memory.dmp",
+    "pid": 5212,
+    "procid": 73,
+    "name": "memory/5212-1-0x0000000000400000-0x0000000000500000-memory.dmp",
     "kind": "region",
     "origin": "protect",
     "addr": 4194304,
@@ -90,7 +90,7 @@ class TestWithoutADeclarationSizeIsRead:
         from malspark.reporting.renderers.layout import ANALYST
         from malspark.schemas.evidence import build_entry
 
-        bare = {"name": "files/0xbare.dat", "procid": 86, "path": "C:\\bare.dat"}
+        bare = {"name": "files/0xbare.dat", "procid": 73, "path": "C:\\bare.dat"}
         answer = read_view("sandbox_dropped_files", sandbox_document(_report(bare)), TASKS)
         entry = build_entry(
             entry_id="ev_0015",

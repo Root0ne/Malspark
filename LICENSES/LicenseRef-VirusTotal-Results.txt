@@ -1,0 +1,5 @@
+Results returned by the VirusTotal service (https://www.virustotal.com): counts of
+engines, detection labels, dates and links. Its terms of service
+(https://docs.virustotal.com/docs/terms-of-service) apply to them.
+
+No licence that lets others pass the results on was found.

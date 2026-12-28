@@ -11,8 +11,8 @@ written with the keys the writer declares (``INDICATOR_KEYS``), its
 processes resolved or not — must sit at a path its kind declares, so no view
 can answer them where the declaration does not reach.
 
-The reports under ``fixtures/sandbox/triage_live`` are a public sandbox's
-output for a harmless submission.
+The reports under ``fixtures/sandbox/triage_live`` are written by hand in the
+shape of a live Triage report of a harmless submission.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ from malspark.schemas.sandbox_document import sandbox_document
 
 LIVE = Path(__file__).resolve().parents[3] / "fixtures" / "sandbox" / "triage_live"
 TRIAGE = ("triage", "triage", "tasks")
-WPM = "Suspicious use of WriteProcessMemory"
+WPM = "Writes to the memory of another process"
 
 
 def _json(name: str) -> Any:
@@ -60,17 +60,17 @@ def _calls(container: _Container) -> list[tuple[str, dict[str, Any]]]:
     calls += [("sandbox_report_section", {"section": key}) for key in document]
     calls += [
         ("sandbox_signatures", {"signature": WPM}),
-        ("sandbox_signatures", {"process": "86"}),
+        ("sandbox_signatures", {"process": "73"}),
         ("sandbox_signatures", {"contains": "wrote"}),
         ("sandbox_signatures", {"offset": 1, "limit": 2}),
         ("sandbox_signatures", {"signature": WPM, "offset": 1, "limit": 1}),
-        ("sandbox_signatures", {"process": "86", "offset": 1}),
+        ("sandbox_signatures", {"process": "73", "offset": 1}),
         ("sandbox_signatures", {"contains": "wrote", "offset": 1, "limit": 1}),
     ]
     calls += [(sandbox_tools.ITEMS_TOOL, {"section": name}) for name in SECTION_PREFIXES]
     calls += [
         (sandbox_tools.ITEMS_TOOL, {"section": "signatures", "signature": WPM}),
-        (sandbox_tools.ITEMS_TOOL, {"section": "signatures", "pid": 86}),
+        (sandbox_tools.ITEMS_TOOL, {"section": "signatures", "pid": 73}),
         (sandbox_tools.ITEMS_TOOL, {"section": "signatures", "contains": "wrote"}),
         (sandbox_tools.ITEMS_TOOL, {"section": "signatures", "ids": "sig:0 sig:1 sig:2"}),
     ]
@@ -166,8 +166,8 @@ def test_the_writer_writes_no_key_beyond_its_declaration() -> None:
 
     indicators = sandbox_tools.SignatureIndicators(_Container().sandbox_report, TRIAGE)
     every = {
-        PROCESS: "84",
-        TARGET: "86",
+        PROCESS: "71",
+        TARGET: "73",
         EVENT: "WriteProcessMemory",
         DESCRIPTION: "wrote into another process",
         VALUES: {"domain": "relay-beta-1a2b.top"},

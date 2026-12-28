@@ -151,7 +151,7 @@ FORMS: list[tuple[str, str, str, str, dict[str, Any], tuple[str, ...], tuple[str
     (
         "listing with a long why, mentioners",
         "ip",
-        "20.74.46.118",
+        "45.33.32.24",
         "sandbox",
         {"unattributed": LONG_WHY, "listed_by": LISTER, "mentioned_by": MENTIONERS},
         (LONG_WHY, S.JUDGE_DID_NOT_KEEP),
@@ -160,7 +160,7 @@ FORMS: list[tuple[str, str, str, str, dict[str, Any], tuple[str, ...], tuple[str
     (
         "listing with a short why",
         "ip",
-        "172.217.76.94",
+        "45.33.32.94",
         "sandbox",
         {"unattributed": S.FLOW_NOT_PLACED, "listed_by": LISTER},
         (S.FLOW_NOT_PLACED, S.JUDGE_DID_NOT_KEEP),
@@ -169,7 +169,7 @@ FORMS: list[tuple[str, str, str, str, dict[str, Any], tuple[str, ...], tuple[str
     (
         "unlisted, mentioned",
         "ip",
-        "172.217.76.95",
+        "45.33.32.95",
         "sandbox",
         {"unattributed": S.FLOW_NOT_PLACED, "mentioned_by": MENTIONERS},
         (S.FLOW_NOT_PLACED, S.NO_MODEL_KEPT),
@@ -770,7 +770,7 @@ class TestTheRestatement:
     @pytest.mark.parametrize("why", [LINEAGE, THREE_LEVELS], ids=["two levels", "three levels"])
     def test_a_bracket_inside_a_bracket_of_a_state_is_part_of_it(self, how: str, why: str) -> None:
         answer = S.not_kept_reason(why)
-        value = "fd.api.iris.microsoft.com"
+        value = "cards.api.tiles.example.net"
         sentence = f"The sample reaches {value}{self._written(how, answer_state(answer))}"
 
         assert str(answer_state(answer)).endswith(f"), and {S.NO_MODEL_KEPT}")

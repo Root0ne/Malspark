@@ -108,9 +108,10 @@ that changed them is checked by the changed ones, or not at all.
    release criteria have a release to point at.
 2. Sign in at <https://www.bestpractices.dev/> with GitHub, choose *Get your
    badge now*, and enter `https://github.com/Root0ne/Malspark`.
-3. Fill in the passing form from `docs/bestpractices-answers.md`, answer the
-   two developer-knowledge criteria yourself, and submit. A criterion marked
-   *Unmet* there stays unmet until the change it names is made.
+3. The form proposes the answers of `.bestpractices.json`, which are those of
+   `docs/bestpractices-answers.md`. Check them, give the ones marked *Owner's
+   answer* there yourself, and submit. A criterion marked *Unmet* there stays
+   unmet until the change it names is made.
 4. Add the badge to the README (the line the badge page gives, with the
    project's number).
 
