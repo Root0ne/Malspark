@@ -72,14 +72,13 @@ COMPOSED: tuple[str, ...] = tuple(SECTION_PLACES)
 
 # What the rehearsal sample's report holds, measured on the default profile:
 # the sections it writes with content, the two the stub leaves empty because
-# the sample holds nothing for them, and the four whose evidence the product's
-# own bundling finds empty. A section may be excused only from its own list,
+# the sample holds nothing for them, and the four the product's own opening rule
+# finds nothing to say in. A section may be excused only from its own list,
 # and in a run with no fault every section of the first list is written.
 WRITTEN_SECTIONS = frozenset(
     {
         "introduction",
         "execution_flow",
-        "string_resolution",
         "command_and_control",
         "payloads",
         "configuration",
@@ -91,7 +90,12 @@ WRITTEN_SECTIONS = frozenset(
 )
 EMPTY_ON_PURPOSE = frozenset({"encryption_scheme", "ransom_note"})
 EVIDENCE_EMPTY = frozenset(
-    {"packing_obfuscation", "discovery", "persistence_detail", "evasion_antiforensics"}
+    {
+        "packing_obfuscation",
+        "discovery",
+        "persistence_detail",
+        "evasion_antiforensics",
+    }
 )
 # The scenarios with no fault in the model's answers: every section of
 # ``WRITTEN_SECTIONS`` is written in them, never marked.
@@ -256,12 +260,19 @@ def _measured_empty(record: RunRecord, section: str) -> bool:
     a crypto-finding kind (``evidence_bundles.is_crypto_finding``), and no
     claim in force holding one of the section's keywords anywhere in its
     words (the substring rule, wider than the product's word rule, so a
-    claim the product's matcher misses is never excused). Any other section
-    is read by :data:`EVIDENCE_EMPTY` alone.
+    claim the product's matcher misses is never excused). The payload section
+    is so where the report holds no written or carved file and no claim speaks
+    of one by the same rule, and the string resolution section where no answer
+    recovered a text or a name and no claim speaks of one. Any other section is
+    read by :data:`EVIDENCE_EMPTY` alone.
     """
+    if section == "string_resolution":
+        return not _recovered_a_text(record.malware_report) and not _spoken_of(record, section)
+    if section == "payloads":
+        return not _holds_a_file(record.malware_report) and not _spoken_of(record, section)
     if section != "encryption_scheme":
         return False
-    from malspark.reporting.evidence_bundles import is_crypto_finding, section_keywords
+    from malspark.reporting.evidence_bundles import is_crypto_finding
     from malspark.reporting.models import EvidenceIndexRow
 
     report = record.malware_report
@@ -278,13 +289,60 @@ def _measured_empty(record: RunRecord, section: str) -> bool:
             return False
         if is_crypto_finding(row):
             return False
+    return not _spoken_of(record, section)
+
+
+def _spoken_of(record: RunRecord, section: str) -> bool:
+    """Whether a claim in force holds one of the section's keywords anywhere in its words."""
+    from malspark.reporting.evidence_bundles import section_keywords
+
     keywords = section_keywords(section)
-    for claims in record.claims_in_force.values():
-        for claim in claims:
-            lowered = str(claim).lower()
-            if any(keyword in lowered for keyword in keywords):
-                return False
-    return True
+    return any(
+        keyword in str(claim).lower()
+        for claims in record.claims_in_force.values()
+        for claim in claims
+        for keyword in keywords
+    )
+
+
+def _recovered_a_text(report: dict[str, Any]) -> bool:
+    """Whether the stored report holds a text or an API name a tool recovered from hidden form.
+
+    Read from the record of recovered values, the count of names resolved at run time and the
+    rows a recovering kind's answers gave the report; an answer's block of counts is no text.
+    """
+    from malspark.reporting.models import EvidenceIndexRow
+    from malspark.reporting.tool_kinds import kind_of
+
+    if (report.get("emulated_strings") or {}).get("values"):
+        return True
+    if (report.get("static") or {}).get("api_capabilities_resolved"):
+        return True
+    recovering = set()
+    for raw in report.get("evidence_index") or []:
+        try:
+            row = EvidenceIndexRow.model_validate(raw)
+        except ValueError:
+            # A row the report model cannot read is not known to hold nothing.
+            return True
+        if row.ok and kind_of(row) in ("emulated_strings", "decoded_strings"):
+            recovering.add(row.id)
+    return any(
+        section.get("kind") != "kv"
+        and bool(section.get("rows") or section.get("items"))
+        and bool(section.get("evidence_ids"))
+        and recovering.issuperset(section["evidence_ids"])
+        for section in report.get("sections") or []
+    )
+
+
+def _holds_a_file(report: dict[str, Any]) -> bool:
+    """Whether the stored report holds a file the sample carries or the sandbox saw written."""
+    embedded = (report.get("static") or {}).get("embedded_resources") or []
+    operations = (report.get("dynamic") or {}).get("file_operations") or []
+    return any(row.get("carved") for row in embedded) or any(
+        op.get("operation") == "write" for op in operations
+    )
 
 
 def section_statuses(record: RunRecord) -> dict[str, str]:
@@ -463,12 +521,13 @@ def _check_sections(record: RunRecord) -> Check:
             if statuses[s] != "written"
         ]
     else:
-        # A section lost is already named; one marked must be one the fault reaches.
+        # A section lost is already named; one marked must be one the fault reaches. One not
+        # asked was measured empty: an analyst's lost answer takes the claim it stood on.
         reaches = FAULT_REACHES.get(record.scenario, frozenset())
         lost += [
             f"{s} ({status}, which the {record.scenario} fault cannot cause)"
             for s, status in statuses.items()
-            if not status.startswith("LOST")
+            if not status.startswith(("LOST", "not asked"))
             and s not in reaches
             and (s in WRITTEN_SECTIONS and status != "written" or status == "marked not written")
         ]

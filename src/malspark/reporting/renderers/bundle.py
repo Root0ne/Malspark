@@ -35,6 +35,7 @@ from malspark.reporting.renderers.markdown import (
     _appendix_heading,
     _inline_safe,
     _item,
+    heading_under,
     report_title,
     stored_report_id,
 )
@@ -130,6 +131,11 @@ def _unindexed(report: MalwareReport, notes: list[CitationNote]) -> list[str]:
     return list(dict.fromkeys(i for note in notes for i in note_ids(note) if i not in indexed))
 
 
+def _noted_section(note: CitationNote, report: MalwareReport) -> str:
+    """The heading, as the analyst report prints it, of the section ``note`` stands in."""
+    return heading_under(SECTION_TITLES.get(note.section, note.section), report)
+
+
 def _notes_section(report: MalwareReport, notes: list[CitationNote], uncited: int = 0) -> str:
     """Each note with its ids linked to the index; an id the index does not hold, said so;
     the notes numbered for a passage the analyst report does not print, counted."""
@@ -160,7 +166,7 @@ def _notes_section(report: MalwareReport, notes: list[CitationNote], uncited: in
     for note in notes:
         # An id no entry carries is the cited text as written, by the inline rule.
         ids = ", ".join(f"[{i}](#{i})" if i in indexed else _inline_safe(i) for i in note_ids(note))
-        section = SECTION_TITLES.get(note.section, note.section)
+        section = _noted_section(note, report)
         lines.append(_item(f"**Note {note.number}** ({section}): {ids}"))
     if uncited:
         lines.extend(["", left])
@@ -205,7 +211,7 @@ def bundle_json(report: MalwareReport) -> str:
             {
                 "number": note.number,
                 "anchor": f"cite-{note.number}",
-                "section": SECTION_TITLES.get(note.section, note.section),
+                "section": _noted_section(note, report),
                 "evidence_ids": note_ids(note),
             }
             for note in notes

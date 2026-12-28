@@ -172,7 +172,7 @@ class TestNarrativeOutputSchema:
         assert "at least 120 characters" in _SYSTEM_PROMPT
         assert "at least 120 characters" in EXPECTED_OBJECT
         assert "at least two objects" in _SYSTEM_PROMPT
-        assert "at least three entries" in _SYSTEM_PROMPT
+        assert "at least three" not in _SYSTEM_PROMPT
 
     def test_two_good_key_findings_are_kept(self) -> None:
         """Two findings are a whole answer; the lower bound is what the schema keeps."""

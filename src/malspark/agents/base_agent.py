@@ -7509,9 +7509,11 @@ class BaseAnalyst(BudgetMeter, ABC):
             seeded_repeat_guard,
         )
         from malspark.agents.image_range import ImageRangeReader
+        from malspark.agents.import_names import ImportTableReader
 
         # Read again only when the run's entries grew (``ImageRangeReader``).
         image_range = ImageRangeReader()
+        import_table = ImportTableReader()
 
         # An agent built outside a container has no counter attached, and one
         # per loop would issue ``ev_0001`` twice to the same buffer. It keeps
@@ -7639,6 +7641,16 @@ class BaseAnalyst(BudgetMeter, ABC):
                 [*(getattr(self, "_evidence_entries", None) or ()), *recorder.entries],
             ),
             earlier=lambda: list(getattr(self, "_evidence_entries", None) or ()),
+            # What the sample's import table says of an answer's names, by the same entries.
+            imports=lambda entry, text: import_table.note(
+                [
+                    *(getattr(self, "pack_entries", None) or ()),
+                    *(getattr(self, "_evidence_entries", None) or ()),
+                    *recorder.entries,
+                ],
+                entry,
+                text,
+            ),
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)

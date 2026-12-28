@@ -521,15 +521,15 @@ class TestThePassLinesTakeNoRoomFromEarlierLines:
 
 
 def _full_budget(earlier: list[Any], start: int, with_addresses: bool = False) -> int:
-    """A budget near ``start`` at which the earlier lines leave no room for a trailer or a line.
+    """A budget near ``start`` at which the earlier lines leave no room for a trailer or a new line.
 
     ``with_addresses``: one at which capa's line shows four addresses a rule or more.
     """
-    # A line of one of the later passes is shorter than the trailer.
-    trailer = min(len(triage_pack._left_out(2)) + 1, 78)
+    added = render_pack(_synthetic_pack(), 0).splitlines()[len(earlier) :]
+    least = min(len(line) for line in (triage_pack._left_out(2), *added)) + 1
     for budget in range(start, start - 400, -1):
         text = render_pack(earlier, budget)
-        if budget - len(text) >= trailer:
+        if budget - len(text) >= least:
             continue
         if with_addresses and "0x1003" not in text.splitlines()[1]:
             continue

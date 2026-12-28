@@ -25,7 +25,7 @@ from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity,
 
 NARRATIVE_NAME = "NarrativeAgent.generate.<locals>.<lambda>"
 QUESTION_NAME = "answer_questions.<locals>.<lambda>"
-NARRATIVE_NAMES = [NARRATIVE_NAME] * 8 + ["technique_name_violations"] + [NARRATIVE_NAME] * 2
+NARRATIVE_NAMES = [NARRATIVE_NAME] * 8 + ["technique_name_violations"] + [NARRATIVE_NAME] * 3
 QUESTION_NAMES = [QUESTION_NAME] * 6
 
 

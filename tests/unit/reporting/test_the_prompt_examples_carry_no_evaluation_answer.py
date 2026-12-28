@@ -311,13 +311,14 @@ from malspark.reporting.models import (
     TTPMapping,
 )
 from malspark.reporting.narrative_agent import (
-    _SYSTEM_PROMPT,
+    BENIGN_EXAMPLE_OBJECT,
     CLAIMS_IN_FORCE_HEADING,
     EXAMPLE_OBJECT,
     EXPECTED_OBJECT,
     PublishedAnswers,
     build_prompt_text,
     support_note,
+    system_prompts,
 )
 from malspark.reporting.renderers.markdown import analyst_list_note
 from malspark.reporting.renderers.stix_renderer import (
@@ -715,7 +716,11 @@ def _function_index_text() -> str:
     )
 
 
-EXAMPLES: dict[str, str] = {"narrative": EXAMPLE_OBJECT, **_EXAMPLES}
+EXAMPLES: dict[str, str] = {
+    "narrative": EXAMPLE_OBJECT,
+    "narrative, benign": BENIGN_EXAMPLE_OBJECT,
+    **_EXAMPLES,
+}
 
 
 class _StampedTool:
@@ -1301,7 +1306,7 @@ class _SplitRows:
 PROMPTS: dict[str, str] = {
     "example team document prompts": _TEAM_DOCUMENT_PROMPTS,
     "narrative contract": EXPECTED_OBJECT,
-    "narrative system prompt": _SYSTEM_PROMPT,
+    "narrative system prompt": " ".join(system_prompts()),
     "composer system prompt": _SYSTEM,
     **{f"composer instruction {name}": text for name, text in _INSTRUCTIONS.items()},
     "composer section titles": " ".join(_PROSE_SECTIONS.values()),

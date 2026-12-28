@@ -31,6 +31,7 @@ from bisect import bisect_right
 from collections.abc import Callable, Iterable, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from malspark.core.logger import logger
@@ -68,6 +69,7 @@ from malspark.reporting.renderers.markdown import (
     _NETWORK_KINDS,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    NO_ACTION_RECOMMENDED,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
     _code_span,
@@ -111,11 +113,13 @@ from malspark.reporting.renderers.markdown import (
     confidence_word,
     dropped_by,
     dropped_size_cell,
+    heading_under,
     inside_a_token_kept,
     is_carve_note,
     judge_cut_note,
     lost_tools_sentence,
     not_started_by_the_sample_line,
+    recommends_nothing,
     report_title,
     signed_words,
     started_by_the_sample,
@@ -806,17 +810,24 @@ def _subheading(number: str, title: str) -> str:
     return f"### {number} {_one_line(title)}"
 
 
-def _behind(key: str, keep: Callable[[str], str], *, absent: tuple[str, ...] = ()) -> str:
+def _behind(
+    key: str,
+    keep: Callable[[str], str],
+    *,
+    absent: tuple[str, ...] = (),
+    titled: Callable[[str], str] = str,
+) -> str:
     """The line a section ends with: the bundle's sections behind it, linked.
 
     Each title is one the bundle always prints (a numbered section or
     subsection prints a line when it has nothing); ``absent`` names one it
-    does not print for this report. Each link is set aside from the closing
+    does not print for this report, and ``titled`` gives a title as this
+    report's verdict words it. Each link is set aside from the closing
     pass by ``keep``, as a note marker is.
     """
     links = ", ".join(
         keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
-        for title in _BEHIND.get(key, ())
+        for title in map(titled, _BEHIND.get(key, ()))
         if title not in absent
     )
     return f"_In the evidence bundle: {links}._" if links else ""
@@ -1995,6 +2006,7 @@ class _Analyst:
         def numbered() -> str:
             return f"5.{next(number)}"
 
+        titled = partial(heading_under, report=report)
         if report.capabilities_narrative:
             body = [self._prose(p) + "\n" for p in report.capabilities_narrative if p.strip()]
             blocks.extend(self._subsection(numbered(), "Overview", [], body))
@@ -2006,7 +2018,7 @@ class _Analyst:
         if any(sub is not None and sub.body.strip() for sub in prose) or cipher:
             blocks.extend(
                 self._subsection(
-                    numbered(), "Packing, obfuscation and anti-analysis", prose, cipher
+                    numbered(), titled("Packing, obfuscation and anti-analysis"), prose, cipher
                 )
             )
         if ta is not None and ta.string_resolution is not None:
@@ -2018,16 +2030,16 @@ class _Analyst:
         persistence = self._persistence()
         prose = [ta.persistence_detail] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or persistence:
-            blocks.extend(self._subsection(numbered(), "Persistence", prose, persistence))
+            blocks.extend(self._subsection(numbered(), titled("Persistence"), prose, persistence))
         commands = self._commands_started()
         prose = [ta.discovery] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or commands:
-            blocks.extend(self._subsection(numbered(), "Discovery", prose, commands))
+            blocks.extend(self._subsection(numbered(), titled("Discovery"), prose, commands))
         payloads = self._payloads()
         prose = [ta.payloads] if ta else []
         if any(sub is not None and sub.body.strip() for sub in prose) or payloads:
             blocks.extend(
-                self._subsection(numbered(), "Payloads and dropped files", prose, payloads)
+                self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
         if ta is not None:
             ransomware = _states_ransomware(report)
@@ -2237,7 +2249,9 @@ class _Analyst:
                 )
                 body.extend([_left_out_rows(carried, len(out_flags) - carried, "flag row"), ""])
             blocks.extend([_subheading("6.3", "Commands"), "", *body])
-        lines = [_heading(6, "Command and control"), ""]
+
+        titled = partial(heading_under, report=self.ctx.report)
+        lines = [_heading(6, titled("Command and control")), ""]
         lines.extend(
             blocks
             or [
@@ -2245,7 +2259,7 @@ class _Analyst:
                 "",
             ]
         )
-        return "\n".join([*lines, _behind("c2", self.ctx.keep)])
+        return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
 
     def _channels(self) -> list[str]:
         channels = self.report.c2_channels
@@ -2775,7 +2789,11 @@ class _Analyst:
         recs = self.report.defensive_recommendations
         lines = [_heading(9, "Recommendations"), ""]
         if not recs:
-            lines.append("The report model gave no recommendation in this run.")
+            lines.append(
+                NO_ACTION_RECOMMENDED
+                if recommends_nothing(self.report)
+                else "The report model gave no recommendation in this run."
+            )
         else:
             lines.extend([_row("Priority", "Category", "Action", "Rationale", "Technique")])
             lines.append(_divider(5))

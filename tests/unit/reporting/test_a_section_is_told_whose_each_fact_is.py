@@ -19,6 +19,7 @@ from malspark.reporting.composer import (
     JUDGED_FACTS_HEADING,
     LISTED_FACTS_HEADING,
     RECORD_FACTS_HEADING,
+    RULE_FACTS_HEADING,
     _bundle_text,
     section_bundle,
 )
@@ -28,6 +29,7 @@ from malspark.reporting.evidence_bundles import (
     LISTED_FACTS,
     READ_FACTS,
     RECORD_FACTS,
+    RULE_FACTS,
     SECTIONS,
     bundle_for,
     is_empty,
@@ -57,7 +59,13 @@ from malspark.reporting.models import (
 )
 
 READ_HEADING = "DETERMINISTIC FACTS:"
-HEADINGS = (READ_HEADING, JUDGED_FACTS_HEADING, LISTED_FACTS_HEADING, RECORD_FACTS_HEADING)
+HEADINGS = (
+    READ_HEADING,
+    JUDGED_FACTS_HEADING,
+    LISTED_FACTS_HEADING,
+    RULE_FACTS_HEADING,
+    RECORD_FACTS_HEADING,
+)
 EVERY_SECTION = (*SECTIONS, "host_identifiers", *ANALYST_SECTIONS)
 SEEN, LISTED = "seen.example", "listed.example"
 
@@ -201,7 +209,8 @@ class TestEveryFactIsSorted:
             for section in EVERY_SECTION
             for key in section_bundle(section, report, None)["facts"]
         }
-        groups = (READ_FACTS | {CODE_AROUND_FACT}, JUDGED_FACTS, LISTED_FACTS, RECORD_FACTS)
+        read = READ_FACTS | {CODE_AROUND_FACT}
+        groups = (read, JUDGED_FACTS, LISTED_FACTS, frozenset(RULE_FACTS), RECORD_FACTS)
         every = frozenset().union(*groups)
         assert sum(map(len, groups)) == len(every)
         assert shown == every, "sort a new fact by whose it is, and take a gone one out"
@@ -213,6 +222,9 @@ class TestEveryFactIsSorted:
             assert held.get(READ_HEADING, {}).keys() <= READ_FACTS | {CODE_AROUND_FACT}
             assert held.get(JUDGED_FACTS_HEADING, {}).keys() <= JUDGED_FACTS
             assert held.get(LISTED_FACTS_HEADING, {}).keys() <= LISTED_FACTS
+            # Below them stands what the run decided of each technique they name.
+            tagged = held.get(RULE_FACTS_HEADING, {}).keys()
+            assert {key for key in tagged if not key.startswith("T1")} <= set(RULE_FACTS)
             assert held.get(RECORD_FACTS_HEADING, {}).keys() <= RECORD_FACTS
 
     def test_a_fact_nobody_sorted_is_the_record_s_and_no_parser_s(self) -> None:
