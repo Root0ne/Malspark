@@ -993,9 +993,10 @@ class TechniqueDecision(_SpecConformantModel):
     # The ledger entry a keep names and the row of it, copied by the judge as it
     # wrote it: never printed as the entry's own text. A keep whose row fails the
     # check (``extractors.act_rows``) keeps the judge's words and carries the
-    # check's code and finding; one that stands on an entry its row was not found
-    # in as quoted carries the finding alone. Each is left out of the serialised
-    # decision when empty, so one written before it existed dumps as it did.
+    # check's code and finding; one that stands on a row the check could not
+    # settle (its place in the entry, or its kind) carries the finding alone. Each
+    # is left out of the serialised decision when empty, so one written before it
+    # existed dumps as it did.
     evidence_id: str = Field(default="", exclude_if=lambda value: not value)
     row: str = Field(default="", exclude_if=lambda value: not value)
     declined_by_check: str = Field(default="", exclude_if=lambda value: not value)
@@ -1080,9 +1081,13 @@ class TechniqueReview(_SpecConformantModel):
     # out is not published. A review written before the question asked for one
     # says nothing here, dumps as it did, and its keeps stay published.
     rows_asked: bool = Field(default=False, exclude_if=lambda value: not value)
-    # For a question that had no answer at all, the techniques no entry cited
-    # for which holds a row that can show an act: those are not published, and
-    # the others are, marked as not confirmed.
+    # The techniques whose decision could not be read out of an answer that was
+    # cut at the output limit or whose JSON is broken: each stands as one of a
+    # question that had no answer, never as one the judge left out.
+    unread: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # Of the techniques the question had no answer for, or none that could be
+    # read, the ones no entry cited for which holds a row that can show an act:
+    # those are not published, and the others are, marked as not confirmed.
     without_a_row: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
     def decision_for(self, technique_id: str) -> TechniqueDecision | CheckedDecision | None:

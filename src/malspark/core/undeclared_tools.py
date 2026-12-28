@@ -37,6 +37,10 @@ DECOMPILE_KINDS: frozenset[str] = frozenset({"decompile", "decompile_batch", "de
 CODE_LISTING_KINDS: frozenset[str] = frozenset(
     {"disassembly", "byte_disassembly", "function_disassembly"}
 )
+# A tool whose answer is the source text of a document or a script: its macros,
+# its links that run a command, a script made readable. Code as the ones above
+# are, though no routine of a program.
+SOURCE_TEXT_KINDS: frozenset[str] = frozenset({"vba_macros", "dde_links", "deobfuscated_script"})
 FUNCTION_LISTING_KINDS: frozenset[str] = frozenset({"function_disassembly"})
 # A tool whose one call reads one whole function: decompiled, or as
 # instructions. A batch, a refresh and a byte range are not.
@@ -817,6 +821,43 @@ def holds_code(text: Any) -> bool:
     if "{" in said and _CALL_SHAPE_RE.search(said) and _STATEMENT_END_RE.search(said):
         return True
     return sum(1 for _ in zip(range(2), _ASM_LINE_RE.finditer(said), strict=False)) >= 2
+
+
+# A line only a program's source writes, in the languages documents and
+# scripts are written in: a declaration, an assignment to a variable of the
+# language's own spelling, a call of its own form. Each anchored to its line.
+_SOURCE_LINE_RE = re.compile(
+    r"^[ \t]*(?:"
+    # Basic: a routine, its end, an object made, a declared variable.
+    r"(?:(?:public|private|friend)[ \t]+)?(?:static[ \t]+)?(?:sub|function)[ \t]+\w+[ \t]*\("
+    r"|end[ \t]+(?:sub|function)\b|set[ \t]+\w+[ \t]*=[ \t]*\w|dim[ \t]+\w+"
+    r"|(?:\w+[ \t]*=[ \t]*)?(?:createobject|getobject)[ \t]*\("
+    # PowerShell: a variable set, a cmdlet with an argument.
+    r"|\$[\w:]+[ \t]*[+]?=[ \t]*\S|(?:[\w$]+[ \t]*=[ \t]*)?"
+    r"(?:invoke|new|get|set|start|stop|add|remove|import|write|out|copy|move)-[a-z]{3,}"
+    r"[ \t]+[-$\"'\w(]"
+    # A shell: the interpreter's line, a test, the end of a block, a variable exported.
+    r"|\#!/\S|if[ \t]+\[|then$|fi$|done$|esac$|export[ \t]+\w+="
+    # Python and JavaScript.
+    r"|import[ \t]+\w+(?:\.\w+)*$|from[ \t]+[\w.]+[ \t]+import[ \t]|def[ \t]+\w+\("
+    r"|class[ \t]+\w+.{0,80}:$"
+    r"|(?:var|let|const)[ \t]+\w+[ \t]*=|async[ \t]+function\b|function[ \t]*\w*\("
+    # Smali.
+    r"|\.(?:method|end[ \t]+method|class|super|locals|registers)\b"
+    r"|invoke-(?:virtual|static|direct|super|interface)(?:/range)?[ \t]*\{|const-string[ \t]"
+    r")",
+    re.MULTILINE | re.IGNORECASE,
+)
+
+
+def holds_source(text: Any) -> bool:
+    """Whether ``text`` reads as the source of a macro or a script: two lines only source has.
+
+    One is enough where the text is one line. Linear in the text.
+    """
+    said = str(text or "").strip()
+    lines = sum(1 for _ in zip(range(2), _SOURCE_LINE_RE.finditer(said), strict=False))
+    return lines >= (2 if "\n" in said else 1)
 
 
 # Where a JSON object's string field opens: its name, a colon, a quote.

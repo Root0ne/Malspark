@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**140 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**141 codes in 13 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -1034,6 +1034,16 @@ No comment of its own names its meaning; the comment over the group of constants
 - **Raised at** nothing: kept for stored runs, as `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES` says
 - **Listed in** `malspark.reporting.renderers.stix_renderer:LEGACY_UNPUBLISHABLE_CODES`
 - **Docs** [Renderings and the indicator export](/docs/architecture/report-export/)
+
+## technique
+
+### `technique.no_row_shows_it`
+
+The code of the check that a kept or mapped technique names a row that can show an act, as the judge's answer keeps it (`TechniqueDecision`).
+
+- **Raised at** `malspark.extractors.capability_matrix:_settled_row`
+- **Constant** `malspark.extractors.act_rows:NO_ROW_CODE`
+- **Docs** [Report assembly](/docs/architecture/reporting/)
 
 ## tool
 

@@ -1309,11 +1309,12 @@ def _stored_review(run: _Run) -> Any:
     """
     from malspark.extractors.act_rows import NO_ROW_CODE
     from malspark.schemas.isr_models import (
+        JUDGE_ANSWER_UNREAD_NOTE,
         JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
         JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
-        JUDGE_ROW_NOT_FOUND,
         JUDGE_ROW_NOTE,
         NO_ANSWER_AND_NO_ROW_REASON,
+        UNREAD_ANSWER_AND_NO_ROW_REASON,
         is_judge_unconfirmed,
         judge_dropped_reason,
         judge_kept_note,
@@ -1328,6 +1329,7 @@ def _stored_review(run: _Run) -> Any:
     decisions: list[Any] = []
     checked: list[Any] = []
     without_a_row: list[str] = []
+    unread: list[str] = []
     unconfirmed = False
     # Whether any cell says what only a question that asked for the row decides.
     rows_asked = False
@@ -1358,9 +1360,11 @@ def _stored_review(run: _Run) -> Any:
             asked.append(tid)
             rows_asked = True
             continue
-        if not_published == NO_ANSWER_AND_NO_ROW_REASON:
+        if not_published in (NO_ANSWER_AND_NO_ROW_REASON, UNREAD_ANSWER_AND_NO_ROW_REASON):
             asked.append(tid)
             without_a_row.append(tid)
+            if not_published == UNREAD_ANSWER_AND_NO_ROW_REASON:
+                unread.append(tid)
             rows_asked = True
             continue
         if not_published.startswith(JUDGE_MAPPED_WITHOUT_A_ROW_MARKER):
@@ -1382,8 +1386,7 @@ def _stored_review(run: _Run) -> Any:
         if kept_note is not None:
             asked.append(tid)
             refused = not_published.startswith(JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
-            entry_id = row_note[len(JUDGE_ROW_NOTE) :].removesuffix(JUDGE_ROW_NOT_FOUND)
-            finding = "not found as quoted" if row_note.endswith(JUDGE_ROW_NOT_FOUND) else ""
+            entry_id, _, finding = row_note[len(JUDGE_ROW_NOTE) :].partition(", ")
             if refused:
                 finding = _reason_after(not_published, JUDGE_KEPT_WITHOUT_A_ROW_MARKER)
             rows_asked = rows_asked or refused or bool(row_note)
@@ -1399,7 +1402,11 @@ def _stored_review(run: _Run) -> Any:
             )
         elif is_judge_unconfirmed(str(cell.get("note") or "")):
             asked.append(tid)
-            unconfirmed = True
+            if JUDGE_ANSWER_UNREAD_NOTE in notes:
+                unread.append(tid)
+                rows_asked = True
+            else:
+                unconfirmed = True
     if not asked:
         return None
     run.name(
@@ -1414,10 +1421,12 @@ def _stored_review(run: _Run) -> Any:
         checked_decisions=checked,
         rows_asked=rows_asked,
         without_a_row=without_a_row,
+        unread=unread,
         # A technique published unconfirmed beside one the row check decided is
-        # one of a question that had no answer at all.
+        # one of a question that had no answer at all, unless its row says that
+        # the answer could not be read for it.
         unanswered="read back from the stored matrix"
-        if without_a_row or (rows_asked and unconfirmed)
+        if set(without_a_row) - set(unread) or (rows_asked and unconfirmed)
         else None,
     )
 

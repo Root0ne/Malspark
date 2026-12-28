@@ -298,6 +298,14 @@ NO_ANSWER_AND_NO_ROW_REASON = (
     "not confirmed: the question to the judge had no answer, and no entry cited for it "
     "holds a row that can show the act"
 )
+# The same of a technique for which the judge's answer could not be read: it was cut at the
+# output limit, or its JSON was broken there.
+UNREAD_ANSWER_AND_NO_ROW_REASON = (
+    "not confirmed: the judge's answer could not be read for it, and no entry cited for it "
+    "holds a row that can show the act"
+)
+# What the row of such a technique says that is published, before the unconfirmed marker.
+JUDGE_ANSWER_UNREAD_NOTE = "the judge's answer could not be read for it"
 
 
 def judge_without_a_row_reason(decision: str, finding: str) -> str:
@@ -311,7 +319,8 @@ def judge_without_a_row_reason(decision: str, finding: str) -> str:
 
 def is_judge_without_a_row(not_published: str) -> bool:
     """Whether a matrix row's ``not_published`` says no row that shows the act was named:
-    :func:`judge_without_a_row_reason`'s, or :data:`NO_ANSWER_AND_NO_ROW_REASON`."""
+    :func:`judge_without_a_row_reason`'s, or one of the two of an answer that is missing or
+    could not be read."""
     return (
         str(not_published or "")
         .strip()
@@ -320,20 +329,23 @@ def is_judge_without_a_row(not_published: str) -> bool:
                 JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
                 JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
                 NO_ANSWER_AND_NO_ROW_REASON,
+                UNREAD_ANSWER_AND_NO_ROW_REASON,
             )
         )
     )
 
 
 # How the note on a kept or mapped technique names the entry whose row the judge copied, and
-# what follows where the entry does not hold the row as copied.
+# what follows where the check could not settle all of that row.
 JUDGE_ROW_NOTE = "the judge names a row of "
-JUDGE_ROW_NOT_FOUND = ", which was not found there as quoted"
+ROW_NOT_FOUND = "which was not found there as quoted"
+ROW_SHORTENED = "which was not found there: the entry is stored shortened"
+ROW_KIND_UNREAD = "whose kind could not be settled"
 
 
-def judge_row_note(entry_id: str, found: bool = True) -> str:
+def judge_row_note(entry_id: str, finding: str = "") -> str:
     """The note naming the entry a kept or mapped technique's row is of, never the row's text."""
-    return f"{JUDGE_ROW_NOTE}{entry_id}{'' if found else JUDGE_ROW_NOT_FOUND}"
+    return f"{JUDGE_ROW_NOTE}{entry_id}{f', {finding}' if finding else ''}"
 
 
 def is_judge_dropped(not_published: str) -> bool:

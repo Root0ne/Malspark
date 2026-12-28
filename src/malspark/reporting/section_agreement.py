@@ -317,6 +317,7 @@ from malspark.schemas.isr_models import (
     JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
     JUDGE_NOT_ANSWERED_MARKER,
     NO_ANSWER_AND_NO_ROW_REASON,
+    UNREAD_ANSWER_AND_NO_ROW_REASON,
 )
 from malspark.utils.sentence_cut import left_out_span
 from malspark.utils.written_forms import pack_escaped, pack_reads
@@ -8165,6 +8166,7 @@ def _names_no_row(text: str) -> bool:
             JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
             JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
             NO_ANSWER_AND_NO_ROW_REASON,
+            UNREAD_ANSWER_AND_NO_ROW_REASON,
         )
     )
 

@@ -56,9 +56,11 @@ from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
     CAPABILITY_NOTE_JOINER,
+    JUDGE_ANSWER_UNREAD_NOTE,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     NO_ANSWER_AND_NO_ROW_REASON,
+    UNREAD_ANSWER_AND_NO_ROW_REASON,
     beside_note,
     carried_marker,
     failed_calls_marker,
@@ -279,13 +281,19 @@ def build_capability_matrix(
         # technique included, since the judge is the check that asked about
         # it — on the row its answer names, and one it left out of an answer to
         # a question that asked for that row is not published. One it gave no
-        # answer for at all is what it would have been without the question,
-        # marked as not confirmed, unless nothing cited for it can show an act.
+        # answer for at all, or none that could be read, is what it would have
+        # been without the question, marked as not confirmed, unless nothing
+        # cited for it can show an act.
         asked = review is not None and tid in review.asked
         decided = review.decision_for(tid) if review is not None and asked else None
         kept = decided is not None and decided.decision == "keep" and not decided.declined_by_check
+        unread = review is not None and decided is None and tid in review.unread
         left_out = (
-            review is not None and review.rows_asked and not review.unanswered and decided is None
+            review is not None
+            and review.rows_asked
+            and not review.unanswered
+            and decided is None
+            and not unread
         )
         # The check's finding the question carried, when it was asked with one.
         undescribed = (
@@ -312,7 +320,9 @@ def build_capability_matrix(
         elif not info.get("claimed") and not kept:
             not_published = FINDING_ONLY_REASON
         elif review is not None and tid in review.without_a_row:
-            not_published = NO_ANSWER_AND_NO_ROW_REASON
+            not_published = (
+                UNREAD_ANSWER_AND_NO_ROW_REASON if unread else NO_ANSWER_AND_NO_ROW_REASON
+            )
         else:
             not_published = ""
         notes: list[str] = []
@@ -374,7 +384,7 @@ def build_capability_matrix(
         if foreign and not not_published:
             notes.append(foreign)
         row_note = (
-            judge_row_note(decided.evidence_id, not decided.check_finding)
+            judge_row_note(decided.evidence_id, decided.check_finding)
             if decided is not None and decided.evidence_id and not decided.declined_by_check
             else ""
         )
@@ -385,6 +395,7 @@ def build_capability_matrix(
             if row_note:
                 notes.append(row_note)
         elif asked and decided is None and not not_published:
+            notes.extend([JUDGE_ANSWER_UNREAD_NOTE] if unread else [])
             notes.append(JUDGE_UNCONFIRMED_TECHNIQUE_MARKER)
         if benign:
             # Decided after the notes, so the cell's notes are the ones the
@@ -1832,12 +1843,13 @@ def _lookups(ledger: Sequence[Any] | None, ids: Collection[str]) -> dict[str, se
 
 def _settled_row(decision: Any, rows: ActRows) -> dict[str, str]:
     """What the row check adds to one keep or map: nothing, a finding, or a refusal."""
+    from malspark.pipeline.validation import Violation
+
     checked = rows.check(decision.evidence_id, decision.row)
     if checked.refused:
-        return {"declined_by_check": NO_ROW_CODE, "check_finding": checked.refused}
-    if not checked.found:
-        return {"check_finding": f"the row was not found in {decision.evidence_id} as quoted"}
-    return {}
+        found = Violation(code=NO_ROW_CODE, message=checked.refused)
+        return {"declined_by_check": found.code, "check_finding": found.message}
+    return {"check_finding": checked.note} if checked.note else {}
 
 
 def settle_kept_techniques(
@@ -1871,8 +1883,8 @@ def questions_without_a_row(
 ) -> list[str]:
     """The claimed techniques of ``questions`` no cited entry of which can show an act.
 
-    Read for a question that had no answer at all: what the bundle carries
-    stands on the verdict, and is not listed.
+    Read for a question that had no answer, or none that could be read for all
+    of them: what the bundle carries stands on the verdict, and is not listed.
     """
     rows = ActRows(ledger, texts)
     carried = bundle_technique_ids(stix_output)

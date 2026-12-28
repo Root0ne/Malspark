@@ -2018,61 +2018,164 @@ def _without_reasoning(text: str) -> str:
     return _THINK_RE.sub("", str(text or ""))
 
 
-def _json_values(text: str) -> list[Any]:
-    """Every JSON array or object written in ``text``, outermost only, in order.
+def _rows_of(value: Any) -> list[dict[str, Any]]:
+    """The ``{id, decision, reason}`` objects one JSON value holds, in order.
 
-    Read with the decoder at each opening bracket, so a bracketed id in the
-    prose before the answer does not hide it; an answer that reads as none is
-    given the repo's repair pass (``utils.json_cleaner.safe_parse_json``).
+    An array of objects, an object holding one under ``decisions``, or an
+    object keyed by technique id; none for a value that is no such answer.
     """
-    import json
+    rows: list[dict[str, Any]] = []
+    if isinstance(value, dict) and isinstance(value.get("decisions"), list):
+        value = value["decisions"]
+    if isinstance(value, list):
+        rows = [row for row in value if isinstance(row, dict)]
+    elif isinstance(value, dict):
+        rows = [
+            {"id": key, **(item if isinstance(item, dict) else {"decision": item})}
+            for key, item in value.items()
+            if _TECHNIQUE_ID_RE.fullmatch(str(key).strip().replace("/", "."))
+        ]
+    if any(_TECHNIQUE_ID_RE.search(str(row.get(k) or "")) for row in rows for k in _ID_KEYS):
+        return rows
+    return []
 
+
+# The keys an answer's row object is written with (``TECHNIQUE_ANSWER_FORM``,
+# ``TECHNIQUE_MAP_FORM`` and the other names they are read under).
+_ANSWER_KEYS = (
+    r"id|technique_id|technique|decision|reason|row|line|quote"
+    r"|evidence_id|entry_id|entry|evidence_ids|evidence|entries"
+)
+# Where a row object opens: at such a key, or under its technique's id. One
+# copied inside a row's text stands behind a quotation mark or a colon.
+_ROW_START_RE = re.compile(
+    rf"(?:\"(T\d{{4}}(?:[./]\d{{3}})?)\"\s*+:\s*+)?\{{\s*+['\"](?:{_ANSWER_KEYS})['\"]\s*+:",
+    re.IGNORECASE,
+)
+# A field of a row object that does not parse: its key, after a brace or a comma.
+_ROW_FIELD_RE = re.compile(rf"[{{,]\s*+\"({_ANSWER_KEYS})\"\s*+:\s*+")
+
+
+# The escapes a field's text is read back from; a lone backslash is one.
+_ROW_ESCAPE_RE = re.compile(r'\\(["\\/nrt])')
+
+
+def _row_character(match: re.Match[str]) -> str:
+    return {"n": "\n", "r": "\r", "t": "\t"}.get(match.group(1), match.group(1))
+
+
+def _row_starts(text: str, at: int) -> list[re.Match[str]]:
+    """Where the row objects of an answer open in ``text`` from ``at`` on."""
+    starts = []
+    for match in _ROW_START_RE.finditer(text, at):
+        before = match.start() - 1
+        while before >= at and text[before] in " \t\r\n":
+            before -= 1
+        broke = "\n" in text[before + 1 : match.start()]
+        if before < at or broke or text[before] in "[{,}`":
+            starts.append(match)
+    return starts
+
+
+def _row_by_fields(segment: str) -> dict[str, Any]:
+    """The fields of a row object that does not parse, each up to where the next one opens.
+
+    A key is read where it first stands, so what a copied row holds of the
+    same name is that row's text.
+    """
+    fields: list[tuple[str, int, int]] = []
+    for match in _ROW_FIELD_RE.finditer(segment):
+        if match.group(1) not in {name for name, _at, _value in fields}:
+            fields.append((match.group(1), match.start(), match.end()))
+    row: dict[str, Any] = {}
+    for index, (name, _at, value) in enumerate(fields):
+        last = index + 1 == len(fields)
+        said = segment[value : len(segment) if last else fields[index + 1][1]].strip()
+        if last:
+            said = said.rstrip("`").rstrip().removesuffix("]").rstrip().rstrip(",").rstrip()
+            said = said.removesuffix("}").rstrip()
+        if said.startswith('"'):
+            if last and not said[1:].endswith('"') and name not in (*_ROW_KEYS, "reason"):
+                # Cut inside an id or a word: what is left of it names another.
+                continue
+            said = said[1:].removesuffix('"')
+        row[name] = _ROW_ESCAPE_RE.sub(_row_character, said).strip()
+    return row
+
+
+def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[dict[str, Any]], bool]:
+    """The row objects written in ``text`` from ``at`` on, each read by itself, and whether all parse.
+
+    One that is no JSON is read as an answer whose strings hold unescaped
+    characters (``utils.json_cleaner.safe_parse_json``), and where that has
+    more than one reading, by its fields.
+    """
     from malspark.utils.json_cleaner import safe_parse_json
 
     decoder = json.JSONDecoder()
-    values: list[Any] = []
-    index = 0
+    rows: list[dict[str, Any]] = []
+    parsed = True
+    starts = _row_starts(text, at)
+    read_to = at
+    for index, start in enumerate(starts):
+        if start.start() < read_to:
+            continue
+        last = index + 1 == len(starts)
+        brace = text.index("{", start.start())
+        row: Any = None
+        try:
+            row, read_to = decoder.raw_decode(text, brace)
+        except (ValueError, RecursionError):
+            segment = text[brace : len(text) if last else starts[index + 1].start()]
+            body = segment[: segment.rfind("}") + 1]
+            row = safe_parse_json(body, ended=not (cut and last), alone=True) if body else None
+            if not isinstance(row, dict) or not row.get("decision"):
+                row, parsed = _row_by_fields(segment), False
+        if isinstance(row, dict) and row:
+            rows.append({"id": start.group(1), **row} if start.group(1) else row)
+    return rows, parsed
+
+
+def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[dict[str, Any]], bool]:
+    """The rows a JSON answer in ``text`` states, in order, and whether it was read whole.
+
+    The last JSON value that reads as an answer (:func:`_rows_of`) is the
+    answer, fenced or bare, read with the decoder at each opening bracket, so a
+    bracketed id in the prose before it does not hide it. Where none reads, or
+    more of an answer follows it, the row objects are read one by one: one that
+    is broken, or that the output limit (``cut``) stopped, costs no other. Not
+    whole is an answer with a row that does not parse, an array that never
+    does, or one that was cut before its end.
+    """
+    from malspark.utils.json_cleaner import safe_parse_json
+
+    decoder = json.JSONDecoder()
+    found: list[dict[str, Any]] = []
+    end = index = 0
     while index < len(text):
         if text[index] not in "[{":
             index += 1
             continue
         try:
             value, after = decoder.raw_decode(text, index)
-        except ValueError:
+        except (ValueError, RecursionError):
             index += 1
             continue
-        values.append(value)
+        rows = _rows_of(value)
+        if rows:
+            found, end = rows, after
         index = after
-    if not any(isinstance(v, list | dict) and v for v in values):
-        repaired = safe_parse_json(text)
-        if repaired is not None:
-            values.append(repaired)
-    return values
-
-
-def _json_rows(text: str) -> list[dict[str, Any]]:
-    """Each ``{id, decision, reason}`` object a JSON answer in ``text`` holds, in order.
-
-    An array of objects, an object holding one under ``decisions``, or an
-    object keyed by technique id; fenced or bare. The last JSON value that
-    reads as any of these is the answer.
-    """
-    found: list[dict[str, Any]] = []
-    for value in _json_values(text):
-        rows: list[dict[str, Any]] = []
-        if isinstance(value, dict) and isinstance(value.get("decisions"), list):
-            value = value["decisions"]
-        if isinstance(value, list):
-            rows = [row for row in value if isinstance(row, dict)]
-        elif isinstance(value, dict):
-            rows = [
-                {"id": key, **(item if isinstance(item, dict) else {"decision": item})}
-                for key, item in value.items()
-                if _TECHNIQUE_ID_RE.fullmatch(str(key).strip().replace("/", "."))
-            ]
-        if any(_TECHNIQUE_ID_RE.search(str(row.get(k) or "")) for row in rows for k in _ID_KEYS):
-            found = rows
-    return found
+    starts = _row_starts(text, end)
+    if not starts:
+        if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
+            return rows, not cut
+        return found, True
+    if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
+        if len(rows) >= len(starts):
+            return rows, True
+    loose, parsed = _loose_rows(text, end, cut=cut)
+    opened = text[end : starts[0].start()].rstrip().endswith("[")
+    return [*found, *loose], parsed and not opened and not cut
 
 
 # A decision as the answer's record holds it.
@@ -2118,18 +2221,22 @@ def _row_named(row: Mapping[str, Any]) -> _Named:
     return _Named(entries[0] if entries else "", text.strip())
 
 
+def _row_technique(row: Mapping[str, Any]) -> str:
+    """The technique one JSON row names, or ``""``."""
+    for key in _ID_KEYS:
+        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
+        if match:
+            return _technique_id(match)
+    return ""
+
+
 def _row_decision(row: Mapping[str, Any]) -> tuple[str, _Decision, str] | None:
     """``(id, keep|drop, reason)`` for one JSON row, or ``None`` when it states none.
 
     The ``decision`` field is read as one whole word — keep, drop, kept or
     dropped — and anything else ("do not keep; drop") states no decision.
     """
-    tid = ""
-    for key in _ID_KEYS:
-        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
-        if match:
-            tid = _technique_id(match)
-            break
+    tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
     if not tid or word.lower() not in ("keep", "kept", "drop", "dropped"):
         return None
@@ -2211,12 +2318,7 @@ def _row_map_decision(row: Mapping[str, Any]) -> tuple[str, _MapDecision, str, l
     ``evidence_ids`` (or ``evidence``, ``entries``), never ones its reason
     writes.
     """
-    tid = ""
-    for key in _ID_KEYS:
-        match = _TECHNIQUE_ID_RE.search(str(row.get(key) or ""))
-        if match:
-            tid = _technique_id(match)
-            break
+    tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
     if not tid or word.lower() not in ("map", "mapped", "decline", "declined"):
         return None
@@ -2472,47 +2574,108 @@ def _fit_evidence(texts: dict[str, str], room: int | None) -> tuple[dict[str, st
     return shown, notice
 
 
+class TechniqueReading(NamedTuple):
+    """What one answer states: its decisions, and the asked techniques it could not be read for."""
+
+    decisions: list[Any]
+    unread: list[str]
+
+
+def _reading_of(
+    decisions: list[Any],
+    asked: Sequence[str],
+    *,
+    whole: bool,
+    unreadable: Collection[str] = (),
+    rows_asked: bool = False,
+) -> TechniqueReading:
+    """``decisions`` with the techniques whose decision could not be read told apart.
+
+    Those are the ``unreadable`` ones, which the answer names with no decision
+    that is one word, and in an answer not read ``whole`` every one it states
+    none for: it may have said one in the part that is lost. Of such an answer
+    a keep or a map that names no entry or no row, where the question asked for
+    them (``rows_asked``), is not read either.
+    """
+    if not whole and rows_asked:
+        decisions = [
+            d
+            for d in decisions
+            if d.decision not in ("keep", "map") or (d.evidence_id and d.row.strip())
+        ]
+    decided = {d.technique_id for d in decisions}
+    named = {str(tid).upper() for tid in (unreadable if whole else asked)}
+    return TechniqueReading(
+        decisions, [t for tid in asked if (t := str(tid).upper()) in named - decided]
+    )
+
+
 def read_technique_answer(
     text: str, asked: Sequence[str], mappable: Collection[str] = ()
 ) -> list[Any]:
-    """The decisions ``text`` states for the ``asked`` techniques.
+    """The decisions ``text`` states for the ``asked`` techniques (:func:`technique_reading`)."""
+    return technique_reading(text, asked, mappable).decisions
+
+
+def technique_reading(
+    text: str,
+    asked: Sequence[str],
+    mappable: Collection[str] = (),
+    *,
+    cut: bool = False,
+    rows_asked: bool = False,
+) -> TechniqueReading:
+    """The decisions ``text`` states for the ``asked`` techniques, and those it cannot be read for.
 
     A reasoning block is taken out first. A JSON answer is read when there is
-    one; otherwise each line is read on its own. The last answer for an id
-    wins, since a model restates before it concludes. Each reason is kept
-    whole, as written, and a decision with no reason has an empty one. A
-    technique that was not asked is not read. An id in ``mappable`` (a
-    checked technique) is read only as ``map`` with its entries or
-    ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
+    one, object by object where it does not parse as a whole
+    (:func:`_answer_rows`); otherwise each line is read on its own. The last
+    answer for an id wins, since a model restates before it concludes. Each
+    reason is kept whole, as written, and a decision with no reason has an
+    empty one. A technique that was not asked is not read. An id in
+    ``mappable`` (a checked technique) is read only as ``map`` with its entries
+    or ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
     other form states nothing, and the id is left undecided. The entry and row
     a keep or a map names are read beside it (``_row_named``, ``_line_named``).
+    ``cut`` says that the output limit ended the answer.
     """
     body = _without_reasoning(text)
     wanted = {str(tid).upper() for tid in asked}
     mapped = {str(tid).upper() for tid in mappable}
-    rows = _json_rows(body)
+    rows, whole = _answer_rows(body, cut=cut)
+    unreadable: set[str] = set()
+    stated = []
     if rows:
         # A JSON answer is read as JSON only: a row whose decision is not one
         # word states none, and the JSON's own lines are not read again.
-        stated = [
-            (d, _row_named(row))
-            for row in rows
-            if (d := _stated(_row_decision(row), _row_map_decision(row), mapped)) is not None
-        ]
+        for row in rows:
+            kept, map_ = _row_decision(row), _row_map_decision(row)
+            decision = _stated(kept, map_, mapped)
+            if decision is not None:
+                stated.append((decision, _row_named(row)))
+            elif kept is None and map_ is None and (named := _row_technique(row)):
+                unreadable.add(named)
     else:
+        whole = whole and not cut and '"decision"' not in body
         stated = [
             (d, _line_named(d))
             for line in body.splitlines()
             if (d := _stated(_line_decision(line), _line_map_decision(line), mapped)) is not None
         ]
     found: dict[str, Any] = {}
-    for read, named in stated:
+    for read, named_row in stated:
         if read[0] not in wanted:
             continue
         found.pop(read[0], None)
-        found[read[0]] = _decision(read, named)
+        found[read[0]] = _decision(read, named_row)
     order = [str(t).upper() for t in asked]
-    return sorted(found.values(), key=lambda d: order.index(d.technique_id))
+    return _reading_of(
+        sorted(found.values(), key=lambda d: order.index(d.technique_id)),
+        asked,
+        whole=whole,
+        unreadable=unreadable,
+        rows_asked=rows_asked,
+    )
 
 
 # The judge's system prompt. A module constant so that
@@ -6056,9 +6219,9 @@ class JudgeAgent(BudgetMeter):
         answer_model: type[BaseModel] = TechniqueMapAnswer if checked else TechniqueAnswer
         known = {str(k).lower(): _as_evidence(v) for k, v in (evidence_texts or {}).items()}
         known_texts = {i: e.text for i, e in known.items() if e.ok}
-        # Without the run's ledger no row can be checked: the answer then
-        # decides as its keeps, drops and maps say.
-        rows_asked = ledger is not None
+        # Without an entry in the run's ledger no row can be checked: the
+        # answer then decides as its keeps, drops and maps say.
+        rows_asked = bool(ledger)
 
         def _no_row() -> list[str]:
             # Which techniques no answer costs the report: the ones nothing
@@ -6400,9 +6563,26 @@ class JudgeAgent(BudgetMeter):
         except Exception as exc:  # noqa: BLE001 — a question that failed has no answer
             self.logger.error("JudgeAgent technique question failed (%s).", type(exc).__name__)
             return _unanswered(f"the question failed ({type(exc).__name__})")
-        decisions = _structured_decisions(parsed, asked, checked)
+        # An answer the output limit stopped, or one whose JSON is broken, may
+        # have decided what cannot be read of it: those techniques stand as if
+        # the question had no answer, never as left out of it.
+        cut = _was_cut(answer, cap)
+        decisions, unread = _reading_of(
+            _structured_decisions(parsed, asked, checked),
+            asked,
+            whole=not cut,
+            rows_asked=rows_asked,
+        )
         if not decisions:
-            decisions = read_technique_answer(_answer_text(answer), asked, checked)
+            decisions, unread = technique_reading(
+                _answer_text(answer), asked, checked, cut=cut, rows_asked=rows_asked
+            )
+        if unread:
+            self.logger.warning(
+                "JudgeAgent's answer%s could not be read for: %s",
+                " stopped at the output limit and" if cut else "",
+                ", ".join(unread),
+            )
         self.logger.info(
             "JudgeAgent answered for %d of %d technique(s): %s",
             len(decisions),
@@ -6421,6 +6601,8 @@ class JudgeAgent(BudgetMeter):
             shortened=notice or None,
             checked=checked,
             rows_asked=rows_asked,
+            unread=unread,
+            without_a_row=[tid for tid in _no_row() if tid in unread] if unread else [],
         )
         # Each keep stands on the row it names, and each map is checked as an
         # analyst's claim of its technique is, its row too; one that fails a

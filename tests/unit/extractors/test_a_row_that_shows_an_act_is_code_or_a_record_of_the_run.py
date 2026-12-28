@@ -17,8 +17,9 @@ from typing import Any
 import pytest
 
 from malspark.core.declared_reading import facts_record
-from malspark.extractors.act_rows import MAX_OFFERED, ActRows, ReadCode, row_stands
+from malspark.extractors.act_rows import MAX_OFFERED, ActRows, ReadCode, RowCheck, row_stands
 from malspark.schemas.evidence import LedgerEntry
+from malspark.schemas.isr_models import ROW_NOT_FOUND
 from tests.linear_cost import assert_scales_grown
 
 CODE = (
@@ -117,7 +118,7 @@ class TestARowThatStands:
     def test_a_row_copied_in_another_form_is_found(self, row: str) -> None:
         checked = ActRows([_entry("decompile_function", CODE)]).check("ev_0001", row)
 
-        assert checked == ("", True)
+        assert checked == RowCheck()
 
     def test_a_row_the_answer_numbers_or_cuts_is_found(self) -> None:
         numbered = "\n".join(f"{n}: {line}" for n, line in enumerate(CODE.splitlines(), 1))
@@ -131,7 +132,7 @@ class TestARowThatStands:
             id="ev_0002", agent="b", tool="decompile_function", output="", repeated_of="ev_0001"
         )
 
-        assert ActRows([first, again]).check("EV_0002", "FUN_00402000(hFile);") == ("", True)
+        assert ActRows([first, again]).check("EV_0002", "FUN_00402000(hFile);") == RowCheck()
 
 
 class TestARowThatDoesNot:
@@ -204,7 +205,7 @@ class TestARowNotFoundAsQuoted:
     def test_stands_in_code_and_in_a_process_list_and_says_so(self, entry: LedgerEntry) -> None:
         checked = ActRows([entry]).check("ev_0001", "DeleteFileW(everything);")
 
-        assert checked == ("", False)
+        assert checked == RowCheck("", False, ROW_NOT_FOUND)
 
     def test_does_not_stand_for_a_signature(self) -> None:
         assert (

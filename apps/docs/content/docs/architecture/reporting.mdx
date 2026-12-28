@@ -382,14 +382,20 @@ is assembled from what the run gathered rather than recomputed beside it:
   (`evidence_id`, `row`). **A keep and a map stand on that row**
   (`extractors.act_rows`): the entry is one of the run's ledger, its call
   answered and it is no lookup of the catalogue; the row is found in its answer,
-  white space, escapes, quotation marks, doubled backslashes, line numbers and
-  cut marks aside; and it is of a kind that can show an act, read from what the
+  as the ledger keeps it or as the judge was shown it, white space, escapes,
+  quotation marks, doubled backslashes, line numbers and cut marks aside, a
+  record's fields in any order and a shortened row by its pieces, all of them in
+  one record; and it is of a kind that can show an act, read from what the
   entry declares or, for a tool nobody declared, from what its answer holds: a
-  line of code, or a record of the run in which a process, a flow or a query
-  stands beside an event. A rule match, a signature's name or count, a string, a
-  cross-reference, a decoded text and an import show none by themselves. A row
-  that is not found as quoted still stands where the entry is code or a process
-  list, and the note says it was not found; the report prints the entry's id,
+  line of code, of a macro or of a script, a record of the run, or what a
+  signature was seen on (a description, a value, a command beside it, with or
+  without a process). Refused is only what is seen to show no act by itself: a
+  rule match, a signature's name or count, a string, stored bytes, a
+  cross-reference, a decoded text, an import, and what a catalogue or a
+  reputation service says. A row whose kind or place the check cannot settle
+  stands, and its note says so: a row not found as quoted in code or in a record
+  of the run, one not in what is left of an entry that is stored shortened, one
+  of a tool whose answer the check does not know. The report prints the entry's id,
   never the judge's copy as the entry's text. One whose row does not stand is not
   published and reads "the judge kept it and named no row that shows the act",
   with why; the judge's decision, entry, row and reason stay on the review beside
@@ -546,8 +552,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   working prints its last sentence, a first sentence longer than the cell is
   cut at a word, and the cut mark stands where anything is left out; every
   network value in it is defanged. A technique an answer leaves out while it
-  decides others is not published and reads "not answered". With no answer at
-  all — the question timed out or failed, the verdict itself timed out, or no
+  decides others is not published and reads "not answered". An answer whose JSON
+  is broken is read object by object, a row that does not parse by its fields;
+  a technique whose decision cannot be read out of an answer that is broken, or
+  that the output limit cut, is recorded as `unread` and treated as one of a
+  question with no answer, its row saying that the judge's answer could not be
+  read for it. With no answer at all — the question timed out or failed, the verdict itself timed out, or no
   line of the answer is in the form asked — a technique only another process did
   is withheld where the question was put, above, and a claimed one the bundle
   does not carry is withheld where no entry cited for it holds a row that can

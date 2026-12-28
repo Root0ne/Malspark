@@ -7,18 +7,20 @@ and never by a tool's name:
 
 - the entry is one the run's ledger holds, its call answered, and it is no
   lookup of the reference catalogue;
-- the row is found in the entry's answer (:func:`folded`: white space, JSON
-  escapes, quotation marks, doubled backslashes, line numbers and cut marks
-  aside);
-- the row's kind can show an act: a line of code, or a record of the run in
-  which a process, a flow or a query stands beside an event. A rule match, a
-  signature's name or count, a string, stored bytes, a cross-reference, a
-  decoded text and an import show none by themselves.
+- the row is found in the entry's answer, as the ledger keeps it or as the
+  judge was shown it (:func:`folded`: white space, JSON escapes, quotation
+  marks, doubled backslashes, line numbers and cut marks aside; the fields of
+  a record in any order, a cut one by its pieces);
+- the row's kind can show an act: a line of code or of a script, or a record of
+  the run: a process, a flow, a query, a file, or what a signature was seen on.
 
-A row not found as quoted is not refused where the entry is code or a process
-list: a miscopied line is no reason to lose the technique, and the check says
-the row was not found. It reads the kind of a row, never whether the act in it
-is the one the technique names: that is the judge's to say.
+Refused is only what is seen to show no act by itself: a rule match, a
+signature's name or count, a string, stored bytes, a cross-reference, a decoded
+text, an import. Where the check cannot settle a row's kind or its place, the
+row stands and :attr:`RowCheck.note` says so: a miscopied line, an entry stored
+shortened or a tool nobody declared is no reason to lose a technique. It reads
+the kind of a row, never whether the act in it is the one the technique names:
+that is the judge's to say.
 
 :func:`offered_entries` names the code the claiming analyst read on the routine
 a technique's claims speak of and did not cite.
@@ -27,6 +29,7 @@ a technique's claims speak of and did not cite.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property
 from typing import Any, NamedTuple
@@ -39,6 +42,7 @@ from malspark.schemas.evidence import (
     read_text,
     repeat_holders,
 )
+from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND, ROW_SHORTENED
 from malspark.utils.marked_cut import CUT_MARK
 
 # The code of the check that a kept or mapped technique names a row that can
@@ -60,12 +64,15 @@ MAX_OFFERED = 6
 class RowCheck(NamedTuple):
     """What the check of one named row found: ``refused`` is ``""`` when the row stands.
 
-    ``found`` is whether the row stands in the entry's answer as quoted; a row
-    that stands and was not found is one of a code listing or a process list.
+    ``found`` is whether the row stands in the entry's answer as quoted.
+    ``note`` is what the check could not settle of a row that stands
+    (:data:`ROW_NOT_FOUND`, :data:`ROW_SHORTENED`, :data:`ROW_KIND_UNREAD`),
+    for the reader; ``""`` where it settled all.
     """
 
     refused: str = ""
     found: bool = True
+    note: str = ""
 
 
 # ---------------------------------------------------------------------------
@@ -76,11 +83,15 @@ _BACKSLASHES_RE = re.compile(r"\\{2,}")
 # A JSON or C escape of a white-space character, and of one character by its code.
 _BREAK_ESCAPE_RE = re.compile(r"\\[nrt]", re.IGNORECASE)
 _CODE_ESCAPE_RE = re.compile(r"\\(?:u([0-9a-f]{4})|x([0-9a-f]{2}))", re.IGNORECASE)
+# The two halves one character outside the basic plane is written in.
+_HALF_CHARACTER_RE = re.compile("[\ud800-\udfff]")
 _NOT_COMPARED_RE = re.compile(r"[\s\\\"'`\u2018\u2019\u201c\u201d]+")
 # The number a listing writes before each of its lines (``12: ``, ``12 | ``).
 _LINE_NUMBER_RE = re.compile(r"^[ \t]*\d{1,6}[ \t]*[:|][ \t]", re.MULTILINE)
 # Where a text was cut, by the platform's marks and the ones a quotation uses.
-_CUT_RE = re.compile(rf"(?:{re.escape(CUT_MARK)}|\.\.\.|\[OUTPUT TRUNCATED\])", re.IGNORECASE)
+_CUT_RE = re.compile(
+    rf"\[(?:\.\.\.|\u2026|OUTPUT TRUNCATED)\]|{re.escape(CUT_MARK)}|\u2026|\.\.\.", re.IGNORECASE
+)
 
 
 def folded(text: str) -> str:
@@ -88,52 +99,172 @@ def folded(text: str) -> str:
 
     White space, quotation marks, backslashes, the escapes of a line break or a
     tab, line numbers and cut marks are left out; a character written by its
-    code is the character; case is one. Linear in the text.
+    code is the character, and one written in two parts is one; case is one.
+    Linear in the text.
     """
     said = _LINE_NUMBER_RE.sub("", str(text or ""))
     said = _BACKSLASHES_RE.sub(r"\\", said)
     said = _CODE_ESCAPE_RE.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), said)
+    if _HALF_CHARACTER_RE.search(said):
+        said = said.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     said = _CUT_RE.sub("", _BREAK_ESCAPE_RE.sub("", said))
-    return _NOT_COMPARED_RE.sub("", said).lower()
+    return unicodedata.normalize("NFC", _NOT_COMPARED_RE.sub("", said).lower())
 
 
-def _quoted_in(row: str, answer: str) -> bool:
-    """Whether the ``answer`` (folded) holds the quoted ``row``, whole or cut in places.
+# A field of a JSON object as a quotation writes it, its text whole or cut.
+_FIELD_RE = re.compile(
+    r'"([^"\\\n]{1,80})"\s*+:\s*+(?:"((?:[^"\\]|\\.)*+)|(-?\d[\w.+-]*+|true\b|false\b))', re.DOTALL
+)
 
-    A quotation that leaves a middle out is found by its pieces, in their order.
-    """
-    cut = str(row or "")[:ROW_CHARS]
-    whole = folded(cut)
-    if len(whole) < LEAST_ROW_CHARS:
-        return False
-    if whole in answer:
-        return True
-    pieces = [p for p in (folded(part) for part in _CUT_RE.split(cut)) if p]
-    if len(pieces) < 2 or max(map(len, pieces)) < LEAST_ROW_CHARS:
-        return False
-    at = 0
-    for piece in pieces:
-        at = answer.find(piece, at)
-        if at < 0:
+
+def _leaves(value: Any) -> Iterator[tuple[tuple[str, ...], str]]:
+    """Every text and number ``value`` holds with the lower-cased keys it stands under."""
+    waiting: list[tuple[tuple[str, ...], Any]] = [((), value)]
+    while waiting:
+        keys, node = waiting.pop()
+        if isinstance(node, Mapping):
+            waiting.extend(((*keys, str(k).lower()), held) for k, held in node.items())
+        elif isinstance(node, list | tuple):
+            waiting.extend((keys, held) for held in node)
+        elif node not in (None, "", True, False):
+            yield keys, str(node)
+
+
+class _Quoted:
+    """One quoted row, read once for every comparison it is put to."""
+
+    def __init__(self, row: str):
+        from malspark.schemas.evidence import parse_structured
+
+        text = str(row or "")[:ROW_CHARS].strip()
+        self.whole = folded(text)
+        # The pieces a cut leaves; one too short to place is not asked for.
+        self.pieces = _pieces(text)
+        self.is_cut = len(_CUT_RE.split(text)) > 1
+        # Its fields, where it is a copy of a JSON object, with or without the
+        # braces, whole or cut.
+        copied = parse_structured(text) or parse_structured("{" + text.strip(",") + "}")
+        self.fields: Any = copied if isinstance(copied, Mapping) else {}
+        self.said = list(_leaves(self.fields))
+        if not self.said:
+            self.said = [((m[1].lower(),), m[2] or m[3] or "") for m in _FIELD_RE.finditer(text)]
+            self.fields = {keys[0]: held for keys, held in self.said}
+
+    def in_text(self, answer: str, *, pieces: bool = False) -> bool:
+        """Whether the folded ``answer`` holds the row whole, or its ``pieces`` in their order."""
+        if len(self.whole) < LEAST_ROW_CHARS:
             return False
-        at += len(piece)
-    return True
+        if self.whole in answer:
+            return True
+        if not (pieces and self.is_cut and self.pieces):
+            return False
+        at = 0
+        for piece in self.pieces:
+            at = answer.find(piece, at)
+            if at < 0:
+                return False
+            at += len(piece)
+        return True
 
+    def in_a_line(self, text: str) -> bool:
+        """Whether one line of ``text`` holds every piece of a row cut in places."""
+        return self.is_cut and any(
+            self.in_text(folded(line), pieces=True) for line in text.splitlines()
+        )
 
-def _record_in(row: str, data: Any) -> bool:
-    """Whether ``row``, copied as a JSON object, is one of the records ``data`` holds.
+    @cached_property
+    def _asked(self) -> list[str]:
+        """What one record has to hold, longest first: each field's text, or each piece."""
+        texts = [
+            piece
+            for _keys, held in self.said
+            for piece in (_pieces(held) if _CUT_RE.search(held) else [folded(held)])
+        ]
+        return sorted({t for t in texts or self.pieces if t}, key=len, reverse=True)
 
-    A copy may give the fields in another order or leave some out: every text
-    it does give stands in that one record. Linear in ``data``.
-    """
-    from malspark.schemas.evidence import parse_structured
+    def in_a_record(self, data: Any) -> bool:
+        """Whether one of the records ``data`` holds has every text the row gives.
 
-    text = str(row or "")[:ROW_CHARS].strip()
-    copied = parse_structured(text) if text.startswith("{") else None
-    said = {folded(t) for t in _texts(copied)} if isinstance(copied, Mapping) else set()
-    if max(map(len, said), default=0) < LEAST_ROW_CHARS:
+        A copy may give the fields in another order, leave some out or cut a
+        long one: a short text stands as it is, a longer one also inside its
+        field. Linear in ``data``.
+        """
+        asked = self._asked
+        if not asked or len(asked[0]) < LEAST_ROW_CHARS:
+            return False
+        return any(
+            all(
+                t in held or (len(t) >= LEAST_ROW_CHARS and any(t in text for text in held))
+                for t in asked
+            )
+            for held in _records(data)
+        )
+
+    def states(self, events: Iterable[str]) -> bool:
+        """Whether the row holds one of the ``events`` of its entry, or a part of one."""
+        own = [held for keys, held in self.said if not (_is_label(keys) or _is_head(keys))]
+        whole = {folded(held) for held in own} - {""}
+        parts = [p for held in own for p in _pieces(held)] if self.said else self.pieces
+        for event in dict.fromkeys(events):
+            text = folded(event)
+            if text in whole or (len(text) >= LEAST_EVENT_CHARS and text in self.whole):
+                return True
+            if len(self.whole) >= LEAST_ROW_CHARS and self.whole in text:
+                return True
+            if any(part in text for part in parts):
+                return True
         return False
-    return any(said <= held for held in _records(data))
+
+    @property
+    def is_label(self) -> bool:
+        """Whether every field the row gives is a name, a grade or an actor: no act among them."""
+        return bool(self.said) and all(
+            _is_label(keys) or _is_head(keys) for keys, _held in self.said
+        )
+
+    def is_among(self, labels: Sequence[str], others: Sequence[str]) -> bool:
+        """Whether what the row gives is only in the ``labels`` of an answer, both folded."""
+        given = [folded(held) for _keys, held in self.said] or [self.whole]
+        return all(any(t in label for label in labels) for t in given) and not any(
+            t in other for t in given for other in others
+        )
+
+
+def _pieces(text: str) -> list[str]:
+    """``text`` folded, in the pieces its cut marks leave, those long enough to place."""
+    return [p for part in _CUT_RE.split(text) if len(p := folded(part)) >= LEAST_ROW_CHARS]
+
+
+def _records(data: Any) -> Iterator[set[str]]:
+    """The texts, folded, of each record ``data`` lists, the records it holds itself aside."""
+    waiting = [data]
+    while waiting:
+        node = waiting.pop()
+        if isinstance(node, list | tuple):
+            waiting.extend(node)
+            continue
+        if not isinstance(node, Mapping):
+            if node not in (None, "", True, False):
+                yield {folded(str(node))}
+            continue
+        if node and all(isinstance(held, Mapping) for held in node.values()):
+            # Records listed under their ids.
+            waiting.extend(node.values())
+            continue
+        own: set[str] = set()
+        inner = list(node.values())
+        while inner:
+            held = inner.pop()
+            if isinstance(held, Mapping):
+                inner.extend(held.values())
+            elif isinstance(held, list | tuple):
+                if any(isinstance(row, Mapping) for row in held):
+                    waiting.append(held)
+                else:
+                    inner.extend(held)
+            elif held not in (None, "", True, False):
+                own.add(folded(str(held)))
+        yield own
 
 
 # ---------------------------------------------------------------------------
@@ -141,10 +272,11 @@ def _record_in(row: str, data: Any) -> bool:
 # ---------------------------------------------------------------------------
 
 # The declared kinds whose answer records what the run did, row by row: each
-# row found there is a flow, a query, a file, a key, a service or a call the
-# run recorded, which is its event.
+# row found there is a process, a flow, a query, a file, a key, a service or a
+# call the run recorded, which is its event.
 _RECORD_KINDS = frozenset(
     {
+        "sandbox_processes",
         "sandbox_network",
         "sandbox_dropped_files",
         "sandbox_registry",
@@ -157,32 +289,42 @@ _RECORD_KINDS = frozenset(
         "http",
     }
 )
+
 # The declared kinds whose rows are records of the run only where they hold an
-# event: a process with its command line, a signature's indicator, the fields a
-# rule matched on an event of the run.
-_EVENT_KINDS = frozenset(
-    {
-        "sandbox_processes",
-        "sandbox_signatures",
-        "sandbox_items",
-        "sandbox_report_section",
-        "event_rules",
-    }
+# event: a signature's indicator, the fields a rule matched on an event.
+_SIGNATURE_KINDS = frozenset(
+    {"sandbox_signatures", "sandbox_items", "sandbox_report_section", "event_rules"}
 )
-# The sections of the item reader whose items are events only by such a row.
-_ITEMS_BY_EVENT = frozenset({"processes", "signatures"})
 
 # The fields a row names its actor in, and the ones it states an event in, as
 # any sandbox's process, event or indicator rows spell them.
 _COMMAND_FIELDS = frozenset({"command_line", "commandline", "cmd_line", "cmdline", "cmd"})
 _ACTOR_FIELDS = frozenset(
     {"process", "process_name", "process_id", "processid", "processname", "procid", "pid"}
-    | {"image", "guest_pid"}
+    | {"ppid", "tid", "image", "guest_pid"}
 )
 _EVENT_FIELDS = frozenset(
     {"event", "description", "values", "api", "api_call", "call", "arguments", "args"}
     | {"operation", "action", "ioc", "path", "file", "key", "url", "query", "request"}
 )
+# The fields that name, grade, sort, count or date a row: none states what was done.
+_LABEL_FIELDS = frozenset(
+    {"signature", "severity", "score", "confidence", "weight", "category", "categories"}
+    | {"family", "families", "tags", "ttp_tags", "ttp", "ttps", "technique", "techniques"}
+    | {"technique_ids", "attck", "mitre", "mbc", "reference", "references", "label", "labels"}
+    | {"author", "date", "id", "time", "times", "timestamp", "first_seen", "last_seen"}
+    | {"task", "tasks", "type", "kind", "source", "alert", "count", "markcount", "offset"}
+    | {"left_out", "total", "matched", "section", "namespace", "rule_id"}
+    | {"sample_process_tree", "platform_lineage", "marked"}
+)
+# The fields a signature or a rule states itself in, beside those.
+_HEAD_FIELDS = frozenset({"name", "rule", "title"})
+# The lists a signature keeps what it was seen on in.
+_INDICATOR_LISTS = frozenset({"indicators", "marks", "iocs", "events", "calls", "signs"})
+# A key under which signatures or rule matches stand, and one under which names
+# out of the file do.
+_RULES_KEY_RE = re.compile(r"signature|rule|capabilit|yara|sigma")
+_NAMES_KEY_RE = re.compile(r"(?:import|export|string|xref)s?(?:_\w+)?")
 # A row that is a flow, a query or a request by its own fields: one field of
 # each set stands in it. An address alone is a string somebody found.
 _TRAFFIC_FIELDS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
@@ -208,12 +350,17 @@ _EVENT_WORD_RE = re.compile(r"[\\/]\w|\.(?:exe|dll|bat|ps1|sh)\b|\w\(", re.IGNOR
 _FLOW_LINE_RE = re.compile(
     r"\b\d{1,3}(?:\.\d{1,3}){3}[:.]?\d{0,5}\s{0,4}(?:->|>|\u2192)\s{0,4}\d{1,3}(?:\.\d{1,3}){3}\b"
 )
+# A value that is only bytes, a number or an address.
+_NUMBER_RE = re.compile(r"(?:0x)?[0-9a-f\s.]*", re.IGNORECASE)
 
 # What an entry that shows no act by itself is called, by its declared kind.
 _NAMED: tuple[tuple[frozenset[str], str], ...] = (
     (frozenset({"capability_rules", "signature_rules"}), "a rule match"),
     (
-        frozenset({"strings", "listing_strings", "string_search", "file_iocs", "text_iocs"}),
+        frozenset(
+            {"strings", "listing_strings", "string_search", "file_iocs", "text_iocs"}
+            | {"embedded_strings"}
+        ),
         "a list of the file's strings",
     ),
     (
@@ -221,8 +368,27 @@ _NAMED: tuple[tuple[frozenset[str], str], ...] = (
         "decoded text",
     ),
     (frozenset({"import_listing", "api_hash_resolution"}), "a list of imported names"),
+    (frozenset({"callers", "callees"}), "a list of cross-references"),
 )
-_NO_ACT = "no code and no record of the run"
+_NO_EVENT = "a list with no event in it"
+_LABELS = "a list of names and labels"
+# The kinds that read the sample's own layout: what one says is no row of code
+# or of the run, and may be the act all the same (a payload packed in it).
+_LAYOUT_KINDS = frozenset(
+    {"identification", "format_info", "document_info", "document_indicators"}
+    | {"archive_listing", "embedded_chunks", "extracted_files", "resource_listing"}
+    | {"carve", "unpack"}
+)
+
+
+def _is_label(keys: Sequence[str]) -> bool:
+    """Whether what stands under ``keys`` names an actor, or grades or dates a row."""
+    return any(k in _LABEL_FIELDS or k in _ACTOR_FIELDS for k in keys)
+
+
+def _is_head(keys: Sequence[str]) -> bool:
+    """Whether ``keys`` are where a signature or a rule writes its own name."""
+    return bool(keys) and keys[-1] in _HEAD_FIELDS and set(keys[:-1]) <= {"fields"}
 
 
 def _texts(value: Any) -> Iterator[str]:
@@ -249,16 +415,6 @@ def _mappings(value: Any) -> Iterator[Mapping[str, Any]]:
             waiting.extend(node)
 
 
-def _records(data: Any) -> Iterator[set[str]]:
-    """The texts, folded, of each record ``data`` lists: a mapping that holds no list of them."""
-    for node in _mappings(data):
-        if not any(
-            isinstance(held, list | tuple) and any(isinstance(row, Mapping) for row in held)
-            for held in node.values()
-        ):
-            yield {folded(t) for t in _texts(node)}
-
-
 def _event_of(row: Mapping[str, Any]) -> list[str]:
     """The event a row states: a command line, a flow, or an act beside its process."""
     named = {str(key).lower(): held for key, held in row.items() if held not in (None, "", [], {})}
@@ -273,22 +429,117 @@ def _event_of(row: Mapping[str, Any]) -> list[str]:
     return [t for key in _EVENT_FIELDS for t in _texts(named.get(key))]
 
 
+def _tells_an_act(description: str) -> bool:
+    """Whether a signature's own description names what it saw: a process, a path, a command."""
+    return bool(_EVENT_WORD_RE.search(description) or _PID_LINE_RE.search(description))
+
+
+def _signature_events(data: Any) -> list[str]:
+    """What the signatures in ``data`` were seen on, in the words of their rows.
+
+    A signature's indicator states an event by any field that is no name, no
+    grade and no actor, whichever sandbox wrote it, a process beside it or not.
+    What a signature says of itself (its name, its rule's description) is none,
+    unless that description names a process, a path or a command.
+    """
+    events: list[str] = []
+    waiting: list[tuple[Any, bool]] = [(data, False)]
+    while waiting:
+        node, seen = waiting.pop()
+        if isinstance(node, list | tuple):
+            waiting.extend((held, seen) for held in node)
+            continue
+        if not isinstance(node, Mapping):
+            if seen and node not in (None, "", True, False):
+                events.append(str(node))
+            continue
+        named = {str(key).lower(): held for key, held in node.items()}
+        seen = seen or bool(named.get("signature"))
+        head = not seen and not _HEAD_FIELDS.isdisjoint(named)
+        acts = not _ACTOR_FIELDS.isdisjoint(named)
+        for key, held in named.items():
+            if key == "target":
+                # The process an act was done to.
+                events.extend(_texts(held))
+            elif key in _LABEL_FIELDS or key in _ACTOR_FIELDS:
+                continue
+            elif seen:
+                if key != "name" or not acts:
+                    waiting.append((held, True))
+            elif isinstance(held, list | tuple | Mapping):
+                waiting.append((held, head or key in _INDICATOR_LISTS))
+            elif head and key not in _HEAD_FIELDS and isinstance(held, str):
+                if key != "description" or _tells_an_act(held):
+                    events.append(held)
+    return events
+
+
+def _labels_and_rest(data: Any) -> tuple[list[str], list[str]]:
+    """The texts of an undeclared answer that only name something, folded, and the others.
+
+    A rule's or a signature's own fields, an import, an export and a listed
+    string are names, by the keys they stand under.
+    """
+    labels: list[str] = []
+    rest: list[str] = []
+    waiting: list[tuple[Any, bool, bool]] = [(data, False, False)]
+    while waiting:
+        node, rules, names = waiting.pop()
+        if isinstance(node, list | tuple):
+            waiting.extend((held, rules, names) for held in node)
+            continue
+        if not isinstance(node, Mapping):
+            if node not in (None, "", True, False):
+                (labels if names else rest).append(folded(str(node)))
+            continue
+        named = {str(key).lower(): held for key, held in node.items()}
+        rules = rules or "rule" in named or "signature" in named
+        for key, held in named.items():
+            label = rules and (
+                key in _HEAD_FIELDS
+                or key in _LABEL_FIELDS
+                or (key == "description" and isinstance(held, str) and not _tells_an_act(held))
+            )
+            waiting.append(
+                (
+                    held,
+                    rules or bool(_RULES_KEY_RE.search(key)),
+                    names or label or bool(_NAMES_KEY_RE.fullmatch(key)),
+                )
+            )
+    return labels, rest
+
+
 class _Shown(NamedTuple):
     """What an entry's rows can show.
 
-    ``any_row``: every row of it does (code, a list of flows). Else ``events``
-    are the texts its events are stated in. ``lenient``: a row not found as
-    quoted is let stand. ``named`` is what the entry is, for the reader.
+    ``any_row``: every row of it does (code, a list of flows). Else a row does
+    that stands in ``records`` or states one of ``events``. A row found in it
+    that is none of these is refused, unless the check cannot settle what the
+    entry is (``unsettled``): then only one of its ``labels`` is, a text none of
+    the ``others`` holds. ``lenient``: a row not found as quoted is let stand.
+    ``signatures``: its rows are a sandbox's signatures or a rule's matches.
+    ``named`` is what the entry is, for the reader.
     """
 
     any_row: bool = False
     events: tuple[str, ...] = ()
+    records: tuple[Any, ...] = ()
     lenient: bool = False
-    named: str = _NO_ACT
+    unsettled: bool = False
+    labels: tuple[str, ...] = ()
+    others: tuple[str, ...] = ()
+    signatures: bool = False
+    code: bool = False
+    named: str = _NO_EVENT
 
     @property
     def can(self) -> bool:
-        return self.any_row or bool(self.events)
+        return self.any_row or self.unsettled or bool(self.events) or bool(self.records)
+
+
+_CODE_SHOWN = _Shown(any_row=True, lenient=True, code=True)
+_UNSETTLED = _Shown(unsettled=True, lenient=True)
 
 
 def _data(entry: Any, text: str) -> Any:
@@ -300,28 +551,70 @@ def _data(entry: Any, text: str) -> Any:
     return parse_structured(text)
 
 
-def _item_events(data: Any) -> tuple[bool, list[str]]:
-    """What the item reader's items show: whether each is a record itself, and the events held."""
+def _items_shown(data: Any) -> _Shown:
+    """What the item reader's items show, each by its own kind.
+
+    An item of a signature shows an act by an event alone, whatever stands
+    beside it in the answer; an item of any other kind is a record of the run.
+    """
     items = data.get("items") if isinstance(data, Mapping) else None
     rows = [r for r in items if isinstance(r, Mapping)] if isinstance(items, list) else []
     section = str(data.get("section") or "") if isinstance(data, Mapping) else ""
-    kinds = {str(r.get("kind") or section).lower() for r in rows}
-    events = [t for r in rows for m in _mappings(r) for t in _event_of(m)]
-    return bool(rows) and not (kinds & _ITEMS_BY_EVENT), events
+    signatures: list[Any] = []
+    records: list[Any] = []
+    for row in rows:
+        kind = str(row.get("kind") or section).lower()
+        (signatures if "signature" in kind else records).append(row)
+    if records and not signatures:
+        return _Shown(any_row=True, lenient=True)
+    return _Shown(
+        events=tuple(_signature_events(signatures)), records=tuple(records), signatures=True
+    )
+
+
+def _undeclared_shown(entry: Any, text: str, data: Any) -> _Shown:
+    """What the rows of an answer show whose kind nobody declared, or the check does not know."""
+    from malspark.core.undeclared_tools import code_strings, holds_code, holds_source
+
+    if data is None:
+        if holds_code(text) or holds_source(text):
+            return _CODE_SHOWN
+        lines = tuple(
+            line
+            for line in text.splitlines()
+            if (_PID_LINE_RE.search(line) and _EVENT_WORD_RE.search(line))
+            or _FLOW_LINE_RE.search(line)
+        )
+        return _UNSETTLED._replace(events=lines)
+    events = [t for m in _mappings(data) for t in _event_of(m)] + _signature_events(data)
+    # A decompiler nobody declared, whatever its name.
+    if not events and (
+        code_strings(data) or any("\n" in t and holds_source(t) for t in _texts(data))
+    ):
+        return _CODE_SHOWN
+    labels, rest = _labels_and_rest(data)
+    if not events and all(_NUMBER_RE.fullmatch(t) for t in rest):
+        return _Shown(named=_LABELS if labels else "a list of bytes and numbers")
+    return _UNSETTLED._replace(
+        events=tuple(events),
+        labels=tuple(dict.fromkeys(labels)),
+        others=tuple(dict.fromkeys(rest)),
+    )
 
 
 def shown_by(entry: Any, text: str) -> _Shown:
     """What the rows of ``entry`` can show, by its declared kind, or by its answer for none.
 
-    ``text`` is the entry's answer as read. Linear in it.
+    ``text`` is the entry's answer as read. Refused is what is seen to show no
+    act; where the check cannot settle what an entry is, a row of it stands and
+    says so. Linear in the text.
     """
+    from malspark.core.builtin_declarations import UNREAD_KINDS
     from malspark.core.declared_reading import facts_of
     from malspark.core.undeclared_tools import (
-        code_strings,
-        declares_a_kind,
+        SOURCE_TEXT_KINDS,
         entry_is_strings_source,
         entry_lists_any_code,
-        holds_code,
         prose_error,
         reads_xrefs,
     )
@@ -332,8 +625,8 @@ def shown_by(entry: Any, text: str) -> _Shown:
         return _Shown(named="a call that answered with a failure")
     facts = facts_of(entry)
     kind = str(getattr(facts, "kind", "") or "")
-    if entry_lists_any_code(entry):
-        return _Shown(any_row=True, lenient=True)
+    if entry_lists_any_code(entry) or kind in SOURCE_TEXT_KINDS:
+        return _CODE_SHOWN
     if reads_xrefs(facts, getattr(entry, "tool", "")):
         return _Shown(named="a list of cross-references")
     for kinds, words in _NAMED:
@@ -341,48 +634,52 @@ def shown_by(entry: Any, text: str) -> _Shown:
             return _Shown(named=words)
     if entry_is_strings_source(entry):
         return _Shown(named="a list of the file's strings")
+    if kind in UNREAD_KINDS and kind not in _LAYOUT_KINDS:
+        return _Shown(named=f"an answer that {UNREAD_KINDS[kind]}")
     data = _data(entry, text)
     if kind in _RECORD_KINDS or (kind and getattr(facts, "observes", False)):
-        return _Shown(any_row=not isinstance(data, Mapping) or any(_rows_held(data)))
+        held = not isinstance(data, Mapping) or any(_rows_held(data))
+        return _Shown(any_row=held, lenient=True)
+    if kind in _SIGNATURE_KINDS and data is None:
+        # Stored cut: what its rows are is read off the quoted row itself.
+        return _UNSETTLED._replace(signatures=True)
     if kind == "event_rules":
         fields = [m.get("matched_fields") for m in _mappings(data)]
-        return _Shown(events=tuple(t for f in fields for t in _texts(f)), named="a rule match")
+        events = tuple(t for f in fields for t in _texts(f))
+        return _Shown(events=events, signatures=True, named="a rule match")
+    if kind == "sandbox_signatures":
+        return _Shown(events=tuple(_signature_events(data)), signatures=True)
     if kind == "sandbox_items":
-        records, events = _item_events(data)
-        return _Shown(any_row=records, events=tuple(events), named="a list with no event in it")
-    if kind in _EVENT_KINDS or not declares_a_kind(facts):
-        events = [t for m in _mappings(data) for t in _event_of(m)]
-        if not events and not declares_a_kind(facts):
-            # A decompiler nobody declared, whatever its name.
-            if code_strings(data) if data is not None else holds_code(text):
-                return _Shown(any_row=True, lenient=True)
-            events = [
-                line
-                for line in text.splitlines()
-                if (_PID_LINE_RE.search(line) and _EVENT_WORD_RE.search(line))
-                or _FLOW_LINE_RE.search(line)
-            ]
-        return _Shown(
-            events=tuple(events),
-            lenient=kind == "sandbox_processes",
-            named="a list with no event in it" if kind in _EVENT_KINDS else _NO_ACT,
-        )
-    return _Shown()
+        return _items_shown(data)
+    if kind == "sandbox_report_section":
+        section = data.get("section") if isinstance(data, Mapping) else ""
+        if "signature" in str(section or "").lower():
+            return _Shown(events=tuple(_signature_events(data)), signatures=True)
+        return _Shown(any_row=any(_rows_held(data)), lenient=True)
+    return _undeclared_shown(entry, text, data)
 
 
-def _rows_held(data: Mapping[str, Any]) -> Iterator[bool]:
+def _rows_held(data: Any) -> Iterator[bool]:
     """Whether each list or text of a record's answer holds anything."""
-    for value in data.values():
+    for value in data.values() if isinstance(data, Mapping) else [data]:
         if isinstance(value, list | Mapping | str):
             yield bool(value)
+
+
+def _only_named(whole: str, answer: str) -> bool:
+    """Whether the folded ``answer`` holds ``whole`` only as a signature's or a rule's name."""
+    stands = answer.count(whole)
+    named = sum(answer.count(f"{key}:{whole}") for key in ("signature", *sorted(_HEAD_FIELDS)))
+    return 0 < stands <= named
 
 
 class ActRows:
     """The rows of one run's ledger, each entry's answer read once.
 
     ``texts`` is the answer of an entry as the judge was shown it, by its
-    lower-cased id, read where the ledger keeps none; a repeat is read as the
-    entry that holds its answer. Dies with the step that made it.
+    lower-cased id: read where the ledger keeps none, and beside what it keeps
+    for a page the judge was shown and the ledger does not hold. A repeat is
+    read as the entry that holds its answer. Dies with the step that made it.
     """
 
     def __init__(self, ledger: Iterable[Any] | None, texts: Mapping[str, str] | None = None):
@@ -392,7 +689,8 @@ class ActRows:
         self._holders = repeat_holders(self._entries.values())
         self._texts = {str(k).lower(): str(v or "") for k, v in (texts or {}).items()}
         self._shown: dict[str, _Shown] = {}
-        self._answers: dict[str, str] = {}
+        self._answers: dict[str, tuple[str, str]] = {}
+        self._parts: dict[str, str] = {}
 
     @cached_property
     def _lookups(self) -> set[str]:
@@ -417,10 +715,28 @@ class ActRows:
             text = dumps(data, default=str, ensure_ascii=False)
         return entry, text
 
+    def _beside(self, entry_id: str) -> str:
+        """What the judge was shown of the entry beside the answer the ledger keeps, or ``""``."""
+        entry, text = self._read(entry_id)
+        shown = self._texts.get(self._holders.get(entry_id, entry_id), "")
+        if entry is None or shown == text:
+            return ""
+        # The stored answer stands before its later pages, in lower case.
+        return shown[len(text) :] if shown.startswith(text.lower()) else shown
+
+    def _is_cut(self, entry_id: str) -> bool:
+        """Whether the ledger holds only a part of the entry's answer."""
+        entry, _text = self._read(entry_id)
+        return bool(getattr(entry, "truncated", False) or getattr(entry, "chars_dropped", 0))
+
     def _of(self, entry_id: str) -> _Shown:
         if entry_id not in self._shown:
             entry, text = self._read(entry_id)
-            self._shown[entry_id] = shown_by(entry, text)
+            shown = shown_by(entry, text)
+            if shown.signatures and (self._is_cut(entry_id) or self._beside(entry_id)):
+                # What is not held may state an event: the quoted row says.
+                shown = shown._replace(unsettled=True)
+            self._shown[entry_id] = shown
         return self._shown[entry_id]
 
     def _refused(self, entry_id: str) -> str:
@@ -441,8 +757,47 @@ class ActRows:
         """Whether ``entry_id`` holds a row that can show an act."""
         return not self._refused(str(entry_id or "").strip().lower())
 
+    def _answer(self, entry_id: str) -> tuple[str, str]:
+        """The entry's answer as the ledger keeps it and what was shown beside it, folded."""
+        if entry_id not in self._answers:
+            self._answers[entry_id] = (
+                folded(self._read(entry_id)[1]),
+                folded(self._beside(entry_id)),
+            )
+        return self._answers[entry_id]
+
+    def _finds(self, entry_id: str, row: _Quoted) -> bool:
+        """Whether the row stands in the entry as the ledger keeps it or as it was shown."""
+        code = self._of(entry_id).code
+        if any(row.in_text(answer, pieces=code) for answer in self._answer(entry_id)):
+            return True
+        entry, text = self._read(entry_id)
+        data = _data(entry, text)
+        if row.in_a_record(data) or row.in_a_line(self._beside(entry_id)):
+            return True
+        return data is None and row.in_a_line(text)
+
+    def _is_a_record(self, entry_id: str, row: _Quoted) -> bool:
+        """Whether the row stands in one of the entry's records of the run."""
+        records = self._of(entry_id).records
+        if not records:
+            return False
+        if entry_id not in self._parts:
+            said = dumps(list(records), default=str, ensure_ascii=False)
+            self._parts[entry_id] = folded(said)
+        return row.in_text(self._parts[entry_id]) or row.in_a_record(records)
+
+    def _names_only(self, entry_id: str, row: _Quoted) -> bool:
+        """Whether the found row is seen to be a name, a grade or a label alone."""
+        shown = self._of(entry_id)
+        if shown.signatures:
+            return row.is_label or any(
+                _only_named(row.whole, answer) for answer in self._answer(entry_id)
+            )
+        return row.is_among(shown.labels, shown.others)
+
     def check(self, entry_id: str, row: str) -> RowCheck:
-        """Whether the row named of ``entry_id`` stands, and whether it was found as quoted."""
+        """Whether the row named of ``entry_id`` stands, and what could not be settled of it."""
         entry_id = str(entry_id or "").strip().lower()
         if not entry_id:
             return RowCheck("it named no entry", False)
@@ -454,33 +809,28 @@ class ActRows:
         if not str(row or "").strip():
             return RowCheck(f"it copied no row of {entry_id}", False)
         shown = self._of(entry_id)
-        if entry_id not in self._answers:
-            self._answers[entry_id] = folded(self._read(entry_id)[1])
-        if not _quoted_in(row, self._answers[entry_id]) and not _record_in(
-            row, _data(*self._read(entry_id))
-        ):
+        quoted = _Quoted(row)
+        no_event = f"the row it quoted of {entry_id} states no event of the run"
+        if not self._finds(entry_id, quoted):
+            if self._is_cut(entry_id) and not (shown.signatures and quoted.is_label):
+                return RowCheck("", False, ROW_SHORTENED)
             if shown.lenient:
-                return RowCheck("", False)
+                return RowCheck("", False, ROW_NOT_FOUND)
             return RowCheck(f"the row it quoted is not in {entry_id}", False)
-        if shown.any_row or _states_an_event(row, shown.events):
+        if (
+            shown.any_row
+            or quoted.states(shown.events)
+            or self._is_a_record(entry_id, quoted)
+            or (shown.signatures and _signature_events(quoted.fields))
+        ):
             return RowCheck()
-        return RowCheck(f"the row it quoted of {entry_id} states no event of the run")
+        if not shown.unsettled or self._names_only(entry_id, quoted):
+            return RowCheck(no_event)
+        return RowCheck(note=ROW_KIND_UNREAD)
 
 
 def _id_of(entry: Any) -> str:
     return str(getattr(entry, "id", "") or "").strip().lower()
-
-
-def _states_an_event(row: str, events: Iterable[str]) -> bool:
-    """Whether the quoted ``row`` holds one of the ``events`` of its entry, or a part of one."""
-    said = folded(str(row or "")[:ROW_CHARS])
-    for event in dict.fromkeys(events):
-        text = folded(event)
-        if len(text) < LEAST_EVENT_CHARS:
-            continue
-        if text in said if len(text) < len(said) else said in text:
-            return True
-    return False
 
 
 def row_stands(entry: Any, row: str) -> str:
