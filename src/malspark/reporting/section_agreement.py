@@ -8663,6 +8663,8 @@ def _rows_questions(
     if held is None:
         return []
     out: list[Violation] = []
+    # The entries shown whole so far, each with the row it stands beside: shown once a retry.
+    whole: dict[str, int] = {}
     for index, row, passage, own, _rewritten, span, _told in checked:
         if (
             row.decision != "rewrite"
@@ -8696,18 +8698,26 @@ def _rows_questions(
         room = min(_SENTENCE_ROWS_CHARS, refuted.room)
         parts: list[str] = []
         shown = False
+        first: list[str] = []
         for entry in cited:
-            part, rows_in_it = entry_shown(entry, held.entries.entries.get(entry), values, room)
+            part, rows_in_it = (
+                (f"{safe_finding_value(entry)}, shown whole at row {whole[entry]} above", True)
+                if entry in whole
+                else entry_shown(entry, held.entries.entries.get(entry), values, room)
+            )
             if len(part) > room:
                 parts.append(f"{len(cited) - len(parts)} more entries cited, not shown")
                 break
             room -= len(part)
             parts.append(part)
             shown = shown or rows_in_it
+            if entry not in whole and part.startswith(f"{safe_finding_value(entry)}, whole: "):
+                first.append(entry)
         if not shown:
             # Nothing the model could decide on.
             continue
         refuted.room -= sum(len(part) for part in parts)
+        whole.update(dict.fromkeys(first, index + 1))
         out.append(
             Violation(
                 code=ENTRY_ROWS_CODE,
@@ -8722,7 +8732,8 @@ def _rows_questions(
                     + (
                         ""
                         if _keep_refused(passage, span[2])
-                        else "If the rows show what the sentence says, keep it. "
+                        else "If the rows show what the sentence says, keep it, naming "
+                        f"{safe_finding_value(' or '.join(words))}. "
                     )
                     + "The sources a row may name stay those listed."
                 ),

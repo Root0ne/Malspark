@@ -71,7 +71,19 @@ def test_a_denial_added_or_lost_is_asked_with_the_rows_of_both_sides(
     assert "ev_0003, whole: " in found.shown and "a plain listing of two lines" in found.shown
     assert "ev_0002, whole: " in found.shown
     assert "The entry decides, not the section." in found.shown
-    assert "If the rows show what the sentence says, keep it." in found.shown
+    # The answer that passes: a keep names a source the row may name.
+    assert "If the rows show what the sentence says, keep it, naming evasion." in found.shown
+
+
+def test_an_entry_shown_whole_is_shown_once_a_retry() -> None:
+    steps = [_passage(f"execution_flow.{n}", ACT) for n in (1, 2)]
+    rows = [_row(s.id, ACT, NO_ACT, "evasion") for s in steps]
+    found = agreement_violations(
+        {"sentences": rows}, [SECTION, *steps], ["ev_0002", "ev_0003"], None, _entries()
+    )
+    first, again = [v.shown for v in found if v.code == ENTRY_ROWS_CODE]
+    assert "ev_0003, whole: " in first and "a plain listing" in first
+    assert "ev_0003, shown whole at row 1 above" in again and "a plain listing" not in again
 
 
 def test_no_question_where_no_denial_changes_or_no_model_states_it() -> None:
