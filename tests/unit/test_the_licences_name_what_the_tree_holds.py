@@ -37,6 +37,7 @@ PUBLISHED_BY_OTHERS = (
     "tests/fixtures/mcp_schema_corpus/schemas.json",
     "tests/fixtures/mcp_schema_corpus/offered_on_dev.json",
     "apps/docs/public/assets/benchmark/evidence.json",
+    "docs/assets/readme/analysis-overview.webp",
     "apps/web/postcss.config.mjs",
     "apps/api/alembic/script.py.mako",
     "tests/fixtures/qwen3_chat_template.jinja",
@@ -136,21 +137,54 @@ def test_the_default_reuse_rule_is_the_notice_s_holder_and_licence() -> None:
     assert {rule["precedence"] for rule in [default, *parts]} == {"override"}
 
 
-def test_the_reuse_rules_and_the_notices_name_the_same_files() -> None:
-    ruled = [(path, _files(path)) for rule in _rules()[1:] for path in rule["path"]]
-    assert [path for path, files in ruled if not files] == []
+def _by_file(entries: list[tuple[list[str], set[str]]]) -> dict[str, set[str]]:
+    """Each file the paths of ``entries`` name, with what every entry over it states."""
+    stated: dict[str, set[str]] = {}
+    for paths, values in entries:
+        for file in set().union(*(_files(path) for path in paths)):
+            stated.setdefault(str(file.relative_to(ROOT)), set()).update(values)
+    return stated
+
+
+def _licences(expression: str) -> set[str]:
+    return set(re.split(r" (?:AND|OR|WITH) ", expression))
+
+
+def _holders(rule: dict) -> set[str]:
+    holders = rule["SPDX-FileCopyrightText"]
+    return {holders} if isinstance(holders, str) else set(holders)
+
+
+def test_the_reuse_rules_and_the_notices_say_the_same_of_each_file() -> None:
+    rules = _rules()[1:]
+    assert [path for rule in rules for path in rule["path"] if not _files(path)] == []
+    # The last rule over a file decides for a tool, so a later one takes the earlier one's place.
+    ruled: dict[str, tuple[set[str], set[str]]] = {}
+    for rule in rules:
+        said = (_holders(rule), _licences(rule["SPDX-License-Identifier"]))
+        ruled |= dict.fromkeys(_by_file([(rule["path"], set())]), said)
+    # Malspark's own holder and licence stand together, beside those of the part.
+    assert [f for f, (who, terms) in ruled.items() if (HOLDER in who) != (SPDX in terms)] == []
+
     rows = [line for line in NOTICES.splitlines() if line.startswith("| ")][2:]
-    noticed = set().union(*(_files(path) for row in rows for path in re.findall(PART, row)))
-    in_rules = set().union(*(files for _, files in ruled))
-    assert {str(path.relative_to(ROOT)) for path in in_rules ^ noticed} == set()
+    cells = [[cell.strip() for cell in row.strip("|").split(" | ")] for row in rows]
+    texts = {path.stem for path in (ROOT / "LICENSES").iterdir()}
+    paths = [re.findall(PART, files) for _, files, _, _ in cells]
+    holders = [set(holder.split("<br>")) for _, _, holder, _ in cells]
+    terms = [
+        {text for text in texts if re.search(rf"(?<![\w-]){re.escape(text)}(?![\w-])", said)}
+        for _, _, _, said in cells
+    ]
+    assert _by_file(list(zip(paths, holders, strict=True))) == {
+        file: who - {HOLDER} for file, (who, _) in ruled.items()
+    }
+    assert _by_file(list(zip(paths, terms, strict=True))) == {
+        file: licences - {SPDX} for file, (_, licences) in ruled.items()
+    }
 
 
 def test_every_licence_a_reuse_rule_names_has_its_text_and_no_other_is_there() -> None:
-    named = {
-        licence
-        for rule in _rules()
-        for licence in re.split(r" (?:AND|OR|WITH) ", rule["SPDX-License-Identifier"])
-    }
+    named = {licence for rule in _rules() for licence in _licences(rule["SPDX-License-Identifier"])}
     assert {path.name for path in (ROOT / "LICENSES").iterdir()} == {f"{x}.txt" for x in named}
     assert _text(f"LICENSES/{SPDX}.txt") == _text("LICENSE")
     # MITRE's terms ask that each copy reproduces them.

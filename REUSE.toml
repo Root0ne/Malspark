@@ -147,16 +147,15 @@ SPDX-License-Identifier = "AGPL-3.0-only AND Apache-2.0"
 # Excerpts of Triage sandbox results in the records of runs, beside Malspark's own text
 [[annotations]]
 path = [
-    "apps/docs/public/assets/benchmark/evidence-bundle.html",
-    "apps/docs/public/assets/benchmark/evidence-bundle.json",
-    "apps/docs/public/assets/benchmark/evidence.json",
-    "apps/docs/public/assets/benchmark/report.html",
-    "apps/docs/public/assets/benchmark/report.md",
-    "apps/web/e2e/conversation-evidence.json",
-    "tests/fixtures/claims/blank_line_separated_final_isr.txt",
-    "tests/fixtures/claims/blank_line_separated_revision.txt",
-    "tests/fixtures/claims/every_answer_of_one_run.json",
-    "tests/fixtures/reporting/stored_report_redacted.json",
+    "apps/docs/content/docs/concepts/report.mdx",
+    "apps/web/src/components/analysis/__tests__/storedRunShapes.ts",
+    "docs/assets/readme/evidence-analyst-discussion.webp",
+    "tests/fixtures/limitation_inventory/haiku10.json",
+    "tests/fixtures/limitation_inventory/haiku11.json",
+    "tests/fixtures/limitation_inventory/haiku12.json",
+    "tests/fixtures/limitation_inventory/haiku13.json",
+    "tests/fixtures/limitation_inventory/haiku8.json",
+    "tests/fixtures/limitation_inventory/hk14-ref-haiku.json",
 ]
 precedence = "override"
 SPDX-FileCopyrightText = [
@@ -164,6 +163,42 @@ SPDX-FileCopyrightText = [
     "Copyright Recorded Future, Inc. and its affiliates <https://www.recordedfuture.com/>",
 ]
 SPDX-License-Identifier = "AGPL-3.0-only AND LicenseRef-Triage-Results"
+
+# The same of VirusTotal's results; it states no copyright line for them
+[[annotations]]
+path = "docs/assets/readme/analysis-overview.webp"
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)",
+    "VirusTotal <https://www.virustotal.com/>",
+]
+SPDX-License-Identifier = "AGPL-3.0-only AND LicenseRef-VirusTotal-Results"
+
+# Excerpts of both services' results
+[[annotations]]
+path = [
+    "apps/docs/content/docs/benchmark/index.mdx",
+    "apps/docs/public/assets/benchmark/evidence-bundle.html",
+    "apps/docs/public/assets/benchmark/evidence-bundle.json",
+    "apps/docs/public/assets/benchmark/evidence.json",
+    "apps/docs/public/assets/benchmark/report.html",
+    "apps/docs/public/assets/benchmark/report.md",
+    "apps/web/e2e/conversation-evidence.json",
+    "apps/web/e2e/conversation-run.json",
+    "tests/fixtures/claims/blank_line_separated_final_isr.txt",
+    "tests/fixtures/claims/blank_line_separated_revision.txt",
+    "tests/fixtures/claims/claims_in_force_and_composed_body.json",
+    "tests/fixtures/claims/every_answer_of_one_run.json",
+    "tests/fixtures/claims/revision_with_full_stop_confidences.txt",
+    "tests/fixtures/reporting/stored_report_redacted.json",
+]
+precedence = "override"
+SPDX-FileCopyrightText = [
+    "Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)",
+    "Copyright Recorded Future, Inc. and its affiliates <https://www.recordedfuture.com/>",
+    "VirusTotal <https://www.virustotal.com/>",
+]
+SPDX-License-Identifier = "AGPL-3.0-only AND LicenseRef-Triage-Results AND LicenseRef-VirusTotal-Results"
 
 # The chat template of a Qwen model
 [[annotations]]
