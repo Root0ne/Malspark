@@ -79,12 +79,7 @@ def denials_without_reading(text: str) -> tuple[str, tuple[str, ...]] | None:
     sentences denying an act it could show; ``None`` where the text holds no such pair."""
     sentences = [s.strip() for s, _begin, _end in _sentence_pieces(text) if s.strip()]
     denials = [
-        s
-        for s in sentences
-        if not entry_ids_in(s)
-        and _DENIED_ACT.search(s) is not None
-        and _ASKS_WHETHER.search(s) is None
-        and not _unread_here(s)
+        s for s in sentences if not entry_ids_in(s) and denied_act(s) and not _unread_here(s)
     ]
     if not denials:
         return None
@@ -106,18 +101,33 @@ _GENERIC = frozenset(
 )
 
 
+def leaves_open(sentence: str) -> bool:
+    """Whether ``sentence`` asks whether something is so, which denies nothing."""
+    return _ASKS_WHETHER.search(sentence) is not None
+
+
+def denied_act(sentence: str) -> bool:
+    """Whether ``sentence`` denies an act: a question it leaves open denies none."""
+    return _DENIED_ACT.search(sentence) is not None and not leaves_open(sentence)
+
+
+def value_words(value: str) -> frozenset[str]:
+    """The words a named value is made of, those every section writes left out."""
+    return content_words(re.sub(r"(?<=[a-z])(?=[A-Z])|[^\w\s]|_", " ", value)) - _GENERIC
+
+
 def denied_act_beside(text: str, begin: int, end: int, value: str) -> str:
     """The sentence of ``text`` denying an act of ``value``, or ``""``: the one standing at
     ``begin`` to ``end``, which states the value, or a later one of its paragraph sharing a
     word with it."""
     paragraph = text.find("\n\n", end)
     stated = text[begin:end].strip()
-    words = content_words(re.sub(r"(?<=[a-z])(?=[A-Z])|[^\w\s]|_", " ", value)) - _GENERIC
+    words = value_words(value)
     for sentence, _b, _e in _sentence_pieces(
         text[begin : paragraph if paragraph >= 0 else len(text)]
     ):
         sentence = sentence.strip()
-        if _DENIED_ACT.search(sentence) is None or _ASKS_WHETHER.search(sentence) is not None:
+        if not denied_act(sentence):
             continue
         named = value.lower() in sentence.lower() or said_of(sentence).count(words)
         if sentence in stated or named:

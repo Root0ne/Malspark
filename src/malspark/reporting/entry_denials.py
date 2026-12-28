@@ -104,7 +104,7 @@ def _about(statement: str, denials: Sequence[str]) -> bool:
     return any(said.count(content_words(_apart(denial))) for denial in denials)
 
 
-def _denied_parts(text: str) -> list[str]:
+def denied_parts(text: str) -> list[str]:
     """The clauses of ``text`` that deny something, each with the bracket opened at its end,
     which says of what ("not A writing into B (12 to 34)")."""
     out: list[str] = []
@@ -130,9 +130,9 @@ def _denied_parts(text: str) -> list[str]:
 
 def new_denials(sentence: str, rewrite: str) -> list[str]:
     """The clauses of ``rewrite`` that deny something ``sentence`` does not deny already."""
-    held = [said_of(part) for part in _denied_parts(sentence)]
+    held = [said_of(part) for part in denied_parts(sentence)]
     out = []
-    for part in _denied_parts(rewrite):
+    for part in denied_parts(rewrite):
         words = content_words(part)
         if words and not any(said.count(words) >= _OLD_SHARE * len(words) for said in held):
             out.append(part)
@@ -155,6 +155,17 @@ def _writes(text: str, value: str) -> bool:
     )
 
 
+def names_no_one(value: str, given: Collection[str] = ()) -> bool:
+    """Whether ``value`` is a name the platform gave (``given``) or a bare program every
+    Windows host carries: whoever acted, the records hold it."""
+    key = value.lower()
+    return (
+        key in {str(name).lower() for name in given}
+        or key in _COMMON_EXECUTABLES
+        or f"{key}.exe" in _COMMON_EXECUTABLES
+    )
+
+
 @dataclass
 class HeldValues:
     """Which entries of the run hold a named value, and which values decide nothing.
@@ -173,17 +184,10 @@ class HeldValues:
         key = value.lower()
         if key not in self._common:
             texts = self.entries.texts
-            named = {str(name).lower() for name in self.given}
             few = len(texts) < _COMMON_LEAST
-            self._common[key] = (
-                key in named
-                or key in _COMMON_EXECUTABLES
-                or f"{key}.exe" in _COMMON_EXECUTABLES
-                or (
-                    not few
-                    and sum(1 for text in texts.values() if key in text)
-                    > _COMMON_SHARE * len(texts)
-                )
+            self._common[key] = names_no_one(key, self.given) or (
+                not few
+                and sum(1 for text in texts.values() if key in text) > _COMMON_SHARE * len(texts)
             )
         return self._common[key]
 

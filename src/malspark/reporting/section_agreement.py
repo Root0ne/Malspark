@@ -299,10 +299,12 @@ from malspark.reporting.absence_answers import (
     said_of,
     set_in_a_run,
 )
+from malspark.reporting.denied_acts import Statement, denials_of, tied_denials
 from malspark.reporting.entry_denials import (
     HeldValues,
     affirmed_values,
     entry_shown,
+    names_no_one,
     new_denials,
     rows_text,
     same_denial,
@@ -1360,6 +1362,9 @@ def passages_of(
                 generic_words({p.id: p for p in coded}),
             )
             facts.extend(name_facts)
+    # The texts the analyst report prints in their writer's own words, last: listed only where
+    # a source says otherwise, so no fact is read off them (T-613).
+    verbatim = _verbatim_passages(report, degradations)
     if held:
         # A held sentence citing an entry whose rows record a value it names: the
         # rows are shown, and speak of it, so "no source states it" is read against
@@ -1370,15 +1375,24 @@ def passages_of(
                 {str(_field(e, "id") or "").lower(): e for e in held},
             )
         )
-    # The texts the analyst report prints in their writer's own words, last: listed only where
-    # a source says otherwise, so no fact is read off them (T-613).
+        # A section 5 denial of an act another part of the report states on an entry.
+        facts.extend(
+            _denied_act_passages(
+                [p for p in coded if _writable(p)],
+                [*coded, *uncoded, *verbatim],
+                decided,
+                {str(_field(e, "id") or "").lower(): e for e in held},
+                _given_names(report),
+                sum(1 for fact in facts if fact.id.startswith("entry.")),
+            )
+        )
     every = [
         *facts,
         *decided,
         *coded,
         *debate,
         *uncoded,
-        *_verbatim_passages(report, degradations),
+        *verbatim,
     ]
     by_id = {passage.id: passage for passage in every}
     for passage in (*coded, *uncoded):
@@ -1442,6 +1456,72 @@ def _entry_field_passages(passages: Sequence[Passage], entries: dict[str, Any]) 
                 row_values=values,
             )
         )
+    return out
+
+
+# The rows such a fact shows, and the characters of one.
+_ACT_ROWS = 2
+_ACT_ROW_CHARS = 400
+_NOTE_ID = re.compile(r"^(?:attack_note|judge\.technique)\.(T\d{4}(?:\.\d{3})?)$")
+
+
+def _denied_act_passages(
+    coded: Sequence[Passage],
+    passages: Sequence[Passage],
+    decided: Sequence[Passage],
+    entries: dict[str, Any],
+    given: frozenset[str],
+    after: int,
+) -> list[Passage]:
+    """One ``entry.N`` fact per section 5 sentence that denies an act a claim, an ATT&CK note
+    or another passage states on an entry whose rows match (:func:`denied_acts.tied_denials`),
+    numbered ``after`` the facts of the same form. The sentence is held on it as one is held
+    on what a ``ledger.N`` fact shows: rewritten on the rows, kept on its words, or left out.
+    The fact is about the sentence alone: it brings back no technique the judge dropped."""
+    from malspark.memory.attck_loader import technique_entry
+
+    def _statement(passage: Passage) -> Statement:
+        note = _NOTE_ID.match(passage.id)
+        entry = technique_entry(note[1]) if note is not None else None
+        return Statement(
+            place=passage.id,
+            text=passage.text,
+            cites=passage.cites,
+            technique=(note[1], entry.name if entry is not None else "") if note else ("", ""),
+        )
+
+    stated = [_statement(p) for p in (*passages, *decided)]
+    out: list[Passage] = []
+    for passage in coded:
+        denials = denials_of(passage.text)
+        others = [s for s in stated if s.place != passage.id] if denials else []
+        for tied in tied_denials(denials, others, entries, partial(names_no_one, given=given)):
+            rows = tuple(row.text(tied.values, _ACT_ROW_CHARS) for row in tied.rows[:_ACT_ROWS])
+            more = len(tied.rows) - len(rows)
+            fid = f"entry.{after + len(out) + 1}"
+            out.append(
+                Passage(
+                    id=fid,
+                    label="rows of an entry another part of the report cites for a denied act",
+                    text=(
+                        f"{passage.id} denies {quoted_value(tied.denial)}; {tied.place} states "
+                        f"it on {tied.entry}: {' '.join(rows)}"
+                        + (f"; and {more} more {'row' if more == 1 else 'rows'}" if more else "")
+                        + '. Rewrite the denial to what was searched ("no named API was found '
+                        'by the scans"), or leave it out'
+                    ),
+                    kind=FACT,
+                    cites=_ids([tied.entry]),
+                    speaks_to=(tied.denial,),
+                    row_texts=rows,
+                    row_values=tied.values,
+                )
+            )
+            named = dict(passage.ledger_named)
+            named[tied.denial] = (*named.get(tied.denial, ()), fid)
+            passage.ledger_named = tuple(named.items())
+            passage.absences = tuple(dict.fromkeys([*passage.absences, tied.denial]))
+            passage.held = tuple(dict.fromkeys([*passage.held, tied.denial]))
     return out
 
 
@@ -8341,6 +8421,15 @@ class _RefutedDenial:
     entry: str
 
 
+def _given_names(report: MalwareReport | None) -> frozenset[str]:
+    """The names the platform gave the sample: the submitted file's and its members'."""
+    given = [
+        str(getattr(getattr(report, "identity", None), "file_name", "") or ""),
+        *(row.name for row in getattr(report, "platform_given_names", None) or ()),
+    ]
+    return frozenset(name for name in given if name)
+
+
 @dataclass
 class Refuted:
     """The rewrites of one round the run's record says otherwise of, over both its answers.
@@ -8391,11 +8480,7 @@ class Refuted:
         ``report``."""
         if entries is None or not entries.texts:
             return cls()
-        given = [
-            str(getattr(getattr(report, "identity", None), "file_name", "") or ""),
-            *(row.name for row in getattr(report, "platform_given_names", None) or ()),
-        ]
-        return cls(held=HeldValues(entries, frozenset(name for name in given if name)))
+        return cls(held=HeldValues(entries, _given_names(report)))
 
 
 # The most ids a passage's record cites for them to stand for a sentence citing none: a

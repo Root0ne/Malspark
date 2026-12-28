@@ -16,3 +16,5 @@
 - **The list of what limited the analysis counts dropped files and memory regions
   apart** ("1 file, 5 memory regions"), and the triage pack's section line does so
   for every sandbox.
+- **A section's denial of an act that another part states on an entry is asked about
+  with that entry's rows**, and left out after a second refusal.
