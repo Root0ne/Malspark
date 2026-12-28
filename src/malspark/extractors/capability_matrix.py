@@ -50,7 +50,13 @@ from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import RootCount, layers_and_roots, run_roots
 from malspark.analysis.technique_ids import says_no_technique, written_technique_id
 from malspark.core.logger import logger
-from malspark.extractors.act_rows import NO_ROW_CODE, ActRows, OfferedEntry, ReadCode
+from malspark.extractors.act_rows import (
+    NO_ROW_CODE,
+    ActRows,
+    OfferedEntry,
+    ReadCode,
+    refusal_finding,
+)
 from malspark.reporting.models import CapabilityCell, TTPMapping
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
@@ -1843,11 +1849,9 @@ def _lookups(ledger: Sequence[Any] | None, ids: Collection[str]) -> dict[str, se
 
 def _settled_row(decision: Any, rows: ActRows) -> dict[str, str]:
     """What the row check adds to one keep or map: nothing, a finding, or a refusal."""
-    from malspark.pipeline.validation import Violation
-
     checked = rows.check(decision.evidence_id, decision.row)
     if checked.refused:
-        found = Violation(code=NO_ROW_CODE, message=checked.refused)
+        found = refusal_finding(checked)
         return {"declined_by_check": found.code, "check_finding": found.message}
     return {"check_finding": checked.note} if checked.note else {}
 

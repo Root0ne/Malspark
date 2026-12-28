@@ -311,6 +311,7 @@ WALKED: tuple[str, ...] = (
     "reporting/question_round.py",
     "reporting/section_agreement.py",
     "reporting/composer_pro.py",
+    "extractors/act_rows.py",
 )
 
 # The values this codebase owns, per place. A bare spelling vouched for a name

@@ -32,7 +32,7 @@ import re
 import unicodedata
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from functools import cached_property
-from typing import Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from malspark.core.safe_json import dumps
 from malspark.schemas.evidence import (
@@ -43,7 +43,11 @@ from malspark.schemas.evidence import (
     repeat_holders,
 )
 from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND, ROW_SHORTENED
+from malspark.schemas.sandbox_document import DNS_NAME_KEYS
 from malspark.utils.marked_cut import CUT_MARK
+
+if TYPE_CHECKING:
+    from malspark.pipeline.validation import Violation
 
 # The code of the check that a kept or mapped technique names a row that can
 # show an act, as the judge's answer keeps it (``TechniqueDecision``).
@@ -73,6 +77,14 @@ class RowCheck(NamedTuple):
     refused: str = ""
     found: bool = True
     note: str = ""
+
+
+def refusal_finding(checked: RowCheck) -> Violation:
+    """The finding a row that shows no act is recorded as, held to the rule of every finding."""
+    from malspark.pipeline.events import safe_finding_value
+    from malspark.pipeline.validation import Violation
+
+    return Violation(code=NO_ROW_CODE, message=safe_finding_value(checked.refused, whole=True))
 
 
 # ---------------------------------------------------------------------------
@@ -305,7 +317,8 @@ _ACTOR_FIELDS = frozenset(
 )
 _EVENT_FIELDS = frozenset(
     {"event", "description", "values", "api", "api_call", "call", "arguments", "args"}
-    | {"operation", "action", "ioc", "path", "file", "key", "url", "query", "request"}
+    | {"operation", "action", "ioc", "path", "file", "key", "url"}
+    | (set(DNS_NAME_KEYS) - {"name"})
 )
 # The fields that name, grade, sort, count or date a row: none states what was done.
 _LABEL_FIELDS = frozenset(
@@ -334,7 +347,7 @@ _TRAFFIC_FIELDS: tuple[tuple[frozenset[str], frozenset[str]], ...] = (
         | {"remote_address"},
     ),
     (
-        frozenset({"query", "qname", "rrname", "request"}),
+        frozenset({*DNS_NAME_KEYS, "qname", "rrname"}),
         frozenset({"answers", "answer", "qtype", "rrtype", "rcode", "response"}),
     ),
     (
