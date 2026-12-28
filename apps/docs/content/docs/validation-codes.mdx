@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**143 codes in 13 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [section](#section) 1 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**144 codes in 13 families:** [agreement](#agreement) 24 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [section](#section) 1 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -65,6 +65,14 @@ A sentence of the conclusion or the limitations paragraph listed as saying other
 - **Raised at** `malspark.reporting.section_agreement:_flagged_out._record`, `malspark.reporting.section_agreement:_left_out`, `malspark.reporting.section_agreement:apply_rows`
 - **Constant** `malspark.reporting.section_agreement:DROPPED_CODE`
 - **Docs** none
+
+### `agreement.entry_rows_shown`
+
+The question beside a rewrite that changes what a sentence says happened, with the rows of the entries cited on either side. No finding: asked beside one, recorded nowhere.
+
+- **Raised at** `malspark.reporting.section_agreement:_rows_questions`
+- **Constant** `malspark.reporting.section_agreement:ENTRY_ROWS_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `agreement.failure_count`
 

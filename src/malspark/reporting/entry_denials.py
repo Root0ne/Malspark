@@ -74,12 +74,12 @@ _DENIAL_SHARE = 0.6
 _OLD_SHARE = 0.7
 
 
-def affirmed_values(sentence: str) -> dict[str, str]:
+def affirmed_values(sentence: str, *, denied: bool = False) -> dict[str, str]:
     """The named values the statements of ``sentence`` that deny nothing write, each with
-    the first statement writing it."""
+    the first statement writing it; with ``denied``, those of every statement."""
     out: dict[str, str] = {}
     for statement in _STATEMENT_END.split(_CITED.sub(" ", sentence)):
-        if not statement or carries_negation(statement):
+        if not statement or (carries_negation(statement) and not denied):
             continue
         for match in _NAMED.finditer(statement):
             value = match.group(0).rstrip(".:-")
@@ -345,3 +345,22 @@ def rows_text(
     ``room`` characters each, and how many more hold one; ``("", 0)`` where none does."""
     held = held_rows(entry, values)
     return " ".join(row.text(values, room) for row in held[:rows]), max(len(held) - rows, 0)
+
+
+# An entry this short is shown whole; of a longer one, its rows holding a value.
+ENTRY_WHOLE_CHARS = 5_000
+
+
+def entry_shown(entry_id: str, entry: Any, values: Sequence[str], room: int) -> str:
+    """What a question shows of ``entry`` in ``room`` characters: its answer whole where it is
+    short, else its rows holding ``values``, how many more hold one said; that none does, or
+    that the room left was too small, said as well."""
+    name = safe_finding_value(entry_id)
+    output = " ".join(str(getattr(entry, "output", "") or "").split())
+    if output and len(output) <= min(ENTRY_WHOLE_CHARS, room):
+        return f"{name}, whole: {quoted_value(safe_finding_value(output, whole=True))}"
+    said, more = rows_text(entry, values) if values else ("", 0)
+    if not said:
+        return f"{name}: no row of it writes a value named here"
+    said = f"{name}: {said}" + (f"; {more} more rows in {name}, not shown" if more else "")
+    return said if len(said) <= room else f"{name}: its rows are not shown, for their length"

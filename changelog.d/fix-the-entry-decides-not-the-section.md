@@ -5,7 +5,8 @@
   value its sentence names is refused if an entry the sentence cites holds that
   value, and so is the same denial in any other sentence. The original stands
   after a second refusal. The findings name the passage, the value and the entry
-  (`agreement.rewrite_denies_entry`).
+  (`agreement.rewrite_denies_entry`). The retry also shows the rows of the cited
+  entries beside every rewrite that adds or takes back a denial.
 - **The family the judge decided is not taken back on an earlier debate round**
   (`agreement.rewrite_denies_judge`), and no sentence is rewritten on an open
   question alone.

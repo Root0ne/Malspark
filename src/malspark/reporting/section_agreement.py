@@ -301,6 +301,8 @@ from malspark.reporting.absence_answers import (
 )
 from malspark.reporting.entry_denials import (
     HeldValues,
+    affirmed_values,
+    entry_shown,
     new_denials,
     rows_text,
     same_denial,
@@ -494,6 +496,9 @@ REWRITE_DENIES_JUDGE_CODE = "agreement.rewrite_denies_judge"
 # The refusals after which a sentence stands as written, in every passage: what decides it is
 # the run's record, not the section it was read against.
 _STANDS_CODES = frozenset({REWRITE_DENIES_ENTRY_CODE, REWRITE_DENIES_JUDGE_CODE})
+# The question beside a rewrite that changes what a sentence says happened, with the rows of
+# the entries cited on either side. No finding: asked beside one, recorded nowhere.
+ENTRY_ROWS_CODE = "agreement.entry_rows_shown"
 # What every retry turn of the round asks besides the fix: the whole answer.
 _EVERY_ROW = " Answer with every row again, this one included."
 
@@ -7601,6 +7606,8 @@ def agreement_violations(
     round's own record of the rewrites the entries say otherwise of (:class:`Refuted`).
     """
     by_id = {passage.id: passage for passage in passages}
+    if refuted is not None:
+        by_id.update(refuted.shown)
     cut: dict[str, _Sentences] = {}
 
     def _sentences(passage: Passage) -> _Sentences:
@@ -7617,6 +7624,9 @@ def agreement_violations(
     answering: dict[tuple[str, int], AgreementRow] = {}
     unread_told: set[tuple[str, int]] = set()
     rows = _rows(payload)
+    if refuted is None:
+        refuted = Refuted.of(entries)
+    refuted.offered.clear()
     checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries, refuted)
     for _index, row, passage, found, rewritten_found, span, told in checked:
         if passage is not None and span is not None and (passage.id, span[0]) not in passed:
@@ -7659,6 +7669,7 @@ def agreement_violations(
                 whole=whole,
             )
         )
+    out.extend(_rows_questions(checked, by_id, refuted))
     return out
 
 
@@ -7856,6 +7867,8 @@ def rewrites_violations(
     sentence another row answers passing every check (:func:`_checked_rows`) asks nothing
     more (T-600)."""
     by_id = {passage.id: passage for passage in passages}
+    if refuted is not None:
+        by_id.update(refuted.shown)
     cut: dict[str, _Sentences] = {}
 
     def _sentences(passage: Passage) -> _Sentences:
@@ -7922,6 +7935,8 @@ SYSTEM_PROMPT = (
     "A ledger.N fact states what the run's answers hold of a name: the routines calling an "
     "API (the call lines, each slot named), an export's address and callees, a decoded "
     "text's routines. "
+    "An entry's rows stand above a section 5 passage: where the rows shown hold what a "
+    "sentence says, no section 5 passage states otherwise. "
     "A debate round is the mediator's words: a line it closed counts as settled only "
     "with the entry it closed it on. " + QUOTED_VALUE_STATEMENT + "\n"
     "List each sentence of a passage written without the code that calls absent, unknown, "
@@ -8333,11 +8348,42 @@ class Refuted:
     ``places`` are the sentences such a rewrite was refused for, by passage and place: the
     first answer's row for one is not kept beside the retry's, and a keep of one is what the
     refusal told the model, so it is held to no quote. ``denials`` are what those rewrites
-    denied: a rewrite of either answer making one on the same source is refused with them."""
+    denied: a rewrite of either answer making one on the same source is refused with them.
+
+    ``offered`` are the entries the last check's questions show rows of, as sources; once the
+    retry has asked them they are ``shown``, and its rows may name them (:meth:`asked`)."""
 
     held: HeldValues | None = None
     places: set[tuple[str, int]] = field(default_factory=set)
     denials: list[_RefutedDenial] = field(default_factory=list)
+    offered: dict[str, Passage] = field(default_factory=dict)
+    shown: dict[str, Passage] = field(default_factory=dict)
+
+    def offer(self, entry: str, text: str) -> None:
+        """Note that a question shows ``text`` of ``entry``."""
+        held = self.offered.get(entry)
+        if held is not None and text in held.text:
+            return
+        self.offered[entry] = Passage(
+            id=entry,
+            label="an entry whose rows the question shows",
+            text=f"{held.text} {text}" if held is not None else text,
+            kind=FACT,
+            cites=_ids([entry]),
+            # It is named by a row or not at all: no check asks a sentence against it.
+            silent=True,
+        )
+
+    def asked(self) -> None:
+        """The retry carries what the last check offered."""
+        self.shown.update(self.offered)
+
+    def platform_alone(self, sources: Sequence[Passage]) -> bool:
+        """Whether ``sources`` are the platform's facts and the judge's decision alone; an entry
+        named because its rows were shown is what the rewrite is read against, not one."""
+        return bool(sources) and all(
+            s.kind in (FACT, JUDGE) and s.id not in self.shown for s in sources
+        )
 
     @classmethod
     def of(cls, entries: EntryTexts | None, report: MalwareReport | None = None) -> Refuted:
@@ -8369,7 +8415,7 @@ def _denies_its_entry(
     (``HeldValues.common``) decides nothing, and a rewrite on the platform's facts alone is
     not read, those being the ledger's own."""
     sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
-    if refuted.held is None or (sources and all(s.kind in (FACT, JUDGE) for s in sources)):
+    if refuted.held is None or refuted.platform_alone(sources):
         return []
     denials = new_denials(row.sentence, row.rewrite)
     cited = sorted(entry_ids_in(row.sentence)) or (
@@ -8396,17 +8442,20 @@ def _denies_its_entry(
                 f"{safe_finding_value(names)} denies what the record shows."
             ),
             path=f"sentences.{index}.rewrite",
-            shown=_record_shown(entry, values, refuted.held, sources),
+            shown=_record_shown(entry, values, refuted, sources),
         )
     ]
 
 
 def _record_shown(
-    entry: str, values: Sequence[str], held: HeldValues, sources: Sequence[Passage]
+    entry: str, values: Sequence[str], refuted: Refuted, sources: Sequence[Passage]
 ) -> str:
     """What the question shows of an entry a rewrite denies: its rows holding the values, or
     that its bytes write them, and what the sentence may do."""
-    rows, more = rows_text(held.entries.entries.get(entry), values)
+    held = refuted.held
+    rows, more = rows_text(held.entries.entries.get(entry), values) if held else ("", 0)
+    if rows:
+        refuted.offer(entry, rows)
     denying = [s.id for s in sources if s.kind == SECTION_5 and _writable(s)]
     return (
         (
@@ -8466,7 +8515,7 @@ _FAMILY_WORD = re.compile(r"\b(?:family|attribution)\b", re.IGNORECASE)
 
 
 def _lowers_the_judge(
-    row: AgreementRow, index: int, passage: Passage, by_id: dict[str, Passage]
+    row: AgreementRow, index: int, passage: Passage, by_id: dict[str, Passage], refuted: Refuted
 ) -> list[Violation]:
     """The refusal of a rewrite that turns a sentence giving the judge's family into a denial
     of it on a debate round: the judge decided after the debate, so an earlier round states
@@ -8475,7 +8524,8 @@ def _lowers_the_judge(
     family = by_id[JUDGE_FAMILY_ID].family if JUDGE_FAMILY_ID in by_id else ""
     sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
     rounds = [s.id for s in sources if s.kind == DEBATE]
-    if not family or not rounds or any(s.kind == FACT for s in sources):
+    facts = [s for s in sources if s.kind == FACT and s.id not in refuted.shown]
+    if not family or not rounds or facts:
         return []
 
     def _of_it(text: str) -> bool:
@@ -8499,6 +8549,89 @@ def _lowers_the_judge(
             path=f"sentences.{index}.rewrite",
         )
     ]
+
+
+# The most characters of rows one sentence's question shows, and one retry's in all.
+_SENTENCE_ROWS_CHARS = 6_000
+_RETRY_ROWS_CHARS = 24_000
+
+
+def _rows_questions(
+    checked: Sequence[_CheckedRow], by_id: dict[str, Passage], refuted: Refuted
+) -> list[Violation]:
+    """One question per rewrite of a passage written without the code that adds or loses a
+    denial on another model's words, showing the rows of the entries cited on either side
+    (else of its passage's record): the round is shown the ids alone, and which side the
+    entry bears out is the model's to read. Each a question and no finding
+    (``Violation.question_only``)."""
+    held = refuted.held
+    if held is None:
+        return []
+    out: list[Violation] = []
+    left = _RETRY_ROWS_CHARS
+    for index, row, passage, own, _rewritten, span, _told in checked:
+        if (
+            row.decision != "rewrite"
+            or passage is None
+            or span is None
+            or passage.kind != CLAIM_LED
+            or passage.verbatim
+            or any(v.code in _STANDS_CODES for v in own)
+        ):
+            continue
+        sources = [s for n in row.sources if (s := by_id.get(_form(n))) is not None]
+        words = [s.id for s in sources if s.kind in (SECTION_5, DEBATE, CLAIM_LED)]
+        if not words or not (
+            new_denials(span[2], row.rewrite) or new_denials(row.rewrite, span[2])
+        ):
+            continue
+        cited = list(
+            dict.fromkeys([*sorted(entry_ids_in(span[2])), *sorted(entry_ids_in(row.rewrite))])
+        ) or (sorted(passage.cites) if len(passage.cites) <= _RECORD_CITES else [])
+        cited = [i for i in cited if held.entries.has_text(i)]
+        if not cited:
+            continue
+        values = [
+            value
+            for value in {
+                **affirmed_values(span[2], denied=True),
+                **affirmed_values(row.rewrite, denied=True),
+            }
+            if not held.common(value)
+        ]
+        room = min(_SENTENCE_ROWS_CHARS, left)
+        parts: list[str] = []
+        for entry in cited:
+            part = entry_shown(entry, held.entries.entries.get(entry), values, room)
+            if len(part) > room:
+                parts.append(f"{len(cited) - len(parts)} more entries cited, not shown")
+                break
+            room -= len(part)
+            left -= len(part)
+            parts.append(part)
+            refuted.offer(entry, part)
+        out.append(
+            Violation(
+                code=ENTRY_ROWS_CODE,
+                message=(
+                    f"row {safe_finding_value(index + 1)} changes what "
+                    f"{safe_finding_value(passage.id)} says happened, on "
+                    f"{safe_finding_value(', '.join(words))}."
+                ),
+                path=f"sentences.{index}.rewrite",
+                shown=(
+                    f"The entries cited: {'; '.join(parts)}. The entry decides, not the section. "
+                    + (
+                        ""
+                        if _keep_refused(passage, span[2])
+                        else "If the rows show what the sentence says, keep it. "
+                    )
+                    + "An entry shown here may be named as a source."
+                ),
+                question_only=True,
+            )
+        )
+    return out
 
 
 # A row as :func:`_checked_rows` reads it: its index, the row as it ends
@@ -8620,7 +8753,7 @@ def _held_to_the_record(
             passage,
             start,
             _denies_its_entry(row, index, passage, by_id, refuted)
-            or _lowers_the_judge(row, index, passage, by_id),
+            or _lowers_the_judge(row, index, passage, by_id, refuted),
         )
     for at, index, row, passage, start in _rewrites():
         _refuse(at, passage, start, _repeats_a_refuted_denial(row, index, passage, by_id, refuted))
@@ -8684,6 +8817,8 @@ def apply_rows(
     ledger's lines hold among them. Every other answer ends by the rules above.
     """
     by_id = {passage.id: passage for passage in passages}
+    if refuted is not None:
+        by_id.update(refuted.shown)
     cut: dict[str, _Sentences] = {}
 
     def _sentences(passage: Passage) -> _Sentences:
@@ -9951,6 +10086,9 @@ async def _ask(
     def _on_feedback(asked: Sequence[Violation]) -> None:
         shown.extend(k for v in asked for k in _by_place(v, checked[0], _places))
         tally.count([v for v in asked if not v.question_only])
+        # The rows the retry shows make their entries sources its answer may name.
+        refuted.asked()
+        by_id.update(refuted.shown)
 
     # The call failing, wherever it fails, is no answer at all: each sentence the ledger's
     # lines hold is left out for that reason, every other stands as written (T-600).
