@@ -1,13 +1,16 @@
-"""A rule's match and what an analyst found in the code at its place are read together.
+"""A rule's match and what an analyst wrote against it are read together.
 
-The pack's line keeps the rule's name and its places. Where a claim in force
-denies something of that rule, or of a place it matched at, the sentence is
-quoted under the pack for every later reader and for the report's writers:
+The pack's line keeps the rule's name and its places. A sentence of a claim in
+force is quoted under the pack for every later reader and for the report's
+writers where the match itself is what it denies:
 
 * the line itself says rules matched, and that a match is a lead;
-* a place is the same with an image base added to it;
-* a sentence that denies nothing, or names no matched place or rule, is not shown;
-* what is left out for room is counted, and no claim leaves the pack as it was.
+* a place is the same with an image base the run knows added to it, and no other;
+* a sentence about another thing, one that confirms the match or raises
+  suspicion, or one that says the place was not read is not shown;
+* a match another claim takes as true is told as disputed, with that claim;
+* the block takes only room the pack leaves, a tenth at most, counts what it
+  leaves out, and leaves the head of the prompt as it was.
 """
 
 from __future__ import annotations
@@ -15,7 +18,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from langchain_core.messages import HumanMessage
 
+from malspark.agents.base_agent import frame_messages
+from malspark.agents.technique_facts import STANDING_FACTS_CHARS, _without_standing_facts
 from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.rule_match_statements import (
     HEADING,
@@ -26,11 +32,23 @@ from malspark.pipeline.rule_match_statements import (
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.linear_cost import assert_scales
 
+BASE = 0x140000000
 RULES = [
-    {"rule": "encrypt with a stream cipher", "addresses": ["0xd8f0", "0xe910"]},
-    {"rule": "open remote shell", "addresses": ["0x31c00"]},
-    {"rule": "contain loop", "addresses": []},
+    {"rule": "encrypt with RC4 stream cipher", "addresses": ["0xd8f0", "0xe910"]},
+    {"rule": "open remote shell", "addresses": ["0x31c00", "0x31c10"]},
+    {"rule": "create pipe", "addresses": ["0x31c00"]},
+    {"rule": "contain loop", "addresses": ["0x31c00", "0xd8f0"]},
+    {"rule": "delete file", "addresses": ["0x8150"]},
+    {"rule": "encrypt data using AES", "addresses": ["0xeb10"]},
+    {"rule": "accept command line arguments", "addresses": ["0x5ba0"]},
 ]
+
+
+def _on(*claims: str, **others: str) -> list[Any]:
+    reports = _isr(*claims)
+    for agent, claim in others.items():
+        reports |= _isr(claim, agent=agent)
+    return statements_on(RULES, reports, bases=(BASE,), engines=("rulescan",))
 
 
 def _isr(*claims: str, agent: str = "reverser") -> dict[str, Any]:
@@ -56,24 +74,62 @@ def test_the_line_says_rules_matched_and_that_a_match_is_a_lead() -> None:
 
 
 def test_a_denial_names_its_rule_by_the_place_with_or_without_the_image_base() -> None:
-    claim = "The hit at FUN_1400d8f0 is not a cipher. It updates a model."
-    (found,) = statements_on(RULES, _isr(claim))
-    assert found.sentence == "The hit at FUN_1400d8f0 is not a cipher."
-    assert found.rules == {"encrypt with a stream cipher": ["0xd8f0"]}
+    (found,) = _on("The hit at FUN_14000d8f0 is not RC4. It updates a model.")
+    assert found.sentence == "The hit at FUN_14000d8f0 is not RC4."
+    assert found.rules == {"encrypt with RC4 stream cipher": ["0xd8f0"]}
     assert found.label == "reverser claim 1"
+    # No image base of this run: another place, whose last digits are the same.
+    assert _on("The hit at 0x5000d8f0 is not RC4.") == []
+    assert _on("The hit at 0x10d8f0 is not RC4.") == []
 
 
 def test_a_denial_of_one_of_two_rules_at_a_place_names_that_one() -> None:
-    rules = [*RULES, {"rule": "contain loop", "addresses": ["0xd8f0"]}]
-    (found,) = statements_on(rules, _isr("The routine at 0xd8f0 is not a stream cipher."))
-    assert set(found.rules) == {"encrypt with a stream cipher"}
-    (found,) = statements_on(rules, _isr("The row at 0xd8f0 is not supported."))
-    assert set(found.rules) == {"encrypt with a stream cipher", "contain loop"}
+    (found,) = _on("The RC4 row at 0xd8f0 is not supported.")
+    assert set(found.rules) == {"encrypt with RC4 stream cipher"}
+    (found,) = _on('The rulescan "open remote shell" label at 0x31c00 is not supported.')
+    assert found.rules == {"open remote shell": ["0x31c00"]}
+    # Which of the rules at the place is meant is not said.
+    assert _on("The row at 0x31c00 is not supported.") == []
+    # One rule stands there alone.
+    (found,) = _on("The row at 0xe910 is not supported.")
+    assert found.rules == {"encrypt with RC4 stream cipher": ["0xe910"]}
 
 
-def test_a_denial_names_its_rule_by_name() -> None:
-    (found,) = statements_on(RULES, _isr('"Open remote shell" is not supported by the code.'))
-    assert found.rules == {"open remote shell": []}
+@pytest.mark.parametrize(
+    ("claim", "rule"),
+    [
+        ("The rulescan RC4 row at 0xd8f0 is not RC4.", "encrypt with RC4 stream cipher"),
+        (
+            "The rulescan cipher row at 0xe910 is also not RC4: it is a match finder.",
+            "encrypt with RC4 stream cipher",
+        ),
+        (
+            'The rulescan "open remote shell" match at 0x31c00 is a wrapper and is not, by itself, '
+            "a remote shell.",
+            "open remote shell",
+        ),
+        ('"Open remote shell" is not supported by the code.', "open remote shell"),
+        (
+            "The RC4 hit at 0xd8f0 is a false match: it reads a table.",
+            "encrypt with RC4 stream cipher",
+        ),
+        ("The RC4 hit at 0xd8f0 is a table reader, not RC4.", "encrypt with RC4 stream cipher"),
+        (
+            'The code starts a process, and rulescan\'s "open remote shell" label (T1059) is not '
+            "supported by what I read.",
+            "open remote shell",
+        ),
+        (
+            'rulescan\'s "accept command line arguments" row at 0x5ba0 is argument parsing, not '
+            "command execution.",
+            "accept command line arguments",
+        ),
+        ('The "open remote shell" rows do not show a remote shell.', "open remote shell"),
+    ],
+)
+def test_a_sentence_whose_subject_is_the_match_is_shown(claim: str, rule: str) -> None:
+    (found,) = _on(claim)
+    assert set(found.rules) == {rule}
 
 
 @pytest.mark.parametrize(
@@ -83,60 +139,173 @@ def test_a_denial_names_its_rule_by_name() -> None:
         "The routine at 0x5000 is not a cipher.",
         "The file is not packed.",
         # The place was not looked at, or the sentence denies another thing there.
-        "The hit at 0xd8f0 was not read.",
-        "FUN_0040d8f0 takes no argument.",
-        # Another place whose last digits are the same.
-        "The hit at 0x5d8f0 is not a cipher.",
+        "The RC4 hit at 0xd8f0 was not read.",
+        "FUN_0000d8f0 takes no argument.",
+        # It raises suspicion.
+        "The RC4 matches (0xd8f0, 0xe910) are not explained by the installer and need a look.",
+        "The RC4 match at 0xd8f0 is not part of the bundled library.",
+        "The RC4 match at 0xd8f0 is not shown to be benign.",
+        # A word of the rule's name in a sentence about something else.
+        'In FUN_00031c00, the call to "tool" takes four arguments, not five, from inside a loop.',
+        'It deletes a file with FUN_00008150 ("cannot delete the file" when the flag is set).',
+        "Main (0x5ba0) branches on the command code, using if-chains, not a table.",
+        # It confirms the match.
+        'So it is "not shown", not "absent": the AES routine at 0xeb10 stands as stated.',
+        "The RC4 match at 0xd8f0 is not a false match.",
+        "The RC4 match at 0xd8f0 is not in doubt.",
+        "The RC4 match at 0xd8f0 is RC4, not AES.",
+        "The RC4 match at 0xd8f0 is not the only sign of RC4.",
+        "The RC4 match at 0xd8f0 is not supported by the strings, but the code confirms it.",
+        # Another match, another tool's, another claim's, or a condition.
+        "The AES match at 0xeb10 is not RC4.",
+        "The other scanner's RC4 row at 0xd8f0 is not supported.",
+        "The claim that the RC4 row at 0xd8f0 is false is itself wrong.",
+        "If the file is packed, the RC4 row at 0xd8f0 is not supported.",
+        "Is the RC4 row at 0xd8f0 false?",
+        # The match stands; what it was taken as evidence of is another matter.
+        'The rulescan "create pipe" rows are not evidence of injection.',
+        "The RC4 match at 0xd8f0 is unresolved.",
     ],
 )
 def test_any_other_sentence_is_not_shown(claim: str) -> None:
-    assert statements_on(RULES, _isr(claim)) == []
-    assert statements_block(RULES, _isr(claim), 0) == ""
+    assert _on(claim) == []
+    assert statements_block(RULES, _isr(claim), bases=(BASE,), engines=("rulescan",)) == ""
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        "FUN_0000d8f0 is an RC4 key schedule.",
+        "The rulescan RC4 hit at 0xd8f0 is confirmed.",
+        "The routine at 0xd8f0 is an RC4 key schedule, not a table update.",
+        "The strings hold no key, but FUN_14000d8f0 is an RC4 key schedule.",
+        "The RC4 match at 0xd8f0 is not a false match.",
+        'The sample encrypts its files with RC4 (rulescan "encrypt with RC4 stream cipher").',
+        "The technique this claim asserts is taken from rulescan's RC4 tags at 0xd8f0.",
+    ],
+)
+def test_a_match_another_claim_takes_as_true_is_told_as_disputed(other: str) -> None:
+    denial = "The RC4 row at 0xd8f0 is not RC4."
+    (found,) = [s for s in _on(denial, static=other) if s.label == "reverser claim 1"]
+    assert found.disputed_by == [("static claim 1", other)]
+    said = statements_block(RULES, _isr(denial) | _isr(other, agent="static"), bases=(BASE,))
+    line = next(line for line in said.split("\n") if "reverser claim 1 wrote" in line)
+    assert "; disputed: static claim 1 wrote " in line
+    # The same analyst's other claim counts too.
+    (found, *_) = _on(denial, other)
+    assert found.disputed_by == [("reverser claim 2", other)]
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        'rulescan reports "encrypt with RC4 stream cipher" at 0xd8f0.',
+        "The rulescan RC4 row at 0xd8f0 is a model update.",
+        "The RC4 row at 0xd8f0 is unresolved.",
+        # Another place of the same rule.
+        "FUN_0000e910 is an RC4 key schedule.",
+        "FUN_0000d8f0 has nine callers.",
+    ],
+)
+def test_a_claim_that_takes_no_side_disputes_nothing(other: str) -> None:
+    (found,) = _on("The RC4 row at 0xd8f0 is not RC4.", static=other)
+    assert found.disputed_by == []
 
 
 def test_the_block_quotes_the_sentence_with_who_wrote_it() -> None:
-    said = statements_block(RULES, _isr("The hit at 0x31c00 is not a shell."), 0)
+    said = statements_block(RULES, _isr("The shell hit at 0x31c00 is not a shell."))
     head, line = said.split("\n")
     assert head == HEADING
     assert line.startswith("- on ") and "open remote shell" in line and "@ 0x31c00" in line
-    assert "reverser claim 1 wrote" in line and "The hit at 0x31c00 is not a shell." in line
+    assert "reverser claim 1 wrote" in line and "The shell hit at 0x31c00 is not a shell." in line
+    assert "disputed" not in line
 
 
 def test_what_is_left_out_is_counted() -> None:
-    every = _isr(*(f"Reading {n}: the hit at 0x31c00 is not a shell." for n in range(PER_RULE + 2)))
-    said = statements_block(RULES, every, 0)
+    every = _isr(
+        *(f"Reading {n}: the shell hit at 0x31c00 is not a shell." for n in range(PER_RULE + 2))
+    )
+    said = statements_block(RULES, every)
     assert said.count("\n- on ") == PER_RULE
     assert said.endswith("(2 more such sentences not shown)")
-    assert len(statements_block(RULES, every, 420)) <= 420
+    for room in range(0, 700, 7):
+        held = statements_block(RULES, every, room)
+        assert len(held) <= room
+        shown = held.count("\n- on ")
+        assert not held or held.endswith(
+            f"({PER_RULE + 2 - shown} {'more ' if shown else ''}such sentences not shown)"
+        )
 
 
-def test_every_reader_s_pack_holds_it_and_a_run_with_no_denial_reads_as_before(
-    monkeypatch: pytest.MonkeyPatch,
+def _state(*claims: str) -> Any:
+    return {"evidence_ledger": [], "isr_reports": _isr(*claims) if claims else {}}
+
+
+DENIAL = "The shell hit at 0x31c00 is not a shell."
+
+
+@pytest.mark.parametrize("for_reporter", [False, True])
+def test_the_block_takes_only_room_the_pack_leaves(
+    monkeypatch: pytest.MonkeyPatch, for_reporter: bool
 ) -> None:
+    pack = "PACK"
     rooms: list[int] = []
 
     def beside(*args: Any, **more: Any) -> str:
         rooms.append(args[3])
-        return "PACK"
+        return pack
 
     monkeypatch.setattr(nodes, "_pack_and_beside", beside)
-    monkeypatch.setattr(nodes, "upstream_chars", lambda *_, **__: 4000)
+    monkeypatch.setattr(nodes, "upstream_chars", lambda *_, **__: 6000)
     monkeypatch.setattr(triage_pack, "_rule_rows", lambda _: RULES)
-    state: Any = {"evidence_ledger": [], "isr_reports": _isr("The hit at 0x31c00 is not a shell.")}
-    for for_reporter in (False, True):
-        said = nodes.pack_text(state, None, for_reporter=for_reporter)  # type: ignore[arg-type]
-        assert said.startswith(f"PACK\n{HEADING}\n- on ")
-        assert rooms[-1] + len(said) - len("PACK") == 4000
-    state["isr_reports"] = {}
-    assert nodes.pack_text(state, None) == "PACK"  # type: ignore[arg-type]
-    assert rooms[-1] == 4000
+
+    def said(state: Any) -> str:
+        return nodes.pack_text(state, None, for_reporter=for_reporter)  # type: ignore[arg-type]
+
+    denied = _state(*(f"Reading {n}: {DENIAL.lower()}" for n in range(9)))
+    assert said(denied).startswith(f"PACK\n{HEADING}\n- on ")
+    assert len(said(denied)) <= len(pack) + 1 + 600
+    assert said(denied).endswith(" more such sentences not shown)")
+    assert said(_state()) == pack
+    # A pack that fills its bound keeps every line of it.
+    pack = "P" * 5900
+    assert said(denied) == pack
+    assert set(rooms) == {6000}
+
+
+def test_the_head_of_the_first_turn_is_the_same_whatever_the_claims_deny() -> None:
+    pack = "PACK\n[ev_0001] identity: pe"
+
+    def framed(facts: str) -> tuple[str, Any]:
+        (turn,) = frame_messages([HumanMessage(content="Analyse it.")], facts_block=facts)
+        size = turn.response_metadata[STANDING_FACTS_CHARS]
+        return str(turn.content)[:size], turn
+
+    head, _ = framed(pack)
+    block = statements_block(RULES, _isr(DENIAL.replace("hit", "hit (T1059)")))
+    assert "T1059" in block
+    later, turn = framed(f"{pack}\n{block}")
+    assert head == later == pack
+    # The quoted sentences are data: the ids in them ask for no catalogue facts.
+    assert "T1059" not in _without_standing_facts(turn, str(turn.content))
 
 
 def test_the_statements_are_read_in_linear_time() -> None:
     assert_scales(
         lambda size: _isr(
-            "".join(f"Reading {n}: the hit at 0x31c00 is not a shell. " for n in range(size))
+            "".join(f"Reading {n}: the shell hit at 0x31c00 is not a shell. " for n in range(size))
         ),
         1_000,
+        lambda isr: statements_on(RULES, isr),
+    )
+
+
+@pytest.mark.parametrize(
+    "piece", ["also ", "(", '"', "“", "~ , ", "rule ", "0x31c00, ", "is x and ", "the "]
+)
+def test_one_long_sentence_is_read_in_linear_time(piece: str) -> None:
+    assert_scales(
+        lambda size: _isr(f"The shell hit at 0x31c00 is {piece * size} not a shell."),
+        12_000,
         lambda isr: statements_on(RULES, isr),
     )

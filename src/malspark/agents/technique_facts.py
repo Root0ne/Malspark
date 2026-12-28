@@ -60,6 +60,7 @@ from malspark.core.logger import logger
 
 __all__ = [
     "MAX_IDS_PER_NOTE",
+    "STANDING_DATA_CHARS",
     "STANDING_FACTS_CHARS",
     "TECHNIQUE_FACTS_ATTACHED",
     "TECHNIQUE_FACTS_STATED",
@@ -78,8 +79,11 @@ TECHNIQUE_FACTS_ATTACHED = "malspark_technique_facts_attached"
 TECHNIQUE_FACTS_STATED = "malspark_technique_facts_stated"
 # How many characters at the head of a human turn the platform's standing
 # facts block (the triage pack and the earlier run) takes, noted where it is
-# put there (``base_agent.frame_messages``): data, which names no id here.
+# put there (``base_agent.frame_messages``): the same in every round.
 STANDING_FACTS_CHARS = "malspark_standing_facts_chars"
+# The same with the platform's blocks that change between rounds after it:
+# data, which names no id here.
+STANDING_DATA_CHARS = "malspark_standing_data_chars"
 
 # The most ids one note details. A bound, stated in the note where it holds.
 MAX_IDS_PER_NOTE = 64
@@ -149,7 +153,11 @@ def _without_standing_facts(message: Any, text: str) -> str:
     from malspark.pipeline.triage_pack import PACK_HEADING
 
     noted = getattr(message, "response_metadata", None) or {}
-    size = noted.get(STANDING_FACTS_CHARS) if isinstance(noted, dict) else None
+    size = (
+        noted.get(STANDING_DATA_CHARS, noted.get(STANDING_FACTS_CHARS))
+        if isinstance(noted, dict)
+        else None
+    )
     if isinstance(size, int) and not isinstance(size, bool) and size > 0:
         text = text[size:]
     elif text.startswith(PACK_HEADING):

@@ -4496,7 +4496,8 @@ class JudgeAgent(BudgetMeter):
                 - len(fitted_notice)
                 - self._mediation_entries_reserve(),
             )
-        from malspark.agents.technique_facts import STANDING_FACTS_CHARS
+        from malspark.agents.technique_facts import STANDING_DATA_CHARS, STANDING_FACTS_CHARS
+        from malspark.pipeline.rule_match_statements import standing_chars
 
         prompt_messages = [
             ("system", system_text),
@@ -4509,7 +4510,12 @@ class JudgeAgent(BudgetMeter):
                         fitted_notice,
                         entries_text,
                     ),
-                    {STANDING_FACTS_CHARS: len(standing_head)} if standing_head else {},
+                    {
+                        STANDING_FACTS_CHARS: standing_chars(standing_head),
+                        STANDING_DATA_CHARS: len(standing_head),
+                    }
+                    if standing_head
+                    else {},
                 ),
             ),
         ]

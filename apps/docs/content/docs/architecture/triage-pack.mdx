@@ -870,13 +870,18 @@ declines, with the reason recorded, when `triage.enabled` is off, when the
 stage withholds the built-in tools, or when there is no sample on disk to read.
 The `measurement` baseline has no triage stage at all.
 
-**A match is read with what was found at its place.** Where a claim in force
-names a rule of the pack, or a place it matched at with a word on the match, in
-a sentence that denies something, the sentence is quoted under the pack with its
-analyst's label, at most three a rule, for every later model and for the models
-that write the report (`pipeline.rule_match_statements`). A sentence that only
-says the place was not read is left out. The match stays listed; whether the
-sentence refutes it is the reader's to judge.
+**A match is read with what an analyst wrote against it.** Where a claim in
+force denies a match of the pack in so many words, with the match itself as what
+the sentence is about ("the row at 0x1a20 is not a cipher"), the sentence is
+quoted under the pack with its analyst's label, at most three a rule, for every
+later model and for the models that write the report
+(`pipeline.rule_match_statements`). Where another claim in force takes the same
+match as true, the line says that it is disputed and quotes that claim too. A
+sentence that denies something else, or only says the place was not read, is
+left out. The block stands in the room the pack leaves, at most a tenth of its
+bound, and counts what it leaves out; it comes after the part of the prompt a
+provider caches, which so stays the same from round to round. The match stays
+listed; whether the sentence refutes it is the reader's to judge.
 
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,

@@ -3165,25 +3165,28 @@ def pack_text(
     composer (``for_reporter``) the pack is cut at the smaller of the job's
     bound and the one the reporter's own models' window derives.
 
-    The agents' copy ends with the earlier run on this sample, as hypotheses
-    (``long_term_memory.earlier_run_block``), when there is one; the
-    reporter's never does.
+    The agents' copy holds, after the pack, the earlier run on this sample, as
+    hypotheses (``long_term_memory.earlier_run_block``), when there is one;
+    the reporter's never does.
 
-    Both copies hold, under the pack's lines, what the claims in force deny of
-    a matched rule (``rule_match_statements``), in at most a quarter of the
-    bound, taken off the pack's room.
+    Both copies end with what the claims in force say against a rule's match
+    (``rule_match_statements``), in the room the rest leaves and at most a
+    tenth of the bound: it takes no line of the pack, which so reads the same
+    whatever the claims say.
     """
     chars = upstream_chars(container)
     if for_reporter:
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
-    share = max(1, chars // 4) if chars > 0 else 0
-    denied = statements_block(triage_pack._rule_rows(entries), state.get("isr_reports"), share)
-    if not denied:
-        return _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
-    room = chars if chars <= 0 else max(1, chars - len(denied) - 1)
-    pack = _pack_and_beside(state, container, entries, room, for_reporter=for_reporter)
-    return f"{pack}\n{denied}"
+    pack = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    denied = statements_block(
+        triage_pack._rule_rows(entries),
+        state.get("isr_reports"),
+        min(chars // 10, chars - len(pack) - 1) if chars > 0 else None,
+        bases=pack_image_bases(state),
+        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
+    )
+    return f"{pack}\n{denied}" if denied else pack
 
 
 def _pack_and_beside(
