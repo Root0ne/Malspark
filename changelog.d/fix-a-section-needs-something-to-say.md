@@ -7,5 +7,6 @@
   act of the sample's own processes does. The writer is shown what the judge
   decided of each technique a rule names. Under a Benign verdict the section on
   connections needs one the sample's own processes made, where a sandbox
-  answered, and no section's title names a malicious purpose, in the analyst
-  report or in the evidence bundle.
+  answered, or a claim that says how the program connects, and no section's
+  title names a malicious purpose, in the analyst report or in the evidence
+  bundle.

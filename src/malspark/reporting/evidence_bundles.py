@@ -2396,6 +2396,26 @@ def _opens_section(value: Any) -> bool:
 # The facts that name where to look or who else was busy, not what the sample did.
 _POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT})
 _NETWORK_FACTS = frozenset({"domains", "ips", "urls", "user_agents"})
+# The words of the network section that say how a program connects; "network" alone names
+# the subject ("before any network step").
+_CONNECTING_WORDS = (
+    *(word for word in _SECTION_CLAIM_KEYWORDS["command_and_control"] if word != "network"),
+    "socket",
+)
+# A claim's words for a connection the program makes, as its subject or as its maker. A
+# sentence on whose the recorded flows were names neither.
+_PROGRAM = r"(?:it|program|sample|malware|binary|payload|implant)"
+_CONNECTS = (
+    r"(?:connect|contact|beacon|send|post|download|upload|exfiltrate|fetch|request|communicate"
+    r"|talk|open|make|reach)(?:e?s)?"
+)
+_MADE = r"(?:made|sent|opened|started|requested|contacted|fetched|downloaded|uploaded)"
+_PROGRAM_CONNECTS_RE = re.compile(
+    rf"\b{_PROGRAM}\s+(?:(?:also|then|itself|first|later|directly)\s+)?{_CONNECTS}\b"
+    rf"|\b{_MADE}\s+by\s+(?:(?:the|this)\s+)?{_PROGRAM}\b(?!['’])",
+    re.IGNORECASE,
+)
+_ASKED_RE = re.compile(r"\b(?:whether|if)\b", re.IGNORECASE)
 
 
 def opens_section(
@@ -2433,9 +2453,9 @@ def _claim_opens(section: str, claim: Mapping[str, Any], report: MalwareReport) 
 
     A statement folded into the section names no analyst: its technique placed
     it there, and under a Benign verdict that technique's own decision counts.
-    A claim about the network of a benign program a sandbox watched counts only
-    where a flow is attributed to the program's own processes: most such claims
-    say whose the others were.
+    A claim about the network of a benign program a sandbox watched counts where
+    a flow is attributed to the program's own processes, and else by what it
+    says (:func:`_says_how_it_connects`): most such claims say whose the flows were.
     """
     from malspark.analysis.coverage import asserted_clauses
     from malspark.reporting.judge_decision import is_benign
@@ -2443,12 +2463,47 @@ def _claim_opens(section: str, claim: Mapping[str, Any], report: MalwareReport) 
     benign = is_benign(report)
     if benign and section in _HIDING_SECTIONS:
         return False
-    if benign and section == "command_and_control" and _no_flow_of_its_own(report):
-        return False
     if not claim.get("agent"):
         return not benign
     keywords = _SECTION_CLAIM_KEYWORDS.get(section, ())
-    return any(mentions(clause, keywords) for clause in asserted_clauses(claim.get("claim") or ""))
+    said = [c for c in asserted_clauses(claim.get("claim") or "") if mentions(c, keywords)]
+    if benign and section == "command_and_control" and _no_flow_of_its_own(report):
+        return _says_how_it_connects(claim, said, report)
+    return bool(said)
+
+
+def _says_how_it_connects(claim: Mapping[str, Any], said: list[str], report: MalwareReport) -> bool:
+    """Whether a claim's asserted clauses say how the program itself connects.
+
+    Two do where no recorded flow is known to be the program's: a claim that cites only
+    answers about its code and speaks of connecting, and one that says the program connects
+    where the sandbox names no process for a flow, so that it may be the program's.
+    """
+    if _cites_code_alone(claim, report) and any(mentions(c, _CONNECTING_WORDS) for c in said):
+        return True
+    unattributed = report.network is not None and any(
+        ip.source == "sandbox" and ip.sample_process_tree is None for ip in report.network.ips
+    )
+    return unattributed and any(_says_the_program_connects(clause) for clause in said)
+
+
+def _says_the_program_connects(clause: str) -> bool:
+    """Whether a clause says the program connects, and does not ask whether it does."""
+    found = _PROGRAM_CONNECTS_RE.search(clause)
+    return found is not None and _ASKED_RE.search(clause, 0, found.start()) is None
+
+
+def _cites_code_alone(claim: Mapping[str, Any], report: MalwareReport) -> bool:
+    """Whether a claim cites entries of the run and each one's answer is the file's code."""
+    from malspark.schemas.evidence import ENTRY_ID_RE
+
+    cited = {found.lower() for found in ENTRY_ID_RE.findall(_routed(claim))}
+    code = {
+        row.id
+        for row in report.evidence_index
+        if row.id in cited and tool_kinds.code_family_kind(row)
+    }
+    return bool(cited) and code == cited
 
 
 def _no_flow_of_its_own(report: MalwareReport) -> bool:

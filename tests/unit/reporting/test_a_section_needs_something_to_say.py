@@ -28,6 +28,7 @@ from malspark.reporting.composer import (
 from malspark.reporting.models import (
     CapabilityCell,
     DynamicBehavior,
+    EvidenceIndexRow,
     FileHashes,
     MalwareReport,
     NetworkIOCs,
@@ -126,6 +127,46 @@ def test_a_sentence_that_also_denies_opens_by_what_it_states_first(said: str, op
     assert ("persistence_detail" in _open(_report(), said)) is opened
 
 
+@pytest.mark.parametrize(
+    ("said", "section"),
+    [
+        ("It drops a payload that is not signed.", "payloads"),
+        ("It beacons to a host that was not reachable.", "command_and_control"),
+        ("It enumerates drives that are not removable.", "discovery"),
+        ("It unhooks ntdll so that EDR does not see its calls.", "evasion_antiforensics"),
+        ("If no service exists, it installs one named X.", "persistence_detail"),
+        ("It is not a service itself, it registers one named X.", "persistence_detail"),
+        ("No run key is written, and it installs a service.", "persistence_detail"),
+        ("It installs a service when no copy is running.", "persistence_detail"),
+        ("No module names it, because it hides behind an unhooked call.", "evasion_antiforensics"),
+    ],
+)
+def test_a_statement_opens_its_section_whatever_the_sentence_also_denies(
+    said: str, section: str
+) -> None:
+    assert section in _open(_report(), said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "There is no evidence that it installs a service.",
+        "There is no evidence that, at run time, it installs a service.",
+        "It is not known whether it installs a service.",
+        "It is not known whether, once started, it installs a service.",
+        "It is not clear if it installs a service.",
+        "It does not install a service or write a run key.",
+        "The sample does not persist, register a service or add a scheduled task.",
+        "The service table shows that no entry was added.",
+        "No service is installed, it starts one thread.",
+        "It is no service, it is one of many tools.",
+        "No service that starts by itself was added.",
+    ],
+)
+def test_what_a_denial_reaches_opens_no_section(said: str) -> None:
+    assert "persistence_detail" not in _open(_report(), said)
+
+
 # A claim whose own words name no subject of any section, and its evidence behind it.
 _PLAIN = "It stops the protection and clears what was logged."
 
@@ -176,6 +217,62 @@ def test_under_benign_a_claim_opens_the_network_section_by_whose_flows_were_seen
     )
     said = "Every network row names a process outside the sample's tree."
     assert ("command_and_control" in _open(watched, said)) is opened
+
+
+def _watched(*trees: bool | None, tool: str = "decompile") -> MalwareReport:
+    """A benign program whose code an entry holds, with flows of these attributions."""
+    ips = [
+        NetworkIP(address=f"192.0.2.{at}", source="sandbox", sample_process_tree=own)
+        for at, own in enumerate(trees, 1)
+    ]
+    row = EvidenceIndexRow(id="ev_0003", tool="t", source="pack", facts={"v": 1, "kind": tool})
+    return _report(
+        verdict="Benign",
+        dynamic=DynamicBehavior(),
+        network=NetworkIOCs(ips=ips),
+        evidence_index=[row],
+    )
+
+
+@pytest.mark.parametrize("trees", [(), (None,), (False,)])
+@pytest.mark.parametrize("kind", ["decompile", "function_disassembly"])
+def test_under_benign_how_the_code_connects_opens_the_network_section(
+    trees: tuple[bool | None, ...], kind: str
+) -> None:
+    said = "The connect routine reads the proxy type and opens the connection."
+    assert "command_and_control" in _open(_watched(*trees, tool=kind), said)
+    assert "command_and_control" not in _open(_watched(*trees, tool="strings"), said)
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "It prints its usage and returns before any network step.",
+        "The routine does not connect to any host.",
+    ],
+)
+def test_under_benign_code_that_does_not_connect_opens_no_network_section(said: str) -> None:
+    assert "command_and_control" not in _open(_watched(None), said)
+
+
+@pytest.mark.parametrize(
+    ("said", "trees", "opened"),
+    [
+        ("The program connects to updates.example over HTTPS.", (None,), True),
+        ("The sample then sends an HTTP request to the host.", (False, None), True),
+        ("The HTTP request to the host is made by the sample.", (None,), True),
+        ("The program connects to updates.example over HTTPS.", (False,), False),
+        ("The HTTP requests are Windows certificate checks.", (None,), False),
+        ("Every network row names a process outside the sample's tree.", (None,), False),
+        ("No HTTP request is made by the sample.", (None,), False),
+        ("Whether the sample itself makes network connections is open.", (None,), False),
+        ("It consists of HTTP fetches by the system's own client.", (None,), False),
+    ],
+)
+def test_under_benign_a_flow_of_no_named_process_is_the_program_s_where_a_claim_says_so(
+    said: str, trees: tuple[bool | None, ...], opened: bool
+) -> None:
+    assert ("command_and_control" in _open(_watched(*trees, tool="pcap"), said)) is opened
 
 
 def test_words_only_the_evidence_holds_open_no_section() -> None:

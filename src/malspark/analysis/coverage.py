@@ -229,9 +229,34 @@ _CLAUSE_SPLIT_RE = re.compile(
 )
 _QUOTES = "'\"‘’“”`"
 # Where a new part of a clause begins, the word that opens it left with it.
-_PART_RE = re.compile(r"(?=[,(]|\b(?:and|or|which|with|without)\b)", re.IGNORECASE)
+_PART_RE = re.compile(
+    r"(?=[,(]|\b(?:and|or|which|with|without|that|whether|so|because|when|if|where)\b)",
+    re.IGNORECASE,
+)
 # The fewest words a part states something in, where it does not name the sample.
 _STATING_WORDS = 3
+# The words that open what the words before them say, doubt or deny.
+_REPORTED_BY = frozenset({"that", "whether", "if"})
+# "that" as the subject of its own part ("a payload that is not signed"), which describes the
+# noun before it; before a noun it opens what a source says ("the table shows that no ...").
+_DESCRIBES_RE = re.compile(
+    r"that\s+(?:is|are|was|were|has|have|had|do|does|did|can|could|will|would|must|cannot|never"
+    r"|\w+n['’]t)\b",
+    re.IGNORECASE,
+)
+# A part after a denial that states something of its own: its first word is its subject, the
+# sample.
+_OWN_STATEMENT_RE = re.compile(
+    r"(?:[,(]|and\b|so\b|because\b)?\s*(?:(?:then|instead|also|rather|the|this)\s+)*+"
+    r"(?:program|" + "|".join(sorted(_SELF_WORDS)) + r")\s",
+    re.IGNORECASE,
+)
+# A word that stands for what an earlier part names: "it installs one named X".
+_REFERS_BACK_RE = re.compile(
+    r"\b(?:ones?|them)\b(?=\s*(?:$|[,(]|\w+ed\b"
+    r"|(?:as|at|by|for|from|in|itself|on|to|under|with)\b))",
+    re.IGNORECASE,
+)
 
 
 def _tokens(text: str) -> list[str]:
@@ -331,27 +356,67 @@ def negative_clauses(text: str) -> list[str]:
 
 def asserted_clauses(text: str) -> list[str]:
     """What ``text`` asserts: its clauses that do not read as negative (:func:`negative_clauses`),
-    and of one that does the part before its negation, where that part states something."""
-    asserted = (_before_the_negation(c) if negative else c for c, negative in _clauses(text))
-    return [said for said in asserted if said]
+    and of one that does the parts that state something beside its negation."""
+    asserted: list[str] = []
+    for clause, negative in _clauses(text):
+        asserted.extend(_stated_beside_a_negation(clause) if negative else [clause])
+    return asserted
 
 
-def _before_the_negation(clause: str) -> str:
-    """The parts of a negative ``clause`` before the first one that is negative itself, or ``""``.
+def _stated_beside_a_negation(clause: str) -> list[str]:
+    """The statements of a negative ``clause`` that its negation does not reach, in order.
 
-    "It installs a service, and no run key is written" states the service. A list of
-    names before the negation ("services and tasks were not changed") is what it denies,
-    so one part has to hold a statement's words or name the sample.
+    "It installs a service, and no run key is written" states the service, and so does "it
+    drops a payload that is not signed" the payload. A list of names before the negation
+    ("services and tasks were not changed") is what it denies, so one part has to hold a
+    statement's words or name the sample. After a negation only a part with the sample as its
+    own subject states anything ("no run key is written, and it installs a service"), not one
+    that goes on with what is denied or doubted ("no evidence that it installs a service").
+    A statement that refers back ("if no service exists, it installs one") is given with the
+    part it refers to. A clause no part of which is negative by itself states nothing.
     """
-    before: list[str] = []
-    states = False
+    stated: list[str] = []
+    said: list[str] = []
+    states = found = reported = False
+    denied = ""
+
+    def _end() -> None:
+        if states:
+            stated.append("".join(said))
+
     for part in _PART_RE.split(clause):
-        if _clause_is_negative(part):
-            return "".join(before) if states else ""
-        before.append(part)
         words = _tokens(part)
-        states = states or len(words) >= _STATING_WORDS or not _SELF_WORDS.isdisjoint(words)
-    return ""
+        opener = words[0] if words else ""
+        if _clause_is_negative(part):
+            if opener in ("that", "whether") and not _DESCRIBES_RE.match(part) and said:
+                # The words that report it ("the table shows") state nothing themselves.
+                said.pop()
+                states = any(map(_states, said))
+            _end()
+            said, states, found, denied = [], False, True, part
+            reported = opener == "whether"
+            continue
+        if found and not said:
+            if opener in _REPORTED_BY:
+                reported = True
+            if (reported and not part.lower().startswith("and")) or not _OWN_STATEMENT_RE.match(
+                part
+            ):
+                continue
+            if _REFERS_BACK_RE.search(part):
+                said.append(denied)
+            reported = False
+        said.append(part)
+        states = states or _states(part)
+    if found:
+        _end()
+    return stated
+
+
+def _states(part: str) -> bool:
+    """Whether a part of a clause holds a statement's words or names the sample."""
+    words = _tokens(part)
+    return len(words) >= _STATING_WORDS or not _SELF_WORDS.isdisjoint(words)
 
 
 def states_a_negative(text: str) -> bool:
