@@ -1,10 +1,9 @@
 """A value ends, stands and is counted as the run's record holds it.
 
-A URL that is a text of its own ends before the field after it and nowhere earlier, a
-reputation cell cites the lookups of the sample, a width leaves a mark of the platform whole,
-a note given to a writer is a citation where the prose copied it, the search for a value reads
-the run's own copy of an answer the budget dropped, and one registry write is one whatever
-command line carries it.
+A decoded URL is given with each reading its text allows, a reputation cell cites the lookups
+of the sample, a width leaves a mark of the platform whole, a note given to a writer is a
+citation where the prose copied it, the search for a value reads the run's own copy of an
+answer the budget dropped, and one registry write is one whatever command line carries it.
 Every value here is made up for the test.
 """
 
@@ -22,7 +21,7 @@ from malspark.reporting.composer import _ProseOut, _source_note, without_copied_
 from malspark.reporting.judge_reasons import CUT_MARK, closed_cut_parts, status_cuts
 from malspark.reporting.ledger_projection import (
     answers_kept_apart,
-    cell_network_values,
+    kept_network_values,
     tool_sightings,
 )
 from malspark.reporting.models import MalwareReport, ProcessNode
@@ -30,7 +29,7 @@ from malspark.reporting.renderers.markdown import _reputation_line
 from malspark.reporting.renderers.stix_renderer import decoded_indicators, judge_only_reason
 from malspark.reporting.stated_host_values import RecordedLine, _report_writes, _writes_recorded_in
 from malspark.schemas.evidence import apply_budget, build_entry
-from malspark.tools.strings import url_end
+from malspark.schemas.isr_models import Artifact
 from tests.linear_cost import assert_scales_grown
 
 HOST = "a7731.example.org"
@@ -39,72 +38,59 @@ OTHER = "b" * 64
 
 
 class TestWhereADecodedUrlEnds:
-    @pytest.mark.parametrize("mark", [",", ";"])
-    def test_a_whole_text_ends_as_one_inside_a_longer_text_does(self, mark: str) -> None:
-        text = f"http://{HOST}/a{mark}foo"
+    @pytest.mark.parametrize(
+        "rest",
+        [
+            "/a,foo",
+            "/a;foo",
+            "/a;",
+            "/a;v=2",
+            "/a;b;v=2",
+            "/a;key=AB12",
+            "/a;Mozilla/5.0",
+            "/a;/alt/x.php",
+            "/a;b7731.example.org/c",
+            "/a,b/c.php",
+            "/a,123.html",
+        ],
+    )
+    def test_a_mark_in_the_path_may_end_it_and_both_readings_are_given(self, rest: str) -> None:
+        text = f"http://{HOST}{rest}"
+        read = decoded_indicators(text)
 
-        assert decoded_indicators(text) == [f"http://{HOST}/a", HOST]
+        assert [value for value in read if "://" in value] == [text, f"http://{HOST}/a"]
+        assert HOST in read
         assert text not in decoded_indicators(f"get {text} now")
 
     @pytest.mark.parametrize(
         "rest",
-        [
-            "/gate.php?id=1,2,3",
-            "/gate.php?a=1;b=2",
-            "/a;v=2?x=1",
-            "/a;session=AB12?x=1",
-            "/a;v=2",
-            "/a;v=1,2",
-            "/a;b;v=2",
-            "/a;b?x=1",
-            "/a,b/c.php",
-            "/a;b/c.php",
-        ],
+        ["/a.php?id=1,2,3", "/a.php?a=1;b=2", "/a;v=2?x=1", "/a;session=AB12?x=1", "/a,b/c?x=1"],
     )
-    def test_a_mark_of_the_url_s_own_ends_it_nowhere(self, rest: str) -> None:
+    def test_a_mark_in_the_query_or_before_it_is_the_url_s_own(self, rest: str) -> None:
         text = f"http://{HOST}{rest}"
 
         assert decoded_indicators(text) == [text, HOST]
-        assert cell_network_values(text, None) == [("url", text), ("domain", HOST)]
-        assert cell_network_values(text, "url") == [("url", text), ("domain", HOST)]
+
+    @pytest.mark.parametrize("path", ["/a", "/a?x=1"])
+    def test_two_urls_in_one_text_are_both_read(self, path: str) -> None:
+        one, two = f"http://{HOST}{path}", "http://b7731.example.org/c"
+
+        assert {f"{one};{two}", one, two} <= set(decoded_indicators(f"{one};{two}"))
 
     @pytest.mark.parametrize(
-        ("rest", "kept"),
+        "listed",
         [
-            ("/a;", "/a"),
-            ("/a;foo;bar", "/a"),
-            ("/a;v=2;foo", "/a;v=2"),
-            ("/a,b/c;foo", "/a,b/c"),
-            ("/a?id=1,2;", "/a?id=1,2"),
-            ("/a;\tb/c", "/a"),
-            (";foo", ""),
+            f"http://{HOST}/news,123.html",
+            f"http://{HOST}/f(1,2)",
+            f"http://{HOST}/a;foo",
+            f"http://{HOST}/a;https://b7731.example.org/c",
+            f"tcp://{HOST}:1,b7731.example.org:2",
         ],
     )
-    def test_a_bare_tail_is_cut_in_a_decoded_and_a_declared_text(
-        self, rest: str, kept: str
-    ) -> None:
-        whole = f"http://{HOST}{kept}"
+    def test_a_url_an_analyst_listed_is_that_analyst_s_word(self, listed: str) -> None:
+        artifact = Artifact(kind="endpoints", rows=[["url", listed]], source="network")
 
-        assert decoded_indicators(f"http://{HOST}{rest}") == [whole, HOST]
-        assert cell_network_values(f"http://{HOST}{rest}", "url") == [
-            ("url", whole),
-            ("domain", HOST),
-        ]
-
-    def test_two_urls_in_one_text_are_both_read(self) -> None:
-        one, two = f"http://{HOST}/a", "http://b7731.example.org/c"
-
-        assert {one, two} <= set(decoded_indicators(f"{one};{two}"))
-        assert f"{one};{two}" not in decoded_indicators(f"{one};{two}")
-        # In a query the text may be one URL or two: each reading is given.
-        text = f"{one}?x=1,{two}"
-        assert {text, f"{one}?x=1", two} <= set(decoded_indicators(text))
-
-    @pytest.mark.parametrize("unit", [",", ";", ";a", ";a=", ",/", "@", ", ", "?;"])
-    def test_a_long_text_is_read_in_linear_time(self, unit: str) -> None:
-        assert_scales_grown(
-            lambda size: f"http://{HOST}/" + unit * (size // len(unit)) + "x", 2000, url_end
-        )
+        assert [value for kind, value in kept_network_values(artifact) if kind == "url"] == [listed]
 
     def test_a_url_that_goes_on_nowhere_is_whole(self) -> None:
         assert decoded_indicators(f"http://{HOST}/a?b=c") == [f"http://{HOST}/a?b=c", HOST]

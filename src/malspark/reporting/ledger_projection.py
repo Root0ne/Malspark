@@ -111,7 +111,7 @@ from malspark.schemas.sandbox_report import (
     request_user_agent,
     section_id,
 )
-from malspark.tools.strings import URL_MAY_END_EARLIER, url_end
+from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
@@ -3086,10 +3086,7 @@ def kept_network_values(artifact: Any) -> list[tuple[str, str]]:
 
 
 def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
-    """What one cell holds: a URL and its host, an address, or a name; nothing otherwise.
-
-    A URL ends where the one rule for a whole text says (``tools.strings.url_end``).
-    """
+    """What one cell holds: a URL and its host, an address, or a name; nothing otherwise."""
     from malspark.extractors.network_extractor import (
         host_is_public,
         host_rides_a_url,
@@ -3100,7 +3097,6 @@ def cell_network_values(cell: str, hint: str | None) -> list[tuple[str, str]]:
     if not text or " " in text:
         return []
     if "://" in text:
-        text = text[: url_end(text)]
         host = url_host(text)
         out = [("url", text)]
         as_address = _address_of(host) if host else ""

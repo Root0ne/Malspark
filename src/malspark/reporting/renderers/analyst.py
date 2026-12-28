@@ -2313,15 +2313,22 @@ class _Analyst:
 
         A process the sandbox records the sample's tree acting on may act for it, and one whose
         lineage is disputed, or that a part of a view alone names, is not known to be another's.
+        Nor is an observed address whose maker the record does not state.
         """
         net = self.report.network
         if net is None or self.report.c2_channels:
             return False
         rows: list[NetworkURL | NetworkDomain | NetworkIP] = [*net.urls, *net.domains, *net.ips]
         observed = [row for row in rows if row.source == "sandbox"]
+        if any(row.sample_process_tree for row in observed) or any(
+            ACTED_ON_BY_THE_SAMPLE in held.model_dump_json()
+            for held in (*observed, *net.named_beside.values())
+        ):
+            return False
         if any(
-            row.sample_process_tree or ACTED_ON_BY_THE_SAMPLE in row.model_dump_json()
+            row.sample_process_tree is None and not row.unlisted_processes
             for row in observed
+            if isinstance(row, NetworkIP)
         ):
             return False
         requests = [row for row in observed if isinstance(row, NetworkURL)]

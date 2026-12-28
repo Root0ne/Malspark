@@ -6401,9 +6401,10 @@ def decoded_indicators(text: Any) -> list[str]:
     it (``tools.strings.iter_string_iocs``), so ``host:port``, a ``Host:``
     line or a URL inside a sentence yields its value. Anything else — a
     format string, a user agent, a path — holds none and is no candidate. A
-    value here carries no note, so a URL that goes on after a comma or
-    semicolon has one reading: of a text that is the URL, the one
-    ``tools.strings.url_end`` gives; inside a longer text, the shorter one.
+    URL in a longer text that may end earlier is its shorter reading alone: a
+    value here carries no note. A string that is a URL as a whole is one value,
+    with its shorter reading beside it where a comma or semicolon in its path
+    may end it (:func:`_cut_in_a_query`).
     """
     from malspark.reporting.ledger_projection import cell_network_values
     from malspark.tools.strings import iter_string_iocs
@@ -6411,28 +6412,27 @@ def decoded_indicators(text: Any) -> list[str]:
     whole = str(text or "").strip("\x00").strip()
     if not whole:
         return []
-    read = cell_network_values(whole, None)
-    url = next((value for kind, value in read if kind == "url"), "")
-    found = [value for _kind, value in read]
+    found = [value for _kind, value in cell_network_values(whole, None)]
+    url = found[0] if found else ""
     found.extend(
         str(row.get("value") or "")
         for row in iter_string_iocs(whole.encode("utf-8", errors="ignore"))
         if row.get("kind") in ("domain", "ip", "url")
         and row.get("notes") != URL_MAY_END_EARLIER
-        and not _cut_at_a_mark(str(row.get("value") or ""), url)
+        and not (row.get("kind") == "url" and _cut_in_a_query(str(row.get("value")), url))
     )
     return [value for value in dict.fromkeys(found) if value]
 
 
-def _cut_at_a_mark(value: str, url: str) -> bool:
-    """Whether ``value`` is ``url`` cut at a comma or semicolon that belongs to it.
+def _cut_in_a_query(value: str, url: str) -> bool:
+    """Whether ``value`` is ``url`` cut at a comma or semicolon in its query, or at one its query
+    follows: such a mark is the URL's own.
 
-    Not where another URL follows the mark, nor where the mark stands in the host: the text
-    may then be a list, and both readings are given.
+    Not where another URL follows the mark, nor where it stands in the host: a list, both read.
     """
     return (
         url.startswith((f"{value},", f"{value};"))
-        and "://" in value
+        and "?" in url
         and "://" not in url[len(value) :]
         and url_host(value) == url_host(url)
     )

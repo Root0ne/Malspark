@@ -13,9 +13,11 @@
   A record that names a process and does not settle whose it is keeps the
   process beside "not established", in the report and the console. TLS
   fingerprints are said to be of connections whose process the record does not
-  name. A run whose every request is known to be another process's, none of them
-  one the sample's tree acted on, says it recorded no channel of the sample. An address that is no indicator is called that in one
-  wording, in tables and in prose.
+  name. A run whose every request is known to be another process's says it
+  recorded no channel of the sample, unless the sample's tree acted on a
+  process its traffic names or the maker of an observed address is not stated.
+  An address that is no indicator is called that in one wording, in tables and
+  in prose.
 - **The report's writers are told whose each statement is.** The verdict, its
   confidence, the severity, the category and the judge's family stand in the
   prompts of the summary, the questions and the sections under a heading that
@@ -24,13 +26,13 @@
   stands with what the run recorded. Rows the analysts listed stand
   apart from the parsers' facts too.
 - **Values are read and counted as the record holds them.** A decoded text that
-  is a URL ends before a comma or semicolon only where a bare word, another URL
-  or nothing follows it: a mark in the query, a `;name=value` and a mark with a
-  later slash belong to the URL, which is published whole. The reputation cell cites the lookups of the sample and
-  leaves out those of other files. A width never cuts inside a mark the platform
-  set. A note given to a section's writer that its prose copied is printed as
-  the citation it stands for. The publish rule's search reads the run's own copy
-  of an answer the byte budget dropped, and names the answers it could not
-  read. A registry write recorded for a process outside the sample's tree is
-  told by its key and name, whatever command line carries it, unless the report
-  records the sample making the same write.
+  is a URL is no longer listed a second time cut at a comma or semicolon in
+  its query or before it; in a path that may end at one, both readings stay.
+  The reputation cell cites the lookups of the sample and leaves out those of
+  other files. A width never cuts inside a mark the platform set. A note given
+  to a section's writer that its prose copied is printed as the citation it
+  stands for. The publish rule's search reads the run's own copy of an answer
+  the byte budget dropped, and names the answers it could not read. A registry
+  write recorded for a process outside the sample's tree is told by its key
+  and name, whatever command line carries it, unless the report records the
+  sample making the same write.

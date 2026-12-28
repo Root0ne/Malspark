@@ -227,6 +227,25 @@ class TestTheReportSaysWhoseConnections:
         assert "acting on: s.exe (procid 4)" in self._render(found)
         assert self.CLOSING not in self._render(found)
 
+        named = "open.exe (procid 9), which the sandbox records a process of the sample's tree "
+        beside = _network(_request(OTHER))
+        assert self.CLOSING in self._render(beside)
+        beside.named_beside["q.example.org"] = NamedBeside(
+            processes=[f"{named}acting on: s.exe (procid 4)"]
+        )
+        assert self.CLOSING not in self._render(beside)
+
+    def test_an_address_whose_maker_is_not_stated_leaves_it_unsaid(self) -> None:
+        for said, stated in (
+            ({}, False),
+            ({"launcher_unsettled_processes": ["host.exe (procid 7)"]}, False),
+            ({"unlisted_processes": ["procid 7"]}, True),
+            ({"sample_process_tree": False}, True),
+        ):
+            network = _network(_request(OTHER))
+            network.ips.append(NetworkIP(address="198.51.100.9", source="sandbox", **said))
+            assert (self.CLOSING in self._render(network)) is stated
+
 
 def test_an_address_that_is_no_indicator_is_said_so_in_one_wording() -> None:
     assert _endpoint("10.0.0.5:22") == f"`10[.]0[.]0[.]5:22` ({NO_INDICATOR_ADDRESS})"

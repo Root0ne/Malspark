@@ -148,10 +148,11 @@ class TestADecodedURLNoModelNamed:
         assert [r.value for r in report.consolidated_iocs if r.kind == "url"] == [MARKED_URL]
         assert publishes(_row(report, MARKED_URL).published)
 
-    def test_a_url_with_a_field_after_it_is_a_row_without_the_field(self) -> None:
+    def test_a_url_a_field_may_follow_is_a_row_with_and_without_it(self) -> None:
         report = _build([_strings(), _floss(f"{C2_URL};main"), _decoder(f"{C2_URL};main")])
 
-        assert [r.value for r in report.consolidated_iocs if r.kind == "url"] == [C2_URL]
+        urls = {r.value for r in report.consolidated_iocs if r.kind == "url"}
+        assert urls == {C2_URL, f"{C2_URL};main"}
         assert publishes(_row(report, C2_URL).published)
         assert C2 not in MarkdownRenderer().render(report)
 
