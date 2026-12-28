@@ -985,6 +985,7 @@ def _bundle_for(
                 "severity": report.severity.rating if report.severity else None,
                 "top_ttps": [technique_line(m) for m in report.ttp_mappings],
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "introduction":
         return {
@@ -1004,6 +1005,7 @@ def _bundle_for(
                 "category": report.malware_category,
                 "family": report.attribution.family if report.attribution else None,
             },
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "execution_flow":
         dynamic = report.dynamic
@@ -1141,6 +1143,31 @@ def _with_functions(
 def _index_of(report: MalwareReport) -> dict[str, Any]:
     """The report's evidence index by entry id."""
     return {row.id: row for row in report.evidence_index}
+
+
+# The bundle's key for the facts the judge, a model, stated; no parser measured them.
+JUDGE_FACTS = "judge_facts"
+# The facts that are rows the analysts listed.
+ANALYST_FACTS = ("persistence_assessed",)
+
+
+def judge_stated(report: MalwareReport) -> tuple[str, ...]:
+    """The keys of a section's facts that hold the judge's statements in this report.
+
+    Not a verdict the run says nobody assessed, and not a family the sandbox named where
+    the judge named none.
+    """
+    attr = report.attribution
+    return (
+        *(() if report.verdict_not_assessed else ("verdict",)),
+        *("confidence", "verdict_confidence", "category", "severity"),
+        *("business_impact", "likely_targets"),
+        *(
+            ()
+            if attr is not None and attr.family_source == "sandbox"
+            else ("family", "family_confidence")
+        ),
+    )
 
 
 def _assessed_persistence(report: MalwareReport) -> list[str]:

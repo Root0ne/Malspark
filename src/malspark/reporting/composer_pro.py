@@ -54,10 +54,12 @@ from malspark.pipeline.validation import (
     image_bases_in,
 )
 from malspark.reporting.evidence_bundles import (
+    JUDGE_FACTS,
     LISTED_QUESTIONS_FACT,
     MEASURED_LIST_FACT,
     NOT_PRINTED_FACT,
     OTHER_QUESTIONS_FACT,
+    judge_stated,
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
 from malspark.schemas.evidence import read_text
@@ -307,6 +309,7 @@ def analyst_bundle(
             "tool_outputs": [],
             "binary": binary,
             "facts": _assessment_facts(report),
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "conclusion":
         facts = _assessment_facts(report)
@@ -326,6 +329,7 @@ def analyst_bundle(
             "tool_outputs": [],
             "binary": binary,
             "facts": facts,
+            JUDGE_FACTS: judge_stated(report),
         }
     if section == "limitations" and report.limitation_inventory is not None:
         return {

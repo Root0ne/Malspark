@@ -232,7 +232,7 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "Write in calm, technical prose suitable for a SOC handover. "
     "STRICT RULES:\n"
     "1. DO NOT invent capabilities, families, or TTPs. Only describe what the "
-    "deterministic evidence below supports. A sandbox answer with nothing in it is "
+    "evidence below supports. A sandbox answer with nothing in it is "
     "not an execution: describe sandbox behaviour, seen or absent, only where a "
     "sandbox entry above records some. " + QUOTED_VALUE_STATEMENT + "\n"
     "2. Every MITRE ATT&CK technique you cite must appear in parentheses with "
@@ -466,6 +466,12 @@ def build_prompt_text(
     return "\n".join(lines)
 
 
+# Whose each block of the prompt is: the verdict and what is stated with it are the judge's, a
+# model's; what follows is what the run's tools recorded and the platform's code made of it.
+JUDGE_STATEMENTS_HEADING = "STATED BY THE JUDGE"
+RECORDED_HEADING = "RECORDED BY THE TOOLS AND THE CODE"
+
+
 def findings_lines(
     report: MalwareReport,
     isr_reports: Any = None,
@@ -479,9 +485,21 @@ def findings_lines(
     same facts. ``answers`` is the round's read of the IOC table
     (:func:`_published_or_none`), read here where none is handed.
     """
+    family = (
+        "Attribution family: "
+        + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
+        + " "
+        + (
+            "(confidence not assessed)"
+            if report.attribution.family_confidence is None
+            else f"(confidence {report.attribution.family_confidence:.2f})"
+        )
+    )
+    # A family the sandbox named, where the judge named none, is no statement of the judge's.
+    of_the_sandbox = report.attribution.family_source == "sandbox"
     lines: list[str] = [
-        "DETERMINISTIC FINDINGS",
-        "----------------------",
+        JUDGE_STATEMENTS_HEADING,
+        "-" * len(JUDGE_STATEMENTS_HEADING),
         f"Verdict: {report.verdict}",
         (
             "Overall confidence: not assessed"
@@ -492,17 +510,11 @@ def findings_lines(
         # The category is a model's word: quoted as any value from outside.
         "Malware category: "
         + (quoted_value(report.malware_category) if report.malware_category else "unknown"),
-        (
-            "Attribution family: "
-            + (quoted_value(report.attribution.family) if report.attribution.family else "unknown")
-            + " "
-            + (
-                "(confidence not assessed)"
-                if report.attribution.family_confidence is None
-                else f"(confidence {report.attribution.family_confidence:.2f})"
-            )
-        ),
+        *([] if of_the_sandbox else [family]),
         "",
+        RECORDED_HEADING,
+        "-" * len(RECORDED_HEADING),
+        *([family, ""] if of_the_sandbox else []),
     ]
 
     # Every published fact below is shown whole: no count and no character cut

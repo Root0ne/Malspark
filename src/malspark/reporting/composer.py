@@ -139,6 +139,8 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
+    ANALYST_FACTS,
+    JUDGE_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
     VALUE_HOLDERS_FACT,
@@ -702,6 +704,9 @@ def _example_for(section: str, schema: type[BaseModel]) -> str:
 
 # The heading of what the platform's own record of an upload states.
 UPLOAD_FACTS_HEADING = "UPLOAD FACTS (from the platform's record of what it submitted):"
+# The headings of the facts a model stated: the judge's, and the rows the analysts listed.
+JUDGE_FACTS_HEADING = "STATED BY THE JUDGE (a model's assessment, not a parser's value):"
+ANALYST_FACTS_HEADING = "LISTED BY THE ANALYSTS (another model's output, as the claims are):"
 
 
 def _bundle_text(
@@ -752,14 +757,26 @@ def _bundle_text(
             lines.append(UPLOAD_FACTS_HEADING)
             lines.extend(f"- {k}: {_fact_value(v, sample=True)}" for k, v in upload)
             lines.append("")
-    if facts:
-        lines.append("DETERMINISTIC FACTS:")
-        for k, v in facts.items():
-            # A fact that holds nothing is left out; ``False`` and ``0`` are
-            # facts (no packer was detected, the import table held no import).
-            if v or isinstance(v, bool | int | float):
-                said = _source_note(sources[k]) if k in sources else ""
-                lines.append(f"- {k}: {_fact_line(k, v)}{said}")
+    # A model's statements stand apart: the rule that ranks the facts speaks of parsers' values.
+    judged = {k: v for k, v in facts.items() if k in bundle.get(JUDGE_FACTS, ())}
+    listed = {k: v for k, v in facts.items() if k in ANALYST_FACTS}
+    measured = {k: v for k, v in facts.items() if k not in judged and k not in listed}
+    # With no fact to list, the parsers' heading stands only where no other block does.
+    alone = bool(measured) and not any({**judged, **listed}.values())
+    for heading, block in (
+        ("DETERMINISTIC FACTS:", measured),
+        (JUDGE_FACTS_HEADING, judged),
+        (ANALYST_FACTS_HEADING, listed),
+    ):
+        # A fact that holds nothing is left out; ``False`` and ``0`` are
+        # facts (no packer was detected, the import table held no import).
+        shown_facts = {k: v for k, v in block.items() if v or isinstance(v, bool | int | float)}
+        if not shown_facts and not (alone and block is measured):
+            continue
+        lines.append(heading)
+        for k, v in shown_facts.items():
+            said = _source_note(sources[k]) if k in sources else ""
+            lines.append(f"- {k}: {_fact_line(k, v)}{said}")
         lines.append("")
     claims = bundle.get("claims") or []
     if claims:

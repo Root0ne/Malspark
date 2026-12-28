@@ -16,3 +16,9 @@
   name, and a run whose every request is another process's says it recorded no
   channel of the sample. An address that is no indicator is called that in one
   wording, in tables and in prose.
+- **The report's writers are told whose each statement is.** The verdict, its
+  confidence, the severity, the category and the judge's family stand in the
+  prompts of the summary, the questions and the sections under a heading that
+  calls them the judge's, apart from what tools and code recorded, so a summary
+  no longer calls the verdict a computed one. Rows the analysts listed stand
+  apart from the parsers' facts too.
