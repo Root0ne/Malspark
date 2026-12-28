@@ -3,7 +3,7 @@
 The agreement round's question shows entries by id alone, so a rewrite that turns an act into
 a denial, or a denial into an act, was judged on another section's words. Where a turn goes
 out anyway, each such rewrite is asked once more with the rows of the entries cited on either
-side, and an entry shown there may be named as the source of the answer. The question is no
+side. The rows are part of an entry, so they are read and named as no source. The question is no
 finding, opens no turn and is bounded, what did not fit named. Values and ids are made up.
 """
 
@@ -19,7 +19,7 @@ from malspark.reporting.section_agreement import (
     _RETRY_ROWS_CHARS,
     ENTRY_ROWS_CODE,
     FACT,
-    REWRITTEN_CODE,
+    REWRITE_DENIES_ENTRY_CODE,
     SECTION_5,
     SYSTEM_PROMPT,
     UNKNOWN_SOURCE_CODE,
@@ -32,7 +32,6 @@ from tests.unit.reporting.test_a_rewrite_never_denies_what_the_cited_entry_holds
     DENIAL,
     KEY,
     ON,
-    SAID,
     SECTION,
     _entries,
     _entry,
@@ -97,12 +96,14 @@ def test_a_section_5_sentence_is_answered_by_facts_and_not_asked() -> None:
 
 def test_a_long_entry_is_shown_by_its_rows_and_says_how_many_more() -> None:
     entry = _entry(1, _rows_answer(*["Add-IndexSkip " + "y " * 900] * 6))
-    shown = entry_shown("ev_0001", entry, ["Add-IndexSkip"], 6000)
-    assert shown.count("Add-IndexSkip") == 4
+    shown, any_row = entry_shown("ev_0001", entry, ["Add-IndexSkip"], 6000)
+    assert any_row and shown.count("Add-IndexSkip") == 4
     assert shown.endswith("; 2 more rows in ev_0001, not shown")
     assert len(shown) < 4 * 700
-    assert "no row of it writes a value" in entry_shown("ev_0001", entry, ["Set-Relay"], 6000)
-    assert "are not shown, for their length" in entry_shown("ev_0001", entry, ["Add-IndexSkip"], 99)
+    none, any_row = entry_shown("ev_0001", entry, ["Set-Relay"], 6000)
+    assert not any_row and "no row of it writes a value" in none
+    cut, any_row = entry_shown("ev_0001", entry, ["Add-IndexSkip"], 99)
+    assert not any_row and "are not shown, for their length" in cut
 
 
 def test_the_rows_of_one_retry_are_bounded_and_what_is_left_is_named() -> None:
@@ -122,6 +123,44 @@ def test_the_rows_of_one_retry_are_bounded_and_what_is_left_is_named() -> None:
     asked = [v for v in found if v.code == ENTRY_ROWS_CODE]
     said = "".join(v.shown for v in asked)
     assert len(said) < _RETRY_ROWS_CHARS + 400 * len(rows)
+
+
+def test_an_entry_no_row_of_which_is_shown_is_not_asked_about() -> None:
+    rows = _rows_answer(*["shell -c Get-Relay " + "y " * 400] * 9)
+    said = "The copy is the submitted file [ev_0001]."
+    denied = "Whether the copy is the submitted file is not established [ev_0001]."
+    entries = _entries(rows)
+    assert not _asked(said, denied, entries=entries)
+
+
+def test_a_path_written_with_doubled_backslashes_finds_its_row() -> None:
+    path = "D:\\Data\\relay.bin"
+    # A row of another process, so that it settles nothing by itself.
+    row = {"command_line": f"shell -c start {path}", "sample_process_tree": False}
+    held = {"items": [row, *({"command_line": "quiet " + "y " * 900} for _ in range(9))]}
+    said = f"The sample starts {path} [ev_0001].".replace("\\", "\\\\")
+    denied = "It is not established that the sample starts it [ev_0001]."
+    (found,) = _asked(said, denied, entries=_entries(held))
+    assert "no row of it" not in found.shown and "shell -c start" in found.shown
+
+
+def test_the_rows_beside_a_refusal_count_with_the_rest_of_the_retry() -> None:
+    held = _rows_answer(*["start relay-7a.bin " + "y " * 900] * 9)
+    steps = [
+        _passage(f"execution_flow.{n}", f"Step {n} starts relay-7a.bin [ev_0001].")
+        for n in range(1, 41)
+    ]
+    rows = [
+        _row(s.id, s.text, f"Step {n} was not seen to start relay-7a.bin [ev_0001].", "evasion")
+        for n, s in enumerate(steps, 1)
+    ]
+    found = agreement_violations(
+        {"sentences": rows}, [SECTION, *steps], ["ev_0001"], None, _entries(held)
+    )
+    refused = [v for v in found if v.code == REWRITE_DENIES_ENTRY_CODE]
+    assert len(refused) == 40
+    assert sum(len(v.shown) for v in refused) < _RETRY_ROWS_CHARS + 200 * len(rows)
+    assert "ev_0001 are not shown, for the length of this question" in refused[-1].shown
 
 
 # A row the round refuses for its own reasons, so a turn goes out.
@@ -148,35 +187,23 @@ def test_the_question_opens_no_turn_alone_and_is_recorded_nowhere() -> None:
     assert ENTRY_ROWS_CODE not in done.tally.by_code
 
 
-def test_beside_a_finding_it_is_asked_and_its_entry_may_be_named_as_the_source() -> None:
+@pytest.mark.parametrize(
+    "rewrite",
+    [
+        "Whether the sample turned the indexer off is not established [ev_0001].",
+        "The sample turned the indexer off and added two skip entries [ev_0001].",
+    ],
+)
+def test_beside_a_finding_it_is_asked_and_its_entry_is_no_source(rewrite: str) -> None:
     first = {"sentences": [_row("key_findings.1", KEY, KEY_LOST, ON), WRONG]}
-    # On the rows shown the model says what they show, naming the entry alone.
-    right = "The sample turned the indexer off and added one skip entry for D: [ev_0001]."
-    last = {"sentences": [_row("key_findings.1", KEY, right, "ev_0001")]}
+    last = {"sentences": [_row("key_findings.1", KEY, rewrite, "ev_0001")]}
     report, reporter, done = _round(first, last)
     question = str(reporter.turns[1][-1].content)
     assert f"[{ENTRY_ROWS_CODE}]" in question and "Add-IndexSkip -SkipFolder D:" in question
-    assert _texts(report)[0] == right
-    assert done.tally.by_code.get(REWRITTEN_CODE) == 1
+    assert "may be named as a source" not in question
+    assert _texts(report)[0] == KEY
+    assert UNKNOWN_SOURCE_CODE in {r["code"] for r in done.tally.unresolved}
     assert ENTRY_ROWS_CODE not in done.tally.by_code
-
-
-def test_a_row_refused_for_naming_an_entry_stays_refused_where_the_retry_leaves_it_out() -> None:
-    # The retry shows the rows of ev_0001 for another sentence and answers that one alone: the
-    # first answer's row, given before they were shown, is not taken up on them.
-    twice = _row("execution_flow.1", SAID, SAID[:-1] + " twice.", "ev_0001")
-    first = {"sentences": [_row("key_findings.1", KEY, KEY_LOST, ON), twice, WRONG]}
-    last = {"sentences": [_kept("key_findings.1", KEY)]}
-    report, reporter, _done = _round(first, last)
-    assert "Add-IndexSkip -SkipFolder D:" in str(reporter.turns[1][-1].content)
-    assert SAID in _texts(report)
-
-
-def test_an_entry_no_question_showed_is_no_source() -> None:
-    first = {"sentences": [_row("execution_flow.1", SAID, SAID[:-1] + " twice.", "ev_0001"), WRONG]}
-    _report, reporter, _done = _round(first, first)
-    question = str(reporter.turns[1][-1].content)
-    assert f"[{UNKNOWN_SOURCE_CODE}]" in question and "names ev_0001 as what" in question
 
 
 def test_the_first_turn_says_what_an_entry_s_rows_stand_above() -> None:

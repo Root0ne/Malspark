@@ -158,15 +158,20 @@ def test_a_rewrite_dropping_a_held_value_beside_a_denial_is_refused_with_its_row
         assert said in found.message
     # The rows stand in the question alone, the finding recorded holds none.
     assert "Add-IndexSkip -SkipFolder D:" in found.shown and "proc" not in found.message
-    assert "Keep the sentence" in found.shown and "answer the sentence of evasion" in found.shown
+    # Nothing is asked for that the round's own checks refuse.
+    assert "Keep the sentence" in found.shown and "evasion" not in found.shown
 
 
 def test_a_rewrite_denying_a_held_value_it_still_names_is_refused() -> None:
     said = "The host list shows the write into its child (5101 to 5100) [ev_0001]."
     denying = "The host list shows a write, not into its child (5101 to 5100) [ev_0001] [ev_0002]."
     step = _passage("execution_flow.1", said)
-    (found,) = _refused([_row(step.id, said, denying, "evasion")], [SECTION, step])
+    row = _row(step.id, said, denying, "evasion")
+    writes = {"items": [{"what": "PID 5101 wrote to memory of 5100"}]}
+    (found,) = _refused([row], [SECTION, step], _entries(writes))
     assert "'5101'" in found.message
+    # A row holding the two ids and no write shows none.
+    assert not _refused([row], [SECTION, step])
 
 
 def test_a_sibling_making_the_same_denial_on_the_same_source_is_refused_with_it() -> None:
