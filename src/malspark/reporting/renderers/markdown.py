@@ -2080,10 +2080,13 @@ class MarkdownRenderer:
         recs = report.defensive_recommendations
         mitigations = _attck_mitigation_block(report)
         if not recs:
+            answered = recommends_nothing(report)
             lines = [
-                _heading(11, "Recommendations", MEASURED),
+                _heading(11, "Recommendations", REPORT_MODEL if answered else MEASURED),
                 "",
-                "Not written in this run: the report model gave no recommendation.",
+                NO_ACTION_RECOMMENDED
+                if answered
+                else "Not written in this run: the report model gave no recommendation.",
             ]
             if mitigations:
                 lines.extend(["", mitigations])
@@ -2888,6 +2891,18 @@ _RULE_SECTIONS = tuple(section_key_of_kind(kind) for kind in RULE_TABLES)
 # How the report builder begins the reason for an absent summary. Spelled here
 # rather than imported so the renderer keeps no import of the builder.
 _NO_SUMMARY_PREFIX = "the report model wrote no summary"
+
+# The recommendations section of a report whose model answered with an empty list.
+NO_ACTION_RECOMMENDED = "The report model recommends no action on the findings of this run."
+
+
+def recommends_nothing(report: MalwareReport) -> bool:
+    """Whether the report's model wrote its summary and answered that no action follows."""
+    return (
+        not report.defensive_recommendations
+        and bool(report.executive_summary)
+        and not any(str(r).startswith(_NO_SUMMARY_PREFIX) for r in report.degradation_reasons)
+    )
 
 
 def _inconclusive_reasons() -> tuple[str, ...]:

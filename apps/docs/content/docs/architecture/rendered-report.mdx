@@ -1181,7 +1181,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `key_findings` (each `{text, evidence_ids}`) — the prompt asks for three to
   six and the schema accepts two, so two good bullets are kept rather than the
   round failing and taking the summary with it — and the
-  recommendations; it is not asked for capability paragraphs. The
+  recommendations; it is not asked for capability paragraphs. Its questions
+  follow the verdict (`narrative_agent.system_prompt`): Malware and Suspicious
+  are asked for the main risk and the containment, Benign for what the program
+  is, what was examined and what was not checked, a run without a verdict for
+  what would settle it. An empty list of recommendations is an answer. The
   composer writes the background, the execution flow (`FlowStep{order,
   action, voice, evidence_refs}`, `voice` *observed* or *assessed*), the prose
   subsections for packing, API and string resolution, discovery, persistence,
@@ -1410,8 +1414,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   when the model's answer outgrew it, and a budget sized at the declared
   maximum alone gave a model whose maximum output reaches its window the
   whole window, leaving the prompt no room. No section schema and no
-  report prompt sets an upper size: the prose fields, the executive summary,
-  the key findings and the recommendations keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
+  report prompt sets an upper size: the prose fields, the executive summary
+  and the key findings keep only their lower bounds. An answer the cap cuts is told so — `composer.cut_at_output_cap`,
   naming the cap, the answer's size (characters, items begun, and — when a
   text field holds fewer values than items were begun — how many of them, at
   least, repeat a value in each text field) and its first 160

@@ -51,6 +51,7 @@ from malspark.core.token_ledger import read_structured_reply, say_structured_rep
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.pipeline.feedback_mode import feeds_back
+from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, normalise_verdict
 from malspark.pipeline.validation import (
     KEPT_WITH_A_FINDING,
     CapabilityGrounding,
@@ -93,6 +94,7 @@ from malspark.reporting.publish_words import (
     UNPUBLISHED_STATE,
 )
 from malspark.reporting.round_clock import correction_held
+from malspark.schemas.judgement import BENIGN_VERDICT
 from malspark.utils.json_cleaner import safe_parse_json
 
 # ---------------------------------------------------------------------------
@@ -108,11 +110,12 @@ class NarrativeOutput(BaseModel):
     model_config = ConfigDict(extra="ignore")
 
     # Lower bounds only: an answer is as long as its evidence needs, and the
-    # model decides that. A summary, findings and recommendations each have
-    # to be there; no upper bound cuts what the evidence supports.
+    # model decides that. A summary, findings and the list of recommendations
+    # each have to be there; an empty list says that no action follows from this
+    # run, and no upper bound cuts what the evidence supports.
     executive_summary: str = Field(min_length=120)
     key_findings: list[KeyFinding] = Field(min_length=2)
-    defensive_recommendations: list[DefensiveRecommendation] = Field(min_length=3)
+    defensive_recommendations: list[DefensiveRecommendation]
 
 
 # The exact object the answer has to be, with an example of every field. A model
@@ -127,7 +130,7 @@ EXPECTED_OBJECT = """{
     {
       "category": "edr_hunting",
       "action": "The concrete step to take.",
-      "rationale": "Why this sample makes it necessary.",
+      "rationale": "The finding of this run that is its reason.",
       "priority": "P1",
       "technique_id": "T1490",
       "detection": "The exact observable: API, registry key, event id or rule."
@@ -167,6 +170,22 @@ from offline backups.",
 }"""
 
 
+# The example a run whose verdict is Benign is shown: an invented tool, and no action.
+BENIGN_EXAMPLE_OBJECT = """{
+  "executive_summary": "The file is a command-line image converter, as its version resource \
+and its usage text say [ev_0004, ev_0009]. Its code was read and one run without arguments was \
+watched; the program printed its usage text and ended [ev_0012]. The digest of its signature \
+was not verified, and no run with arguments was made.",
+  "key_findings": [
+    {"text": "It converts image files between formats named on its command line.",
+     "evidence_ids": ["ev_0009"]},
+    {"text": "No run with arguments was made, so the conversion was read and not watched.",
+     "evidence_ids": ["ev_0012"]}
+  ],
+  "defensive_recommendations": []
+}"""
+
+
 # ---------------------------------------------------------------------------
 # Prompt construction
 # ---------------------------------------------------------------------------
@@ -174,6 +193,11 @@ from offline backups.",
 
 # Where rule 5 names the rule tables a detection may point at (:func:`system_prompt`).
 _RULE_POINTER = "\x00rule pointer\x00"
+# Where the parts the verdict sets stand (:class:`_VerdictQuestions`).
+_SUMMARY_ASKED = "\x00summary\x00"
+_FINDINGS_ASKED = "\x00findings\x00"
+_ACTIONS_ASKED = "\x00actions\x00"
+_EXAMPLE_SHOWN = "\x00example\x00"
 # Each rule-table kind's word when no tool of the kind is shipped or tabled.
 _NEUTRAL_RULE_WORDS: dict[str, str] = {
     "event_rules": "event-rule",
@@ -222,9 +246,92 @@ def rule_pointer(report: Any = None) -> str:
     return f"{'an' if pointer[:1] in 'aeiou' else 'a'} {pointer} pointer"
 
 
+@dataclass(frozen=True)
+class _VerdictQuestions:
+    """What the narrative is asked under one kind of verdict: the parts of the prompt it sets."""
+
+    # What the summary says (rule 3), what the findings cover (rule 4) and when an action is
+    # one of this run's (rule 5).
+    summary: str
+    findings: str
+    actions: str
+    example: str
+
+
+_AS_A_THREAT = _VerdictQuestions(
+    summary=(
+        "This is a verdict/impact briefing ONLY — state the classification, the severity, "
+        "the single most important risk, and the containment call to action."
+    ),
+    findings=(
+        "Cover what the sample is, what it does, how it persists, how it talks "
+        "to its C2, how it is detected and what is uncertain."
+    ),
+    actions="one entry per action a finding of this run gives a reason for, or []",
+    example=EXAMPLE_OBJECT,
+)
+_AS_A_BENIGN_PROGRAM = _VerdictQuestions(
+    summary=(
+        "Say what the program is, what was examined and with what result, then, as plain "
+        "facts, what this run did not check. Name no risk, containment or malicious cause "
+        "that nothing above points to."
+    ),
+    findings="Cover what the program is, what it does and what was not checked.",
+    actions="[], unless the evidence above itself gives a reason for an action",
+    example=BENIGN_EXAMPLE_OBJECT,
+)
+_AS_AN_OPEN_QUESTION = _VerdictQuestions(
+    summary=(
+        "No verdict was reached: say what was examined and with what result, and what would "
+        "settle it."
+    ),
+    findings="Cover what the file is, what it does and what would settle the verdict.",
+    actions=_AS_A_THREAT.actions,
+    example=EXAMPLE_OBJECT,
+)
+
+
+def _questions_for(report: Any) -> _VerdictQuestions:
+    """The questions the verdict that stands puts, by the one reading of a verdict word.
+
+    A report whose verdict nobody assessed, and one of an inconclusive run
+    (``outcome.INCONCLUSIVE_REASONS``), hold a word that stands in for a verdict; with no
+    report the questions are a threat's.
+    """
+    if report is None:
+        return _AS_A_THREAT
+    stands = normalise_verdict(report.verdict)
+    inconclusive = any(reason in INCONCLUSIVE_REASONS for reason in report.degradation_reasons)
+    if stands is None or report.verdict_not_assessed or inconclusive:
+        return _AS_AN_OPEN_QUESTION
+    return _AS_A_BENIGN_PROGRAM if stands == BENIGN_VERDICT else _AS_A_THREAT
+
+
+def _prompt_of(questions: _VerdictQuestions, pointer: str) -> str:
+    out = _SYSTEM_PROMPT_TEMPLATE
+    for mark, said in (
+        (_SUMMARY_ASKED, questions.summary),
+        (_FINDINGS_ASKED, questions.findings),
+        (_ACTIONS_ASKED, questions.actions),
+        (_EXAMPLE_SHOWN, questions.example),
+        (_RULE_POINTER, pointer),
+    ):
+        out = out.replace(mark, said)
+    return out
+
+
 def system_prompt(report: Any = None) -> str:
-    """The narrative's system prompt, its rule pointer read from ``report``'s rule tables."""
-    return _SYSTEM_PROMPT_TEMPLATE.replace(_RULE_POINTER, rule_pointer(report))
+    """The narrative's system prompt: what it asks for follows ``report``'s verdict
+    (:func:`_questions_for`), its rule pointer the report's rule tables."""
+    return _prompt_of(_questions_for(report), rule_pointer(report))
+
+
+def system_prompts() -> list[str]:
+    """The prompt under each kind of verdict, with the shipped rule pointer."""
+    return [
+        _prompt_of(questions, rule_pointer())
+        for questions in (_AS_A_THREAT, _AS_A_BENIGN_PROGRAM, _AS_AN_OPEN_QUESTION)
+    ]
 
 
 _SYSTEM_PROMPT_TEMPLATE = (
@@ -237,24 +344,22 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "sandbox entry above records some. " + QUOTED_VALUE_STATEMENT + "\n"
     "2. Every MITRE ATT&CK technique you cite must appear in parentheses with "
     "its ID, e.g. 'inhibit system recovery (T1490)'.\n"
-    "3. executive_summary: one paragraph of at least 120 characters, no headings. This "
-    "is a verdict/impact briefing ONLY — state the classification, the severity, "
-    "the single most important risk, and the containment call to action. Do NOT "
-    "enumerate individual techniques here.\n"
+    "3. executive_summary: one paragraph of at least 120 characters, no headings. "
+    + _SUMMARY_ASKED
+    + " Do NOT enumerate individual techniques here.\n"
     '4. key_findings: a JSON ARRAY of at least two objects, each {"text": one finding, '
     '"evidence_ids": [the ev_ ids it stands on]}. Emit the key ONCE with a list '
-    "value. Cover what the sample is, what it does, how it persists, how it talks "
-    "to its C2, how it is detected and what is uncertain. Cite only ev_ ids that "
+    "value. " + _FINDINGS_ASKED + " Cite only ev_ ids that "
     "appear in the evidence above; leave evidence_ids empty rather than invent one. "
     "A finding may only summarise what the evidence above holds: never introduce a "
     "fact nothing above states.\n"
-    "5. defensive_recommendations: at least three entries, one per action. Each entry "
+    "5. defensive_recommendations: " + _ACTIONS_ASKED + ". Each entry "
     "is a JSON object "
     "with EXACTLY these six fields, and the first four are REQUIRED:\n"
     "   - `category`: one of firewall, edr_hunting, registry_hardening, gpo, "
     "patching, user_awareness, other\n"
     "   - `action`: the concrete step to take\n"
-    "   - `rationale`: why this sample makes that step necessary\n"
+    "   - `rationale`: the finding of this run that is its reason\n"
     "   - `priority`: P0, P1 or P2 — P0 only for active C2 / exfiltration / "
     "wiper-grade prevention, P1 for hardening, P2 for hunt / telemetry tasks\n"
     "   - `technique_id`: the ATT&CK technique it defends against, chosen from "
@@ -277,7 +382,7 @@ _SYSTEM_PROMPT_TEMPLATE = (
     "8. Answer with exactly this JSON object, these keys and no others:\n"
     + EXPECTED_OBJECT
     + "\nFor example (the shape only; write what this run's evidence supports):\n"
-    + EXAMPLE_OBJECT
+    + _EXAMPLE_SHOWN
 )
 # The prompt with the shipped rule pointer: a report holding no rule table.
 _SYSTEM_PROMPT = system_prompt()

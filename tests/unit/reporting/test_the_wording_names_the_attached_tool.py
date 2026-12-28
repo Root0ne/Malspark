@@ -91,7 +91,10 @@ def test_the_capability_tables_name_the_tool_their_title_names() -> None:
 
 def _rule_report(**titles: str) -> SimpleNamespace:
     return SimpleNamespace(
-        sections=[SimpleNamespace(key=key, title=title) for key, title in titles.items()]
+        verdict="Malware",
+        verdict_not_assessed=None,
+        degradation_reasons=[],
+        sections=[SimpleNamespace(key=key, title=title) for key, title in titles.items()],
     )
 
 

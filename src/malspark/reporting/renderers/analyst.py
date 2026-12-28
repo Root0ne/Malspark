@@ -66,6 +66,7 @@ from malspark.reporting.renderers.markdown import (
     _NETWORK_KINDS,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    NO_ACTION_RECOMMENDED,
     REQUESTS_OF_OTHERS,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
@@ -114,6 +115,7 @@ from malspark.reporting.renderers.markdown import (
     judge_cut_note,
     lost_tools_sentence,
     not_started_by_the_sample_line,
+    recommends_nothing,
     report_title,
     signed_words,
     started_by_the_sample,
@@ -2739,7 +2741,11 @@ class _Analyst:
         recs = self.report.defensive_recommendations
         lines = [_heading(9, "Recommendations"), ""]
         if not recs:
-            lines.append("The report model gave no recommendation in this run.")
+            lines.append(
+                NO_ACTION_RECOMMENDED
+                if recommends_nothing(self.report)
+                else "The report model gave no recommendation in this run."
+            )
         else:
             lines.extend([_row("Priority", "Category", "Action", "Rationale", "Technique")])
             lines.append(_divider(5))
