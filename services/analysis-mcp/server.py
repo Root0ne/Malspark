@@ -1434,7 +1434,8 @@ def decode_string_blobs(
     by address whose length chance does not give over this file (``recovered_test``),
     or that FLOSS also recovered in this run. A shorter one code refers to is under
     ``candidates`` with ``chance_texts``, how many such texts random bytes would
-    give: a reading to check, not a text of the sample. Each result comes with
+    give (at the places ``chance_at`` names, else anywhere in the data sections):
+    a reading to check, not a text of the sample. Each result comes with
     the blob's offset from the image base, the scheme and its parameters, the
     text, and the places that refer to it with the function around each when
     the file's function table says (``floss`` gives FLOSS's routine and call

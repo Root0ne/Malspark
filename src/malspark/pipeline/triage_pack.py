@@ -6354,26 +6354,37 @@ def _partial_compare() -> str:
 
 
 def _chance_readings(data: Mapping[str, Any]) -> str:
-    """``; 1 reading of a length chance gives, no recovered text: …``, or ``""`` where none.
+    """``; 1 reading code refers to is of a length …, no recovered text: …``, or ``""``.
 
-    The answer's ``candidates``: each with how many texts of its length or longer
-    random bytes would give under its scheme, as many as the pack's detail shows.
+    The answer's ``candidates``, those code refers to apart from those that are
+    listed for their other reading alone: each with how many texts of its length
+    or longer random bytes would give there, as many as the pack's detail shows.
     """
     rows = [r for r in data.get(string_blobs.CANDIDATES) or [] if isinstance(r, dict)]
-    if not rows:
-        return ""
     head = _detail().strings_shown
-    shown = rows if head is None else rows[:head]
-    items = "; ".join(
-        f"{_blob_item(row)}, {row.get('chance_texts')} such texts expected by chance"
-        for row in shown
-    )
-    many = len(rows) != 1
-    return (
-        f"; {_n(len(rows))} reading{'s' if many else ''} code refers to {'are' if many else 'is'} "
-        f"of a length chance gives too, {'candidates' if many else 'a candidate'} and no "
-        f"recovered text: {_part_of(len(shown), len(rows))}{items}"
-    )
+    said = ""
+    for whose, held in (
+        ("code refers to", [r for r in rows if r.get("references")]),
+        (
+            "no code refers to, listed for the other reading a decoder recovered,",
+            [r for r in rows if not r.get("references")],
+        ),
+    ):
+        if not held:
+            continue
+        shown = held if head is None else held[:head]
+        items = "; ".join(
+            f"{_blob_item(row)}, {row.get('chance_texts')} such texts expected by chance"
+            + (f" at {at}" if (at := row.get(string_blobs.CHANCE_AT)) else "")
+            for row in shown
+        )
+        many = len(held) != 1
+        said += (
+            f"; {_n(len(held))} reading{'s' if many else ''} {whose} {'are' if many else 'is'} "
+            f"of a length chance gives too, {'candidates' if many else 'a candidate'} and no "
+            f"recovered text: {_part_of(len(shown), len(held))}{items}"
+        )
+    return said
 
 
 def _decoded_blobs(data: dict[str, Any], max_chars: int | None = None) -> str:

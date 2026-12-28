@@ -15,6 +15,14 @@ there if the bytes were random:
 * a stored key that runs to a NUL: the places whose byte is a key length;
 * ``base64``: the runs of its characters, by the length of what they hold.
 
+Code refers to few of those places. Where it refers to a header, which states
+where its text is, the number is of the readings at places code refers to: the
+count times the share of the sections' offsets that code refers to
+(``pe_image.Image.referred_share``), for each address the reading may be
+referred to by. A sweep's text keeps the whole count: code refers to the tables
+of near bytes that a sweep reads as letters more than to other places, and
+random bytes do not tell how many there are.
+
 Each is multiplied by the share of random bytes that read as text at that
 length: 98 of 256 byte values are printable, and the test's demands on letters
 and on changes of character class are counted exactly (:func:`text_share`).
@@ -69,6 +77,8 @@ _LONGEST_COUNTED = 64
 _EDGE = 3
 # The longest text length a header states that is counted by its own length.
 _STATED = 1 << 16
+# The places counted at a time, so the counting takes little memory beside the file.
+_COUNTED_AT_ONCE = 1 << 18
 
 
 @lru_cache(maxsize=512)
@@ -115,10 +125,26 @@ def _stated_share(length: int, wide: bool, shortest: int, to_nul: bool = False) 
     return share + (ended if to_nul else 0.0) * text_share(length)
 
 
-def _run_lengths(marked: np.ndarray) -> Counter[int]:
-    """How many maximal runs of set places ``marked`` holds, by their length."""
-    edges = np.flatnonzero(np.diff(np.concatenate(([False], marked, [False])).astype(np.int8)))
-    return Counter((edges[1::2] - edges[::2]).tolist())
+def _run_lengths(array: np.ndarray, below: int) -> Counter[int]:
+    """How many maximal runs of non-zero bytes under ``below`` ``array`` holds, by their length."""
+    found: Counter[int] = Counter()
+    # The run that the places read so far end in.
+    open_run = 0
+    for begin in range(0, len(array), _COUNTED_AT_ONCE):
+        piece = array[begin : begin + _COUNTED_AT_ONCE]
+        ends = np.flatnonzero((piece == 0) | (piece >= below))
+        if not len(ends):
+            open_run += len(piece)
+            continue
+        runs = np.diff(ends) - 1
+        lengths, counts = np.unique(runs[runs > 0], return_counts=True)
+        found.update(dict(zip(lengths.tolist(), counts.tolist(), strict=True)))
+        if open_run + int(ends[0]):
+            found[open_run + int(ends[0])] += 1
+        open_run = len(piece) - 1 - int(ends[-1])
+    if open_run:
+        found[open_run] += 1
+    return found
 
 
 class Chance:
@@ -145,8 +171,8 @@ class Chance:
         self._base64: Counter[int] = Counter()
         for raw in self.ranges:
             array = np.frombuffer(raw, dtype=np.uint8)
-            self._runs.update(_run_lengths(array != 0))
-            self._number_runs.update(_run_lengths((array != 0) & (array < SMALL_NUMBER)))
+            self._runs.update(_run_lengths(array, 0x100))
+            self._number_runs.update(_run_lengths(array, SMALL_NUMBER))
             self._count_seeded(array)
             self._count_keyed(array, longest_key)
             for match in base64_runs.finditer(raw):
@@ -154,20 +180,23 @@ class Chance:
 
     def _count_seeded(self, array: np.ndarray) -> None:
         count = len(array) - 6
-        if count <= 0:
-            return
-        low = array[4 : 4 + count].astype(np.int64) | (array[5 : 5 + count].astype(np.int64) << 8)
-        seed = array[:count].astype(np.int64) | (array[1 : 1 + count].astype(np.int64) << 8)
-        # Each stored length is read plain and under the seed, with two first keys.
-        self._seeded += 2 * np.bincount(low, minlength=_STATED)
-        self._seeded += 2 * np.bincount(low ^ seed, minlength=_STATED)
+        for begin in range(0, count, _COUNTED_AT_ONCE):
+            at = array[begin : min(count, begin + _COUNTED_AT_ONCE) + 6].astype(np.uint16)
+            pairs = at[:-1] | (at[1:] << 8)
+            seed, low = pairs[:-5], pairs[4:-1]
+            # Each stored length is read plain and under the seed, with two first keys.
+            self._seeded += 2 * np.bincount(low, minlength=_STATED)
+            self._seeded += 2 * np.bincount(low ^ seed, minlength=_STATED)
 
     def _count_keyed(self, array: np.ndarray, longest_key: int) -> None:
-        for key_length in range(1, longest_key + 1):
-            places = np.flatnonzero(array == key_length)
+        for begin in range(0, len(array), _COUNTED_AT_ONCE):
+            piece = array[begin : begin + _COUNTED_AT_ONCE]
+            # Every place that holds a key length, with that length.
+            places = np.flatnonzero((piece > 0) & (piece <= longest_key))
             self._key_places += len(places)
+            after = places + begin + 1 + piece[places]
             for width in (2, 4):
-                at = places[places + 1 + key_length + width <= len(array)] + 1 + key_length
+                at = after[after + width <= len(array)]
                 stated = np.zeros(len(at), dtype=np.int64)
                 for index in range(width):
                     stated |= array[at + index].astype(np.int64) << (8 * index)

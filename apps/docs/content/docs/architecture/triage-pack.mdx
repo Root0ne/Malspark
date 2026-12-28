@@ -107,7 +107,9 @@ with the code that refers to it and, when FLOSS recovered the same text, FLOSS's
 routine. A text counts as recovered only where random bytes in those sections
 would give fewer than 0.01 texts of its length or longer under its scheme
 (every position, key and length tried is counted, and where the encoded bytes
-are all small numbers the file's own tables of them, `tools.string_blob_chance`),
+are all small numbers the file's own tables of them, `tools.string_blob_chance`;
+for a header that code refers to, times the share of the sections' offsets that
+code refers to),
 or where FLOSS recovered it too or a second text stands under the same key; a
 shorter one is a candidate, shown with that number and never as recovered
 text. Where a reference loads the address of the text's encoded bytes as a

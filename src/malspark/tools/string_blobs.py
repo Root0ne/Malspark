@@ -127,11 +127,14 @@ Which of them are recovered. A short text is also what chance gives: so many
 positions, keys and lengths are tried that random bytes pass the test now and
 then, and code refers to tables too. ``malspark.tools.string_blob_chance``
 counts what was tried over this file, and each row states how many texts of its
-length or longer random bytes would give under its scheme (``chance_texts``).
-``results`` holds a reading code refers to only where that number is under
-``CHANCE_BOUND``, or where a second text under the same key tells the two from
-chance; a decoder's own agreement needs no number. Any other reading code
-refers to is stated under ``candidates``, never as a recovered text.
+length or longer random bytes would give under its scheme (``chance_texts``):
+over every place, or, for a header that code refers to, at the places code
+refers to (``chance_at``).
+``results`` holds a reading code refers to, or whose other reading a decoder
+recovered, only where that number is under ``CHANCE_BOUND``, or where a second
+text under the same key tells the two from chance; a decoder's own agreement
+needs no number. Any other such reading is stated under ``candidates``, never as
+a recovered text.
 
 Nothing is limited by default: ``limit`` pages the answer only when asked. One
 bound is on the work, not the answer: the texts stated behind stored keys may
@@ -200,14 +203,19 @@ READABLE_TEST = (
 )
 
 
+# Where a row's ``chance_texts`` counts, when not over every place of the sections.
+CHANCE_AT = "chance_at"
+CODE_REFERRED = "places code refers to"
 # What tells a recovered text from a chance reading, stated with the answer.
 RECOVERED_TEST = (
     f"results holds a text only where random bytes in these sections, and the tables of small "
     f"numbers the file holds, would give fewer than {CHANCE_BOUND} texts of its length or longer "
-    "under its scheme, counting every position, key and length tried (chance_texts), or where "
-    "another decoder recovered it too or another text stands under the same key; any other "
-    "reading that code refers to is a candidate, not a recovered text, and is listed under "
-    "candidates with that number"
+    "under its scheme, counting every position, key and length tried (chance_texts; for a header "
+    "that code refers to, that count times the share of the sections' offsets that code refers "
+    f"to, said as {CHANCE_AT}: {CODE_REFERRED}), or where another decoder recovered it too or "
+    "another text stands under the same key; any other reading that code refers to, or whose "
+    "other reading a decoder recovered, is a candidate, not a recovered text, and is listed "
+    "under candidates with that number"
 )
 
 
@@ -987,8 +995,8 @@ class Decoded:
     overlapping: list[tuple[list[str], int, int]] = field(default_factory=list)
     # The keyed headers whose text was not decoded, the work bound met (``_KeyedWork``).
     keyed_unread: int = 0
-    # The ranges of the file the schemes read, each once.
-    ranges: list[bytes] = field(default_factory=list)
+    # The ranges of the file the schemes read, each once, by the offset each begins at.
+    ranges: list[tuple[int, bytes]] = field(default_factory=list)
 
 
 def _span_length(item: Found) -> int:
@@ -1243,15 +1251,15 @@ def decode(
     # overlaps no other is decoded as it always was (``_read_together``).
     groups = _read_together(image)
     keyed_unread = 0
-    ranges: list[bytes] = []
+    ranges: list[tuple[int, bytes]] = []
     for section in image.data_sections():
         held = groups.get(id(section))
         if held is None:
             continue
         section = held[0]
         raw = image.data_bytes(section)
-        ranges.append(raw)
         base = section.raw_offset
+        ranges.append((base, raw))
         found: list[Found] = []
         if "xor_keyed_header" in wanted:
             work = _KeyedWork(len(raw))
@@ -1573,13 +1581,31 @@ def decode_string_blobs(
     references = image.references(set().union(*stood))
 
     chance = Chance(
-        decoded.ranges,
+        [raw for _, raw in decoded.ranges],
         base64_runs=_BASE64,
         longest_key=LONGEST_KEY,
         shortest_stated=_STATED_MIN_LENGTH,
     )
-    numbers = [chance.expected(item) for item in items]
     referred = [any(references.get(rva) for rva in places) for places in stood]
+    # Of a header's readings chance gives, those at places code refers to, where this one is.
+    by_code = [
+        item.scheme in _HEADER_SCHEMES
+        and any(
+            (holder := image.section_at_offset(at)) is not None and holder.executable
+            for rva in places
+            for at in references.get(rva, [])
+        )
+        for item, places in zip(items, stood, strict=True)
+    ]
+    share = (
+        image.referred_share([(at, len(raw)) for at, raw in decoded.ranges])
+        if any(by_code)
+        else 1.0
+    )
+    numbers = [
+        chance.expected(item) * (min(1.0, share * len(places)) if by else 1.0)
+        for item, places, by in zip(items, stood, by_code, strict=True)
+    ]
     told = past_chance(chance, zip(items, numbers, referred, strict=True))
 
     results: list[dict[str, Any]] = []
@@ -1587,7 +1613,7 @@ def decode_string_blobs(
     unreferenced: list[dict[str, Any]] = []
     not_compared: list[dict[str, Any]] = []
     also = 0
-    for item, number in zip(items, numbers, strict=True):
+    for item, number, by in zip(items, numbers, by_code, strict=True):
         text = item.text.rstrip(b"\0").decode("latin-1")
         blob_rva = image.rva_of_offset(item.blob_offset)
         text_rva = image.rva_of_offset(item.text_offset)
@@ -1620,6 +1646,7 @@ def decode_string_blobs(
             "text": text,
             "encoding": item.encoding,
             "chance_texts": float(f"{number:.2g}"),
+            **({CHANCE_AT: CODE_REFERRED} if by else {}),
             "references": [
                 {
                     "at": place["rva"],
@@ -1666,9 +1693,10 @@ def decode_string_blobs(
                 "function_rva": matched.get("function_rva"),
                 "called_at_rva": matched.get("called_at_rva"),
             }
-        if row_field in row or (row["references"] and id(item) in told):
+        shown = row["references"] or alternative_field in row
+        if row_field in row or (shown and id(item) in told):
             results.append(row)
-        elif row["references"] or alternative_field in row:
+        elif shown:
             candidates.append(row)
         elif recovered_partial:
             not_compared.append(row)
