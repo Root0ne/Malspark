@@ -42,6 +42,8 @@ DENIED = "The sandbox did not attribute an Add-IndexSkip invocation to the sampl
         "not carry.",
         "The launch commands were not shown for this section.",
         "The sandbox's process rows were not opened in this section.",
+        "No command line of the processes was shown for this section.",
+        "This section was written without the command lines being read.",
     ],
 )
 @pytest.mark.parametrize(
@@ -72,6 +74,10 @@ def test_the_pair_is_asked_about(unread: str, denied: str) -> None:
         f"Routine 0x4100 was not read here. {DENIED}",
         # A question left open denies nothing.
         f"{UNREAD} Whether the sample was not observed to run is left open.",
+        # What is denied is the act, not the reading: the records were read here.
+        "No neighbour listing or internal flow appears in the sandbox records read here. "
+        "The sample was not observed to add a skip entry.",
+        "The sandbox records read here name no neighbour. No start of a relay was seen.",
         # A record's name is no act.
         f"{UNREAD} The report holds no launch record.",
     ],

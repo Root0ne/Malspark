@@ -24,7 +24,7 @@ from malspark.pipeline.validation import (
     Violation,
     _sentence_pieces,
 )
-from malspark.reporting.absence_answers import carries_negation, content_words, said_of
+from malspark.reporting.absence_answers import content_words, said_of
 from malspark.schemas.evidence import entry_ids_in
 
 _READ = (
@@ -34,6 +34,16 @@ _READ = (
 # What sets a reading in the section itself: "for this section", "read here".
 _HERE = re.compile(
     rf"\b(?:this\s+(?:section|passage|subsection)|{_READ}\s+here|here\s+{_READ})\b", re.IGNORECASE
+)
+# A denial of the reading itself: "were not read", "no command line was shown", "not one of
+# them is listed here". "No write appears in the records read here" denies the write.
+_NOT_READ = re.compile(
+    rf"(?:\bnot|\bnever|n't)\s+(?:(?!one\b)[\w'-]+\s+){{0,2}}?{_READ}\b"
+    r"|\b(?:no|none|neither|not\s+one)\s+"
+    r"(?:(?!(?:appears?|stands?|in|that|which|who)\b)[\w'-]+\s+){0,6}?"
+    rf"(?:was|were|is|are|has\s+been|have\s+been)\s+{_READ}\b"
+    rf"|\bwithout\s+(?:[\w'-]+\s+){{0,4}}?{_READ}\b|\bunread\b",
+    re.IGNORECASE,
 )
 _READ_WORD = re.compile(rf"\b{_READ}\b", re.IGNORECASE)
 # The records of a run: what shows an act of the sample.
@@ -67,9 +77,8 @@ _SHOWN = 240
 
 def _unread_here(sentence: str) -> bool:
     return (
-        carries_negation(sentence)
+        _NOT_READ.search(sentence) is not None
         and _HERE.search(sentence) is not None
-        and _READ_WORD.search(sentence) is not None
         and _DENIED_ACT.search(_HERE.sub(" ", sentence)) is None
     )
 
