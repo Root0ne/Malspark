@@ -140,6 +140,7 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
+    BY_TECHNIQUE,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
     VALUE_HOLDERS_FACT,
@@ -166,6 +167,7 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
+from malspark.reporting.section_room import claims_fitting, shared_width
 from malspark.reporting.stated_host_values import with_held_in
 from malspark.reporting.unread_denials import denial_without_reading_violations
 from malspark.schemas.evidence import read_text
@@ -716,8 +718,8 @@ def _bundle_text(
     """Render an evidence bundle into a compact prompt body.
 
     Every analyst claim and every tool answer is shown, each within
-    ``item_chars`` characters: the share of the room the section's window
-    leaves (``ReportComposer._item_chars``), a cut marked as one; ``None`` is a
+    ``item_chars`` characters: its share of the room the section's window
+    leaves (:func:`_fitted`), a cut marked as one; ``None`` is a
     composer that knows no window and shows each whole; ``0`` shows the
     sentence saying there was no room; a negative value shows each empty,
     which is how the rest of the prompt is measured. The facts enter whole.
@@ -778,6 +780,8 @@ def _bundle_text(
                 left = item_chars - (len(shown) - len(quoted_value(""))) if item_chars >= 0 else -1
                 held = _within_view(held, left, str) if left != 0 else ""
             lines.append(f"- {label}{shown}" + _where_quoted(claim, entries, started) + held)
+        if left_out := bundle.get(CLAIMS_LEFT_OUT):
+            lines.append(_left_out_line(left_out))
         lines.append("")
     tools = bundle.get("tool_outputs") or []
     if tools:
@@ -999,6 +1003,59 @@ ANALYST_CLAIMS_HEADING = "ANALYST CLAIMS ([analyst claim number] claim — evide
 # What a section is shown in place of a claim or a tool answer its window has
 # no room for.
 NO_ROOM_FOR_THE_ANSWER = "(not shown: this section's context window has no room left for it)"
+
+
+# How many claims a section's bundle leaves out for want of room (:func:`_fitted`).
+CLAIMS_LEFT_OUT = "claims_left_out"
+
+
+def _left_out_line(count: int) -> str:
+    said = "claim is" if count == 1 else "claims are"
+    return (
+        f"- {count} more analyst {said} not shown, for want of room in the model's window: "
+        "listed for this section by the technique alone."
+    )
+
+
+def _item_sizes(bundle: dict[str, Any], entries: EntryTexts | None) -> tuple[list[int], list[int]]:
+    """The characters each claim, with its holders note, and each tool answer, with its fact
+    lines, takes where it is shown whole (:func:`_bundle_text`)."""
+    quotes, fence = len(quoted_value("")), len(_captured_view(""))
+    claims = []
+    for c in bundle.get("claims") or []:
+        claim = f"{c.get('claim', '')} — {c.get('evidence_ref', '')}"
+        claims.append(len(quoted_value(claim)) - quotes + len(absence_holders_note(claim, entries)))
+    tools = [
+        len(_captured_view(read_text(t)))
+        - fence
+        + sum(len(line) + 1 for line in _output_facts(t, None)[0])
+        for t in bundle.get("tool_outputs") or []
+    ]
+    return claims, tools
+
+
+def _fitted(
+    bundle: dict[str, Any], entries: EntryTexts | None, room: int | None
+) -> tuple[dict[str, Any], int | None]:
+    """``bundle`` as ``room`` characters show it, and the width each of its claims and tool
+    answers is shown within; whole and ``None`` where no window is known.
+
+    A claim the section is shown by its technique alone (``evidence_bundles.BY_TECHNIQUE``)
+    is left out where it would take the tool answers' room, the count said beside the claims.
+    """
+    if room is None or not (bundle.get("claims") or bundle.get("tool_outputs")):
+        return bundle, None
+    claims, tools = _item_sizes(bundle, entries)
+    listed = [bool(c.get(BY_TECHNIQUE)) for c in bundle.get("claims") or []]
+    own = [size for size, added in zip(claims, listed, strict=True) if not added]
+    added = [size for size, more in zip(claims, listed, strict=True) if more]
+    fitting = claims_fitting(own, added, tools, room)
+    if left_out := len(added) - fitting:
+        places = [at for at, more in enumerate(listed) if more][fitting:]
+        kept = [c for at, c in enumerate(bundle["claims"]) if at not in set(places)]
+        bundle = {**bundle, "claims": kept, CLAIMS_LEFT_OUT: left_out}
+        room = max(0, room - len(_left_out_line(left_out)) - 1)
+    return bundle, shared_width([*own, *added[:fitting], *tools], room)
 
 
 def _within_view(text: str, chars: int | None, view: Callable[[str], str]) -> str:
@@ -1378,7 +1435,7 @@ class ReportComposer:
         # the section's wait in the run summary, so the number can be checked.
         self.budget_note = budget_note
         # The smallest context window of the reporter's models, in tokens: what
-        # a section's claims and tool answers are sized against (``_item_chars``). Zero is
+        # a section's claims and tool answers are sized against (:func:`_fitted`). Zero is
         # a window nobody learned, and the answers are then shown whole.
         self.window_tokens = int(window_tokens or 0)
         # Each model of the reporter's list, by the label its answers carry,
@@ -2166,10 +2223,7 @@ class ReportComposer:
                 f"({prompt_chars} characters) exceeds the {room} its model's context "
                 "window leaves after the reply."
             )
-        item_chars = self._item_chars(
-            prompt_chars,
-            len(bundle.get("claims") or []) + len(bundle.get("tool_outputs") or []),
-        )
+        bundle, item_chars = _fitted(bundle, entries, self._items_room(prompt_chars))
         human = "\n\n".join(
             [
                 *head,
@@ -2293,21 +2347,18 @@ class ReportComposer:
         with round_clock(clock):
             return await within(call, clock)  # type: ignore[no-any-return]
 
-    def _item_chars(self, prompt_chars: int, answers: int) -> int | None:
-        """How many characters of each claim and tool answer this section may show, or ``None``.
+    def _items_room(self, prompt_chars: int) -> int | None:
+        """How many characters this section's claims and tool answers may show in all, or ``None``.
 
         What the model's context window leaves after the section's output
-        budget and the rest of its prompt, shared evenly across the claims and
-        the answers: ``((window − output budget) × chars per token − prompt) ÷
-        items``,
+        budget and the rest of its prompt:
+        ``(window − output budget) × chars per token − prompt``,
         the arithmetic the analysts' tool-output cap uses. ``None`` when no
         window is known (the answers are shown whole), ``0`` when nothing is
-        left. A fixed 1,200 characters used to stand here.
+        left. :func:`_fitted` shares it among them.
         """
         room = self._room_chars()
-        if room is None or answers <= 0:
-            return None
-        return max(0, (room - int(prompt_chars)) // answers)
+        return None if room is None else max(0, room - int(prompt_chars))
 
     def _model_rooms(self) -> list[tuple[str, int, int]]:
         """``(label, window, output cap)`` for each model of the list whose window is known.
