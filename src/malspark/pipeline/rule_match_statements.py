@@ -1,0 +1,660 @@
+"""What the run's analysts wrote that denies a rule's match, beside the match.
+
+A rule tool's answer names a rule and the places its pattern stands. An analyst
+who reads the code there may find something else, and says so in a claim; the
+pack's line, which every later model reads, keeps the rule's name alone. This
+module sets the two together: a sentence of a claim in force is quoted under
+the pack with the analyst's label where the match itself is what it denies.
+
+The reading is narrow, because a quoted sentence reads as the analyst's word on
+that match. All of this holds in one clause (:func:`_denied_subject`):
+
+* its subject is the match: a word for one (rule, row, match, hit, label, tag)
+  or the rule's name in quotes, with nothing beside it but the rule's own words,
+  the engine's name and the places it matched at;
+* its verb denies: "is not" or "does not" with what the rule looks for or a word
+  of proof after it, "is false" or a word like it, or "is X, not Y" where Y is
+  what the rule looks for;
+* nothing in the sentence takes the denial back or makes it a condition.
+
+Any other sentence is left out, one that only says the place was not read among
+them. Where another claim in force takes the same match as true
+(:func:`_taken_as_true`), the line says that it is disputed and quotes that
+claim too. Nothing is decided: whether a sentence refutes
+the match is the reader's to judge, and the match stays listed.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from malspark.agents.tool_fence import quoted_value
+from malspark.analysis.coverage import states_a_negative
+from malspark.reporting.claim_coverage import addresses_in, claims_in_force
+from malspark.reporting.rule_matches_said import names_in, sentences_of
+
+logger = logging.getLogger(__name__)
+
+HEADING = (
+    "What analysts of this run wrote against a rule's match, or against what its name or "
+    "technique suggests, quoted; weigh it with the match it names:"
+)
+# How many sentences are shown for one rule, those that name the fewest places
+# first: a sentence on one place says more of it than a list of places does.
+PER_RULE = 3
+# The most characters of one sentence that are quoted.
+_SENTENCE_CHARS = 320
+# The most characters quoted of a sentence that takes the same match as true.
+_DISPUTE_CHARS = 200
+# The most the line that counts what is left out takes, with its break.
+_COUNT_CHARS = 60
+# The place was not looked at: no word on what stands there.
+_NOT_LOOKED_AT = re.compile(
+    r"\bunread\b|\b(?:not|never|nor)\s+(?:been\s+|yet\s+|be\s+)?"
+    r"(?:read|checked|decompiled|disassembled|examined|inspected|traced|covered)\b",
+    re.IGNORECASE,
+)
+# A word for the match itself, whatever the rule is called.
+_OF_A_MATCH = re.compile(r"\b(?:rules?|rows?|match(?:es)?|hits?|labels?|tags?)\b", re.IGNORECASE)
+# Quoted or bracketed text: part of the phrase it stands in, never its verb.
+_ASIDE = re.compile(r'"[^"]*"|“[^“”]*”|`[^`]*`|\([^()]*\)|\[[^\[\]]*\]')
+_TOKEN = re.compile(r"~+|[^\s~,/]+")
+_WORD = re.compile(r"[a-z0-9]{3,}")
+_TECHNIQUE = re.compile(r"T\d{4}(?:\.\d{3})?")
+# Words of rule names that say nothing of what the rule looks for.
+_COMMON_WORDS = frozenset(
+    "and check code contain data file for from function get reference set the using via windows "
+    "with".split()
+)
+# What may stand beside the word for a match in the phrase that is the subject.
+_DETERMINERS = frozenset(
+    "a an the this these both all two three four five six seven eight nine ten other and or".split()
+)
+_PLACED_BY = frozenset(
+    "at on in of for from by near offset offsets address addresses va rva".split()
+)
+_CLAUSE_LEAD = frozenset("and so therefore thus hence also".split())
+
+_ADVERBS = (
+    r"(?:[\s,~]|\b(?:also|still|therefore|thus|hence|itself|themselves|probably|likely|clearly|"
+    r"here|(?:by|on)\s+(?:itself|themselves|its\s+own))\b)*"
+)
+_DETERMINER = r"(?:(?:an?|the|any|actual|direct|real|true|genuine)\s+)*"
+_PROOF = (
+    r"(?:supported|corroborated|confirmed|reproduced|adopted|accepted|established|shown|backed|"
+    r"substantiated|proven|proved|demonstrated|evidenced|evidence|proof|valid|correct)\b"
+)
+_IS = r"(?:is|are|was|were)\b"
+_IS_NOT = re.compile(rf"{_IS}{_ADVERBS}\bnot\b{_ADVERBS}", re.IGNORECASE)
+_DOES_NOT = re.compile(
+    rf"(?:does|do|did)\b{_ADVERBS}\bnot\b{_ADVERBS}"
+    r"(?:show|support|prove|demonstrate|establish|indicate|describe|represent|implement|"
+    r"perform)\b\s*",
+    re.IGNORECASE,
+)
+_IS_FALSE = re.compile(
+    rf"{_IS}{_ADVERBS}(?:(?:false|unsupported|refuted|spurious|wrong|incorrect|disproved|"
+    r"disproven|unfounded|mistaken|uncorroborated)\b|"
+    r"a\s+(?:false\s+(?:match|positive|hit)|misattribution|coincidence)\b)",
+    re.IGNORECASE,
+)
+# "is X, not Y" and "is X and is not Y": what it is said to be, then the denial.
+_IS_ANOTHER = re.compile(
+    rf"(?:is|are|was|were|describes?|reflects?)\b([^,:;]+?)"
+    rf"(?:,\s*(?:and\s+)?not\b|,?\s+and\s+{_IS}{_ADVERBS}\bnot\b){_ADVERBS}",
+    re.IGNORECASE,
+)
+_PROVES = re.compile(_PROOF, re.IGNORECASE)
+# After a word of proof: of being something, which must then be what the rule looks for.
+_AS_SOMETHING = re.compile(
+    r"[\s~]*(?:as|of|to\s+(?:be|belong|come|stem|match|fit))\b\s*", re.IGNORECASE
+)
+# What takes a denial back, turns it round or makes it a condition.
+_TURNED = re.compile(
+    r"\b(?:but|yet|however|though|although|while|whereas|except|unless|until|if|whether|only|"
+    r"would|could|earlier|previous(?:ly)?|now|once|no\s+longer|withdrawn?|retract\w*|"
+    r"needs?|suspicious|malicious\w*|benign|clean|harmless|legitimate|absen(?:t|ce)|"
+    r"against|doubt|partly|alone|disagree\w*|does\s+not\s+hold|"
+    r"(?:confirm|support|show)s?\s+(?:it|this|that|them)|"
+    r"(?:is|are|was|were)\s+(?:confirmed|supported|shown|established|correct|true|real))\b|\?",
+    re.IGNORECASE,
+)
+# After a denial that is not itself one of these: "not a false match" confirms.
+_NO_DENIAL = re.compile(
+    r"\b(?:false|wrong|spurious|mistake\w*|errors?|coinciden\w*|refuted|disproved|disputed|"
+    r"unsupported|incorrect|accident\w*|chance|free)\b",
+    re.IGNORECASE,
+)
+# A sentence that leaves the match open takes no side.
+_LEFT_OPEN = re.compile(
+    r"\b(?:un(?:resolved|confirmed|verified|supported|corroborated|proven|identified|known)|"
+    r"refuted|false|doubtful|spurious|wrong|incorrect|misattribut\w*|coinciden\w*|retracted|"
+    r"whether|if|would|open)\b|\?",
+    re.IGNORECASE,
+)
+# A question put in a list, "(d) what the code at ... runs;", states nothing.
+_ASKED = re.compile(r"\W*(?:\w{1,2}\)\s*)?(?:what|which|whose|who|how|why)\b", re.IGNORECASE)
+# What a place or a match is said to be or to do, before what the rule looks for.
+_IS_OR_DOES = re.compile(
+    rf"[\s~*]*(?:{_IS}|(?:implement|perform|run|do|contain|hold|show|carr(?:y|ie))(?:e?s)?\b)"
+    rf"{_ADVERBS}",
+    re.IGNORECASE,
+)
+_TRUE = re.compile(
+    rf"[\s~*]*(?:{_IS}{_ADVERBS}(?:an?\s+)?(?:{_PROOF}|(?:true|real|genuine|right|accurate)\b)|"
+    r"(?:holds?|stands?)\b)",
+    re.IGNORECASE,
+)
+_CONFIRMS = re.compile(
+    r"\b(?:confirm|corroborat|verif|substantiat|assert|adopt|accept)\w*", re.IGNORECASE
+)
+# "not a false match" takes the match as true.
+_NOT_FALSE = re.compile(
+    rf"\bnot\b{_ADVERBS}(?:an?\s+)?(?:false|wrong|spurious|mistaken|incorrect|refuted|"
+    r"coincidence|misattribution)\b",
+    re.IGNORECASE,
+)
+# Where one sentence turns from what it denies to what it states.
+_PART = re.compile(
+    r"[;:]\s+|,\s+(?=(?:and\s+)?(?:not|no|without|never)\b)|"
+    r",?\s+(?:but|however|although|though|while|whereas|yet)\s+|,\s+(?:and|so)\s+",
+    re.IGNORECASE,
+)
+# A tool is said to report the match: no word of the analyst's own on it.
+_REPORTS = frozenset(
+    "report label list flag tag name match assert map place find found read mark has have give "
+    "fire sit".split()
+)
+
+
+@dataclass
+class Statement:
+    """One sentence of a claim, with the rules it denies a match of and the places it names."""
+
+    label: str
+    sentence: str
+    places_named: int
+    rules: dict[str, list[str]] = field(default_factory=dict)
+    # The last word of what it says the match is instead: "parsing" in "is
+    # argument parsing, not execution".
+    instead: str = ""
+    # The label and the sentence of each claim, its own among them, that takes
+    # one of these matches as true.
+    disputed_by: list[tuple[str, str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class _Matches:
+    """The pack's rules, the places each matched at, and what the run calls their engines."""
+
+    names: tuple[str, ...]
+    # Each matched offset with its rules, each with the place as the row writes it.
+    places: Mapping[int, Mapping[str, str]]
+    # What an address may stand above the offset it names: nothing, or an image base.
+    bases: tuple[int, ...]
+    engines: frozenset[str]
+
+    @classmethod
+    def of(
+        cls, rules: Iterable[Mapping[str, Any]], bases: Iterable[int], engines: Iterable[str]
+    ) -> _Matches:
+        places: dict[int, dict[str, str]] = {}
+        names: dict[str, None] = {}
+        for row in rules:
+            name = str(row.get("rule") or "")
+            if not name:
+                continue
+            names[name] = None
+            for written in row.get("addresses") or []:
+                try:
+                    places.setdefault(int(str(written), 16), {}).setdefault(name, str(written))
+                except ValueError:
+                    continue
+        said = frozenset(word for engine in engines for word in str(engine).lower().split())
+        return cls(tuple(names), places, tuple(dict.fromkeys((0, *bases))), said)
+
+    def at(self, text: str) -> list[tuple[str, str]]:
+        """Each rule that matched at a place ``text`` names, with the place as its row writes it."""
+        return [
+            (rule, written)
+            for value in sorted(addresses_in(text))
+            for base in self.bases
+            for rule, written in self.places.get(value - base, {}).items()
+        ]
+
+
+def _words(text: str) -> set[str]:
+    return set(_WORD.findall(text.lower()))
+
+
+def _alike(one: str, other: str) -> bool:
+    """Whether two words are one in another form: "encode" and "encoder", "parse" and "parsing"."""
+    if one == other:
+        return True
+    short = min(len(one), len(other))
+    size = max(4, short - 2)
+    return short >= 4 and one[:size] == other[:size]
+
+
+def _shared(words: Iterable[str], rule: str) -> int:
+    """How many of ``words`` are words of ``rule`` that say what it looks for."""
+    sought = _words(rule) - _COMMON_WORDS
+    return sum(1 for word in set(words) if any(_alike(word, held) for held in sought))
+
+
+def _masked(sentence: str) -> str:
+    """``sentence`` with its quoted and bracketed text blanked, every place kept."""
+    return _ASIDE.sub(lambda found: "~" * len(found.group(0)), sentence)
+
+
+def _subject(
+    sentence: str, masked: str, head: re.Match[str], near: Collection[str], matches: _Matches
+) -> tuple[int, int] | None:
+    """Where the phrase around ``head`` begins and ends, or ``None`` where it opens no clause.
+
+    ``near`` are the rules the sentence names or whose places it names. The
+    phrase holds nothing but their words, determiners, the engine's name, asides,
+    technique ids and places, and a clause begins with it.
+    """
+    own = {word for rule in near for word in re.findall(r"[a-z0-9]+", rule.lower())}
+
+    def _of_it(token: str, start: int, placed: bool) -> bool:
+        bare = token.lower().strip("'’\"*.")
+        for ending in ("'s", "’s"):
+            bare = bare.removesuffix(ending)
+        if token[0] == "~" or bare in _DETERMINERS or bare in matches.engines:
+            return True
+        if placed and (bare in _PLACED_BY or addresses_in(sentence[start : start + len(token)])):
+            return True
+        parts = re.findall(r"[a-z0-9]+", bare)
+        return bool(_TECHNIQUE.fullmatch(token)) or (
+            bool(parts) and all(any(_alike(part, word) for word in own) for part in parts)
+        )
+
+    opened = max(masked.rfind(mark, 0, head.start()) for mark in ",:;") + 1
+    begins = head.start()
+    for found in reversed(list(_TOKEN.finditer(masked, opened, head.start()))):
+        if not _of_it(found.group(0), found.start(), False):
+            if found.group(0).lower().strip("*") not in _CLAUSE_LEAD | {""}:
+                return None
+            continue
+        begins = found.start()
+    ends = head.end()
+    for found in _TOKEN.finditer(masked, head.end()):
+        if not _of_it(found.group(0), found.start(), True):
+            return begins, found.start()
+        ends = found.end()
+    return begins, ends
+
+
+def _sought(said: str, start: int, rules: Collection[str]) -> int:
+    """How many words the phrase at ``start`` shares with one of ``rules``; 0 without its first.
+
+    A determiner before the phrase is passed over, and it ends with its clause.
+    """
+    lead = re.compile(_DETERMINER, re.IGNORECASE).match(said, start)
+    clause = re.compile(r"[^,:;.()]*").match(said, lead.end() if lead else start)
+    phrase = re.findall(r"[a-z0-9]+", clause.group(0).lower())[:6] if clause else []
+    if not phrase or not any(_shared(phrase[:1], rule) for rule in rules):
+        return 0
+    return max(_shared(phrase, rule) for rule in rules)
+
+
+def _denies(masked: str, said: str, at: int, rules: Collection[str]) -> str | None:
+    """What the match of ``rules`` is said to be instead from ``at`` on, its subject before it.
+
+    The last word of it, ``""`` where a denial names nothing else, and ``None``
+    where nothing is denied.
+    """
+
+    def _held(start: int) -> bool:
+        if _NO_DENIAL.search(masked, start):
+            return False
+        proof = _PROVES.match(masked, start)
+        if proof is None:
+            return _sought(said, start, rules) > 0
+        being = _AS_SOMETHING.match(masked, proof.end())
+        return being is None or _sought(said, being.end(), rules) > 0
+
+    if _IS_FALSE.match(masked, at):
+        return ""
+    denied = _IS_NOT.match(masked, at)
+    if denied:
+        return "" if _held(denied.end()) else None
+    denied = _DOES_NOT.match(masked, at)
+    if denied:
+        held = _held(denied.end()) and _sought(said, denied.end(), rules) > 0
+        return "" if held else None
+    denied = _IS_ANOTHER.match(masked, at)
+    if denied is None or states_a_negative(denied.group(1)):
+        return None
+    sought = _sought(said, denied.end(), rules)
+    instead = _WORD.findall(denied.group(1).lower())
+    if not _held(denied.end()) or sought and sought < max(_shared(instead, r) for r in rules):
+        return None
+    return instead[-1] if instead else ""
+
+
+def _denied_subject(sentence: str, matches: _Matches) -> tuple[dict[str, list[str]], str]:
+    """The rules whose match ``sentence`` denies, each with the places it names, or none.
+
+    With them, what it says the match is instead (:func:`_denies`).
+    """
+    if _NOT_LOOKED_AT.search(sentence):
+        return {}, ""
+    near = {rule for rule, _ in matches.at(sentence)} | names_in(sentence, matches.names)
+    if not near:
+        return {}, ""
+    masked = _masked(sentence)
+    heads = [
+        *_OF_A_MATCH.finditer(masked),
+        *(
+            aside
+            for aside in _ASIDE.finditer(sentence)
+            if aside.group(0)[0] not in "([" and names_in(aside.group(0), near)
+        ),
+    ]
+    for head in sorted(heads, key=lambda found: found.start())[:8]:
+        span = _subject(sentence, masked, head, near, matches)
+        if span is None:
+            continue
+        phrase = sentence[span[0] : span[1]]
+        rules = _spoken_of(phrase, sentence, matches)
+        if not rules or (instead := _denies(masked, sentence, span[1], list(rules))) is None:
+            continue
+        if _TURNED.search(masked[: span[0]]) or _TURNED.search(masked, span[1]):
+            continue
+        return rules, instead
+    return {}, ""
+
+
+def _spoken_of(phrase: str, sentence: str, matches: _Matches) -> dict[str, list[str]]:
+    """The rules a phrase for a match speaks of, each with the places of it the phrase names.
+
+    Those it names whole; else, of the rules that matched at each place it
+    names, those it shares the most words with, or, sharing none, the one that
+    stands there alone or that the rest of ``sentence`` shares the most with.
+    """
+    out: dict[str, list[str]] = {name: [] for name in sorted(names_in(phrase, matches.names))}
+    stood = matches.at(phrase)
+    if out:
+        for rule, written in stood:
+            if rule in out and written not in out[rule]:
+                out[rule].append(written)
+        return out
+    # Each rule once at a place, whatever base the phrase writes it with.
+    by_place: dict[str, dict[str, None]] = {}
+    for rule, written in stood:
+        by_place.setdefault(written, {})[rule] = None
+    # Counted once a rule, not once a place: a claim can list hundreds of them.
+    named = {rule for rule, _ in stood}
+    shares = [
+        {rule: _shared(said, rule) for rule in named} for said in (_words(phrase), _words(sentence))
+    ]
+    for written, held in by_place.items():
+        for shared in shares:
+            most = max(shared[rule] for rule in held)
+            spoken = [rule for rule in held if shared[rule] == most]
+            if most or len(held) == 1:
+                break
+        else:
+            continue
+        for rule in spoken:
+            out.setdefault(rule, []).append(written)
+    return out
+
+
+def _own_words(masked: str, near: Collection[str], matches: _Matches) -> tuple[str, bool]:
+    """``masked`` without what it says of the tool's report, and whether it says any.
+
+    A word for a match and the engine's name are blanked with the words of
+    ``near`` that stand beside them, and with a verb of reporting after them.
+    """
+    held = [
+        (found.start(), found.end(), found.group(0).lower().strip("'’\"*.").removesuffix("'s"))
+        for found in _TOKEN.finditer(masked)
+    ]
+    own = {word for rule in near for word in re.findall(r"[a-z0-9]+", rule.lower())}
+
+    def _beside(word: str) -> bool:
+        parts = re.findall(r"[a-z0-9]+", word)
+        return (
+            word[:1] == "~"
+            or word in _DETERMINERS
+            or bool(parts)
+            and all(any(_alike(part, other) for other in own) for part in parts)
+        )
+
+    def _stands_beside(at: int) -> bool:
+        # "KSA/PRGA": the second word names the match with the first.
+        joined = at > 0 and masked[held[at - 1][1] : held[at][0]] == "/"
+        return _beside(held[at][2]) or (joined and _beside(held[at - 1][2]))
+
+    def _named(at: int) -> bool:
+        word = held[at][2]
+        return _beside(word) or word in _PLACED_BY or bool(addresses_in(word))
+
+    told: set[int] = set()
+    past = -1
+    for at, (_, _, word) in enumerate(held):
+        if word not in matches.engines and not _OF_A_MATCH.fullmatch(word):
+            continue
+        before = at
+        # Never behind the last word already taken, so each word is read once.
+        while before - 1 > past and _stands_beside(before - 1):
+            before -= 1
+        if before and held[before - 1][2] == "by":
+            before = max(0, before - 2)
+        after = at + 1
+        while after < len(held) and (held[after][2] in {"also", "only"} or _named(after)):
+            after += 1
+        if after < len(held) and held[after][2].rstrip("s").removesuffix("ed") in _REPORTS:
+            after += 1
+            while after < len(held) and _named(after):
+                after += 1
+        told.update(range(before, after))
+        past = max(past, after - 1)
+    out = list(masked)
+    for at in told:
+        start, end, _ = held[at]
+        out[start:end] = " " * (end - start)
+    return "".join(out), bool(told)
+
+
+def _taken_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
+    """The rules whose match ``sentence`` takes as true, each with the places it names.
+
+    Read whole where it denies nothing, else part by part
+    (:func:`_stated_as_true`), so "it is RC4, not a table update" states the first.
+    """
+    if not matches.at(sentence) and not names_in(sentence, matches.names):
+        return {}
+    if not states_a_negative(sentence) or _NOT_FALSE.search(sentence):
+        return _stated_as_true(sentence, matches)
+    out: dict[str, set[str]] = {}
+    for part in _PART.split(sentence):
+        if not states_a_negative(part):
+            for rule, places in _stated_as_true(part, matches).items():
+                out.setdefault(rule, set()).update(places)
+    return out
+
+
+def _stated_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
+    """The rules whose match a sentence that denies nothing takes as true.
+
+    It names the rule, or a place of it, and leaves nothing open: it confirms
+    the match, says that the match or the place is what the rule looks for, or
+    states in the analyst's own words what the rule's name does. One that only
+    says the tool reported the match takes no side.
+    """
+    sure = bool(_NOT_FALSE.search(sentence))
+    if not sure and (_LEFT_OPEN.search(sentence) or _ASKED.match(sentence)):
+        return {}
+    stood = matches.at(sentence)
+    words = _words(sentence)
+    # A place is spoken of for the rules named with it, or for those a word is shared with.
+    standing = {rule for rule, _ in stood}
+    near = names_in(sentence, matches.names) or {r for r in standing if _shared(words, r)}
+    if not near:
+        return {}
+    masked = _masked(sentence)
+    own, told = _own_words(masked, near, matches)
+    stated = _words(own)
+    spans = [
+        span
+        for head in list(_OF_A_MATCH.finditer(masked))[:8]
+        if (span := _subject(sentence, masked, head, near, matches))
+    ]
+    placed = [f.end() for f in _TOKEN.finditer(masked) if addresses_in(f.group(0))]
+    taken = sure or bool(_CONFIRMS.search(own)) or any(_TRUE.match(masked, end) for _, end in spans)
+    said_to_be = [
+        verb.end()
+        for end in (*(end for _, end in spans), *placed)
+        if (verb := _IS_OR_DOES.match(masked, end))
+    ]
+    out: dict[str, set[str]] = {}
+    for rule in near:
+        sought = [w for w in _WORD.findall(rule.lower()) if w not in _COMMON_WORDS]
+        # What the rule looks for, past the verb its name begins with.
+        what = stated & set(sought[1:] or sought)
+        if (
+            taken
+            or any(_sought(sentence, at, [rule]) for at in said_to_be)
+            or (what and _shared(stated, rule) > 1)
+            or (what and not told and (placed or any(w.upper() in own for w in what)))
+        ):
+            out[rule] = {written for at, written in stood if at == rule}
+    return out
+
+
+def statements_on(
+    rules: Iterable[Mapping[str, Any]],
+    isr_reports: Mapping[str, Any] | None,
+    *,
+    bases: Iterable[int] = (),
+    engines: Iterable[str] = (),
+) -> list[Statement]:
+    """The sentences of the claims in force that deny a match of one of ``rules``.
+
+    ``rules`` are the pack's rule rows: ``rule`` and the ``addresses`` it matched
+    at. ``bases`` are the image bases the run knows, which an address may stand
+    above, and ``engines`` the names the rules' tools declare. Those that
+    :func:`_shown` picks hold the claims that dispute them.
+    """
+    matches = _Matches.of(rules, bases, engines)
+    if not matches.names or not isr_reports:
+        return []
+    claims = claims_in_force(isr_reports)
+    out: list[Statement] = []
+    seen: set[str] = set()
+    for claim in claims:
+        for sentence in sentences_of(claim.claim):
+            said = " ".join(sentence.split())
+            if said in seen:
+                continue
+            seen.add(said)
+            denied, instead = _denied_subject(said, matches)
+            if denied:
+                places = len(addresses_in(said))
+                out.append(Statement(claim.label, said, places, denied, instead))
+    shown = _shown(out)
+    if not shown:
+        return []
+    for claim in claims:
+        for sentence in sentences_of(claim.claim):
+            said = " ".join(sentence.split())
+            for rule, stood in _taken_as_true(said, matches).items():
+                for statement in shown:
+                    if statement.sentence == said or rule not in statement.rules:
+                        continue
+                    if statement.instead and statement.instead in _words(said):
+                        continue
+                    at = set(statement.rules[rule])
+                    apart = at and stood and not stood & at
+                    if not apart and (claim.label, said) not in statement.disputed_by:
+                        statement.disputed_by.append((claim.label, said))
+    return out
+
+
+def _shown(statements: list[Statement]) -> list[Statement]:
+    """At most :data:`PER_RULE` statements a rule, in the order the claims stand."""
+    # A sentence that names a place comes before one that names the rule alone.
+    ranked = sorted(statements, key=lambda s: (s.places_named == 0, s.places_named))
+    held: dict[str, int] = {}
+    chosen: set[int] = set()
+    for statement in ranked:
+        if any(held.get(rule, 0) < PER_RULE for rule in statement.rules):
+            chosen.add(id(statement))
+            for rule in statement.rules:
+                held[rule] = held.get(rule, 0) + 1
+    return [statement for statement in statements if id(statement) in chosen]
+
+
+def _line(statement: Statement) -> str:
+    text = " ".join(statement.sentence.split())
+    if len(text) > _SENTENCE_CHARS:
+        text = f"{text[:_SENTENCE_CHARS].rstrip()} (cut)"
+    named = "; ".join(
+        quoted_value(rule) + (f" @ {' '.join(at)}" if at else "")
+        for rule, at in statement.rules.items()
+    )
+    line = f"- on {named}: {statement.label} wrote {quoted_value(text)}"
+    if not statement.disputed_by:
+        return line
+    label, said = statement.disputed_by[0]
+    if len(said) > _DISPUTE_CHARS:
+        said = f"{said[:_DISPUTE_CHARS].rstrip()} (cut)"
+    more = len({other for other, _ in statement.disputed_by} - {label})
+    others = f", and {more} more claim{'' if more == 1 else 's'}" if more else ""
+    return f"{line}; disputed: {label} wrote {quoted_value(said)}{others}"
+
+
+def statements_block(
+    rules: Iterable[Mapping[str, Any]],
+    isr_reports: Mapping[str, Any] | None,
+    max_chars: int | None = None,
+    *,
+    bases: Iterable[int] = (),
+    engines: Iterable[str] = (),
+) -> str:
+    """The heading and the shown statements, ``""`` where no claim denies a rule's match.
+
+    ``max_chars`` of ``None`` is no bound. The statements it leaves out are
+    counted in the last line, with those past :data:`PER_RULE` for one rule;
+    where not even the heading and that line fit, ``""`` is given and logged.
+    """
+    statements = statements_on(rules, isr_reports, bases=bases, engines=engines)
+    if not statements:
+        return ""
+    # Room for the line that counts those left out.
+    room = None if max_chars is None else max_chars - len(HEADING) - _COUNT_CHARS
+    if room is not None and room < 0:
+        logger.info("No room beside the pack for %d denial(s) of a rule's match.", len(statements))
+        return ""
+    lines = [HEADING]
+    for statement in _shown(statements):
+        line = _line(statement)
+        if room is not None:
+            room -= len(line) + 1
+            if room < 0:
+                break
+        lines.append(line)
+    left = len(statements) - (len(lines) - 1)
+    if left:
+        more = "more " if len(lines) > 1 else ""
+        lines.append(f"({left} {more}such sentence{'' if left == 1 else 's'} not shown)")
+    return "\n".join(lines)
+
+
+def standing_chars(facts: str) -> int:
+    """How much of ``facts`` stands before the statements block: all of it where there is none.
+
+    The block changes with the claims from round to round; what stands before
+    it is the same on every request.
+    """
+    at = facts.rfind(f"\n{HEADING}\n")
+    return at if at >= 0 else len(facts)

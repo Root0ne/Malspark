@@ -96,9 +96,10 @@ once and mark each finding unresolved for that reason rather than describing
 code you did not read.
 
 Start from the addresses you are given. The pack names the routine that
-produced each recovered string and the places each capability rule matched,
+produced each recovered string and the places each code rule matched,
 as offsets from the image base; add the image base your decompiler shows to
-reach them. They are where the code the static stage described actually is.
+reach them. They are where the code the static stage described actually is. A
+rule's match is a lead, whatever the rule is called: say what the code does.
 
 When the pack carries values the platform resolved to function names, or text
 it decoded from the file's data, each comes with the places it stands or is

@@ -70,6 +70,7 @@ from malspark.agents.prompt_fragments import (
     TECHNIQUE_LINE_RULE,
 )
 from malspark.agents.technique_facts import (
+    STANDING_DATA_CHARS,
     STANDING_FACTS_CHARS,
     notes_kept_after_clearing,
     with_technique_facts,
@@ -163,6 +164,7 @@ from malspark.pipeline.retry_merge import (
     questions_after_retry,
     read_withdrawals,
 )
+from malspark.pipeline.rule_match_statements import standing_chars
 from malspark.pipeline.run_state import NO_LIMIT, NoLimit, budget_line
 from malspark.pipeline.turns import with_question
 from malspark.pipeline.validation import (
@@ -4923,7 +4925,9 @@ def frame_messages(
                     noted = {
                         **(message.response_metadata or {}),
                         FACTS_ATTACHED: True,
-                        STANDING_FACTS_CHARS: len(facts_block),
+                        # Up to what changes with the claims (``standing_chars``).
+                        STANDING_FACTS_CHARS: standing_chars(facts_block),
+                        STANDING_DATA_CHARS: len(facts_block),
                     }
                     out[index] = HumanMessage(
                         content=f"{facts_block}\n\n{content}", response_metadata=noted

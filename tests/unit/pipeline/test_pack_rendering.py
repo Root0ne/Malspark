@@ -161,9 +161,9 @@ class TestTheLines:
             "meta": {},
         }
         line = render_pack([_entry("capa", payload)], 0)
-        assert line.startswith("[ev_0001] capa: 3 capabilities (")
+        assert line.startswith("[ev_0001] capa: 3 rules matched (")
         assert "(inject into process [T1055.001], obfuscated [T1027], no mapping)" in line
-        assert line.endswith("; in brackets the ATT&CK ids that rule asserts")
+        assert "; in brackets the ATT&CK ids that rule asserts; a match is a pattern" in line
 
     def test_the_rules_cut_for_room_are_counted_with_the_ids_they_assert(self) -> None:
         rows = [
@@ -177,7 +177,7 @@ class TestTheLines:
         cut = render_pack([entry], 700)
         assert len(cut) <= 700
         said = re.search(
-            r"40 capabilities, (\d+) of them not listed "
+            r"40 rules matched, (\d+) of them not listed "
             r"\(they assert (\d+) of (\d+) ids: (T\d+(?:, T\d+)*)\) \(rule number 0 ",
             cut,
         )
@@ -190,7 +190,7 @@ class TestTheLines:
     def test_rules_cut_that_assert_no_id_are_counted_alone(self) -> None:
         rows = [{"rule": f"a rule with a name {n}", "attck": []} for n in range(40)]
         cut = render_pack([_entry("capa", {"capabilities": rows})], 400)
-        said = re.search(r"40 capabilities, (\d+) of them not listed \(a rule", cut)
+        said = re.search(r"40 rules matched, (\d+) of them not listed \(a rule", cut)
         assert said, cut
         assert cut.count("a rule with a name") + int(said[1]) == 40
 
@@ -208,7 +208,7 @@ class TestTheLines:
     ) -> None:
         payload = {"capabilities": [], "function_starts": starts, "library_functions": library}
         assert render_pack([_entry("capa", payload)], 0) == (
-            f"[ev_0001] capa: 0 capabilities{said}"
+            f"[ev_0001] capa: 0 rules matched{said}"
         )
 
     def test_yara_names_its_hits(self) -> None:

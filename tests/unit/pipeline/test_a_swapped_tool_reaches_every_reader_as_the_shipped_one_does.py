@@ -125,7 +125,7 @@ class TestDeclaredRowsAreReadSafely:
     def test_rows_that_are_not_objects_are_not_counted(self) -> None:
         mixed = {"hits": ["a string", 3, None, {"name": "real", "at": ["0x10"]}]}
         line = triage_pack.render_pack([_entry(mixed, RULES)], 0)
-        assert "1 capabilities (real @ 0x10)" in line
+        assert "1 rule matched (real @ 0x10)" in line
 
     def test_an_answer_of_only_such_rows_is_not_read_as_none_matched(self) -> None:
         line = triage_pack.render_pack([_entry({"hits": ["a", 3, None]}, RULES)], 0)
@@ -145,7 +145,7 @@ class TestDeclaredRowsAreReadSafely:
     def test_only_named_rows_are_counted_as_capabilities(self) -> None:
         answer = {"hits": [{"name": "", "at": ["0x30"]}, {"name": "real", "at": ["0x10"]}]}
         line = triage_pack.render_pack([_entry(answer, RULES)], 0)
-        assert "1 capabilities (real @ 0x10)" in line
+        assert "1 rule matched (real @ 0x10)" in line
         assert "0x30" not in line and "( @" not in line
 
     def test_a_declaration_with_no_naming_value_says_what_each_value_is(self) -> None:

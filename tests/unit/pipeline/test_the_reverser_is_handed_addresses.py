@@ -209,7 +209,7 @@ class TestThePackEveryAgentReads:
 class TestTheReverserIsToldToUseThem:
     def test_it_starts_from_the_addresses(self) -> None:
         assert "offsets from the image base" in REVERSER_PROMPT
-        assert "capability rule" in REVERSER_PROMPT
+        assert "the places each code rule matched" in REVERSER_PROMPT
 
     def test_it_confirms_or_refutes_each_upstream_finding(self) -> None:
         for outcome in ('"Confirmed"', '"Refuted"', '"Unresolved"'):

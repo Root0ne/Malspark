@@ -194,6 +194,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
+from malspark.pipeline.rule_match_statements import statements_block
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
@@ -213,6 +214,7 @@ from malspark.pipeline.triage_pack import (
     PIPELINE,
     CapaSettings,
     FlossSettings,
+    PackEntries,
     PackInputs,
     budgeted_entries,
     failure_reason,
@@ -3163,14 +3165,39 @@ def pack_text(
     composer (``for_reporter``) the pack is cut at the smaller of the job's
     bound and the one the reporter's own models' window derives.
 
-    The agents' copy ends with the earlier run on this sample, as hypotheses
-    (``long_term_memory.earlier_run_block``), when there is one; the
-    reporter's never does.
+    The agents' copy holds, after the pack, the earlier run on this sample, as
+    hypotheses (``long_term_memory.earlier_run_block``), when there is one;
+    the reporter's never does.
+
+    Both copies end with what the claims in force say against a rule's match
+    (``rule_match_statements``), in the room the rest leaves and at most a
+    tenth of the bound: it takes no line of the pack, which so reads the same
+    whatever the claims say.
     """
     chars = upstream_chars(container)
     if for_reporter:
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
+    pack = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    denied = statements_block(
+        triage_pack._rule_rows(entries),
+        state.get("isr_reports"),
+        min(chars // 10, chars - len(pack) - 1) if chars > 0 else None,
+        bases=pack_image_bases(state),
+        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
+    )
+    return f"{pack}\n{denied}" if denied else pack
+
+
+def _pack_and_beside(
+    state: AnalysisState,
+    container: ServiceContainer,
+    entries: PackEntries,
+    chars: int,
+    *,
+    for_reporter: bool,
+) -> str:
+    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`)."""
     # The run's reader: the capture line says what the pack's network view,
     # read with it, says of each conversation's address.
     normalised_by = _normalised_by_of(container)
