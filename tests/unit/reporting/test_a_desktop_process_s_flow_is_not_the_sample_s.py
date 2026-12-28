@@ -13,7 +13,7 @@ answer: only the desktop process flagged, the sample and the desktop process
 flagged, every listed process flagged, and nothing flagged. Every surface
 reads that one answer.
 
-The process table and the flows are the run's own rows.
+The process table and the flows are made up, in the shape a guest gives them.
 """
 
 from __future__ import annotations
@@ -37,8 +37,8 @@ from malspark.schemas.evidence import build_entry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from malspark.schemas.sandbox_report import triage_overview_to_sandbox_report
 
-SHA256 = "6091f2589fef42e0ab3d7975806cd8a0da012b519637c03b73f702f7586b21ef"
-DESKTOP_ADDRESS = "20.67.186.184"
+SHA256 = "6a749fe44e7960948352a25318ada591d4059b0eaf254160ba5f920336e304ff"
+DESKTOP_ADDRESS = "45.33.32.23"
 RUNDLL = f"rundll32.exe C:\\Users\\Admin\\AppData\\Local\\Temp\\{SHA256}.dll,#1"
 START_MENU = (
     "C:\\Windows\\SystemApps\\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy"
@@ -48,18 +48,18 @@ START_MENU = (
 
 def _processes(marked: set[int]) -> list[dict[str, Any]]:
     rows = [
-        (84, 56, "C:\\Windows\\system32\\rundll32.exe", RUNDLL),
-        (87, 81, "C:\\Windows\\system32\\rundll32.exe", RUNDLL),
-        (96, 6, "C:\\Windows\\system32\\svchost.exe", "svchost.exe -k GPSvcGroup"),
-        (100, 28, "C:\\Windows\\system32\\sihost.exe", "sihost.exe"),
-        (102, 100, "C:\\Windows\\explorer.exe", "explorer.exe /LOADSAVEDWINDOWS"),
+        (54, 26, "C:\\Windows\\system32\\rundll32.exe", RUNDLL),
+        (57, 51, "C:\\Windows\\system32\\rundll32.exe", RUNDLL),
+        (66, 6, "C:\\Windows\\system32\\svchost.exe", "svchost.exe -k GPSvcGroup"),
+        (70, 18, "C:\\Windows\\system32\\sihost.exe", "sihost.exe"),
+        (72, 70, "C:\\Windows\\explorer.exe", "explorer.exe /LOADSAVEDWINDOWS"),
         (
-            104,
+            74,
             8,
             "C:\\Windows\\SystemApps\\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\\SearchHost.exe",
             "SearchHost.exe -ServerName:CortanaUI.AppXstmwaab17q5s3y22tp6apqz7a45vwv65.mca",
         ),
-        (105, 8, START_MENU, f'"{START_MENU}" -ServerName:App.AppXywbrabmsek0gm3tkwpr5kwzbs55.mca'),
+        (75, 8, START_MENU, f'"{START_MENU}" -ServerName:App.AppXywbrabmsek0gm3tkwpr5kwzbs55.mca'),
     ]
     return [
         {
@@ -74,10 +74,10 @@ def _processes(marked: set[int]) -> list[dict[str, Any]]:
 
 
 FLOWS = [
-    {"proto": "udp", "dst": "8.8.8.8:53", "procid": 36, "pid": 2040},
-    {"proto": "tcp", "dst": "142.251.30.94:80", "procid": 47, "pid": 2720},
-    {"proto": "tcp", "dst": "4.211.70.206:443", "procid": 90, "pid": 3916},
-    {"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 105, "pid": 4052},
+    {"proto": "udp", "dst": "8.8.8.8:53", "procid": 16, "pid": 2140},
+    {"proto": "tcp", "dst": "45.33.32.21:80", "procid": 17, "pid": 2820},
+    {"proto": "tcp", "dst": "45.33.32.22:443", "procid": 60, "pid": 4016},
+    {"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 75, "pid": 4152},
 ]
 
 
@@ -95,9 +95,9 @@ def _desktop_flow(marked: set[int]) -> dict[str, Any]:
 
 
 MARKED_SHAPES = [
-    pytest.param({105}, id="only-the-desktop-process-marked"),
-    pytest.param({84, 87, 105}, id="the-sample-and-the-desktop-process-marked"),
-    pytest.param({84, 87, 96, 100, 102, 104, 105}, id="every-listed-process-marked"),
+    pytest.param({75}, id="only-the-desktop-process-marked"),
+    pytest.param({54, 57, 75}, id="the-sample-and-the-desktop-process-marked"),
+    pytest.param({54, 57, 66, 70, 72, 74, 75}, id="every-listed-process-marked"),
     pytest.param(set(), id="nothing-marked"),
 ]
 
@@ -113,7 +113,7 @@ def test_a_desktop_process_the_file_does_not_name_is_outside_the_tree(marked: se
 
 def _mentions() -> dict[str, AgentISR]:
     said = (
-        f"One row carries the sample-process flag, {DESKTOP_ADDRESS}:443 from procid 105; "
+        f"One row carries the sample-process flag, {DESKTOP_ADDRESS}:443 from procid 75; "
         "it remains an unattributed sandbox-side row rather than an indicator."
     )
     return {
@@ -190,14 +190,14 @@ def test_its_address_is_on_no_surface_and_its_no_names_the_process(marked: set[i
     report = _report(marked)
     (row,) = [ip for ip in report.network.ips if ip.address == DESKTOP_ADDRESS]
     assert row.sample_process_tree is False
-    assert row.outside_processes == ["StartMenuExperienceHost.exe (procid 105)"]
+    assert row.outside_processes == ["StartMenuExperienceHost.exe (procid 75)"]
     assert row.marked_only_processes == []
     assert row.kept_by == []
 
     answer = _answer(report)
     assert answer.startswith(
         "no: the publish rule found a flow to it made by a process outside the sample's "
-        "process tree (StartMenuExperienceHost.exe (procid 105))"
+        "process tree (StartMenuExperienceHost.exe (procid 75))"
     )
     # Three analysts named it while saying it is no indicator: that keeps nothing.
     assert answer.endswith(MENTIONED)
@@ -209,8 +209,8 @@ def test_its_address_is_on_no_surface_and_its_no_names_the_process(marked: set[i
 
 def test_a_flow_of_the_sample_s_process_reaches_every_surface() -> None:
     # The surfaces above are empty of it for the rule's answer, not for want of a path.
-    flows = [{"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 84, "pid": 1}]
-    report = _report({84, 87, 105}, flows)
+    flows = [{"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 54, "pid": 1}]
+    report = _report({54, 57, 75}, flows)
     (table_row,) = [i for i in report.consolidated_iocs if i.value == DESKTOP_ADDRESS]
     assert publishes(table_row.published)
     patterns = [
@@ -220,9 +220,9 @@ def test_a_flow_of_the_sample_s_process_reaches_every_surface() -> None:
 
 
 def test_a_flow_of_the_sample_s_own_process_is_still_published() -> None:
-    flows = [{"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 84, "pid": 1}]
+    flows = [{"proto": "tcp", "dst": f"{DESKTOP_ADDRESS}:443", "procid": 54, "pid": 1}]
     overview = {"sample": {"id": "s", "target": f"{SHA256}.exe", "sha256": SHA256}}
-    task = {"processes": _processes({84, 87, 105}), "network": {"flows": flows}}
+    task = {"processes": _processes({54, 57, 75}), "network": {"flows": flows}}
     report = triage_overview_to_sandbox_report(
         overview, provider="triage", source_format="triage", task_reports={"behavioral1": task}
     )

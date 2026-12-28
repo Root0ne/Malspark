@@ -136,7 +136,7 @@ def test_a_never_seen_lookup_s_answer_gives_the_same_record() -> None:
     other = read_answer(theirs, output=output, server="Acme Intel")
     assert one == other
     assert (one.service, one.malicious, one.total, one.engines) == ("VirusTotal", 52, 75, 75)
-    assert one.last_seen == "2026-08-23T08:03:36Z" and one.link and one.detections
+    assert one.last_seen == "2026-01-02T03:04:05Z" and one.link and one.detections
 
 
 # The service's REST shape, and the paths the former declaration read it by.
@@ -158,16 +158,16 @@ FORMER_PATHS = {
 }
 REST_ANSWER = {
     "data": {
-        "id": "6091f2589fef42e0ab3d7975806cd8a0da012b519637c03b73f702f7586b21ef",
+        "id": "83c4b5c683f9107678d7b2d7334cfee50485aa83682a01929fa2f99451c00586",
         "type": "file",
-        "links": {"self": "https://example.invalid/api/v3/files/6091"},
+        "links": {"self": "https://example.invalid/api/v3/files/83c4"},
         "attributes": {
             "source": "VirusTotal",
-            "first_seen_itw_date": 1717200000,
-            "first_submission_date": 1717113600,
-            "last_submission_date": 1724371200,
-            "last_analysis_date": 1724400216,
-            "last_modification_date": 1729000000,
+            "first_seen_itw_date": 1703980800,
+            "first_submission_date": 1703894400,
+            "last_submission_date": 1704153600,
+            "last_analysis_date": 1704164645,
+            "last_modification_date": 1704200000,
             "total_votes": {"harmless": 0, "malicious": 3},
             "last_analysis_stats": {
                 "malicious": 52,
@@ -177,11 +177,11 @@ REST_ANSWER = {
                 "timeout": 1,
             },
             "popular_threat_classification": {
-                "suggested_threat_label": "trojan.latrodectus/icedid",
-                "popular_threat_category": [{"count": 30, "value": "trojan"}],
+                "suggested_threat_label": "dropper.paperclip/origami",
+                "popular_threat_category": [{"count": 30, "value": "dropper"}],
                 "popular_threat_name": [
-                    {"count": 20, "value": "latrodectus"},
-                    {"count": 9, "value": "icedid"},
+                    {"count": 20, "value": "paperclip"},
+                    {"count": 9, "value": "origami"},
                 ],
             },
             "names": ["a.dll"],
@@ -211,8 +211,8 @@ def test_a_rest_shaped_answer_reads_the_labels_dates_and_counts_the_former_paths
         "malicious": "last_analysis_stats.malicious",
         "suspicious": "last_analysis_stats.suspicious",
     }
-    assert new.labels == ["trojan.latrodectus/icedid", "latrodectus", "icedid", "trojan"]
-    assert (new.first_seen, new.last_seen) == ("2024-05-31T00:00:00Z", "2024-08-23T08:03:36Z")
+    assert new.labels == ["dropper.paperclip/origami", "paperclip", "origami", "dropper"]
+    assert (new.first_seen, new.last_seen) == ("2023-12-30T00:00:00Z", "2024-01-02T03:04:05Z")
     assert (new.malicious, new.suspicious, new.total) == (52, 1, 69)
 
 

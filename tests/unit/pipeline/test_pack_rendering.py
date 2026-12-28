@@ -59,8 +59,8 @@ VT_ANSWER = {
         "attributes": {
             "last_analysis_stats": {"malicious": 31, "undetected": 40, "harmless": 4},
             "popular_threat_classification": {
-                "suggested_threat_label": "trojan.filisto/agent",
-                "popular_threat_name": [{"value": "Filisto", "count": 12}],
+                "suggested_threat_label": "dropper.origami/agent",
+                "popular_threat_name": [{"value": "Origami", "count": 12}],
             },
         }
     }
@@ -240,7 +240,7 @@ class TestTheLines:
         entry = _entry("get_file_report", VT_ANSWER, server="virustotal")
         assert render_pack([entry], 0) == (
             "[ev_0001] reputation: VirusTotal, read from the lookup's answer: "
-            "last_analysis_stats.malicious 31; labels trojan.filisto/agent, Filisto; "
+            "last_analysis_stats.malicious 31; labels dropper.origami/agent, Origami; "
             "counts read from last_analysis_stats: undetected 40, harmless 4"
         )
 
@@ -266,7 +266,7 @@ class TestTheLines:
     def test_the_detection_labels_the_answer_carries_are_stated_with_their_counts(
         self,
     ) -> None:
-        """A recorded answer that carries ``detections`` and no popular classification.
+        """An answer that carries ``detections`` and no popular classification.
 
         Its labels are stated with how many engines gave each, most first and
         then in the order the answer lists them, bounded, with the number of
@@ -282,8 +282,8 @@ class TestTheLines:
             "last_analysis_stats.malicious 52; coverage.engines 75; "
             "52 detection labels, "
             "47 distinct (engines per label, most first): "
-            "Gen:Variant.Ulise.482338 ×4, Trojan ( 005ef6721 ) ×2, Troj/Loader-CB ×2, "
-            "W32.Malware.D0BC8737 ×1, Trojan.Win32.Latrodectus.m!c ×1, "
+            "Gen:Example.Paper.100200 ×4, Dropper ( 00a1b2c31 ) ×2, Mal/Paper-AB ×2, "
+            "X32.Label.AAAA0001 ×1, Dropper.Win32.Paperclip.a!b ×1, "
         )
         assert " listed" not in line
         assert len(line.split("most first): ", 1)[1].split(" ×")) - 1 == 47
@@ -299,7 +299,7 @@ class TestTheLines:
         assert len(bounded) <= len(line) // 2
         assert bounded.endswith(members)
         shown = len(bounded.split("listed): ", 1)[1].split(" ×")) - 1
-        assert f"most first, {shown} of 47 listed): Gen:Variant.Ulise.482338" in bounded
+        assert f"most first, {shown} of 47 listed): Gen:Example.Paper.100200" in bounded
 
     def test_every_label_is_shown_when_they_fit_the_bound(self) -> None:
         answer = {

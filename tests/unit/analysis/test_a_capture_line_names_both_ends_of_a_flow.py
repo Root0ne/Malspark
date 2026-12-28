@@ -336,14 +336,14 @@ def test_no_text_of_the_summary_says_host(tmp_path: Path) -> None:
 # ---------------------------------------------- a record stored with old keys
 
 _OLD_ROWS = [
-    {"dst": "93.123.17.252", "dport": 80, "proto": "tcp", "packets": 103, "bytes": 87527,
+    {"dst": "203.0.113.52", "dport": 80, "proto": "tcp", "packets": 103, "bytes": 87527,
      "packets_from_host": 65, "bytes_from_host": 84775},
     {"dst": "8.8.4.4", "dport": 6000, "proto": "udp", "packets": 3, "bytes": 96,
      "packets_from_host": 3, "bytes_from_host": 96, "inbound_only": True},
     {"dst": "8.8.8.8", "dport": 9, "proto": "udp", "packets": 2, "bytes": 62},
 ]  # fmt: skip
 _OLD_LINES = [
-    "93.123.17.252:80/tcp — 103 pkts, 87527 bytes: 93.123.17.252 was sent 38 pkts, 2752 bytes "
+    "203.0.113.52:80/tcp — 103 pkts, 87527 bytes: 203.0.113.52 was sent 38 pkts, 2752 bytes "
     "and sent 65 pkts, 84775 bytes; the other end is not recorded",
     "8.8.4.4:6000/udp — 3 pkts, 96 bytes: 8.8.4.4 was sent none and sent 3 pkts, 96 bytes "
     "(inbound only); the other end is not recorded",
@@ -359,7 +359,7 @@ _OLD_SUMMARY = "\n".join(
         "other=2, tcp=1150, udp=10",
         "",
         "External conversations (all 3, by volume):",
-        "- 93.123.17.252:80/tcp — 103 pkts, 87527 bytes (65 pkts, 84775 bytes from the host)",
+        "- 203.0.113.52:80/tcp — 103 pkts, 87527 bytes (65 pkts, 84775 bytes from the host)",
         "- 8.8.4.4:6000/udp — 3 pkts, 96 bytes (3 pkts, 96 bytes from the host; inbound only)",
         "- 8.8.8.8:9/udp — 2 pkts, 62 bytes",
         "",
@@ -368,7 +368,7 @@ _OLD_SUMMARY = "\n".join(
         "- zz.io (1 ClientHello)",
         "",
         "Beaconing detected (periodic callbacks — strong C2 signal):",
-        "- 93.123.17.252:80/tcp — 12 connections opened, ~30.0s interval (regular; likely C2 "
+        "- 203.0.113.52:80/tcp — 12 connections opened, ~30.0s interval (regular; likely C2 "
         "beacon)",
     ]
 )
@@ -377,7 +377,7 @@ _OLD_SUMMARY_NOW = "\n".join(
     [
         *_OLD_SUMMARY.split("\n")[:-2],
         "Contacts at a regular interval:",
-        "- 93.123.17.252:80/tcp — 12 connections opened to it, ~30.0s apart",
+        "- 203.0.113.52:80/tcp — 12 connections opened to it, ~30.0s apart",
     ]
 )
 
@@ -395,7 +395,7 @@ def _old_record() -> dict[str, Any]:
         "conversations": [dict(row) for row in _OLD_ROWS],
         "sni": {"zz.io": 1, "a.example": 3},
         "beacons": [
-            {"dst": "93.123.17.252", "dport": 80, "proto": "tcp", "callbacks": 12,
+            {"dst": "203.0.113.52", "dport": 80, "proto": "tcp", "callbacks": 12,
              "interval_s": 30.0, "unit": "connection"},
         ],
     }  # fmt: skip

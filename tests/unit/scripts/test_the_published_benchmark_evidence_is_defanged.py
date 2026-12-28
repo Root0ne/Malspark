@@ -288,7 +288,7 @@ def test_a_hex_run_that_holds_an_indicator_is_re_encoded_defanged() -> None:
 
 def test_a_capitalised_host_is_defanged_and_a_capitalised_label_is_not() -> None:
     assert clean('$s1 = "EVIL.COM" ascii') == '$s1 = "EVIL[.]COM" ascii'
-    assert clean("Trojan.Win64.IcedID") == "Trojan.Win64.IcedID"
+    assert clean("Dropper.Win64.Origami") == "Dropper.Win64.Origami"
 
 
 def test_bytes_shown_as_utf16le_that_hold_an_indicator_are_rebuilt_defanged() -> None:
@@ -991,29 +991,12 @@ EXTENSIONS = frozenset(
 )
 # Dotted names in the copies that are no host, each read where it stands: CSS
 # selectors of the HTML report, keywords of the Suricata, Sigma and YARA rules
-# it prints, keys of the sandbox's own records, a truncated command line, the
-# detection labels of the reputation answers, and file names whose extension
-# is also a top-level domain (a tool's script, certificate lists the sandbox
-# fetched). The two detection labels that end in a top-level domain,
-# ``Malware.Win64.Gen.tr`` and ``Latrodectus.CPA``, are defanged instead.
+# it prints, keys of the sandbox's own records, a truncated command line, and
+# file names whose extension is also a top-level domain (a tool's script,
+# certificate lists the sandbox fetched). ``_label_names`` adds the detection
+# labels of the reputation answers.
 NOT_HOSTS = frozenset(
     {
-        "Agent.bxh",
-        "Backdoor.Win64.Agent.khs",
-        "Backdoor.Win64.Latrodectus.Volu",
-        "Trojan.Agent.Latrodectus",
-        "Trojan.Banker",
-        "Trojan.Banker.IcedID.all",
-        "Trojan.Coinminer",
-        "Trojan.IcedId",
-        "Trojan.Latrodectus",
-        "Trojan.Malware.74412563.susgen",
-        "Trojan.Win32.GenusT.FFRA",
-        "Trojan.Win64.IcedID",
-        "Trojan.Win64.Ulise.kqlkfh",
-        "W32.Trojan.Gen",
-        "Win32.Lactrodectus",
-        "Windows.Trojan.Latrodectus",
         "authrootstl.cab",
         "disallowedcertstl.cab",
         "pinrulesstl.cab",
@@ -1069,6 +1052,34 @@ _HEX_RUN = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){12,}(?![0-9a-fA-F])")
 _WIDE_RUN = re.compile("[\u0100-\ud7ff\ue000-\uffff]{8,}")
 
 
+_LISTED = Path(__file__).resolve().parents[3] / "scripts" / "benchmark" / "tlds.list"
+DOMAINS = frozenset(_LISTED.read_text(encoding="utf-8").lower().split())
+
+
+def _label_names() -> frozenset[str]:
+    """The dotted names in the detection labels the published reputation answers list.
+
+    A label that ends in a top-level domain reads as a host and is not among them:
+    the copies hold it defanged.
+    """
+    items = json.loads((OUT / "evidence.json").read_text(encoding="utf-8"))["items"]
+    answers = [
+        json.loads(item["output"])["data"]["detections"]
+        for item in items
+        if item["output"].startswith("{") and '"detections"' in item["output"]
+    ]
+    return frozenset(
+        m.group(1)
+        for labels in answers
+        for label in labels
+        for m in _NAME.finditer(label)
+        if m.group(2).lower() not in DOMAINS
+    )
+
+
+LABEL_NAMES = _label_names()
+
+
 def _reference(host: str) -> bool:
     host = host.lower().split(":")[0]
     return any(host == ref or host.endswith("." + ref) for ref in REFERENCE)
@@ -1080,7 +1091,7 @@ def live_names(text: str) -> list[str]:
         m.group(1)
         for m in _NAME.finditer(text)
         if m.group(2).lower() not in EXTENSIONS
-        and m.group(1) not in NOT_HOSTS
+        and m.group(1) not in NOT_HOSTS | LABEL_NAMES
         and not _reference(m.group(1))
     ]
 
@@ -1095,6 +1106,12 @@ def test_the_scan_catches_a_live_host_put_back() -> None:
         assert live_names(f'content:".{host}"; endswith') == [host]
     assert live_urls("GET https://evil.de/x") == ["https://evil.de"]
     assert _ADDRESS.findall("to 203.0.113.9.") == ["203.0.113.9"]
+
+
+def test_a_label_that_ends_in_a_top_level_domain_is_no_known_label() -> None:
+    assert {"tr", "top"} <= DOMAINS
+    ends = {name.rsplit(".", 1)[1].lower() for name in LABEL_NAMES}
+    assert ends and not ends & DOMAINS
 
 
 def _copies() -> list[tuple[str, str]]:
