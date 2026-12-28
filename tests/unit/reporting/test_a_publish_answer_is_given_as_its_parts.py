@@ -1174,11 +1174,12 @@ def test_every_stored_refused_value_s_state_restated_word_for_word_passes() -> N
     root = _benchmark()
     if root is None:
         pytest.skip("the stored benchmark runs are not on this machine")
-    # A stored run is a directory holding its report and its ledger.
+    # A stored run is a directory holding its report and its ledger. A report of another tool
+    # kept beside a ledger names no file it is about (``identity``), and is no stored run.
     runs = sorted(
         path.parent
         for path in root.rglob("report.json")
-        if (path.parent / "evidence.json").is_file()
+        if (path.parent / "evidence.json").is_file() and "identity" in json.loads(path.read_text())
     )
     if not runs:
         pytest.skip("the stored benchmark runs are not on this machine")

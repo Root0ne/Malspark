@@ -1422,15 +1422,15 @@ def _degradation(
     judge node's do; a stored degraded report with no reason stays degraded.
     A stored reason that is the operator's choice (``pipeline.operator_choice``)
     is moved to the choices, as the judge node now lists it, and named; one of
-    the pack that a later equal call made good before the verdict is left out,
-    and named.
+    the pack that a later answer to its question made good before the verdict is
+    left out, and named.
     """
     from malspark.pipeline.nodes import informational_reasons
     from malspark.pipeline.operator_choice import SampleFacts, split_operator_choices
     from malspark.pipeline.outcome import corrected_reasons
     from malspark.pipeline.triage_pack import run_is_degraded, standing_reasons
 
-    # As the judge node: a pack failure a later equal call made good is no loss.
+    # As the judge node: a pack failure whose question was answered later is no loss.
     written = [str(reason) for reason in stored.get("degradation_reasons") or []]
     standing = standing_reasons(written, _before_the_verdict(run))
     made_good = len(written) - len(standing)
@@ -1472,9 +1472,9 @@ def _degradation(
     if made_good:
         run.name(
             "report",
-            f"{made_good} stored degradation reason(s) are a triage pack failure a later equal "
-            "call of the run made good: the run lost nothing by it, so it is no reason of the "
-            "report and stays in the run summary's record as redone",
+            f"{made_good} stored degradation reason(s) are a triage pack failure whose question "
+            "the run answered later: the run lost nothing by it, so it is no reason of the "
+            "report, and the failed call stays in the evidence record",
         )
     if moved:
         run.name(

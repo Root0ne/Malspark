@@ -7883,8 +7883,9 @@ def make_judge_node(
             # here, for the run summary; the prompt below gets them as
             # sentences.
             _triage_facts = dict(state.get("triage_facts") or {})
-            # A failure a later equal call made good cost the run nothing: it
-            # stays in the record as redone (``evidence.redone``).
+            # A failure whose question a later answer settled cost the run nothing
+            # (``standing_reasons``); one an equal call answered is recorded as
+            # redone (``evidence.redone``).
             _degradation_reasons = standing_reasons(
                 _triage_facts.get("degradation_reasons"), _ledger
             )

@@ -1,4 +1,4 @@
-"""A failed pack step that a later equal call made good is no loss for the verdict.
+"""A failed pack step whose question the run answered later is no loss for the verdict.
 
 The step's reason leaves the run's degradation reasons, the judge is not told
 to weigh its confidence for it, and the run summary keeps the failed call among
