@@ -435,7 +435,7 @@ class TestTheProcessesOfAnotherLineage:
         line, rows, _after = _table(ANALYST, report)
 
         assert line == _said(ANALYST, "whose attribution is not established")
-        (named,) = request.named_beside
+        (named,) = report.network.named_beside[request.url].processes
         assert rows[2][-1] == _beside(named)
         for kind, value in (("url", request.url), ("ip", PUBLIC_ADDRESS)):
             answer = publish_answer(

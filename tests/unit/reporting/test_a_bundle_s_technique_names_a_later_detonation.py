@@ -75,9 +75,10 @@ def test_a_technique_with_no_mark_reads_as_it_did(section: str) -> None:
     assert _listed(section, _report())[2] == "T1027 Obfuscated Files or Information"
 
 
-# The two bundles of the report with one detonation, as a whole.
+# The two bundles of the report with one detonation, as a whole. The summary's re-pinned when
+# it came to name the facts the judge stated (``judge_facts``): that key is the only change.
 PINNED = {
-    "executive_summary": "45cb4d098f12cf22756bb07cc6981c05160c614ad47c1902871fd73a7a4786f4",
+    "executive_summary": "daf319706124e13a2c8006f88c869f9891876b4c611b85e030b9ffddafc788a6",
     "mitigations": "3fe3ee83d2ef884f7cba871ffe9d0790648f5d6a2a107a1f80e72bcab257122f",
 }
 

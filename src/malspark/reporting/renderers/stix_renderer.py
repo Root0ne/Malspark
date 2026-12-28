@@ -5695,7 +5695,7 @@ REQUEST_NOT_ESTABLISHED = "not established"
 # Beside a request whose own records do not settle it: a fact of its address,
 # which another process of the guest may have reached too.
 REQUEST_ADDRESS_REACHED = "; the sample's process tree reached its address"
-# Beside an open state whose records name a process (``NetworkURL.named_beside``).
+# Beside an open state whose records name a process (``NetworkIOCs.named_beside``).
 REQUEST_NAMED_BESIDE = "; its records name {processes}, which does not settle whose it is"
 # A cell lists the processes themselves, under a heading that says "Made by".
 REQUEST_AND = " and "
@@ -5726,7 +5726,7 @@ def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     ) or _unplaced_makers(_field(row, "unplaced"))
     if by or own is False:
         return False, by or REQUEST_NOT_ESTABLISHED
-    beside = _named_beside(row)
+    beside = _named_beside(report, row)
     host = url_address(_field(row, "url") or "")
     address = _network_index(report).get(("ip", _value_key("ip", host))) if host else None
     if _field(address, "source") == "sandbox" and _field(address, "sample_process_tree") is True:
@@ -5734,12 +5734,14 @@ def request_made_by(report: Any, row: Any) -> tuple[bool | None, str]:
     return None, REQUEST_NOT_ESTABLISHED + beside
 
 
-def _named_beside(row: Any) -> str:
+def _named_beside(report: Any, row: Any) -> str:
     """The processes the records of an open state name, as its clause; ``""`` for none."""
-    named = [str(p) for p in _field(row, "named_beside") or [] if str(p)]
+    held = _field(_field(report, "network"), "named_beside") or {}
+    left = held.get(str(_field(row, "url") or _field(row, "fqdn") or ""))
+    named = [str(p) for p in _field(left, "processes") or [] if str(p)]
     if not named:
         return ""
-    more = REQUEST_MORE if _field(row, "named_beside_more") else ""
+    more = REQUEST_MORE if _field(left, "more") else ""
     return REQUEST_NAMED_BESIDE.format(processes=", ".join(named) + more)
 
 

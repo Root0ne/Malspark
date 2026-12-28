@@ -17,6 +17,7 @@ from malspark.reporting.ledger_projection import network_from_ledger
 from malspark.reporting.models import (
     FileHashes,
     MalwareReport,
+    NamedBeside,
     NetworkDomain,
     NetworkIOCs,
     NetworkIP,
@@ -67,7 +68,8 @@ class TestANamedProcessStaysBesideAnOpenState:
         network = _network(_request(OPEN))
         for row in (network.urls[0], network.domains[0]):
             assert row.sample_process_tree is None and row.made_by is None
-            assert row.named_beside == ["open.exe (procid 9)"]
+        for name in (network.urls[0].url, network.domains[0].fqdn):
+            assert network.named_beside[name].processes == ["open.exe (procid 9)"]
         assert request_made_by(_report(network), network.urls[0]) == (
             None,
             "not established; its records name open.exe (procid 9), which does not settle "
@@ -78,31 +80,30 @@ class TestANamedProcessStaysBesideAnOpenState:
         network = _network(_request(OTHER), _request({}))
 
         assert network.urls[0].made_by is None and network.urls[0].sample_process_tree is None
-        assert network.urls[0].named_beside == ["host.exe (procid 8)"]
+        assert network.named_beside[network.urls[0].url].processes == ["host.exe (procid 8)"]
 
     def test_a_settled_row_says_nothing_more(self) -> None:
         for maker in (OWN, OTHER):
-            row = _network(_request(maker), _request(OPEN)).urls[0]
-            if maker is OWN:
-                assert row.sample_process_tree is True and row.named_beside == []
-        assert _network(_request(OTHER)).urls[0].named_beside == []
+            assert _network(_request(maker)).named_beside == {}
+        network = _network(_request(OWN), _request(OPEN))
+        assert network.urls[0].sample_process_tree is True and network.named_beside == {}
 
     def test_a_row_naming_no_process_dumps_as_before(self) -> None:
-        dumped = _network(_request({})).urls[0].model_dump()
-
-        assert "named_beside" not in dumped and "named_beside_more" not in dumped
+        assert "named_beside" not in _network(_request({})).model_dump()
 
     def test_the_publish_rule_reads_nothing_of_it(self) -> None:
         url = NetworkURL(url="http://a.example.org/x", source="sandbox")
-        named = url.model_copy(update={"named_beside": ["open.exe (procid 9)"]})
+        named = {url.url: NamedBeside(processes=["open.exe (procid 9)"])}
 
-        assert self._decision(url) == self._decision(named)
+        assert self._decision(NetworkIOCs(urls=[url])) == self._decision(
+            NetworkIOCs(urls=[url], named_beside=named)
+        )
 
     @staticmethod
-    def _decision(row: NetworkURL) -> Any:
+    def _decision(network: NetworkIOCs) -> Any:
         from malspark.reporting.builder import build_consolidated_iocs
 
-        report = _report(NetworkIOCs(urls=[row]))
+        report = _report(network)
         return [(ioc.value, ioc.model_dump()) for ioc in build_consolidated_iocs(report)]
 
     def test_many_records_are_read_in_linear_time(self) -> None:

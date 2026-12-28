@@ -772,11 +772,6 @@ class NetworkDomain(BaseModel):
     # (``UnplacedTraffic``): the name is unattributed. Left out of a dump where
     # unset, so a stored report reads as it was written.
     unplaced: UnplacedTraffic | None = Field(default=None, exclude_if=lambda value: value is None)
-    # The processes its records name where they leave open whose it is, and whether they
-    # name more: said beside the open state, and read by no decision. Left out of a dump
-    # where they name none.
-    named_beside: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    named_beside_more: bool = Field(default=False, exclude_if=lambda value: not value)
     # The detonations the name was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
@@ -966,13 +961,21 @@ class NetworkURL(BaseModel):
     made_by: TrafficMakers | None = Field(default=None, exclude_if=lambda value: value is None)
     # As a name's (``NetworkDomain.unplaced``): the request is unattributed.
     unplaced: UnplacedTraffic | None = Field(default=None, exclude_if=lambda value: value is None)
-    # The processes its records name where they leave open whose it is, and whether they
-    # name more: said beside the open state, and read by no decision. Left out of a dump
-    # where they name none.
-    named_beside: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    named_beside_more: bool = Field(default=False, exclude_if=lambda value: not value)
     # The detonations the request was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
+
+
+class NamedBeside(BaseModel):
+    """The processes a value's records name where they leave open whose its traffic is.
+
+    Said beside the open state, and read by no decision. ``more`` is that they name further
+    processes, left out here.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    processes: list[str] = Field(default_factory=list)
+    more: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class NetworkIOCs(BaseModel):
@@ -986,6 +989,11 @@ class NetworkIOCs(BaseModel):
     user_agents: list[str] = Field(default_factory=list)
     ja3_fingerprints: list[str] = Field(default_factory=list)
     ja3s_fingerprints: list[str] = Field(default_factory=list)
+    # The processes named beside an open state, by the url or name of its row. Left out of
+    # a dump where the records of none name one.
+    named_beside: dict[str, NamedBeside] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     @model_validator(mode="after")
     def _an_address_is_an_address(self) -> NetworkIOCs:
