@@ -3323,7 +3323,7 @@ def brief_agent(agent: Any, state: AnalysisState, container: ServiceContainer) -
     # the function map joins it to the functions the agent reads.
     agent.pack_function_artefacts = pack_function_artefacts(state)
     # The pack's entries themselves: a claim citing one is checked against
-    # what it holds (``pipeline.function_claims``).
+    # what it holds.
     agent.pack_entries = pack_entries(state.get("evidence_ledger") or [])
     # The routed format, so the platform check compares the agent's
     # techniques against the sample it is looking at.
@@ -6643,6 +6643,21 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # excerpt of the claims its lines name, or the whole report and why.
         peers_shown: dict[str, dict[str, Any]] = {}
 
+        # Per analyst, the claims each line of the round's mediation named, and
+        # whether the line blocks (``revision_merge``: a blocking line's claim
+        # the revision leaves unanswered is withdrawn by rule). A claim number
+        # written for no analyst is read for the one whose claim in force
+        # shares an id or an address with it (``debate_facts.OwnedClaim``).
+        try:
+            named_by_lines = claims_named_in_force(
+                contested,
+                list(agent_names),
+                {name: kept_isrs.get(name) for name in agent_names},
+            )
+        except Exception as exc:  # noqa: BLE001 — no lines read is no claim named
+            logger.debug("revision: the lines' claim numbers were not read (%s).", exc)
+            named_by_lines = {}
+
         async def _revise_one(name: str) -> tuple[str, AgentISR]:
             # Same guard the analyst node applies before the initial pass. It
             # was missing here, so every negotiation round re-ran the analysts
@@ -6719,6 +6734,7 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
             # written out, so the debate never shows one as the platform's
             # block. One character for one: every length read of them holds.
             from malspark.pipeline.debate_facts import ShownReport
+            from malspark.pipeline.taken_back import with_claims_taken_back, with_take_out_rule
             from malspark.utils.written_forms import markers_written_out
 
             def _written(text: Any) -> Any:
@@ -6738,19 +6754,32 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 offered["read_places"] = True
             if entries:
                 offered["cited_entries"] = entries
-            return await asyncio.to_thread(
+            result = await asyncio.to_thread(
                 agent.safe_revise_isr,
                 data,
                 markers_written_out(own_report) if isinstance(own_report, str) else own_report,
                 {peer: _written(text) for peer, text in peer_reports.items()},
-                # The ledger counts of the lines that name this analyst.
-                with_place_facts(
-                    with_ledger_facts(directive, facts_naming(name, ledger_facts)),
-                    mine,
-                    can_read=can_read,
+                # The ledger counts of the lines that name this analyst, and how
+                # a claim in force is taken out.
+                with_take_out_rule(
+                    with_place_facts(
+                        with_ledger_facts(directive, facts_naming(name, ledger_facts)),
+                        mine,
+                        can_read=can_read,
+                    ),
+                    kept_isrs.get(name),
+                    named_by_lines.get(name),
                 ),
                 iteration,
                 **offered,
+            )
+            return await asyncio.to_thread(
+                with_claims_taken_back,
+                agent,
+                result,
+                kept_isrs.get(name),
+                int(iteration),
+                named_by_lines.get(name),
             )
 
         # Slot-topology parity with the initial fan-out (builder.py). On a
@@ -6865,20 +6894,6 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 display_name=label,
             )
 
-        # Per analyst, the claims each line of the round's mediation named, and
-        # whether the line blocks (``revision_merge``: a blocking line's claim
-        # the revision leaves unanswered is withdrawn by rule). A claim number
-        # written for no analyst is read for the one whose claim in force
-        # shares an id or an address with it (``debate_facts.OwnedClaim``).
-        try:
-            named_by_lines = claims_named_in_force(
-                contested,
-                list(agent_names),
-                {name: kept_isrs.get(name) for name in agent_names},
-            )
-        except Exception as exc:  # noqa: BLE001 — no lines read is no claim named
-            logger.debug("revision: the lines' claim numbers were not read (%s).", exc)
-            named_by_lines = {}
         # An analyst the mediation did not name keeps its answer in force.
         for name in agent_names:
             if name not in asked:

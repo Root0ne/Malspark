@@ -587,13 +587,16 @@ def technique_facts_note(violations: Sequence[Violation], claims: Iterable[Any],
 # or one the run never recorded.
 UNGROUNDED_TECHNIQUE_CODE = "isr.ungrounded_technique"
 
-# A claim's EVIDENCE line or sentence names an entry id the job never issued:
-# past the count of the job's evidence counter, which issues every agent's ids;
-# or a sandbox item id a report known to the check does not hold. An id another
+# A claim's EVIDENCE line or sentence, a finding, an open question or a dispute
+# names an entry id the job never issued: past the count of the job's evidence
+# counter, which issues every agent's ids, or of fewer digits than it writes;
+# or a claim cites a sandbox item id a report known to the check does not hold. An id another
 # agent's call took is the job's and is not asked about. A technique claim whose
 # line names no other entry id is asked the ungrounded-technique question, which
 # then says so, instead of a second one.
 UNISSUED_EVIDENCE_CODE = "isr.unissued_evidence"
+# Where a finding about an answer's disputes stands (:func:`unissued_outside_claims`).
+DISPUTES_PATH = "dissent_items"
 
 # A check that raised on an answer. Its findings are missing from the run, and
 # the run says so: an advisory row naming the check and the exception's class,
@@ -797,6 +800,25 @@ def entry_ids_written(text: str) -> list[str]:
     return list(dict.fromkeys(found.lower() for found in ENTRY_ID_RE.findall(text or "")))
 
 
+# An entry id as an analyst may write one, of any length: the counter issues none of
+# one or two digits.
+_ANY_ENTRY_ID_RE = re.compile(r"\bev_\d++\b", re.IGNORECASE)
+
+
+def _any_entry_ids(text: str) -> list[str]:
+    """The entry ids of any length ``text`` writes, as :func:`entry_ids_written` gives them."""
+    return list(dict.fromkeys(found.lower() for found in _ANY_ENTRY_ID_RE.findall(text or "")))
+
+
+def _ids_never_issued(text: str, issued: int) -> list[str]:
+    """The entry ids ``text`` writes that the run never issued, the ones too short included."""
+    return [
+        found
+        for found in _any_entry_ids(text)
+        if not ENTRY_ID_RE.fullmatch(found) or unissued_ids([found], issued)
+    ]
+
+
 def unissued_sentence(ids: Sequence[str], issued: int) -> str:
     """What a question says of cited ids the job never issued, and the ids it did issue.
 
@@ -863,8 +885,8 @@ def _never_issued(claim: Any, issued: int | None, items: ItemIndex | None) -> _N
     ]
     if issued is None:
         return _NeverIssued([], [], unheld, later, 0)
-    line = unissued_ids(entry_ids_written(str(getattr(claim, "evidence_ref", "") or "")), issued)
-    sentence = unissued_ids(entry_ids_written(str(getattr(claim, "claim", "") or "")), issued)
+    line = _ids_never_issued(str(getattr(claim, "evidence_ref", "") or ""), issued)
+    sentence = _ids_never_issued(str(getattr(claim, "claim", "") or ""), issued)
     return _NeverIssued(line, [i for i in sentence if i not in line], unheld, later, issued)
 
 
@@ -888,6 +910,74 @@ def unissued_evidence_violation(never: _NeverIssued, *, path: str) -> Violation:
         path=path,
         subject=str([*never.line, *never.sentence, *never.items][0]),
     )
+
+
+def disputes_naming_unissued(disputes: Iterable[Any] | None, issued: int | None) -> frozenset[int]:
+    """The places of the ``disputes`` that name an id the run never issued. None without a count."""
+    if issued is None:
+        return frozenset()
+    return frozenset(
+        at for at, said in enumerate(disputes or ()) if _ids_never_issued(str(said or ""), issued)
+    )
+
+
+def unissued_outside_claims(isr: Any, issued: int | None) -> list[Violation]:
+    """The questions for the ids the run never issued that stand outside the claim blocks.
+
+    One per finding, with the ids of the artifacts it holds, one per open question and
+    one for the disputes, each saying how that part is written again: a finding under
+    its title, a question and each dispute that names one in its own words. None without
+    a count.
+    """
+    if issued is None:
+        return []
+    agent = str(getattr(isr, "agent_id", "") or "")
+    found: list[Violation] = []
+
+    def _ask(texts: Iterable[Any], what: str, again: str, path: str) -> None:
+        ids = _ids_never_issued(" ".join(str(text or "") for text in texts), issued)
+        if ids:
+            found.append(
+                Violation(
+                    code=UNISSUED_EVIDENCE_CODE,
+                    message=(
+                        f"{what} {unissued_sentence(ids, issued)}. {again} with the entry it "
+                        "was read from, or without the id; if it is a value of the sample, "
+                        "leave it and say so."
+                    ),
+                    path=f"{agent}.{path}" if agent else path,
+                    subject=ids[0],
+                )
+            )
+
+    def _cited(item: Any) -> list[Any]:
+        return list(getattr(item, "evidence_ids", None) or [])
+
+    for index, finding in enumerate(getattr(isr, "findings", None) or []):
+        title = getattr(finding, "title", "")
+        held = [i for a in getattr(finding, "artifacts", None) or [] for i in _cited(a)]
+        _ask(
+            [title, getattr(finding, "detail", ""), *_cited(finding), *held],
+            f"The finding {safe_finding_value(title)!r} names",
+            "Write it again in your findings block under the same title",
+            f"findings[{index}]",
+        )
+    for index, question in enumerate(getattr(isr, "open_questions", None) or []):
+        said = getattr(question, "question", "")
+        rest = [getattr(question, name, "") for name in ("detail", "would_answer")]
+        _ask(
+            [said, *rest, *_cited(question)],
+            f"The open question {safe_finding_value(said)!r} names",
+            "Write it again in your findings block in the same words",
+            f"open_questions[{index}]",
+        )
+    _ask(
+        getattr(isr, "dissent_items", None) or [],
+        "Your DISPUTES section names",
+        "Write each dispute that names one again under DISPUTES in the same words",
+        DISPUTES_PATH,
+    )
+    return found
 
 
 def _cites_a_ledger_entry(
@@ -1526,8 +1616,10 @@ def validate_isr(
     per block; an id another agent's call took is within it. So is a sandbox
     item id the report it names an item of does not hold, where ``items`` knows
     that report. A technique claim whose line names no other entry id is asked
-    the ungrounded-technique question, which says so, instead. ``None`` (no
-    counter) asks nothing about entry ids.
+    the ungrounded-technique question, which says so, instead. The findings, the
+    open questions and the disputes are asked about the same way
+    (:func:`unissued_outside_claims`). ``None`` (no counter) asks nothing about
+    entry ids.
 
     ``sample`` carries the routed ``platform`` and ``file_type``; a known
     technique whose catalogue domain or platforms cannot apply to them is
@@ -1607,7 +1699,7 @@ def validate_isr(
             # Said once, in the ungrounded-technique question, when that
             # question is asked of any claim of the block: the item ids, and
             # the entry ids where the line names no issued one.
-            folded = ungrounded and len(never.line) == len(entry_ids_written(evidence))
+            folded = ungrounded and len(never.line) == len(_any_entry_ids(evidence))
             left = never._replace(
                 line=[] if folded else never.line,
                 sentence=[] if folded else never.sentence,
@@ -1736,7 +1828,7 @@ def validate_isr(
                 Violation(code=WEAK_ALIGNMENT_CODE, message=weak, path=path, subject=tid)
             )
 
-    return violations
+    return [*violations, *unissued_outside_claims(isr, issued)]
 
 
 # ---------------------------------------------------------------------------
@@ -3727,8 +3819,7 @@ def technique_check_note(findings: Any) -> str:
     analyst was shown — the domain, the platforms, the candidates. A row the
     analyst was never asked about (``"asked": "false"``: no turn was left, or
     ``validation.feedback`` is ``record_only``) is listed under its own NOT
-    ASKED heading, as the function rows are, never as a claim kept when
-    questioned. Empty when there are none.
+    ASKED heading, never as a claim kept when questioned. Empty when there are none.
     """
     rows: list[Any] = []
     if isinstance(findings, dict):
@@ -3738,17 +3829,11 @@ def technique_check_note(findings: Any) -> str:
         rows.extend(findings or [])
     lines: list[str] = []
     techniques_unasked: list[str] = []
-    functions: list[str] = []
-    unasked: list[str] = []
     for row in rows:
         data = row if isinstance(row, dict) else getattr(row, "__dict__", {}) or {}
         code = str(data.get("code") or "")
         message = " ".join(str(data.get("message") or "").split())
         not_asked = str(data.get("asked") or "") == "false" or data.get("asked") is False
-        if code == FUNCTION_CLAIM_UNHELD:
-            # The facts alone: the sentence addressed to the analyst is not the judge's.
-            fact = " ".join(message.replace(FUNCTION_QUESTION_ASK, " ").split())
-            (unasked if not_asked else functions).append(f"- {code}: {fact}")
         if code not in (PLATFORM_MISMATCH_CODE, WEAK_ALIGNMENT_CODE):
             continue
         (techniques_unasked if not_asked else lines).append(f"- {code}: {message}")
@@ -3761,10 +3846,6 @@ def technique_check_note(findings: Any) -> str:
         )
     if techniques_unasked:
         notes.append(TECHNIQUE_CHECK_NOT_ASKED_HEAD + "\n" + "\n".join(techniques_unasked))
-    if functions:
-        notes.append(FUNCTION_CHECK_HEAD + "\n" + "\n".join(functions))
-    if unasked:
-        notes.append(FUNCTION_CHECK_NOT_ASKED_HEAD + "\n" + "\n".join(unasked))
     return "\n\n".join(notes)
 
 
@@ -3774,26 +3855,6 @@ TECHNIQUE_CHECK_NOT_ASKED_HEAD = (
     "TECHNIQUE CHECK, NOT ASKED — claims the ATT&CK check found a disagreement with, which "
     "the analyst was never asked about. The ids are the analysts' own; the check names what "
     "disagrees with them and nothing here changed them."
-)
-# The function claim check's code (``pipeline.function_claims``), named here so
-# the judge's note reads its rows without importing the check.
-FUNCTION_CLAIM_UNHELD = "isr.function_claim_unheld"
-FUNCTION_CHECK_HEAD = (
-    "FUNCTION CHECK — claims naming a call or a string for a function whose own facts hold "
-    "none of it, which the analyst was asked about and kept. The claims are the analysts' "
-    "own; the check names what the function's facts hold and nothing here changed them."
-)
-FUNCTION_CHECK_NOT_ASKED_HEAD = (
-    "FUNCTION CHECK, NOT ASKED — claims naming a call or a string for a function whose own "
-    "facts hold none of it, which the analyst was never asked about. Nothing here changed "
-    "the claims."
-)
-# What the function claim question asks of the analyst, after the facts it states;
-# the judge's note leaves it out.
-FUNCTION_QUESTION_ASK = (
-    "A claim about a function is published as what that function's code does. Keep the claim "
-    "if its code shows it and say where, correct the name or the function it is given to, or "
-    "withdraw the claim, with a reason; what you answer stands."
 )
 
 
@@ -5122,6 +5183,13 @@ _TERM_S_WORDS = rf"(?:any\s++)?{_TERM_S_KIND}"
 _PAIR_S_WORDS = r"(?:[\w-]++\s++){1,5}?"
 # A name with a stop or a colon inside it, which ends a clause for the readers above.
 _DOTTED_NAME = r"[\w\\/-]++(?:[.:][\w\\/-]++)++"
+# That name as a sentence writes it, with the space on both sides: after its kind, and bare or
+# in quotes or code marks, where a path may hold spaces. Where the text's values are blanked
+# (:func:`masked_values`) a run of spaces stands for it.
+_NAME_AS_WRITTEN = (
+    r"(?:\s++the\s++(?:file|process|program|script|library|module|binary))?+"
+    rf"(?:\s++(?:{_DOTTED_NAME}|`[^`\n]++`|\"[^\"\n]++\"|'[^'\n]++'|“[^”\n]++”)\s++| {{5,}}+)"
+)
 # "The sample cannot exfiltrate", "nor does it persist", "Unable to observe
 # persistence", "performs neither keylogging nor exfiltration", "no evidence that
 # a.exe is used for injection", "does not call a.dll for exfiltration".
@@ -5132,10 +5200,10 @@ _DENIED_BEFORE_RE = re.compile(
     rf"|performs?\s++neither\s++(?:{_PAIR_S_WORDS}nor\s++)?{_TERM_S_WORDS})"
     rf"|\bnor\s++(?:does|did|can)\s++{_SAMPLE_OR_RUN}\s++"
     rf"|{_OPENS_A_SENTENCE}unable\s++to\s++(?:observe|find|confirm|establish)\s++{_TERM_S_WORDS}"
-    rf"|\bno\s++(?:evidence|signs?|indications?|traces?)\s++that\s++{_DOTTED_NAME}\s++"
+    rf"|\bno\s++(?:evidence|signs?|indications?|traces?)\s++that{_NAME_AS_WRITTEN}"
     rf"(?:is|was)\s++used\s++(?:for|to)\s++{_TERM_S_WORDS}"
-    rf"|\b(?:does|did)(?:\s++not|n['’]t)\s++(?:call|use|run|load|import|contact)\s++"
-    rf"{_DOTTED_NAME}\s++(?:for|to)\s++{_TERM_S_WORDS})\Z",
+    rf"|\b(?:does|did)(?:\s++not|n['’]t)\s++(?:call|use|run|load|import|contact)"
+    rf"{_NAME_AS_WRITTEN}(?:for|to)\s++{_TERM_S_WORDS})\Z",
     re.IGNORECASE,
 )
 _ITS_OBJECT_ENDS_RE = re.compile(
@@ -9889,6 +9957,32 @@ def _restated_whole(
     return _states_publish_state(plain[at : len(plain) if later is None else later], answer)
 
 
+# What stands between two values of one list: a port, marks and one joining word or sign.
+_LIST_JOINT_RE = re.compile(
+    r"(?::\d{1,5})?+(?:/(?:tcp|udp))?+[`'\"*_]*+\s*+"
+    r"(?:,\s*+(?:(?:and|or|nor)\b)?+|&|(?:and|or|nor)\b)\s*+[`'\"*_]*+"
+)
+
+
+def _list_ends(
+    plain: str, places: Sequence[tuple[int, str, str]], states: Sequence[str | None]
+) -> list[int]:
+    """For each place, the place of the last value of the list it stands in, else its own.
+
+    A list goes on over a joint alone (``_LIST_JOINT_RE``) and only between values
+    refused in the same words (``states``, ``None`` for one that is published): a
+    state after it is then every value's. Each place is read once.
+    """
+    ends = list(range(len(places)))
+    for at in range(len(places) - 2, -1, -1):
+        start, _kind, value = places[at]
+        if start < 0 or states[at] is None or states[at] != states[at + 1]:
+            continue
+        if _LIST_JOINT_RE.fullmatch(plain, start + len(value), places[at + 1][0]):
+            ends[at] = ends[at + 1]
+    return ends
+
+
 def _prose_of_a_section(payload: Any) -> list[str]:
     """A composer answer's prose, in order: a body or a text, then each step's action.
 
@@ -9928,7 +10022,8 @@ def _unstated_values(
     right after the value restates its state word for word
     (:func:`_restated_state_end`) and a value the state names cut that text
     short, the text runs on to the next place after the bracket: the state is
-    read whole, whatever other values it names."""
+    read whole, whatever other values it names. A state after a list of values
+    refused in the same words is the state of each (:func:`_list_ends`)."""
     from malspark.agents._indicator_denylists import whole_value_starts
     from malspark.extractors.network_extractor import is_well_known_benign_host
     from malspark.reporting.publish_parts import answer_state
@@ -9958,11 +10053,14 @@ def _unstated_values(
     )
     out: list[tuple[str, str, str]] = []
     weighed: set[tuple[str, str]] = set()
-    answered: dict[tuple[str, str], str] = {}
+    answered = {held: _answer(*held) for held in dict.fromkeys(place[1:] for place in places)}
+    refused = {
+        held: None if publishes(answer) else answer_state(answer or f"no: {NO_TABLE_ROW}")
+        for held, answer in answered.items()
+    }
+    ends = _list_ends(plain, places, [refused[place[1:]] for place in places])
     for position, (start, kind, value) in enumerate(places):
         end = places[position + 1][0] if position + 1 < len(places) else len(plain)
-        if (kind, value) not in answered:
-            answered[(kind, value)] = _answer(kind, value)
         answer = answered[(kind, value)]
         if publishes(answer):
             continue
@@ -9972,6 +10070,11 @@ def _unstated_values(
             continue
         if start >= 0 and _restated_whole(plain, places, position, value, answer):
             continue
+        if (last := ends[position]) != position:
+            after = places[last][0] + len(places[last][2])
+            until = places[last + 1][0] if last + 1 < len(places) else len(plain)
+            if _states_publish_state(plain[after : max(until, after)], answer):
+                continue
         if (kind, value) in weighed:
             continue
         weighed.add((kind, value))
@@ -20813,15 +20916,14 @@ def analyst_answer_checks(
     *,
     whole_answer: Sequence[Violation],
     unread: Sequence[Violation],
-    functions: Sequence[Violation],
     weak_alignment_challenges: bool,
     callees: Any,
 ) -> list[Violation]:
     """Every finding of the validation turn about one answer, in the turn's order.
 
-    ``whole_answer`` (:func:`whole_answer_questions`), ``unread`` (the parse's
-    findings, which the caller records) and ``functions`` (the function-claim
-    check's) are computed by the caller, which keeps what they record.
+    ``whole_answer`` (:func:`whole_answer_questions`) and ``unread`` (the parse's
+    findings, which the caller records) are computed by the caller, which keeps
+    what they record.
     ``callees`` is what the caller found around the routines the analyst read
     (``agents.callees_question.CalleesFound``), asked about when it lists any;
     ``None`` where the turn does not ask it (once per analyst and job).
@@ -20841,7 +20943,6 @@ def analyst_answer_checks(
         *([undescribed] if undescribed is not None else []),
         *([callees_asked] if callees_asked is not None else []),
         *([library_only] if library_only is not None else []),
-        *functions,
         *validate_isr(
             candidate,
             attck=inputs.attck,

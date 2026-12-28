@@ -23,9 +23,7 @@ rows of both are read, each name under the entry that lists it
 
 A text line names each call and resolved name, and counts the strings a
 routine refers to without writing them, so a row read from one holds no text
-(``STRINGS_COUNTED``) and no callee's address. The check of a claim about a
-function (``pipeline.function_claims``) needs both, and does not read these
-rows.
+(``STRINGS_COUNTED``) and no callee's address.
 
 Linear in the answers' text: each line is read once, by patterns that never
 go back over it.

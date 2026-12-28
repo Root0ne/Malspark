@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**140 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 17 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**139 codes in 12 families:** [agreement](#agreement) 21 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 16 · [narrative](#narrative) 5 · [question](#question) 9 · [report](#report) 24 · [stix](#stix) 32 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -403,14 +403,6 @@ No comment names its meaning; the message at `malspark.pipeline.validation:valid
 - **Constant** none: the code is written as a literal
 - **Docs** none
 
-### `isr.function_claim_unheld`
-
-A claim naming a call or a string for a function whose own facts hold none.
-
-- **Raised at** `malspark.pipeline.function_claims:_question`
-- **Constant** `malspark.pipeline.function_claims:FUNCTION_CLAIM_UNHELD_CODE`, `malspark.pipeline.validation:FUNCTION_CLAIM_UNHELD`
-- **Docs** [The technique check](/docs/architecture/technique-check/)
-
 ### `isr.library_only_claims`
 
 A reverser's answer was mostly one-line claims of the form "uses `x.dll` APIs for y", each citing only the hash-resolution listing.
@@ -453,9 +445,9 @@ A technique nothing in the run establishes: a claim's technique cites no ledger 
 
 ### `isr.unissued_evidence`
 
-A claim's EVIDENCE line or sentence names an entry id the job never issued: past the count of the job's evidence counter, which issues every agent's ids; or a sandbox item id a report known to the check does not hold. An id another agent's call took is the job's and is not asked about. A technique claim whose line names no other entry id is asked the ungrounded-technique question, which then says so, instead of a second one.
+A claim's EVIDENCE line or sentence, a finding, an open question or a dispute names an entry id the job never issued: past the count of the job's evidence counter, which issues every agent's ids, or of fewer digits than it writes; or a claim cites a sandbox item id a report known to the check does not hold. An id another agent's call took is the job's and is not asked about. A technique claim whose line names no other entry id is asked the ungrounded-technique question, which then says so, instead of a second one.
 
-- **Raised at** `malspark.pipeline.validation:unissued_evidence_violation`
+- **Raised at** `malspark.pipeline.validation:unissued_evidence_violation`, `malspark.pipeline.validation:unissued_outside_claims._ask`
 - **Constant** `malspark.pipeline.validation:UNISSUED_EVIDENCE_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 

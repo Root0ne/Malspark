@@ -300,6 +300,14 @@ class TestWhereTheNumbersDoNotPlaceTheRetry:
 
         assert merge.merged is None and "no value in common" in merge.why
 
+    def test_a_number_written_without_its_separators_is_a_value_in_common(self) -> None:
+        first = _isr(_block("The overlay is 26,784 bytes long."))
+        answer = _block("The overlay holds the certificate, 26784 bytes.", number=1)
+
+        merge = merge_retry(first, _isr(answer), answer, asked=[])
+
+        assert "no value in common" not in merge.why
+
     def test_a_withdrawal_of_a_claim_the_answer_has_not_merges_nothing(self) -> None:
         answer = "WITHDRAW CLAIM 9: gone.\n"
 

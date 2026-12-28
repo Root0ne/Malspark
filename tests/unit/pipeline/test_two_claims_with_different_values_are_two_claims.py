@@ -17,12 +17,12 @@ import pytest
 
 from malspark.agents.base_agent import read_claim_blocks
 from malspark.pipeline.claim_drops import (
+    _stated_decimals,
     _written_in,
     claim_identity,
     claim_values,
     dropped_claims,
     dropped_values,
-    grouped_parts,
     measured_values,
     subject_values,
 )
@@ -70,6 +70,28 @@ class TestTheOneReader:
         assert "qx7camp" in values
         assert values <= claim_values(sentence)
 
+    @pytest.mark.parametrize(
+        ("written", "same"),
+        [
+            ("C:/Users/Public/drop.exe", "C:\\Users\\Public\\drop.exe"),
+            ('"C:/Program Files/My Tools/a.exe"', '"C:\\Program Files\\My Tools\\a.exe"'),
+            ("HKLM:\\Software\\Vendor", "HKEY_LOCAL_MACHINE\\Software\\Vendor"),
+            ('"HKCU:\\Control Panel\\Desktop"', '"HKCU\\Control Panel\\Desktop"'),
+        ],
+    )
+    def test_a_path_is_one_value_in_either_spelling(self, written: str, same: str) -> None:
+        for here, there in ((written, same), (same, written)):
+            held = _isr(_block(f"The loader reads {here} at start."))
+            value = here.strip('"').casefold()
+
+            assert value in subject_values(held.claims[0].claim)
+            assert dropped_claims(held, _isr(_block(f"It opens {there}."))) == []
+            ((_claim, missing),) = dropped_claims(held, _isr(_block("It opens a file.")))
+            assert [gone.casefold() for gone in missing] == [value]
+
+    def test_a_slash_after_a_scheme_or_a_word_opens_no_drive(self) -> None:
+        assert subject_values("It speaks x://one and reads the abc:/d part.") == {}
+
     def test_a_defanged_host_is_the_host(self) -> None:
         assert claim_values("It contacts one[.]example[.]net.") == claim_values(
             "It contacts one.example.net."
@@ -97,7 +119,8 @@ class TestTheOneReader:
     def test_a_long_run_of_path_and_host_marks_is_read_in_linear_time(self) -> None:
         # Past the cache: one text's reading is kept, and only the first costs.
         read = claim_identity.__wrapped__
-        for piece in ("/a", "a.", "C:\\", "%a%", "http://", "\\\\a\\", "/a.b ", "a.exe ", "a1"):
+        pieces = ("/a", "a.", "C:\\", "C:/", "HKLM:\\", "%a%", "http://", "\\\\a\\", "/a.b ")
+        for piece in (*pieces, "a.exe ", "a1"):
             assert_scales_grown(lambda n, piece=piece: piece * n, 4_000, read)  # type: ignore[misc]
 
 
@@ -595,18 +618,20 @@ class TestAValueTheClaimNoLongerNames:
 
     def test_nor_is_it_the_old_or_the_new_value_of_a_correction(self) -> None:
         elsewhere = "It stops after 440 tries, 300 seconds apart."
-        for old, new in (
-            (self.GROUPED, self.GROUPED.replace("731,440", "731,552")),
+        for old, new, corrected in (
+            (self.GROUPED, self.GROUPED.replace("731,440", "731,552"), []),
             (
                 self.GROUPED.replace("731,440", "300").replace("8080", "731"),
                 self.GROUPED.replace("8080", "731"),
+                [(("300",), ("731,440",))],
             ),
         ):
             merge, claims = _merged(
                 _block(old) + _block(elsewhere), _block(new) + _block(elsewhere)
             )
 
-            assert claims == [new, elsewhere] and merge.corrected == ()
+            assert claims == [new, elsewhere]
+            assert [row[3:] for row in merge.corrected] == corrected
 
     @pytest.mark.parametrize(
         ("held", "states"),
@@ -627,6 +652,31 @@ class TestAValueTheClaimNoLongerNames:
         assert claims == [new, elsewhere] and merge.corrected == ()
         assert merge.unnamed == ((1, ("30",)),)
 
+    def test_a_number_with_separators_is_left_out_as_one_value(self) -> None:
+        anew = "The sample listens on port 8080 and reads all bytes of operator commands."
+        elsewhere = "It stops after 731,440 tries."
+        merge, _claims = _merged(
+            _block(self.GROUPED) + _block(elsewhere), _block(anew) + _block(elsewhere)
+        )
+
+        assert merge.unnamed == ((1, ("731,440",)),)
+
+    def test_a_number_with_separators_is_corrected_as_one_value(self) -> None:
+        elsewhere = "It stops after 731440 tries."
+        anew = self.GROUPED.replace("731,440", "731,552")
+        merge, _claims = _merged(
+            _block(self.GROUPED) + _block(elsewhere), _block(anew) + _block(elsewhere)
+        )
+
+        assert [row[3:] for row in merge.corrected] == [(("731,440",), ("731,552",))]
+
+    def test_a_number_joined_to_its_unit_is_corrected_by_no_part_of_it(self) -> None:
+        old = self.GROUPED.replace("731,440 bytes", "1,234KB")
+        merge, claims = _merged(_block(old), _block(old.replace("1,234KB", "5,234KB")))
+
+        assert claims == [old.replace("1,234KB", "5,234KB")]
+        assert merge.corrected == () and merge.unnamed == ()
+
     def test_a_number_that_also_stands_by_itself_is_one(self) -> None:
         old = self.GROUPED.replace("8080", "440")
         anew = "The sample listens on a port and reads 731,552 bytes of operator commands."
@@ -635,9 +685,32 @@ class TestAValueTheClaimNoLongerNames:
 
         assert merge.unnamed == ((1, ("440",)),)
 
+    @pytest.mark.parametrize(
+        ("held", "other"),
+        [
+            (
+                "The program is written in Go, and no version stands in its 14,384 strings.",
+                "API names in the 14,384 strings are leads on what the code calls, no call read.",
+            ),
+            (
+                "No packing is shown: the data section holds 457,728 bytes on disk and 757,440 "
+                "in memory, with the cipher tables at 0x259300.",
+                "The file holds published cipher constants, among them the tables at 0x259300.",
+            ),
+            (
+                "The process list is walked with a name stored at offset 1271751.",
+                "A shell command that sets protection off is stored at 1,271,751 in a script.",
+            ),
+        ],
+    )
+    def test_a_shared_size_or_count_makes_no_claim_another(self, held: str, other: str) -> None:
+        merge, claims = _merged(_block(held), _block(other))
+
+        assert claims == [held, other] and merge.replaced == ()
+
     def test_separated_numbers_are_read_in_linear_time(self) -> None:
-        for shape in ("111,222,", "1,234 ", "1,"):
-            assert_scales(lambda n, shape=shape: shape * n + "4444", 100_000, grouped_parts)
+        for shape in ("111,222,", "1,234 ", "1,", ",111", "1,234.5 ", "1,234k", "1 000 "):
+            assert_scales(lambda n, shape=shape: shape * n + "4444", 100_000, _stated_decimals)
 
     def test_a_correction_and_a_value_left_out_of_the_answer_are_no_such_row(self) -> None:
         corrected = self.LISTENS.replace("8080", "9090")

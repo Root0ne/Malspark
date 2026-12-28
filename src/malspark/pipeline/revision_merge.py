@@ -149,6 +149,7 @@ from malspark.pipeline.claim_drops import (
     ON_THE_HOST,
     ON_THE_NETWORK,
     _is_stated,
+    _number_is_in,
     _refanged,
     _searched,
     _sought,
@@ -156,7 +157,6 @@ from malspark.pipeline.claim_drops import (
     content_words,
     defanged,
     file_names,
-    grouped_parts,
     measured_values,
     subject_kinds,
     subject_values,
@@ -201,6 +201,8 @@ CORRECTED_SHARE = 0.34
 TRIVIAL_LENGTH = 3
 # A value this long, or a technique id, is one a match must include.
 STRONG_LENGTH = 4
+# A decimal number written in groups of digits ("757,440").
+_IN_GROUPS = re.compile(r"\d[\d,]*,\d+")
 # The share of a claim's values one block of a validation retry must state
 # for the claim to be read as written again in other words, not left out.
 REWRITTEN_SHARE = 2 / 3
@@ -303,6 +305,35 @@ def _strong(value: str) -> bool:
     return is_technique_id(value) or len(value) >= STRONG_LENGTH
 
 
+def _a_strong_one(got: Collection[str], reading: _Reading) -> bool:
+    """Whether a value of ``got`` is one two claims about different things do not share.
+
+    A number written in groups, in the claim or in the block, is none: a size or
+    a count ("300 of 14,384 strings") stands in many claims.
+    """
+    return any(
+        _strong(value)
+        and not _IN_GROUPS.fullmatch(value)
+        and _sought(value).number not in reading.searched.in_groups
+        for value in got
+    )
+
+
+def _weight(values: Collection[str]) -> int:
+    """How much of a claim ``values`` are: one each, a number in groups by its groups.
+
+    Of those only the ones that are no small number count ("757,440" is two,
+    "2,055" none), so that a claim that leaves a long number out is no nearer
+    to being written again than one that leaves two short ones out.
+    """
+    return sum(
+        sum(len(str(int(part))) >= TRIVIAL_LENGTH for part in value.split(","))
+        if _IN_GROUPS.fullmatch(value)
+        else 1
+        for value in values
+    )
+
+
 @dataclass(frozen=True)
 class _Reading:
     """What a revision block states, read once.
@@ -371,8 +402,9 @@ def _read(block: _Block) -> _Reading:
 
 def _is_stated_in(value: str, reading: _Reading) -> bool:
     """``claim_drops._is_stated`` of ``value`` in ``reading``, a number in one lookup."""
-    if (number := _sought(value).number) is not None:
-        if number in reading.searched.numbers:
+    sought = _sought(value)
+    if (number := sought.number) is not None:
+        if _number_is_in(sought, reading.searched):
             return True
         return reading.highest.get(number % _IMAGE_BASE_ALIGNMENT, -1) > number
     return _is_stated(value, reading.searched)
@@ -426,7 +458,7 @@ def _block_restates(earlier: _Block, reading: _Reading, by_id: bool = False) -> 
     if not values:
         return False
     got = _stated(values, reading)
-    if not any(_strong(v) for v in got):
+    if not _a_strong_one(got, reading):
         return False
     if (
         not by_id
@@ -434,7 +466,7 @@ def _block_restates(earlier: _Block, reading: _Reading, by_id: bool = False) -> 
         and len(_left_out(earlier, reading)) == len(earlier.subject)
     ):
         return False
-    share = len(got) / len(values)
+    share = _weight(got) / _weight(values)
     if share >= RESTATED_SHARE:
         return True
     return share >= CORRECTED_SHARE and bool(_techniques(earlier) & reading.techniques)
@@ -456,9 +488,13 @@ def _lookup_key(value: str) -> str | int | None:
     """What a text that states ``value`` holds in every case, or ``None`` where nothing is sure.
 
     An id, a number as its offset in 64 KiB, or the first characters of a
-    name as it is searched for (``claim_drops._sought``).
+    name as it is searched for (``claim_drops._sought``). A number in groups
+    that may be a list is sure of nothing, as the text may write its parts, nor
+    is a path on a drive, whose slashes it may write either way.
     """
     sought = _sought(value)
+    if sought.listed or sought.on_a_drive:
+        return None
     if sought.technique:
         return value
     for number in (sought.number, sought.address):
@@ -582,8 +618,8 @@ class Rewritings:
                 or (words and len(words & reading.words) / len(words) >= WORDED_SHARE)
                 or (
                     valued
-                    and any(_strong(v) for v in got)
-                    and len(got) / len(values) >= REWRITTEN_SHARE
+                    and _a_strong_one(got, reading)
+                    and _weight(got) / _weight(values) >= REWRITTEN_SHARE
                 )
             ):
                 continue
@@ -744,10 +780,17 @@ def _held_elsewhere(
 
 
 def _value_key(value: str) -> str:
-    """An identity value as two claims share it: an address as its offset in 64 KiB."""
+    """An identity value as two claims share it: an address as its offset in 64 KiB.
+
+    A decimal number as its digits, with or without separators, and a path on a
+    drive with one kind of slash.
+    """
     if re.fullmatch(r"0x[0-9a-f]+", value) and (address := int(value, 16)) >= LEAST_ADDRESS:
         return f"0x{address % _IMAGE_BASE_ALIGNMENT:x} "
-    return value
+    sought = _sought(value)
+    if sought.on_a_drive:
+        return sought.text
+    return value if sought.number is None or sought.hexadecimal else str(sought.number)
 
 
 class _Siblings:
@@ -1747,30 +1790,35 @@ def _by_statement(
 def _numbers_changed(earlier: _Block, whole: _Reading, reading: _Reading) -> tuple[str, str] | None:
     """The one number a block changes in ``earlier`` and the one it writes instead, or ``None``.
 
-    Decimals and small hex values: a code address is no number here, nor a part
-    of a number written with thousands separators (``claim_drops.grouped_parts``). Only
+    Decimals and small hex values: a code address is no number here. Only
     where the two sentences are the same but for the values they name
     (:func:`_same_but_for_values`): a number of another sentence corrects none.
-    Nor is one read where a number with separators changed too: which one took
-    the place of which is then open.
     """
 
     def numbers(sentence: str) -> list[str]:
         return [
             n
-            for n in sorted(claim_identity(sentence).numbers - grouped_parts(sentence))
+            for n in sorted(claim_identity(sentence).numbers)
             if not n.startswith("0x") or int(n, 16) < LEAST_ADDRESS
         ]
 
     if not _same_but_for_values(earlier, reading):
         return None
-    if not all(_says(n, reading) for n in grouped_parts(earlier.sentence)) or not all(
-        _says(n, whole) for n in grouped_parts(reading.sentence)
-    ):
-        return None
     was = [n for n in numbers(earlier.sentence) if not _says(n, reading)]
     now = [n for n in numbers(reading.sentence) if not _says(n, whole)]
     return (was[0], now[0]) if len(was) == 1 and len(now) == 1 else None
+
+
+def _still_stands(value: str, elsewhere: Any) -> bool:
+    """Whether ``value`` stands in the text ``elsewhere``, a number in groups as one number.
+
+    Its parts apart ("731,552" and "440" for "731,440") are enough not to call it
+    gone, and not enough to say that it stands.
+    """
+    sought = _sought(value)
+    if sought.listed:
+        return sought.number in elsewhere.numbers
+    return _is_stated(value, elsewhere)
 
 
 def _corrections(
@@ -1793,8 +1841,7 @@ def _corrections(
     it is recorded with the values the answer no longer states
     (``claim_drops.dropped_values``). Then ``(claim in force, the
     values)`` for every other value the replaced sentence names
-    (``claim_drops.values_as_written``, the round's own number and the parts
-    of a number with thousands separators aside) that the
+    (``claim_drops.values_as_written``, the round's own number aside) that the
     block states in no spelling the reader knows, and that still stands
     elsewhere: of those too, the ones that left the answer are recorded there.
     """
@@ -1816,12 +1863,10 @@ def _corrections(
             and value != str(revision_round)
             and not _says(value, readings[index])
         }
-        for part in grouped_parts(block.sentence) if gone else ():
-            gone.pop(part, None)
         if gone:
             if elsewhere is None:
                 elsewhere = _searched("\n".join([answer, *(_text_of(b) for b in carried)]))
-            gone = {v: w for v, w in gone.items() if _is_stated(v, elsewhere)}
+            gone = {v: w for v, w in gone.items() if _still_stands(v, elsewhere)}
         numbers = _numbers_changed(block, whole, readings[index])
         if numbers is not None and gone.pop(numbers[0], None) is not None:
             was.append(numbers[0])
@@ -2018,6 +2063,27 @@ def claims_named_in_force(
         if rows is not None and hasattr(rows, "anchored"):
             rows.anchored = lines_of
     return named
+
+
+def claims_a_line_rules_on(in_force: Any, named: Any) -> tuple[int, ...]:
+    """The claims of ``in_force`` a blocking line withdraws where a revision leaves them unanswered.
+
+    ``named`` is one analyst's rows of :func:`claims_named_in_force`; the
+    numbers are those the merge's line rule reaches (:func:`_speaking_lines`).
+    """
+    if not named:
+        return ()
+    parts = [dict(getattr(named, part, {}) or {}) for part in ("expanded", "clauses", "anchored")]
+    return tuple(
+        block.number
+        for block in _blocks(list(getattr(in_force, "claims", None) or []))
+        if _speaking_lines(block, named, *parts).ruling
+    )
+
+
+def claim_sentences(claims: Sequence[Any]) -> list[str]:
+    """The sentence of each claim block of ``claims``, in order, each block once."""
+    return [block.sentence for block in _blocks(claims)]
 
 
 def claims_left_unread(answer: str) -> int:

@@ -659,7 +659,6 @@ class TestTheComposition:
                     _inputs(),
                     whole_answer=[],
                     unread=[],
-                    functions=[],
                     weak_alignment_challenges=False,
                     callees=callees,
                 )
