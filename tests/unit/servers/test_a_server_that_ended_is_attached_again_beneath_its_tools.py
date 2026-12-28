@@ -524,7 +524,9 @@ class TestWhatTheServerSaysOfItself:
 
 class TestAChildThatHoldsTheOutput:
     @pytest.mark.parametrize("input_too", [True, False])
-    def test_the_server_s_end_is_noticed_at_once(self, tmp_path: Path, input_too: bool) -> None:
+    def test_the_server_s_end_is_noticed_at_once(
+        self, tmp_path: Path, input_too: bool, caplog: pytest.LogCaptureFixture
+    ) -> None:
         async def scenario() -> tuple[_Kit, str, float, str]:
             async with _Kit(tmp_path) as kit:
                 try:
@@ -534,7 +536,9 @@ class TestAChildThatHoldsTheOutput:
                     failed = await kit.ask("leave_with_a_child", input_too=input_too)
                     waited = await other
                     took = time.monotonic() - began
-                    assert running(int((tmp_path / "child").read_text()))
+                    # On Windows the library ends the child with the connection, by its job.
+                    child = int((tmp_path / "child").read_text())
+                    assert os.name == "nt" or running(child)
                     assert "connects again" in waited
                     return kit, failed, took, await kit.ask("pid")
                 finally:
@@ -544,6 +548,8 @@ class TestAChildThatHoldsTheOutput:
 
         kit, failed, took, after = _bounded(scenario)
 
+        if input_too:  # a child without the input leaves the ping nobody to read it
+            assert "a process it started holds its output open" in caplog.text
         assert "the next call to this server connects again" in failed
         assert took < 10, "no call waits out its own time limit"
         assert f"pid {kit.launches[1]}" in after
