@@ -766,7 +766,7 @@ def _bundle_text(
                 lines.append(f"- {k}: {_fact_line(k, v)}{said}")
         lines.append("")
     claims = bundle.get("claims") or []
-    if claims:
+    if claims or bundle.get(CLAIMS_LEFT_OUT):
         lines.append(ANALYST_CLAIMS_HEADING)
         for c in claims:
             claim = f"{c.get('claim', '')} — {c.get('evidence_ref', '')}"

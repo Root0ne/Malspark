@@ -127,6 +127,15 @@ def test_the_added_claims_leave_the_tool_answers_their_room(window: int) -> None
     assert len(text) - len(_bundle_text("evasion_antiforensics", after, None, -1)) <= room
 
 
+def test_claims_all_left_out_are_counted_aloud() -> None:
+    claims = _shown("evasion_antiforensics", *[(f"{SKIP} {'On. ' * 100}", "T1564.012")] * 30)
+    outputs = [{"tool": "some_list", "output": "row " * 5000}] * 10
+    shown, width = _fitted({"claims": claims, "tool_outputs": outputs}, None, 8_000)
+    assert shown["claims"] == [] and shown[CLAIMS_LEFT_OUT] == 30
+    text = _bundle_text("evasion_antiforensics", shown, None, width)
+    assert "- 30 more analyst claims are not shown" in text
+
+
 def test_a_short_text_is_charged_its_own_length() -> None:
     assert shared_width([10, 10, 10, 1000], 130) == 100
     assert shared_width([1000, 1000], 100) == 50
