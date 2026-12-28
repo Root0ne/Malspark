@@ -985,8 +985,12 @@ def test_a_rewrite_only_the_prose_checks_refuse_answers_nothing_for_its_sentence
     citable = [str(e.id) for e in ledger]
     entries = EntryTexts.from_ledger(ledger)
     passages = passages_of(_with_section_5(), entries=ledger)
-    assert [v.code for v in agreement_violations(payload, passages, citable, None, entries)] == [
-        "agreement.keep_unquoted"
+    # The rewrite adds a denial, so the question shows the rows of the entry it cites: beside
+    # the refused keep, and no finding of its own.
+    asked = agreement_violations(payload, passages, citable, None, entries)
+    assert [(v.code, v.question_only) for v in asked] == [
+        ("agreement.keep_unquoted", False),
+        ("agreement.entry_rows_shown", True),
     ]
     assert [v.code for v in rewrites_violations(payload, citable, None, entries, passages)] == [
         "report.absence_contradicts_ledger"
