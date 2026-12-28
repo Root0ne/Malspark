@@ -38,6 +38,7 @@ from malspark.reporting.models import (
     is_open_question_section,
 )
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
+from malspark.schemas.signature_indicators import PROCESS
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 # Section keys the Composer authors. Kept as plain strings (not an enum) so the
@@ -475,19 +476,23 @@ def cited_entry_ids(claims: list[dict[str, str]]) -> set[str]:
 def cited_undeclared_output(
     output: dict[str, Any], cited: set[str], index: dict[str, Any] | None
 ) -> bool:
-    """Whether a captured output of a tool its source declares nothing for is cited.
+    """Whether a captured output of a tool its source declares no kind for is cited.
 
     The analysts' citation decides where such an output goes: a section whose
     claims cite its entry is shown it, as a section is shown a declared kind
     it reads. Routing only. The output's entry is the job-wide call number
     the capture carries (``LedgerEntry.to_captured``), and it is held to the
     report's evidence index: the indexed entry must name the same tool and
-    agent, or the output is not routed. A declared tool, and an output with no
-    recorded source, are routed by :func:`shown_to_section` alone.
+    agent, or the output is not routed. A tool whose kind the platform alone
+    read is no declared one: its kind routes it, and a citation does as well.
+    A declared tool, and an output with no recorded source, are routed by
+    :func:`shown_to_section` alone.
     """
     if not cited or index is None:
         return False
-    if tool_kinds.source_of(output) is None or tool_kinds.facts_of(output) is not None:
+    if tool_kinds.source_of(output) is None:
+        return False
+    if tool_kinds.facts_of(output) is not None and not tool_kinds.kind_was_read(output):
         return False
     from malspark.schemas.evidence import format_entry_id
 
@@ -1485,6 +1490,34 @@ def sandbox_item_observation(
     return observed
 
 
+def raised_outside_the_tree(items: ItemIndex | None) -> Callable[[str], bool] | None:
+    """Whether a cited sandbox item is a signature only processes outside the tree raised.
+
+    As the item itself says it: every process its indicators name is outside
+    (``sample_process_tree``), each one it lists names the process that acted,
+    and none it leaves out names no process. An item that does not say whose
+    those it leaves out are is not read as such. ``None`` where the run's index
+    gives no item. One lookup per cited id.
+    """
+    read_item = getattr(items, "item", None)
+    if items is None or not items.holds_items or not callable(read_item):
+        return None
+
+    def outside(value: str) -> bool:
+        text = str(value).strip().lower()
+        if not split_qualifier(text)[1].startswith("sig:"):
+            return False
+        found = read_item(text)
+        if not isinstance(found, dict) or found.get(SAMPLE_TREE_KEY) is not False:
+            return False
+        if not all(isinstance(one.get(PROCESS), dict) for one in found.get("indicators") or []):
+            return False
+        rest = found.get("indicators_left_out")
+        return not rest or ("processes" in rest and not rest.get("naming_no_process"))
+
+    return outside
+
+
 # The named sections of a sandbox report that record traffic, as the section
 # built from a ``sandbox_report_section`` answer is keyed (``sandbox_<name>``).
 _NETWORK_REPORT_SECTIONS = frozenset(
@@ -2097,15 +2130,18 @@ _SANDBOX_CALLED_CATEGORIES: dict[str, tuple[str, ...]] = {
 
 # The capability profile of each scope, under a key that names the scope: the
 # names the import table holds (``static.api_capabilities``) and the names the
-# run resolved at runtime instead (``static.api_capabilities_resolved``). A
+# run resolved at runtime instead (``static.api_capabilities_resolved``), and the
+# names it asked the catalogue about that neither gave (``static.api_capabilities_unlisted``). A
 # count under a key that names no scope reads as true of the sample whole, and
 # an import-table zero then denies the names the run resolved.
 IMPORT_TABLE_PROFILE_FACT = "names_in_the_import_table_by_catalogue_group"
 RESOLVED_PROFILE_FACT = "names_resolved_at_runtime_not_imports_by_catalogue_group"
+UNLISTED_PROFILE_FACT = "names_the_import_table_does_not_list_by_catalogue_group"
 
 
 class _ImportTableCounts(dict[str, int]):
-    """A section's categories in the import table's profile.
+    """A section's categories in the import table's profile, or in that of the names it
+    does not list.
 
     :func:`is_empty` reads it one count at a time: a nonzero count opens the
     section and a profile of zeros alone does not, as when each count was a
@@ -2133,6 +2169,12 @@ _PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, int]]], ...] = (
         "api_capabilities_resolved",
         "api_capabilities_resolved_evidence_ids",
         _ResolvedNameCounts,
+    ),
+    (
+        UNLISTED_PROFILE_FACT,
+        "api_capabilities_unlisted",
+        "api_capabilities_unlisted_evidence_ids",
+        _ImportTableCounts,
     ),
 )
 
@@ -2189,6 +2231,7 @@ READ_FACTS: frozenset[str] = frozenset(
         "strings_typed_as_indicators_count",
         IMPORT_TABLE_PROFILE_FACT,
         RESOLVED_PROFILE_FACT,
+        UNLISTED_PROFILE_FACT,
         "crypto_finding_entries",
         "carved_payloads",
         "dropped_files",
@@ -2232,6 +2275,8 @@ def _fact_sources(
             sources[key] = list(static.api_capabilities_evidence_ids) if static else []
         elif key == RESOLVED_PROFILE_FACT:
             sources[key] = list(static.api_capabilities_resolved_evidence_ids) if static else []
+        elif key == UNLISTED_PROFILE_FACT:
+            sources[key] = list(static.api_capabilities_unlisted_evidence_ids) if static else []
         elif key in _TECHNIQUE_FACTS:
             sources[key] = {
                 technique: _technique_entries(technique, report, technical_evidence)
@@ -2444,8 +2489,15 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             "evasion_techniques": [t for t in techniques if t in _EVASION_TECHNIQUES],
             **observed[section],
         }
+    whole_profile: dict[str, Any] = {
+        IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1]))
+    }
+    if static.api_capabilities_unlisted:
+        whole_profile[UNLISTED_PROFILE_FACT] = dict(
+            sorted(static.api_capabilities_unlisted.items(), key=lambda kv: -kv[1])
+        )
     if section == "cli_flags":
-        return {IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1]))}
+        return whole_profile
     if section == "string_resolution":
         # The import tables' size, where a read of them answered: none read is
         # no table of size zero, and a part of one is said to be a part.
@@ -2462,7 +2514,7 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
             "strings_typed_as_indicators_count": sum(
                 row.notes != URL_MAY_END_EARLIER for row in static.interesting_strings
             ),
-            IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1])),
+            **whole_profile,
         }
         if static.api_capabilities_resolved:
             # The names the run resolved at runtime, apart from the imports:
@@ -2471,7 +2523,7 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
                 sorted(static.api_capabilities_resolved.items(), key=lambda kv: -kv[1])
             )
         return resolution
-    return {IMPORT_TABLE_PROFILE_FACT: dict(sorted(caps.items(), key=lambda kv: -kv[1]))}
+    return whole_profile
 
 
 # Technique IDs the import-derived ATT&CK table can emit for these two
@@ -2521,11 +2573,12 @@ def _endpoint(ip: Any) -> str:
 
 
 def _carved_line(res: dict[str, Any]) -> str:
-    """A carved payload as the tool stated it: a size only when the tool gave one."""
-    size = res.get("size")
-    sized = (
-        f", {size} bytes" if isinstance(size, int | float) and not isinstance(size, bool) else ""
-    )
+    """A carved payload as the tool stated it: a size only when the tool gave one, as the
+    report's size cells read it."""
+    from malspark.reporting.renderers.markdown import SIZE_NOT_RECORDED, dropped_size_cell
+
+    size = dropped_size_cell(res)
+    sized = f", {size}" if size != SIZE_NOT_RECORDED else ""
     return (
         f"{res.get('id')} ({res.get('type') or '?'}{sized}, sha256 {str(res.get('sha256') or '')})"
     )
@@ -2560,7 +2613,8 @@ def is_empty(bundle: dict[str, Any]) -> bool:
         return False
     facts = bundle.get("facts") or {}
     # The skip decision is the one made before the counts were scoped. A
-    # section's import-table counts open it only when one is nonzero; its
+    # section's import-table counts, and those of the names the table does not
+    # list, open it only when one is nonzero; its
     # resolved-name counts never do; every other fact, a whole profile
     # included, opens it when it holds anything.
     return not any(_opens_section(v) for v in facts.values())

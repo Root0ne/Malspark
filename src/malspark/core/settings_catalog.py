@@ -488,14 +488,16 @@ _NOT_A_SECRET_VALUE = frozenset(
 _FIELD_MAPS = frozenset({"field_names", "channels"})
 
 
-def names_a_credential_value(key: str) -> bool:
-    """Whether a mapping key names a credential value rather than a setting about one."""
-    import re
-
+def _words_of_a_name(key: str) -> list[str]:
+    """The words of a setting's name in lower case, a last ``value`` left out."""
     spaced = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", str(key))
     words = [word for word in re.split(r"[^a-z0-9]+", spaced.lower()) if word]
-    if len(words) > 1 and words[-1] == "value":
-        words = words[:-1]
+    return words[:-1] if len(words) > 1 and words[-1] == "value" else words
+
+
+def names_a_credential_value(key: str) -> bool:
+    """Whether a mapping key names a credential value rather than a setting about one."""
+    words = _words_of_a_name(key)
     return bool(words) and (
         words[-1] in _CREDENTIAL_LAST_WORDS or words[-1].endswith(_PASSWORD_ENDINGS)
     )
@@ -796,6 +798,34 @@ def _kept_as_a_secret(text: str) -> bool:
     """
     stripped = text.strip()
     return bool(stripped) and not stripped.isdigit() and stripped.lower() not in _NOT_A_SECRET_VALUE
+
+
+def _names_a_public_key(name: str) -> bool:
+    """Whether a name is a public key's or its token's (``ssh_public_key``, ``PublicKeyToken``).
+
+    "public" elsewhere in a name says nothing of its value
+    (``public_client_secret``, ``public_key_password``).
+    """
+    words = _words_of_a_name(name)
+    if words[-1:] == ["token"]:
+        words = words[:-1]
+    return words[-2:] == ["public", "key"] or words[-1:] == ["publickey"]
+
+
+def a_written_credential(name: str, value: str) -> bool:
+    """Whether ``NAME=value`` in a text, no command line, writes a credential.
+
+    By the name, as a mapping's key is read, but not the bare word ``key``,
+    which names any pair (``key=value``), nor the name of a public key
+    (:func:`_names_a_public_key`); and by the value, as
+    :func:`_kept_as_a_secret` reads one (``token=1``, ``auth=basic`` are
+    settings), where a password may also be a number.
+    """
+    if not names_a_credential_value(name) or name.lower() == "key" or _names_a_public_key(name):
+        return False
+    if value.strip().isdigit():
+        return name.lower().endswith((*_PASSWORD_ENDINGS, "pass", "passphrase"))
+    return _kept_as_a_secret(value)
 
 
 def _userinfo_forms(text: str) -> list[str]:

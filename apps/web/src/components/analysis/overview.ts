@@ -10,6 +10,7 @@
 
 import type { JobDTO, ReportDetailDTO } from "@/lib/api";
 import { listedSignatures } from "@/components/analysis/behaviourView";
+import { tacticNames } from "@/components/analysis/capabilityHeatmap";
 import { decisionOf } from "@/components/analysis/indicators";
 import { runSignatureScale, signatureScore } from "@/lib/severity";
 import { jobStopNote } from "@/lib/runFailure";
@@ -171,6 +172,11 @@ export function verdictConfidence(
   return { percent, verdict: word, label: `${word}, confidence ${percent} percent`, ...rung };
 }
 
+/** The report's one name per tactic id, its matrix rows' names first (`tacticNames`). */
+function reportTacticNames(mr: MalwareReport | null | undefined): Map<string, string> {
+  return tacticNames([...(mr?.capability_matrix ?? []), ...(mr?.ttp_mappings ?? [])]);
+}
+
 /** The labels that classify the sample, most telling first, without repeats. */
 export function classificationChips(mr: MalwareReport | null | undefined, category?: string | null): string[] {
   const out: string[] = [];
@@ -179,8 +185,9 @@ export function classificationChips(mr: MalwareReport | null | undefined, catego
     if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
   };
   add(mr?.malware_category ?? category);
-  for (const t of mr?.ttp_mappings ?? []) add(t.tactic_name);
-  for (const c of mr?.capability_matrix ?? []) add(c.tactic_name);
+  const rows = [...(mr?.ttp_mappings ?? []), ...(mr?.capability_matrix ?? [])];
+  const names = reportTacticNames(mr);
+  for (const r of rows) add(names.get(r.tactic) ?? r.tactic_name);
   for (const p of mr?.severity?.affected_platforms ?? []) add(platformWord(p));
   return out;
 }
@@ -563,6 +570,7 @@ export function findingRows(mr: MalwareReport | null | undefined): FindingRow[] 
   });
   const seen = new Set<string>();
   const cells = new Map((mr.capability_matrix ?? []).map((c) => [c.technique_id, c]));
+  const names = reportTacticNames(mr);
   for (const t of mr.ttp_mappings ?? []) {
     if (seen.has(t.technique_id)) continue;
     seen.add(t.technique_id);
@@ -570,7 +578,7 @@ export function findingRows(mr: MalwareReport | null | undefined): FindingRow[] 
     rows.push({
       id: `ttp-${t.technique_id}`,
       severity: null,
-      category: t.tactic_name || cell?.tactic_name || "Technique",
+      category: names.get(t.tactic) || t.tactic_name || cell?.tactic_name || "Technique",
       title: t.technique_name,
       voice: techniqueVoice(t, cell),
       details: [...(t.evidence_quotes ?? []), ...(cell?.evidence ?? [])],
@@ -584,7 +592,7 @@ export function findingRows(mr: MalwareReport | null | undefined): FindingRow[] 
     rows.push({
       id: `ttp-${c.technique_id}`,
       severity: null,
-      category: c.tactic_name || "Technique",
+      category: names.get(c.tactic) || c.tactic_name || "Technique",
       title: c.technique_name,
       voice: techniqueVoice(c),
       details: c.evidence ?? [],

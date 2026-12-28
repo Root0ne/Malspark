@@ -5442,7 +5442,8 @@ declaration the model refuses declares nothing, with a warning), and keeps it
 under the launch identity of the block that reached the server (its transport,
 command, arguments, working directory and address; a command is read as the
 file it runs, so `bin/python` and its link `bin/python3` in one directory are
-one launch), so a block pointed at another server reads none of the last
+one launch; it is the block's as written, also where the platform finds the
+program or adds the working directory), so a block pointed at another server reads none of the last
 one's. What it keeps outlives the process: each server's last declaration is
 kept in the database (`served_tool_declarations`, one row per source), read
 by the worker at the start of each job and by the API before it answers what

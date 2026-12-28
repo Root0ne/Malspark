@@ -153,7 +153,10 @@ class TestOnlyThePairTheEntryHoldsCounts:
 def test_a_part_that_runs_on_is_not_held(text: str, row: str) -> None:
     texts = EntryTexts.from_ledger([_entry("ev_0050", text)])
     assert not texts.holds("ev_0050", row, fields=True)
-    assert _codes(_items(row, ref="ev_0050"), texts) == [STATED_VALUE_UNHELD_CODE]
+    # A cell of the writer's plain words, or whose one literal the entry holds, asks nothing.
+    worded = row in ("key abc", "url http", "path c", "cmd ipconfig /all")
+    asked = [] if worded else [STATED_VALUE_UNHELD_CODE]
+    assert _codes(_items(row, ref="ev_0050"), texts) == asked
 
 
 @pytest.mark.parametrize(

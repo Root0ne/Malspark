@@ -364,7 +364,9 @@ def _combinations() -> list[tuple[str, Any]]:
             S.listing_reason(
                 "domain",
                 LISTER,
-                asked_in=f"ev_0005 (search_strings); {S.ASKED_OF_A_PEER} in ev_0001 (pcap_summary)",
+                asked_in=(
+                    f"ev_0005 (search_strings) and {S.ASKED_OF_A_PEER} in ev_0001 (pcap_summary)"
+                ),
             ),
         ),
         ("judge only", S.judge_only_reason()),

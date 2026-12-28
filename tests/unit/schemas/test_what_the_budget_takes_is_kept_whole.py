@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 
 from malspark.agents.evidence_recorder import EvidenceRecorder
+from malspark.reporting.builder import evidence_index_row
 from malspark.schemas.evidence import LedgerEntry, apply_budget, fit_structures_to_budget
 from malspark.schemas.evidence_spill import EvidenceSpill
 
@@ -132,6 +133,11 @@ class TestTheEviction:
         assert json.loads(store.objects[ref["key"]][0]) == {"wide": "z" * 40}
         output = entries[1]["output"] if as_dump else entries[1].output
         assert output == "prose", "the eviction never touches a text"
+        # The index says that a part of the answer is not served.
+        marks = [
+            evidence_index_row(LedgerEntry.model_validate(entry)).truncated for entry in entries
+        ]
+        assert marks == [False, True]
 
     def test_with_no_store_an_eviction_over_dumps_is_unchanged(self) -> None:
         recorder = _recorder(None)

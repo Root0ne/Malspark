@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import yaml
 
+from malspark.extractors.capability_matrix import _resolve_tactic
 from malspark.reporting import detection_signatures as ds
 from malspark.reporting.models import (
     CapabilityCell,
@@ -80,6 +81,26 @@ def test_a_technique_naming_no_selected_value_gives_no_tag_nor_its_tactic() -> N
         [_cell("Defense Evasion", "T1055"), _cell("Persistence", "T1564.004")],
     )
     assert ds._sigma_tags(report, SELECTED) == ["attack.t1564.004", "attack.persistence"]
+
+
+def test_the_tag_of_a_renamed_tactic_is_the_catalogue_s_slug() -> None:
+    tactic, name = _resolve_tactic("stealth")
+    cell = _cell(name, "T1055").model_copy(update={"tactic": tactic})
+    report = _report([_mapping("T1055", ["It runs 'Custom_update' each hour."])], [cell])
+    assert ds._sigma_tags(report, SELECTED) == ["attack.t1055", "attack.stealth"]
+
+
+def test_the_words_of_a_tactic_are_joined_by_hyphens() -> None:
+    names = {
+        "Command and Control": "attack.command-and-control",
+        "Privilege Escalation": "attack.privilege-escalation",
+        "Defense Impairment": "attack.defense-impairment",
+    }
+    for name, tag in names.items():
+        report = _report(
+            [_mapping("T1055", ["It runs 'Custom_update' each hour."])], [_cell(name, "T1055")]
+        )
+        assert ds._sigma_tags(report, SELECTED) == ["attack.t1055", tag]
 
 
 def test_a_value_in_running_text_or_inside_another_name_names_nothing() -> None:

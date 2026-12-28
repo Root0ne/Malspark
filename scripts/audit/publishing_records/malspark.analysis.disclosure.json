@@ -19,7 +19,7 @@
    "condition": "ends the analyst report's section 11 row on what left this machine (left_the_machine) whenever left_the_machine prints",
    "basis": ["run_summary.disclosure"],
    "test": "tests/unit/analysis/test_the_disclosure_sentences_are_said_whole.py::test_what_left_this_machine_is_one_run_of_sentences_ending_on_the_bundle",
-   "text_digest": "c12c960417669f93cde94bc474d1bb8452db9de9b3c2992f98032306ed2c2328"
+   "text_digest": "c49ae956309380b0d7c7cdb726b67d3c2234c85b2fd1795bda913b13c8a9916d"
   },
   {
    "constant": "malspark.analysis.disclosure:RUNTIME_ASSUMPTION",

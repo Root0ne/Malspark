@@ -177,6 +177,13 @@ LOST: dict[str, tuple[Exception, str]] = {
         _status(400, why="content_policy_violation"),
         "the provider refused the request as an error (HTTP 400)",
     ),
+    **{
+        f"a gateway's own code: {code}": (
+            _status(400, why=code),
+            "the provider refused the request as an error (HTTP 400)",
+        )
+        for code in ("content_filter_violation", "azure.content_filtered", "prompt_safety_block")
+    },
     "content 422": (
         _status(422, why="content_filter"),
         "the provider refused the request as an error (HTTP 422)",
@@ -204,8 +211,16 @@ def _noted(failure: Exception) -> Exception:
     return failure
 
 
+LOST["connection of a plain client"] = (
+    _noted(ConnectionError("refused")),
+    "the connection to the model was lost",
+)
+
 RAISED: dict[str, BaseException] = {
     "program": ValueError("a fault of ours"),
+    "connection of the program's own": ConnectionError("refused"),
+    "setting that names a refusal": _status(400, why="invalid_safety_settings"),
+    "setting of a filter": _status(400, why="unsupported_content_filter_config"),
     "malformed": _status(400),
     "malformed, told again": _status(400, sdk=anthropic, x_should_retry="true"),
     "malformed field": _status(422),

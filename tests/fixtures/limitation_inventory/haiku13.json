@@ -895,7 +895,7 @@
     "Sandbox report [ev_0026]: events, apistats, registry, api_calls and screenshots are unavailable from the sandbox; files, alerts, mutexes, commands, services, procdumps and resolved_apis are not in the sandbox report as read.",
     "Packet capture [ev_0017] covers 576.0 s (1,474 packets); traffic outside that window was not captured.",
     "Open questions: 41 filed (needs a sandbox run: 20, other: 10, no capable tool: 7, obfuscated code: 2, a tool failed: 2); 14 name only routines that have listed code. All are in the bundle.",
-    "37 analyst claims in force are not discussed in this report and are printed whole in the bundle."
+    "37 analyst claims in force are not discussed in this report; the bundle prints 31 of them whole, the JSON report all."
   ],
   "not_printed": [
     "Tools withheld: 16 tools a server offers, withheld from the agents by the job's configuration (the operator's choice, listed in the bundle).",

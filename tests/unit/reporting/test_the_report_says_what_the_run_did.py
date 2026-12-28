@@ -16,10 +16,12 @@ import pytest
 from malspark.extractors.capability_matrix import build_capability_matrix
 from malspark.reporting.claim_coverage import claims_not_discussed
 from malspark.reporting.evidence_bundles import ROUTED_REF, _claims_text
+from malspark.reporting.limitation_inventory import undiscussed_sentence
 from malspark.reporting.models import (
     DynamicBehavior,
     FileHashes,
     FlowStep,
+    LimitationInventory,
     MalwareReport,
     NetworkDomain,
     NetworkIOCs,
@@ -211,6 +213,47 @@ class TestAContestedCarriedClaimSaysSo:
             "2 claims carried forward unwritten by a revision (from round 1), 1 of them "
             "contested and not answered, are not discussed"
         ) in text
+
+    def test_a_claim_the_bundle_only_counts_is_not_said_to_be_printed_there(self) -> None:
+        report = _report()
+        report.claims_not_discussed = claims_not_discussed(report, self._isrs(["L3"], []))
+        bundle = MarkdownRenderer(layout=BUNDLE).render(report)
+        rows = report.claims_not_discussed
+
+        assert not any(row.claim in bundle for row in rows)
+        assert "are not discussed in the body; the JSON report holds each whole." in bundle
+        said = "2 analyst claims in force are not discussed in this report; the JSON report holds"
+        for inventory in (None, LimitationInventory()):
+            report.limitation_inventory = inventory
+            assert f"{said} each whole." in MarkdownRenderer(layout=ANALYST).render(report)
+
+    @pytest.mark.parametrize(
+        ("claims", "counted", "said"),
+        [
+            (
+                1,
+                0,
+                "1 analyst claim in force is not discussed in this report and is printed whole "
+                "in the bundle.",
+            ),
+            (
+                1,
+                1,
+                "1 analyst claim in force is not discussed in this report; the JSON report "
+                "holds it whole.",
+            ),
+            (
+                5,
+                2,
+                "5 analyst claims in force are not discussed in this report; the bundle prints "
+                "3 of them whole, the JSON report all.",
+            ),
+        ],
+    )
+    def test_where_each_undiscussed_claim_stands_is_said(
+        self, claims: int, counted: int, said: str
+    ) -> None:
+        assert undiscussed_sentence(claims, counted) == said
 
     def test_the_writer_reads_it_and_the_route_does_not(self) -> None:
         row = _claims_text(_report(), self._isrs(["L3"]))[0]

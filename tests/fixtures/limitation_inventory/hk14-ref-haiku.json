@@ -658,7 +658,7 @@
     "Sandbox report [ev_0026]: events, apistats, registry, api_calls and screenshots are unavailable from the sandbox; files, alerts, mutexes, commands, services, procdumps and resolved_apis are not in the sandbox report as read.",
     "Packet capture [ev_0017] covers 600.2 s (1,323 packets); traffic outside that window was not captured.",
     "Open questions: 29 filed (needs a sandbox run: 14, a tool failed: 6, other: 5, obfuscated code: 3, no capable tool: 1); 8 name only routines that have listed code, 6 of them listed after the question was filed. All are in the bundle.",
-    "36 analyst claims in force are not discussed in this report and are printed whole in the bundle."
+    "36 analyst claims in force are not discussed in this report; the bundle prints 31 of them whole, the JSON report all."
   ],
   "not_printed": [
     "Tool calls redone: 3 of 127 failed and were redone by a later call asking the same question: decompile_function for offset 0x2200 (ev_0051) by ev_0064; decompile_function for offset 0x2200 (ev_0053) by ev_0064; decompile_function for offset 0x1030 (ev_0054) by ev_0063.",

@@ -143,6 +143,7 @@ from malspark.analysis.anti_analysis import (
     scan_kind,
 )
 from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY
+from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH
 from malspark.analysis.pcap_summary import (
     ASKED_NOTE,
     CAPTURE_OF_KEY,
@@ -223,6 +224,7 @@ from malspark.schemas.sandbox_report import (
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     WHOSE_ACT_KEY,
+    WHOSE_ACT_NOT_STATED,
     dropped_split,
     dropped_words,
     dumped_from_memory,
@@ -4131,12 +4133,16 @@ class _View:
     of the decoders of call-site strings, each once, in the order first
     recorded; ``before[id]`` is how many of each were recorded before that
     entry. A line names those before it in time linear in what it names.
+    ``matchers`` are the entries of the rule matchers' answers, and
+    ``matched[id]`` how many of them stand before that entry.
     """
 
     rules: list[str] = field(default_factory=list)
     decoders: list[str] = field(default_factory=list)
     before: dict[str, tuple[int, int]] = field(default_factory=dict)
     labels: dict[str, str] = field(default_factory=dict)
+    matchers: list[str] = field(default_factory=list)
+    matched: dict[str, int] = field(default_factory=dict)
 
     @classmethod
     def of(cls, entries: Sequence[LedgerEntry]) -> _View:
@@ -4145,9 +4151,12 @@ class _View:
         seen_decoders: set[str] = set()
         for entry in entries:
             view.before.setdefault(entry.id, (len(view.rules), len(view.decoders)))
+            view.matched.setdefault(entry.id, len(view.matchers))
             name = display_name(entry)
             if kind_of(entry) == RULE_KIND:
                 view.labels[entry.id] = name
+                if entry.ok:
+                    view.matchers.append(entry.id)
                 if name not in seen_rules:
                     seen_rules.add(name)
                     view.rules.append(name)
@@ -4200,6 +4209,19 @@ def _rules_in_view() -> str:
 def _rules_named() -> str:
     """Who a rule mark on the line names: the rule matchers in view, else the shipped one."""
     return _rules_in_view() or _shipped_kind_name((RULE_KIND,))
+
+
+def _rules_agreeing() -> str:
+    """:func:`_rules_named` for a mark, with the entry that holds the rules' matches.
+
+    The entry is named only where one rule matcher's answer stands before the
+    line: of several, the mark does not say which gave the rule.
+    """
+    view, current = _IN_VIEW.get(), _CURRENT.get()
+    if view is None or current is None:
+        return _rules_named()
+    held = view.matchers[: view.matched.get(current.id, 0)]
+    return f"{_rules_named()} in {held[0]}" if len(held) == 1 else _rules_named()
 
 
 def _decoders_in_view() -> str:
@@ -6009,10 +6031,22 @@ def _indicators_suffix(data: dict[str, Any], room: int | None) -> str:
     are. ``""`` where the entry holds none, or not even the count fits. What
     the entry says once of the indicators it lists
     (``sandbox_tools.INDICATORS_STATEMENT_KEY``) follows them, where one of
-    those shown needs it and in the room they all leave.
+    those shown needs it and in the room they all leave. The signatures the
+    entry lists no indicator of are counted last, with the call that lists
+    them, and that has its room before any indicator is shown.
     """
     if room == 0:
         return ""
+    unlisted = _indicators_not_listed(data)
+    if room is not None:
+        if len(unlisted) > room:
+            unlisted = ""
+        room -= len(unlisted)
+    return _listed_indicators(data, room) + unlisted
+
+
+def _listed_indicators(data: dict[str, Any], room: int | None) -> str:
+    """The part of :func:`_indicators_suffix` that is of the indicators the entry lists."""
     parts = _indicator_groups(data)
     if not parts:
         return ""
@@ -6044,6 +6078,43 @@ def _indicators_not_shown(count: int) -> str:
     return f"; the indicators of {count} signatures are held by this entry, not shown here"
 
 
+def _indicators_not_listed(data: dict[str, Any]) -> str:
+    """How many signatures that state indicators the entry lists none of, and the call that does.
+
+    By the counts the entry states per signature; where it had no room for
+    those, by the rows that say on which side of the sample's tree their
+    indicators' processes are. ``""`` where each has one listed, and for a
+    page the call asked for of the indicators themselves.
+    """
+    stated = data.get("indicators_stated")
+    names = (
+        {str(name) for name in stated}
+        if isinstance(stated, dict)
+        else {
+            str(row.get("name") or "")
+            for row in data.get("signatures") or []
+            if isinstance(row, dict) and isinstance(row.get(SAMPLE_TREE_KEY), bool)
+        }
+    )
+    count = len(
+        names
+        - {
+            str(item.get("signature") or "")
+            for item in data.get("indicators") or []
+            if isinstance(item, dict)
+        }
+    )
+    if not count:
+        return ""
+    name = data.get("detonation")
+    asked = f", detonation={name}" if isinstance(name, str) and name else ""
+    which = "signature has" if count == 1 else "signatures have"
+    return (
+        f"; {count} {which} indicators this entry lists none of: "
+        f"sandbox_signatures(signature=<name>{asked}) lists them"
+    )
+
+
 def _sandbox_signatures(data: dict[str, Any]) -> str:
     """The signatures' count and names, then each one's indicators in the room it is given."""
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
@@ -6051,8 +6122,10 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     names = [
         f"{name} (outside the sample's process tree)"
         if name and r.get(SAMPLE_TREE_KEY) is False
+        else f"{name} ({ASKED_BY_THE_LAUNCH})"
+        if name and r.get(WHOSE_ACT_KEY) == ASKED_BY_THE_LAUNCH
         else f"{name} (names no process)"
-        if name and r.get(WHOSE_ACT_KEY)
+        if name and r.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
         else name
         for name, r in zip(names, rows, strict=True)
     ]
@@ -6208,8 +6281,17 @@ def _pcap(
     # their words leave.
     names = data.get("sni") if isinstance(data.get("sni"), dict) else None
     named = f"; TLS names {_sample_names(sorted(names))}" if names else ""
+    # One a segment ended inside is no name: how many there are is all the line says.
+    cut = data.get("sni_in_part")
+    in_part = ""
+    if isinstance(cut, dict) and cut:
+        in_part = (
+            f"; {_n(len(cut))} TLS name{'' if len(cut) == 1 else 's'} read in part, in the entry"
+        )
+    named += in_part
     # What is said in their place, the longest first, where they do not fit.
-    shorter = [f"; {_n(len(names))} TLS names, listed in the entry", ""] if names else []
+    counted_names = f"; {_n(len(names))} TLS names, listed in the entry" if names else ""
+    shorter = [counted_names + in_part, ""] if named else []
 
     # What the pack's network view says of each conversation's remote
     # address, as the pack being written read it (:func:`_addresses_read`):
@@ -6306,7 +6388,7 @@ def _pcap(
         left = None if left is None else left - extra
         said[index] = whole
     # The TLS names, whole or counted, in what room is still left.
-    beside = [named, *shorter[:1]] if conversations and names else []
+    beside = [named, *shorter[:1]] if conversations else []
     tls = next((text for text in beside if left is None or len(text) <= left), "")
     left = None if left is None else left - len(tls)
     # What each conversation's packets asked for, in order, then what follows
@@ -7281,7 +7363,7 @@ def _constant_item(row: dict[str, Any]) -> str:
     capa = _rule_marks(row)
     if capa:
         said = ", ".join(f"{c.get('at')} ({c.get('rule')})" for c in capa)
-        return f"{name}: agrees with {_rules_named()} at {said}"
+        return f"{name}: agrees with {_rules_agreeing()} at {said}"
     items: list[str] = []
     for table in row.get("tables") or []:
         if not isinstance(table, dict):
@@ -7346,7 +7428,7 @@ def _anti_analysis_item(group: tuple[tuple[str, str], list[dict[str, Any]]]) -> 
     shown = places if head is None else places[:head]
     said = _part_of(len(shown), len(places)) + " ".join(shown)
     rules = list(dict.fromkeys(str(c.get("rule")) for row in rows for c in _rule_marks(row)))
-    agrees = f" (agrees with {_rules_named()}: {', '.join(rules)})" if rules else ""
+    agrees = f" (agrees with {_rules_agreeing()}: {', '.join(rules)})" if rules else ""
     return f"{category}: {what} @ {said}{agrees}"
 
 

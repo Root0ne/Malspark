@@ -152,6 +152,7 @@ class _ModelRate:
     # clock's, which takes it in.
     whole_tokens: int = 0
     whole_seconds: float = 0.0
+    whole_sources: list[str] = field(default_factory=list)
 
     def rate(self) -> float | None:
         return self.tokens / self.seconds if self.tokens > 0 and self.seconds > 0 else None
@@ -198,7 +199,9 @@ class GenerationRates:
             if source not in row.sources:
                 row.sources.append(source)
 
-    def observe_whole(self, model: str, tokens: int, seconds: float) -> None:
+    def observe_whole(
+        self, model: str, tokens: int, seconds: float, source: str = WALL_CLOCK_SOURCE
+    ) -> None:
         """One answer measured by its whole rate (Ollama's generation time, else the wall clock)."""
         if tokens <= 0 or seconds <= 0:
             return
@@ -206,6 +209,8 @@ class GenerationRates:
             row = self._models.setdefault(str(model), _ModelRate())
             row.whole_tokens += int(tokens)
             row.whole_seconds += float(seconds)
+            if source not in row.whole_sources:
+                row.whole_sources.append(source)
 
     def observe_prompt(self, model: str, tokens: int, seconds: float, source: str) -> None:
         """One prompt the server read: how many tokens, and how long it took."""
@@ -223,6 +228,21 @@ class GenerationRates:
         with self._lock:
             row = self._models.get(str(model))
             return row.rate() if row is not None else None
+
+    def prompt_read_said(self, model: str) -> str:
+        """Whether the single rate a deadline is sized at takes in the prompt read, in words.
+
+        Read from the sources of the rate :meth:`_derived` uses: the whole
+        rate's, or the server's where no whole one was measured.
+        """
+        with self._lock:
+            row = self._models.get(str(model)) or _ModelRate()
+            sources = list(row.whole_sources if row.whole_rate() is not None else row.sources)
+        if WALL_CLOCK_SOURCE not in sources:
+            return "prompt read not included"
+        if len(sources) > 1:
+            return "prompt read included for some of its answers"
+        return "prompt read included"
 
     def rate_source(self, model: str) -> list[str]:
         """Where ``model``'s generation rate was read from, in the order first seen."""
@@ -438,7 +458,7 @@ class RateMeter(BaseCallbackHandler):
             self.rates.observe(self.model, *measured)
         whole = measured_generation(message, wall, server_timings=False)
         if whole is not None:
-            self.rates.observe_whole(self.model, whole[0], whole[1])
+            self.rates.observe_whole(self.model, *whole)
         read = measured_prompt_read(message)
         if read is None and isinstance(info, dict):
             read = measured_prompt_read(SimpleNamespace(response_metadata=info))
@@ -888,7 +908,9 @@ class _CallDeadline:
         prompt = tokens_for_chars(chars)
         rate: float | None = None
         read: float | None = None
+        told = "prompt read not included"
         if self.meter is not None:
+            told = self.meter.rates.prompt_read_said(self.meter.model)
             _seconds, rate, read = self.meter.rates._derived(self.meter.model, self.cap, prompt)
         if read is not None:
             return (
@@ -898,7 +920,7 @@ class _CallDeadline:
             )
         return (
             f"its output cap of {self.cap} output units at the model's measured pace of "
-            f"{rate or 0.0:.2f} a second, prompt read included, times {TIMEOUT_MARGIN:g}"
+            f"{rate or 0.0:.2f} a second, {told}, times {TIMEOUT_MARGIN:g}"
         )
 
     @property

@@ -14,33 +14,25 @@ by parsing that whole text:
   shown as written, and a run that does not hold the value as the row states
   it is not shown.
 
-A row's citation is the set of entries it cites, so a row kept after its run
-was shown is asked whatever order it cites them in. The two answers a value
-inside a longer run allows are said once per question, after every row's fact.
+A row's citation is the set of entries it cites, so the finding of a value inside
+a longer run names them in one order whatever order the row writes them in.
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
-from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
 from malspark.agents.run_evidence_corpus import RunEvidenceCorpus
 from malspark.pipeline.validation import (
-    INSIDE_A_TOKEN_ENDS,
     STATED_VALUE_INSIDE_A_TOKEN_CODE,
     STATED_VALUE_UNHELD_CODE,
     EntryTexts,
     Violation,
-    feedback_text,
     stated_value_violations,
 )
-from malspark.reporting.composer import ReportComposer, _HostIdentifiersOut
-from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.schemas.evidence import LedgerEntry
 
 _KEYS = json.dumps({"strings": ["HKCU\\Software\\Other", "Software\\Vendor\\Run"]})
@@ -148,7 +140,7 @@ class TestTheRunIsShownFromItsPart:
         assert "'xxSoftware\\\\\\\\Vendor\\\\\\\\RunTail'" in found.message
 
     def test_a_run_that_does_not_hold_the_value_as_stated_is_not_shown(self) -> None:
-        texts = _read("dump: xxExampleCaf\\u00e9-NameValueyy end")
+        texts = _read("dump: openExampleCaf\\u00e9-NameValueclose end")
 
         found = _one(_identifiers("ExampleCafé-NameValue"), texts)
 
@@ -156,87 +148,19 @@ class TestTheRunIsShownFromItsPart:
         assert "only inside a longer run of text, which is not shown here." in found.message
 
 
-class TestTheTwoAnswersAreSaidOnce:
-    def test_a_row_s_finding_states_its_fact_only(self) -> None:
-        texts = _read(json.dumps({"strings": ["xxExampleNoteFile-READ.txtyy"]}))
-
-        found = _one(_identifiers("ExampleNoteFile-READ.txt"), texts)
-
-        assert INSIDE_A_TOKEN_ENDS not in found.message
-
-    def test_the_question_says_the_two_answers_once_after_every_row(self) -> None:
-        texts = _read(
-            json.dumps(
-                {"strings": ["xxExampleNoteFile-READ.txtyy", "aaExampleUpdaterServiceMainbb"]}
-            )
-        )
-        payload = {
-            "identifiers": [
-                {"kind": "k", "value": "ExampleNoteFile-READ.txt", "evidence_refs": ["ev_0001"]},
-                {"kind": "k", "value": "ExampleUpdaterServiceMain", "evidence_refs": ["ev_0001"]},
-            ]
-        }
-
-        said = feedback_text(stated_value_violations(payload, texts))
-
-        assert said.count(INSIDE_A_TOKEN_ENDS) == 1
-        assert said.index(INSIDE_A_TOKEN_ENDS) > said.index("identifier 2 (")
-
-    def test_no_question_without_such_a_row_says_them(self) -> None:
-        said = feedback_text([Violation(code=STATED_VALUE_UNHELD_CODE, message="m")])
-
-        assert INSIDE_A_TOKEN_ENDS not in said
-
-
-class _RawLLM:
-    def __init__(self, *answers: str) -> None:
-        self._answers = list(answers)
-        self.sent: list[Any] = []
-
-    def with_structured_output(self, schema: type, **_: Any) -> Any:  # pragma: no cover
-        raise RuntimeError("structured output is unavailable")
-
-    async def ainvoke(self, messages: Any) -> Any:
-        self.sent.append(list(messages))
-        return SimpleNamespace(content=self._answers.pop(0))
-
-
 class TestTheCitationIsASet:
-    def test_a_row_kept_with_its_citations_reordered_was_asked(self) -> None:
-        from langchain_core.messages import HumanMessage
-
+    def test_the_finding_names_the_citation_in_one_order(self) -> None:
         texts = EntryTexts.from_ledger(
             [
-                _entry("ev_0001", json.dumps({"strings": ["xxExampleNoteFile-READ.txtyy"]})),
+                _entry("ev_0001", json.dumps({"strings": ["openExampleNoteFile-READ.txtclose"]})),
                 _entry("ev_0002", json.dumps({"strings": ["unrelated"]})),
             ]
         )
-        first = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0001", "ev_0002"))
-        retry = json.dumps(_identifiers("ExampleNoteFile-READ.txt", "ev_0002", "ev_0001"))
-        llm = _RawLLM(first, retry)
-        comp = ReportComposer(llm=llm, per_section_timeout=5)  # type: ignore[arg-type]
-        comp._entries = texts
-        comp._citable = ["ev_0001", "ev_0002"]
-        comp._report = MalwareReport(
-            identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)), verdict="Malware"
-        )
-        with patch(
-            "malspark.reporting.composer.structured_output_supported_for_llm", return_value=False
-        ):
-            asyncio.run(
-                comp._invoke(
-                    [HumanMessage(content="write it")],
-                    _HostIdentifiersOut,
-                    section="host_identifiers",
-                    validators=[lambda p: stated_value_violations(p, comp._entries)],
-                )
-            )
 
-        assert len(llm.sent) == 2
-        assert str(llm.sent[1][-1].content).count(INSIDE_A_TOKEN_ENDS) == 1
-        (row,) = comp.validation_tally.unresolved
-        assert row["code"] == STATED_VALUE_INSIDE_A_TOKEN_CODE
-        assert "asked" not in row
+        one = _one(_identifiers("ExampleNoteFile-READ.txt", "ev_0001", "ev_0002"), texts)
+        other = _one(_identifiers("ExampleNoteFile-READ.txt", "ev_0002", "ev_0001"), texts)
+
+        assert one.path == other.path == "identifiers.value:ev_0001,ev_0002"
 
 
 def _raw(text: str) -> EntryTexts:

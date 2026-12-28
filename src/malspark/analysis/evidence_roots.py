@@ -185,6 +185,13 @@ SIGNATURE_NAMES_NONE = (
 SIGNATURE_ITEM_UNREAD = (
     "no: the reading found no indicator row of the signature item in the answers it indexed"
 )
+# A signature item recorded with a part of its indicators and no word of whose
+# the others are, or with more processes than it names: what it lists does not
+# say which process the item is of.
+SIGNATURE_ITEM_CUT = (
+    "no: the answer lists a part of the indicators of {entry} and does not say which processes "
+    "the others name"
+)
 # An indicator row whose processes the report's process list does not settle:
 # an id the task does not list, or lists more than once.
 INDICATOR_UNSETTLED = (
@@ -582,6 +589,9 @@ class EntryRoots:
     by_word: dict[str, set[str]] = field(default_factory=dict)
     # The same names as written, for a statement naming one as an identifier.
     by_name: dict[str, set[str]] = field(default_factory=dict)
+    # Each signature's name as folded with the root its own row gives: the name
+    # stands on each of its indicators too, whose processes are other roots.
+    by_signature: dict[str, set[str]] = field(default_factory=dict)
     # The coordinate the entry's rows state a place in: ``offset`` for a
     # file offset (strings, YARA), ``address`` otherwise.
     coordinate: str = "address"
@@ -1070,8 +1080,8 @@ class _Joins:
     # Each id a process listing states, with the processes of that id in the
     # listing's order: a process item's repeat (``proc:87.2``) is the second.
     listed: dict[str, list[ProcessKey]] = field(default_factory=dict)
-    # A sandbox signature item's id to its indicator rows, as an answer holds them.
-    signature_items: dict[str, list[Any]] = field(default_factory=dict)
+    # A sandbox signature item's id to the item, as an answer holds it.
+    signature_items: dict[str, Mapping[str, Any]] = field(default_factory=dict)
     # Whether the run read a process listing a command line is joined against.
     listing_read: bool = False
 
@@ -1164,7 +1174,7 @@ def _joins(entries: Iterable[Any], files: _Files) -> _Joins:
         ):
             for row in _rows(data, "items"):
                 if isinstance(row.get("id"), str) and isinstance(row.get("indicators"), list):
-                    found.signature_items.setdefault(row["id"].lower(), row["indicators"])
+                    found.signature_items.setdefault(row["id"].lower(), row)
         if (
             _reader(entry) == "report_items"
             and isinstance(data, Mapping)
@@ -1223,12 +1233,18 @@ def _process_root(joins: _Joins, pid: Any, task: Any = "") -> str:
 
 
 def _indicator_roots(
-    found: EntryRoots, indicators: Iterable[Any], joins: _Joins, values: Iterable[Any] = ()
+    found: EntryRoots,
+    indicators: Iterable[Any],
+    joins: _Joins,
+    values: Iterable[Any] = (),
+    *,
+    by_image: bool = True,
 ) -> None:
     """Each indicator row's roots: the process that acted and the one acted on.
 
     A row naming processes the report does not settle gives none and says so;
     a row naming no process gives none either (``SIGNATURE_UNPLACED``).
+    ``by_image`` says whether a process's image names its root.
     """
     shared = list(values)
     for row in indicators:
@@ -1241,11 +1257,44 @@ def _indicator_roots(
             if (root := _process_root(joins, process.get("id"), task))
         ]
         for root, process in roots:
-            found.add(root, values=[*said, process.get("image")])
+            found.add(root, values=[*said, process.get("image")] if by_image else said)
         if roots:
             continue
         named = any(isinstance(row.get(key), Mapping) for key in ("process", "target"))
         found.unplace(INDICATOR_UNSETTLED if named else SIGNATURE_UNPLACED, values=said)
+
+
+def _item_indicator_roots(
+    found: EntryRoots, item: str, row: Mapping[str, Any], joins: _Joins, values: Iterable[Any]
+) -> None:
+    """The roots of every indicator the report states for a signature item, listed or not.
+
+    An item lists the head of its indicators and names the processes the others
+    name (``indicators_left_out``, ``SignatureIndicators.of_item``): each is a
+    root as a listed row's is. One recorded without those names does not say
+    whose the others are (:data:`SIGNATURE_ITEM_CUT`), nor does one that counts
+    more processes than it names (``processes_total``): an image it holds may
+    be one of theirs too, so only a process's number names a root there.
+    """
+    said = list(values)
+    every = True
+    rows = [one for one in row.get("indicators") or [] if isinstance(one, Mapping)]
+    rest = row.get("indicators_left_out")
+    if rows and isinstance(rest, Mapping):
+        held = rest.get("processes")
+        if not isinstance(held, list):
+            found.unplace(SIGNATURE_ITEM_CUT.format(entry=item), values=said)
+        else:
+            named = [one for one in held if isinstance(one, Mapping)]
+            rows += [{"task": one.get("task"), "process": one} for one in named]
+            rows += [{}] if rest.get("naming_no_process") else []
+            every = not rest.get("processes_total")
+    if not every:
+        images = [
+            process.get("image") for one in rows for process, _task in indicator_processes(one)
+        ]
+        found.unplace(SIGNATURE_ITEM_CUT.format(entry=item), values=images)
+    _indicator_roots(found, rows, joins, values=said, by_image=every)
 
 
 def _whole_network_answer(entry: Any) -> bool:
@@ -1312,11 +1361,11 @@ def _item_root(item: str, joins: _Joins) -> tuple[str, str]:
 
 def _signature_item_roots(item: str, joins: _Joins) -> EntryRoots | None:
     """The roots a signature item's indicator rows give, ``None`` where no answer holds them."""
-    indicators = joins.signature_items.get(item)
-    if not indicators:
+    row = joins.signature_items.get(item)
+    if row is None or not row.get("indicators"):
         return None
     found = EntryRoots()
-    _indicator_roots(found, indicators, joins, values=(item,))
+    _item_indicator_roots(found, item, row, joins, values=(item,))
     return found
 
 
@@ -1854,6 +1903,9 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
                     values=(name,),
                     techniques=found.techniques_of(row),
                 )
+                found.by_signature.setdefault(_fold(name), set()).add(
+                    found.named(signature_root(name))
+                )
         for path in _indicator_paths(entry):
             _indicator_roots(found, held_at_path(data, path), joins)
         if not found.roots:
@@ -1871,7 +1923,7 @@ def _read_entry(entry: Any, found: EntryRoots, joins: _Joins) -> EntryRoots:
             )
             indicators = row.get("indicators")
             if row.get("kind") == "signatures" and isinstance(indicators, list) and indicators:
-                _indicator_roots(found, indicators, joins, values=[item, *values])
+                _item_indicator_roots(found, item, row, joins, values=[item, *values])
                 continue
             label, reason = _item_root(item, joins)
             if label:
@@ -2022,7 +2074,9 @@ class RunRoots:
         strings row's ``match_offsets`` are offsets of that row's text.
         A quoted or backticked value or name, or a name written as an
         identifier in its own case, picks out a root only when that root
-        alone holds it; a prose word picks out nothing.
+        alone holds it; a prose word picks out nothing. A quoted name of a
+        signature the entry has a row of names that row, whatever processes the
+        indicators listed under it name.
         """
         hits: set[str] = set()
         reasons: dict[str, None] = {}
@@ -2055,6 +2109,9 @@ class RunRoots:
         if found.by_value or found.by_word or found.unplaced_values:
             for quoted in _quoted(text):
                 said = _fold(quoted)
+                if len(own_row := found.by_signature.get(said, set())) == 1:
+                    hits |= own_row
+                    continue
                 held = found.by_value.get(said, set()) | found.by_word.get(said, set())
                 unplaced = found.unplaced_values.get(said)
                 if len(held) == 1 and unplaced is None:

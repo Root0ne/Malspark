@@ -23,13 +23,14 @@ ARG SASQUATCH_RELEASE=sasquatch-v4.5.1-6
 ARG SASQUATCH_AMD64_DEB_SHA256=efbc92bd27594e01211e1b582f105a463a0017360a0746a93de3f283906ade95
 ARG SASQUATCH_ARM64_DEB_SHA256=28e57a4ff545da32a65c3e061ff8a51e5ebaa5d170985c49f0b3eef08923476e
 WORKDIR /opt/unblob
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) deb_arch=amd64 deb_sha256="${SASQUATCH_AMD64_DEB_SHA256}" ;; \
         arm64) deb_arch=arm64 deb_sha256="${SASQUATCH_ARM64_DEB_SHA256}" ;; \
         *) echo "sasquatch: no Debian package is pinned for ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
     esac && \
-    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'sasquatch.deb')" \
-        "https://github.com/onekey-sec/sasquatch/releases/download/${SASQUATCH_RELEASE}/sasquatch_1.0_${deb_arch}.deb" && \
+    python3 /tmp/fetch.py \
+        "https://github.com/onekey-sec/sasquatch/releases/download/${SASQUATCH_RELEASE}/sasquatch_1.0_${deb_arch}.deb" sasquatch.deb && \
     echo "${deb_sha256}  sasquatch.deb" | sha256sum -c - && \
     apt-get update && \
     apt-get install -y --no-install-recommends ./sasquatch.deb \

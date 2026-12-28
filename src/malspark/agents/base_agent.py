@@ -1307,14 +1307,16 @@ def _loop_binding(loop_model: Any, llm: Any) -> Any | None:
     """The model binding a loop's turns are sent through, where a turn's cap can be set on it.
 
     ``None`` when the loop runs on a model it could not bind itself, or on
-    one that takes no per-call output cap: a turn of such a loop cannot be
-    held, and the spend ceiling admits it only at its whole cap.
+    one that takes neither a per-call output cap nor a turn's admission. A
+    turn of a model that takes no cap cannot be held, and the spend ceiling
+    admits it only at its whole cap (:func:`_holds_a_turn`); its admission
+    still reaches the model list and the repeat behind it.
     """
     from langchain_core.runnables import RunnableBinding, RunnableSequence
 
     from malspark.llm.context_window import accepts_output_bound
 
-    if not accepts_output_bound(llm):
+    if not (accepts_output_bound(llm) or _takes_the_admission(llm)):
         return None
     first = loop_model.first if isinstance(loop_model, RunnableSequence) else loop_model
     if not isinstance(first, RunnableBinding) or not isinstance(first.kwargs, dict):
@@ -1322,18 +1324,32 @@ def _loop_binding(loop_model: Any, llm: Any) -> Any | None:
     return first
 
 
+def _takes_the_admission(llm: Any) -> bool:
+    """Whether a turn's own admission is handed to ``llm``: a model list, or one that asks again."""
+    from malspark.llm.fallback import FallbackChatModel
+    from malspark.llm.transient import takes_admission
+
+    return isinstance(llm, FallbackChatModel) or takes_admission(llm)
+
+
+def _holds_a_turn(binding: Any, llm: Any) -> bool:
+    """Whether a turn sent through ``binding`` can be held to an output cap of its own."""
+    from malspark.llm.context_window import accepts_output_bound
+
+    return binding is not None and accepts_output_bound(llm)
+
+
 def _hold_the_turn(binding: Any, llm: Any, held: int | None) -> None:
     """Set the next turn's output cap on the loop's binding: ``held``, or the model's own."""
     if binding is None:
         return
     from malspark.llm.context_window import output_bound_kwargs
-    from malspark.llm.fallback import ADMISSION_KEY, FallbackChatModel
-    from malspark.llm.transient import takes_admission
+    from malspark.llm.fallback import ADMISSION_KEY
 
     # The turn's own admission, for the model list that falls back in its
     # place and the model that asks again: a turn is called from another task
     # than the one that admitted it.
-    if isinstance(llm, FallbackChatModel) or takes_admission(llm):
+    if _takes_the_admission(llm):
         admission = current_admission()
         if admission is None:
             binding.kwargs.pop(ADMISSION_KEY, None)
@@ -4561,8 +4577,9 @@ def _repeatable_of(
     agent: Any, candidates: Sequence[LedgerEntry], later: Sequence[Any] = ()
 ) -> list[LedgerEntry]:
     """Of ``candidates``, those of a repeatable tool whose answer is settled and not stale."""
-    from malspark.agents.evidence_recorder import entry_server, holds_a_settled_answer
+    from malspark.agents.evidence_recorder import entry_server, settled_as_answered
 
+    counter = getattr(agent, "evidence_counter", None)
     try:
         repeatable = _repeatable_tools(agent)
     except Exception:  # noqa: BLE001 — no tool read is no tool seeded
@@ -4572,7 +4589,7 @@ def _repeatable_of(
     kept = [
         entry
         for entry in candidates
-        if (entry_server(entry), entry.tool) in repeatable and holds_a_settled_answer(entry)
+        if (entry_server(entry), entry.tool) in repeatable and settled_as_answered(entry, counter)
     ]
     if not kept:
         return []
@@ -4586,7 +4603,7 @@ def repeatable_earlier_entries(agent: Any, later: Sequence[Any] = ()) -> list[Le
     Of :func:`own_earlier_entries`, those of a tool the agent holds, on the
     same server, that its server marks read-only or its declaration marks
     read-only or idempotent (``tool_pinning.answers_again``), whose answer is
-    no failure (``evidence_recorder.holds_a_settled_answer``), and only while
+    no failure (``evidence_recorder.settled_as_answered``), and only while
     no call that is not read-only ran on the same server after the entry was
     recorded, by any agent of the run (:func:`_stale_after`): a rename or a
     patch makes a later decompile of that server's program a new question. A
@@ -4616,13 +4633,13 @@ def settled_chunk_entries(agent: Any, entries: Sequence[Any] | None) -> list[Any
 
     A call that failed is kept (it is seeded as a failure, one retry served).
     Of the others, an answer that is not settled (a pending sandbox poll, one
-    that carries a reason or an error; ``evidence_recorder.holds_a_settled_answer``)
+    that carries a reason or an error; ``evidence_recorder.settled_as_answered``)
     is left out, and so is a read-only call on a server a call that is not
     read-only ran on after it (a decompile before a rename): what either
     answered then is not what the tool answers now. Read once, newest first;
     linear. Never raises: with the tools unreadable, only the unsettled go.
     """
-    from malspark.agents.evidence_recorder import entry_server, holds_a_settled_answer
+    from malspark.agents.evidence_recorder import entry_server, settled_as_answered
     from malspark.agents.tool_pinning import answers_again, declared_source_of, server_of
     from malspark.schemas.evidence import call_was_made
 
@@ -4644,7 +4661,7 @@ def settled_chunk_entries(agent: Any, entries: Sequence[Any] | None) -> list[Any
         server = entry_server(entry)
         failed = not bool(getattr(entry, "ok", True))
         if not failed and (
-            not holds_a_settled_answer(entry)
+            not settled_as_answered(entry, getattr(agent, "evidence_counter", None))
             or (server in changed and _entry_reads_only(entry, server, repeatable))
         ):
             pass
@@ -7282,7 +7299,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 "loop turn",
                 sent,
                 slot=spend_slot,
-                holdable=held_binding is not None,
+                holdable=held_binding is not None and _holds_a_turn(held_binding, self.llm),
                 wait_s=ledger.seconds_left(),
             )
             if held_binding is not None:

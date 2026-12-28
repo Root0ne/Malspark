@@ -67,7 +67,6 @@ from malspark.reporting.renderers.stix_renderer import (
     ExtendedSTIXRenderer,
     exported_indicator_values,
     pattern_problem,
-    pattern_values,
     publishes,
     rule_values,
 )
@@ -418,13 +417,17 @@ def test_the_net_is_as_wide_as_it_says() -> None:
     assert len(CASES) == sum(len(PLACES[k]) for k, _v in VALUES.values()) * 16 * len(VERDICTS)
 
 
-def test_an_unquoted_hash_key_is_read_as_no_value_as_today() -> None:
-    """As it is (a registered follow-up): ``file:hashes.MD5`` names no value the reader reads.
+def test_an_unquoted_hash_key_names_the_digest_as_a_quoted_one_does() -> None:
+    """The digest gets the row and the question a digest under ``hashes.'MD5'`` gets."""
+    digest = "d" * 32
+    (plain,), (quoted,) = (
+        exported_indicator_values({"objects": [_indicator(0, f"[file:{path} = '{digest}']")]})
+        for path in ("hashes.MD5", "hashes.'MD5'")
+    )
 
-    Such an indicator is carried with nothing asked of the digest, and no row
-    or feed entry holds the digest.
-    """
-    pattern = f"[file:hashes.MD5 = '{'d' * 32}']"
-
-    assert pattern_values(pattern) == []
-    assert exported_indicator_values({"objects": [_indicator(0, pattern)]}) == []
+    assert (plain.kind, plain.value, plain.algorithm) == ("hash", digest, "MD5")
+    assert (plain.kind, plain.value, plain.algorithm) == (
+        quoted.kind,
+        quoted.value,
+        quoted.algorithm,
+    )

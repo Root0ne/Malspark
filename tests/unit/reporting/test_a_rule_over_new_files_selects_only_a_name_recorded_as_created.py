@@ -751,7 +751,7 @@ class TestTheSandboxSWords:
             server=None,
             output=json.dumps({"signatures": [{"name": "wrote_files"}], "indicators": indicators}),
         )
-        note, key = indicator_records([entry])
+        (note, key), _unread = indicator_records([entry])
 
         assert (note.file_acts, note.sample_process_tree) == (["changed", "created"], True)
         assert "file_acts" not in key.model_dump() and "sample_process_tree" not in key.model_dump()

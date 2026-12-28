@@ -16,3 +16,12 @@ def test_a_payload_with_no_size_states_none() -> None:
     assert _carved_line({"id": "r1", "type": "PE", "size": 0, "sha256": "ab"}) == (
         "r1 (PE, 0 bytes, sha256 ab)"
     )
+
+
+def test_a_payload_s_size_is_read_as_the_report_s_size_cells_read_it() -> None:
+    assert _carved_line({"id": "r1", "type": "PE", "size": " 4096 ", "sha256": "ab"}) == (
+        "r1 (PE, 4096 bytes, sha256 ab)"
+    )
+    assert _carved_line({"id": "r1", "type": "PE", "size": "12kB", "sha256": "ab"}) == (
+        "r1 (PE, `12kB`, sha256 ab)"
+    )

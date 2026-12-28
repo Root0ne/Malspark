@@ -65,8 +65,10 @@ def _rows(document: dict[str, Any], *, bare: bool = False) -> list[dict[str, Any
     signatures = sandbox_tools.sandbox_signatures(document, normalised_by=TRIAGE)
     if bare:
         signatures = copy.deepcopy(signatures)
-        for key in ("indicators", "indicators_left_out", "indicators_read"):
+        for key in ("indicators", "indicators_left_out", "indicators_read", "indicators_stated"):
             signatures.pop(key, None)
+        for row in signatures["signatures"]:
+            row.pop("sample_process_tree", None)
     views = [
         ("sandbox_processes", sandbox_tools.sandbox_processes(document, normalised_by=TRIAGE)),
         ("sandbox_signatures", signatures),
@@ -218,6 +220,8 @@ class TestTheItemReader:
             "signature": WPM,
             "left_out": 60 - SIGNATURE_INDICATORS_SHOWN,
             "offset": SIGNATURE_INDICATORS_SHOWN,
+            # Every one past those names the processes that are listed.
+            "processes": [],
         }
         assert "offset=" in item["indicators_read"]
 

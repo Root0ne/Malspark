@@ -57,6 +57,7 @@ FORMS = {
     "SIGNATURES_NONE": er.SIGNATURES_NONE,
     "SIGNATURE_NAMES_NONE": er.SIGNATURE_NAMES_NONE,
     "SIGNATURE_ITEM_UNREAD": er.SIGNATURE_ITEM_UNREAD,
+    "SIGNATURE_ITEM_CUT": er.SIGNATURE_ITEM_CUT,
     "ITEM_UNSETTLED": er.ITEM_UNSETTLED,
     "REPEAT_UNPLACED": er.REPEAT_UNPLACED,
 }
@@ -386,6 +387,7 @@ class TestEachFormCarriesOnlyItsOldValuesAndNamesNoTool:
             "SIGNATURES_NONE": set(),
             "SIGNATURE_NAMES_NONE": set(),
             "SIGNATURE_ITEM_UNREAD": set(),
+            "SIGNATURE_ITEM_CUT": {"entry"},
             "ITEM_UNSETTLED": {"item"},
             "REPEAT_UNPLACED": {"item"},
         }

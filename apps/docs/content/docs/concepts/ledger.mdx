@@ -1,6 +1,6 @@
 ---
 title: "Evidence ledger"
-description: "Every tool call a run makes is written down with a citable id, and every claim in the report points back to one."
+description: "Every tool call a run makes is written down with a citable id, and the report's findings cite those ids."
 ---
 
 The evidence ledger is the record of every tool call a run made. Each entry
@@ -82,12 +82,13 @@ agent's claims from the same run, as the stored findings hold it:
 `ev_0019` is the pack's FLOSS answer and `ev_0021` its decoded string blobs.
 The command lines the claim names are decoded strings in them.
 
-Code checks every citation. A claim may cite any entry of the run,
-whichever agent's call produced it. A claim that cites no entry, cites one that
-does not exist, or cites one whose answer does not hold the value the claim states
-is sent back to the analyst with a [validation code](/docs/concepts/validation/)
-such as `isr.ungrounded_technique` or `report.citation_wrong_entry`. The
-analyst gets a turn to fix it.
+A claim may cite any entry of the run, whichever agent's call produced it. One
+that cites nothing, an unknown entry or no entry for a technique goes back to
+the analyst with a [validation code](/docs/concepts/validation/) such as
+`isr.ungrounded_technique`. Whether the entry bears the claim out is for the
+other agents and the judge to weigh. In the report's own text, a value that
+stands in another entry than the cited one goes back to its writer as
+`report.citation_wrong_entry`.
 
 The report turns citations into numbered notes. Each note lists its entries,
 and the evidence bundle beside the report prints every entry the notes name.

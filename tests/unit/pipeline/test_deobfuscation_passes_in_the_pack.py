@@ -152,10 +152,12 @@ class TestTheConstantLine:
         entry = next(e for e in result.entries if e.tool == "find_crypto_constants")
         row = entry.structured["found"][0]
         assert row["capa"] == [{"rule": "hash data with CRC32", "at": hex(ROUTINE)}]
+        # The one answer of a rule matcher before the line, which holds the match.
+        (matched,) = (e for e in result.entries if triage_pack.kind_of(e) == triage_pack.RULE_KIND)
         line = _line(result, "find_crypto_constants")
         assert (
-            "CRC-32 generator polynomial, bit-reversed: agrees with capa at "
-            f"{hex(ROUTINE)} (hash data with CRC32)"
+            "CRC-32 generator polynomial, bit-reversed: agrees with capa in "
+            f"{matched.id} at {hex(ROUTINE)} (hash data with CRC32)"
         ) in line
         assert "0xedb88320" not in line
 

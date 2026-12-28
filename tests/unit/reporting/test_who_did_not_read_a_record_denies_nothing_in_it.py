@@ -4,13 +4,13 @@ A writer shown the processes of a run without their command lines wrote both tha
 not read for the section and that the act they show did not happen. The pair is asked about
 at the writer's own check, the denial to go and the sentence on the section's scope to stay.
 A wrong citation whose value stands in a row of the sample's process tree, beside a denial of
-that act, is asked about the denial as well. Every name, value and id here is made up.
+that act, is asked about the denial as well; where the cited entry holds the value inside a
+longer run, only the denial is asked about. Every name, value and id here is made up.
 """
 
 from __future__ import annotations
 
 import json
-from typing import Any
 
 import pytest
 
@@ -18,6 +18,7 @@ from malspark.pipeline.validation import (
     CITATION_WRONG_ENTRY_CODE,
     KEPT_WITH_A_FINDING,
     EntryTexts,
+    asked_in_this_mode,
     wrong_entry_citations,
 )
 from malspark.reporting.composer import ASKED_ON_A_PARSED_ANSWER
@@ -96,7 +97,7 @@ def test_a_kept_pair_keeps_the_section_and_is_asked_on_either_path() -> None:
     assert DENIAL_WITHOUT_READING_CODE in ASKED_ON_A_PARSED_ANSWER
 
 
-def _ledger(in_tree: bool) -> EntryTexts:
+def _ledger(in_tree: bool, cited: str) -> EntryTexts:
     rows = {
         "items": [
             {
@@ -110,7 +111,7 @@ def _ledger(in_tree: bool) -> EntryTexts:
     }
     return EntryTexts.from_ledger(
         [
-            LedgerEntry(id="ev_0001", tool="decompile", output="s = Add-IndexSkip -SkipFolderfmt;"),
+            LedgerEntry(id="ev_0001", tool="decompile", output=cited),
             LedgerEntry(id="ev_0002", tool="rows", output=json.dumps(rows), structured=rows),
         ]
     )
@@ -119,16 +120,26 @@ def _ledger(in_tree: bool) -> EntryTexts:
 STATED = "The routine holds the string 'Add-IndexSkip -SkipFolder' [ev_0001]."
 
 
-def _asked(body: str, in_tree: bool = True) -> Any:
-    (found,) = wrong_entry_citations({"body": body}, _ledger(in_tree), prose=("body",))
-    assert found.code == CITATION_WRONG_ENTRY_CODE
-    return f"{found.message} {found.shown}"
+ELSEWHERE = "s = OtherText;"
+IN_A_RUN = 's = "Add-IndexSkip -SkipFolderfmt";'
 
 
-def test_a_literal_found_in_the_sample_s_own_row_is_asked_about_the_denial() -> None:
-    said = _asked(f"{STATED} No execution of a skip change appears in the records.")
+def _asked(body: str, in_tree: bool = True, cited: str = ELSEWHERE) -> str:
+    found = asked_in_this_mode(
+        wrong_entry_citations({"body": body}, _ledger(in_tree, cited), prose=("body",))
+    )
+    assert {v.code for v in found} <= {CITATION_WRONG_ENTRY_CODE}
+    return " ".join(f"{v.message} {v.shown}" for v in found)
+
+
+@pytest.mark.parametrize("cited", [ELSEWHERE, IN_A_RUN])
+def test_a_literal_found_in_the_sample_s_own_row_is_asked_about_the_denial(cited: str) -> None:
+    said = _asked(f"{STATED} No execution of a skip change appears in the records.", cited=cited)
     assert "in a row of the sample's process tree, and the text denies the act" in said
     assert "Correct the denial" in said and "No execution of a skip change" in said
+    # The citation is asked about only where the cited entry holds the value in no form.
+    assert ("Cite an entry" in said) == (cited == ELSEWHERE)
+    assert ("not the citation alone" in said) == (cited == ELSEWHERE)
 
 
 @pytest.mark.parametrize(
@@ -141,7 +152,9 @@ def test_a_literal_found_in_the_sample_s_own_row_is_asked_about_the_denial() -> 
     ],
 )
 def test_nothing_is_added_where_no_such_row_or_denial_stands(body: str, in_tree: bool) -> None:
-    assert "denies the act" not in _asked(body, in_tree)
+    said = _asked(body, in_tree)
+    assert "Cite an entry" in said and "denies the act" not in said
+    assert _asked(body, in_tree, IN_A_RUN) == ""
 
 
 def test_the_readers_cost_what_their_text_is_long() -> None:

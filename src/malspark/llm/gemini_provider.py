@@ -294,7 +294,8 @@ def _bind_async_client_per_loop(built: Any) -> None:
     ):
         layout_not_recognised("gemini", "no _api_client with an async httpx client and its args")
         return
-    hold_connections(getattr(api_client, "_httpx_client", None))
+    address = getattr(getattr(api_client, "_http_options", None), "base_url", None)
+    hold_connections(getattr(api_client, "_httpx_client", None), address)
     original = api_client._async_httpx_client
     if original is None:
         # The google-auth path, which sends through aiohttp sessions the SDK
@@ -304,7 +305,7 @@ def _bind_async_client_per_loop(built: Any) -> None:
     build_class = type(original)
     try:
         api_client._async_httpx_client = loop_bound_async_client(
-            lambda: hold_connections(build_class(**args)), template=original
+            lambda: hold_connections(build_class(**args), address), template=original
         )
     except TypeError as exc:
         layout_not_recognised("gemini", str(exc))

@@ -37,7 +37,12 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.output_shortening import BOOKKEEPING_KEY, our_key_in
 from malspark.analysis import behaviour_code
 from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH, launch_ordered
-from malspark.analysis.pcap_summary import conversation_line, lists_asked, summary_text
+from malspark.analysis.pcap_summary import (
+    conversation_line,
+    lists_asked,
+    summary_text,
+    tls_name_lines,
+)
 from malspark.analysis.stated_absence import absences_of
 from malspark.analysis.technique_ids import (
     asserts_of_the_sample,
@@ -1603,7 +1608,7 @@ def _fitted_capture(data: dict[str, Any], ids: str) -> str:
     if _capture_fits(data, whole):
         return whole
     total = len(data["conversations"])
-    names = len(data.get("sni") or {})
+    names = len(tls_name_lines(data))
     beacons = list(data.get("beacons") or [])
     weight = {
         (row.get("dst"), row.get("dport"), row.get("proto")): at
@@ -1663,7 +1668,8 @@ def _pcap(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
 # (``CONSUMER_KINDS``). A batch of decompiled functions, or any answer listing
 # several functions' code, lands there one line per function
 # (``tool_kinds.function_parts``).
-_FUNCTION_CONSUMERS = ("ledger_report._FUNCTION_TOOLS", "ledger_report._FUNCTION_LIST_TOOLS")
+_FUNCTION_LISTING = "ledger_report._FUNCTION_LIST_TOOLS"
+_FUNCTION_CONSUMERS = ("ledger_report._FUNCTION_TOOLS", _FUNCTION_LISTING)
 
 
 # What a function's line says when the conversation had no room for the answer.
@@ -1710,7 +1716,7 @@ def _functions_examined(
         # never the tool's own name twice.
         label = (
             "function listing"
-            if tool_kinds.is_of(entry, "ledger_report._FUNCTION_LIST_TOOLS")
+            if tool_kinds.is_of(entry, _FUNCTION_LISTING)
             else "no address in the call"
         )
     if answer_not_shown(entry):
@@ -2473,6 +2479,8 @@ def _build_sections(
     published_techniques: frozenset[str] | None = None,
 ) -> list[EvidenceSection]:
     """:func:`build_sections`, each answer read once (``core.undeclared_tools.code_parts_read``)."""
+    from malspark.core.undeclared_tools import names_a_function
+
     acc = _Sections(merges)
     acc.launch_ordered = launch_ordered(ledger)
 
@@ -2491,6 +2499,17 @@ def _build_sections(
             continue
         if any(tool_kinds.is_of(entry, consumer) for consumer in _FUNCTION_CONSUMERS):
             _functions_examined(acc, entry, entry.structured, seen)
+            if (
+                tool_kinds.kind_was_read(entry)
+                and tool_kinds.is_of(entry, _FUNCTION_LISTING)
+                and not names_a_function(
+                    entry.output if entry.structured is None else entry.structured
+                )
+            ):
+                # No function can be read out of it: the platform may have read
+                # the kind wrongly, so the answer is drawn as one of no kind.
+                _fallback(acc, entry)
+                acc.show_embedded(entry)
             continue
         if tool_kinds.reads_code(entry, "ledger_report._FUNCTION_TOOLS"):
             # Code read as the kind a function's code is (a batch of decompiled

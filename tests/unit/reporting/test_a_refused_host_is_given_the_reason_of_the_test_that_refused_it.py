@@ -201,9 +201,9 @@ def _old_host_is_public(host: Any) -> bool:
     if not ne._is_emittable_domain(name) or ne.host_is_private_use(name):
         return False
     labels = name.split(".")
-    if not all(re.match(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$", label) for label in labels):
+    if not all(re.match(r"^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\Z", label) for label in labels):
         return False
-    return bool(re.match(r"^(?:[a-z]{2,}|xn--[a-z0-9-]+)$", labels[-1]))
+    return bool(re.match(r"^(?:[a-z]{2,}|xn--[a-z0-9-]+)\Z", labels[-1]))
 
 
 # Where the order of the tests matters (a second reading strips again), and the

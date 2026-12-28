@@ -20,13 +20,14 @@ ARG YARA_X_AMD64_BINARY_SHA256=a4b6fec172c813cdfc099a4a392939cfc2c555e9e7745fb4b
 ARG YARA_X_ARM64_TGZ_SHA256=8d56947d82c7959a65fd4a7327d339d326649f6208c01c9f7fe7fd249e61c66a
 ARG YARA_X_ARM64_BINARY_SHA256=bf811bde0a17afde24b731b567f64b854426ef7563990efffd2e19015401b0a4
 WORKDIR /opt/yara-x
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) triple=x86_64-unknown-linux-gnu tgz_sha256="${YARA_X_AMD64_TGZ_SHA256}" binary_sha256="${YARA_X_AMD64_BINARY_SHA256}" ;; \
         arm64) triple=aarch64-unknown-linux-gnu tgz_sha256="${YARA_X_ARM64_TGZ_SHA256}" binary_sha256="${YARA_X_ARM64_BINARY_SHA256}" ;; \
         *) echo "yara-x: no Linux build is pinned for ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
     esac && \
-    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'yara-x.tar.gz')" \
-        "https://github.com/VirusTotal/yara-x/releases/download/v${YARA_X_VERSION}/yara-x-v${YARA_X_VERSION}-${triple}.tar.gz" && \
+    python3 /tmp/fetch.py \
+        "https://github.com/VirusTotal/yara-x/releases/download/v${YARA_X_VERSION}/yara-x-v${YARA_X_VERSION}-${triple}.tar.gz" yara-x.tar.gz && \
     echo "${tgz_sha256}  yara-x.tar.gz" | sha256sum -c - && \
     python3 -c "import tarfile; tarfile.open('yara-x.tar.gz').extract('yr', '.', filter='data')" && \
     echo "${binary_sha256}  yr" | sha256sum -c - && \

@@ -16,8 +16,9 @@ ARG FLOSS_VERSION=3.1.1
 ARG FLOSS_ZIP_SHA256=40c05a869f34f7e2417b17ca290cc54bd3671ee1f0a2d9bd5103284c01a54666
 ARG FLOSS_BINARY_SHA256=d71b9ea4fe3b2de974dc1ae3c5d0f67569921bc118dcb02ed72e905a662411cb
 WORKDIR /opt/floss
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'floss.zip')" \
-        "https://github.com/mandiant/flare-floss/releases/download/v${FLOSS_VERSION}/floss-v${FLOSS_VERSION}-linux.zip" && \
+RUN --mount=type=bind,source=services/cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/mandiant/flare-floss/releases/download/v${FLOSS_VERSION}/floss-v${FLOSS_VERSION}-linux.zip" floss.zip && \
     echo "${FLOSS_ZIP_SHA256}  floss.zip" | sha256sum -c - && \
     python3 -c "import zipfile; zipfile.ZipFile('floss.zip').extract('floss', '.')" && \
     echo "${FLOSS_BINARY_SHA256}  floss" | sha256sum -c - && \
@@ -68,9 +69,10 @@ ARG CAPA_VERSION=9.4.0
 ARG CAPA_RULES_SHA256=273591b11737181b3bdaac18964f23627cf10c21c2b143fc9be88e4a33217669
 ARG CAPA_SDIST_SHA256=c4f421abac566e23657241e4ddc66119beb0caf5f082ee42d68b7c879ebb7fc6
 WORKDIR /opt/capa
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'rules.tar.gz'); urllib.request.urlretrieve(sys.argv[2], 'sdist.tar.gz')" \
-        "https://github.com/mandiant/capa-rules/archive/refs/tags/v${CAPA_VERSION}.tar.gz" \
-        "https://files.pythonhosted.org/packages/source/f/flare-capa/flare_capa-${CAPA_VERSION}.tar.gz" && \
+RUN --mount=type=bind,source=services/cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/mandiant/capa-rules/archive/refs/tags/v${CAPA_VERSION}.tar.gz" rules.tar.gz \
+        "https://files.pythonhosted.org/packages/source/f/flare-capa/flare_capa-${CAPA_VERSION}.tar.gz" sdist.tar.gz && \
     echo "${CAPA_RULES_SHA256}  rules.tar.gz" | sha256sum -c - && \
     echo "${CAPA_SDIST_SHA256}  sdist.tar.gz" | sha256sum -c - && \
     mkdir rules signatures && \
@@ -90,8 +92,9 @@ FROM python:3.13-slim@sha256:9d2e5553305c7c7b0097999bb17187c69b921ccd6bc9d40e4bb
 ARG SIGMA_REF=r2026-07-01
 ARG SIGMA_ARCHIVE_SHA256=c9be92eecb216941f681504eb5cf917598377bee665b344a0456e90093f8023d
 WORKDIR /opt/sigma
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], '/tmp/sigma.tar.gz')" \
-        "https://github.com/SigmaHQ/sigma/archive/refs/tags/${SIGMA_REF}.tar.gz" && \
+RUN --mount=type=bind,source=services/cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/SigmaHQ/sigma/archive/refs/tags/${SIGMA_REF}.tar.gz" /tmp/sigma.tar.gz && \
     echo "${SIGMA_ARCHIVE_SHA256}  /tmp/sigma.tar.gz" | sha256sum -c - && \
     tar -xzf /tmp/sigma.tar.gz -C /opt/sigma --strip-components=1 && \
     rm /tmp/sigma.tar.gz

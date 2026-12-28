@@ -378,6 +378,7 @@ _TACTIC_SECTIONS: dict[str, str] = {
     "TA0003": "persistence_detail",
     "TA0004": "evasion_antiforensics",
     "TA0005": "evasion_antiforensics",
+    "TA0112": "evasion_antiforensics",
     "TA0007": "discovery",
     "TA0010": "command_and_control",
     "TA0011": "command_and_control",
@@ -390,25 +391,20 @@ _LAYER_LABEL = re.compile(r"^\s*[\w.-]+:\s+")
 def statements_to_fold(report: MalwareReport) -> dict[str, list[dict[str, str]]]:
     """The analyst statements only the ATT&CK section holds, by the section that owns them.
 
-    The statements of a technique a rule matched only on names resolved at
-    runtime (the ones the analyst report's appendix prints where they name a
-    value printed nowhere else): each statement is given to one section, by its
+    The statements of a technique whose rules matched no import (the ones the
+    analyst report's appendix prints where they name a value printed nowhere
+    else): each statement is given to one section, by its
     technique's tactic, so the section states its facts once, in their place.
     """
-    from malspark.reporting.renderers.markdown import _is_mbc_id, _resolved_only, _tactic_key
+    from malspark.reporting.renderers.markdown import _is_mbc_id, _tactic_key, rules_on_no_import
 
     static = report.static
     hits = list(static.api_technique_hits) if static else []
-    by_tid: dict[str, list[dict[str, Any]]] = {}
-    for hit in hits:
-        by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(hit)
+    ruled = rules_on_no_import(hits)
     out: dict[str, list[dict[str, str]]] = {}
     seen: set[str] = set()
     for cell in sorted(report.capability_matrix, key=_tactic_key):
-        rules = by_tid.get(cell.technique_id) or []
-        if _is_mbc_id(cell.technique_id) or not rules:
-            continue
-        if not all(_resolved_only(hit) for hit in rules):
+        if _is_mbc_id(cell.technique_id) or cell.technique_id not in ruled:
             continue
         section = _TACTIC_SECTIONS.get(str(cell.tactic or "").upper(), _FOLD_DEFAULT)
         for statement in cell.statements:

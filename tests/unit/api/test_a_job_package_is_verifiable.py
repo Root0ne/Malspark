@@ -18,6 +18,7 @@ import tracemalloc
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from app.services import job_package, ledger_chain, run_export
 from app.worker.analysis_worker import _evidence_row
 from malspark.core.delivery_limits import SAMPLE_UPLOAD_MAX_BYTES
 from malspark.core.previous_name import PREVIOUS_NAME
+from malspark.reporting.ledger_projection import with_process_sides
 from malspark.reporting.models import DynamicBehavior, FileHashes, MalwareReport, SampleIdentity
 from malspark.schemas.evidence import LedgerEntry
 
@@ -1088,6 +1090,37 @@ def test_a_report_without_a_generation_time_is_dated_by_the_job(tmp_path: Path):
     manifest = _build(run, tmp_path / "c.tar.gz", key=None)
     absent = {a["part"]: a["reason"] for a in manifest["absent"]}
     assert "build's own clock" in absent["report_markdown"]
+
+
+def test_the_package_renders_the_report_as_it_is_served(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A tree stored before its processes stated their side states it in every rendering."""
+    run = _run(tmp_path / "run", dynamic=True)
+    stored = json.loads((run / "report.json").read_text())
+    child = {"pid": 30, "ppid": 20, "name": "cmd.exe", "command_line": "cmd.exe /c ver"}
+    stored["identity"]["file_name"] = "x.exe"
+    stored["dynamic"]["process_tree"] = [
+        {"pid": 20, "ppid": 4, "name": "x.exe", "children": [child]}
+    ]
+    (run / "report.json").write_text(json.dumps(stored))
+    given: dict[str, Any] = {}
+    for name in ("_markdown", "_bundle"):
+
+        def _kept(document: Any, *args: Any, _of: str = name, _real: Any = None) -> Any:
+            given[_of] = document
+            return _real(document, *args)
+
+        real = getattr(job_package, name)
+        monkeypatch.setattr(job_package, name, partial(_kept, _real=real))
+
+    _build(run, tmp_path / "a.tar.gz", key=None)
+
+    served = with_process_sides(stored)
+    assert served["dynamic"]["process_tree"][0]["sample_process_tree"] is True
+    assert given == {"_markdown": served, "_bundle": served}
+    # The run's own file is packed as it is stored.
+    assert json.loads(_members(tmp_path / "a.tar.gz")["run/report.json"]) == stored
 
 
 class _Result:

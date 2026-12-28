@@ -166,7 +166,7 @@ STORED_EXPORTS = {
 # count of the sandbox's network rows came to name their kinds; and when the validator's
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table; the STIX did not change.
-HAIKU4_RENDERS = ("77f9155d209cff7f", "ee3b5c2b10a00b25", "3d90ed8699ee10af")
+HAIKU4_RENDERS = ("94d0cc5705a1244c", "2b922c2379a18dfa", "3d90ed8699ee10af")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

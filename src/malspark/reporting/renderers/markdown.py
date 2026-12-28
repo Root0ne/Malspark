@@ -144,6 +144,7 @@ from malspark.reporting.models import (
     SandboxSignature,
     SignatureInfo,
     TechnicalSubsection,
+    TTPMapping,
     is_open_question_section,
     outcome_words,
     stated_family,
@@ -244,6 +245,7 @@ _TACTIC_ORDER: tuple[str, ...] = (
     "TA0003",
     "TA0004",
     "TA0005",
+    "TA0112",
     "TA0006",
     "TA0007",
     "TA0008",
@@ -984,7 +986,7 @@ class MarkdownRenderer:
         measured: list[str] = []
         if static is not None and static.sections:
             entropies = ", ".join(
-                f"{_code_span(ctx.plain(_one_line(sec.name)))} {sec.entropy:.2f}"
+                f"{_code_span(ctx.plain(str(sec.name)))} {sec.entropy:.2f}"
                 + (" [HIGH]" if sec.entropy > 7.0 else "")
                 for sec in _distinct(
                     static.sections, lambda s: (s.name, s.virtual_address, s.raw_offset)
@@ -1110,11 +1112,6 @@ class MarkdownRenderer:
                 cited = ", ".join(item.evidence_refs) or "no evidence cited"
                 cited += _row_mark(
                     "report.value_not_in_cited_entry", ctx.config_unheld.get(index + 1)
-                )
-                cited += _row_mark(
-                    _INSIDE_A_TOKEN_CODE,
-                    ctx.config_inside.get(index + 1),
-                    shown=index + 1 not in ctx.config_run_unshown,
                 )
                 cited += ctx.cited_row_mark(item)
                 value = ctx.cell(item.value) + ctx.publish_state(item.value)
@@ -1643,6 +1640,23 @@ class MarkdownRenderer:
                 )
             )
             lines.append("")
+        if static.api_capabilities_unlisted:
+            from malspark.tools.knowledge import NOT_LISTED
+
+            ordered = sorted(static.api_capabilities_unlisted.items(), key=lambda kv: -kv[1])
+            cited = _ids(
+                ctx.value(i, pipes=True) for i in static.api_capabilities_unlisted_evidence_ids
+            )
+            lines.append(
+                "**Capability profile of the names asked of the API catalogue that "
+                f"{NOT_LISTED}**"
+                + (f" ({cited})" if cited else "")
+                + ": "
+                + ", ".join(
+                    f"{ctx.value(_one_line(cat), pipes=True)} ×{count}" for cat, count in ordered
+                )
+            )
+            lines.append("")
 
         if static.export_rows or static.exports:
             lines.extend([_plain_heading("Exports"), ""])
@@ -1741,7 +1755,7 @@ class MarkdownRenderer:
             lines.extend(_directed_text_lines(report.directed_text, ctx))
 
         if static.pdb_path:
-            lines.extend([f"Debug PDB path: {_code_span(_one_line(static.pdb_path))}", ""])
+            lines.extend([f"Debug PDB path: {_code_span(str(static.pdb_path))}", ""])
         if static.obfuscation_indicators:
             lines.append(
                 "Obfuscation indicators: "
@@ -1801,6 +1815,9 @@ class MarkdownRenderer:
         ):
             rules_by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(hit)
         capability_ids = _capability_evidence_ids(report)
+        from malspark.extractors.capability_matrix import tactic_names
+
+        names = tactic_names(report)
         seen: set[str] = set()
         # The reasons this section shortens to fit, counted as each is cut.
         cuts = 0
@@ -1813,6 +1830,7 @@ class MarkdownRenderer:
                 ctx,
                 rules_by_tid.get(cell.technique_id, []),
                 capability_ids,
+                names,
             )
             cuts += cut
             lines.append(row)
@@ -1828,9 +1846,7 @@ class MarkdownRenderer:
             )
             lines.append(
                 _row(
-                    f"{mapping.tactic_name} ({mapping.tactic})"
-                    if mapping.tactic
-                    else mapping.tactic_name or "-",
+                    _tactic_cell(mapping, names) or "-",
                     tid,
                     mapping.technique_name,
                     _with_rules(procedure, folded),
@@ -1847,8 +1863,8 @@ class MarkdownRenderer:
         for tid, folded in rules_by_tid.items():
             if tid in seen:
                 continue
-            lines.append(_rule_only_row(tid, folded, mappings, capability_ids))
-        lines.extend(_resolved_only_lines(sorted(cells, key=_tactic_key), rules_by_tid, ctx))
+            lines.append(_rule_only_row(tid, folded, mappings, capability_ids, names))
+        lines.extend(_no_import_lines(sorted(cells, key=_tactic_key), rules_by_tid, ctx))
         if hits:
             lines.extend(["", _rule_match_note(report, cells, mappings, rules_by_tid, ctx)])
         held, cut = _not_published_lines(report, ctx)
@@ -1936,6 +1952,7 @@ class MarkdownRenderer:
                             # "the host of <url>": the URL is defanged too.
                             ctx.context(row),
                             f"recovered by {ctx.recovered(row)}" if row.recovered_by else "",
+                            _held_in(row),
                             _observed_cell(row.observed_in, ctx),
                         )
                         if part
@@ -2387,6 +2404,7 @@ class MarkdownRenderer:
             folded_rows,
             listed_findings,
             not_listed_clause,
+            recorded_only_findings,
             unresolved_total,
         )
 
@@ -2401,6 +2419,9 @@ class MarkdownRenderer:
         # it is listed after the count, marked, and not counted in it.
         answered = [row for row in others if row.get("answered")]
         others = [row for row in others if row not in answered]
+        # Nor is a finding nobody is ever asked about.
+        recorded = recorded_only_findings(others)
+        others = [row for row in others if row not in recorded]
         if validation:
             not_run = validation.get("not_run") or []
             # The advisory rows as one number, so a reader does not count the
@@ -2414,6 +2435,7 @@ class MarkdownRenderer:
                     if advisory_total
                     else ""
                 )
+                + (f"; recorded, not asked: {unresolved_total(recorded)}" if recorded else "")
                 + (f"; recorded, not listed: {not_listed}" if not_listed else "")
                 + (f"; checks that could not run: {', '.join(not_run)}" if not_run else "")
                 + "."
@@ -2428,16 +2450,19 @@ class MarkdownRenderer:
                         f"{_times(row)}: {_finding_text(row, ctx.plain)}"
                     )
                 )
-            for row in answered:
+            for row, mark in [
+                *((row, "answered") for row in answered),
+                *((row, "recorded, not asked") for row in recorded),
+            ]:
                 lines.append(
                     _item(
                         f"{_code_span(str(row.get('code', '')))} "
                         f"({ctx.value(str(row.get('agent', '')), pipes=True)})"
-                        " (answered)"
+                        f" ({mark})"
                         f"{_times(row)}: {_finding_text(row, ctx.plain)}"
                     )
                 )
-            if others or answered:
+            if others or answered or recorded:
                 lines.append("")
             # What a kept validation retry left out of an analyst's first
             # answer, and what became of each item when the analyst was asked.
@@ -3006,25 +3031,6 @@ class _Context:
         )
         self.identifier_unheld = _rows_named_in(
             self.unresolved, "report.value_not_in_cited_entry", "identifier"
-        )
-        # The rows whose value a cited entry holds only inside a longer run of
-        # text: recorded, never asked, and marked beside their evidence.
-        self.config_inside = _rows_named_in(
-            self.unresolved, _INSIDE_A_TOKEN_CODE, "configuration item"
-        )
-        self.identifier_inside = _rows_named_in(self.unresolved, _INSIDE_A_TOKEN_CODE, "identifier")
-        # Of those, the rows whose run the finding could not show.
-        from malspark.pipeline.validation import RUN_NOT_SHOWN
-
-        self.config_run_unshown = set(
-            _rows_named_in(
-                self.unresolved, _INSIDE_A_TOKEN_CODE, "configuration item", saying=RUN_NOT_SHOWN
-            )
-        )
-        self.identifier_run_unshown = set(
-            _rows_named_in(
-                self.unresolved, _INSIDE_A_TOKEN_CODE, "identifier", saying=RUN_NOT_SHOWN
-            )
         )
         # What the run knows about a sandbox, in four answers: it recorded
         # something; its tools were called and returned nothing; none was
@@ -4037,19 +4043,17 @@ def _named_in(rows: list[dict[str, Any]], code: str, pattern: str) -> set[str]:
     return found
 
 
-def _rows_named_in(
-    rows: list[dict[str, Any]], code: str, noun: str, *, saying: str = ""
-) -> dict[int, bool]:
+def _rows_named_in(rows: list[dict[str, Any]], code: str, noun: str) -> dict[int, bool]:
     """The row numbers the unresolved rows of one code name at their start, each with asked.
 
     ``identifier 3 (…)`` names one row; ``identifiers 3, 4, 9 are …`` names
     several. A row is asked where any finding naming it was (``"asked"`` not
-    ``"false"``). With ``saying``, only the findings whose words hold it.
+    ``"false"``).
     """
     pattern = re.compile(rf"^{re.escape(noun)}s? (\d+(?:, \d+)*)\b")
     found: dict[int, bool] = {}
     for row in rows:
-        if row.get("code") != code or saying not in str(row.get("message") or ""):
+        if row.get("code") != code:
             continue
         match = pattern.search(str(row.get("message") or ""))
         if match:
@@ -4080,37 +4084,14 @@ def _was_asked(row: dict[str, Any]) -> bool:
     return str(row.get("asked", "")).strip().lower() != "false"
 
 
-# A table row whose value a cited entry holds only inside a longer run of text
-# (``validation.STATED_VALUE_INSIDE_A_TOKEN_CODE``), what its mark says first,
-# and what it says of a row kept after the run was shown, in either report.
-_INSIDE_A_TOKEN_CODE = "report.value_inside_a_longer_token"
-_INSIDE_A_TOKEN_WORDS = "the cited entry holds this text inside a longer run"
-INSIDE_A_TOKEN_KEPT = f"{_INSIDE_A_TOKEN_WORDS}; kept after the run was shown"
-# What it says of a row kept where the finding could not show the run.
-INSIDE_A_TOKEN_KEPT_UNSHOWN = f"{_INSIDE_A_TOKEN_WORDS}; kept"
-
-
-def inside_a_token_kept(shown: bool) -> str:
-    """What a row kept after its inside-a-run question is marked by, as the run was shown."""
-    return INSIDE_A_TOKEN_KEPT if shown else INSIDE_A_TOKEN_KEPT_UNSHOWN
-
-
-def _row_mark(code: str, asked: bool | None, *, shown: bool = True) -> str:
+def _row_mark(code: str, asked: bool | None) -> str:
     """The mark a table row carries beside its evidence for one finding naming it, or ``""``.
 
     ``asked`` is ``None`` where no finding of ``code`` names the row. A finding
-    never put to the model says so. A value inside a longer run states that
-    fact first, then that it was kept after the run was shown, kept where the
-    finding could not show the run (``shown`` false), or not asked.
+    never put to the model says so.
     """
     if asked is None:
         return ""
-    if code == _INSIDE_A_TOKEN_CODE:
-        return (
-            f" ({inside_a_token_kept(shown)}: {code})"
-            if asked
-            else f" ({_INSIDE_A_TOKEN_WORDS}; not asked: {code})"
-        )
     return f" (unresolved: {code})" if asked else f" (unresolved, not asked: {code})"
 
 
@@ -5593,7 +5574,8 @@ def _escaped_keeping_spans(text: Any, meta: re.Pattern[str] = _INLINE_META_NO_PI
     (`` `cmd.exe` ``): each run of backticks closed by the next run of the same
     length is written by :func:`_code_span`, which no backtick inside it can
     close, and every other character of Markdown is escaped, an unpaired
-    backtick included. Not defanged: the caller's defanger reads it after.
+    backtick included. A line ending inside a span is where its writer wrapped
+    the line: the space Markdown shows for it. Not defanged: the caller's defanger reads it after.
     Each run's partner is found by one reading from the end.
     """
     raw = str(text or "")
@@ -5614,9 +5596,10 @@ def _escaped_keeping_spans(text: Any, meta: re.Pattern[str] = _INLINE_META_NO_PI
         if closer is None:
             index += 1
             continue
+        held = _span_content(raw[runs[index][1] : runs[closer][0]])
         out += [
             meta.sub(r"\\\1", raw[at : runs[index][0]]),
-            _code_span(_span_content(raw[runs[index][1] : runs[closer][0]])),
+            _code_span(_LINE_ENDING.sub(" ", held)),
         ]
         at = runs[closer][1]
         index = closer + 1
@@ -5718,10 +5701,10 @@ def _code_span(text: str) -> str:
 
     A value holding a backtick closed a one-backtick span and let what
     followed render as Markdown, a live link included. A line ending inside
-    it is the space a reader shows for it, so no line of the value opens a
-    block.
+    it is written ``\\n``, as the triage pack writes it, so two lines never
+    read as one and no line of the value opens a block.
     """
-    text = _LINE_ENDING.sub(" ", text)
+    text = _LINE_ENDING.sub(r"\\n", text)
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     if not longest:
         return f"`{text}`"
@@ -6189,7 +6172,12 @@ def _title_heading(title: str) -> str:
 
 def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """The claims in force whose code the body does not name, each whole, with what it lacks."""
-    from malspark.reporting.claim_coverage import COVERAGE_RULE, carried_sentence, claim_label
+    from malspark.reporting.claim_coverage import (
+        COVERAGE_RULE,
+        carried_sentence,
+        claim_label,
+        counted_not_printed,
+    )
     from malspark.schemas.isr_models import retry_added_marker, with_beside_note
 
     rows = list(getattr(report, "claims_not_discussed", None) or [])
@@ -6197,17 +6185,14 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
         return []
     lines = ["", _subheading("13.1", CLAIMS_NOT_DISCUSSED_TITLE, MEASURED), "", COVERAGE_RULE, ""]
     # A claim a revision carried forward unwritten is counted per analyst,
-    # not listed: each is in the run summary and the evidence bundle.
+    # not listed: the JSON report holds each whole.
     carried: dict[str, list[int]] = {}
     earlier: dict[str, int] = {}
     contested: dict[str, int] = {}
     listed = []
     for row in rows:
-        since = getattr(row, "carried_since_round", None)
-        # One a further turn left as it was (round 0) is listed: no revision
-        # passed over it.
-        if isinstance(since, int) and not isinstance(since, bool) and since > 0:
-            carried.setdefault(row.agent, []).append(since)
+        if counted_not_printed(row):
+            carried.setdefault(row.agent, []).append(row.carried_since_round)
             earlier[row.agent] = earlier.get(row.agent, 0) + bool(row.carried_beside)
             contested[row.agent] = contested.get(row.agent, 0) + bool(row.carried_contested_by)
         else:
@@ -6226,8 +6211,8 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "
                 f"carried forward unwritten by a revision (from round {min(rounds)}){beside} "
-                f"{'is' if len(rounds) == 1 else 'are'} not discussed in the body; each is "
-                "listed in the evidence bundle."
+                f"{'is' if len(rounds) == 1 else 'are'} not discussed in the body; the "
+                f"JSON report holds {'it' if len(rounds) == 1 else 'each'} whole."
             )
         )
     for row in listed:
@@ -6730,6 +6715,17 @@ def _ids(ids: Iterable[Any]) -> str:
     return ", ".join(_one_line(i) for i in ids if str(i).strip())
 
 
+def _held_in(row: ConsolidatedIOC) -> str:
+    """The entries a published row of the IOC table names that its other cells do not."""
+    from malspark.reporting.renderers.stix_renderer import publishes
+
+    if not publishes(row.published):
+        return ""
+    said = set(_ids_in([row.published or "", row.recovered_by, row.context]))
+    listed = _ids(i for i in row.evidence_ids if i not in said)
+    return f"held in {listed}" if listed else ""
+
+
 def _cite(ids: Iterable[str]) -> str:
     listed = _ids(ids)
     return f"[{listed}]" if listed else _NO_CITATION
@@ -6932,9 +6928,9 @@ def _ransomware_block(ta: Any, ctx: _Context, *, ransomware: bool) -> str:
     if note is not None and (note.filename or note.verbatim_content or note.sections):
         lines.extend(["Ransom note:", ""])
         if note.filename:
-            lines.extend([f"Filename: {_code_span(_one_line(note.filename))}", ""])
+            lines.extend([f"Filename: {_code_span(str(note.filename))}", ""])
         if note.company_id_hash:
-            lines.extend([f"Victim/company ID: {_code_span(_one_line(note.company_id_hash))}", ""])
+            lines.extend([f"Victim/company ID: {_code_span(str(note.company_id_hash))}", ""])
         if note.verbatim_content:
             # Fenced, not inlined: note text routinely contains markdown
             # characters and onion URLs, and the verbatim wording is what
@@ -7261,18 +7257,13 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
         cited = ", ".join(item.evidence_refs) or "no evidence cited"
         cited += _row_mark("report.identifier_uncited", ctx.identifier_findings.get(index + 1))
         cited += _row_mark("report.value_not_in_cited_entry", ctx.identifier_unheld.get(index + 1))
-        cited += _row_mark(
-            _INSIDE_A_TOKEN_CODE,
-            ctx.identifier_inside.get(index + 1),
-            shown=index + 1 not in ctx.identifier_run_unshown,
-        )
         cited += ctx.cited_row_mark(item)
         value = values[index]
         where = published(value)
         lines.append(
             _row(
                 ctx.cell(item.kind),
-                _code_span(ctx.plain(_one_line(value)))
+                _code_span(ctx.plain(str(value or "")))
                 + (f" (published in the {where} table)" if where else "")
                 + ctx.publish_state(value),
                 ctx.cell(item.purpose)
@@ -7289,7 +7280,7 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
             "",
             "_Read out of this run's evidence by the report model and cited to the entries it "
             "names. A value is exported only where the IOC table of this section publishes it: "
-            "a row the platform found whole in an entry it cites, of a kind the export carries, "
+            "a row the platform found in an entry it cites, of a kind the export carries, "
             "created or written by the sample, and not a value every host holds, is published "
             "there as stated by the analysis; Published gives the answer for each row. The "
             "export and `/iocs` carry the IOC table's published rows._",
@@ -7446,18 +7437,16 @@ def _finding_technique(row: dict[str, Any]) -> str:
 def _rule_labels(asserted: list[str], rules: list[dict[str, Any]]) -> dict[str, str]:
     """The label the ATT&CK table prints beside each deterministic source of a technique's
     row, by source, in the row's order: the sources that asserted it and the sources of the
-    rule hits folded into it, ``rule match``, or the runtime-only label for a source all of
-    whose hits matched only names resolved at runtime."""
-    rule_sources = [str(hit.get("source") or "rule") for hit in rules]
-    runtime_only = {
-        str(hit.get("source") or "rule")
-        for hit in rules
-        if _resolved_only(hit)
-        and all(_resolved_only(h) for h in rules if h.get("source") == hit.get("source"))
-    }
+    rule hits folded into it, ``rule match``, or for a source all of whose hits matched no
+    import the label that says so (:func:`_no_import_label`)."""
+    by_source: dict[str, list[dict[str, Any]]] = {}
+    for hit in rules:
+        by_source.setdefault(str(hit.get("source") or "rule"), []).append(hit)
     return {
-        source: RESOLVED_ONLY_RULE_LABEL if source in runtime_only else "rule match"
-        for source in dict.fromkeys(asserted + rule_sources)
+        source: _no_import_label(by_source[source])
+        if source in by_source and all(map(_no_import, by_source[source]))
+        else "rule match"
+        for source in dict.fromkeys([*asserted, *by_source])
     }
 
 
@@ -7480,6 +7469,7 @@ def _attack_row(
     ctx: _Context,
     rules: list[dict[str, Any]],
     capability_ids: list[str],
+    names: Mapping[str, str],
 ) -> tuple[str, int]:
     """A technique's row of the ATT&CK table, and how many cuts its status makes to fit
     (:func:`judge_reasons.status_cuts`, :func:`judge_reasons.reasons_cut`)."""
@@ -7491,7 +7481,7 @@ def _attack_row(
     # Every producer that named the technique, each once: the rules that
     # asserted it, the analysts that claimed it, and the matrix's own layers —
     # the judge's verdict among them — which the corroboration does not count.
-    # A rule that matched only names resolved at runtime says so in its label.
+    # A rule that matched no import says so in its label.
     # Each producer's name is a tool's or the operator's text, by the inline rule.
     named = [
         f"{ctx.value(source)} ({label})" for source, label in _rule_labels(asserted, rules).items()
@@ -7553,7 +7543,7 @@ def _attack_row(
     observed = _technique_mark_cell(mapping, ctx)
     if observed:
         status += f"; {observed}"
-    tactic = f"{cell.tactic_name} ({cell.tactic})" if cell.tactic else cell.tactic_name
+    tactic = _tactic_cell(cell, names)
     # The statement whole: a table cell wraps, it is never cut.
     procedure = ctx.cell(str(cell.evidence[0])) if cell.evidence else "-"
     return (
@@ -7602,8 +7592,8 @@ def _rule_words(hit: dict[str, Any]) -> str:
     )
     rule = _inline_safe(str(hit.get("rule") or hit.get("name") or "").strip(), pipes=False)
     # A capability-rule tool names the namespace a rule lives in; the knowledge table names the
-    # imports its rule matched, and the names it matched that the run resolved
-    # at runtime from stored values apart from them: those are not imports.
+    # imports its rule matched, and apart from them the names it matched that the run
+    # resolved at runtime from stored values or that the import table does not list.
     where = f"namespace {matched}" if _capability_rule_hit(hit) else _matched_names(hit)
     source = _inline_safe(hit.get("source") or "rule", pipes=False)
     said = (f"rule {rule} ({source}), " if rule else "") + where
@@ -7619,11 +7609,44 @@ RESOLVED_ONLY_RULE_LABEL = (
 )
 
 
-def _resolved_only(hit: dict[str, Any]) -> bool:
-    """Whether a knowledge-table rule matched only names resolved at runtime."""
+def _no_import(hit: dict[str, Any]) -> bool:
+    """Whether a knowledge-table rule matched no import: only names resolved at runtime or
+    names the import table does not list."""
     matched = [str(a) for a in (hit.get("matched_apis") or [])]
-    resolved = {str(a) for a in (hit.get("resolved_apis") or [])}
-    return bool(matched) and all(name in resolved for name in matched)
+    apart = {str(a) for key in ("resolved_apis", "unlisted_apis") for a in (hit.get(key) or [])}
+    return bool(matched) and all(name in apart for name in matched)
+
+
+def rules_on_no_import(hits: Iterable[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """The rule hits of each technique whose rules all matched no import, by technique."""
+    by_tid: dict[str, list[dict[str, Any]]] = {}
+    for hit in hits:
+        by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(hit)
+    return {tid: rules for tid, rules in by_tid.items() if all(map(_no_import, rules))}
+
+
+def names_apart(hits: Iterable[dict[str, Any]], resolved: str) -> str:
+    """The names that are no import ``hits`` matched, in words: "names …", each class once.
+    ``resolved`` is what the names resolved at runtime are called."""
+    from malspark.tools.knowledge import NOT_LISTED
+
+    hits = list(hits)
+    said = [f"names {resolved}"] if any(hit.get("resolved_apis") for hit in hits) else []
+    if any(hit.get("unlisted_apis") for hit in hits):
+        said.append(f"names {NOT_LISTED}")
+    return " and ".join(said)
+
+
+def _no_import_label(hits: list[dict[str, Any]]) -> str:
+    """The label of a source all of whose ``hits`` matched no import."""
+    from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
+
+    if not any(hit.get("unlisted_apis") for hit in hits):
+        return RESOLVED_ONLY_RULE_LABEL
+    return (
+        f"rule match on no import, only on {names_apart(hits, RESOLVED_AT_RUNTIME)}; "
+        "not counted as corroboration"
+    )
 
 
 def _corroborated_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
@@ -7706,7 +7729,7 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
 def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
     """``, corroborated`` for a row two analyst layers named, or ``""``.
 
-    A technique a rule matched only on runtime-resolved names has its analysts'
+    A technique whose rules matched no import has its analysts'
     statements listed under the table; its row points there, so a reader of the
     row alone does not take the word for more than a count of layers.
 
@@ -7729,7 +7752,7 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
         if identical
         else ""
     )
-    listed = rules and all(_resolved_only(hit) for hit in rules)
+    listed = rules and all(map(_no_import, rules))
     said = support_words(
         str(getattr(mapping, "support", "") or ""),
         getattr(mapping, "source_kinds", None),
@@ -7775,25 +7798,32 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
     return f", corroborated ({'; '.join(parts)})"
 
 
-def _resolved_only_lines(
+def _no_import_lines(
     cells: list[Any], rules_by_tid: dict[str, list[dict[str, Any]]], ctx: Any
 ) -> list[str]:
-    """For each technique a rule matched only on runtime-resolved names, the analysts' words.
+    """For each technique whose rules matched no import, the analysts' words.
 
     The statements naming the technique, verbatim and by analyst, so a reader
     weighs whether any says the sample does it; nothing here reads them.
     """
+    from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
+
     lines: list[str] = []
+    ruled = {
+        cell.technique_id: hits
+        for cell in cells
+        if (hits := rules_by_tid.get(cell.technique_id)) and all(map(_no_import, hits))
+    }
+    names = names_apart([hit for hits in ruled.values() for hit in hits], RESOLVED_AT_RUNTIME)
     for cell in cells:
-        hits = rules_by_tid.get(cell.technique_id) or []
-        if not hits or not all(_resolved_only(hit) for hit in hits):
+        if cell.technique_id not in ruled:
             continue
         said = list(getattr(cell, "statements", None) or [])
         if not lines:
             lines.extend(
                 [
                     "",
-                    "**Techniques a rule matched only on names resolved at runtime from hashes** "
+                    f"**Techniques a rule matched only on {names}** "
                     "(the match is not counted as corroboration; each analyst statement naming "
                     "the technique follows, verbatim):",
                     "",
@@ -7807,20 +7837,28 @@ def _resolved_only_lines(
 
 
 def _matched_names(hit: dict[str, Any]) -> str:
-    """What a knowledge-table rule matched: its imports, and its names resolved at runtime."""
-    from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
+    """What a knowledge-table rule matched: its imports, its names resolved at runtime and
+    its names the import table does not list."""
+    from malspark.tools.knowledge import NOT_LISTED, RESOLVED_AT_RUNTIME
 
     matched = [str(a) for a in (hit.get("matched_apis") or [])]
-    at_runtime = [a for a in matched if a in {str(r) for r in (hit.get("resolved_apis") or [])}]
-    imported = [a for a in matched if a not in at_runtime]
-    if not at_runtime:
-        return f"imports {_quoted_names(imported)}"
-    if not imported:
+    resolved = {str(a) for a in (hit.get("resolved_apis") or [])}
+    unlisted = {str(a) for a in (hit.get("unlisted_apis") or [])} - resolved
+    at_runtime = [a for a in matched if a in resolved]
+    not_listed = [a for a in matched if a in unlisted]
+    imported = [a for a in matched if a not in resolved | unlisted]
+    if at_runtime and not imported and not not_listed:
         return f"matched only names {RESOLVED_AT_RUNTIME}, no import: {_quoted_names(at_runtime)}"
-    return (
-        f"imports {_quoted_names(imported)}; names {RESOLVED_AT_RUNTIME} "
-        f"{_quoted_names(at_runtime)}"
-    )
+    if not_listed and not imported and not at_runtime:
+        return f"matched no import, only names {NOT_LISTED}: {_quoted_names(not_listed)}"
+    said = [
+        f"imports {_quoted_names(imported)}" if imported or not matched else "matched no import"
+    ]
+    if at_runtime:
+        said.append(f"names {RESOLVED_AT_RUNTIME} {_quoted_names(at_runtime)}")
+    if not_listed:
+        said.append(f"names {NOT_LISTED}: {_quoted_names(not_listed)}")
+    return "; ".join(said)
 
 
 def _quoted_names(names: list[str]) -> str:
@@ -7847,7 +7885,11 @@ def _rule_ids(rules: list[dict[str, Any]], capability_ids: list[str]) -> list[st
 
 
 def _rule_only_row(
-    tid: str, rules: list[dict[str, Any]], mappings: dict[str, Any], capability_ids: list[str]
+    tid: str,
+    rules: list[dict[str, Any]],
+    mappings: dict[str, Any],
+    capability_ids: list[str],
+    names: Mapping[str, str],
 ) -> str:
     """A technique only rules named, one row, with the catalogue's tactic and name.
 
@@ -7855,7 +7897,7 @@ def _rule_only_row(
     are the sample's own bytes, and a crafted import table carrying a pipe or a
     newline would otherwise reshape a table a human reads to make a call.
     """
-    tactic, name = _catalogue_names(tid)
+    tactic, name = _catalogue_names(tid, names)
     status = (
         "published"
         if tid in mappings
@@ -7880,8 +7922,18 @@ def _rule_only_row(
     )
 
 
-def _catalogue_names(tid: str) -> tuple[str, str]:
-    """``("<tactic> (<TA id>)", "<technique name>")`` for an id, from the vendored table."""
+def _tactic_cell(row: CapabilityCell | TTPMapping, names: Mapping[str, str]) -> str:
+    """``<tactic> (<TA id>)`` for a row, under the report's one name for the tactic."""
+    if not row.tactic:
+        return row.tactic_name
+    return f"{names.get(row.tactic, row.tactic_name)} ({row.tactic})"
+
+
+def _catalogue_names(tid: str, names: Mapping[str, str]) -> tuple[str, str]:
+    """``("<tactic> (<TA id>)", "<technique name>")`` for an id, from the vendored table.
+
+    The tactic is written under the report's own name for it (``names``).
+    """
     try:
         from malspark.extractors.capability_matrix import _resolve_tactic, _resolve_technique_meta
 
@@ -7889,7 +7941,7 @@ def _catalogue_names(tid: str) -> tuple[str, str]:
         tactic_id, tactic_name = _resolve_tactic(slug, domain)
     except Exception:  # noqa: BLE001 — a catalogue lookup degrades to "not recorded"
         return "not recorded", "not recorded"
-    tactic = f"{tactic_name} ({tactic_id})" if tactic_id else "not recorded"
+    tactic = f"{names.get(tactic_id, tactic_name)} ({tactic_id})" if tactic_id else "not recorded"
     return tactic, (name if name and name != tid else "not recorded")
 
 
@@ -7986,7 +8038,10 @@ def _rule_match_note(
     ``pipeline:`` only where a source cell prints one. "with no sandbox" is said only of the
     rules that fired over the binary, whose names and base rates the Procedure cell
     carries: a capability-rule tool's over its code, the knowledge table's over its imports,
-    or over names it resolved at runtime where each of its hits matched only those."""
+    or over names it resolved at runtime where each of its hits matched only those, and over
+    names the import table does not list where a hit matched one."""
+    from malspark.tools.knowledge import NOT_LISTED
+
     corroboration = (report.run_summary or {}).get("corroboration") or {}
     marked: dict[str, None] = {}
     layers: list[str] = []
@@ -8020,15 +8075,13 @@ def _rule_match_note(
     over: list[str] = []
     if any(_capability_rule_hit(hit) for hit in hits):
         over.append(f"{_capability_owner(report)} over its code")
-    imports = [hit for hit in others if not _resolved_only(hit)]
-    if imports and len(imports) < len(others):
-        over.append("the knowledge table's over its imports and over names resolved at runtime")
-    elif others:
-        over.append(
-            "the knowledge table's over its imports"
-            if imports
-            else "the knowledge table's over names resolved at runtime"
-        )
+    looked = ["its imports"] if not all(map(_no_import, others)) else []
+    if any(_no_import(hit) and hit.get("resolved_apis") for hit in others):
+        looked.append("names resolved at runtime")
+    if any(hit.get("unlisted_apis") for hit in others):
+        looked.append(f"names {NOT_LISTED}")
+    if looked:
+        over.append(f"the knowledge table's over {' and over '.join(looked)}")
     capped = ", at most four a row," if any(len(f) > 4 for f in rules_by_tid.values()) else ""
     return (
         f"{lead} The Procedure cell names the rules that fired over the binary{capped} with no "
@@ -8163,7 +8216,7 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     second list is every other process below a root with a command line.
 
     Each process is placed as the export places it
-    (``sandbox_report.process_placement``): by its own place in the listing,
+    (``sandbox_report.placement_by_task``): by its own place in its task's listing,
     never by its pid, so two processes that carry one pid are each placed by
     their own lineage, and one with no recorded pid by its own facts and its
     parent.
@@ -8180,12 +8233,12 @@ def _commands_by_place(
     from malspark.schemas.sandbox_report import (
         PLACED_IN_TREE,
         PLACED_UNSETTLED,
-        process_placement,
+        placement_by_task,
     )
 
     dynamic = report.dynamic
     roots = distinct_processes(dynamic.process_tree if dynamic else [])
-    placed = process_placement(
+    placed = placement_by_task(
         roots, str(report.identity.file_name or ""), str(report.identity.hashes.sha256 or "")
     )
     in_tree = {id(node) for node, where in placed if where == PLACED_IN_TREE}
@@ -8349,7 +8402,7 @@ def _evidence_rows(
                 if at in spans and str(cell) and str(cell) not in plain:
                     whole = write(str(cell))
                     shown = _truncate(whole, CELL_WIDTH) if listings else whole
-                    cells.append(_code_span(_one_line(shown)))
+                    cells.append(_code_span(shown))
                 else:
                     whole = _emphasis_escaped(write(_escaped(cell)))
                     shown = _truncate_escaped(whole, CELL_WIDTH) if listings else whole
@@ -8991,8 +9044,9 @@ def _observed_requests(
 ) -> tuple[str, list[str]]:
     """Whose the requests the sandbox observed are, for the line above them, and their table.
 
-    The guest's own system makes requests beside the sample's, so a row names
-    who made it unless the line above says it for all of them. The sample's
+    The guest's own system makes requests beside the sample's, so a row says
+    who made it, or that this is not established, unless the line above says it
+    for all of them. The sample's
     own come first, then those whose maker is not established, the ones to an
     address the sample's tree reached before the rest: a long list of others
     leaves none of them out.

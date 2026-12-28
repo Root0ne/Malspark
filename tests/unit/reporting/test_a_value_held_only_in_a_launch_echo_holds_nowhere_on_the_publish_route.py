@@ -86,6 +86,16 @@ class TestThePublishRoute:
             f"2 (`{LAUNCH}`), which the request for that detonation supplied"
         )
 
+    def test_a_run_in_a_later_cited_entry_leaves_the_launch_text_s_finding(self) -> None:
+        # The second entry holds the folder only inside a longer run: the launch text
+        # is a reason of its own, so the row stands on neither entry.
+        ledger = _ledger(holder=static("ev_0001", {"strings": [f"pool{FOLDER}pool"]}))
+        (row,) = with_held_in(
+            [stated("folder", FOLDER, "ev_0020", "ev_0001")], EntryTexts.from_ledger(ledger)
+        )
+        assert (row.held_in, row.held_inside) == ([], None)
+        assert row.unheld_as == f"{ONLY_IN_ITS_LAUNCH}:d2"
+
     def test_a_holding_outside_the_launch_echo_stands(self) -> None:
         ledger = _ledger(written=(f"{FOLDER}\\readme.txt",))
         (row,) = with_held_in([stated("folder", FOLDER, "ev_0023")], EntryTexts.from_ledger(ledger))

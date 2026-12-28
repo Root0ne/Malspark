@@ -20,7 +20,7 @@ def pcap_summary(path: str, packet_limit: Any = None) -> dict[str, Any]:
     The whole capture unless ``packet_limit`` asks for fewer packets, and the
     answer says how many packets were read and how many the capture holds —
     a head of a capture read as the whole of it is how a beacon disappears.
-    The facts (``protocols``, ``conversations``, ``sni``, ``beacons``) are
+    The facts (``protocols``, ``conversations``, ``sni``, ``sni_in_part``, ``beacons``) are
     what the triage pack renders its line from. An answer with no packet says
     under ``unread`` why none was read, unless the capture was read whole and
     holds none.

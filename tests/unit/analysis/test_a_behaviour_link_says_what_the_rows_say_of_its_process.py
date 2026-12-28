@@ -214,21 +214,22 @@ PATH = "/x"
 
 
 def _publish_rule_of_the_url(report: dict[str, Any]) -> str | None:
-    """The publish rule's sentence for the request's URL, which its host's row decides."""
+    """The publish rule's sentence for the request's URL."""
     network = ledger_projection.network_from_sandbox_report(report, None)
     held = MalwareReport.model_construct(network=network)
     return sr.sandbox_row_kwargs(held, "url", URL).get("unattributed")
 
 
 class TestAValueAtAnAddressTakesTheAddressRow:
-    """A URL whose host is an address, and a request's path or agent at one, take its row."""
+    """A URL whose host is an address, and a request's path or agent at one, take its row where
+    the request's own records name no process."""
 
     @pytest.mark.parametrize(
         ("request_row", "value"),
         [({"uri": URL}, URL), ({"host": ADDRESS, "uri": PATH}, PATH)],
         ids=["url", "path"],
     )
-    def test_an_unlisted_request_to_an_address_not_put_on_it_is_not_attributed(
+    def test_an_unlisted_process_s_request_is_its_own_whatever_its_address_s_row_says(
         self, request_row: dict[str, Any], value: str
     ) -> None:
         report = _network(
@@ -236,12 +237,11 @@ class TestAValueAtAnAddressTakesTheAddressRow:
             tcp=[{"dst": ADDRESS, **UNLISTED_ROW}, {"dst": ADDRESS}],
         )
         answer = bc.link_behaviour_to_code(report, None, _strings_of(value, ADDRESS))
-        assert _publish_rule_of_the_url(report) == UNLISTED_AND_NONE
+        said = str(_publish_rule_of_the_url(report))
+        assert "requests" in said and UNLISTED_WORDS in said
         assert _capture_words(report, ADDRESS) == UNLISTED_AND_NONE
-        assert _link(answer, value)["attribution"] == bc.NOT_ATTRIBUTED
+        assert _link(answer, value)["attribution"] == said
         assert _link(answer, ADDRESS)["attribution"] == bc.NOT_ATTRIBUTED
-        line, _cells = _line_and_cells(answer)
-        assert UNLISTED_WORDS not in line
 
     @pytest.mark.parametrize(
         ("request_row", "value"),
@@ -261,11 +261,12 @@ class TestAValueAtAnAddressTakesTheAddressRow:
         assert _link(answer, value)["attribution"] == said
         assert _link(answer, ADDRESS)["attribution"] == said
 
-    def test_an_address_with_no_row_puts_nothing_on_an_unlisted_process(self) -> None:
+    def test_a_request_to_an_address_with_no_row_is_read_by_its_own_record(self) -> None:
         report = _network(http=[{"uri": URL, "dst": ADDRESS, **UNLISTED_ROW}])
         answer = bc.link_behaviour_to_code(report, None, _strings_of(URL, ADDRESS))
-        assert _publish_rule_of_the_url(report) is None
-        assert _link(answer, URL)["attribution"] == bc.NOT_ATTRIBUTED
+        said = str(_publish_rule_of_the_url(report))
+        assert UNLISTED_WORDS in said
+        assert _link(answer, URL)["attribution"] == said
         assert _link(answer, ADDRESS)["attribution"] == bc.NOT_ATTRIBUTED
 
     def test_an_address_with_no_row_is_not_read_by_a_request_to_a_name(self) -> None:
@@ -317,13 +318,16 @@ class TestAValueAtAnAddressTakesTheAddressRow:
         answer = bc.link_behaviour_to_code(report, None, _strings_of("/p"))
         assert _link(answer, "/p")["attribution"].endswith(expected)
 
-    def test_the_rule_s_decisions_key_the_url_by_its_address_row(self) -> None:
+    @pytest.mark.parametrize(("own", "said"), [(UNLISTED_ROW, True), ({}, False)])
+    def test_the_rule_s_decisions_read_the_request_before_its_address_row(
+        self, own: dict[str, Any], said: bool
+    ) -> None:
         report = _network(
-            http=[{"uri": URL, "dst": ADDRESS, **UNLISTED_ROW}],
+            http=[{"uri": URL, "dst": ADDRESS, **own}],
             tcp=[{"dst": ADDRESS, **UNLISTED_ROW}, {"dst": ADDRESS}],
         )
         network = ledger_projection.network_from_sandbox_report(report, None)
-        assert ("url", URL) not in sr.unlisted_reasons(network)
+        assert (("url", URL) in sr.unlisted_reasons(network)) is said
 
 
 class TestThePublishRuleIsUnchanged:

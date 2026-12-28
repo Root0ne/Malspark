@@ -161,6 +161,59 @@ class TestTheOrder:
             assert rest["offset"] == listed.get(rest["signature"], 0)
 
 
+class TestEverySignatureIsGivenOneBeforeAnyIsGivenTwo:
+    """The room is shared: a signature that states many leaves the others their first."""
+
+    # Pairings the room cannot hold, and signatures whose indicators rank after them.
+    MANY = [
+        {"type": "call", "pid": 1000, "call": {"api": f"A{n}", "arguments": {"p": "v" * 40}}}
+        for n in range(600)
+    ]
+
+    def _crowded(self, others: int = 12) -> dict[str, Any]:
+        late = [
+            {"name": f"late{n}", "data": [{"type": "ioc", "ioc": f"{n}-{m}"} for m in range(4)]}
+            for n in range(others)
+        ]
+        return _cape([{"name": "many", "data": self.MANY}, *late])
+
+    def test_each_has_its_first_listed_where_the_room_holds_one_of_each(self) -> None:
+        answer = sandbox_signatures(self._crowded(), normalised_by=CAPE)
+        listed = [one["signature"] for one in answer["indicators"]]
+        assert set(listed) == {"many", *(f"late{n}" for n in range(12))}
+        assert all(listed.count(f"late{n}") == 1 for n in range(12))
+        assert len(json.dumps(answer)) <= SIGNATURE_ANSWER_CHARS
+
+    def test_what_is_listed_is_still_the_head_of_each_order_and_the_rest_is_counted(self) -> None:
+        answer = sandbox_signatures(self._crowded(), normalised_by=CAPE)
+        listed = [one["signature"] for one in answer["indicators"]]
+        for rest in answer["indicators_left_out"]:
+            assert rest["offset"] == listed.count(rest["signature"])
+            assert (
+                rest["left_out"] + rest["offset"] == answer["indicators_stated"][rest["signature"]]
+            )
+        # The groups keep their order: the pairings and the acts of one process, then the rest.
+        assert listed == sorted(listed, key=lambda name: name != "many")
+
+    def test_where_every_indicator_fits_the_order_is_the_one_across_the_signatures(self) -> None:
+        call = {"type": "call", "pid": 1000}
+        report = _cape(
+            [
+                {
+                    "name": "a",
+                    "data": [{"type": "ioc", "ioc": "x"}, {**call, "call": {"api": "A"}}],
+                },
+                {
+                    "name": "b",
+                    "data": [{**call, "call": {"api": "B"}}, {"type": "ioc", "ioc": "y"}],
+                },
+            ]
+        )
+        answer = sandbox_signatures(report, normalised_by=CAPE)
+        assert [one["signature"] for one in answer["indicators"]] == ["a", "b", "a", "b"]
+        assert "indicators_left_out" not in answer
+
+
 class TestOneBudget:
     def test_the_answer_stays_within_the_budget(self) -> None:
         answer = sandbox_signatures(_large(), normalised_by=CAPE)
@@ -363,6 +416,7 @@ class TestTheLiveReport:
         assert [row.pop("sample_process_tree", None) for row in answer["signatures"]].count(True)
         for row in answer["signatures"]:
             row.pop("act_of", None)
+            row.pop("in_tree_as", None)
         assert json.dumps(answer["signatures"]) == json.dumps(
             sandbox_signatures(document)["signatures"]
         )
@@ -490,7 +544,7 @@ class TestEveryBound:
         page = sandbox_signatures(report, normalised_by=CAPE, signature=written)
         assert page["matched"] == 1 and page["indicators"][0]["signature"] == written
 
-    def test_past_an_indicator_that_does_not_fit_none_is_listed(self) -> None:
+    def test_a_first_that_does_not_fit_keeps_no_other_signature_out(self) -> None:
         # The first signature's one indicator is long; the next signature's are short.
         long = [{"pid": 1000, "description": "w" * 250, "a": "v" * 250, "b": "v" * 250}]
         short = [{"pid": 1000, "description": f"s{i}"} for i in range(20)]
@@ -504,7 +558,12 @@ class TestEveryBound:
         # Room for some of the short ones, not for the long one before them.
         answer = sandbox_signatures(report, normalised_by=CAPE, room=bare + 1200)
         assert answer["indicators_stated"] == {"long": 1, "short": 20}
-        assert "indicators" not in answer and "indicators_left_out" not in answer
+        listed = answer["indicators"]
+        assert 1 < len(listed) < 20 and {one["signature"] for one in listed} == {"short"}
+        assert answer["indicators_left_out"] == [
+            {"signature": "long", "left_out": 1, "offset": 0},
+            {"signature": "short", "left_out": 20 - len(listed), "offset": len(listed)},
+        ]
 
     def test_where_nothing_is_left_out_no_read_line_is_kept(self) -> None:
         answer = sandbox_signatures(_large(2, 2), normalised_by=CAPE)

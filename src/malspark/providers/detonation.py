@@ -15,6 +15,7 @@ are the first detonation's, copied from its record as before.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -176,6 +177,20 @@ def report_facts(run: Any, *, detonated: bool) -> dict[str, Any]:
     facts["detonated"] = bool(detonated)
     facts["report_parts"] = [dict(part) for part in getattr(run, "report_parts", None) or ()]
     return facts
+
+
+def later_reports(container: Any) -> list[DetonationRecord]:
+    """The job's further detonations that returned a report, in their order."""
+    records = getattr(container, "detonations", None) or ()
+    return [r for r in records if r.ordinal > 1 and r.reported]
+
+
+def reports_at_hand(
+    report: Any, normalised_by: Any, later: Iterable[DetonationRecord] | None = None
+) -> list[DetonationRecord]:
+    """Each detonation whose whole report is at hand: the job's own ``report``, then ``later``."""
+    own = DetonationRecord(report=report, normalised_by=normalised_by)
+    return [*([own] if isinstance(report, dict) and report else []), *(later or ())]
 
 
 # What a sandbox reader answers for a detonation selector it cannot read.

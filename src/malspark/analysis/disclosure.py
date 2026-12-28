@@ -2369,7 +2369,7 @@ def _nothing_sentence(record: Mapping[str, Any], code: Callable[[str], str]) -> 
 
 
 # What the analyst report's limitations say after what left this machine (T-719).
-LEFT_THE_MACHINE_RECORD = "The full record of what left this machine is in the bundle."
+LEFT_THE_MACHINE_RECORD = "All the run recorded of what left this machine is in the bundle."
 
 
 # Each part of the record whose rows say where a thing went, and its writer (T-719).
@@ -2429,9 +2429,9 @@ def left_the_machine(record: Any, code: Callable[[str], str] = _code) -> str:
     :func:`disclosure_lines` gives it (a submission without its launch arguments); a kind
     whose destination the record cannot tell, named with its count as "destination not
     recorded"; what the enrichment job asked and whether tracing sent the run's prompts out;
-    and that the full record is in the bundle. ``""`` where the record places nothing outside
-    this machine. Hosts, kinds and counts only, as the record holds them: never a credential,
-    a query, a prompt or a file's content (T-719)."""
+    and that all the run recorded of it is in the bundle. ``""`` where the record places
+    nothing outside this machine. Hosts, kinds and counts only, as the record holds
+    them: never a credential, a query, a prompt or a file's content (T-719)."""
     if not isinstance(record, Mapping) or "models" not in record or record.get("nothing_left"):
         return ""
     lines: list[str] = []

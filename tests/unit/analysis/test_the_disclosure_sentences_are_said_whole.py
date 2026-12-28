@@ -706,7 +706,9 @@ def test_a_kind_whose_destination_is_not_recorded_is_named_with_its_count() -> N
 
 
 def test_what_left_this_machine_is_one_run_of_sentences_ending_on_the_bundle() -> None:
-    assert LEFT_THE_MACHINE_RECORD == "The full record of what left this machine is in the bundle."
+    assert LEFT_THE_MACHINE_RECORD == (
+        "All the run recorded of what left this machine is in the bundle."
+    )
     record = {
         "models": [{**REMOTE, "calls": 2}, {**LOCAL, "calls": 5}],
         "servers": [{**REMOTE, "source": "mcp:far", "calls": 1}],
@@ -718,8 +720,8 @@ def test_what_left_this_machine_is_one_run_of_sentences_ending_on_the_bundle() -
         "step it stopped in may not be recorded, so it cannot be said that nothing left this "
         "machine. Model prompts: `far.example` (outside this machine) received 2 calls. Tool "
         "calls: tool server `far` at `far.example` (outside this machine): 1 call. Tracing of "
-        "every prompt and answer: count not recorded, destination not recorded. The full record "
-        "of what left this machine is in the bundle."
+        "every prompt and answer: count not recorded, destination not recorded. All the run "
+        "recorded of what left this machine is in the bundle."
     )
     assert left_the_machine({"models": [{**LOCAL, "calls": 5}]}) == ""
     assert left_the_machine({**record, "nothing_left": True}) == ""

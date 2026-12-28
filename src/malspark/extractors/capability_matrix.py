@@ -41,7 +41,8 @@ read.
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping, Sequence
+from collections import Counter, defaultdict
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
@@ -58,7 +59,7 @@ from malspark.extractors.act_rows import (
     ReadCode,
     refusal_finding,
 )
-from malspark.reporting.models import CapabilityCell, TTPMapping
+from malspark.reporting.models import CapabilityCell, MalwareReport, TTPMapping
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -93,10 +94,10 @@ from malspark.schemas.stix_models import (
 # Fallback MITRE ATT&CK Enterprise tactic catalogue. Used only when the
 # vendored tactic catalogue is unavailable. ``kill_chain_phases`` in the STIX
 # bundle uses the slug form ("stealth"); we map each slug to the canonical TA-id
-# and the human-readable name. Since v19 the bundle files TA0005 under
-# ``stealth`` and the new TA0112 under ``defense-impairment``; the pre-v19
-# ``defense-evasion`` slug stays for ids a stored run carries from an older
-# release, and every TA0005 slug keeps the one pinned display name.
+# and the name the release that files techniques under that slug gives it.
+# Since v19 the bundle files TA0005 under ``stealth`` and the new TA0112 under
+# ``defense-impairment``; the pre-v19 ``defense-evasion`` slug stays for ids a
+# stored run carries from an older release, under that release's name.
 _TACTIC_TABLE: tuple[tuple[str, str, str], ...] = (
     ("TA0043", "reconnaissance", "Reconnaissance"),
     ("TA0042", "resource-development", "Resource Development"),
@@ -105,7 +106,7 @@ _TACTIC_TABLE: tuple[tuple[str, str, str], ...] = (
     ("TA0003", "persistence", "Persistence"),
     ("TA0004", "privilege-escalation", "Privilege Escalation"),
     ("TA0005", "defense-evasion", "Defense Evasion"),
-    ("TA0005", "stealth", "Defense Evasion"),
+    ("TA0005", "stealth", "Stealth"),
     ("TA0112", "defense-impairment", "Defense Impairment"),
     ("TA0006", "credential-access", "Credential Access"),
     ("TA0007", "discovery", "Discovery"),
@@ -120,21 +121,24 @@ _TACTIC_BY_SLUG: dict[str, tuple[str, str]] = {
     slug: (tid, name) for tid, slug, name in _TACTIC_TABLE
 }
 
-# Canonical Enterprise tactic name per TA-id. Used to pin the display name even
-# when the live ATT&CK bundle renames a tactic (v19 relabelled TA0005
-# "Defense Evasion" -> "Stealth"). The frontend pins the same table.
+# The fallback table's name per TA-id: the newer slug's, which stands after the
+# older one. The console holds the same names for a row that carries only an id.
 _TACTIC_NAME_BY_ID: dict[str, str] = {tid: name for tid, _slug, name in _TACTIC_TABLE}
+
+# The name a report without ``MalwareReport.tactic_names`` was written with for a
+# tactic only its rule rows are under, where it is not the catalogue's.
+_TACTIC_NAMES_BEFORE_RECORDED: dict[str, str] = {"TA0005": "Defense Evasion"}
 
 
 def tactic_order(domain: str = "enterprise") -> tuple[tuple[str, str], ...]:
     """A domain's tactics as ``(tactic_id, name)``, in the ATT&CK matrix's column order.
 
     The order is the column positions the vendored tactic catalogue carries,
-    which the ATT&CK update script writes from the bundle's own matrix; the
-    name is pinned as :func:`_resolve_tactic` pins it. A tactic the catalogue
-    gives no position is not in the tuple, and a catalogue with none (or none
-    readable) gives an empty one: no order is made up here, and the inlined
-    fallback table orders nothing. A new tuple on every call.
+    which the ATT&CK update script writes from the bundle's own matrix, and the
+    name is the catalogue's. A tactic the catalogue gives no position is not in
+    the tuple, and a catalogue with none (or none readable) gives an empty one:
+    no order is made up here, and the inlined fallback table orders nothing. A
+    new tuple on every call.
     """
     from malspark.memory import attck_loader
 
@@ -151,9 +155,55 @@ def tactic_order(domain: str = "enterprise") -> tuple[tuple[str, str], ...]:
         if held is None or column.position < held[0]:
             placed[column.tactic_id] = (column.position, column.name)
     return tuple(
-        (tid, _TACTIC_NAME_BY_ID.get(tid, name))
+        (tid, name or _TACTIC_NAME_BY_ID.get(tid, ""))
         for tid, (_position, name) in sorted(placed.items(), key=lambda item: item[1][0])
     )
+
+
+def _written_tactic_names(rows: Iterable[CapabilityCell | TTPMapping]) -> dict[str, str]:
+    """``{tactic_id: name}`` as ``rows`` write it, the first row that names an id deciding."""
+    names: dict[str, str] = {}
+    for row in rows:
+        name = row.tactic_name.strip()
+        if row.tactic and name and name != row.tactic:
+            names.setdefault(row.tactic, name)
+    return names
+
+
+def tactic_names(report: MalwareReport) -> dict[str, str]:
+    """``{tactic_id: name}`` for every surface of one report: one name per tactic.
+
+    The name the report's own rows carry, so a stored report keeps the one it
+    was written with when a later release renames the tactic. A tactic no row
+    is under (a technique only rules named) has the name recorded beside the
+    rows (``MalwareReport.tactic_names``); one whose rows carry the id alone has
+    the catalogue's.
+    """
+    from malspark.memory import attck_loader
+
+    names = dict(_TACTIC_NAME_BY_ID)
+    try:
+        for columns in attck_loader._technique_table()[1].values():
+            names.update({c.tactic_id: c.name for c in columns.values() if c.tactic_id and c.name})
+    except Exception as exc:  # noqa: BLE001 — a catalogue read degrades, never raises
+        logger.debug("capability_matrix: no tactic catalogue (%s)", exc)
+    rows: list[CapabilityCell | TTPMapping] = [*report.capability_matrix, *report.ttp_mappings]
+    under = {row.tactic for row in rows}
+    recorded = report.tactic_names or _TACTIC_NAMES_BEFORE_RECORDED
+    names.update({tid: name for tid, name in recorded.items() if tid not in under})
+    names.update(_written_tactic_names(rows))
+    return names
+
+
+def rule_tactic_names(technique_ids: Iterable[str]) -> dict[str, str]:
+    """``{tactic_id: name}`` of the catalogue for the tactics ``technique_ids`` are under."""
+    names: dict[str, str] = {}
+    for tid in technique_ids:
+        (_name, slug), domain = _resolve_technique_meta(tid)
+        tactic_id, tactic_name = _resolve_tactic(slug, domain)
+        if tactic_id:
+            names.setdefault(tactic_id, tactic_name)
+    return names
 
 
 def build_capability_matrix(
@@ -495,6 +545,12 @@ def build_capability_matrix(
 
     cells.sort(key=lambda c: -1.0 if c.confidence is None else c.confidence, reverse=True)
     mappings.sort(key=lambda m: -1.0 if m.confidence is None else m.confidence, reverse=True)
+    # One name per tactic in one report, also where an id of an older release
+    # brings that release's name.
+    written = _written_tactic_names(cells)
+    published: list[CapabilityCell | TTPMapping] = [*cells, *mappings]
+    for named in published:
+        named.tactic_name = written.get(named.tactic, named.tactic_name)
     logger.info("capability_matrix: %d cells, %d ttp mappings", len(cells), len(mappings))
     return cells, mappings
 
@@ -575,6 +631,61 @@ def repeats(later: str, earlier: str) -> bool:
     return len(a & b) / min(len(a), len(b)) >= REPEATED_WORDS_SHARE
 
 
+def _words_missing_at_most(count: int) -> int:
+    """How many of ``count`` words a statement that repeats another of as many may lack."""
+    missing = int(count * (1 - REPEATED_WORDS_SHARE)) + 1
+    while (count - missing) / count < REPEATED_WORDS_SHARE:
+        missing -= 1
+    return missing
+
+
+class _KeptStatements:
+    """The statements kept so far, asked whether another :func:`repeats` one of them.
+
+    Two statements repeat each other where the shorter one (by its distinct
+    words) lacks at most a tenth of its words in the other, a statement inside
+    another word for word included. So of any few more of its words than that
+    the other holds at least one, and a statement is compared only with those
+    that hold one of its rarest words, or whose rarest it holds. The answer is
+    the one a comparison with each gives.
+    """
+
+    def __init__(self, statements: Iterable[str]) -> None:
+        self._held_by: Counter[str] = Counter()
+        for text in statements:
+            self._held_by.update(set(text.split()))
+        self._kept: list[frozenset[str]] = []
+        self._same: set[frozenset[str]] = set()
+        # The kept statements by each word they hold, and by each of their rarest.
+        self._by_word: dict[str, list[int]] = defaultdict(list)
+        self._by_rarest: dict[str, list[int]] = defaultdict(list)
+
+    def _rarest(self, words: frozenset[str]) -> list[str]:
+        ranked = sorted(words, key=lambda word: (self._held_by[word], word))
+        return ranked[: _words_missing_at_most(len(words)) + 1]
+
+    def keep_unless_repeated(self, text: str) -> bool:
+        """Whether ``text`` repeats no kept statement; it is then kept too."""
+        words = frozenset(text.split())
+        if words in self._same:
+            return False
+        rarest = self._rarest(words)
+        near = {at for word in rarest for at in self._by_word.get(word, ())}
+        near.update(at for word in words for at in self._by_rarest.get(word, ()))
+        for at in near:
+            other = self._kept[at]
+            if len(words & other) / min(len(words), len(other)) >= REPEATED_WORDS_SHARE:
+                return False
+        at = len(self._kept)
+        self._kept.append(words)
+        self._same.add(words)
+        for word in words:
+            self._by_word[word].append(at)
+        for word in rarest:
+            self._by_rarest[word].append(at)
+        return True
+
+
 def independent_statements(statements: Sequence[tuple[str, str]]) -> tuple[list[str], int]:
     """The layers that said something of their own, and how many statements repeated one.
 
@@ -593,23 +704,24 @@ def independent_statements(statements: Sequence[tuple[str, str]]) -> tuple[list[
     the repeats are a function of the set of statements alone, a chain of
     equal-length near-copies included. The credited layers are
     returned in the order they first wrote. The judge is not a layer here: it
-    read the analysts.
+    read the analysts. A statement is compared with the kept ones that share a
+    rare word with it (:class:`_KeptStatements`), so many statements that each
+    name something of their own cost time in step with their number.
     """
     written = [
         (index, str(layer), key)
         for index, (layer, text) in enumerate(statements)
         if str(layer) != _JUDGE_SOURCE and (key := normalised_statement(text))
     ]
-    kept: list[str] = []
+    kept = _KeptStatements(key for _index, _layer, key in written)
     credited: set[str] = set()
     identical = 0
     for _index, layer, key in sorted(
         written, key=lambda row: (-len(row[2].split()), row[2], row[1])
     ):
-        if any(repeats(key, longer) for longer in kept):
+        if not kept.keep_unless_repeated(key):
             identical += 1
             continue
-        kept.append(key)
         credited.add(layer)
     order = list(dict.fromkeys(layer for _index, layer, _key in written))
     return [layer for layer in order if layer in credited], identical
@@ -1295,13 +1407,10 @@ def _resolve_technique_meta(tid: str) -> tuple[tuple[str, str], str]:
 def _resolve_tactic(tactic_slug: str, domain: str = "") -> tuple[str, str]:
     """Resolve a kill-chain slug to ``(tactic_id, tactic_name)``.
 
-    The vendored table's tactic catalogue answers, then the *display name* is
-    pinned to the canonical Enterprise label for known TA-ids. A v19+ release
-    renamed TA0005 "Defense Evasion" to "Stealth", which leaked into the
-    markdown export / ``ttp_mappings`` and contradicted the frontend's
-    "Defense Evasion"; pinning keeps every surface consistent. Falls back to
-    the inlined ``_TACTIC_BY_SLUG`` table when the vendored catalogue cannot be
-    read.
+    The vendored table's tactic catalogue answers, with the name that release
+    gives the tactic. Falls back to the inlined ``_TACTIC_BY_SLUG`` table for a
+    slug only an older release has, under that release's name, and when the
+    vendored catalogue cannot be read.
     """
     if not tactic_slug:
         return "", ""
@@ -1313,7 +1422,7 @@ def _resolve_tactic(tactic_slug: str, domain: str = "") -> tuple[str, str]:
         logger.debug("capability_matrix: no tactic catalogue for %s (%s)", tactic_slug, exc)
         tactic = None
     if tactic is not None and tactic.tactic_id:
-        return tactic.tactic_id, _TACTIC_NAME_BY_ID.get(tactic.tactic_id, tactic.name)
+        return tactic.tactic_id, tactic.name or _TACTIC_NAME_BY_ID.get(tactic.tactic_id, "")
     return _TACTIC_BY_SLUG.get(tactic_slug, ("", tactic_slug))
 
 

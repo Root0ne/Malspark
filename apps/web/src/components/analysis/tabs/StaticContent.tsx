@@ -27,6 +27,9 @@ import {
   STATIC_ROWS_STEP,
   STRUCTURE_TABS,
   filterStrings,
+  matchedBeyondImports,
+  matchedNames,
+  namesApartProfiles,
   staticSlots,
   stringFacets,
   stringNotes,
@@ -85,6 +88,8 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
   // the two rows apart.
   const techniqueCount = new Set(techniqueHits.map((h) => h.technique_id ?? "")).size;
   const capabilityProfile = Object.entries(staticData?.api_capabilities ?? {}).sort((a, b) => b[1] - a[1]);
+  const apartProfiles = namesApartProfiles(staticData);
+  const beyondImports = matchedBeyondImports(techniqueHits);
   const exportRows = staticData?.export_rows ?? [];
   const exportTotal = exportRows.length || (staticData?.exports.length ?? 0);
   const config = mr?.technical_analysis?.configuration ?? [];
@@ -253,13 +258,16 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                   )}
                   {techniqueHits.length > 0 && (
                     <div className="space-y-2">
-                      <h3 className="text-xs font-semibold text-text-secondary">ATT&amp;CK from imports ({techniqueCount})</h3>
+                      <h3 className="text-xs font-semibold text-text-secondary">ATT&amp;CK from {beyondImports ? "function names" : "imports"} ({techniqueCount})</h3>
                       <p className="text-[11px] text-text-muted">
-                        Derived from the import table alone — no sandbox, no model. A row is an association, not a
+                        {beyondImports
+                          ? "Derived from the function names asked of the API catalogue — no sandbox, no model; a name that is no import says so."
+                          : "Derived from the import table alone — no sandbox, no model."}{" "}
+                        A row is an association, not a
                         finding: the last column is how much ordinary software the same rule fires on, measured over
                         the corpus it names, and it says nothing about how likely this sample is to be benign.
                       </p>
-                      <div {...scrollRegion("ATT&CK from imports")} className={`overflow-x-auto rounded border border-border-light ${SCROLL_REGION_FOCUS}`}>
+                      <div {...scrollRegion(beyondImports ? "ATT&CK from function names" : "ATT&CK from imports")} className={`overflow-x-auto rounded border border-border-light ${SCROLL_REGION_FOCUS}`}>
                         <table className="w-full">
                           <thead>
                             <tr className="border-b border-border">
@@ -267,7 +275,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                               <Th>Name</Th>
                               <Th>Rule</Th>
                               <Th>Confidence</Th>
-                              <Th>Imports</Th>
+                              <Th>{beyondImports ? "Names" : "Imports"}</Th>
                               <Th>Benign rate</Th>
                             </tr>
                           </thead>
@@ -281,7 +289,7 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                                   {typeof h.confidence === "number" ? h.confidence.toFixed(2) : "-"}
                                 </td>
                                 <td className="px-4 py-2 text-xs font-mono text-text-muted">
-                                  {(h.matched_apis ?? []).slice(0, 4).join(", ")}
+                                  {matchedNames(h).slice(0, 4).join(", ")}
                                   {(h.matched_apis ?? []).length > 4 && ` +${(h.matched_apis ?? []).length - 4}`}
                                 </td>
                                 {/* An unmeasured rule says so: a blank cell would read
@@ -319,6 +327,19 @@ export default function StaticContent({ report }: { report: ReportDetailDTO }) {
                       )}
                     </div>
                   )}
+                  {apartProfiles.map((profile) => (
+                    <div key={profile.title} className="space-y-1.5">
+                      <h3 className="text-xs font-semibold text-text-secondary">{profile.title}</h3>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {profile.counts.map(([cat, count]) => (
+                          <span key={cat} className="rounded bg-bg-hover px-1.5 py-0.5 font-mono text-[11px] text-text-secondary">
+                            {cat} ×{count}
+                          </span>
+                        ))}
+                        <EvidenceChips ids={profile.evidenceIds} />
+                      </div>
+                    </div>
+                  ))}
                 </>
               )}
 

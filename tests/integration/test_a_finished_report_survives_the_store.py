@@ -702,7 +702,7 @@ async def test_nul_in_evidence_transcript_and_report_is_written_out(
     [message] = _stored(factory, AgentMessage)
     assert message.text == f"quote {store_text.NUL_WRITTEN} here"
     assert report.malware_report["version_info"] == f"Acme{store_text.NUL_WRITTEN}Corp"
-    assert report.malware_report["decoded"] == "x\\xd800y"
+    assert report.malware_report["decoded"] == "x\\ud800y"
     written_key = f"k{store_text.NUL_WRITTEN}"
     assert report.malware_report["keys"] == {
         written_key: 1,
@@ -819,7 +819,7 @@ async def test_the_live_feed_and_the_table_carry_one_written_out_payload() -> No
     sent = json.loads(redis.publish.call_args.args[1])["data"]
     [stored] = _stored(factory, JobEvent)
     assert sent == stored.payload
-    assert sent["text"] == f"a{store_text.NUL_WRITTEN}b\\xd800c"
+    assert sent["text"] == f"a{store_text.NUL_WRITTEN}b\\ud800c"
 
 
 @pytest.mark.asyncio

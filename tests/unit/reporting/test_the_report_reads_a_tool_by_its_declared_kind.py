@@ -20,6 +20,7 @@ import pytest
 from malspark.core.config import Settings
 from malspark.core.declared_reading import facts_record
 from malspark.core.tool_declarations import ToolDeclarations
+from malspark.core.undeclared_tools import names_a_function
 from malspark.reporting import tool_kinds
 from malspark.reporting.evidence_bundles import _SECTION_KINDS, _filter_tool_outputs, bundle_for
 from malspark.reporting.figures import build_code_listings
@@ -34,7 +35,7 @@ from malspark.reporting.renderers.stix_renderer import (
     recovered_by_words,
 )
 from malspark.schemas.evidence import build_entry
-from tests.linear_cost import assert_ratio
+from tests.linear_cost import assert_ratio, assert_scales_grown
 
 # The invented reverser: one tool of every kind a technical section reads.
 REVERSER_TOOLS: dict[str, dict[str, Any]] = {
@@ -245,6 +246,70 @@ def test_an_invented_reverser_s_calls_are_functions_examined(declared: ToolDecla
     # decompiles, is read as the function map reads it.
     assert examined.evidence_ids == ["ev_0001", "ev_0002", "ev_0003"]
     assert "tool_decompile_function" not in sections
+
+
+def _listing_sections(answer: Any, read: list[str]) -> dict[str, Any]:
+    facts = {"v": 1, "kind": "function_list", "platform_read": read}
+    entry = _entry(1, "fns", answer, "mcp:never_declared").model_copy(update={"facts": facts})
+    return {section.key: section for section in build_sections([entry])}
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "0x401000 entry0\n0x401200 fcn.401200",
+        "0x00401000    1     42 entry0\n0x00401200    3 90 -> 80 sym.main",
+        "0x401000 int main(int argc, char **argv)",
+        "entry at 00401000\nFUN_00401200 at 00401200",
+        "FUN_00401200",
+        "Lcom/a/B;->run(I)V",
+        {"functions": [{"address": "140017130", "name": "entry"}], "count": 1},
+        {"functions": ["main"]},
+        [{"offset": 4198400, "name": "entry0"}],
+        {"0x401000": "main"},
+        {"result": "0x401000 entry0"},
+        '{"functions": [{"address": "140017130", "name": "entry"}, {"address": "1400',
+    ],
+)
+def test_a_function_list_is_one_line_whoever_read_its_kind(answer: Any) -> None:
+    for read in (["kind"], []):
+        sections = _listing_sections(answer, read)
+        assert sections["functions_examined"].items == ["function listing (fns)"]
+        assert not [key for key in sections if key.startswith("tool_")]
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        "The quota of this month is used up.",
+        {"note": "no program is open", "count": 0},
+        {"regions": [{"name": "north", "size": 3}]},
+        "0x80070005: access is denied",
+    ],
+)
+def test_an_answer_no_function_can_be_read_out_of_is_drawn_where_the_kind_was_read(
+    answer: Any,
+) -> None:
+    """A kind read wrongly off a server's listing takes no answer out of the report."""
+    sections = _listing_sections(answer, ["kind"])
+    assert sections["functions_examined"].items == ["function listing (fns)"]
+    assert [key for key in sections if key.startswith("tool_fns")]
+    # One a declaration states is the line alone.
+    assert "tool_fns" not in _listing_sections(answer, [])
+
+
+@pytest.mark.parametrize(
+    "unit",
+    ["0x401000 1 ", "0x401000 1\n", "a ", "a@", "a(", "a.b(", '{"a": [', "[", '"a", ', "(0x1 "],
+)
+def test_a_function_is_looked_for_in_linear_time(unit: str) -> None:
+    for before in ("", "[", '{"functions": ['):
+        assert_scales_grown(
+            lambda length, before=before: before + (unit * length)[:length],
+            4_000,
+            names_a_function,
+            most=32_000,
+        )
 
 
 def test_an_invented_decompiler_s_listing_is_drawn(declared: ToolDeclarations) -> None:

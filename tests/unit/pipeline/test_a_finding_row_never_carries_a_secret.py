@@ -536,6 +536,9 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         "_found_clause",
         "_found_of_value",
         "_bytes_read",
+        # The denial it asks about, alone where the citation is not asked about: the
+        # entry, the value and the sentence through the helper.
+        "_denied_beside_its_row",
         # What a cited entry's bytes hold by chance (ids and values through the helper).
         "_held_by_chance",
         # What a stated-value question says of one row, of the values it searched

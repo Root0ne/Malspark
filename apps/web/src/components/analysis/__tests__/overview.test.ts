@@ -142,6 +142,15 @@ describe("the header", () => {
     expect(classificationChips(MALWARE_REPORT)).toEqual(["trojan", "Defense Evasion", "Windows"]);
   });
 
+  it("names a tactic the rows give only the id of as the catalogue does", () => {
+    const bare = {
+      ...MALWARE_REPORT,
+      ttp_mappings: MALWARE_REPORT.ttp_mappings.map((t) => ({ ...t, tactic_name: "" })),
+      capability_matrix: [],
+    } as MalwareReport;
+    expect(classificationChips(bare)).toEqual(["trojan", "Stealth", "Windows"]);
+  });
+
   it("says what the sample is in one sentence, and tags only what the sentence does not say", () => {
     expect(verdictSentence(MALWARE_REPORT)).toBe("Trojan targeting Windows.");
     expect(headerTags(MALWARE_REPORT)).toEqual(["Defense Evasion"]);

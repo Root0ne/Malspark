@@ -132,7 +132,7 @@
     "source": "sandbox"
    },
    "own": false,
-   "by": "a process outside the sample's process tree (one.exe (procid 4), procid 5) and the launcher's process (host.exe (procid 6)) and a process the report does not list (procid 7) and a process whose lineage the report's two facts dispute (two.exe (procid 8)) (and further processes)"
+   "by": "processes outside the sample's process tree (one.exe (procid 4), procid 5) and the launcher's process (host.exe (procid 6)) and a process the report does not list (procid 7) and a process whose lineage the report's two facts dispute (two.exe (procid 8)) (and further processes)"
   },
   {
    "request": {
@@ -163,7 +163,7 @@
     "source": "sandbox"
    },
    "own": false,
-   "by": "a process that could not be placed, as only part of detonation d2's network view was read (procid 4, procid 5) (and further processes)"
+   "by": "processes that could not be placed, as only part of detonation d2's network view was read (procid 4, procid 5) (and further processes)"
   },
   {
    "request": {
@@ -233,6 +233,92 @@
    },
    "own": null,
    "by": "not established; the sample's process tree reached its address; its records name one.exe (procid 4), procid 5 (and further processes), which does not settle whose it is"
+  },
+  {
+   "request": {
+    "url": "http://made.example/two-spellings",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "C:\\Windows\\one.exe (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process outside the sample's process tree (C:\\Windows\\one.exe (procid 4))"
+  },
+  {
+   "request": {
+    "url": "http://made.example/one-without-its-image",
+    "sample_process_tree": false,
+    "made_by": {
+     "unlisted": [
+      "one.exe (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process the report does not list (one.exe (procid 4))"
+  },
+  {
+   "request": {
+    "url": "http://made.example/two-of-one-image",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "one.exe (procid 4)",
+      "one.exe (procid 5)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "processes outside the sample's process tree (one.exe (procid 4), one.exe (procid 5))"
+  },
+  {
+   "request": {
+    "url": "http://made.example/one-number-in-two-detonations",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "one.exe (procid 4 in detonation d1)",
+      "one.exe (procid 4 in detonation d2)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "processes outside the sample's process tree (one.exe (procid 4 in detonation d1), one.exe (procid 4 in detonation d2))"
+  },
+  {
+   "request": {
+    "url": "http://made.example/two-programs",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "one.exe or two.exe (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process outside the sample's process tree (one.exe or two.exe (procid 4))"
+  },
+  {
+   "request": {
+    "url": "http://made.example/four-programs",
+    "sample_process_tree": false,
+    "made_by": {
+     "outside": [
+      "one.exe or two.exe or three.exe or 1 more (procid 4)"
+     ]
+    },
+    "source": "sandbox"
+   },
+   "own": false,
+   "by": "a process outside the sample's process tree (one.exe or two.exe or three.exe or 1 more (procid 4))"
   }
  ]
 }

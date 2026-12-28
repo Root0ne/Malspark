@@ -313,16 +313,19 @@ def _print_run_summary_inline(run_summary_dict: dict) -> None:
         from malspark.pipeline.validation import (
             listed_findings,
             not_listed_clause,
+            recorded_only_findings,
             unresolved_total,
         )
 
         recorded = validation.get("unresolved") or []
-        unresolved = listed_findings(recorded)
+        not_asked = recorded_only_findings(recorded)
+        unresolved = [row for row in listed_findings(recorded) if row not in not_asked]
         not_listed = not_listed_clause(recorded)
         typer.echo(
             f"\nValidation: {validation.get('retries', 0)} feedback retr"
             f"{'y' if validation.get('retries', 0) == 1 else 'ies'} | "
             f"{unresolved_total(unresolved)} unresolved"
+            + (f" | recorded, not asked: {unresolved_total(not_asked)}" if not_asked else "")
             + (f" | recorded, not listed: {not_listed}" if not_listed else "")
         )
         for row in unresolved[:3]:

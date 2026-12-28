@@ -432,6 +432,10 @@ def attck_validate(ids: list[str]) -> dict[str, Any]:
 # How a name the caller resolved from a stored value, rather than read in the
 # import table, is said wherever the answer and the report name it.
 RESOLVED_AT_RUNTIME = "resolved at runtime from hashes"
+# How a name asked of the catalogue is said that the import table, read whole, does
+# not list and no resolution gave: one of the file's text or code, one its managed
+# code declares, one a function index gave a slot, or one an agent only asked about.
+NOT_LISTED = "the sample's import table does not list"
 
 
 def api_capability(

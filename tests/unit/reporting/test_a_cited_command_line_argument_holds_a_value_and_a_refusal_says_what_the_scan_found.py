@@ -61,6 +61,8 @@ from malspark.reporting.stated_host_values import (
 from malspark.schemas.sandbox_report import SandboxProcess, SandboxReport
 
 TASK = "NightlyRefresh7731"
+# Under the length a value inside a longer run is read out of it at.
+SHORT_TASK = "Refresh7731"
 FOLDER = "C:\\Staging7731"
 
 
@@ -285,8 +287,8 @@ def _report(rows: list[HostIdentifier], texts: dict[str, str]) -> MalwareReport:
 
 class TestOneScanOneAnswerOnEverySurface:
     def test_held_in_and_the_words_come_from_the_one_scan(self) -> None:
-        text = json.dumps({"strings": [f"closed{TASK}backup"]}).lower()
-        report = _report([_row("scheduled task", TASK)], {"ev_0001": text})
+        text = json.dumps({"strings": [f"closed{SHORT_TASK}backup"]}).lower()
+        report = _report([_row("scheduled task", SHORT_TASK)], {"ev_0001": text})
 
         (row,) = report.technical_analysis.host_identifiers  # type: ignore[union-attr]
         assert row.held_in == []
@@ -366,9 +368,9 @@ class TestOneScanOneAnswerOnEverySurface:
     def test_a_finding_on_a_row_citing_more_than_are_read_says_the_counts(self) -> None:
         cited = MAX_CITED + 1
         refs = [f"ev_{at:04d}" for at in range(1, cited + 1)]
-        texts = {ref: json.dumps([f"closed{TASK}backup"]).lower() for ref in refs}
+        texts = {ref: json.dumps([f"closed{SHORT_TASK}backup"]).lower() for ref in refs}
         row = HostIdentifier(
-            kind="scheduled task", value=TASK, use="creates/writes", evidence_refs=refs
+            kind="scheduled task", value=SHORT_TASK, use="creates/writes", evidence_refs=refs
         )
         report = _report([row], texts)
 

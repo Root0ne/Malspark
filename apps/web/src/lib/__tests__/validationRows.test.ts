@@ -177,6 +177,34 @@ describe("an answered row", () => {
   });
 });
 
+describe("a finding nobody is ever asked about", () => {
+  const row = {
+    agent: "composer:technical_analysis",
+    code: "report.value_inside_a_longer_token",
+    message: "identifier 1 stands in ev_0001 only inside a longer run of text.",
+    asked: "false",
+  };
+
+  it("is drawn muted, as recorded and not asked", () => {
+    expect(validationRowClass(row)).toBe("text-text-muted");
+    expect(validationRowText(row)).toBe(
+      `recorded, not asked (${row.agent}) — ${row.code}: ${row.message}`,
+    );
+  });
+
+  it("is an unfixed finding where a run did ask about it", () => {
+    const asked = { ...row, asked: undefined };
+    expect(validationRowClass(asked)).toBe("text-status-orange");
+    expect(validationRowText(asked)).toContain("unfixed");
+  });
+
+  it("leaves another code's finding that was not asked as it was", () => {
+    const other = { agent: "static", code: "attck.unknown_id", message: "b", asked: "false" };
+    expect(validationRowClass(other)).toBe("text-status-orange");
+    expect(validationRowText(other)).toBe("static left attck.unknown_id unfixed: b");
+  });
+});
+
 describe("a finding that is recorded and not listed", () => {
   const describes = { agent: "static", code: "attck.claim_does_not_describe", message: "a" };
   const other = { agent: "static", code: "attck.unknown_id", message: "b" };

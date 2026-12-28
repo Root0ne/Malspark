@@ -2,7 +2,7 @@
 
 A file named with a direction override shows as another name in any viewer that
 applies it. Every rendered surface writes such a character out where it stands
-(``\\x202e``) and drops none; a line break and a tab stay what they are, a sign
+(``\\u202e``) and drops none; a line break and a tab stay what they are, a sign
 that is seen stays itself, and a joiner or a selector stays where a word or an emoji needs it.
 """
 
@@ -25,6 +25,7 @@ from malspark.reporting.renderers.html import HtmlRenderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.utils import written_forms
+from malspark.utils.written_forms import code_escape
 from tests.linear_cost import assert_ratio, assert_scales
 
 OVERRIDE, ZERO_WIDTH, ISOLATE, ESCAPE = "\u202e", "\u200b", "\u2066", "\x1b"
@@ -52,16 +53,16 @@ def test_no_rendered_report_holds_one_and_each_is_written_where_it_stood(
 ) -> None:
     text = renderer(layout=layout).render(_report())
     assert _unseen(text) == set()
-    assert "inv\\x202efdp.exe" in text
+    assert "inv\\u202efdp.exe" in text
 
 
 def test_a_figure_s_label_writes_it_out() -> None:
     report = _report()
     figure = build_process_tree(report)
     assert figure is not None
-    assert "inv\\x202efdp.exe" in figure.content and _unseen(figure.content) == set()
+    assert "inv\\u202efdp.exe" in figure.content and _unseen(figure.content) == set()
     # A stored figure drawn with the character in it is read again.
-    stored = figure.model_copy(update={"content": figure.content.replace("\\x202e", OVERRIDE)})
+    stored = figure.model_copy(update={"content": figure.content.replace("\\u202e", OVERRIDE)})
     html = HtmlRenderer(layout=FULL).render(report.model_copy(update={"figures": [stored]}))
     assert _unseen(html) == set()
 
@@ -69,7 +70,7 @@ def test_a_figure_s_label_writes_it_out() -> None:
 def test_line_breaks_and_tabs_stand_and_the_rest_is_written_once() -> None:
     text = "a\r\nb\tc\nd\re\u00ad\U000e0041é😀"
     out = written_forms.unseen_written_out(text)
-    assert out == "a\r\nb\tc\nd\\re\\xad\\xe0041é😀"
+    assert out == "a\r\nb\tc\nd\\re\\xad\\U000e0041é😀"
     assert written_forms.unseen_written_out(out) == out
 
 
@@ -82,7 +83,8 @@ HIDDEN += "\u17b4\u17b5\ufe00\ufe05\ufe0e\ufe0f\u180b\u180e\u180f\U000e0100\U000
 @pytest.mark.parametrize("hidden", HIDDEN, ids=[f"{ord(ch):04x}" for ch in HIDDEN])
 def test_a_name_split_by_a_character_that_shows_nothing_says_so(hidden: str) -> None:
     out = written_forms.unseen_written_out(f"invoice{hidden}.exe pay{hidden}load")
-    assert out == f"invoice\\x{ord(hidden):02x}.exe pay\\x{ord(hidden):02x}load"
+    written = code_escape(hidden)
+    assert out == f"invoice{written}.exe pay{written}load"
     assert written_forms.unseen_written_out(out) == out
 
 
@@ -114,7 +116,7 @@ def test_a_joiner_stays_where_the_writing_needs_it(text: str) -> None:
 def test_a_joiner_anywhere_else_is_written_out(text: str) -> None:
     out = written_forms.unseen_written_out(text)
     assert "\u200c" not in out and "\u200d" not in out
-    assert out.count("\\x200") == text.count("\u200c") + text.count("\u200d")
+    assert out.count("\\u200") == text.count("\u200c") + text.count("\u200d")
     assert written_forms.unseen_written_out(out) == out
 
 
@@ -149,27 +151,27 @@ def test_a_character_that_shows_nothing_stays_where_the_writing_needs_it(text: s
 @pytest.mark.parametrize(
     ("text", "written"),
     [
-        ("invoice\ufe0f.exe", "invoice\\xfe0f.exe"),
-        ("1\ufe0f.exe", "1\\xfe0f.exe"),  # a digit, and no keycap
-        ("\ufe0f", "\\xfe0f"),
-        ("\u2764\ufe0f\ufe0f", "\u2764\ufe0f\\xfe0f"),  # the second selects nothing
-        ("\u845b\ufe0f", "\u845b\\xfe0f"),  # each behind the other one's character
-        ("\u2764\U000e0100", "\u2764\\xe0100"),
-        ("\u845b\u180b", "\u845b\\x180b"),
-        ("\u1820\ufe00", "\u1820\\xfe00"),
-        ("\u845b\ufe03", "\u845b\\xfe03"),  # no form is selected by this one
-        ("\u1000\ufe01", "\u1000\\xfe01"),
-        ("+\ufe00", "+\\xfe00"),
-        ("\u3001\ufe02", "\u3001\\xfe02"),
-        (".\ufe00", ".\\xfe00"),
-        ("\u182d\u180e.exe", "\u182d\\x180e.exe"),  # behind a letter, before none
-        ("a\u180e\u1821", "a\\x180e\u1821"),
-        ("\u2800 \u2800", "\\x2800 \\x2800"),  # empty cells, and none with dots
-        ("a\u2800b \u28ff", "a\\x2800b \u28ff"),  # one apart from it
-        ("\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\\xe0067\\xe007f"),  # one letter
-        ("\U0001f3f4\U000e0067\U000e0062", "\U0001f3f4\\xe0067\\xe0062"),  # no end
-        ("a\U000e0067\U000e0062\U000e007f", "a\\xe0067\\xe0062\\xe007f"),  # no flag
-        (SIX[:-1] + "\U000e0061\U000e007f", "\U0001f3f4" + "\\xe0061" * 7 + "\\xe007f"),
+        ("invoice\ufe0f.exe", "invoice\\ufe0f.exe"),
+        ("1\ufe0f.exe", "1\\ufe0f.exe"),  # a digit, and no keycap
+        ("\ufe0f", "\\ufe0f"),
+        ("\u2764\ufe0f\ufe0f", "\u2764\ufe0f\\ufe0f"),  # the second selects nothing
+        ("\u845b\ufe0f", "\u845b\\ufe0f"),  # each behind the other one's character
+        ("\u2764\U000e0100", "\u2764\\U000e0100"),
+        ("\u845b\u180b", "\u845b\\u180b"),
+        ("\u1820\ufe00", "\u1820\\ufe00"),
+        ("\u845b\ufe03", "\u845b\\ufe03"),  # no form is selected by this one
+        ("\u1000\ufe01", "\u1000\\ufe01"),
+        ("+\ufe00", "+\\ufe00"),
+        ("\u3001\ufe02", "\u3001\\ufe02"),
+        (".\ufe00", ".\\ufe00"),
+        ("\u182d\u180e.exe", "\u182d\\u180e.exe"),  # behind a letter, before none
+        ("a\u180e\u1821", "a\\u180e\u1821"),
+        ("\u2800 \u2800", "\\u2800 \\u2800"),  # empty cells, and none with dots
+        ("a\u2800b \u28ff", "a\\u2800b \u28ff"),  # one apart from it
+        ("\U0001f3f4\U000e0067\U000e007f", "\U0001f3f4\\U000e0067\\U000e007f"),  # one letter
+        ("\U0001f3f4\U000e0067\U000e0062", "\U0001f3f4\\U000e0067\\U000e0062"),  # no end
+        ("a\U000e0067\U000e0062\U000e007f", "a\\U000e0067\\U000e0062\\U000e007f"),  # no flag
+        (SIX[:-1] + "\U000e0061\U000e007f", "\U0001f3f4" + "\\U000e0061" * 7 + "\\U000e007f"),
     ],
 )
 def test_the_same_character_anywhere_else_is_written_out(text: str, written: str) -> None:

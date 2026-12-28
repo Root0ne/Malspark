@@ -30,8 +30,9 @@ ARG GORESYM_VERSION
 ARG GORESYM_ZIP_SHA256=a557124857f95a589f8ce3525119c2d18c7c7fc7c4225c92ff94e3effb38748d
 ARG GORESYM_AMD64_BINARY_SHA256=821cb44d7bc139a46ff213fbd26ab42e76017c525c71876104708d61c68dd416
 WORKDIR /opt/goresym
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'goresym.zip')" \
-        "https://github.com/mandiant/GoReSym/releases/download/v${GORESYM_VERSION}/GoReSym-linux.zip" && \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://github.com/mandiant/GoReSym/releases/download/v${GORESYM_VERSION}/GoReSym-linux.zip" goresym.zip && \
     echo "${GORESYM_ZIP_SHA256}  goresym.zip" | sha256sum -c - && \
     python3 -c "import zipfile; zipfile.ZipFile('goresym.zip').extract('GoReSym', '.')" && \
     echo "${GORESYM_AMD64_BINARY_SHA256}  GoReSym" | sha256sum -c - && \

@@ -21,9 +21,14 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 from langchain_core.messages import AIMessage, HumanMessage
 
 from malspark.llm.generation_rate import (
+    LLAMA_CPP_SOURCE,
+    OLLAMA_SOURCE,
     TIMEOUT_MARGIN,
     UNMEASURED_REQUEST_TIMEOUT_SECONDS,
+    WALL_CLOCK_SOURCE,
     GenerationRates,
+    RateMeter,
+    _CallDeadline,
     attach_rate_meter,
     measured_generation,
 )
@@ -655,6 +660,38 @@ class TestTheTimeoutLineSaysThePromptReadOnlyWhereTheRecordHoldsIt:
         assert "8192 tokens at 20.00 tokens/s (prompt read included) × 1.5 = 614s" in (
             self._line(rates)
         )
+
+
+class TestADeadlineSaysWhetherItsPaceTakesInThePrompt:
+    """A deadline sized at one rate says whether that rate was timed with the prompt read."""
+
+    def _said(self, *whole: str, server: str = "") -> str:
+        rates = GenerationRates()
+        rates.observe("m", 100, 10.0, server or WALL_CLOCK_SOURCE)
+        for source in whole:
+            rates.observe_whole("m", 100, 10.0, source)
+        return rates.prompt_read_said("m")
+
+    def test_the_wall_clock_s_does(self) -> None:
+        assert self._said(WALL_CLOCK_SOURCE) == "prompt read included"
+        assert self._said(WALL_CLOCK_SOURCE, server=LLAMA_CPP_SOURCE) == "prompt read included"
+        assert self._said() == "prompt read included"
+
+    def test_a_server_s_generation_time_does_not(self) -> None:
+        assert self._said(OLLAMA_SOURCE, server=OLLAMA_SOURCE) == "prompt read not included"
+        assert self._said(server=LLAMA_CPP_SOURCE) == "prompt read not included"
+
+    def test_answers_timed_both_ways_say_so(self) -> None:
+        said = self._said(OLLAMA_SOURCE, WALL_CLOCK_SOURCE)
+        assert said == "prompt read included for some of its answers"
+
+    def test_the_deadline_s_own_sentence_says_it(self) -> None:
+        rates = GenerationRates()
+        rates.observe("m", 100, 10.0, OLLAMA_SOURCE)
+        rates.observe_whole("m", 100, 10.0, OLLAMA_SOURCE)
+        deadline = _CallDeadline.__new__(_CallDeadline)
+        deadline.meter, deadline.cap = RateMeter(rates, "m"), 500
+        assert "10.00 a second, prompt read not included, times" in deadline._measured_why(300)
 
 
 def _appendix_text(run_summary: dict) -> str:

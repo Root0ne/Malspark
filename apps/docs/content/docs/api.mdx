@@ -73,7 +73,9 @@ tab (`agent_role`, `agent_tab`). Each of these seven is left out where the
 entry carried none, and on a stored entry that does not carry them: absent,
 never false or empty. The text of a resource the tool server embedded beside
 its own text is `embedded_text`, left out the same way; the result text
-(`output`) is the server's own. `stage`, `agent` and `tool` narrow it — the three grains the
+(`output`) is the server's own. `documents_dropped` says how many of the
+characters cut (`chars_dropped`) were the embedded text's, and is left out where
+the entry does not say. `stage`, `agent` and `tool` narrow it — the three grains the
 console groups by — and `page` and `page_size` (up to 200) page it. Ordering is
 by the sequence the ids were issued in across the whole run, so paging walks
 the analysis rather than one agent at a time, and the page an id is on is
@@ -652,7 +654,8 @@ table states it; every other row omits it (`null`). **`evidence_ids`** lists
 the ledger entries the report's record ties to the row — the entries an
 analyst's listing cites, the entry a call binding was read in, the entries of
 the tools that recovered a hidden value, the cited entries that hold a value the
-analysis states — only ids the run's ledger holds, and
+analysis states, and for every other published row the entries whose answers hold
+its value whole — only ids the run's ledger holds, and
 is empty when it ties none. **`tlp`** is the report's TLP level by its TLP 2.0
 name (`TLP:CLEAR`, `TLP:GREEN`, `TLP:AMBER`, `TLP:AMBER+STRICT`, `TLP:RED`).
 A judge value is asked the same publish rule as every other row, with the

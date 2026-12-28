@@ -40,6 +40,7 @@ from malspark.reporting.models import (
     StringIOC,
 )
 from malspark.reporting.renderers.stix_renderer import (
+    CUT_REASON,
     SECOND_SOURCE,
     ExtendedSTIXRenderer,
     confirmed_only_by_undeclared,
@@ -447,7 +448,7 @@ class TestACutIsNoWholeValue:
 
         answer = _answer(report, "/f /q C")
         assert not publishes(answer), answer
-        assert "cut out of" in answer
+        assert CUT_REASON in answer
 
 
 def _exported_with(report: MalwareReport, value: str, corpus: RunEvidenceCorpus) -> bool:
@@ -586,7 +587,7 @@ class TestAnObservationOutranksACut:
 
         answer = _answer(report, "C:\\Relay\\run")
         assert not publishes(answer), answer
-        assert "cut out of" in answer
+        assert CUT_REASON in answer
 
     def test_the_build_s_record_asks_a_cited_entry_the_same(self) -> None:
         value = "C:\\Relay\\run"
@@ -708,7 +709,7 @@ class TestEachReasonStatesItselfFirst:
 
         answer = _answer(report, "/opt/relay/bin/agent")
         first, _, rest = answer.partition(";")
-        assert first == "no: cut out of a longer string in the file, so not a whole value"
+        assert first == f"no: {CUT_REASON}"
         # The token is quoted after it, bounded.
         assert rest.strip().startswith('the string reads "/opt/relay/bin/agent:xx')
         assert len(answer) < 200

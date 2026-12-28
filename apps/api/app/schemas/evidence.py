@@ -49,6 +49,9 @@ class EvidenceEntryResponse(BaseModel):
     # The characters the tool-output guardrail cut from the answer the model
     # read; 0 for an answer stored whole, and for a row older than the column.
     chars_dropped: int = 0
+    # How many of them were the embedded text's (``LedgerEntry.documents_dropped``).
+    # Left out where the row does not say; 0 is kept.
+    documents_dropped: int | None = Field(default=None, exclude_if=_absent)
     # The earlier identical call this one was answered from, the label the
     # recorder parsed out of the arguments, and the run-clock time the call
     # started at. ``None`` where the row predates the columns.

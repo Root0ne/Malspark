@@ -434,17 +434,23 @@ class TestResolveTactic:
         # A NEW v19 tactic not in the canonical table resolves straight from the
         # vendored catalogue (tid + live name both come from it).
         assert _resolve_tactic("defense-impairment") == ("TA0112", "Defense Impairment")
-        # For a KNOWN Enterprise tactic the canonical
-        # display name is pinned, so a v19+ release relabelling TA0005 to
-        # "Stealth" no longer leaks into exports — it stays "Defense Evasion".
-        assert _resolve_tactic("stealth") == ("TA0005", "Defense Evasion")
+        # The name is the one the catalogue in use gives the tactic, and the
+        # slug of an older release keeps the name that release gave it.
+        assert _resolve_tactic("stealth") == ("TA0005", "Stealth")
+        assert _resolve_tactic("defense-evasion") == ("TA0005", "Defense Evasion")
+
+    def test_the_shipped_catalogue_names_each_domain_s_own_tactics(self) -> None:
+        assert _resolve_tactic("stealth", "enterprise") == ("TA0005", "Stealth")
+        assert _resolve_tactic("defense-evasion", "enterprise") == ("TA0005", "Defense Evasion")
+        assert _resolve_tactic("defense-evasion", "mobile") == ("TA0030", "Defense Evasion")
+        assert _resolve_tactic("evasion", "ics") == ("TA0103", "Evasion")
 
     def test_fallback_to_hardcoded_without_the_catalogue(
         self, _no_vendored_catalogue: None
     ) -> None:
         assert _resolve_tactic("defense-evasion") == _TACTIC_BY_SLUG["defense-evasion"]
         # The slugs the current catalogue files techniques under resolve too.
-        assert _resolve_tactic("stealth") == ("TA0005", "Defense Evasion")
+        assert _resolve_tactic("stealth") == ("TA0005", "Stealth")
         assert _resolve_tactic("defense-impairment") == ("TA0112", "Defense Impairment")
 
     def test_unknown_slug_without_the_catalogue(self, _no_vendored_catalogue: None) -> None:

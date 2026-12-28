@@ -337,6 +337,15 @@ class StaticAnalysis(BaseModel):
     # printed as an import; empty on a report stored before the field existed.
     api_capabilities_resolved: dict[str, int] = Field(default_factory=dict)
     api_capabilities_resolved_evidence_ids: list[str] = Field(default_factory=list)
+    # The same profile over the names the catalogue was asked about that the import
+    # table, read whole, does not list and no resolution gave. Left out of the dump
+    # when empty, as on a report stored before the field existed.
+    api_capabilities_unlisted: dict[str, int] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+    api_capabilities_unlisted_evidence_ids: list[str] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # {behaviour_category: share of a named benign corpus the category appears
     # on}, recorded from the same answer. A count of imports in a category is
     # not a fact about the sample until a reader knows that ``execution`` is on
@@ -608,6 +617,9 @@ class IndicatorRecord(BaseModel):
         default_factory=list, exclude_if=lambda value: not value
     )
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether it was read from a detonation's whole report and no answer of the
+    # run lists it.
+    unlisted: bool = Field(default=False, exclude_if=lambda value: not value)
     # The detonations the indicator was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
 
@@ -646,6 +658,12 @@ class DynamicBehavior(BaseModel):
     indicator_records: list[IndicatorRecord] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # How many indicators no answer lists and ``indicator_records`` does not
+    # hold: those the signatures' answers count of a detonation whose whole
+    # report was not read, and those past the records a report keeps
+    # (``indicator_records.UNLISTED_RECORDS_KEPT``). Zero, and left out of the
+    # dump, for none.
+    indicators_unread: int = Field(default=0, exclude_if=lambda value: not value)
     # Sections this sandbox structurally cannot produce, by the platform's
     # section ids (``schemas.sandbox_report.SECTION_IDS``), printed as stored:
     # a report stored before the ids were normalised holds its sandbox's own
@@ -692,7 +710,8 @@ class MakerSource(BaseModel):
 class TrafficMakers(BaseModel):
     """The processes of another lineage than the sample's that a sandbox names for some traffic.
 
-    Each as ``<image> (procid N)``, or ``procid N`` where the report gives no
+    Each as ``<image> (<field> N)``, ``<image> or <image> (<field> N)`` where its
+    records give several programs, or ``<field> N`` where the report gives no
     image: ``outside``, listed processes outside the sample's process tree;
     ``launcher``, the generated launcher's processes; ``unlisted``, processes
     the report does not list among the task's processes; ``disputed``,
@@ -824,7 +843,8 @@ class FlowProcess(BaseModel):
 
     ``ids`` are the numbers the rows give it, each under the field the row
     holds it under (``[field, number]``), in the readers' declared order;
-    ``image`` its name where the rows give one as text; ``task`` the task the
+    ``image`` its name where the rows give one as text, each program's where they
+    give several (``a or b``); ``task`` the task the
     rows state (``PROCESS_TASK_KEY``). ``detonation`` names the detonation
     only where the platform's own reading of the view gives it (``d1`` for the
     job's own, ``d2``… for a further one), else ``""``. ``kind`` is the
@@ -926,13 +946,13 @@ class NetworkIP(BaseModel):
     # from the sandbox report's own process records, right or absent.
     sample_process_tree: bool | None = None
     # The processes outside the sample's tree that the report says made flows
-    # to it, as ``<image> (procid N)``: what the publish rule names when it
+    # to it, as ``<image> (<field> N)``: what the publish rule names when it
     # refuses the row. Empty when the report names none.
     outside_processes: list[str] = Field(default_factory=list)
     # On a row stored while the sandbox's own flag was read as a lineage: the
     # processes that made flows to it and that the flag alone, or the
     # submitted file's own process tree alone, named as the sample's, as
-    # ``<image> (procid N)``. The publish rule says why such a row states no
+    # ``<image> (<field> N)``. The publish rule says why such a row states no
     # attribution; a row built now fills neither list.
     marked_only_processes: list[str] = Field(default_factory=list)
     file_only_processes: list[str] = Field(default_factory=list)
@@ -947,7 +967,7 @@ class NetworkIP(BaseModel):
     unlisted_processes: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The script hosts naming a generated launcher whose attribution the report
     # does not establish (no such host is an ancestor of the sample's process)
-    # that made flows to it, as ``<image> (procid N)``, where every flow to it
+    # that made flows to it, as ``<image> (<field> N)``, where every flow to it
     # names such a host; left out of a dump where none is.
     launcher_unsettled_processes: list[str] = Field(
         default_factory=list, exclude_if=lambda value: not value
@@ -1207,8 +1227,8 @@ class CapabilityCell(BaseModel):
     # changes nothing about the row's publication.
     note: str = ""
     # Each analyst statement naming the technique, verbatim, labelled by the
-    # analyst's layer ("static: …"): printed where a rule matched only names
-    # resolved at runtime, so a reader weighs what the analysts said.
+    # analyst's layer ("static: …"): printed where a technique's rules matched
+    # no import, so a reader weighs what the analysts said.
     statements: list[str] = Field(default_factory=list)
     # The analyst layers that named the technique in a statement of their own:
     # each distinct statement, compared by its normalised text, credited to the
@@ -1745,6 +1765,13 @@ class HostIdentifier(BaseModel):
     unheld_as: SkipJsonSchema[str | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
+    # Code's too, written by the same scan where ``held_in`` is empty and the
+    # value's ends are all that is missing: the cited entries that hold it inside a
+    # longer run of letters or digits, on which it is published with that said.
+    # ``None`` anywhere else and on a report stored before the scan recorded it.
+    held_inside: SkipJsonSchema[list[str] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     # Code's too: the registry key or value a row's value names where it is
     # written as a piece of a command (``<key> /v <name>``) and the record of
     # that write settles it (``stated_host_values.command_piece``), or the
@@ -2076,6 +2103,21 @@ class SecondSourceRead(BaseModel):
     # record that confirms nothing, by what that record is (a key of
     # ``stix_renderer.LEFT_OUT``). Empty, and left out of the dump, elsewhere.
     only_in: dict[str, list[str]] = Field(default_factory=dict, exclude_if=lambda value: not value)
+
+
+class RowEntries(BaseModel):
+    """A value of the IOC table, and the entries of the run whose answers hold it whole.
+
+    ``kind`` and ``value`` as the table's row writes them; ``held_by`` the ids
+    in the ledger's order, empty where the search read the run's answers and
+    found the value in none (``reporting.row_entries``).
+    """
+
+    model_config = _STRICT_CONFIG
+
+    kind: str
+    value: str
+    held_by: list[str] = Field(default_factory=list)
 
 
 class LaunchValue(BaseModel):
@@ -2415,9 +2457,11 @@ class ConsolidatedIOC(BaseModel):
     recovered_by: str = ""
     # The ledger entries the run's record ties to the row: the entries an
     # analyst's listing cites, the entry a call binding was read in, the
-    # entries of the tools that recovered a hidden network value. Only ids
-    # the report's evidence index holds, in its order; absent when the record
-    # ties none (``builder.ioc_table``).
+    # entries of the tools that recovered a hidden network value, and for a
+    # published row none of these name the entries whose answers hold its value
+    # whole (``reporting.row_entries``). Only ids the report's evidence index
+    # holds, in its order; absent when the record ties none
+    # (``builder.ioc_table``).
     evidence_ids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The detonations the value was observed in, where a further detonation
     # observed it (``ObservedIn``).
@@ -2739,6 +2783,11 @@ class MalwareReport(BaseModel):
     # attack-patterns, ``/reports/{id}/mitre`` — so a technique appears in all
     # of them or in none, and an id the ATT&CK check rejected appears in none.
     ttp_mappings: list[TTPMapping] = Field(default_factory=list)
+    # The name of each tactic a rule's technique is under, by tactic id, as the
+    # ATT&CK catalogue of the run gives it: such a technique may have no row
+    # above that carries its tactic's name (``capability_matrix.tactic_names``).
+    # Left out of the stored report when empty.
+    tactic_names: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
     # What the judge named as an attack-pattern without naming a technique id,
     # after being asked for one. A behaviour, reported as a behaviour: it is
     # never published as an ATT&CK technique, and it is not dropped either.
@@ -2821,6 +2870,14 @@ class MalwareReport(BaseModel):
     # the export decide from one record. ``None``, and left out of the dump,
     # on a report stored before it existed, which is read from its sections.
     second_source_reads: list[SecondSourceRead] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # The entries of the run that hold each published value of the IOC table,
+    # and each network value it lists, whose row no other record ties to an
+    # entry, built from the ledger at build time (``reporting.row_entries``):
+    # the table's rows take their ``evidence_ids`` from it. ``None``, and left
+    # out of the dump, on a report stored before it existed.
+    row_entries: list[RowEntries] | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
     # Each further detonation whose launch the run records as honoured, its

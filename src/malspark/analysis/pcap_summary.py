@@ -478,7 +478,9 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
     them. Each is the client's own text, joined in the packet that carried it),
     ``addresses_unread`` (only when there are some: the packets read that gave
     no IP address and do not say they carry no IP datagram, so whom they were
-    exchanged with is not known), ``sni`` (``{name: ClientHello count}``) and
+    exchanged with is not known), ``sni`` (``{name: ClientHello count}``),
+    ``sni_in_part`` (the same, only when there are some: what a segment that
+    ended inside the name held of it, which is no name) and
     ``beacons`` (``{dst, dport,
     proto, callbacks, interval_s, over_s}``, measured on the packets toward the peer;
     when those are not regular, on the TCP connections the other side opened
@@ -490,6 +492,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
     # (dst, dport, proto) -> {pkts, bytes, times}
     convs: dict[tuple[str, int, str], dict[str, Any]] = {}
     snis: dict[str, int] = defaultdict(int)
+    snis_cut: dict[str, int] = defaultdict(int)
     unwritten: list[BaseException] = []
     total_bytes = 0
     unread = 0
@@ -517,7 +520,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
                 name = _extract_sni(data)
                 if name:
                     try:
-                        snis[_server_name(name[0])] += 1
+                        (snis_cut if name[1] else snis)[_server_name(name[0])] += 1
                     except Exception as exc:  # noqa: BLE001 - one value, counted
                         unwritten.append(exc)
             elif pkt.udp is not None:
@@ -614,6 +617,7 @@ def capture_facts(pcap_path: str, packet_limit: Any = None) -> dict[str, Any] | 
         "conversations": [_conversation_row(key, c) for key, c in ranked],
         **({"addresses_unread": unread} if unread else {}),
         "sni": dict(sorted(snis.items())),
+        **({"sni_in_part": dict(sorted(snis_cut.items()))} if snis_cut else {}),
         "beacons": beacons,
     }
 
@@ -989,6 +993,19 @@ def conversation_ends(row: dict[str, Any]) -> str:
     return line + "; ".join(parts)
 
 
+def tls_name_lines(facts: Mapping[str, Any]) -> list[str]:
+    """Each TLS server name of the capture as the summary lists it, those read in part last."""
+    return [
+        f"- {name} ({n} ClientHello{said})"
+        for key, said in (("sni", ""), ("sni_in_part", ", read in part"))
+        for name, n in sorted((facts.get(key) or {}).items())
+    ]
+
+
+# How the printed summary begins, whatever part of the capture it is of.
+SUMMARY_HEADING = "#### Packet Capture Analysis ("
+
+
 def summary_text(
     facts: dict[str, Any],
     shown: int | None = None,
@@ -1007,9 +1024,9 @@ def summary_text(
     beacons the facts hold being those it shows. ``None`` lists them all.
     """
     read = CaptureRead.from_fields(facts)
-    heading = "#### Packet Capture Analysis (deterministic, whole capture):"
+    heading = f"{SUMMARY_HEADING}deterministic, whole capture):"
     if not read.whole:
-        heading = "#### Packet Capture Analysis (deterministic, part of the capture):"
+        heading = f"{SUMMARY_HEADING}deterministic, part of the capture):"
     protocols = facts.get("protocols") or {}
     overview = (
         f"{read.statement()}: {facts.get('bytes', 0)} bytes over "
@@ -1021,20 +1038,15 @@ def summary_text(
         overview = f"{of[0].upper()}{of[1:]}. {overview}"
     conversations = facts.get("conversations") or []
     unread = unread_said(facts)
-    sni = facts.get("sni") or {}
+    listed_names = tls_name_lines(facts)
     names: list[str] = []
-    if sni:
+    if listed_names:
         names = [
             "",
             "TLS SNI (encrypted destinations):",
-            *[
-                f"- {name} ({n} ClientHello)"
-                for name, n in sorted(sni.items())[
-                    : names_shown if names_shown is not None else None
-                ]
-            ],
+            *listed_names[:names_shown],
         ]
-        if names_shown is not None and names_shown < len(sni):
+        if names_shown is not None and names_shown < len(listed_names):
             names.append(names_left_out)
     if not conversations:
         said = (

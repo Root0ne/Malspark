@@ -18,9 +18,12 @@ no host value by its form is left alone.
 
 from __future__ import annotations
 
+import json
 import re
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any, Literal
 
+from malspark.core.logger import logger
 from malspark.reporting.file_acts import file_act
 from malspark.reporting.models import IndicatorRecord
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
@@ -33,11 +36,20 @@ from malspark.schemas.signature_indicators import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 
+    from malspark.providers.detonation import DetonationRecord
     from malspark.schemas.evidence import LedgerEntry
 
+# What one record is known by: its kind and value, its process's two ids and its task.
+RecordKey = tuple[str, str, str, str, str]
 HostValueKind = Literal["path", "registry", "registry_value", "mutex", "hash"]
+
+# The most records a report keeps of the indicators no answer lists. One takes
+# about 150 characters of the stored report, so together they take about 3 MB of
+# it, and every reading of the report walks them; without a bound a detonation of
+# two hundred thousand indicators would take ten times that.
+UNLISTED_RECORDS_KEPT = 20_000
 
 # What a sandbox writes between a registry value's path and the data beside it.
 _DATA_MARK = " = "
@@ -124,43 +136,214 @@ def _records_in(indicator: Mapping[str, Any]) -> Iterator[IndicatorRecord]:
             )
 
 
-def indicator_records(ledger: list[LedgerEntry]) -> list[IndicatorRecord]:
-    """Every record the indicators the run's entries list are, once each, in their order.
+def indicator_records(
+    ledger: list[LedgerEntry],
+    reports: Iterable[DetonationRecord] = (),
+    written: Callable[[], Collection[tuple[str, str]]] = frozenset,
+) -> tuple[list[IndicatorRecord], int]:
+    """Every record the indicators of the run's signatures are, once each, in their order,
+    and how many indicators no answer lists and no record here is of.
 
-    Read wherever an answer lists indicators (``RECORD_PARTS_OF_KIND``), each
-    marked with the detonations whose reads list it. What an answer left out is
-    not read, and the answer itself says how much that is. Linear.
+    Read wherever an answer lists indicators (``RECORD_PARTS_OF_KIND``), then
+    from the whole report of each detonation of ``reports``, since an answer
+    lists only those its room holds: one no answer lists is marked so
+    (``IndicatorRecord.unlisted``). Each is marked with the detonations it was
+    observed in. Of a detonation whose report is not among ``reports``, or
+    cannot be read, the answers are all that is read, and what they leave out
+    is counted. So is what is past :data:`UNLISTED_RECORDS_KEPT`, which is left
+    out so that no value is refused for it (:func:`_past_the_bound`);
+    ``written`` gives what the values the sandbox's own records of writes hold
+    are looked up under. Linear.
     """
     from malspark.core.builtin_declarations import RECORD_PARTS_OF_KIND
+    from malspark.providers.sandbox_tools import indicators_view
     from malspark.reporting.ledger_projection import (
+        FIRST_DETONATION,
         _payloads,
         _record_parts,
         observed_mark,
         stated_marks,
     )
+    from malspark.reporting.models import ObservedIn
     from malspark.schemas.process_identity import held_at_path
 
-    held: dict[tuple[str, ...], IndicatorRecord] = {}
-    marks: dict[tuple[str, ...], list[Any]] = {}
+    held: dict[RecordKey, IndicatorRecord] = {}
+    marks: dict[RecordKey, list[ObservedIn]] = {}
+    # On which side of the sample's tree each record's process was stated to be.
+    sides: dict[RecordKey, set[Any]] = {}
+
+    def _hold(
+        indicator: Mapping[str, Any], mark: ObservedIn, *, unlisted: bool = False
+    ) -> list[RecordKey]:
+        keys: list[RecordKey] = []
+        for one in _records_in(indicator):
+            key = (one.kind, one.value, one.process_id, one.guest_pid, one.task)
+            keys.append(key)
+            sides.setdefault(key, set()).add(indicator[PROCESS].get(SAMPLE_TREE_KEY))
+            one.unlisted = unlisted
+            first = held.setdefault(key, one)
+            first.file_acts += [a for a in one.file_acts if a not in first.file_acts]
+            if first.sample_process_tree is None:
+                first.sample_process_tree = one.sample_process_tree
+            marks.setdefault(key, []).append(mark)
+        return keys
+
     for entry, data in _payloads(ledger, *RECORD_PARTS_OF_KIND, detonations=True):
         mark = observed_mark(entry)
         for path in _record_parts(entry):
             for indicator in held_at_path(data, path):
-                if not isinstance(indicator, dict):
-                    continue
-                for one in _records_in(indicator):
-                    key: tuple[str, ...] = (
-                        one.kind,
-                        one.value,
-                        one.process_id,
-                        one.guest_pid,
-                        one.task,
-                    )
-                    first = held.setdefault(key, one)
-                    first.file_acts += [a for a in one.file_acts if a not in first.file_acts]
-                    if first.sample_process_tree is None:
-                        first.sample_process_tree = one.sample_process_tree
-                    marks.setdefault(key, []).append(mark)
+                if isinstance(indicator, dict):
+                    _hold(indicator, mark)
+    read: set[str] = set()
+    # Each indicator of a whole report: how often it is stated, and its records.
+    whole: list[tuple[int, list[RecordKey]]] = []
+    for detonation in reports:
+        launch = detonation.arguments if detonation.name != FIRST_DETONATION else None
+        mark = ObservedIn(detonation=detonation.name, launched_with=launch)
+        try:
+            rows = indicators_view(detonation.report, detonation.normalised_by)
+        except Exception as exc:  # noqa: BLE001 — the answers are still read
+            logger.warning(
+                "The indicators of detonation %s could not be read from its report (%s).",
+                detonation.name,
+                type(exc).__name__,
+            )
+            continue
+        read.add(detonation.name)
+        for indicator in rows:
+            whole.append((_times(indicator), _hold(indicator, mark, unlisted=True)))
+    past = _past_the_bound(held, sides, written)
+    unread = _unread(ledger, read) + sum(
+        times for times, keys in whole if any(key in past and held[key].unlisted for key in keys)
+    )
     for key, one in held.items():
         one.observed_in = stated_marks(marks[key])
-    return list(held.values())
+    return [one for key, one in held.items() if key not in past], unread
+
+
+def _past_the_bound(
+    held: Mapping[RecordKey, IndicatorRecord],
+    sides: Mapping[RecordKey, set[Any]],
+    written: Callable[[], Collection[tuple[str, str]]],
+) -> set[RecordKey]:
+    """The records left out so that at most :data:`UNLISTED_RECORDS_KEPT` unlisted ones stay.
+
+    A value is refused only where every record of it is of a process outside
+    the sample's tree, and none is refused for a record that was left out. So
+    the records that are looked up under one name (a path's file name and a
+    value's key are names of it too) stay together or are all left out, the
+    listed ones too; one of a process of the tree refuses nothing, so a listed
+    one stays, and one under each name of a recorded write (``written``), whose
+    refusal it lifts. Where every record under a name is of processes outside
+    the tree, a part of them answers as all do: each stands for itself, and the
+    listed ones stay. First come the names a listed indicator or a recorded
+    write holds, then what a process outside the tree touched, then the rest,
+    each in the records' order. Linear but for the sort.
+    """
+    if sum(one.unlisted for one in held.values()) <= UNLISTED_RECORDS_KEPT:
+        return set()
+    from malspark.reporting.renderers.stix_renderer import _indicator_keys
+
+    joined: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def _name(key: tuple[str, str]) -> tuple[str, str]:
+        while (above := joined.setdefault(key, key)) != key:
+            joined[key] = key = joined[above]
+        return key
+
+    of_writes = frozenset(written())
+    # The first record of the tree's under each name of a recorded write.
+    lifting: dict[tuple[str, str], RecordKey] = {}
+    first: dict[RecordKey, tuple[str, str]] = {}
+    for key, one in held.items():
+        first[key], *others = names = _indicator_keys(one.kind, one.value)
+        for other in others:
+            joined[_name(other)] = _name(first[key])
+        if sides[key] == {True}:
+            for name in of_writes.intersection(names):
+                lifting.setdefault(name, key)
+    together: dict[tuple[str, str], list[RecordKey]] = {}
+    for key, name in first.items():
+        together.setdefault(_name(name), []).append(key)
+    recorded = {_name(name) for name in of_writes if name in joined}
+
+    # What stays or is left out as one, with its rank.
+    units: list[tuple[int, list[RecordKey]]] = []
+    for name, keys in together.items():
+        if all(sides[key] == {False} for key in keys):
+            units += [(1, [key]) for key in keys]
+        elif name in recorded or not all(held[key].unlisted for key in keys):
+            units.append((0, keys))
+        else:
+            units.append((1 if any(False in sides[key] for key in keys) else 2, keys))
+    lifts = [key for key in dict.fromkeys(lifting.values()) if held[key].unlisted]
+    stay = set(lifts[:UNLISTED_RECORDS_KEPT])
+    past: set[RecordKey] = set()
+    room = UNLISTED_RECORDS_KEPT - len(stay)
+    for _rank, keys in sorted(units, key=itemgetter(0)):
+        more = [key for key in keys if held[key].unlisted and key not in stay]
+        if len(more) <= room:
+            room -= len(more)
+        else:
+            past.update(more)
+            past.update(k for k in keys if not held[k].unlisted and sides[k] != {True})
+    return past
+
+
+def _times(indicator: Mapping[str, Any]) -> int:
+    """How often the report states an indicator an answer or a view lists once."""
+    from malspark.providers.sandbox_tools import INDICATOR_TIMES
+
+    times = indicator.get(INDICATOR_TIMES, 1)
+    return times if type(times) is int else 1
+
+
+def _listed_by_name(data: Mapping[str, Any], path: str) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each indicator an answer lists at ``path``, with its signature's name.
+
+    The signatures answer writes the name on the indicator, an item on itself:
+    what is given of an indicator holds none, so one both list is the same.
+    """
+    from malspark.providers.sandbox_tools import (
+        INDICATOR_SIGNATURE,
+        _signature_name,
+        _written_name,
+    )
+    from malspark.schemas.process_identity import held_at_path
+
+    holders, of_items, last = path.rpartition(".*.")
+    if not of_items:
+        for one in held_at_path(data, path):
+            if isinstance(one, dict) and INDICATOR_SIGNATURE in one:
+                said = {k: v for k, v in one.items() if k != INDICATOR_SIGNATURE}
+                yield str(one[INDICATOR_SIGNATURE]), said
+        return
+    for item in held_at_path(data, holders):
+        fields = item.get("fields") if isinstance(item, dict) else None
+        if isinstance(fields, dict):
+            name = _written_name(_signature_name(fields))
+            yield from ((name, one) for one in held_at_path(item, last) if isinstance(one, dict))
+
+
+def _unread(ledger: list[LedgerEntry], read: Collection[str]) -> int:
+    """How many indicators the signatures' answers count and no answer lists, of the
+    detonations whose whole report was not ``read``. Linear."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.core.builtin_declarations import RECORD_PARTS_OF_KIND
+    from malspark.reporting.ledger_projection import FIRST_DETONATION, _payloads, _record_parts
+
+    stated: dict[tuple[str, str], int] = {}
+    listed: dict[tuple[str, str], dict[str, int]] = {}
+    for entry, data in _payloads(ledger, *RECORD_PARTS_OF_KIND, detonations=True):
+        detonation = later_detonation_name(entry) or FIRST_DETONATION
+        if detonation in read:
+            continue
+        counts = data.get("indicators_stated")
+        for name, count in counts.items() if isinstance(counts, dict) else ():
+            if type(count) is int:
+                stated[detonation, str(name)] = count
+        for path in _record_parts(entry):
+            for name, one in _listed_by_name(data, path):
+                said = json.dumps(one, sort_keys=True, default=str)
+                listed.setdefault((detonation, name), {})[said] = _times(one)
+    return sum(max(0, count - sum(listed.get(key, {}).values())) for key, count in stated.items())

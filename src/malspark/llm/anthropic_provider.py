@@ -429,7 +429,11 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
         build = getattr(cached_build, "__wrapped__", cached_build)
 
         def make() -> Any:
-            return hold_connections(build(**http_params), http_params["base_url"])
+            return hold_connections(
+                build(**http_params),
+                http_params["base_url"],
+                proxy_named=bool(self.anthropic_proxy),
+            )
 
         try:
             key = (build, tuple(sorted(http_params.items())))
@@ -446,7 +450,11 @@ def with_loop_bound_async_client(chat_class: Any) -> Any:
         from malspark.core.lost_connection import hold_connections
 
         made = base._client.func(self)
-        hold_connections(getattr(made, "_client", None), self._client_params["base_url"])
+        hold_connections(
+            getattr(made, "_client", None),
+            self._client_params["base_url"],
+            proxy_named=bool(self.anthropic_proxy),
+        )
         return made
 
     members: dict[str, Any] = {"_async_client": cached_property(_async_client)}

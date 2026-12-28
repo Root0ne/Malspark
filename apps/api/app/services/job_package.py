@@ -635,14 +635,21 @@ def build_package(
         if seal is None and isinstance(report, Mapping):
             seal = report.get(ledger_chain.SEAL_KEY)
 
+        # Rendered as it is served: a tree stored before its processes stated
+        # their side states it (``ledger_projection.with_process_sides``).
         # A report stored before its address rows recorded what the publish
         # rule read in the flows to them takes the words of the rule's
         # sentence from the run's ledger, as the served report does
         # (``ledger_projection.with_flow_readings``); the file is read once
         # and its spilled references are read from the same reading.
         from malspark.reporting.follow_up import stored_ledger
-        from malspark.reporting.ledger_projection import lacks_flow_readings, with_flow_readings
+        from malspark.reporting.ledger_projection import (
+            lacks_flow_readings,
+            with_flow_readings,
+            with_process_sides,
+        )
 
+        report = with_process_sides(report)
         evidence: Any = None
         if lacks_flow_readings(report) and "evidence.json" in present:
             evidence = _load(run_dir / "evidence.json")

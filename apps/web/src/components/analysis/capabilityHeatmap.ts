@@ -25,9 +25,8 @@ import type { CorroborationRow } from "@/types/malware-report";
  */
 
 /* Canonical MITRE Enterprise tactic catalogue in kill-chain (matrix) column
-   order, with display names. TA0005 (Defense Evasion / Stealth in ATT&CK v19)
-   and TA0112 (Defense Impairment, added in v19) are both listed so the columns
-   stay matrix-accurate as the bundle updates.
+   order, with the names the vendored catalogue gives them: the name of a column
+   whose rows carry only the tactic id. A row's own name comes first (`tacticNames`).
 
    The capabilities view renders the Enterprise matrix; the Mobile and ICS
    matrices are catalogued server-side and are not drawn here yet. */
@@ -38,7 +37,7 @@ export const ENTERPRISE_TACTICS: { id: string; name: string }[] = [
   { id: "TA0002", name: "Execution" },
   { id: "TA0003", name: "Persistence" },
   { id: "TA0004", name: "Privilege Escalation" },
-  { id: "TA0005", name: "Defense Evasion" },
+  { id: "TA0005", name: "Stealth" },
   { id: "TA0112", name: "Defense Impairment" },
   { id: "TA0006", name: "Credential Access" },
   { id: "TA0007", name: "Discovery" },
@@ -150,6 +149,35 @@ export function tacticHeaderCount(techniques: Technique[]): string {
   return claimed > 0 ? `${head} · ${claimed} claimed, not published` : head;
 }
 
+/** The tactic a row is under: "" when it states none. */
+function tacticIdOf(row: Record<string, unknown>): string {
+  // ``||`` not ``??`` so an empty-string tactic (the TTPMapping default) is none.
+  return String(row.tactic_id || row.tactic || "");
+}
+
+/**
+ * The one name each tactic of a report has, by tactic id: the first name its
+ * rows carry, so a stored report keeps the name it was written with, else the
+ * catalogue's. An id neither names is not in the map.
+ */
+export function tacticNames(raw: readonly unknown[]): Map<string, string> {
+  const names = new Map<string, string>();
+  const ids = new Set<string>();
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const row = item as Record<string, unknown>;
+    const id = tacticIdOf(row);
+    if (!id) continue;
+    ids.add(id);
+    const name = String(row.tactic_name ?? "").trim();
+    if (name && name !== id && name !== "Unknown Tactic" && !names.has(id)) names.set(id, name);
+  }
+  for (const id of ids) {
+    if (!names.has(id) && ENTERPRISE_NAME_BY_ID[id]) names.set(id, ENTERPRISE_NAME_BY_ID[id]);
+  }
+  return names;
+}
+
 /**
  * Group a flat technique list into tactic buckets keyed by tactic id.
  *
@@ -160,6 +188,7 @@ export function tacticHeaderCount(techniques: Technique[]): string {
  */
 export function parseTechniques(raw: unknown[]): Tactic[] {
   const tacticMap = new Map<string, Tactic>();
+  const names = tacticNames(raw);
 
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
@@ -167,11 +196,13 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
 
     const techId = String(t.technique_id ?? t.id ?? "");
     const techName = String(t.technique_name ?? t.name ?? techId);
-    // ``||`` not ``??`` so an empty-string tactic (the TTPMapping default)
-    // falls through to "TA0000" instead of collapsing every un-tacticked
-    // technique into one mislabeled "Unknown Tactic".
-    const tacticId = String(t.tactic_id || t.tactic || "TA0000");
-    let tacticName = String(t.tactic_name ?? "");
+    // A row with no tactic falls through to "TA0000" instead of collapsing every
+    // un-tacticked technique into one mislabeled "Unknown Tactic".
+    const stated = tacticIdOf(t);
+    const tacticId = stated || "TA0000";
+    const ownName = String(t.tactic_name ?? "");
+    const tacticName =
+      names.get(tacticId) ?? (!stated && ownName && ownName !== "Unknown Tactic" ? ownName : tacticId);
     // The layers: a matrix row's `contributing_layers`; a /mitre row's
     // `sources`. A matrix row's own `sources` are ledger entries, not layers.
     const sources = Array.isArray(t.contributing_layers)
@@ -203,19 +234,6 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
     const independent = Array.isArray(t.independent_layers)
       ? (t.independent_layers as unknown[]).map(String)
       : null;
-
-    // Canonical Enterprise display name wins for any KNOWN tactic id. This
-    // covers two cases: (a) the mapping only carried the TA-id (TTPMapping has
-    // no tactic_name, so columns would read "TA0005" instead of "Defense
-    // Evasion"), and (b) a persisted/bundle tactic_name that is non-canonical
-    // (e.g. "Stealth" for TA0005) would otherwise mislabel the column.
-    // Unknown/new tactic ids keep whatever name the mapping supplied.
-    const canonicalName = ENTERPRISE_NAME_BY_ID[tacticId];
-    if (canonicalName) {
-      tacticName = canonicalName;
-    } else if (!tacticName || tacticName === tacticId || tacticName === "Unknown Tactic") {
-      tacticName = tacticId || "Unknown Tactic";
-    }
 
     if (!tacticMap.has(tacticId)) {
       tacticMap.set(tacticId, {

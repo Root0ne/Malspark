@@ -39,6 +39,7 @@ from malspark.pipeline.validation import (
     CLAIM_WITHOUT_CONFIDENCE_CODE,
     DECOMPILED_NOT_DESCRIBED_CODE,
     DESCRIBE_NOT_ASKED,
+    RECORDED_ONLY_CODES,
     RETRY_DROPPED_CODE,
     VALIDATION_TURN_NOT_RUN_CODE,
     Violation,
@@ -552,8 +553,9 @@ class TestWhichFindingOpensNoTurnIsDeclared:
                 or describe_stands_alone([_v(CLAIM_DOES_NOT_DESCRIBE_CODE), _v(code)])
             )
         ]
-        # A finding that could not run is never asked about (``_askable``).
-        assert alone == [CHECK_FAILED_CODE]
+        # A finding that could not run, and one that is only ever recorded, are never
+        # asked about (``_askable``).
+        assert alone == sorted({*RECORDED_ONLY_CODES, CHECK_FAILED_CODE})
 
     def test_a_declared_code_stands_alone_by_its_declaration(
         self, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture

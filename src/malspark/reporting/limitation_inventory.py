@@ -847,6 +847,24 @@ def _question_rows(
     return out
 
 
+def undiscussed_sentence(claims: int, counted: int = 0) -> str:
+    """How many analyst claims in force the report does not discuss, and where each stands whole.
+
+    ``counted`` of them the bundle counts without printing
+    (``claim_coverage.counted_not_printed``); the JSON report holds every one.
+    """
+    head = (
+        f"{claims} analyst {_plural(claims, 'claim', 'claims')} in force "
+        f"{_plural(claims, 'is', 'are')} not discussed in this report"
+    )
+    printed = claims - counted
+    if not counted:
+        return f"{head} and {_plural(claims, 'is', 'are')} printed whole in the bundle."
+    if printed <= 0:
+        return f"{head}; the JSON report holds {_plural(claims, 'it', 'each')} whole."
+    return f"{head}; the bundle prints {printed} of them whole, the JSON report all."
+
+
 def inventory_rows(
     inv: LimitationInventory,
     *,
@@ -855,6 +873,7 @@ def inventory_rows(
     reason_as: Callable[[str], str] = str,
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
+    claims_counted: int = 0,
 ) -> list[InventoryRow]:
     """Every row of the inventory, in a fixed order, each from its fixed template.
 
@@ -880,9 +899,7 @@ def inventory_rows(
         rows.append(
             InventoryRow(
                 CLAIMS,
-                f"{n} analyst {_plural(n, 'claim', 'claims')} in force "
-                f"{_plural(n, 'is', 'are')} not discussed in this report and "
-                f"{_plural(n, 'is', 'are')} printed whole in the bundle.",
+                undiscussed_sentence(n, claims_counted),
                 printed=True,
             )
         )
@@ -896,6 +913,7 @@ def printed_rows(
     name: Callable[[str], str] = str,
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
+    claims_counted: int = 0,
 ) -> list[InventoryRow]:
     """The rows section 11 prints: each one that states a limit, at most eight, an open
     question's reason by its label."""
@@ -906,6 +924,7 @@ def printed_rows(
         reason_as=reason_label,
         entry=entry,
         claims_not_discussed=claims_not_discussed,
+        claims_counted=claims_counted,
     )
     return [row for row in rows if row.printed]
 

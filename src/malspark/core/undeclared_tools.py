@@ -1187,6 +1187,77 @@ def names_itself(part: CodePart) -> bool:
     return first is not None and int(first.group(1), 16) == address
 
 
+# A function's name, and a line of a function list: the name behind its address
+# and the figures between them, or before it, or a method with its arguments.
+_LISTED_NAME = r"[A-Za-z_?$.~][^\s()|]*+"
+_LISTED_ADDRESS = rf"(?:{_FUNCTION_KEY_RE.pattern})"
+_LISTED_FUNCTION_RE = re.compile(
+    rf"{_LISTED_ADDRESS}[ \t:,|]++(?:[\d.>-]++[ \t|]++)*+(?:{_LISTED_NAME}|[^()]*+\(.*)"
+    rf"|{_LISTED_NAME}[ \t]*+(?:@|\bat\b)[ \t]*+{_LISTED_ADDRESS}"
+    r"|[\w.$:<>/;\[\]-]++\([^()]*+\)[\w.$/;\[\]]*+"
+)
+_FUNCTION_ADDRESS_FIELDS = ("address", "addr", "entry_point", "entry", "start", "offset", "ea")
+_FUNCTION_NAME_FIELDS = ("name", "function", "method", "symbol", "signature")
+_FUNCTION_ROWS_KEYS = frozenset({"functions", "methods"})
+
+
+def _named(row: Mapping[Any, Any]) -> bool:
+    return any(
+        isinstance(row.get(field), str) and row[field].strip() for field in _FUNCTION_NAME_FIELDS
+    )
+
+
+def _addressed(row: Mapping[Any, Any]) -> bool:
+    held = [row.get(field) for field in _FUNCTION_ADDRESS_FIELDS]
+    return any(
+        function_address(value) is not None
+        if isinstance(value, str)
+        else isinstance(value, int) and not isinstance(value, bool)
+        for value in held
+    )
+
+
+def names_a_function(answer: Any, depth: int = _CUT_READ_DEPTH) -> bool:
+    """Whether at least one function can be read out of an answer that lists functions.
+
+    A row with a name and an address, a name under ``functions`` or
+    ``methods``, a name under its address, or a line of text that holds the
+    one beside the other, a decompiler's own name for a function or a method
+    with its arguments. ``answer`` is the parsed answer or its text; an answer
+    cut for storage is read to the cut. Linear in the answer.
+    """
+    if isinstance(answer, str):
+        text = answer.strip()
+        if text[:1] in ("{", "[", '"') and depth > 0:
+            read = _read_cut(text, 0, _CUT_READ_DEPTH, {})[0]
+            if isinstance(read, Mapping | list | str) and read:
+                return names_a_function(read, depth - 1)
+        return any(
+            _LISTED_FUNCTION_RE.fullmatch(line) or _AUTO_NAME_RE.fullmatch(line)
+            for line in map(str.strip, text.splitlines())
+        )
+    if depth < 0:
+        return False
+    if isinstance(answer, list):
+        return any(names_a_function(item, depth - 1) for item in answer)
+    if not isinstance(answer, Mapping):
+        return False
+    if _named(answer) and _addressed(answer):
+        return True
+    for key, value in answer.items():
+        if str(key).lower() == "error":
+            continue
+        if _function_key(key) and isinstance(value, str) and re.fullmatch(_LISTED_NAME, value):
+            return True
+        if str(key).lower() in _FUNCTION_ROWS_KEYS and isinstance(value, list):
+            for item in value:
+                if _named(item) if isinstance(item, Mapping) else isinstance(item, str) and item:
+                    return True
+        if names_a_function(value, depth - 1):
+            return True
+    return False
+
+
 def _part_code(value: Any, path: str = "") -> str:
     """The code one function's value holds: a code string, or the code under a row's code key.
 

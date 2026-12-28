@@ -151,16 +151,17 @@ def _fitted_label(text: str, chars: int, room: int, size: int) -> str:
     return CUT_MARK
 
 
-def _tactic_columns() -> tuple[tuple[str, str], ...]:
-    """The enterprise tactics in ATT&CK order, read from the vendored catalogue.
+def _tactic_columns(report: MalwareReport) -> tuple[tuple[str, str], ...]:
+    """The enterprise tactics in ATT&CK order, each under the name the report gives it.
 
     ``capability_matrix.tactic_order``: a tactic the catalogue gives no column
     position, a mobile or ICS one among them, is not in it, so a figure never
     places it; it is counted as not drawn.
     """
-    from malspark.extractors.capability_matrix import tactic_order
+    from malspark.extractors.capability_matrix import tactic_names, tactic_order
 
-    return tactic_order("enterprise")
+    names = tactic_names(report)
+    return tuple((tid, names.get(tid, name)) for tid, name in tactic_order("enterprise"))
 
 
 def _text(
@@ -258,7 +259,7 @@ def build_attack_matrix(report: MalwareReport) -> Figure | None:
         tid = m.technique_id or ""
         if tid and tid not in by_tactic[tac]:
             by_tactic[tac].append(tid)
-    cols = [(tid, name) for tid, name in _tactic_columns() if tid in by_tactic]
+    cols = [(tid, name) for tid, name in _tactic_columns(report) if tid in by_tactic]
     if not cols:
         return None
     # A mapping whose tactic has no column in the catalogue's order, or one
@@ -533,7 +534,7 @@ def build_infection_chain(report: MalwareReport) -> Figure | None:
     present = {m.tactic for m in report.ttp_mappings if m.tactic}
     # A tactic with no column in the catalogue's order is never placed; the
     # legend counts it.
-    stages = [(tid, name) for tid, name in _tactic_columns() if tid in present]
+    stages = [(tid, name) for tid, name in _tactic_columns(report) if tid in present]
     if len(stages) < 2:
         return None
     box_w = max(

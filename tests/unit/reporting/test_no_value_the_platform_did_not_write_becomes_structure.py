@@ -265,6 +265,19 @@ def test_a_code_span_with_a_longer_fence_stays_one_span_at_the_start(
     assert re.findall(r"<code>(.*?)</code>", reading, re.S) == [html.escape(value, quote=False)]
 
 
+@pytest.mark.parametrize("ending", ["\n", "\r\n", "\r"])
+def test_a_line_ending_inside_a_span_is_written_out(ending: str) -> None:
+    # A space in its place would print two lines and one line with a space alike.
+    assert _code_span(f"first{ending}second") == "`first\\nsecond`"
+    assert _code_span("first second") == "`first second`"
+
+
+def test_a_value_of_the_file_shows_its_line_ending_in_the_report() -> None:
+    report = _report("a value", 1)
+    report.static = StaticAnalysis(pdb_path="C:\\build\nout.pdb")
+    assert "`C:\\build\\nout.pdb`" in MarkdownRenderer().render(report)
+
+
 @pytest.mark.parametrize("value", TICK_RUNS)
 def test_a_platform_sentence_s_span_keeps_every_character_of_its_value(value: str) -> None:
     ctx = _context()

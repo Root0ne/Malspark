@@ -53,7 +53,8 @@ the published copies from it, and does nothing else to them:
   (``tlds.list`` beside this file) or the ending of an overlay network
   (:data:`OVERLAY_NETWORKS`) and not a common file extension, also behind the
   dot a detection rule, a certificate or a cookie writes before it
-  (``".evil.example"``, ``*.evil.example``; that dot stays), but not the name of a
+  (``".evil.example"``, ``*.evil.example``; that dot stays) and with a dot a rule writes
+  as ``\\.`` or ``|2e|``, but not the name of a
   section of an ELF file (:data:`SECTIONS`); every
   domain, address and URL of the run's ``iocs.json`` and of its sandbox and
   capture records is defanged as well, whatever its ending. A hex run whose
@@ -415,6 +416,20 @@ _OVERLAY = re.compile(
     + r"))(?![\w-]|\.[a-z0-9])",
     re.IGNORECASE,
 )
+# A dot as a rule writes it for itself: escaped in a pattern, by its number in a content string.
+_WRITTEN_DOT = r"(?:(?<!\\)\\++\.|\|2[eE]\|)"
+_ANY_DOT = rf"(?:\.|{_WRITTEN_DOT})"
+# Every run of labels and dots, each read once; :meth:`Sanitiser._defang_written_host` says
+# which is a host with a dot written so.
+_LABELS = re.compile(rf"(?:[A-Za-z0-9_-]++|{_ANY_DOT})++")
+# Where a backslash is a folder's: behind a drive or a variable of the environment.
+_FOLDER = re.compile(r"(?<![A-Za-z])[A-Za-z]:\\|%\w{1,64}%\\")
+# The backslash between two parts of a path, as written or as JSON text escapes it.
+_PATH_PART = re.compile(r"[\w)$](\\{1,2}|\\{4})\Z")
+# The word before a ``\s`` that is a pattern's blank and no folder's first letter: one in
+# capitals, as a request's method is, but no root of the registry, or one that holds a
+# character no path can.
+_BEFORE_A_BLANK = re.compile(r"(?:\\b)?+[^\w\\]*+(?!HK[A-Z_]*+\Z)[A-Z]++|[^\\]*[|*?<>][^\\]*")
 _HEX = re.compile(r"(?<![0-9a-fA-F])(?:[0-9a-fA-F]{2}){12,}(?![0-9a-fA-F])")
 # Bytes read back as UTF-16LE show as a run of characters above U+00FF.
 _WIDE = re.compile("[\u0100-\ud7ff\ue000-\uffff]{8,}")
@@ -431,6 +446,11 @@ PUBLIC_TLP = "CLEAR"
 _OCTET = r"(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)"
 # An address may end a sentence; a fifth dotted number makes it something else.
 _IPV4 = re.compile(rf"(?<!\d)(?<!\d\.)(?:{_OCTET}\.){{3}}{_OCTET}(?!\d|\.\d)")
+_WRITTEN_IPV4 = re.compile(
+    r"(?<!\d)(?<!\d\.)(?<!\d\\\.)(?<!\d\\\\\.)(?<!\d\|2[eE]\|)"
+    rf"(?=[\d.]*+{_WRITTEN_DOT})(?:{_OCTET}{_ANY_DOT}){{3}}{_OCTET}"
+    rf"(?!\d|{_ANY_DOT}\d)"
+)
 # A run of hex groups and colons; :func:`_ipv6` says whether it is an address.
 _IPV6 = re.compile(
     r"(?<![\w:])(?=[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:])[0-9A-Fa-f:]++"
@@ -472,7 +492,29 @@ def is_plain_host(text: str) -> bool:
 
 
 def _defang(value: str) -> str:
-    return re.sub(r"^[hH][tT][tT][pP]", "hxxp", value).replace(".", "[.]")
+    return re.sub(_ANY_DOT, "[.]", re.sub(r"^[hH][tT][tT][pP]", "hxxp", value))
+
+
+def _in_a_windows_path(text: str, at: int, end: int) -> bool:
+    """Whether the run of labels from ``at`` to ``end`` is a part of a Windows path.
+
+    It is where its word names a drive or a variable before it, and where a word
+    and a backslash stand before it and its one dot is behind the same
+    (``Program Files\\x\\.com``, ``\\\\srv\\share\\.me``, ``HKCU\\Software\\.net``): a
+    folder, a share or a key whose own name begins with the dot. The blank a pattern
+    escapes before a host (``GET\\sevil\\.com``) is none, where the word before it shows
+    a pattern (:data:`_BEFORE_A_BLANK`).
+    """
+    word = re.split(r"\s", text[max(0, at - 260) : at])[-1]
+    if _FOLDER.search(word):
+        return True
+    before = _PATH_PART.search(text, max(0, at - 5), at)
+    if before is None:
+        return False
+    word = re.split(rf"[\"'{_MARK}]", word)[-1].removesuffix(before.group(1))
+    if re.match(r"s[A-Za-z0-9]", text[at:end]) and _BEFORE_A_BLANK.fullmatch(word):
+        return False
+    return bool(re.fullmatch(rf"[\w-]++{re.escape(before.group(1))}\.[\w-]++", text[at:end]))
 
 
 def _openings(text: str, quote: str) -> frozenset[int]:
@@ -611,7 +653,7 @@ class Sanitiser:
             re.compile(
                 # A dot of its own may stand before one (see _BEGINS), wherever it is written.
                 r"(?<![\w\-])(?<![\w.\-]\.)(?:"
-                + "|".join(map(re.escape, literals))
+                + "|".join(re.escape(i).replace(r"\.", _ANY_DOT) for i in literals)
                 + r")(?![\w-]|\.\w)",
                 re.IGNORECASE,
             )
@@ -701,8 +743,10 @@ class Sanitiser:
         if names:
             for pattern in (_DOMAIN, _UNDERSCORED, _OVERLAY):
                 text = self._sub("host", pattern, text, self._defang_host)
+            text = self._sub("host", _LABELS, text, self._defang_written_host)
         text = self._sub("indicator", _IPV6, text, self._defang_listed_ipv6)
         text = self._sub("ipv6", _IPV6, text, self._defang_ipv6)
+        text = self._sub("ipv4", _WRITTEN_IPV4, text, lambda m: _defang(m.group(0)))
         return self._sub("ipv4", _IPV4, text, lambda m: m.group(0).replace(".", "[.]"))
 
     def holds_a_credential(self, text: str) -> bool:
@@ -757,6 +801,22 @@ class Sanitiser:
         if not is_host(host) or (behind_a_dot and host.lower() in SECTIONS):
             return host
         return host.replace(".", "[.]")
+
+    @staticmethod
+    def _defang_written_host(match: re.Match[str]) -> str:
+        """A host with a dot written as a rule writes one, the dots before and after it kept."""
+        run = match.group(0)
+        if not re.search(_WRITTEN_DOT, run):
+            return run
+        # Labels at the even places, the dots between them at the odd ones.
+        parts = re.split(rf"({_ANY_DOT})", run)
+        first = next((i for i in range(0, len(parts), 2) if parts[i]), 0)
+        last = next((i for i in range(len(parts) - 1, -1, -2) if parts[i]), 0)
+        host = ".".join(parts[first : last + 1 : 2])
+        if "." not in host or not is_host(host) or _in_a_windows_path(match.string, *match.span()):
+            return run
+        parts[first + 1 : last : 2] = ["[.]"] * ((last - first) // 2)
+        return "".join(parts)
 
     def _defang_listed_ipv6(self, match: re.Match[str]) -> str:
         found = match.group(0)

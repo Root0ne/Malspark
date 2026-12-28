@@ -18,8 +18,9 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends python3 python3-venv && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /opt/ilspycmd
-RUN python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'ilspycmd.nupkg')" \
-        "https://api.nuget.org/v3-flatcontainer/ilspycmd/${ILSPYCMD_VERSION}/ilspycmd.${ILSPYCMD_VERSION}.nupkg" && \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    python3 /tmp/fetch.py \
+        "https://api.nuget.org/v3-flatcontainer/ilspycmd/${ILSPYCMD_VERSION}/ilspycmd.${ILSPYCMD_VERSION}.nupkg" ilspycmd.nupkg && \
     echo "${ILSPYCMD_NUPKG_SHA512}  ilspycmd.nupkg" | sha512sum -c - && \
     python3 -c "import pathlib, zipfile; z = zipfile.ZipFile('ilspycmd.nupkg'); prefix = 'tools/net10.0/any/'; [pathlib.Path(n[len(prefix):]).parent.mkdir(parents=True, exist_ok=True) or pathlib.Path(n[len(prefix):]).write_bytes(z.read(n)) for n in z.namelist() if n.startswith(prefix) and not n.endswith('/')]" && \
     rm ilspycmd.nupkg && \

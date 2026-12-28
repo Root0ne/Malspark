@@ -488,7 +488,7 @@ class TestMixedRecords:
         (ip,) = report.network.ips
         assert ip.unlisted_processes == ["procid 58", "procid 47"]
         assert _answer(report, "ip", MIXED_ADDRESS).startswith(
-            "no: the publish rule found flows to it made by a process the report does not list "
+            "no: the publish rule found flows to it made by processes the report does not list "
             "(procid 58, procid 47)"
         )
 
@@ -719,10 +719,10 @@ class TestAnAddressNamesItsProcessByTheNeutralKey:
         kwargs = sandbox_row_kwargs(report, "ip", MIXED_ADDRESS)
         return publish_answer("ip", MIXED_ADDRESS, "sandbox", None, **kwargs)
 
-    def test_a_flow_naming_its_process_by_another_field_is_named_by_its_id(self) -> None:
+    def test_a_flow_naming_its_process_by_another_field_is_named_by_that_field(self) -> None:
         row = {"pid": 1234, TRAFFIC_PROCESS_KEY: "1234", SAMPLE_TREE_KEY: False}
         answer = self._reason({**row, "process": "powershell.exe"})
-        assert "(powershell.exe (procid 1234))" in answer and "None" not in answer
+        assert "(powershell.exe (pid 1234))" in answer and "None" not in answer
 
     def test_a_stored_row_naming_its_process_by_the_older_field_is_named_by_it(self) -> None:
         answer = self._reason({"procid": 71, SAMPLE_TREE_KEY: False, "process": "powershell.exe"})

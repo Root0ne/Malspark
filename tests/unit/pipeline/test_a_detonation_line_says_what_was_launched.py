@@ -141,6 +141,27 @@ def _lines(rows: list[dict[str, Any]], room: int = 0) -> list[str]:
     return [line for line in block.splitlines() if line.startswith("[ev_")]
 
 
+class TestTheFileThatWasStarted:
+    """The file started under the platform's name is said to be the submitted one, by its digest."""
+
+    DIGEST = "ab" * 32
+    SAID = f"; the bytes of `{SAMPLE_MEMBER}` are the submitted file's, SHA-256 `{DIGEST}`)"
+
+    def test_the_first_line_and_the_answer_give_the_digest_of_the_record(self) -> None:
+        record = _record(MIXED, {**LAUNCHER, "sample_sha256": self.DIGEST.upper()})
+        assert launch_facts(record)["submitted_file_sha256"] == self.DIGEST
+        assert self.SAID in launch_words(record)
+        first, *rest = _lines(_later_rows(record))
+        assert self.SAID in first
+        assert not any(self.DIGEST in line for line in rest)
+
+    @pytest.mark.parametrize("held", ["", "none", "ab", None])
+    def test_a_record_without_one_says_nothing_of_it(self, held: Any) -> None:
+        record = _record(MIXED, {**LAUNCHER, "sample_sha256": held})
+        assert "submitted_file_sha256" not in launch_facts(record)
+        assert NAMES in launch_words(record)
+
+
 class TestTheTasksSettled:
     def test_with_and_without(self) -> None:
         assert launch_by_task(MIXED, LAUNCHER, ARGS) == {WITH: ["b1", "b2"], WITHOUT: ["b3", "b4"]}

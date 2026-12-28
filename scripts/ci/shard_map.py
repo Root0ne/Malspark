@@ -44,32 +44,32 @@ LOOSE_FILES = "test_*.py"
 TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
 
 # Seconds per unit on ubuntu-latest, summed from the shards' reports of CI run
-# 51591404707. The macOS shards are balanced on the same table: that runner's
+# 52262663222. The macOS shards are balanced on the same table: that runner's
 # times per unit differ, and its longest shard stays within its time limit.
 WEIGHTS: dict[str, float] = {
-    "tests/integration": 1062,
-    "tests/unit/test_*.py": 1010,
-    "tests/unit/pipeline": 897,
-    "tests/unit/reporting": 893,
-    "tests/unit/agents": 650,
-    "tests/unit/scripts": 611,
-    "tests/unit/api": 381,
-    "tests/unit/tools": 338,
-    "tests/unit/providers": 306,
-    "tests/unit/core": 251,
-    "tests/unit/servers": 207,
-    "tests/unit/analysis": 170,
-    "tests/unit/llm": 161,
-    "tests/api": 133,
-    "tests/unit/extractors": 36,
-    "tests/unit/memory": 27,
-    "tests/unit/schemas": 10,
+    "tests/unit/pipeline": 1644,
+    "tests/unit/reporting": 1303,
+    "tests/integration": 861,
+    "tests/unit/agents": 684,
+    "tests/unit/test_*.py": 628,
+    "tests/unit/scripts": 480,
+    "tests/unit/core": 408,
+    "tests/unit/providers": 339,
+    "tests/unit/tools": 292,
+    "tests/unit/api": 282,
+    "tests/unit/servers": 235,
+    "tests/unit/analysis": 186,
+    "tests/unit/llm": 167,
+    "tests/api": 129,
+    "tests/unit/extractors": 44,
+    "tests/unit/memory": 26,
+    "tests/unit/schemas": 9,
     "tests/unit/enrichment": 4,
+    "tests/unit/parsers": 1,
+    "tests/unit/loaders": 1,
+    "tests/unit/utils": 1,
     # Skipped in the shards, which have no PostgreSQL; ci.yml's test-postgres runs it.
     "tests/postgres": 1,
-    "tests/unit/loaders": 1,
-    "tests/unit/parsers": 1,
-    "tests/unit/utils": 1,
 }
 
 # The weight of a unit the table does not name yet.

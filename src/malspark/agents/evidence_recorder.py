@@ -1604,10 +1604,9 @@ _SETTLED_STATUS = frozenset(
     {"ok", "success", "succeeded", "complete", "completed", "done", "finished"}
 )
 # For an answer handed to another agent or round of the job (``deep``): a
-# state is read as a status is, at every depth, and a lookup that found what it
+# state, a phase or a stage is read as a status is, at every depth, and a lookup that found what it
 # was asked about ("found") is settled; one that found nothing may still be
 # waiting on the service, so it is not.
-_DEEP_STATUS_KEY_RE = re.compile(r"(?:^|_)(?:status|state)$", re.IGNORECASE)
 _DEEP_SETTLED_STATUS = _SETTLED_STATUS | {"found"}
 
 
@@ -1686,7 +1685,8 @@ def holds_a_settled_answer(entry: Any, *, deep: bool = False) -> bool:
     not.
 
     The top level is read, for an answer this agent's own loop, rounds and
-    chunks hand back. ``deep`` reads every depth, a state as a status, and
+    chunks hand back, where a state, a phase or a stage unsettles it by a
+    number, as it does in a text. ``deep`` reads every depth, each of the three as a status, and
     takes "found" as settled, for an answer handed to any agent of the job
     (``_from_the_job``): a poll that wraps its status
     (``{"data": {"attributes": {"status": "queued"}}}``) is as unsettled as
@@ -1710,12 +1710,14 @@ def holds_a_settled_answer(entry: Any, *, deep: bool = False) -> bool:
             for key, value in structured.items():
                 if _unsettling(key, value, _STATUS_KEY_RE, _SETTLED_STATUS):
                     return False
+                if _PHASE_KEY_RE.search(str(key)) and _a_number(value):
+                    return False
         return True
     for node, listed in _structures(structured):
         if _work_part_way(node, listed=listed):
             return False
         for key, value in node.items():
-            if _unsettling(key, value, _DEEP_STATUS_KEY_RE, _DEEP_SETTLED_STATUS):
+            if _unsettling(key, value, _PHASE_KEY_RE, _DEEP_SETTLED_STATUS):
                 return False
     return True
 
@@ -1859,7 +1861,7 @@ def may_be_waited_for(entry: Any, *, pending: bool) -> bool:
     if not isinstance(structured, Mapping | list | tuple):
         return _a_number_as_status(str(getattr(entry, "output", "") or ""))
     return any(
-        _DEEP_STATUS_KEY_RE.search(str(key)) and _a_number(value)
+        _PHASE_KEY_RE.search(str(key)) and _a_number(value)
         for node, _listed in _structures(structured)
         for key, value in node.items()
     )
@@ -1892,6 +1894,35 @@ def _with_its_whole_answer(
     if parsed is None:
         parsed = _structured_beside(structure, whole, parsed)
     return entry.model_copy(update={"output": whole, "structured": parsed})
+
+
+def _readings_of(
+    entry: LedgerEntry, whole: str | None, structure: dict[str, Any] | None
+) -> list[LedgerEntry]:
+    """What a call answered, as each part of it that may say whether its work is over.
+
+    The whole answer (:func:`_with_its_whole_answer`), and, where its text is
+    JSON itself, the structure its server returned beside it where that says
+    something else: the entry keeps the text's, and either may be the one that
+    says the work goes on.
+    """
+    judged = _with_its_whole_answer(entry, whole, structure)
+    if entry.repeated_of or not structure or judged.structured in (None, structure):
+        return [judged]
+    return [judged, judged.model_copy(update={"structured": dict(structure)})]
+
+
+def settled_as_answered(entry: Any, counter: Any) -> bool:
+    """:func:`holds_a_settled_answer` of a call an earlier loop made, read from its whole answer.
+
+    What the job's ``counter`` noted when the call answered
+    (``EvidenceCounter.unsettled``): an entry holds what the cut left, which
+    may lack the row that says the work goes on. Without a note the entry
+    itself is read.
+    """
+    if str(getattr(entry, "id", "") or "") in getattr(counter, "unsettled", ()):
+        return False
+    return holds_a_settled_answer(entry)
 
 
 def entry_server(entry: Any) -> str:
@@ -3468,10 +3499,20 @@ def _record_tool(
         # Whether the answer is pending or finished is read from all of it: the
         # entry holds what the cut left, which may lack the row that says so.
         # Read once, for the guard and for the notice.
-        judged = _with_its_whole_answer(entry, whole, whole_structure)
+        readings = _readings_of(entry, whole, whole_structure)
         # A repeat holds only a note, which says nothing of the work.
-        pending = not entry.repeated_of and awaits_its_answer(judged)
-        waited_for = not entry.repeated_of and may_be_waited_for(judged, pending=pending)
+        pending = not entry.repeated_of and any(awaits_its_answer(read) for read in readings)
+        waited_for = not entry.repeated_of and any(
+            may_be_waited_for(read, pending=pending) for read in readings
+        )
+        # The part that leaves the answer unsettled, else the answer.
+        judged = next(
+            (r for r in readings if not holds_a_settled_answer(r, deep=True)), readings[0]
+        )
+        if pending or not (
+            entry.repeated_of or all(holds_a_settled_answer(read) for read in readings)
+        ):
+            recorder.counter.unsettled.add(entry.id)
         usual = _usual_wait(
             kwargs, started, pending=pending and entry.ok, finished=entry.ok and not waited_for
         )

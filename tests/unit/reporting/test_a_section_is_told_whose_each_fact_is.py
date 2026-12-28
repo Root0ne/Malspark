@@ -87,6 +87,7 @@ def _static(**over: Any) -> StaticAnalysis:
         "packer_matches": [{"name": "Squeeze"}],
         "api_capabilities": {"crypto": 1, "evasion": 1, "registry": 1},
         "api_capabilities_resolved": {"discovery": 2},
+        "api_capabilities_unlisted": {"network": 1},
         "api_technique_hits": [{"technique_id": "T1057"}, {"technique_id": "T1027"}],
     }
     return StaticAnalysis(**fields | over)

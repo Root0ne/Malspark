@@ -165,6 +165,73 @@ class TestTheRetryChangesWhatItWrites:
         assert merge.merged is not None, merge.why
         assert merge.merged.claims[-1].claim == new and merge.added == ("5",)
 
+    def test_blocks_without_a_number_that_only_add_are_added(self) -> None:
+        first = _isr(FIRST)
+        fix = _block(FIXED_BEACON, "T1071.001", number=2)
+        new = _block("0x405000 reads the host name with gethostname.") + _block(
+            "0x406000 lists drives from A: to Z:."
+        )
+
+        merge = merge_retry(first, _isr(fix + new), fix + new, asked=[1])
+        alone = merge_retry(first, _isr(new), new)
+
+        assert merge.merged is not None, merge.why
+        assert (merge.replaced, merge.added, merge.unchanged) == (("2",), ("5", "6"), 3)
+        assert [c.claim for c in merge.merged.claims][-3:] == [
+            PERSIST,
+            "0x405000 reads the host name with gethostname.",
+            "0x406000 lists drives from A: to Z:.",
+        ]
+        assert alone.merged is not None and alone.added == ("5", "6")
+
+    def test_a_block_without_a_number_that_may_be_a_claim_of_the_answer_merges_nothing(
+        self,
+    ) -> None:
+        other = "0x405000 reads the host name with gethostname."
+        fix = _block(FIXED_BEACON, "T1071.001", number=2)
+        for answer, asked in (
+            # What a question was about is left, and this may be its new wording.
+            (_block(other), [1]),
+            # It states a value of a claim of the answer, or of the claim beside it.
+            (fix + _block("0x403000 decrypts a blob."), [1]),
+            (_block(other, number=5) + _block("0x405000 is called at start."), []),
+            # It states nothing it could be told apart by.
+            (_block("The loader is packed."), []),
+        ):
+            merge = merge_retry(_isr(FIRST), _isr(answer), answer, asked=asked)
+
+            assert merge.merged is None, answer
+            assert merge.why == "the retry wrote a claim block without its number"
+
+    def test_a_block_without_a_number_that_may_say_a_claim_in_other_words_merges_nothing(
+        self,
+    ) -> None:
+        fix = _block(FIXED_BEACON, "T1071.001", number=2)
+        plain = _block("The sample persists through a Run key.", "T1547.001")
+        writes = _block("0x405000 writes the value qx9svc to start at logon.", "T1547.001")
+        name = "0x405000 reads the host name with gethostname."
+        two = _block(MUTEX) + _block(BEACON, "T1071.001")
+        for first, answer in (
+            # A claim that states no value could be the one, whatever technique the block names.
+            (two + plain, fix + writes),
+            (two + plain, fix + _block(name)),
+            # One that states others names the block's technique.
+            (FIRST, fix + writes),
+            # The two added say the same, or share a value.
+            (two, fix + _block(name) + _block(name)),
+            (two, fix + _block(name) + _block("0x405000 calls gethostname at start.")),
+        ):
+            merge = merge_retry(_isr(first), _isr(answer), answer, asked=[1])
+
+            assert merge.merged is None, answer
+            assert merge.why == "the retry wrote a claim block without its number"
+        # A claim written again or withdrawn is none the block could restate.
+        again = _block("The sample persists through a Run key.", "T1547.001", number=3)
+        for settled in (again, "WITHDRAW CLAIM 3: not in the evidence.\n"):
+            answer = fix + _block(name, "T1082") + settled
+            merge = merge_retry(_isr(two + plain), _isr(answer), answer, asked=[1])
+            assert merge.merged is not None, merge.why
+
     def test_a_claim_no_question_was_about_that_the_retry_leaves_is_no_drop(self) -> None:
         first = _isr(FIRST)
         answer = _block(FIXED_BEACON, "T1071.001", number=2)

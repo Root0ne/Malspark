@@ -31,7 +31,11 @@ from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
 from malspark.core.logger import logger
 from malspark.core.reputation import LEDGER_ONLY, reputation_of
 from malspark.extractors.attribution import build_family_attribution
-from malspark.extractors.capability_matrix import build_capability_matrix, unmapped_behaviours
+from malspark.extractors.capability_matrix import (
+    build_capability_matrix,
+    rule_tactic_names,
+    unmapped_behaviours,
+)
 from malspark.memory.attck_defense import defense_for, release_for
 from malspark.pipeline.outcome import (
     INCONCLUSIVE_VERDICT,
@@ -39,7 +43,12 @@ from malspark.pipeline.outcome import (
 )
 from malspark.reporting import tool_kinds
 from malspark.reporting.asked_names import AskedNames
-from malspark.reporting.dedupe import MergeTally, indicator_fingerprint, registry_record
+from malspark.reporting.dedupe import (
+    REGISTRY_KINDS,
+    MergeTally,
+    indicator_fingerprint,
+    registry_record,
+)
 from malspark.reporting.ledger_projection import (
     analyst_listed_values,
     answers_kept_apart,
@@ -79,6 +88,7 @@ from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, side_words
 from malspark.tools.strings import URL_MAY_END_EARLIER
 
 if TYPE_CHECKING:
+    from malspark.providers.detonation import DetonationRecord
     from malspark.reporting.detection_signatures import OwnSample
     from malspark.schemas.evidence import LedgerEntry
 
@@ -141,6 +151,7 @@ class MalwareReportBuilder:
         evidence_corpus: Any = None,
         sandbox_normalised_by: Sequence[str] | None = None,
         sample_uploads: Sequence[Mapping[str, Any]] | None = None,
+        later_detonations: Sequence[DetonationRecord] | None = None,
     ) -> None:
         self.file_hash = file_hash
         self.file_name = file_name
@@ -150,6 +161,10 @@ class MalwareReportBuilder:
         # (``sandbox_tools.normalised_by_of``): the report's own read of the
         # sandbox's views is read with it.
         self.sandbox_normalised_by = sandbox_normalised_by
+        # The further detonations whose report is at hand
+        # (``providers.detonation.later_reports``): who touched a host value is
+        # read from each whole report, beside the job's own.
+        self.later_detonations = list(later_detonations or [])
         self.reports = reports or {}
         self.isr_reports = isr_reports or {}
         self.stix_output = stix_output or {}
@@ -199,6 +214,7 @@ class MalwareReportBuilder:
     def build_deterministic(self) -> MalwareReport:
         """Build a deterministic ``MalwareReport`` out of the evidence ledger."""
         from malspark.pipeline.evidence_summary import yara_rule_strings
+        from malspark.providers.detonation import reports_at_hand
         from malspark.reporting.renderers.stix_renderer import (
             confirmed_only_by_undeclared,
             emulation_from_ledger,
@@ -236,7 +252,12 @@ class MalwareReportBuilder:
             # the sample, recorded as such from the sample's own text.
             with_cuts_from_the_file(static.interesting_strings, self.sample_path)
         directed = directed_text_from_ledger(ledger)
-        dynamic = dynamic_from_ledger(ledger)
+        dynamic = dynamic_from_ledger(
+            ledger,
+            reports_at_hand(
+                self.sandbox_report, self.sandbox_normalised_by, self.later_detonations
+            ),
+        )
         # What only a recovering tool read. Each domain, address and URL in it
         # is a candidate row of its own, whether or not a model named it: a
         # C2 URL FLOSS and the static decoder both recovered once had no row
@@ -323,6 +344,10 @@ class MalwareReportBuilder:
             persistence=persistence,
             capability_matrix=cells,
             ttp_mappings=mappings,
+            tactic_names=rule_tactic_names(
+                str(hit.get("technique_id") or "")
+                for hit in (static.api_technique_hits if static else [])
+            ),
             unmapped_behaviours=unmapped_behaviours(self.stix_output),
             attck_defense=defense,
             attck_defense_version=release_for(r.technique_id for r in defense),
@@ -422,6 +447,15 @@ class MalwareReportBuilder:
         report.tlp = report.front_matter.tlp
         report.version_history = _build_version_history(report.front_matter)
         report.consolidated_iocs = build_consolidated_iocs(report)
+        # The entries that hold each value no other record ties to one: found
+        # here, where the ledger is, and read from the report ever after.
+        from malspark.reporting.row_entries import row_entries, with_their_entries
+
+        report.row_entries = row_entries(
+            report, report.consolidated_iocs, deciding, deciding_corpus
+        )
+        report.consolidated_iocs = with_their_entries(report.consolidated_iocs, report)
+        _names_read_by_their_form(report)
         # A form row is exported as the text its entry holds: each read of
         # another entry records its value as that entry spells it.
         if report.second_source_reads:
@@ -929,7 +963,7 @@ def full_ioc_list(report: MalwareReport) -> list[ConsolidatedIOC]:
         if slot in listed:
             continue
         listed.add(slot)
-        held = [*(stated.held_in or ())]
+        held = [*stated.holders]
         added.append(
             ConsolidatedIOC(
                 type=label,
@@ -1338,22 +1372,40 @@ def _build_consolidated_iocs(
 
     # The host values the analysis states (the report model's identifier
     # table) that the one rule publishes, each under source ``analysis`` with
-    # the cited entries code found it whole in, once per (kind, value): after
+    # the cited entries code found it in, once per (kind, value): after
     # every tool row, so a value a tool's row publishes keeps that row; a tool's
     # row of the same kind and value that the rule refused becomes the
     # analysis's row, so every surface reads one answer for it. A row the rule
     # refuses is printed with its reason in the identifier table, not here
-    # (``stated_host_values.identifier_answers``).
+    # (``stated_host_values.identifier_answers``). A registry path is one value
+    # whether a row calls it a key or a value: its text does not tell which.
 
-    by_key = {(row.kind or "", value_key(row.kind or "", row.value)): row for row in rows}
+    def _by_kind(kind: str, value: str) -> tuple[str, Any]:
+        kind = "registry" if kind in REGISTRY_KINDS else kind
+        return (kind, value_key(kind, value))
+
+    by_key: dict[tuple[str, Any], ConsolidatedIOC] = {}
+    for row in rows:
+        at = _by_kind(row.kind or "", row.value)
+        if at not in by_key or not publishes(by_key[at].published):
+            by_key[at] = row
     by_type = {_slot(row.type, row.kind or "", row.value): row for row in rows}
-    for stated, answer in identifier_answers(report):
+    # A value an entry holds whole before one that stands only inside a longer run: of two
+    # rows of one value the whole one gives the answer, whichever is stated first.
+    for stated, answer in sorted(identifier_answers(report), key=lambda read: not read[0].held_in):
         if not publishes(answer):
             continue
         kind = kind_as_recorded(report, stated.table_kind, stated.value)
-        slot = (kind, value_key(kind, stated.value))
+        slot = _by_kind(kind, stated.value)
         held_row = by_key.get(slot)
         if held_row is not None and publishes(held_row.published):
+            if held_row.source == ANALYSIS_SOURCE and not stated.held_in:
+                # The entries that hold it inside a run stay beside those that hold it whole.
+                holders = [*(held_row.evidence_ids or ()), *stated.holders]
+                held_row.evidence_ids = _in_the_index(holders, index)
+                held_key = _slot(held_row.type, held_row.kind or "", held_row.value)
+                reads[held_key] = [*reads.get(held_key, ()), *stated.holders]
+                held_row.observed_in = entry_marks(reads[held_key], report)
             continue
         if held_row is None:
             # A refused row printed under the same type and value (a strings
@@ -1363,13 +1415,15 @@ def _build_consolidated_iocs(
                 continue
         if held_row is not None:
             held_key = _slot(held_row.type, held_row.kind or "", held_row.value)
+            if held_row.kind in REGISTRY_KINDS:
+                held_row.type = _EXPORTED_TYPE_LABELS[kind]
             held_row.kind = kind
             held_row.source = ANALYSIS_SOURCE
             held_row.published = answer
             held_row.context = held_row.description = "stated by the analysis"
-            held_row.evidence_ids = _in_the_index(stated.held_in or (), index)
+            held_row.evidence_ids = _in_the_index(stated.holders, index)
             # The replaced row's reads stay behind its mark.
-            reads[held_key] = [*reads.get(held_key, ()), *(stated.held_in or ())]
+            reads[held_key] = [*reads.get(held_key, ()), *stated.holders]
             held_row.observed_in = entry_marks(reads[held_key], report)
             by_key[slot] = held_row
             continue
@@ -1381,7 +1435,7 @@ def _build_consolidated_iocs(
             ANALYSIS_SOURCE,
             "stated by the analysis",
             published=answer,
-            evidence=[*(stated.held_in or ())],
+            evidence=[*stated.holders],
         )
         if len(rows) > before:
             by_key[slot] = rows[-1]
@@ -1395,6 +1449,15 @@ def _build_consolidated_iocs(
         for analyst, cited, cells in listed_rows(section):
             for ioc_kind, value, _payload in listed_non_network_values(kind, [cells], headings):
                 if indicator_fingerprint(ioc_kind, value) in judged:
+                    continue
+                as_published = (
+                    by_key.get(_by_kind(ioc_kind, value)) if ioc_kind in REGISTRY_KINDS else None
+                )
+                if as_published is not None and publishes(as_published.published):
+                    # Published as a value: a key of the same path is no second row.
+                    at_row = _slot(as_published.type, as_published.kind or "", as_published.value)
+                    reads[at_row] = [*reads.get(at_row, ()), *cited.split(",")]
+                    as_published.observed_in = entry_marks(reads[at_row], report)
                     continue
                 listed = f"an artifact of the {analyst} analyst" if analyst else ""
                 sighted, searched = listed_value_sightings(report, ioc_kind, value)
@@ -1559,6 +1622,10 @@ def _build_consolidated_iocs(
             )
         out.append(row)
     out = _form_rows_said_as_text(report, out, named, word)
+    # The entries that hold each published value no record above names one for.
+    from malspark.reporting.row_entries import with_their_entries
+
+    out = with_their_entries(out, report)
     # Each value a further detonation an agent asked for observed, marked with
     # every detonation that observed it (``detonation_marks``).
     from malspark.reporting.detonation_marks import with_value_marks
@@ -1609,6 +1676,37 @@ def _form_rows_said_as_text(
             held.add((row.type, text))
             out.append(row if text == row.value else row.model_copy(update={"value": text}))
     return out
+
+
+def _names_read_by_their_form(report: MalwareReport) -> None:
+    """Take the reading as a host off each name of the network block the table reads as text.
+
+    Such a name (a form row, ``reporting.string_row_form``) is written as its
+    entry holds it, in its own letter case, with no suspicion reason and no
+    generated-name score, as the table writes it. Its row stays, so every
+    lookup, which folds the case, still finds it.
+    """
+    from malspark.reporting.string_row_form import exported_form, string_row_forms, written_texts
+
+    names = report.network.domains if report.network else []
+    if not any(name.source == "strings" for name in names):
+        return
+    try:
+        rows = report.consolidated_iocs
+        forms = string_row_forms(report, rows)
+        written = {
+            indicator_fingerprint("domain", row.value)[1]: written_texts(report, row)[0]
+            for row in reversed(rows)
+            if row.kind == "domain" and exported_form(row, forms)
+        }
+    except Exception:  # noqa: BLE001 — the block is kept as projected
+        logger.exception("builder: the network block's form rows could not be read.")
+        return
+    for name in names:
+        text = written.get(indicator_fingerprint("domain", name.fqdn)[1])
+        if name.source == "strings" and text is not None:
+            name.fqdn = text
+            name.is_suspicious, name.reason, name.dga_score = False, None, None
 
 
 def _form_row_values(report: MalwareReport) -> list[str]:
@@ -1704,10 +1802,13 @@ def _looks_up_another_file(entry: Any, hashes: Any) -> bool:
 def evidence_index_row(entry: Any) -> EvidenceIndexRow:
     """One ledger entry as the report's evidence index lists it, without its output.
 
-    A further detonation's read carries the detonation and its launch
+    An entry that lost a part of its answer is marked: its text, or the structure
+    the budget dropped beside it (``entry_reading.structure_dropped``). A further
+    detonation's read carries the detonation and its launch
     (``ledger_projection.observed_mark``); every other entry carries none.
     """
     from malspark.reporting.ledger_projection import later_detonation, observed_mark
+    from malspark.schemas.entry_reading import structure_dropped
 
     return EvidenceIndexRow(
         id=entry.id,
@@ -1716,7 +1817,7 @@ def evidence_index_row(entry: Any) -> EvidenceIndexRow:
         tool=entry.tool,
         ok=entry.ok,
         duration_ms=entry.duration_ms,
-        truncated=entry.truncated,
+        truncated=entry.truncated or structure_dropped(entry),
         repeated_of=entry.repeated_of or None,
         source=entry.source,
         facts=entry.facts,
@@ -1934,7 +2035,8 @@ def _process_tree_words(ip: Any, word: Callable[[str], str] = str, answer: str =
     if ip.sample_process_tree is False:
         outside = ip.outside_processes
         named = f" ({', '.join(map(word, outside))})" if outside else ""
-        return f"reached by a process outside the sample's process tree{named}"
+        whose = "processes" if len(outside) > 1 else "a process"
+        return f"reached by {whose} outside the sample's process tree{named}"
     from malspark.reporting.renderers import stix_renderer
 
     said = stix_renderer.address_flow_reason(ip, word)

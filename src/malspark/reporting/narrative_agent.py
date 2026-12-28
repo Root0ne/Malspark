@@ -50,6 +50,7 @@ from malspark.core.spend import (
 from malspark.core.token_ledger import read_structured_reply, say_structured_reply
 from malspark.llm.answer_text import structured_answer_text
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
+from malspark.llm.transient import fault_for_log
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.outcome import INCONCLUSIVE_REASONS, normalise_verdict
 from malspark.pipeline.validation import (
@@ -734,7 +735,7 @@ def findings_lines(
             for h in report.static.api_technique_hits
             if tool_kinds.hit_of_kind(h, "api_catalogue")
         ]
-        from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
+        from malspark.tools.knowledge import NOT_LISTED, RESOLVED_AT_RUNTIME
 
         if report.static.api_capabilities_resolved:
             ordered_resolved = sorted(
@@ -746,12 +747,24 @@ def findings_lines(
                 + ", ".join(f"{quoted_value(str(cat))} x{count}" for cat, count in ordered_resolved)
                 + (f" [{cited_resolved}]" if cited_resolved else "")
             )
+        if report.static.api_capabilities_unlisted:
+            ordered_unlisted = sorted(
+                report.static.api_capabilities_unlisted.items(), key=lambda kv: -kv[1]
+            )
+            cited_unlisted = ", ".join(report.static.api_capabilities_unlisted_evidence_ids)
+            lines.append(
+                f"  Names {NOT_LISTED}, asked of the catalogue: "
+                + ", ".join(f"{quoted_value(str(cat))} x{count}" for cat, count in ordered_unlisted)
+                + (f" [{cited_unlisted}]" if cited_unlisted else "")
+            )
         for hit in rule_hits:
-            at_runtime = [str(a) for a in (hit.get("resolved_apis") or [])]
-            # An API name is the sample's import or resolved name: quoted.
+            # What a matched name is, where it is no import.
+            stands = {str(a): NOT_LISTED for a in (hit.get("unlisted_apis") or [])}
+            stands.update({str(a): RESOLVED_AT_RUNTIME for a in (hit.get("resolved_apis") or [])})
+            # An API name is the sample's text or an agent's: quoted.
             apis = ", ".join(
-                f"{quoted_value(str(a))} ({RESOLVED_AT_RUNTIME})"
-                if str(a) in at_runtime
+                f"{quoted_value(str(a))} ({stands[str(a)]})"
+                if str(a) in stands
                 else quoted_value(str(a))
                 for a in (hit.get("matched_apis") or [])
             )
@@ -935,7 +948,7 @@ def _published_or_none(report: MalwareReport) -> PublishedAnswers | None:
     try:
         return published_answers(report)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("narrative prompt: the IOC table could not be read (%s)", exc)
+        logger.warning("narrative prompt: the IOC table could not be read (%s)", fault_for_log(exc))
         return None
 
 
@@ -1299,7 +1312,7 @@ class NarrativeAgent:
             except Exception as exc:  # noqa: BLE001
                 logger.warning(
                     "NarrativeAgent: structured_output path failed (%s); trying manual JSON parse.",
-                    exc,
+                    fault_for_log(exc),
                 )
 
         # Manual-parse fallback, through the validation loop. Useful for local
@@ -1449,7 +1462,10 @@ class NarrativeAgent:
                     f"failed ({type(exc).__name__})."
                 )
                 return _first_that_fits(fits)
-            logger.error("NarrativeAgent: manual-parse fallback failed (%s); NO NARRATIVE.", exc)
+            logger.error(
+                "NarrativeAgent: manual-parse fallback failed (%s); NO NARRATIVE.",
+                fault_for_log(exc),
+            )
             self.unwritten = f"the narrative round failed ({type(exc).__name__})"
             return None
 
@@ -1502,7 +1518,9 @@ class NarrativeAgent:
         try:
             return NarrativeOutput.model_validate(payload)
         except Exception as exc:  # noqa: BLE001
-            logger.error("NarrativeAgent: the validated payload would not build (%s).", exc)
+            logger.error(
+                "NarrativeAgent: the validated payload would not build (%s).", fault_for_log(exc)
+            )
             self.unwritten = _UNFIT_ANSWER + (" after its retry" if retries else "")
             return None
 

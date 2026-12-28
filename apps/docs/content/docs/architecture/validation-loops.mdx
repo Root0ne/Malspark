@@ -149,7 +149,17 @@ Two producers use it:
   keep their own check (`narrative.ungrounded_finding`). An ATT&CK or
   MBC id or an IPv6 literal in brackets is an identifier, not a citation; a
   markdown link and a bracket that is part of a token (`[len][payload]`,
-  `[Content_Types].xml`, `[System.Convert]::`) are neither. A numbered
+  `[Content_Types].xml`, `[System.Convert]::`) are neither. An issued id with a
+  note after it in the same brackets (`[ev_0081 (function 0x4012a0)]`) is a
+  citation of that entry, and the note is not asked about, but for the ids it
+  writes: an entry's, a sandbox item's and a mistyped one are read as items of
+  their own. An id the run never issued is asked about with or without a note.
+  An address expression of quoted code is no citation: names and numbers joined
+  by `+`, `-` or `*`, one of them a register or a number of its own (`[R14+0x20]`),
+  a register alone (`[r14]`) and a local named by its offset (`[var_70h]`). What
+  begins as an entry id or a sandbox item does (`[ev-0081]`, `[E12]`, `[proc84]`),
+  any other lone word (`[entry81]`) and a word less a decimal (`[claim7-9]`) are
+  asked about. A numbered
   reference such as `[1]` in prose is asked about. A citation or an
   over-claim that survives the retry is printed as written and recorded
   unresolved; only a broken shape costs the section. A sentence the capability
@@ -226,7 +236,39 @@ Two producers use it:
   (`validation.field_pair_in`): the two parts apart never count, so a value
   another field holds, a prefix (`time: 12:30:00` does not hold `time 12`), a
   name that ends another (`cfg/key`) and the same digits in another radix are
-  not held. Only the table and citation checks read pairs; a sample-string
+  not held. A value the sentence denies ("no `x.dll` entry in the import table", "no row
+  names `x.exe`", "`x.dll` was not recorded") is not asked about, since the cited entry
+  cannot hold it (`unread_denials.denies_value`). Only a few closed forms count, each
+  true of an entry that does not hold the value: the value is what a "no" or "neither"
+  names, what no query, flow or import of a record is for ("no query for `x`"), the
+  object of a record's denied verb of holding or showing, or what is said not to be
+  recorded or in a record. A sample, a file or a function is no record: it may contain,
+  name or import nothing of the value, but what it holds or lists is its own doing ("the
+  sample does not hold `x`"), unless the sentence calls the value a text ("the file has
+  no `x` string"). A thing can be missing on a machine too, so "found", "seen",
+  "present" and "exists" count of a text alone or where the sentence names the record
+  ("`x` was not found in the strings"). The whole sentence is read, from short closed
+  lists of words: before the denial at most a record and what it holds ("the import
+  table has 46 names and no `x.dll` entry"), after it the end or one more denial of what
+  a record holds ("and no packer name was found"). Any other word makes the sentence
+  state the value ("at start, no `x.dll` entry stands in the table"). So does a denial
+  of what was done with it or of what has it ("the dropped file `x.exe` was not
+  executed", "`x` was not contacted", "no `x` process was recorded"), one of something
+  that is no record ("no process holds the mutex `x`"), one that tells of a thing there
+  is ("the `x.exe` process is not listed") and one that calls it new ("`x.exe` was never
+  reported"). The sentence also has to be a whole one of the writer's own. It is read
+  over the line breaks it is wrapped at. A table, a quotation and a block of code are
+  somebody else's words, and so may be all that stands in its section below a colon
+  ("The message reads:", but none of a time, a port or a path), a question, an arrow, a
+  tag, three dots, a quote mark or bracket that is still open, or a paragraph that ends
+  in a comma, a semicolon or a dash. An item is read only in a flat list that opens its
+  section, since the line above a list says of what its items are, and no sentence is
+  read whose section goes on for more than 4,000 characters above it. Each sentence
+  naming the value has to deny it. A denial in quoted text is none, and the value is
+  still asked about where an entry shows it in a row of the sample's process tree. A
+  path is also held, for this question and the tables' alone, by one entry
+  whose code joins it from its parts
+  (`validation._joined_in`). Only the table and citation checks read pairs; a sample-string
   read never takes a tool's own field and value for a string. Held by a cited entry, the citation stands; held only by another
   entry, the model is asked once with that entry named; held by none, nothing
   is said, because a paraphrase or a composed value cannot be judged. An
@@ -275,6 +317,16 @@ Two producers use it:
   search matched it (between which characters, or at the start or the end of
   the run) and the run, or that the run is not shown; in a question about
   several values, each value for itself.
+  A value of twelve characters or more that a cited entry holds inside a longer
+  run of text is not asked about: it may be one of several strings stored without
+  a gap, and is recorded with that run as a finding nobody was asked about
+  (`report.value_inside_a_longer_token`), which no count of the findings left
+  unresolved includes. A recorded field marks where its value ends, so a value
+  cut out of a sandbox's record or of a recorded command line is asked about, and
+  so is one whose run goes on at one end alone with a space at the other. Of
+  a recorded one only a text that
+  denies the act a row of the sample's process tree shows with the value is
+  asked about its denial.
   The id is never rewritten. **An entry said to hold nothing, or one line**
   (`report.entry_contents_misstated`): a sentence saying a cited entry holds
   nothing, is empty, or holds only a header, a line or a row is checked against
@@ -462,13 +514,26 @@ Two producers use it:
   value under, that the import table lacks, is counted apart
   (`static.api_capabilities_resolved`). A name read only under values not held,
   which neither the import table nor the delay-import table holds, is counted
-  in neither profile when an agent asks the catalogue about it as a plain
+  in no profile when an agent asks the catalogue about it as a plain
   name, and a rule is read on the names it matched without it, so the rule's
   own floor decides whether it still fires. A knowledge-table rule row names which
   of its matched names were resolved (`resolved_apis`), and the ATT&CK table,
   the static properties, the narrative prompt and the string-resolution
   bundle say "resolved at runtime from hashes" for them; a rule that matched
   only such names says it matched no import.
+
+  Any other name asked of the catalogue that the sample's import table does not
+  list is counted apart too (`static.api_capabilities_unlisted`): a name of the
+  file's strings or code, one its managed code declares, one a function index
+  gave a slot, or one an agent only asked about. No rule loses it: the row names
+  it in `unlisted_apis`, the same surfaces, the section bundles and the console
+  say "the sample's import table does not list" of it, and a rule that matched
+  no import counts as no corroboration. A name is in this class only where a
+  format reading held the import tables whole and answered for all of them, and
+  not where the table lists its `A` or `W` form or imports by ordinal from a
+  module that exports it (`agents/import_names.py`). A table with no row lists
+  no name. Where no table was read whole, a name that nothing resolved may be an
+  import and is counted as one.
 
 * **A judge that did not answer with a bundle** — the pipeline builds one from
   whatever text there was, and that bundle states its verdict in

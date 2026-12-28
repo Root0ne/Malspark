@@ -1,16 +1,16 @@
 ---
 title: "Malspark documentation"
 sidebarTitle: "Introduction"
-description: "AI agents analyse malware end to end: they use real tools, argue in a debate, a judge decides, and every claim in the report cites the evidence."
+description: "AI agents analyse malware end to end: they use real tools, argue in a debate, a judge decides, and the report's findings cite the evidence."
 ---
 
 import { BookOpen, FlaskConical, Plug, Rocket } from 'lucide-react';
 
-<Hero tagline="AI agents analyse a malware sample from start to finish. Every claim in the report points back to the tool call that proves it.">
+<Hero tagline="AI agents analyse a malware sample from start to finish. The report's findings cite the numbered tool calls they rest on.">
 
 Upload a sample. A team of agents runs real analysis tools, argues over what
 they found, and a judge decides. You get a report against MITRE ATT&CK, a STIX
-2.1 bundle and an evidence ledger behind every sentence.
+2.1 bundle and the ledger of every tool call behind them.
 
 </Hero>
 
@@ -96,7 +96,7 @@ Malspark runs the whole analysis without a human in the loop:
   <text className="if-s" x="620" y="70" textAnchor="middle">verdict, techniques</text>
   <rect className="if-box" x="730" y="20" width="140" height="70" rx="10" />
   <text className="if-t" x="800" y="50" textAnchor="middle">Report</text>
-  <text className="if-s" x="800" y="70" textAnchor="middle">every claim cited</text>
+  <text className="if-s" x="800" y="70" textAnchor="middle">findings cited</text>
   <path className="if-a" d="M150 55H186" markerEnd="url(#if-arrow)" />
   <path className="if-a" d="M330 55H366" markerEnd="url(#if-arrow)" />
   <path className="if-a" d="M510 55H546" markerEnd="url(#if-arrow)" />

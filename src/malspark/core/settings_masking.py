@@ -9,6 +9,9 @@ them masks with these functions, so what one hides the others hide too:
   keys stay) and its fragment, each replaced by the mask, never removed; an
   address written with no scheme (``user:pw@host:8080/v1``) loses its
   userinfo too (:func:`bare_userinfo`);
+* a credential written in one of the forms :func:`masked_written_credentials`
+  reads (``password=T``, ``Bearer T``, ``host:port:user:T``, a URL whose
+  password holds an unescaped ``/``);
 * a tool server's command arguments: the value after a flag whose name marks
   a credential (``--api-key T``), the value of such a ``--flag=T``, and every
   URL in them;
@@ -539,6 +542,179 @@ def masked_bare_userinfo(text: str, mask: str = SNAPSHOT_MASK) -> str:
     return "".join(out)
 
 
+# ``Bearer T`` as a request header or a sentence writes it, and what makes it a
+# header's own value rather than a word of a sentence ("Bearer token required").
+_BEARER_RE = re.compile(r"\b(bearer[ \t]++)([^\s\"'<>,;\\]++)", re.IGNORECASE)
+_AUTHORIZATION_BEFORE = re.compile(r"authorization\\*[\"']?\s*[:=]\s*\\*[\"']?\Z", re.IGNORECASE)
+_PLAIN_WORD = re.compile(r"[A-Za-z][a-z]*+[.:!?)]*+")
+# ``host:port:user:T``, as proxy lists write an address. A user name begins
+# with a letter, so a time or a line and column is none.
+_HOST_PORT_USER = (
+    r"((?:\[[0-9A-Fa-f:.]{2,45}\]|[A-Za-z0-9][A-Za-z0-9.-]{0,252}):\d{1,5}:)"
+    r"([A-Za-z][^\s:@/\"'<>]{0,255}:)(?=[^\s\"'<>])"
+)
+_HOST_PORT_USER_RE = re.compile(rf"(?<![A-Za-z0-9.@:_-]){_HOST_PORT_USER}")
+# The same where the text before it was read already, whatever its last character is.
+_NEXT_HOST_PORT_USER_RE = re.compile(_HOST_PORT_USER)
+_REST_OF_THE_WORD = re.compile(r"[^\s\"'<>]*+")
+# What the same form is where it is no address and user: a date and an hour or an
+# hour alone before the minutes, and in the user's place a word of diagnostics
+# (``file.py:line:error:text``, whose file's ending is a top-level domain too) or a
+# protocol (``address:port:tcp:state``). A host that is a file's name is told by
+# itself (:func:`_may_be_a_host`).
+_TIME_BEFORE = re.compile(r"(?:\d{4}-?\d{2}-?\d{2}[Tt])?\d{1,2}:\d{1,5}:")
+_NO_USER = re.compile(r"(?:error|warning|note|info|fatal|debug|(?:tcp|udp)[46]?):", re.IGNORECASE)
+# A last part of letters alone, which is a word of a sentence as often as a password.
+_LETTERS_ALONE = re.compile(r"[^:]++:[A-Za-z]++[.,;:!?)\]}]*+")
+# An image's digest after its ``@``, which no userinfo stands before.
+_IMAGE_DIGEST = re.compile(r"@[a-z0-9]++:[0-9a-f]{32,}")
+_HEX_GROUPS = re.compile(r"[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{1,4})*+")
+# What follows an address's colon where it is a port, a list's separator after it included.
+_PORT_ALONE = re.compile(r"\d{1,5}[,;)\]}]*+")
+_AFTER_A_SCHEME = re.compile(r"(://[^\s\"'<>]++)")
+
+
+# What stands for a line's end or a tab after a backslash, as JSON text writes one.
+_ESCAPE_BEFORE_A_HOST = re.compile(r"[nrt]|u[0-9A-Fa-f]{4}")
+
+
+def _may_be_a_host(text: str, start: int, host: str) -> bool:
+    """Whether the ``host`` before a port at ``start`` may be one, and not a file's name.
+
+    An address literal and this machine's own name are, wherever they stand. A
+    single label, and a name under a delegated top-level domain or a suffix
+    private networks use, are where no path leads to them (``src/build.sh``).
+    Any other ending is a file's (``app.js``, ``conf.yml``).
+    """
+    before = text[start - 1 : start]
+    escape = _ESCAPE_BEFORE_A_HOST.match(host) if before == "\\" else None
+    for name in (host, host[escape.end() :] if escape is not None else ""):
+        name = name.rstrip(".").lower()
+        # An address with a part out of range is no file's name either.
+        if name.startswith("[") or name == "localhost" or re.fullmatch(r"\d+(?:\.\d+)+", name):
+            return True
+    in_a_path = (before == "\\" and escape is None) or (
+        before == "/" and text[max(0, start - 2) : start] != "//"
+    )
+    if in_a_path:
+        return False
+    name = host.rstrip(".").lower()
+    if "." not in name:
+        return True
+    from malspark.extractors.network_extractor import host_is_private_use
+    from malspark.tools.strings import _KNOWN_TLDS
+
+    ending = name.rpartition(".")[2]
+    return ending in _KNOWN_TLDS or ending == "onion" or host_is_private_use(name)
+
+
+def _host_port_user_masked(text: str, mask: str) -> str:
+    """``text`` with the user and the password of each ``host:port:user:T`` masked.
+
+    What is kept is read on behind its user's place, so an address that a
+    diagnostic's text holds (``dial.go:40:connect:10.0.0.5:1080:user:T``) is
+    masked. Linear in ``text``: every step begins where the last one ended.
+    """
+    whole = text.strip()
+    out: list[str] = []
+    done = at = 0
+    while True:
+        found = _NEXT_HOST_PORT_USER_RE.match(text, at) if at else None
+        found = found or _HOST_PORT_USER_RE.search(text, at)
+        if found is None:
+            break
+        at = found.end()
+        if (
+            _TIME_BEFORE.fullmatch(found.group(1))
+            or _NO_USER.match(found.group(2))
+            or not _may_be_a_host(text, found.start(), found.group(1).rsplit(":", 2)[0])
+        ):
+            continue
+        rest = _REST_OF_THE_WORD.match(text, at)
+        end = rest.end() if rest is not None else at
+        at = end
+        word = text[found.start() : end]
+        if _HEX_GROUPS.fullmatch(word):
+            continue  # an IPv6 or a hardware address
+        if _LETTERS_ALONE.fullmatch(text, found.start(2), end) and word != whole:
+            continue
+        out += [text[done : found.end(1)], mask]
+        done = end
+    return "".join([*out, text[done:]])
+
+
+def _slashed_userinfo_masked(text: str, mask: str) -> str:
+    """``text`` with the userinfo of each URL whose password holds ``/``, ``?`` or ``#`` masked.
+
+    Such a password ends the address early (``https://user:p/w@host``), so
+    what stands before the last ``@`` is userinfo where no ``@`` stands before
+    the first of them and what follows the first colon is no port. A password
+    whose part before it reads as a port (``user:12/w@host``) is written as an
+    address and a path are (``host:12/a@b``) and is kept. Linear in ``text``.
+    """
+    pieces = text.split("://")
+    for at, piece in enumerate(pieces[1:], start=1):
+        word = re.match(r"[^\s\"<>]*+", piece)
+        address = word.group() if word is not None else ""
+        cut = min((i for i in (address.find(c) for c in "/?#") if i >= 0), default=-1)
+        last = address.rfind("@")
+        host, colon, rest = address[: max(cut, 0)].partition(":")
+        if last < cut or not colon or "@" in host + rest or host.startswith("["):
+            continue
+        if _IMAGE_DIGEST.match(address, last):
+            continue
+        if not _PORT_ALONE.fullmatch(rest):
+            pieces[at] = mask + piece[last:]
+    return "://".join(pieces)
+
+
+def masked_written_credentials(text: str, mask: str = SNAPSHOT_MASK) -> str:
+    """``text`` with each credential masked that its written form alone marks.
+
+    A URL whose password holds an unescaped ``/``
+    (:func:`_slashed_userinfo_masked`); ``host:port:user:T``, the user name
+    with it, but no time, no tool's ``file:line:word:text`` and, unless it is
+    the whole text, no ``T`` of letters alone
+    (:func:`_host_port_user_masked`); ``Bearer T``, but no single plain
+    word after it unless it is the whole text or an ``Authorization`` value; and,
+    outside a URL, whose query the callers read, the value of a ``NAME=T`` whose
+    name marks a credential
+    (:func:`_prose_assignments_masked`). Linear in ``text``.
+    """
+
+    def bearer(found: re.Match[str]) -> str:
+        before = text[max(0, found.start() - 40) : found.start()]
+        if (
+            _PLAIN_WORD.fullmatch(found.group(2))
+            and found.group() != whole
+            and not _AUTHORIZATION_BEFORE.search(before)
+        ):
+            return found.group()
+        return found.group(1) + mask
+
+    if "://" in text:
+        text = _slashed_userinfo_masked(text, mask)
+    if ":" in text:
+        text = _host_port_user_masked(text, mask)
+    whole = text.strip()
+    text = _BEARER_RE.sub(bearer, text)
+    if "=" not in text:
+        return text
+
+    def outside_addresses(words: str) -> str:
+        # An address whose scheme does not read as one is no URL span and still an address.
+        parts = _AFTER_A_SCHEME.split(words)
+        parts[::2] = [_prose_assignments_masked(part, mask) for part in parts[::2]]
+        return "".join(parts)
+
+    out: list[str] = []
+    last = 0
+    for start, end in url_spans(text):
+        out += [outside_addresses(text[last:start]), text[start:end]]
+        last = end
+    return "".join([*out, outside_addresses(text[last:])])
+
+
 def masked_text(text: str, mask: str = SNAPSHOT_MASK, *, by_value: bool = True) -> str:
     """``text`` with every URL in it masked: userinfo, query values and fragment.
 
@@ -551,7 +727,7 @@ def masked_text(text: str, mask: str = SNAPSHOT_MASK, *, by_value: bool = True) 
     masked by the structural rules alone, the same on every process whatever
     values it holds; the value pass is for text that leaves for display.
     """
-    text = masked_bare_userinfo(text, mask)
+    text = masked_bare_userinfo(masked_written_credentials(text, mask), mask)
     if "://" in text:
         out: list[str] = []
         last = 0
@@ -942,6 +1118,51 @@ _QUOTED_REST = {
     '"': re.compile(r"(?:[^\"\\]++|\\.)*+", re.DOTALL),
     "'": re.compile(r"[^']*+"),
 }
+
+
+# The same two in a text, where an apostrophe is a letter's more often than a
+# quote: one after a letter or digit opens nothing, one between two of them
+# closes nothing, and a quote that nothing closes is a character like any other.
+_PROSE_QUOTED = (
+    r"\"(?:[^\"\\]++|\\.)*+\""
+    r"|(?<![A-Za-z0-9])'(?:[^']++|(?<=[A-Za-z0-9])'(?=[A-Za-z0-9]))*+'"
+)
+_PROSE_WORD_RE = re.compile(rf"(?:[^\s;&|()<>\"'`\\]++|\\.|{_PROSE_QUOTED}|[\"'])++", re.DOTALL)
+_PROSE_STRING_RE = re.compile(rf"\\.|{_PROSE_QUOTED}", re.DOTALL)
+
+
+def _prose_assignments_masked(text: str, mask: str) -> str:
+    """``text`` with the value of every credential's ``NAME=value`` in it masked.
+
+    A value ends at the quote that closes the string its assignment stands in,
+    else at the end of its word; it is read too
+    (``settings_catalog.a_written_credential``). Linear in ``text``: its strings
+    are read once, in order.
+    """
+    from malspark.core.settings_catalog import a_written_credential
+
+    if "=" not in text:
+        return text
+    out: list[str] = []
+    done = 0
+    nowhere = (len(text), len(text))
+    strings = (one.span() for one in _PROSE_STRING_RE.finditer(text) if one.group()[0] != "\\")
+    begin, end = next(strings, nowhere)
+    for found in _ASSIGNMENT_INSIDE_RE.finditer(text):
+        name, start = found.start(), found.end()
+        if name < done or not _credential_name(found.group(1)):
+            continue
+        while end <= name and begin < len(text):
+            begin, end = next(strings, nowhere)
+        if begin < name:
+            stop = end - 1
+        else:
+            word = _PROSE_WORD_RE.match(text, start)
+            stop = word.end() if word else start
+        if stop > start and a_written_credential(found.group(1), text[start:stop].strip("\"',.:")):
+            out += [text[done:start], mask]
+            done = stop
+    return "".join([*out, text[done:]])
 
 
 def _assignments_masked(arg: str, mask: str) -> str:

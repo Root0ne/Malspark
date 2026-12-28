@@ -23,13 +23,14 @@ ARG NODE_VERSION=22.23.4
 ARG NODE_AMD64_TXZ_SHA256=1805bcd35e6815559bd2eb97db438d3fdb0eb3a5e6a977b7c1badca76337e9ce
 ARG NODE_ARM64_TXZ_SHA256=6287aa46b6c375d816e63ae66d024fbbfd70404825aabdfdf898a970871d2f4b
 WORKDIR /opt
-RUN case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
+RUN --mount=type=bind,source=cli-sidecar/fetch.py,target=/tmp/fetch.py \
+    case "${TARGETARCH:-$(dpkg --print-architecture)}" in \
         amd64) node_arch=x64 txz_sha256="${NODE_AMD64_TXZ_SHA256}" ;; \
         arm64) node_arch=arm64 txz_sha256="${NODE_ARM64_TXZ_SHA256}" ;; \
         *) echo "node: no Linux build is pinned for ${TARGETARCH:-$(dpkg --print-architecture)}" >&2; exit 1 ;; \
     esac && \
-    python3 -c "import sys, urllib.request; urllib.request.urlretrieve(sys.argv[1], 'node.tar.xz')" \
-        "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" && \
+    python3 /tmp/fetch.py \
+        "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${node_arch}.tar.xz" node.tar.xz && \
     echo "${txz_sha256}  node.tar.xz" | sha256sum -c - && \
     python3 -c "import tarfile; tarfile.open('node.tar.xz').extractall('.', filter='data')" && \
     mv "node-v${NODE_VERSION}-linux-${node_arch}" node && \

@@ -26,9 +26,10 @@ from typing import Any
 
 from malspark.agents.run_evidence_corpus import read_parts_of_entry
 from malspark.agents.tool_answer_clearing import page_start
-from malspark.analysis.pcap_summary import unasked_text
+from malspark.analysis.pcap_summary import SUMMARY_HEADING, unasked_text
 from malspark.core.builtin_declarations import ASKED_PARTS_OF_KIND
 from malspark.reporting import tool_kinds
+from malspark.schemas.answer_completeness import platform_cut
 from malspark.schemas.evidence import LedgerEntry
 
 
@@ -47,8 +48,39 @@ def _is_facts(answer: str) -> bool:
 
 
 def _is_printed(answer: str) -> bool:
-    """Whether an answer, or its beginning, is the printed summary, which opens with its heading."""
-    return answer.lstrip().startswith("#")
+    """Whether an answer, or its beginning, is the printed summary, which opens with its heading.
+
+    A beginning cut inside the heading is read as far as it goes, and a corpus
+    holds it in one letter case.
+    """
+    begun = answer.lstrip()[: len(SUMMARY_HEADING)].casefold()
+    return bool(begun) and SUMMARY_HEADING.casefold().startswith(begun)
+
+
+def _retold(entry: LedgerEntry) -> bool:
+    """Whether an entry's answer is prose a model wrote in place of one over the output limit.
+
+    Such prose may repeat a name a conversation carried with nothing to tell
+    it by, so no value is read off it: the entry is read as one whose answer
+    was not kept, which is what a search of the run then says of it. An answer
+    the limit cut keeps its own beginning and says where it was cut; one
+    shortened as a document is still a document. What was cut may be the text
+    embedded beside the answer alone (``documents_dropped``): such an answer is
+    whole and is read. An entry that does not record it is read where such a text
+    stands beside its answer.
+    """
+    from malspark.agents.mcp_client import TRUNCATION_MARKER
+
+    answer = entry.output
+    beside = entry.documents_dropped
+    return (
+        platform_cut(entry) > (beside or 0)
+        and (beside is not None or not entry.embedded_text)
+        and entry.structured is None
+        and TRUNCATION_MARKER not in answer
+        and not _is_facts(answer)
+        and not _is_printed(answer)
+    )
 
 
 def _unasked(text: str) -> str:
@@ -65,6 +97,9 @@ def without_asked(entry: Any) -> Any:
     parts = _asked_parts(entry)
     if parts is None:
         return entry
+    if _retold(entry):
+        read = {"output": "", "embedded_text": _unasked(entry.embedded_text), "truncated": True}
+        return entry.model_copy(update=read)
     from malspark.reporting.ledger_projection import without_record_parts
 
     facts = entry.structured
@@ -87,8 +122,13 @@ class AskedNames:
     def __init__(self, ledger: Iterable[Any]) -> None:
         given = list(ledger or ())
         self.ledger: list[Any] = [without_asked(entry) for entry in given]
+        self._retold = {
+            str(entry.id) for entry in given if _asked_parts(entry) is not None and _retold(entry)
+        }
         self._named = [
-            entry for mine, entry in zip(self.ledger, given, strict=True) if mine is not entry
+            entry
+            for mine, entry in zip(self.ledger, given, strict=True)
+            if mine is not entry and str(entry.id) not in self._retold
         ]
         # The entries the run may have read such names of, and whether their kind answers with
         # facts: the ones that hold some, and those stored cut or blank, which do not say.
@@ -101,7 +141,11 @@ class AskedNames:
 
     def corpus(self, corpus: Any) -> Any:
         """``corpus`` with every such entry read without the names, as :attr:`ledger` holds it."""
-        return _Corpus(corpus, self._facts) if corpus is not None and self._facts else corpus
+        return (
+            _Corpus(corpus, self._facts, self._retold)
+            if corpus is not None and self._facts
+            else corpus
+        )
 
     def asked_for(
         self, sightings: Mapping[str, Any], values: Iterable[tuple[str, str]]
@@ -126,9 +170,10 @@ class _Corpus:
     it, its pages); the rest is the wrapped corpus's.
     """
 
-    def __init__(self, corpus: Any, facts: Mapping[str, bool]) -> None:
+    def __init__(self, corpus: Any, facts: Mapping[str, bool], retold: Iterable[str] = ()) -> None:
         self._corpus = corpus
         self._facts = facts
+        self._retold = frozenset(retold)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._corpus, name)
@@ -139,7 +184,10 @@ class _Corpus:
     def text_for(self, key: str) -> str:
         """One text the corpus holds by its key: an entry's answer, or what stood beside it."""
         held = self._held(key)
-        return _unasked(held) if str(key or "").strip().split("&")[0] in self._facts else held
+        named = str(key or "").strip()
+        if named in self._retold:
+            return ""
+        return _unasked(held) if named.split("&")[0] in self._facts else held
 
     def parts_of_entry(self, entry_id: str) -> tuple[str, ...]:
         """What was read of an entry as the texts it was handed, each without the names.
@@ -160,7 +208,7 @@ class _Corpus:
         for part in parts:
             start = page_start(part)
             if start is None:
-                read.append(_unasked(part))
+                read.append("" if key in self._retold and part == begun else _unasked(part))
                 continue
             line, _end, page = part.partition("\n")
             page = unasked_text(page, facts=facts, begins=False) if start else _unasked(page)

@@ -246,7 +246,7 @@ class CAPE2SandboxProvider(SandboxProvider):
             from malspark.core.paths import get_project_root
 
             block = block.model_copy(update={"cwd": str(get_project_root())})
-        handle = ServerHandle(self.id, block)
+        handle = ServerHandle(self.id, block, block=self._cfg.mcp)
         # Its calls are recorded under this provider's block, and its process
         # is measured for the run's isolation part, as a job's server is.
         from malspark.agents.prompt_fragments import provider_source
@@ -257,7 +257,7 @@ class CAPE2SandboxProvider(SandboxProvider):
             self.id,
             self._settings,
             sample_open=getattr(block, "sample_open", None),
-            block=block,
+            block=handle.block,
         )
         # The deployment's settings, for what a launch hands a declared tool.
         handle.settings = self._settings

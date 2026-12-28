@@ -24,6 +24,11 @@ import pytest
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel
 
+from malspark.agents.base_agent import (
+    repeatable_earlier_entries,
+    repeatable_entries_of_this_round,
+    settled_chunk_entries,
+)
 from malspark.agents.evidence_recorder import (
     EvidenceRecorder,
     RepeatGuard,
@@ -247,6 +252,7 @@ class TestAStall:
             ('{"id": 4, "status": 1}', True),
             ('{"id": 4, "status": "1"}', True),
             ('{"task": {"state": 2}}', True),
+            ('{"id": 4, "phase": 1}', True),
             ("Status: 1", True),
             (ConnectionError("busy, retry later"), True),
             (ConnectionError("not listening"), None),
@@ -260,6 +266,7 @@ class TestAStall:
             "number",
             "number-as-text",
             "number-within",
+            "number-as-phase",
             "number-in-prose",
             "pending-failure",
             "undeclared-failure",
@@ -654,6 +661,27 @@ class TestAnAnswerCutToItsRoom:
         assert len(calls) == 4
         assert [entry.structured for entry in recorder.entries] == [None, None, None, ready]
 
+    def test_one_whose_json_text_says_nothing_of_a_structure_that_runs_is_pending(self) -> None:
+        calls: list[str] = []
+        tool = _tool("ask", '{"task": 4}', calls, server="s", read_only=True)
+        short = tool.func
+        said = [{"task": 4, "state": "running"}] * 3 + [{"task": 4, "state": "completed"}]
+
+        def _with_its_structure(item: str = "") -> str:
+            cw.note_answer_structure(said[len(calls)])
+            return str(short(item))
+
+        tool.func = _with_its_structure
+        recorded, recorder, _guard = _loop(tool)
+
+        answers = [recorded["ask"].invoke(ASK) for _ in range(4)]
+
+        assert len(calls) == 4
+        assert not [a for a in answers if "It was not run again" in a]
+        assert "For something new" not in answers[2]
+        # The entry keeps the text's structure, which is what the model read.
+        assert [entry.structured for entry in recorder.entries] == [{"task": 4}] * 4
+
     @pytest.mark.parametrize("nothing", [False, True], ids=["less", "nothing"])
     def test_one_shown_longer_than_before_is_the_one_named_from_then_on(
         self, nothing: bool
@@ -819,6 +847,82 @@ class TestAnEarlierLoopsCalls:
         assert calls == []
 
 
+class TestAnEarlierCallCutBeforeItSaidItRuns:
+    """The entry holds what the cut left; a later loop is seeded by the whole answer."""
+
+    @pytest.mark.parametrize("last", ["running", "completed"])
+    def test_a_later_chunk_round_or_question_makes_it_again_only_while_it_runs(
+        self, last: str
+    ) -> None:
+        room = _Room(128_000)
+        # Of so many fields the guardrail keeps the head of the text.
+        fields = {f"field_{n}": "x" * 60 for n in range(2_000)}
+        tool = room.tool(json.dumps({**fields, "status": last}), [], read_only=True)
+        recorded, recorder, _guard = room.loop(tool)
+        room.ask(recorded)
+        (entry,) = recorder.entries
+        assert entry.truncated and holds_a_settled_answer(entry), "the entry alone reads as settled"
+        agent = SimpleNamespace(
+            name=entry.agent,
+            tools=[tool],
+            evidence_counter=recorder.counter,
+            run_state_source={"evidence_ledger": [entry.model_dump(mode="json")]},
+            _evidence_entries=[entry],
+        )
+
+        seeded = [
+            settled_chunk_entries(agent, [entry]),
+            repeatable_earlier_entries(agent),
+            repeatable_entries_of_this_round(agent),
+        ]
+
+        kept = 0 if last == "running" else 1
+        assert [len(entries) for entries in seeded] == [kept] * 3
+
+    @pytest.mark.parametrize(
+        ("text", "structure", "kept"),
+        [
+            ('{"state": "running"}', None, 0),
+            ('{"phase": "scanning"}', None, 0),
+            ('{"done": false, "task": 4}', None, 0),
+            ('{"data": {"status": "queued"}}', None, 0),
+            ('{"task": 4}', {"task": 4, "state": "running"}, 0),
+            ('{"state": "completed", "rows": 2}', None, 1),
+            ('{"task": 4}', {"task": 4, "state": "completed"}, 1),
+        ],
+    )
+    def test_an_unfinished_answer_is_never_handed_on_wherever_it_says_so(
+        self, text: str, structure: dict[str, Any] | None, kept: int
+    ) -> None:
+        tool = _tool("ask", text, [], server="s", read_only=True)
+        short = tool.func
+
+        def _answer(item: str = "") -> str:
+            if structure is not None:
+                cw.note_answer_structure(structure)
+            return str(short(item))
+
+        tool.func = _answer
+        recorded, recorder, _guard = _loop(tool)
+        recorded["ask"].invoke(ASK)
+        (entry,) = recorder.entries
+        agent = SimpleNamespace(
+            name=entry.agent,
+            tools=[tool],
+            evidence_counter=recorder.counter,
+            run_state_source={"evidence_ledger": [entry.model_dump(mode="json")]},
+            _evidence_entries=[entry],
+        )
+
+        seeded = [
+            settled_chunk_entries(agent, [entry]),
+            repeatable_earlier_entries(agent),
+            repeatable_entries_of_this_round(agent),
+        ]
+
+        assert [len(entries) for entries in seeded] == [kept] * 3
+
+
 class TestWhatAwaitsItsAnswer:
     @pytest.mark.parametrize(
         ("output", "waits"),
@@ -937,6 +1041,11 @@ class TestWhatAwaitsItsAnswer:
             ('{"status": "ok", "progress": 0.4}', False),
             # A number as a status says nothing of whether the work is over.
             ('{"status": "1"}', False),
+            ('{"phase": 1}', False),
+            ('{"stage": "2"}', False),
+            ('{"state": 3}', False),
+            ("Phase: 1", False),
+            ('{"stage": "completed", "rows": 2}', True),
             ("Status: 1", False),
             ("HTTP status: 200, nine rows", False),
             ("nine rows", True),

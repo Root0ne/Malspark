@@ -351,6 +351,17 @@
    "text_digest": "8a8023a3c6899d8e13b3582415238082d24aa91bc57daa9706f002c8aefac271"
   },
   {
+   "constant": "malspark.analysis.evidence_roots:SIGNATURE_ITEM_CUT",
+   "condition": "the reason of a cited signature item whose answer leaves indicators out and names no list of the processes those name, or of a process's image in one that counts more processes than it lists; stored as '<citation>: <reason>' in roots_not_read of the technique's corroboration row, ATT&CK row and capability cell, which the served full report carries; the ATT&CK table only counts it",
+   "basis": [
+    "the item's indicator rows and its indicators_left_out"
+   ],
+   "test": [
+    "tests/unit/analysis/test_a_signature_item_says_whose_it_is_whatever_it_lists.py::test_an_item_recorded_without_the_others_processes_picks_none"
+   ],
+   "text_digest": "0b635cb07ed6998377ee9cace535f5759967dca2bfe5ff5d07e13aacba557f00"
+  },
+  {
    "constant": "malspark.analysis.evidence_roots:SIGNATURE_ITEM_UNREAD",
    "condition": "the reason of a cited signature item, read as the citation itself, that no item reader's signatures answer of the ledger gave indicator rows for, or whose indicator list holds no row; stored as '<citation>: <reason>' in roots_not_read of the technique's corroboration row, ATT&CK row and capability cell, which the served full report carries; the ATT&CK table only counts it",
    "basis": [

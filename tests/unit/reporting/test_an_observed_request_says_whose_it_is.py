@@ -208,7 +208,7 @@ class TestOneAnswerForAllOfThem:
         assert rows[0][-1] == "Made by"
         assert [row[-1] for row in rows[2:]] == [
             "a process outside the sample's process tree (updater.exe (procid 12))",
-            "a process the report does not list (procid 45, procid 47)",
+            "processes the report does not list (procid 45, procid 47)",
             "a process that could not be placed, as only part of the network view was read "
             "(procid 46)",
         ]
@@ -236,7 +236,7 @@ class TestADifferentAnswerForEach:
             ("`hxxp://b[.]example/x`", "not established"),
             (
                 "`hxxp://a[.]example/x`",
-                "a process the report does not list (procid 45, procid 47)",
+                "processes the report does not list (procid 45, procid 47)",
             ),
         ]
 
@@ -397,8 +397,8 @@ class TestTheProcessesOfAnotherLineage:
         _line, rows, _after = _listed(ANALYST, _request("a.example", unplaced=unplaced))
 
         assert rows[2][-1] == (
-            "a process outside the sample's process tree (updater.exe (procid 12)) and a "
-            "process that could not be placed, as only part of detonation later's network view "
+            "a process outside the sample's process tree (updater.exe (procid 12)) and "
+            "processes that could not be placed, as only part of detonation later's network view "
             "was read (procid 46, procid 48) (and further processes)"
         )
 

@@ -246,7 +246,11 @@ def _bind_async_client_per_loop(built: Any) -> None:
     async_kwargs = {**client_kwargs, **(built.async_client_kwargs or {})}
     try:
         holder._client = loop_bound_async_client(
-            lambda: hold_connections(client_class(host=host, **async_kwargs)._client, host),
+            lambda: hold_connections(
+                client_class(host=host, **async_kwargs)._client,
+                host,
+                proxy_named="proxy" in async_kwargs,
+            ),
             template=original,
         )
     except TypeError as exc:
@@ -491,5 +495,9 @@ class OllamaProvider(LLMProvider):
         _bind_async_client_per_loop(built)
         from malspark.core.lost_connection import hold_connections
 
-        hold_connections(getattr(getattr(built, "_client", None), "_client", None), base_url)
+        hold_connections(
+            getattr(getattr(built, "_client", None), "_client", None),
+            base_url,
+            proxy_named="proxy" in client_kwargs,
+        )
         return built  # type: ignore[no-any-return]

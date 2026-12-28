@@ -14,6 +14,7 @@ import asyncio
 import contextlib
 import json
 import random
+import threading
 import time
 from collections.abc import Callable, Coroutine, Iterator
 from types import SimpleNamespace
@@ -297,9 +298,12 @@ def test_a_run_that_waits_for_nothing_moves_nothing(loop: _Loop) -> None:
 def test_the_first_model_of_a_list_keeps_its_share_of_the_moved_clock(
     what: str, loop: _Loop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Its turn deadline is a share of what is left, not of what an outage used up."""
+    """Its turn deadline is a share of what is left, not of what an outage used up.
+
+    The second model stays out of reach, so nobody answers where the first one's share is gone.
+    """
     said = json.dumps(FIRST) if what == "verdict" else _WHOLE
-    models = [_model(loop, 1200.0, 20.0, 30.0, said=said, thinks=250.0) for _ in range(2)]
+    models = [_model(loop, gone, 20.0, 30.0, said=said, thinks=250.0) for gone in (1200.0, 1e9)]
     ledger = _ledger()
     listed = attach_retry_recorder(
         FallbackChatModel(models=models, labels=["p0/m0", "p1/m1"], agent="judge"), ledger, "judge"
@@ -338,7 +342,8 @@ def test_calls_that_wait_together_move_their_clock_once(monkeypatch: pytest.Monk
 
 def test_an_agent_loop_that_stands_still_ends_with_the_verdict_s_time() -> None:
     judge = JudgeAgent(attach_retry_recorder(Behind(), _ledger(), "judge"))
-    base_agent._get_agent_loop().call_soon_threadsafe(time.sleep, 4)
+    goes_on = threading.Event()
+    base_agent._get_agent_loop().call_soon_threadsafe(goes_on.wait, 4)
 
     async def _asked() -> float:
         began = time.monotonic()
@@ -346,7 +351,11 @@ def test_an_agent_loop_that_stands_still_ends_with_the_verdict_s_time() -> None:
             await judge._answer_within(asyncio.sleep(0, "said"), 0.2, None, label="t")
         return time.monotonic() - began
 
-    assert asyncio.run(_asked()) < 3
+    try:
+        assert asyncio.run(_asked()) < 3
+    finally:
+        # The next test asks the same loop.
+        goes_on.set()
 
 
 def test_a_clock_that_can_move_ends_a_silent_call_on_the_shared_loop() -> None:

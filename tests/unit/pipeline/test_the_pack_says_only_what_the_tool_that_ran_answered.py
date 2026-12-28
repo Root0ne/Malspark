@@ -174,7 +174,8 @@ class TestTheAnswersNameTheToolThatRan:
         (found,) = (constants.structured or {})["found"]
         assert found["rules"] == [{"rule": "hash data with CRC32", "at": "0x1200"}]
         assert "capa" not in found
-        assert "agrees with RuleMatch at 0x1200" in _line(result, constants)
+        # The mark names the entry that holds the match, the one matcher answer before the line.
+        assert f"agrees with RuleMatch in {match.id} at 0x1200" in _line(result, constants)
 
     def test_the_shipped_matcher_keeps_the_names_its_answers_always_had(
         self, tmp_path: Path

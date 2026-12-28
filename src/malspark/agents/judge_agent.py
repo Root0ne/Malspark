@@ -50,6 +50,7 @@ from malspark.agents.base_agent import (
     LoopBudget,
     OfferReadAgainFirst,
     _hold_the_turn,
+    _holds_a_turn,
     _message_chars,
     _trim_for_synthesis,
     _turn_key,
@@ -315,20 +316,38 @@ def _was_cut(answer: Any, cap: int | None) -> bool:
 # output cap cut off usually wrote it whole before the cut: the prompt puts it
 # first.
 _ASSESSMENT_KEY = '"x_malspark_assessment"'
+# The key and what stands between it and the object it opens.
+_ASSESSMENT_OPENS_RE = re.compile(rf"{_ASSESSMENT_KEY}\s*+:\s*+(?=\{{)")
+# How many assessments that do not close before the next one are read to the
+# answer's end. A judge drafts one or two before the bundle's own.
+_READ_TO_THE_END = 8
 
 
 # A bundle that says what it is inside a JSON string, its quotes escaped once.
 _ESCAPED_BUNDLE = '\\"bundle\\"'
 
 
+def _the_one_string(value: Any) -> Any:
+    """The string a JSON value holds and nothing beside it, at any depth, or what stands there.
+
+    Only objects of one property and lists of one item are opened: a second
+    property could say which of two texts is the answer, or that this one is not.
+    """
+    while isinstance(value, dict | list) and len(value) == 1:
+        value = next(iter(value.values())) if isinstance(value, dict) else value[0]
+    return value
+
+
 def unescaped_bundle(text: str) -> str:
     """``text`` with the bundle it holds as a JSON string written plain, else ``text`` itself.
 
     Only where the whole answer, a code fence around it taken off, is that one
-    string: it is taken off the bundle, one level and no more, and what is left
-    is read as the same answer written plain. A string under a property or
+    string, alone or as all that an object or a list holds
+    (:func:`_the_one_string`): it is taken off the bundle, one level and no
+    more, and what is left is read as the same answer written plain. A string
     beside anything else, or one that is not one bundle as written, stays the
-    text it is. Linear in ``text``.
+    text it is: a draft beside the final answer is never told from it here.
+    Linear in ``text``.
     """
     import json
 
@@ -338,7 +357,7 @@ def unescaped_bundle(text: str) -> str:
     if body.startswith("```") and body.endswith("```"):
         body = body[3:-3].removeprefix("json").strip()
     try:
-        outer = json.loads(body)
+        outer = _the_one_string(json.loads(body))
         held = json.loads(outer) if isinstance(outer, str) else None
     except (ValueError, RecursionError):
         return text
@@ -369,17 +388,28 @@ def stated_assessment_in(
     states a verdict that can be read. Nothing is inferred from prose.
     ``notes`` receives what reading the kept one took. ``readable`` false also
     keeps one whose verdict is a word nobody can read.
-    """
-    import json
 
+    Linear in ``text``: each occurrence is read up to the next one, and only
+    the last :data:`_READ_TO_THE_END` that do not close there are read to the
+    end of the answer.
+    """
     from malspark.pipeline.outcome import normalise_verdict, written_verdict_text
     from malspark.schemas.judgement import read_assessment
-    from malspark.utils.json_cleaner import extract_json, safe_parse_json
 
     text = unescaped_bundle(text)
     at = text.rfind(_ASSESSMENT_KEY)
+    following = len(text)
+    left = _READ_TO_THE_END
     while at >= 0:
-        found = _assessment_at(text, at, json, extract_json, safe_parse_json)
+        found, closed = _assessment_before(text, at, following)
+        if not closed and left:
+            found, left = _assessment_at(text, at), left - 1
+            if not left:
+                logger.warning(
+                    "The judge's answer writes %d assessments that do not close before the next "
+                    "one: any earlier one is read only where it closes.",
+                    _READ_TO_THE_END,
+                )
         if found is not None:
             assessment, read = read_assessment(found)
             if assessment is not None and (
@@ -389,7 +419,7 @@ def stated_assessment_in(
                 if notes is not None:
                     notes.extend(read)
                 return assessment
-        at = text.rfind(_ASSESSMENT_KEY, 0, at)
+        at, following = text.rfind(_ASSESSMENT_KEY, 0, at), at
     return None
 
 
@@ -480,20 +510,38 @@ def stated_indicators_in(text: str) -> list[dict[str, Any]]:
     return found
 
 
-def _assessment_at(
-    text: str, at: int, json_module: Any, extract: Any, repairing: Any
-) -> dict[str, Any] | None:
-    """The object written after the assessment key at ``at``, or ``None``."""
-    rest = text[at + len(_ASSESSMENT_KEY) :].lstrip()
-    if not rest.startswith(":"):
-        return None
-    rest = rest[1:].lstrip()
-    if not rest.startswith("{"):
-        return None
-    try:
-        value = json_module.loads(extract(rest))
-    except ValueError:
-        value = repairing(rest)
+def _assessment_before(text: str, at: int, end: int) -> tuple[dict[str, Any] | None, bool]:
+    """``(object, True)`` for the one the key at ``at`` opens where it closes before ``end``.
+
+    ``(None, True)`` where the key opens none, ``(None, False)`` where the
+    object does not close there or does not read as it closes.
+    """
+    import json
+
+    from malspark.utils.json_cleaner import find_balanced, repair_json
+
+    opened = _ASSESSMENT_OPENS_RE.match(text, at)
+    if opened is None:
+        return None, True
+    start = opened.end()
+    closer = find_balanced(text, start, end)
+    if closer is None:
+        return None, False
+    span = text[start : closer + 1]
+    for written in (span, repair_json(span)):
+        try:
+            return json.loads(written), True
+        except (ValueError, RecursionError):
+            continue
+    return None, False
+
+
+def _assessment_at(text: str, at: int) -> dict[str, Any] | None:
+    """The object written after the assessment key at ``at``, read to the text's end, or ``None``."""
+    from malspark.utils.json_cleaner import safe_parse_json
+
+    opened = _ASSESSMENT_OPENS_RE.match(text, at)
+    value = safe_parse_json(text[opened.end() :]) if opened is not None else None
     return value if isinstance(value, dict) else None
 
 
@@ -750,13 +798,13 @@ def _outside_the_json(text: str) -> str:
     What a bundle's own strings say is not what the answer says of itself: they
     quote the sample and the analysts.
     """
-    from malspark.utils.json_cleaner import _find_balanced
+    from malspark.utils.json_cleaner import find_balanced
 
     parts: list[str] = []
     at = 0
     while (opens := _JSON_OPENS_RE.search(text, at)) is not None:
         parts.append(text[at : opens.start()])
-        closes = _find_balanced(text, opens.start())
+        closes = find_balanced(text, opens.start())
         if closes is None:
             return "{}".join(parts)
         at = closes + 1
@@ -1693,6 +1741,13 @@ _DECISION_AT_RE = re.compile(
 # list and table marks, numbering, arrows, colons and dashes. Never a line break.
 _LINE_LEAD_RE = re.compile(r"^[ \t|*_`>#\-•]*(?:\d+[.)][ \t]*)?")
 _REASON_LEAD_RE = re.compile(r"^[ \t|*_`:\-–—→>=,.;)\]]*")
+# The key a piece of JSON that does not parse writes before its reason, behind
+# the mark that closes the decision and any other key.
+_REASON_KEY_RE = re.compile(
+    r"^[\"'`]?[ \t]*+(?:,[ \t]*+[\"'`]\w+[\"'`][ \t]*+:.*?)?,?[ \t]*+"
+    r"([\"'`]?)reason\1[ \t]*+[:=][ \t]*+([\"'`]?)",
+    re.IGNORECASE,
+)
 # A model's reasoning block, which is not its answer.
 _THINK_RE = re.compile(r"<think>.*?(?:</think>|\Z)", re.IGNORECASE | re.DOTALL)
 
@@ -2377,6 +2432,26 @@ def _row_decision(row: Mapping[str, Any]) -> tuple[str, _Decision, str] | None:
     return tid, _as_decision(word), str(row.get("reason") or "").strip()
 
 
+def _line_reason(text: str) -> str:
+    """What stands behind a free line's decision, as its reason.
+
+    Without the separators before it and a table's closing bar and, where the
+    line is a piece of JSON, without the key before the text and the marks that
+    close it. Nothing but such marks is no reason.
+    """
+    reason = _REASON_LEAD_RE.sub("", text).strip().rstrip(" \t|*_`").strip()
+    if not reason.strip(" \t\"'`,{}[]"):
+        return ""
+    key = _REASON_KEY_RE.match(reason)
+    if key is None:
+        return reason
+    said = reason[key.end() :]
+    if key.group(2):
+        said = said.rstrip(" \t,]}").removesuffix(key.group(2))
+        said = _ROW_ESCAPE_RE.sub(_row_character, said)
+    return said.strip()
+
+
 def _line_decision(line: str) -> tuple[str, _Decision, str] | None:
     """``(id, keep|drop, reason)`` for one line of a free answer, or ``None``.
 
@@ -2406,9 +2481,11 @@ def _line_decision(line: str) -> tuple[str, _Decision, str] | None:
         start, end, word = standalone[-1].start(1), standalone[-1].end(1), standalone[-1].group(1)
         # A decision the line ends on: what came before it is the reason.
         before = rest[separator.end() if separator is not None else 0 : start]
-    reason = _REASON_LEAD_RE.sub("", rest[end:]).strip().rstrip(" \t|*_`").strip()
+    reason = _line_reason(rest[end:])
     if not reason:
-        reason = before.strip(" \t|*_`:;,.-\u2013\u2014\u2192>")
+        reason = before.strip(" \t|*_`:;,.-\u2013\u2014\u2192>\"'{}[]")
+        # The key a piece of JSON writes before its decision is no reason.
+        reason = "" if reason.lower() == "decision" else reason
     return _technique_id(tid), _as_decision(word), reason
 
 
@@ -2515,10 +2592,10 @@ def _line_map_decision(line: str) -> tuple[str, _MapDecision, str, list[str]] | 
     leading = _LEADING_ENTRIES_RE.match(after) if decision == "map" else None
     if in_sentence:
         sentence = rest[separator.end() if separator is not None else 0 :]
-        reason = _REASON_LEAD_RE.sub("", sentence).strip().rstrip(" \t|*_`").strip()
+        reason = _line_reason(sentence)
     else:
         tail = after[leading.end() :] if leading is not None else after
-        reason = _REASON_LEAD_RE.sub("", tail).strip().rstrip(" \t|*_`").strip()
+        reason = _line_reason(tail)
     if decision != "map":
         return _technique_id(tid), decision, reason, []
     entries = _entry_ids(rest[:start])
@@ -4248,7 +4325,7 @@ class JudgeAgent(BudgetMeter):
                 "mediation turn",
                 conversation,
                 slot=spend_key,
-                holdable=binding_now["held"] is not None,
+                holdable=_holds_a_turn(binding_now["held"], self.llm),
                 wait_s=budget.seconds_left(),
             )
             _hold_the_turn(binding_now["held"], self.llm, held)
@@ -4551,7 +4628,8 @@ class JudgeAgent(BudgetMeter):
                     if ended["window_full"]
                     else "the conversation had no room left for a tool answer"
                 ),
-                "spend": str(spend_meter.reason()) if spend_meter is not None else "",
+                "spend": (str(spend_meter.reason()) if spend_meter is not None else "")
+                or spend_said["why"],
                 "repeats": f"{repeats.served_repeats} repeated tool call(s)",
             }
             self._record_budget(budget, turns, cap, detail=details.get(cap or "", ""))

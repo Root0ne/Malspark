@@ -29,9 +29,11 @@ import bisect
 import hashlib
 import json
 import re
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
-from itertools import chain, islice
+from functools import partial
+from itertools import islice
 from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
@@ -116,6 +118,7 @@ from malspark.tools.strings import URL_MAY_END_EARLIER
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
 
+    from malspark.providers.detonation import DetonationRecord
     from malspark.schemas.evidence import LedgerEntry
     from malspark.schemas.isr_models import AgentISR
 
@@ -129,13 +132,158 @@ _IDENTITY_KINDS = ("identity", "signing")
 FLOW_ROWS = ("tcp", "udp")
 
 
-def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
+def _process_id_field(held: Mapping[str, Any], number: str) -> str:
+    """The field ``held`` states its process's id ``number`` under, as the report writes it.
+
+    The first of the fields the readers declare (``declared_process_id_fields``)
+    that holds the id; the one a stored row named its process by where none does.
+    """
+    from malspark.schemas.sandbox_report import declared_process_id_fields
+
+    if pid_of(held.get(STORED_TRAFFIC_PROCESS_FIELD)) == number:
+        return STORED_TRAFFIC_PROCESS_FIELD
+    for name in declared_process_id_fields():
+        if pid_of(held.get(name)) == number:
+            return name
+    return STORED_TRAFFIC_PROCESS_FIELD
+
+
+def _process_named(
+    image: str, field: str, number: str, detonation: str = "", task: str = ""
+) -> str:
+    """One process as the network block names it: ``<image> (<field> N)``, or ``<field> N``.
+
+    ``detonation`` is the one the id is of, given where the run read the
+    network view of more than one: two detonations number their own processes.
+    ``task`` is given where two tasks of one detonation hold the number.
+    """
+    said = f"{field} {number}" + (f" of task {task}" if task else "")
+    said += f" in detonation {detonation}" if detonation else ""
+    return f"{image} ({said})" if image else said
+
+
+class Viewed(NamedTuple):
+    """The detonation a network view is of, and the one a sentence says its ids are of."""
+
+    detonation: str = ""
+    # ``""`` where a sentence names none (:func:`_process_named`).
+    said: str = ""
+
+
+_ONE_VIEW = Viewed()
+
+
+class NamedProcess(str):
+    """A process in the words one row names it by, with what tells it from another.
+
+    ``key`` is its detonation, task, field and number (:class:`_Processes`),
+    the words alone where the row states no number. ``image`` is the row's
+    name of it, ``said`` the detonation as the words name it and ``beside``
+    what the words say after it.
+    """
+
+    key: tuple[str, ...]
+    image: str
+    said: str
+    beside: str
+
+    @classmethod
+    def of(
+        cls, row: Mapping[str, Any], number: str, viewed: Viewed, beside: str = ""
+    ) -> NamedProcess:
+        """The process ``row`` names by the id ``number``, by its image where that is none."""
+        image = str(row.get(FLOW_PROCESS_KEY) or "").strip()
+        field = _process_id_field(row, number) if number else ""
+        words = _process_named(image, field, number, viewed.said) if number else image
+        named = cls(words + beside)
+        task = row.get(PROCESS_TASK_KEY)
+        of_task = str(task).strip() if isinstance(task, str | int) else ""
+        named.key = (viewed.detonation, of_task, field, number) if number else (str(named),)
+        named.image, named.said, named.beside = image, viewed.said, beside
+        return named
+
+
+class _Held(NamedTuple):
+    """What the rows of one process say of it (:class:`NamedProcess`), its images together."""
+
+    images: tuple[str, ...] = ()
+    said: str = ""
+    beside: str = ""
+
+
+class _Processes:
+    """The processes the rows of one value name, each once, in the order first named.
+
+    One number under one field, in one task of one detonation, is one process,
+    however its rows spell its image and where a row gives none. It is named by
+    each program its rows give (:func:`_programs_named`): one that starts another
+    program in its place keeps its number.
+    """
+
+    __slots__ = ("_held",)
+
+    def __init__(self) -> None:
+        self._held: dict[tuple[str, ...], _Held] = {}
+
+    def __len__(self) -> int:
+        return len(self._held)
+
+    def add(self, named: NamedProcess) -> None:
+        images = (named.image,) if named.image else ()
+        self._merge(named.key, _Held(images, named.said, named.beside))
+
+    def take(self, other: _Processes, limit: int | None = None) -> None:
+        """Add another list's processes, its first ``limit`` where one is given."""
+        for key, held in islice(other._held.items(), limit):
+            self._merge(key, held)
+
+    def _merge(self, key: tuple[str, ...], more: _Held) -> None:
+        held = self._held.get(key)
+        if held is None:
+            self._held[key] = more
+            return
+        images = held.images
+        for image in more.images:
+            images = _with_image(images, image)
+        beside = max(held.beside, more.beside, key=len)
+        self._held[key] = _Held(images, held.said or more.said, beside)
+
+    def keys(self, limit: int | None = None) -> tuple[tuple[str, ...], ...]:
+        """What tells each process from another, of the first ``limit`` where one is given."""
+        return tuple(islice(self._held, limit))
+
+    def words(self) -> dict[tuple[str, ...], str]:
+        """Each process by its key as :func:`_process_named` writes it; two that read alike, one
+        number in two tasks, are said with their task."""
+        words = {key: _held_words(key, held) for key, held in self._held.items()}
+        times = Counter(words.values())
+        return {
+            key: _held_words(key, self._held[key], task=True) if times[said] > 1 else said
+            for key, said in words.items()
+        }
+
+    def names(self) -> list[str]:
+        """The words of :meth:`words`."""
+        return list(self.words().values())
+
+
+def _held_words(key: tuple[str, ...], held: _Held, *, task: bool = False) -> str:
+    """The words for one process of :class:`_Processes`, with its task where ``task``."""
+    if len(key) == 1:
+        return key[0]
+    _detonation, of_task, field, number = key
+    image = _programs_named(held.images)
+    named = _process_named(image, field, number, held.said, of_task if task else "")
+    return named + held.beside
+
+
+def traffic_maker(row: Any, viewed: Viewed = _ONE_VIEW) -> bool | tuple[str, NamedProcess] | None:
     """What a sandbox's traffic record says of the process that made it.
 
     ``True`` for a process of the sample's tree; ``(kind, process)`` for a
     named process of another lineage (``TrafficMakers``: ``launcher``,
-    ``outside``, ``unlisted``), the process as ``<image> (procid N)`` or
-    ``procid N``; ``None`` where the record names no process
+    ``outside``, ``unlisted``), the process as :func:`_process_named` writes it
+    (``viewed`` gives its detonation); ``None`` where the record names no process
     or names one whose lineage it does not state. A flow's or an HTTP
     request's row states these on itself, a DNS request's under its
     ``extra``; the process by the one key every reader writes it under
@@ -153,38 +301,31 @@ def traffic_maker(row: Any) -> bool | tuple[str, str] | None:
     procid = pid_of(held.get(TRAFFIC_PROCESS_KEY))
     if not procid:
         return None
-    image = str(held.get(FLOW_PROCESS_KEY) or "").strip()
-    named = f"{image} (procid {procid})" if image else f"procid {procid}"
     if held.get(LINEAGE_KEY) == LINEAGE_LAUNCHER:
-        return ("launcher", named)
+        return ("launcher", NamedProcess.of(held, procid, viewed))
     if held.get(SAMPLE_TREE_KEY) is False:
-        return ("outside", named + _acted_on_words(held))
+        return ("outside", NamedProcess.of(held, procid, viewed, _acted_on_words(held)))
     if held.get(PROCESS_UNLISTED_KEY) is True:
-        return ("unlisted", named)
+        return ("unlisted", NamedProcess.of(held, procid, viewed))
     return None
 
 
-def processes_left_open(row: Any) -> list[str]:
+def processes_left_open(row: Any, viewed: Viewed = _ONE_VIEW) -> list[NamedProcess]:
     """The processes a traffic record names without saying whose they are.
 
     What :func:`traffic_maker` answers ``None`` for while the record names a process: read
     for the words beside the open state, never for the state.
     """
     flows = row.get(TRAFFIC_FLOWS_KEY) if isinstance(row, dict) else None
-    named: list[str] = []
+    named: list[NamedProcess] = []
     for facts in flows if isinstance(flows, list) else [row]:
         if not isinstance(facts, dict) or traffic_maker(facts) is not None:
             continue
         extra = facts.get("extra")
         held = facts if TRAFFIC_PROCESS_KEY in facts or not isinstance(extra, dict) else extra
         held = flow_row_read(held)
-        if procid := pid_of(held.get(TRAFFIC_PROCESS_KEY)):
-            image = str(held.get(FLOW_PROCESS_KEY) or "").strip()
-            named.append(
-                _flow_process_named(held, image)
-                if image
-                else f"procid {procid}{_acted_on_words(held)}"
-            )
+        if pid_of(held.get(TRAFFIC_PROCESS_KEY)):
+            named.append(_flow_process_named(held, viewed))
     return named
 
 
@@ -222,7 +363,9 @@ def request_address(row: Any) -> str:
     return url_address(f"http://{host}/") if host else ""
 
 
-def traffic_makers(row: Any) -> list[bool | tuple[str, str] | None]:
+def traffic_makers(
+    row: Any, viewed: Viewed = _ONE_VIEW
+) -> list[bool | tuple[str, NamedProcess] | None]:
     """Each answer a traffic record gives (:func:`traffic_maker`).
 
     A request riding on a flow id several flows share answers once per flow
@@ -234,11 +377,13 @@ def traffic_makers(row: Any) -> list[bool | tuple[str, str] | None]:
     """
     flows = row.get(TRAFFIC_FLOWS_KEY) if isinstance(row, dict) else None
     if isinstance(flows, list):
-        answers = [traffic_maker(facts) for facts in flows if isinstance(facts, dict)] or [None]
+        answers = [traffic_maker(facts, viewed) for facts in flows if isinstance(facts, dict)] or [
+            None
+        ]
         if row.get(TRAFFIC_FLOWS_UNSETTLED_KEY) is True:
             answers.append(None)
         return answers
-    return [traffic_maker(row)]
+    return [traffic_maker(row, viewed)]
 
 
 def _names_a_process(row: Any) -> bool:
@@ -318,6 +463,8 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
     after its name (``ACTED_ON_KEY``); ``""`` where the row states none."""
     said: list[str] = []
     acting = row.get(ACTED_ON_KEY)
+    # The acting processes are of the row's own report, so their ids stand under its field.
+    field = _process_id_field(row, pid_of(row.get(TRAFFIC_PROCESS_KEY)))
     for one in acting if isinstance(acting, list) else []:
         procid = pid_of(one.get(TRAFFIC_PROCESS_KEY)) if isinstance(one, dict) else ""
         if not procid:
@@ -325,7 +472,7 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
         image = str(one.get("process") or "").strip()
         signature = str(one.get("signature") or "").strip()
         said.append(
-            (f"{image} (procid {procid})" if image else f"procid {procid}")
+            _process_named(image, field, procid)
             + (f' under its signature "{signature}"' if signature else "")
         )
     if not said:
@@ -334,8 +481,8 @@ def _acted_on_words(row: Mapping[str, Any]) -> str:
     return ACTED_ON_BY_THE_SAMPLE + " and ".join(said) + more
 
 
-def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
-    """A flow's process as an address's reason names it: ``<image> (procid N)``, or its image alone.
+def _flow_process_named(row: Mapping[str, Any], viewed: Viewed) -> NamedProcess:
+    """A flow's process as an address's reason names it: :func:`_process_named`, or its image alone.
 
     The id is read under the one key every reader writes it under
     (``TRAFFIC_PROCESS_KEY``), else under the field a row stored before that
@@ -343,7 +490,7 @@ def _flow_process_named(row: Mapping[str, Any], image: str) -> str:
     stated is never printed.
     """
     procid = pid_of(row.get(TRAFFIC_PROCESS_KEY)) or pid_of(row.get(STORED_TRAFFIC_PROCESS_FIELD))
-    return (f"{image} (procid {procid})" if procid else image) + _acted_on_words(row)
+    return NamedProcess.of(row, procid, viewed, _acted_on_words(row))
 
 
 def _flows_left_out(row: Any) -> bool:
@@ -372,43 +519,39 @@ _ADDRESS_MAKERS_NAMED = 16
 class _MakerTally:
     """What the records of one value's traffic say of the processes that made it.
 
-    Each record's answer (:func:`traffic_maker`) is added once; a value's
+    Each process its records name is held once (:class:`_Processes`); a value's
     attribution is read off the whole (:meth:`state`). A record a part of a
     view holds that names a process of another lineage is added as an
     unplaced process (:meth:`add_unplaced`): the part cannot show that no
     other record is the sample's.
     """
 
-    __slots__ = ("beside", "named", "more", "sample", "seen", "unplaced", "unstated", "views")
+    __slots__ = ("beside", "named", "more", "sample", "unplaced", "unstated", "views")
 
     def __init__(self) -> None:
         self.sample = False
         # A record that names no process, or one whose lineage it does not state.
         self.unstated = False
-        self.named: dict[str, list[str]] = {}
-        self.seen: set[tuple[str, str]] = set()
+        self.named: dict[str, _Processes] = {}
         # The processes records of parts of a view name, and those parts' detonations.
-        self.unplaced: list[str] = []
+        self.unplaced = _Processes()
         self.views: list[str] = []
         # Processes of the addresses' flows left unnamed here (``_ADDRESS_MAKERS_NAMED``).
         self.more = False
         # Processes named by records that leave the state open (:func:`processes_left_open`).
-        self.beside: dict[str, None] = {}
+        self.beside = _Processes()
 
-    def add(self, answer: bool | tuple[str, str] | None) -> None:
+    def add(self, answer: bool | tuple[str, NamedProcess] | None) -> None:
         if answer is True:
             self.sample = True
         elif isinstance(answer, tuple):
-            if answer not in self.seen:
-                self.seen.add(answer)
-                self.named.setdefault(answer[0], []).append(answer[1])
+            self.named.setdefault(answer[0], _Processes()).add(answer[1])
         else:
             self.unstated = True
 
-    def add_unplaced(self, named: str, view: str) -> None:
+    def add_unplaced(self, named: NamedProcess, view: str) -> None:
         """A part of a view's record naming ``named``, a process of another lineage, in ``view``."""
-        if named not in self.unplaced:
-            self.unplaced.append(named)
+        self.unplaced.add(named)
         if view not in self.views:
             self.views.append(view)
 
@@ -420,27 +563,31 @@ class _MakerTally:
         or not, count as naming no process.
         """
         self.sample |= other.sample
-        self.beside.update(dict.fromkeys(islice(other.beside, limit)))
+        self.beside.take(other.beside, limit)
         self.more |= limit is not None and len(other.beside) > limit
         if in_part:
             self.unstated |= other.unstated or bool(other.named) or bool(other.unplaced)
             held = [*other.named.values(), other.unplaced]
-            self.beside.update(dict.fromkeys(islice(chain.from_iterable(held), limit)))
+            left = limit
+            for processes in held:
+                self.beside.take(processes, left)
+                left = None if left is None else max(0, left - len(processes))
             self.more |= limit is not None and sum(map(len, held)) > limit
             return
         self.unstated |= other.unstated
-        for kind, names in other.named.items():
-            for named in names[:limit]:
-                self.add((kind, named))
-            self.more |= limit is not None and len(names) > limit
-        for named in other.unplaced[:limit]:
-            if named not in self.unplaced:
-                self.unplaced.append(named)
+        for kind, processes in other.named.items():
+            self.named.setdefault(kind, _Processes()).take(processes, limit)
+            self.more |= limit is not None and len(processes) > limit
+        self.unplaced.take(other.unplaced, limit)
         self.more |= limit is not None and len(other.unplaced) > limit
         for view in other.views:
             if view not in self.views:
                 self.views.append(view)
         self.more |= other.more
+
+    def named_by_kind(self) -> dict[str, list[str]]:
+        """The processes of each kind (``TrafficMakers``)."""
+        return {kind: processes.names() for kind, processes in self.named.items()}
 
     def state(self, row: NetworkDomain | NetworkURL) -> None:
         """The value's attribution: the sample's when any record came from its tree.
@@ -457,9 +604,9 @@ class _MakerTally:
         if self.unstated:
             return
         if self.unplaced:
-            placed = TrafficMakers.model_validate(self.named) if self.named else None
+            placed = TrafficMakers.model_validate(self.named_by_kind()) if self.named else None
             row.unplaced = UnplacedTraffic(
-                processes=list(self.unplaced),
+                processes=self.unplaced.names(),
                 views=list(self.views),
                 placed=placed,
                 more=self.more,
@@ -468,45 +615,54 @@ class _MakerTally:
         if not self.named:
             return
         row.sample_process_tree = False
-        row.made_by = TrafficMakers.model_validate({**self.named, "more": self.more})
+        row.made_by = TrafficMakers.model_validate({**self.named_by_kind(), "more": self.more})
 
     def left_beside(self) -> NamedBeside | None:
         """The processes the records name where :meth:`state` leaves the value open."""
         if self.sample or not self.unstated:
             return None
-        named = dict.fromkeys(name for names in self.named.values() for name in names)
-        held = list({**named, **dict.fromkeys(self.unplaced), **self.beside})
-        return NamedBeside(processes=held, more=self.more) if held else None
+        held = _Processes()
+        for processes in (*self.named.values(), self.unplaced, self.beside):
+            held.take(processes)
+        return NamedBeside(processes=held.names(), more=self.more) if held else None
 
 
 def _maker_sources(
-    own: list[_MakerTally | None], flows: list[tuple[str, _MakerTally]]
+    whole: _MakerTally, own: list[_MakerTally | None], flows: list[tuple[str, _MakerTally]]
 ) -> list[MakerSource]:
     """Each kind of record a name's tally counted, with the processes it names (``MakerSource``).
 
-    ``own`` is the name's requests' tally and its lookups' tally, in that
-    order; ``flows`` each address it resolved to with its flows' tally, in the
-    name's order. Read only where the name's attribution is another
-    lineage's, so every counted record names a process. Addresses whose flows
-    name the same processes are one source; each address gives a name at
-    most ``_ADDRESS_MAKERS_NAMED`` processes of a kind, as the whole tally
-    takes them.
+    ``whole`` is the name's tally, whose words for a process every source
+    takes, so one sentence writes one process one way; ``own`` is the name's
+    requests' tally and its lookups' tally, in that order; ``flows`` each
+    address it resolved to with its flows' tally, in the name's order. Read
+    only where the name's attribution is another lineage's, so every counted
+    record names a process. Addresses whose flows name the same processes, not
+    the same words, are one source; each address gives a name at most
+    ``_ADDRESS_MAKERS_NAMED`` processes of a kind, as the whole tally takes
+    them.
     """
+    words = {kind: processes.words() for kind, processes in whole.named.items()}
+
+    def _source(source: str, makers: Mapping[str, tuple[Any, ...]], more: bool) -> MakerSource:
+        named = {kind: [words[kind][key] for key in keys] for kind, keys in makers.items()}
+        return MakerSource.model_validate({"source": source, **named, "more": more})
+
     out: list[MakerSource] = []
     for source, held in zip(("requests", "lookups"), own, strict=True):
         if held is not None and held.named:
-            said = {"source": source, **held.named, "more": held.more}
-            out.append(MakerSource.model_validate(said))
+            makers = {kind: processes.keys() for kind, processes in held.named.items()}
+            out.append(_source(source, makers, held.more))
     by_makers: dict[tuple[Any, ...], MakerSource] = {}
     for address, held in flows:
         if not held.named:
             continue
-        named = {kind: names[:_ADDRESS_MAKERS_NAMED] for kind, names in held.named.items()}
+        makers = {kind: held.named[kind].keys(_ADDRESS_MAKERS_NAMED) for kind in held.named}
         more = held.more or any(len(names) > _ADDRESS_MAKERS_NAMED for names in held.named.values())
-        shape = (tuple(sorted((k, tuple(v)) for k, v in named.items())), more)
+        shape = (frozenset((kind, frozenset(keys)) for kind, keys in makers.items()), more)
         known = by_makers.get(shape)
         if known is None:
-            known = MakerSource(source="flows", **named, more=more)
+            known = _source("flows", makers, more)
             by_makers[shape] = known
             out.append(known)
         if address not in known.addresses:
@@ -837,6 +993,8 @@ def _hashes_of(sample_path: str | None) -> dict[str, Any]:
 # The flag a format answer states a damaged import directory by. No
 # declaration names such a signal, so the answer's own word is read.
 IMPORT_TABLE_DAMAGED_KEY = "import_table_damaged"
+# The key a format answer names under what it could not read of the imports.
+IMPORTS_UNREAD_KEY = "imports_unread"
 
 
 def _import_read_partial(entry: LedgerEntry, data: dict[str, Any]) -> str:
@@ -867,7 +1025,7 @@ def _import_read_partial(entry: LedgerEntry, data: dict[str, Any]) -> str:
 
 def whole_import_reads(ledger: list[LedgerEntry]) -> list[tuple[str, list[tuple[str, str]]]]:
     """Each format reading that read the sample's import tables whole: its entry, and each
-    row's module and function."""
+    row's module and function. One that names what it could not read of them is none."""
     from malspark.analysis.evidence_roots import files_read
 
     file_of = files_read(ledger)
@@ -882,7 +1040,10 @@ def whole_import_reads(ledger: list[LedgerEntry]) -> list[tuple[str, list[tuple[
             ],
         )
         for entry, data in _payloads(ledger, "format_info")
-        if "imports" in data and file_of(entry) == "" and not _import_read_partial(entry, data)
+        if "imports" in data
+        and not data.get(IMPORTS_UNREAD_KEY)
+        and file_of(entry) == ""
+        and not _import_read_partial(entry, data)
     ]
 
 
@@ -1048,6 +1209,7 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
     resolved_keys = {_canonical(name) for name in _names_resolved_at_runtime(ledger, static)}
     imported_keys = {_canonical(row.function) for row in static.imports if row.function}
     not_held_keys = _names_read_not_held(ledger, static)
+    not_listed = _not_in_the_import_table(ledger, static)
     for entry, data in _payloads(ledger, "api_catalogue"):
         rows = [row for row in data.get("capabilities") or [] if isinstance(row, dict)]
         # The names the caller said it resolved, and the ones the ledger's own
@@ -1056,19 +1218,26 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
         runtime = (said | resolved_keys) - imported_keys
         # A name read only under values their answers do not hold, which the
         # import table lacks and the caller asked about as a plain name, is no
-        # import and was not resolved: counted in neither profile, and a rule
+        # import and was not resolved: counted in no profile, and a rule
         # is read on the names it matched without it (``_without_names``).
         neither = not_held_keys - said
+        # Any other name a table read whole does not list is counted apart, and
+        # a rule that matched it says so.
+        asked = [str(row.get("api") or "") for row in rows]
+        unlisted = {_canonical(name) for name in asked if not_listed(name)} - runtime - neither
         imported_rows = False
         resolved_rows = False
+        unlisted_rows = False
         for row in rows:
             name = str(row.get("api") or "")
             if _canonical(name) in neither:
                 continue
-            at_runtime = _canonical(name) in runtime
-            if at_runtime:
+            if _canonical(name) in runtime:
                 row_counts = static.api_capabilities_resolved
                 resolved_rows = True
+            elif _canonical(name) in unlisted:
+                row_counts = static.api_capabilities_unlisted
+                unlisted_rows = True
             else:
                 row_counts = static.api_capabilities
                 imported_rows = True
@@ -1090,6 +1259,8 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
                 row_hit["resolved_apis"] = matched_at_runtime
             else:
                 row_hit.pop("resolved_apis", None)
+            if matched_unlisted := [a for a in matched if _canonical(a) in unlisted]:
+                row_hit["unlisted_apis"] = matched_unlisted
             static.api_technique_hits.append(_with_kind(row_hit, entry, tool_kinds.facts_of(entry)))
         if rows:
             seen = True
@@ -1097,6 +1268,8 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
                 static.api_capabilities_evidence_ids.append(entry.id)
             if resolved_rows:
                 static.api_capabilities_resolved_evidence_ids.append(entry.id)
+            if unlisted_rows:
+                static.api_capabilities_unlisted_evidence_ids.append(entry.id)
 
     if not seen:
         return None
@@ -1213,6 +1386,33 @@ def names_the_run_resolved(ledger: list[LedgerEntry]) -> frozenset[str]:
     slots = (held[0].rpartition("!")[2] for held in slot_names(ledger).values() if held)
     read = (name for name, held in _resolver_readings(ledger) if held)
     return frozenset(_canonical(name) for name in (*read, *slots))
+
+
+def _not_in_the_import_table(
+    ledger: list[LedgerEntry], static: StaticAnalysis
+) -> Callable[[str], bool]:
+    """Whether the sample's import table does not list a function name.
+
+    Asked of every read that held the import tables whole, and never answered
+    yes where none did. A table with no row lists no name; a name some table
+    may hold (its ``A`` or ``W`` form, an export of a module imported by
+    ordinal: ``ImportTable.may_hold``), or that a partial read lists, is listed.
+    """
+    from malspark.agents.import_names import table_of_rows
+
+    tables = [table_of_rows(rows, entry_id) for entry_id, rows in whole_import_reads(ledger)]
+    listed = {
+        _canonical(row.function) for row in (*static.imports, *static.delay_imports) if row.function
+    }
+
+    def not_listed(name: str) -> bool:
+        return (
+            bool(tables)
+            and _canonical(name) not in listed
+            and not any(table.may_hold(name) for table in tables)
+        )
+
+    return not_listed
 
 
 def _names_read_not_held(ledger: list[LedgerEntry], static: StaticAnalysis) -> set[str]:
@@ -1531,8 +1731,15 @@ def _parts_of_the_detonation(ledger: list[LedgerEntry]) -> tuple[list[str], list
     return ordered(missing - given - listed), ordered(given)
 
 
-def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
-    """``DynamicBehavior`` from the sandbox tools the dynamic analyst called."""
+def dynamic_from_ledger(
+    ledger: list[LedgerEntry], reports: Iterable[DetonationRecord] = ()
+) -> DynamicBehavior | None:
+    """``DynamicBehavior`` from the sandbox tools the dynamic analyst called.
+
+    ``reports`` holds the detonations whose whole report is at hand: who touched
+    a host value is read from them, not only from the rows an answer had room
+    for (``indicator_records``).
+    """
     from malspark.reporting.indicator_records import indicator_records
 
     dynamic = DynamicBehavior()
@@ -1593,7 +1800,6 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
             )
 
     dynamic.sandbox_signatures = _distinct_marked(dynamic.sandbox_signatures)
-    dynamic.indicator_records = indicator_records(ledger)
 
     for _entry, data in _payloads(ledger, "sandbox_registry"):
         reader = _reads_all(data)
@@ -1674,6 +1880,9 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
             )
     _state_row_marks(dynamic.file_operations)
     dynamic.listed_writes = _listed_writes(ledger)
+    dynamic.indicator_records, dynamic.indicators_unread = indicator_records(
+        ledger, reports, partial(_values_written, dynamic)
+    )
 
     # A sandbox that cannot fill a section says so in the report's own
     # ``unavailable`` list, and that disclaimer is the difference between "the
@@ -1694,6 +1903,13 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
     return dynamic if seen else None
+
+
+def _values_written(dynamic: DynamicBehavior) -> set[tuple[str, str]]:
+    """What the host values are looked up under that a record of a write in ``dynamic`` holds."""
+    from malspark.reporting.renderers.stix_renderer import _sandbox_host_index
+
+    return set(_sandbox_host_index(SimpleNamespace(dynamic=dynamic)))
 
 
 def _listed_writes(ledger: list[LedgerEntry]) -> list[str]:
@@ -2092,16 +2308,16 @@ def network_from_ledger(
     # from a process the report does not name.
     attributed: dict[str, list[bool | None]] = {}
     # Which processes outside the tree the report says made flows to each address.
-    outside: dict[str, list[str]] = {}
+    outside: dict[str, _Processes] = {}
     # The hosts naming the launcher whose attribution is not established, per
     # address, and whether each flow to it is one of theirs.
-    unsettled: dict[str, list[str]] = {}
+    unsettled: dict[str, _Processes] = {}
     only_unsettled: dict[str, list[bool]] = {}
     # And the network owner and the country the host rows state for each address.
     host_facts: dict[str, dict[str, Any]] = {}
     # What each record of a name's, a URL's and an address's traffic says of
     # the process that made it (:func:`traffic_maker`).
-    makers: dict[tuple[str, str], list[bool | tuple[str, str] | None]] = {}
+    makers: dict[tuple[str, str], list[bool | tuple[str, NamedProcess] | None]] = {}
     tallies: dict[tuple[str, str], _MakerTally] = {}
 
     # A name's own records by the kind of record they are (``requests``,
@@ -2112,7 +2328,7 @@ def network_from_ledger(
     def _made(
         kind: str,
         key: str,
-        answer: bool | tuple[str, str] | None,
+        answer: bool | tuple[str, NamedProcess] | None,
         whole: bool,
         source: str = "",
     ) -> None:
@@ -2122,7 +2338,7 @@ def network_from_ledger(
         # own reading counts such a record as naming none.
         unplaced = not whole and isinstance(answer, tuple)
         makers.setdefault((kind, key), []).append(None if unplaced else answer)
-        if not whole and answer is not True and viewing[0] in whole_read:
+        if not whole and answer is not True and viewing.detonation in whole_read:
             # A part never overrides the whole view of its own detonation: the
             # whole view's reading of who made the traffic decides, and the
             # part adds only a record of the sample's tree.
@@ -2132,14 +2348,20 @@ def network_from_ledger(
             *([source_tallies.setdefault((source, key), _MakerTally())] if source else []),
         ):
             if unplaced and isinstance(answer, tuple):
-                tally.add_unplaced(answer[1], viewing[1])
+                tally.add_unplaced(answer[1], viewing.said)
             else:
                 tally.add(answer)
 
     def _left_open(kind: str, key: str, row: Any, whole: bool) -> None:
         # What a record names and leaves open, for the words beside an open state.
-        if key and (whole or viewing[0] not in whole_read) and (named := processes_left_open(row)):
-            tallies.setdefault((kind, key), _MakerTally()).beside.update(dict.fromkeys(named))
+        if (
+            key
+            and (whole or viewing.detonation not in whole_read)
+            and (named := processes_left_open(row, viewing))
+        ):
+            beside = tallies.setdefault((kind, key), _MakerTally()).beside
+            for process in named:
+                beside.add(process)
 
     # The names a DNS or HTTP view named, and the names only the capture's TLS
     # list recorded: a TLS name says nothing about which process made the
@@ -2173,7 +2395,7 @@ def network_from_ledger(
     # reading gives it, as ``_FlowTally`` names a part).
     whole_read = {view.mark.detonation for view in read if view.whole}
     later_read = any(view.mark.detonation != FIRST_DETONATION for view in read)
-    viewing = ["", ""]
+    viewing = Viewed()
     for index, (data, whole, mark, view_entry) in enumerate(read):
         # A further detonation's own reader, which the platform's read of it
         # states; none in a run stored without it.
@@ -2183,17 +2405,12 @@ def network_from_ledger(
             else reading
         )
         marking[0] = mark
-        viewing[0] = mark.detonation
-        viewing[1] = (
-            mark.detonation
-            if later_read
-            and (
-                view_entry is None
-                or mark.detonation != FIRST_DETONATION
-                or own_detonation_read(view_entry)
-            )
-            else ""
+        said_as = later_read and (
+            view_entry is None
+            or mark.detonation != FIRST_DETONATION
+            or own_detonation_read(view_entry)
         )
+        viewing = Viewed(mark.detonation, mark.detonation if said_as else "")
         # Each DNS question reads the answers for its own name, and a request's
         # unnamed answers, within the request's own size. A ``domains`` row is
         # no DNS question: it reads its own answers, as dev read it, whatever
@@ -2210,7 +2427,8 @@ def network_from_ledger(
                 # asking program's: only a process the record itself names is
                 # its maker, and a record naming none says nothing of the name.
                 if key == "dns" and name and _states_a_process(row):
-                    _made("domain", value_key("domain", name), traffic_maker(row), whole, "lookups")
+                    made = traffic_maker(row, viewing)
+                    _made("domain", value_key("domain", name), made, whole, "lookups")
                     _left_open("domain", value_key("domain", name), row, whole)
                 # The addresses the answer gave for it, as the record states them.
                 known_name = domains.get(value_key("domain", name)) if name else None
@@ -2266,7 +2484,7 @@ def network_from_ledger(
                 _add("ip", address, "sandbox")
                 if isinstance(row, dict) and address:
                     row = flow_row_read(row)
-                    _made("ip", address, traffic_maker(row), whole)
+                    _made("ip", address, traffic_maker(row, viewing), whole)
                     _left_open("ip", address, row, whole)
                     flow_tally.add(index, address, row)
                     stated = row.get(SAMPLE_TREE_KEY)
@@ -2277,16 +2495,14 @@ def network_from_ledger(
                     )
                     image = str(row.get(FLOW_PROCESS_KEY) or "").strip()
                     if stated is False and image:
-                        named = _flow_process_named(row, image)
-                        if named not in outside.setdefault(address, []):
-                            outside[address].append(named)
+                        named = _flow_process_named(row, viewing)
+                        outside.setdefault(address, _Processes()).add(named)
                     host = row.get(LINEAGE_KEY) == LINEAGE_LAUNCHER_UNSETTLED and bool(image)
                     # A page of a view cannot say no flow to the address is another's.
                     only_unsettled.setdefault(address, []).append(host and whole)
                     if host:
-                        named = _flow_process_named(row, image)
-                        if named not in unsettled.setdefault(address, []):
-                            unsettled[address].append(named)
+                        named = _flow_process_named(row, viewing)
+                        unsettled.setdefault(address, _Processes()).add(named)
         for row in data.get("http") or []:
             host = _first_str(row, "host", "hostname")
             _add("domain", host, "sandbox")
@@ -2297,7 +2513,7 @@ def network_from_ledger(
             url = _http_url(row, host)
             _add("url", url, "sandbox")
             asked_of = address_as_a_host(host)
-            for made in traffic_makers(row):
+            for made in traffic_makers(row, viewing):
                 if asked_of and made is True:
                     # A request of the sample's tree reached the address it names.
                     attributed.setdefault(asked_of, []).append(True)
@@ -2428,6 +2644,7 @@ def network_from_ledger(
                 network.named_beside[domain.fqdn] = left
             if domain.made_by is not None:
                 domain.made_by.sources = _maker_sources(
+                    tally,
                     [source_tallies.get((kind, key)) for kind in ("requests", "lookups")],
                     counted,
                 )
@@ -2444,9 +2661,11 @@ def network_from_ledger(
             and answers
             and all(isinstance(a, tuple) and a[0] == "unlisted" for a in answers)
         ):
-            ip.unlisted_processes = list(
-                dict.fromkeys(a[1] for a in answers if isinstance(a, tuple))
-            )
+            unlisted = _Processes()
+            for answer in answers:
+                if isinstance(answer, tuple):
+                    unlisted.add(answer[1])
+            ip.unlisted_processes = unlisted.names()
         if (
             ip.sample_process_tree is None
             and unsettled.get(ip.address)
@@ -2454,7 +2673,7 @@ def network_from_ledger(
         ):
             # Only where every flow to it names such a host, as for the
             # processes the task does not list.
-            ip.launcher_unsettled_processes = list(unsettled[ip.address])
+            ip.launcher_unsettled_processes = unsettled[ip.address].names()
         ip.flow_reading = flow_tally.reading(ip.address, captured=ip.address in captured)
     _state_who_kept(network, kept, isrs)
     for ip in network.ips:
@@ -3450,7 +3669,7 @@ def _state_sandbox_facts(
     network: NetworkIOCs,
     attributed: dict[str, list[bool | None]],
     host_facts: dict[str, dict[str, Any]],
-    outside: dict[str, list[str]] | None = None,
+    outside: dict[str, _Processes] | None = None,
 ) -> None:
     """Each address's process attribution, resolver fact and AS, as the sandbox recorded them.
 
@@ -3468,7 +3687,8 @@ def _state_sandbox_facts(
             ip.sample_process_tree = True
         elif answers and all(answer is False for answer in answers):
             ip.sample_process_tree = False
-            ip.outside_processes = list((outside or {}).get(ip.address) or [])
+            named = (outside or {}).get(ip.address)
+            ip.outside_processes = named.names() if named is not None else []
         ip.public_resolver = is_public_resolver(ip.address)
         facts = host_facts.get(ip.address, {})
         if facts.get("asn") and not ip.asn:
@@ -3595,6 +3815,50 @@ def _views_read(
     return views
 
 
+def _spelling(image: str) -> str:
+    """An image name with what does not tell two programs apart folded away."""
+    return image.replace("/", "\\").casefold()
+
+
+# How many programs of one process are named, and how many spellings of its
+# image are kept to count them by: a report may give one number any number of names.
+_PROGRAMS_NAMED = 3
+_SPELLINGS_KEPT = 16
+
+
+def _with_image(images: tuple[str, ...], image: str) -> tuple[str, ...]:
+    """``images`` with ``image`` where it is a new spelling, one past the kept ones at most.
+
+    That one says the rows may give further programs (:func:`_programs_named`).
+    """
+    if len(images) > _SPELLINGS_KEPT or _spelling(image) in map(_spelling, images):
+        return images
+    return (*images, image)
+
+
+def _programs_named(images: Sequence[str]) -> str:
+    """The programs ``images`` name, in their order: ``a or b``; ``""`` for none.
+
+    Two spellings are one program where they differ in letter case alone, or
+    where one is the bare file name of the other's path: named by the first
+    path, the fuller spelling, else as first written. Past
+    ``_PROGRAMS_NAMED`` the others are counted, as a least count where not
+    every spelling was kept (:func:`_with_image`).
+    """
+    spelled: dict[str, str] = {}
+    paths: dict[str, str] = {}
+    for image in images:
+        folded = _spelling(image)
+        spelled.setdefault(folded, image)
+        if "\\" in folded:
+            paths.setdefault(folded.rpartition("\\")[2], folded)
+    programs = list(dict.fromkeys(paths.get(folded, folded) for folded in spelled))
+    said = [spelled[program] for program in programs[:_PROGRAMS_NAMED]]
+    if more := len(programs) - len(said):
+        said.append(f"{'at least ' if len(images) > _SPELLINGS_KEPT else ''}{more} more")
+    return " or ".join(said)
+
+
 class _FlowTally:
     """What the flow rows to each address name, as the publish rule reads them (``FlowReading``).
 
@@ -3607,8 +3871,8 @@ class _FlowTally:
     marks it outside the tree, whatever the view), its image taken from the
     rows that give one, so a flow read again in another view or a page is one
     process, and one a kind holds is never also said as placed under none.
-    Where its rows give more than one image, it is named by its numbers alone:
-    a number two programs held is never given one program's name. Its count is
+    Where its rows give more than one image, it is named by each program they give
+    (:func:`_programs_named`), as the lists name it. Its count is
     the most rows any one view holds of it; where its rows were read in more
     than one part view of its detonation and in no whole one, that is no count
     of its flows, and it is marked so. Each number is read under the fields
@@ -3728,13 +3992,13 @@ class _FlowTally:
             tuple(ids),
             image if not ids and (kind or row.get(SAMPLE_TREE_KEY) is False) else "",
         )
-        held_key = self.keys.setdefault(address, {}).setdefault(key, ["", {}, False, []])
+        held_key = self.keys.setdefault(address, {}).setdefault(key, ["", {}, False, ()])
         if kind and not held_key[0]:
             held_key[0] = kind
         held_key[1][index] = held_key[1].get(index, 0) + 1
         held_key[2] = held_key[2] or self.named[index]
-        if image and image not in held_key[3]:
-            held_key[3].append(image)
+        if image:
+            held_key[3] = _with_image(held_key[3], image)
 
     def reading(self, address: str, *, captured: bool = False) -> FlowReading:
         """The rule's reading of the flow rows to ``address``; empty where none was read.
@@ -3760,7 +4024,7 @@ class _FlowTally:
             processes.append(
                 FlowProcess(
                     ids=list(ids),
-                    image=images[0] if len(images) == 1 else "",
+                    image=_programs_named(images),
                     task=task,
                     detonation=detonation if named else "",
                     kind=kind,
@@ -3896,8 +4160,9 @@ def with_process_sides(document: Any) -> Any:
     the sample's process tree, ``False`` outside it, and nothing where the
     listing does not settle it. The marks of a detonation the platform launched
     are read first, as a loaded report reads them. A tree in which some process
-    states its side is left as it is. The document itself is never changed, and
-    is returned where nothing is added.
+    states its side is left as it is, and so is one that cannot be read, which
+    costs the other trees nothing. The document itself is never changed, and is
+    returned where nothing is added.
     """
     dynamic = document.get("dynamic") if isinstance(document, Mapping) else None
     if not isinstance(dynamic, Mapping):
@@ -3909,17 +4174,30 @@ def with_process_sides(document: Any) -> Any:
     hashes = identity.get("hashes")
     sha256 = hashes.get("sha256") if isinstance(hashes, Mapping) else None
     submitted = str(identity.get("file_name") or ""), str(sha256 or "")
-    marks_read = _launch_marks_read(dict(document))["dynamic"]
+
+    def _stated(nodes: Any, held: dict[str, Any], *at: str) -> Any:
+        """One tree with its sides, ``held`` being the report's detonations with it alone."""
+        try:
+            read = _launch_marks_read({**document, "dynamic": held})["dynamic"]
+            for key in at:
+                read = read[key]
+            return _sides_stated(nodes, read, *submitted)
+        except Exception as exc:  # noqa: BLE001 — a malformed tree is served as stored
+            logger.warning(
+                "a stored process tree could not be read; it is served as stored (%s)",
+                type(exc).__name__,
+            )
+            return nodes
 
     changed: dict[str, Any] = {}
     tree = dynamic.get("process_tree")
-    stated = _sides_stated(tree, marks_read.get("process_tree"), *submitted)
+    stated = _stated(tree, {"process_tree": tree}, "process_tree")
     if stated is not tree:
         changed["process_tree"] = stated
     further = dynamic.get("detonation_trees")
     if isinstance(further, Mapping):
         trees = {
-            name: _sides_stated(nodes, marks_read["detonation_trees"][name], *submitted)
+            name: _stated(nodes, {"detonation_trees": {name: nodes}}, "detonation_trees", str(name))
             for name, nodes in further.items()
         }
         if any(trees[name] is not nodes for name, nodes in further.items()):

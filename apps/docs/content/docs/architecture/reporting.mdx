@@ -87,7 +87,9 @@ is assembled from what the run gathered rather than recomputed beside it:
   says so); a rule match (an
   asserting tool's entry whose own rows name the technique, or one the
   statement places a row of: a capa match by its address, a sandbox signature
-  by its name, `sandbox signature <name>` being a signature row's own root, or
+  by its name, `sandbox signature <name>` being a signature row's own root (no
+  root of a run observation names its detonation, so one signature, or one
+  process id, in two detonations is one source), or
   a sandbox process by the number a statement writes after `pid` or a field
   a sandbox reader declares names a process by its list's id
   (`traffic_process_fields`, `IndicatorFields.process`), the report's id or
@@ -194,7 +196,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   (`independent=`) read the same list. A knowledge-table rule
   that matched only names resolved at runtime (every matched name in its
   `resolved_apis`) is named as a source "rule match on names resolved at
-  runtime from hashes only, no import; not counted as corroboration", and
+  runtime from hashes only, no import; not counted as corroboration", one that
+  matched names the import table does not list (`unlisted_apis`), alone or beside
+  resolved ones, "rule match on no import, only on names the sample's import
+  table does not list; not counted as corroboration", and for both
   under the table each analyst statement naming its technique is printed
   verbatim, by analyst (`CapabilityCell.statements`); the platform classifies
   none of them. **Corroboration also counts evidence roots**
@@ -445,13 +450,17 @@ is assembled from what the run gathered rather than recomputed beside it:
   processes of its indicator rows in the same detonation. An answer lists only
   the indicators its room holds: where it leaves some of a tagged signature's
   out and those it lists name no acting process, the side its own row states for
-  all it names is read (`sample_process_tree`, from the whole report), and the
+  all it names is read (`sample_process_tree`, from the whole report; `in_tree_as`
+  says whether one of the tree acted or was only acted on, and every process
+  that acted is then outside it), and the
   fact names the signature. A statement places only a process an answer lists,
   so one that only names such a signature is read by the tagged rows; beside a
   statement that places one, the fact names the signature too. A stated side
   alone does not put the question where another signature read states none and
   has indicators left out, or the answer had no room to count them: one of them
-  may name a process that is not settled. A process the listing
+  may name a process that is not settled. The same holds where the answers hold a
+  page of the signatures' rows and no later page, and of a signature whose row
+  states no side though a listed process of it is outside. A process the listing
   does not settle or does not list is not outside, and a listing that names no
   process of the sample places none of its processes outside. The question states the fact:
   which processes could be read, from the statements or from the tagged rows,
@@ -461,7 +470,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   answer lists, that too, with the entry of the row. Where a process of the tree acted on one of those
   outside it by any signature of the same detonation, the fact names the
   signature, its entry and both processes; where a signature's own row alone
-  places its processes, it names such an act on any process outside the tree, as
+  places its processes, it names such an act on any process outside the tree, or
+  only on those the row names where it names all it was seen in (`pids`), as
   one that may be among them. A process of a further detonation
   names it ("sandbox process 104 in task t2 of detonation 2"). A keep needs the
   entry that ties the act to the sample. Such a technique is published only on the judge's
@@ -481,8 +491,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   agent gave supply the whole command line of every process its indicators
   name (`launch_ordered`; a program named alone is no command line): the
   evidence section's signature table prints its techniques with
-  "asked for by the launch arguments". An indicator that names another process,
-  or one the answer leaves out, keeps the signature as it was, and the job's
+  "asked for by the launch arguments". Every indicator the report states is
+  read for it, whether or not the answer had room to list it, and the
+  signature's row says so (`act_of`). An indicator that names another process,
+  or none, keeps the signature as it was, and the job's
   own detonation is never read so. The question
   shows what
   it asks the judge to decide from — the analysts' reports as the verdict call

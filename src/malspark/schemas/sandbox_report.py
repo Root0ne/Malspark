@@ -1565,18 +1565,32 @@ def process_sides(
     """The side of each listed process the rule settles, by the ``id`` of its node.
 
     :func:`tree_statements` over a listing with what is listed under each
-    root, each task's processes on their own, since a pid is the task's.
+    root, each task's processes on their own (:func:`placement_by_task`).
+    """
+    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
+    return {
+        id(node): said[where]
+        for node, where in placement_by_task(roots, file_name, sha256, whole=whole)
+        if where in said
+    }
+
+
+def placement_by_task(
+    roots: Iterable[Any], file_name: str = "", sha256: str = "", *, whole: bool = False
+) -> list[tuple[Any, str]]:
+    """:func:`process_placement` of each task's processes on their own, since a pid is the task's.
+
+    Each root with what is listed under it is its ``task``'s; a listing that
+    states no task is one.
     """
     tasks: dict[str, list[Any]] = {}
     for root in roots:
         tasks.setdefault(str(_node_field(root, "task") or ""), []).append(root)
-    said = {PLACED_IN_TREE: True, PLACED_OUTSIDE: False}
-    return {
-        id(node): said[where]
+    return [
+        placed
         for held in tasks.values()
-        for node, where in process_placement(held, file_name, sha256, whole=whole)
-        if where in said
-    }
+        for placed in process_placement(held, file_name, sha256, whole=whole)
+    ]
 
 
 def sides_by_lineage(rows: Sequence[Mapping[str, Any]], lineages: Sequence[str]) -> list[Any]:
@@ -2263,6 +2277,11 @@ TASK_SIGNATURES_CHANNEL = "task.signatures"
 # archive run from the launcher, which was seen to start the sample, or which
 # was not.
 CTI_ANALYSED_KEY = "analysed"
+# On a signature's row of the view that names a process of the sample's tree: whether one of
+# the tree acts in its indicators, or they name one only as acted on and every acting one is
+# listed outside it. Left out where the report does not settle who acted.
+IN_TREE_AS_KEY = "in_tree_as"
+IN_TREE_ACTING, IN_TREE_ACTED_ON = "acting", "acted on"
 # On a signature's row of the view that tags techniques and names no process, by
 # its marks or its indicators: the sandbox watches the whole guest, so whose act
 # the tag describes is not stated.

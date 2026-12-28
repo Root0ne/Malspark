@@ -36,6 +36,8 @@ from malspark.core.lost_connection import (
 )
 from malspark.llm import transient
 
+# The system's own lookup, which a fixture replaces.
+_LOOKUP = socket.getaddrinfo
 HOSTED = "https://models.example.com/v1"
 USER_TIMEOUT = getattr(socket, "TCP_USER_TIMEOUT", None)
 needs_user_timeout = pytest.mark.skipif(
@@ -290,10 +292,11 @@ def test_the_socket_a_provider_is_asked_on_carries_the_options(
 
 
 class _Proxy:
-    """A proxy on the loopback interface that notes what it is asked and answers ``502``."""
+    """A proxy on the loopback interface that notes what it is asked and answers ``status``."""
 
     def __init__(self) -> None:
         self.asked: list[bytes] = []
+        self.status = b"502"
         self._listener = socket.create_server(("127.0.0.1", 0))
         self.port = self._listener.getsockname()[1]
         threading.Thread(target=self._serve, daemon=True).start()
@@ -306,7 +309,10 @@ class _Proxy:
                 return
             with sock:
                 self.asked.append(sock.recv(65536).split(b"\r\n", 1)[0])
-                sock.sendall(b"HTTP/1.1 502 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n")
+                sock.sendall(
+                    b"HTTP/1.1 %s No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+                    % self.status
+                )
 
     def close(self) -> None:
         self._listener.close()
@@ -327,6 +333,8 @@ def proxy(monkeypatch: pytest.MonkeyPatch) -> Iterator[_Proxy]:
         return lookup(host, *args, **kwargs)
 
     monkeypatch.setattr(socket, "getaddrinfo", _loopback_alone)
+    # An event loop connects to an address literal without that lookup otherwise.
+    monkeypatch.setattr(asyncio.base_events, "_ipaddr_info", lambda *_args: None, raising=False)
     monkeypatch.setattr(transient, "_wait_for", lambda _exc, _attempt: 0.0)
     monkeypatch.setenv("HTTPS_PROXY", f"http://127.0.0.1:{held.port}")
     monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{held.port}")
@@ -364,10 +372,7 @@ def test_a_provider_behind_the_environment_s_proxy_is_asked_through_it(
     blocking: bool,
     proxy: _Proxy,
     options_on_the_wire: list[dict[int, int]],
-    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """For the openai adapter through its library's own switch, a variable of the environment."""
-    monkeypatch.setenv("LANGCHAIN_OPENAI_TCP_KEEPALIVE", "0")
     # A host of its own: a library may keep one blocking client per address.
     host = f"{provider}-{blocking}.example.com".lower()
     model = _model(provider, f"https://{host}")
@@ -379,6 +384,126 @@ def test_a_provider_behind_the_environment_s_proxy_is_asked_through_it(
     assert proxy.asked[:1] == [f"CONNECT {host}:443 HTTP/1.1".encode()]
     wanted = {n: v for level, n, v in socket_options(HOSTED) if level == socket.IPPROTO_TCP}
     assert options_on_the_wire[-1] == wanted
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama", "gemini"])
+def test_a_model_server_on_this_machine_is_asked_past_the_environment_s_proxy(
+    provider: str,
+    blocking: bool,
+    server: str,
+    proxy: _Proxy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    asked: list[str] = []
+    answer = _Answers.do_POST
+    monkeypatch.setattr(
+        _Answers, "do_POST", lambda self: (asked.append(self.path), answer(self))[1]
+    )
+    model = _model(provider, server)
+    with pytest.raises(Exception):  # noqa: B017 — the 400, in each client's own words
+        if blocking:
+            model.invoke("hi")
+        else:
+            asyncio.run(model.ainvoke("hi"))
+    assert asked and proxy.asked == []
+
+
+@pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.parametrize("provider", ["openai", "anthropic", "ollama", "gemini"])
+@pytest.mark.parametrize(
+    "host", ["model-server", "llm.corp.internal", "host.docker.internal", "10.1.2.3", "100.64.7.7"]
+)
+def test_a_server_of_the_local_network_is_asked_past_the_proxy_by_the_openai_adapter_alone(
+    host: str,
+    provider: str,
+    blocking: bool,
+    server: str,
+    proxy: _Proxy,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every address leads to the server of this test, so whoever passes the proxy is answered."""
+    proxy.status = b"400"  # a refusal no client asks again after
+    looked_up: list[str] = []
+
+    def _to_the_server(asked: Any, *args: Any, **kwargs: Any) -> Any:
+        looked_up.append(asked.decode() if isinstance(asked, bytes) else str(asked))
+        return _LOOKUP("127.0.0.1", *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", _to_the_server)
+    address = f"http://{host}:{server.rsplit(':', 1)[1]}"
+    model = _model(provider, address)
+    with pytest.raises(Exception):  # noqa: B017 — the 400 of either
+        if blocking:
+            model.invoke("hi")
+        else:
+            asyncio.run(model.ainvoke("hi"))
+    if provider == "openai":
+        assert proxy.asked == [] and host in looked_up
+    else:
+        assert proxy.asked and f"{address}/".encode() in proxy.asked[0]
+        assert host not in looked_up
+
+
+def test_a_name_the_proxy_alone_resolves_is_asked_through_it(proxy: _Proxy) -> None:
+    proxy.status = b"400"
+    model = _model("ollama", "http://llm-gateway:4000")
+    with pytest.raises(Exception):  # noqa: B017 — the proxy's 400
+        model.invoke("hi")
+    assert proxy.asked and b"http://llm-gateway:4000/" in proxy.asked[0]
+
+
+@pytest.mark.parametrize(
+    ("address", "direct", "local_network"),
+    [
+        ("http://localhost:8080/v1", True, True),
+        ("http://models.localhost:8080/v1", True, True),
+        ("http://127.0.0.1:8080/v1", True, True),
+        ("http://127.8.9.10:8080/v1", True, True),
+        ("http://[::1]:8080/v1", True, True),
+        ("http://10.1.2.3:8080/v1", False, True),
+        ("http://100.64.7.7:8080/v1", False, True),
+        ("http://169.254.7.7/v1", False, True),
+        ("http://model-server:8080/v1", False, True),
+        ("https://host.docker.internal/v1", False, True),
+        ("https://models.example.com/v1", False, False),
+        ("http://203.0.113.7:8080/v1", False, False),
+        (None, False, False),
+    ],
+)
+@pytest.mark.parametrize("widened", [False, True])
+def test_the_proxy_is_passed_over_for_this_machine_and_where_asked_for_the_local_network(
+    address: str | None, direct: bool, local_network: bool, widened: bool, proxy: _Proxy
+) -> None:
+    if widened:
+        direct = local_network
+    with httpx.Client() as client:
+        if widened:
+            hold_connections(client, address, local_network_direct=True)
+        else:
+            hold_connections(client, address)
+        asked = httpx.URL(address or HOSTED)
+        assert (client._transport_for_url(asked) is client._transport) is direct
+        # A redirect to another host is no request to the server of one's own.
+        elsewhere = httpx.URL("https://elsewhere.example.com/")
+        assert client._transport_for_url(elsewhere) is not client._transport
+
+
+def test_a_proxy_named_for_the_model_itself_is_used_for_any_address(proxy: _Proxy) -> None:
+    address = "http://127.0.0.1:8080"
+    with httpx.Client(proxy=f"http://127.0.0.1:{proxy.port}") as client:
+        hold_connections(client, address, proxy_named=True)
+        assert client._transport_for_url(httpx.URL(address)) is not client._transport
+
+
+def test_no_proxy_of_the_environment_is_kept(
+    proxy: _Proxy, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NO_PROXY", "models.example.com")
+    with httpx.Client() as client:
+        hold_connections(client, "http://127.0.0.1:8080")
+        excepted = httpx.URL("https://models.example.com/")
+        assert client._transport_for_url(excepted) is client._transport
 
 
 @pytest.mark.parametrize("address", ["http://models.example.com", "https://models.example.com"])

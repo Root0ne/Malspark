@@ -10,7 +10,8 @@ only what it writes:
   id) at once;
 - a claim it takes out with a ``WITHDRAW CLAIM <n>`` line is withdrawn, with
   the reason the line gives;
-- a claim under a number the answer it fixes did not use is added;
+- a claim under a number the answer it fixes did not use is added, and so is
+  one without a number that can only be a new one (:func:`_number_the_added`);
 - every other claim stays as the answer it fixes wrote it.
 
 Findings are merged the same way by their title: a finding the retry writes
@@ -33,20 +34,20 @@ number the platform names claims by everywhere: a flag's path
 for the retry. The answer being fixed has it when it was read from one
 written answer, with every block it began read, none set aside, and the
 numbers its headings wrote, if any, equal to their places. Every retry block
-must write its number.
+that writes a claim of the answer again must write its number.
 
 Nothing here edits a claim's words: the merge only chooses which version of
 each claim stands. Where the numbers do not place the retry beyond doubt it
 merges nothing and says why (:attr:`RetryMerge.why`); the caller then asks the
 analyst once for its whole corrected answer. The doubts are a block written
-without its number or twice, a block left unread, a ``WITHDRAW`` line not
-read exactly or naming what the answer has not, a number both written and
-withdrawn, a sentence written as written under another number, a claim written
-under the number of another that differs from it in a value it names, a claim no
-question was about written again with no value in common with the claim it
-replaces (or with no value on either side to compare), and a retry that wrote
-again a claim no question was about while it left a claim a question was
-about neither written nor withdrawn.
+without its number that may be one of the answer's, a number written twice, a
+block left unread, a ``WITHDRAW`` line not read exactly or naming what the
+answer has not, a number both written and withdrawn, a sentence written as
+written under another number, a claim written under the number of another that
+differs from it in a value it names, a claim no question was about written
+again with no value in common with the claim it replaces (or with no value on
+either side to compare), and a retry that wrote again a claim no question was
+about while it left a claim a question was about neither written nor withdrawn.
 """
 
 from __future__ import annotations
@@ -955,7 +956,10 @@ def numbering_unsettled(first: Any) -> str:
 
 
 def _retry_blocks(claims: Sequence[Any]) -> tuple[list[_Block], str]:
-    """The retry's claim blocks, each by the number it wrote, or why they cannot be placed."""
+    """The retry's claim blocks, each by the number it wrote, or why they cannot be placed.
+
+    A block without a number has the number ``""`` (:func:`_number_the_added`).
+    """
     blocks: list[_Block] = []
     last: int | None = None
     seen: set[str] = set()
@@ -968,18 +972,59 @@ def _retry_blocks(claims: Sequence[Any]) -> tuple[list[_Block], str]:
             blocks[-1].claims.append(claim)
             continue
         last = ordinal
-        if written is None:
-            return [], "the retry wrote a claim block without its number"
-        if written in seen:
+        if written is not None and written in seen:
             return [], f"the retry wrote claim {written} twice"
-        seen.add(written)
-        blocks.append(_Block(number=written, claims=[claim]))
+        if written is not None:
+            seen.add(written)
+        blocks.append(_Block(number=written or "", claims=[claim]))
     return blocks, ""
+
+
+def _number_the_added(
+    first_blocks: Sequence[_Block],
+    retry_blocks: Sequence[_Block],
+    left: bool,
+    withdrawn: Collection[str],
+) -> str:
+    """Number the retry's blocks without a number after every other, or say why they cannot be.
+
+    Such a block is a new claim only where nothing says it may be one of the
+    answer's: no claim a question was about is ``left`` neither written nor
+    withdrawn, and the block states values of its own, none of them stated by a
+    claim of the answer or by another block of the retry. A claim of the answer
+    the retry neither wrote again nor withdrew may be restated in other words
+    where it states no value to tell it by or names a technique the block names:
+    there the block is no certain addition either.
+    """
+    added = [block for block in retry_blocks if not block.number]
+    if not added:
+        return ""
+    others = [*first_blocks, *(block for block in retry_blocks if block.number)]
+    known = set().union(*(_sentence_values(block) for block in others))
+    written = {block.number for block in retry_blocks} | set(withdrawn)
+    untouched = [block for block in first_blocks if block.number not in written]
+    doubtful = left or any(not _sentence_values(block) for block in untouched)
+    techniques = set().union(*(_technique_ids(block) for block in untouched))
+    for block in added:
+        values = _sentence_values(block)
+        if doubtful or not values or values & known or _technique_ids(block) & techniques:
+            return "the retry wrote a claim block without its number"
+        known |= values
+    after = max(int(block.number) for block in others)
+    for number, block in enumerate(added, after + 1):
+        block.number = str(number)
+    return ""
 
 
 def _sentence(block: _Block) -> str:
     """A block's sentence as two are compared: spacing aside."""
     return " ".join(str(getattr(block.claims[0], "claim", "") or "").split())
+
+
+def _technique_ids(block: _Block) -> frozenset[str]:
+    """The technique ids the claims of a block name."""
+    named = (str(getattr(claim, "technique_id", None) or "") for claim in block.claims)
+    return frozenset(tid.strip().upper() for tid in named if tid.strip())
 
 
 def _sentence_values(block: _Block) -> frozenset[str]:
@@ -1162,6 +1207,11 @@ def merge_retry(
     if unread:
         return _not_merged(f"in the retry, {unread}")
     retry_blocks, why = _retry_blocks(list(getattr(retried, "claims", None) or []))
+    asked_numbers = {str(int(index) + 1) for index in asked if 0 <= int(index) < len(first_blocks)}
+    answered = {block.number for block in retry_blocks}.union(withdrawn_numbers)
+    why = why or _number_the_added(
+        first_blocks, retry_blocks, bool(asked_numbers - answered), withdrawn_numbers
+    )
     if why:
         return _not_merged(why)
     retry_findings = list(getattr(retried, "findings", None) or [])
@@ -1182,7 +1232,6 @@ def merge_retry(
 
     by_number = {block.number: block for block in first_blocks}
     written_again = {block.number: block for block in retry_blocks}
-    asked_numbers = {str(int(index) + 1) for index in asked if 0 <= int(index) < len(first_blocks)}
     for number in withdrawn_numbers:
         if number in written_again:
             return _not_merged(f"the retry both wrote claim {number} again and withdrew it")

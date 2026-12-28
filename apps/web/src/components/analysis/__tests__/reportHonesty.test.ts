@@ -160,7 +160,7 @@ describe("a process the sample named", () => {
     } as ProcessNode;
     const html = renderToStaticMarkup(createElement(ProcessTree, { roots: [node], mr: null }));
     expect(html).not.toMatch(/[\u202e\u200b]/);
-    expect(html).toContain("invoice\\x202efdp.exe");
-    expect(html).toContain("run\\x200b.exe /q");
+    expect(html).toContain("invoice\\u202efdp.exe");
+    expect(html).toContain("run\\u200b.exe /q");
   });
 });
