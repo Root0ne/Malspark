@@ -18,12 +18,12 @@ their own licence files and are not listed here.
 | IANA's list of top-level domains | `data/tlds-alpha-by-domain.list`, `scripts/benchmark/tlds.list` | IANA states no licence for the list |
 | Contributor Covenant 2.1 | `CODE_OF_CONDUCT.md`, adapted from it | [CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/), the licence of its [repository](https://github.com/EthicalSource/contributor_covenant) when version 2.1 was published |
 | Inter | `apps/web/src/app/fonts/` | SIL Open Font License 1.1, in `OFL.txt` |
-| Next.js's starter files | `apps/web/src/app/favicon.ico`, `apps/web/postcss.config.mjs`, and `apps/web/.gitignore`, `apps/web/tsconfig.json`, adapted from them | [MIT](#nextjs) |
+| Next.js's starter files | `apps/web/postcss.config.mjs`, and `apps/web/.gitignore`, `apps/web/tsconfig.json`, adapted from them | [MIT](#nextjs) |
 | Alembic's migration templates | `apps/api/alembic/script.py.mako`, and `apps/api/alembic/env.py`, `apps/api/alembic.ini`, adapted from them | [MIT](#alembic) |
 | ghidra-mcp | `scripts/dev/patches/ghidra-mcp-v5.6.0.patch`, `tests/fixtures/tools/ghidra_mcp_schema.json`, the Ghidra tools in `tests/fixtures/tools/reverser_ghidra_tool_definitions.json` | [Apache-2.0](#ghidra-mcp) |
 | radare2-mcp | `tests/fixtures/tools/r2mcp_tool_definitions.json` | [MIT](#radare2-mcp) |
 | virustotal-mcp's tool listing | `tests/fixtures/virustotal_listing.json`, `tests/fixtures/golden/mcp_tools/virustotal.json`, the `virustotal` part of `tests/fixtures/mcp_schema_corpus/schemas.json` and `tests/fixtures/mcp_schema_corpus/offered_on_dev.json`, the VirusTotal tools in `tests/fixtures/tools/reverser_ghidra_tool_definitions.json` | [Apache-2.0](#virustotal-mcp) |
-| Reports of the Triage sandbox | `tests/fixtures/sandbox/triage_live/`, `tests/fixtures/sandbox/triage_live_pick_with_profile_timeout/`, `tests/fixtures/sandbox/triage_overview_dict_tasks.json` | Recorded Future's, under Triage's [terms of use](https://www.recordedfuture.com/legal/terms-of-use), kept as test data |
+| Excerpts of Triage sandbox results | Quoted in the records of runs: `apps/docs/public/assets/benchmark/evidence-bundle.html`, `apps/docs/public/assets/benchmark/evidence-bundle.json`, `apps/docs/public/assets/benchmark/evidence.json`, `apps/docs/public/assets/benchmark/report.html`, `apps/docs/public/assets/benchmark/report.md`, `apps/web/e2e/conversation-evidence.json`, `tests/fixtures/claims/blank_line_separated_final_isr.txt`, `tests/fixtures/claims/blank_line_separated_revision.txt`, `tests/fixtures/claims/every_answer_of_one_run.json`, `tests/fixtures/reporting/stored_report_redacted.json` | Recorded Future's, under Triage's [terms of use](https://www.recordedfuture.com/legal/terms-of-use); the rest of each file is Malspark's |
 | Chat template of Qwen3.6-35B-A3B | `tests/fixtures/qwen3_chat_template.jinja` | [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0), Copyright 2026 Alibaba Cloud |
 
 ## MITRE ATT&CK

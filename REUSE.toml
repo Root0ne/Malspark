@@ -70,7 +70,7 @@ SPDX-License-Identifier = "OFL-1.1"
 
 # Next.js's starter files
 [[annotations]]
-path = ["apps/web/src/app/favicon.ico", "apps/web/postcss.config.mjs"]
+path = "apps/web/postcss.config.mjs"
 precedence = "override"
 SPDX-FileCopyrightText = "Copyright (c) 2025 Vercel, Inc."
 SPDX-License-Identifier = "MIT"
@@ -144,16 +144,26 @@ SPDX-FileCopyrightText = [
 ]
 SPDX-License-Identifier = "AGPL-3.0-only AND Apache-2.0"
 
-# Reports of the Triage sandbox
+# Excerpts of Triage sandbox results in the records of runs, beside Malspark's own text
 [[annotations]]
 path = [
-    "tests/fixtures/sandbox/triage_live/**",
-    "tests/fixtures/sandbox/triage_live_pick_with_profile_timeout/**",
-    "tests/fixtures/sandbox/triage_overview_dict_tasks.json",
+    "apps/docs/public/assets/benchmark/evidence-bundle.html",
+    "apps/docs/public/assets/benchmark/evidence-bundle.json",
+    "apps/docs/public/assets/benchmark/evidence.json",
+    "apps/docs/public/assets/benchmark/report.html",
+    "apps/docs/public/assets/benchmark/report.md",
+    "apps/web/e2e/conversation-evidence.json",
+    "tests/fixtures/claims/blank_line_separated_final_isr.txt",
+    "tests/fixtures/claims/blank_line_separated_revision.txt",
+    "tests/fixtures/claims/every_answer_of_one_run.json",
+    "tests/fixtures/reporting/stored_report_redacted.json",
 ]
 precedence = "override"
-SPDX-FileCopyrightText = "Copyright Recorded Future, Inc. and its affiliates <https://www.recordedfuture.com/>"
-SPDX-License-Identifier = "LicenseRef-Triage-Results"
+SPDX-FileCopyrightText = [
+    "Copyright (c) 2026 Düzgün Küçük (https://github.com/Root0ne/Malspark)",
+    "Copyright Recorded Future, Inc. and its affiliates <https://www.recordedfuture.com/>",
+]
+SPDX-License-Identifier = "AGPL-3.0-only AND LicenseRef-Triage-Results"
 
 # The chat template of a Qwen model
 [[annotations]]

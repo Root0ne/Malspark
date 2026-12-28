@@ -36,8 +36,8 @@ PUBLISHED_BY_OTHERS = (
     "tests/fixtures/golden/mcp_tools/virustotal.json",
     "tests/fixtures/mcp_schema_corpus/schemas.json",
     "tests/fixtures/mcp_schema_corpus/offered_on_dev.json",
-    "tests/fixtures/sandbox/triage_overview_dict_tasks.json",
-    "apps/web/src/app/favicon.ico",
+    "apps/docs/public/assets/benchmark/evidence.json",
+    "apps/web/postcss.config.mjs",
     "apps/api/alembic/script.py.mako",
     "tests/fixtures/qwen3_chat_template.jinja",
 )
@@ -169,6 +169,8 @@ def test_the_images_carry_the_licence_files() -> None:
     files = {"LICENSE", "NOTICE", "THIRD-PARTY-NOTICES.md"}
     backend = re.findall(r"(?m)^COPY (.+) \./$", _text("docker/Dockerfile.backend"))
     assert any(files <= set(copied.split()) for copied in backend)
+    # data/ is in the backend image, and with it the names from Wine's .spec files.
+    assert "\nCOPY LICENSES/LGPL-2.1-or-later.txt LICENSES/\n" in _text("docker/Dockerfile.backend")
     console = re.findall(r"(?m)^COPY (.+) /licenses/$", _text("docker/Dockerfile.frontend"))
     assert [set(copied.split()) for copied in console] == [
         files | {"apps/web/src/app/fonts/OFL.txt"}
