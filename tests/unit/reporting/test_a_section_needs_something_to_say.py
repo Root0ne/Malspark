@@ -1,20 +1,25 @@
 """A prose section is written only where the run has something of its subject to say.
 
-A claim that asserts something of it, a technique of it the run stands by, or a finding
-in the file or an act of the sample's own processes opens it. A count of names, a rule's
-tag, a denial or another program's traffic is shown inside an opened section and opens none.
+A claim that asserts something of it or names a technique of it, a technique of it the run
+stands by, or a finding in the file or an act of the sample's own processes opens it. A
+count of names, a rule's tag, a denial or another program's traffic is shown inside an
+opened section and opens none. Under Benign a claim opens less than under another verdict.
 """
 
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
+from langchain_core.messages import AIMessage
 
 from malspark.extractors.capability_matrix import benign_technique_reason
 from malspark.reporting.composer import (
+    _INSTRUCTIONS,
     _PROSE_SECTIONS,
     RULE_FACTS_HEADING,
+    ReportComposer,
     _bundle_text,
     nothing_to_say,
     section_bundle,
@@ -31,8 +36,15 @@ from malspark.reporting.models import (
     PersistenceMechanism,
     SampleIdentity,
     StaticAnalysis,
+    TechnicalAnalysis,
+    TechnicalSubsection,
     TTPMapping,
 )
+from malspark.reporting.renderers.analyst import bundle_anchor
+from malspark.reporting.renderers.bundle import render_products
+from malspark.reporting.renderers.html import _FIGURE_ANCHORS
+from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
+from malspark.reporting.renderers.markdown import BENIGN_HEADINGS, MarkdownRenderer
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, judge_dropped_reason
 
 _COUNTED = StaticAnalysis(
@@ -50,8 +62,11 @@ def _report(**given: Any) -> MalwareReport:
     return MalwareReport(identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)), **given)
 
 
-def _claims(*said: str) -> dict[str, AgentISR]:
-    claims = [ClaimEvidence(claim=text, evidence_ref="ev_0003", confidence=0.7) for text in said]
+def _claims(*said: str, technique: str | None = None) -> dict[str, AgentISR]:
+    claims = [
+        ClaimEvidence(claim=text, evidence_ref="ev_0003", confidence=0.7, technique_id=technique)
+        for text in said
+    ]
     return {"static": AgentISR(agent_id="static", domain="static", claims=claims)}
 
 
@@ -65,12 +80,12 @@ def _cell(tid: str, not_published: str = "") -> CapabilityCell:
     )
 
 
-def _open(report: MalwareReport, *said: str) -> set[str]:
-    isr = _claims(*said) if said else {}
+def _open(report: MalwareReport, *said: str, technique: str | None = None) -> set[str]:
+    isr = _claims(*said, technique=technique) if said else {}
     return {
         section
         for section in _PROSE_SECTIONS
-        if not nothing_to_say(section, section_bundle(section, report, isr), report)
+        if not nothing_to_say(section, section_bundle(section, report, isr), report, isr)
     }
 
 
@@ -94,6 +109,73 @@ def test_a_claim_opens_the_section_it_asserts_something_of_and_a_denial_does_not
     assert _open(_report(), "It does not enumerate the mounted drives.") == set()
     both = "No scheduled task was found, but it registers a service."
     assert "persistence_detail" in _open(_report(), both)
+
+
+@pytest.mark.parametrize(
+    ("said", "opened"),
+    [
+        ("It installs a service named updater, and no run key is written.", True),
+        ("It writes a run key without a value and with no path.", True),
+        ("The sample registers a service which is not started.", True),
+        ("Services and tasks were not changed.", False),
+        ("The registry was not written.", False),
+        ("No run key is written, and no service is installed.", False),
+    ],
+)
+def test_a_sentence_that_also_denies_opens_by_what_it_states_first(said: str, opened: bool) -> None:
+    assert ("persistence_detail" in _open(_report(), said)) is opened
+
+
+# A claim whose own words name no subject of any section, and its evidence behind it.
+_PLAIN = "It stops the protection and clears what was logged."
+
+
+@pytest.mark.parametrize("verdict", ["Malware", "Suspicious"])
+@pytest.mark.parametrize("technique", ["T1055", "T1070.004", "T1562.001", "T1070.001"])
+def test_a_claim_s_own_technique_opens_its_section_where_no_row_publishes_it(
+    verdict: str, technique: str
+) -> None:
+    held_back = _cell(technique, "no current entry of the catalogue holds this id")
+    report = _report(verdict=verdict, static=_COUNTED, capability_matrix=[held_back])
+    assert _open(report, _PLAIN, technique=technique) == {"evasion_antiforensics"}
+    assert _open(report, _PLAIN) == set()
+
+
+def test_a_technique_the_judge_dropped_opens_no_section_by_its_claim() -> None:
+    dropped = _cell("T1055", judge_dropped_reason("a plain read"))
+    report = _report(static=_COUNTED, capability_matrix=[dropped])
+    assert _open(report, _PLAIN, technique="T1055") == set()
+
+
+def test_under_benign_a_claim_s_technique_opens_no_section() -> None:
+    report = _report(verdict="Benign", static=_COUNTED)
+    assert _open(report, _PLAIN, technique="T1055") == set()
+
+
+@pytest.mark.parametrize(
+    ("rows", "unavailable", "opened"),
+    [
+        ([], [], False),
+        ([False], [], False),
+        ([False, True], [], True),
+        ([None], [], False),
+        ([], ["tcp"], True),
+    ],
+)
+def test_under_benign_a_claim_opens_the_network_section_by_whose_flows_were_seen(
+    rows: list[bool | None], unavailable: list[str], opened: bool
+) -> None:
+    ips = [
+        NetworkIP(address=f"192.0.2.{at}", source="sandbox", sample_process_tree=own)
+        for at, own in enumerate(rows, 1)
+    ]
+    watched = _report(
+        verdict="Benign",
+        dynamic=DynamicBehavior(unavailable=unavailable),
+        network=NetworkIOCs(ips=ips),
+    )
+    said = "Every network row names a process outside the sample's tree."
+    assert ("command_and_control" in _open(watched, said)) is opened
 
 
 def test_words_only_the_evidence_holds_open_no_section() -> None:
@@ -201,3 +283,60 @@ def test_a_section_s_title_names_no_malicious_purpose_under_benign() -> None:
     titles = " ".join(section_title(s, _report(verdict="Benign")) for s in _PROSE_SECTIONS)
     for word in ("Evasion", "Anti-", "Persistence", "Command and Control", "Obfuscation", "Drop"):
         assert word not in titles
+
+
+@pytest.mark.parametrize("layout", [ANALYST, BUNDLE, FULL])
+def test_no_heading_of_a_benign_report_names_a_malicious_purpose(layout: str) -> None:
+    def _text(verdict: str) -> str:
+        said = {
+            name: TechnicalSubsection(title=name, body="It reads the file. [ev_0003]")
+            for name in ("packing_obfuscation", "persistence_detail", "discovery", "payloads")
+        }
+        analysis = TechnicalAnalysis(**said)
+        return MarkdownRenderer(layout=layout).render(
+            _report(verdict=verdict, technical_analysis=analysis)
+        )
+
+    def _headings(verdict: str) -> str:
+        return "\n".join(line for line in _text(verdict).splitlines() if line.startswith("#"))
+
+    benign, malware = _headings("Benign"), _headings("Malware")
+    for title, neutral in BENIGN_HEADINGS.items():
+        assert title in malware and neutral not in malware
+        assert neutral in benign and title not in benign
+
+
+def test_a_link_to_a_renamed_section_and_its_figure_find_the_heading() -> None:
+    products = render_products(_report(verdict="Benign"))
+    link = bundle_anchor(BENIGN_HEADINGS["Command and control"])
+    assert f"#{link})" in products.report_markdown
+    assert f'id="{link}"' in products.bundle_html
+    assert bundle_anchor("Command and control") not in products.report_markdown
+    for anchors in _FIGURE_ANCHORS.values():
+        assert {BENIGN_HEADINGS.get(title, title) for title in anchors} <= set(anchors)
+
+
+class _Asked:
+    """A model that keeps what it was asked and answers with an empty object."""
+
+    def __init__(self) -> None:
+        self.asked: list[str] = []
+
+    async def ainvoke(self, messages: Any, **_kw: Any) -> AIMessage:
+        self.asked.append("\n".join(str(message.content) for message in messages))
+        return AIMessage(content="{}")
+
+
+@pytest.mark.parametrize("verdict", ["Benign", "Suspicious", "Malware"])
+@pytest.mark.asyncio
+async def test_the_summary_and_the_conclusion_are_asked_by_the_verdict(verdict: str) -> None:
+    llm = _Asked()
+    report = _report(verdict=verdict, executive_summary="A console program.")
+    supported = "malspark.reporting.composer.structured_output_supported_for_llm"
+    with patch(supported, return_value=False):
+        await ReportComposer(llm=llm).compose(report, _claims("The program reads a file."))
+    asked = "\n".join(llm.asked)
+    for section in ("summary", "conclusion"):
+        plain, benign = _INSTRUCTIONS[section], _INSTRUCTIONS[f"{section}_benign"]
+        assert (benign in asked, plain in asked) == (verdict == "Benign", verdict != "Benign")
+        assert "what this run did not check" in benign

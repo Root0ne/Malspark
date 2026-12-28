@@ -2392,21 +2392,29 @@ _POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT})
 _NETWORK_FACTS = frozenset({"domains", "ips", "urls", "user_agents"})
 
 
-def opens_section(section: str, bundle: dict[str, Any], report: MalwareReport) -> bool:
+def opens_section(
+    section: str,
+    bundle: dict[str, Any],
+    report: MalwareReport,
+    isr_reports: dict[str, Any] | None = None,
+) -> bool:
     """Whether a run has something to say in a section that is written as prose.
 
     One of three opens it: an analyst's claim that asserts something of its
-    subject, a technique of its subject the run stands by, or something found
-    in the file or done by the sample's own processes. A count, a catalogue's
-    group of names, a rule's tag and a tool's answer nobody drew a claim from
-    are shown inside an opened section and open none.
+    subject or names a technique of it, a technique of its subject the run
+    stands by, or something found in the file or done by the sample's own
+    processes. A count, a catalogue's group of names, a rule's tag and a tool's
+    answer nobody drew a claim from are shown inside an opened section and open
+    none. A claim's technique is read from the answers in force
+    (``isr_reports``): the bundle holds the claims the section's words picked.
     """
     from malspark.reporting.judge_decision import is_benign, standing_techniques
 
     benign = is_benign(report)
     return (
-        any(_claim_opens(section, claim, benign) for claim in bundle.get("claims") or [])
+        any(_claim_opens(section, claim, report) for claim in bundle.get("claims") or [])
         or any(_is_about(section, tid) for tid in standing_techniques(report))
+        or (not benign and _claimed_technique_opens(section, report, isr_reports))
         or any(
             _fact_opens(key, value, report, benign)
             for key, value in (bundle.get("facts") or {}).items()
@@ -2414,20 +2422,62 @@ def opens_section(section: str, bundle: dict[str, Any], report: MalwareReport) -
     )
 
 
-def _claim_opens(section: str, claim: Mapping[str, Any], benign: bool) -> bool:
+def _claim_opens(section: str, claim: Mapping[str, Any], report: MalwareReport) -> bool:
     """Whether a claim asserts something of the section's subject, in its own sentence.
 
     A statement folded into the section names no analyst: its technique placed
     it there, and under a Benign verdict that technique's own decision counts.
+    A claim about the network of a benign program a sandbox watched counts only
+    where a flow is attributed to the program's own processes: most such claims
+    say whose the others were.
     """
     from malspark.analysis.coverage import asserted_clauses
+    from malspark.reporting.judge_decision import is_benign
 
+    benign = is_benign(report)
     if benign and section in _HIDING_SECTIONS:
+        return False
+    if benign and section == "command_and_control" and _no_flow_of_its_own(report):
         return False
     if not claim.get("agent"):
         return not benign
     keywords = _SECTION_CLAIM_KEYWORDS.get(section, ())
     return any(mentions(clause, keywords) for clause in asserted_clauses(claim.get("claim") or ""))
+
+
+def _no_flow_of_its_own(report: MalwareReport) -> bool:
+    """Whether a sandbox watched the network and attributed no flow to the sample's processes.
+
+    One that names its connections unavailable did not watch it.
+    """
+    blind = {section_id(name) for name in (report.dynamic.unavailable if report.dynamic else [])}
+    if not sandbox_recorded(report) or blind & {"network", "network.tcp", "tcp"}:
+        return False
+    return not _sample_tree_made_a_flow(report)
+
+
+def _claimed_technique_opens(
+    section: str, report: MalwareReport, isr_reports: dict[str, Any] | None
+) -> bool:
+    """Whether a claim in force names a technique of the section's subject.
+
+    Published or not: a check may hold a row back and the behaviour the claim
+    states stands. A retired id is read by the one that replaced it, and a
+    technique the judge dropped opens nothing.
+    """
+    from malspark.memory.attck_loader import revoked_by
+    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.judge_decision import judge_dropped
+
+    named = {
+        tid.strip().upper() for claim in claims_in_force(isr_reports) for tid in claim.technique_ids
+    }
+    dropped = judge_dropped(report)
+    for tid in named - dropped:
+        current = revoked_by(tid) or tid
+        if current not in dropped and _is_about(section, current):
+            return True
+    return False
 
 
 def _is_about(section: str, technique_id: str) -> bool:

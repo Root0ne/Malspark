@@ -427,6 +427,22 @@ _INSTRUCTIONS: dict[str, str] = {
         "assessment is, in words. Add no value the sections before it do not state, and "
         "repeat none of their detail."
     ),
+    # Under a Benign verdict, as the narrative round asks then (``narrative_agent``).
+    "summary_benign": (
+        "Write the executive summary: at most eight bullets saying what the program is, what "
+        "was examined and with what result, then, as plain facts, what this run did not check. "
+        "Name no risk, containment or malicious cause that nothing in the evidence points to. "
+        "Each bullet is one line that opens with its subject (the program, a routine, a file, a "
+        "connection) and states one fact with its key value; no counts, scores or confidence "
+        "numbers. Cite each bullet's entries in its evidence_refs."
+    ),
+    "conclusion_benign": (
+        "Write the conclusion: two or three short paragraphs, separated by a blank line, "
+        "saying what the program is, what was examined and with what result, and, as plain "
+        "facts, what this run did not check. Name no risk, containment or malicious cause that "
+        "nothing in the evidence points to. Add no value the sections before it do not state, "
+        "and repeat none of their detail."
+    ),
     "limitations": (
         "Write the limitations: one short paragraph of scoped sentences saying what this "
         "analysis did not establish and why ('in the analysed sample', 'not recovered'). "
@@ -1472,7 +1488,12 @@ def section_bundle(
     return bundle
 
 
-def nothing_to_say(section: str, bundle: dict[str, Any], report: MalwareReport) -> bool:
+def nothing_to_say(
+    section: str,
+    bundle: dict[str, Any],
+    report: MalwareReport,
+    isr_reports: dict[str, Any] | None = None,
+) -> bool:
     """Whether a section is left out unasked.
 
     A section of records with nothing to record answers with an empty object
@@ -1481,7 +1502,7 @@ def nothing_to_say(section: str, bundle: dict[str, Any], report: MalwareReport) 
     its subject to say (:func:`opens_section`).
     """
     return is_empty(bundle) or (
-        section in _PROSE_SECTIONS and not opens_section(section, bundle, report)
+        section in _PROSE_SECTIONS and not opens_section(section, bundle, report, isr_reports)
     )
 
 
@@ -1908,7 +1929,7 @@ class ReportComposer:
             _Planned(
                 "summary",
                 SummaryOut,
-                _INSTRUCTIONS["summary"],
+                _INSTRUCTIONS["summary_benign" if is_benign(report) else "summary"],
                 [
                     lambda p: summary_shape_violations(p),
                     lambda p: summary_value_violations(p, findings_text, held, reader),
@@ -1918,7 +1939,7 @@ class ReportComposer:
             _Planned(
                 "conclusion",
                 ConclusionOut,
-                _INSTRUCTIONS["conclusion"],
+                _INSTRUCTIONS["conclusion_benign" if is_benign(report) else "conclusion"],
                 [lambda p: conclusion_shape_violations(p)],
                 _closing("analyst_conclusion", "Conclusion"),
             ),
@@ -2192,7 +2213,7 @@ class ReportComposer:
         members: dict[str, list[int]] = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
-            if nothing_to_say(planned.section, bundle, report):
+            if nothing_to_say(planned.section, bundle, report, isr_reports):
                 continue
             key = planned.schema.__name__ if structured else ""
             members.setdefault(key, []).append(index)
@@ -2256,7 +2277,7 @@ class ReportComposer:
         every wait is sized before any section has answered.
         """
         bundle = self._bundle(section, report, isr_reports)
-        if nothing_to_say(section, bundle, report):
+        if nothing_to_say(section, bundle, report, isr_reports):
             return None
         from malspark.pipeline.run_state import with_run_state
 

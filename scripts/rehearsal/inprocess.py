@@ -270,7 +270,7 @@ def empty_evidence_sections(
         section
         for section in COMPOSED
         if nothing_to_say(
-            section, bundle_for(section, report, report.technical_evidence, isr), report
+            section, bundle_for(section, report, report.technical_evidence, isr), report, isr
         )
     ]
 

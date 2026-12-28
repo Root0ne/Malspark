@@ -228,6 +228,10 @@ _CLAUSE_SPLIT_RE = re.compile(
     re.IGNORECASE,
 )
 _QUOTES = "'\"‘’“”`"
+# Where a new part of a clause begins, the word that opens it left with it.
+_PART_RE = re.compile(r"(?=[,(]|\b(?:and|or|which|with|without)\b)", re.IGNORECASE)
+# The fewest words a part states something in, where it does not name the sample.
+_STATING_WORDS = 3
 
 
 def _tokens(text: str) -> list[str]:
@@ -326,8 +330,28 @@ def negative_clauses(text: str) -> list[str]:
 
 
 def asserted_clauses(text: str) -> list[str]:
-    """The clauses of ``text`` that do not read as negative (:func:`negative_clauses`)."""
-    return [clause for clause, negative in _clauses(text) if not negative]
+    """What ``text`` asserts: its clauses that do not read as negative (:func:`negative_clauses`),
+    and of one that does the part before its negation, where that part states something."""
+    asserted = (_before_the_negation(c) if negative else c for c, negative in _clauses(text))
+    return [said for said in asserted if said]
+
+
+def _before_the_negation(clause: str) -> str:
+    """The parts of a negative ``clause`` before the first one that is negative itself, or ``""``.
+
+    "It installs a service, and no run key is written" states the service. A list of
+    names before the negation ("services and tasks were not changed") is what it denies,
+    so one part has to hold a statement's words or name the sample.
+    """
+    before: list[str] = []
+    states = False
+    for part in _PART_RE.split(clause):
+        if _clause_is_negative(part):
+            return "".join(before) if states else ""
+        before.append(part)
+        words = _tokens(part)
+        states = states or len(words) >= _STATING_WORDS or not _SELF_WORDS.isdisjoint(words)
+    return ""
 
 
 def states_a_negative(text: str) -> bool:

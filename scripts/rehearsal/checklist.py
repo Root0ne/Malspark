@@ -72,14 +72,13 @@ COMPOSED: tuple[str, ...] = tuple(SECTION_PLACES)
 
 # What the rehearsal sample's report holds, measured on the default profile:
 # the sections it writes with content, the two the stub leaves empty because
-# the sample holds nothing for them, and the four whose evidence the product's
-# own bundling finds empty. A section may be excused only from its own list,
+# the sample holds nothing for them, and the five the product's own opening rule
+# finds nothing to say in. A section may be excused only from its own list,
 # and in a run with no fault every section of the first list is written.
 WRITTEN_SECTIONS = frozenset(
     {
         "introduction",
         "execution_flow",
-        "string_resolution",
         "command_and_control",
         "payloads",
         "configuration",
@@ -91,7 +90,13 @@ WRITTEN_SECTIONS = frozenset(
 )
 EMPTY_ON_PURPOSE = frozenset({"encryption_scheme", "ransom_note"})
 EVIDENCE_EMPTY = frozenset(
-    {"packing_obfuscation", "discovery", "persistence_detail", "evasion_antiforensics"}
+    {
+        "packing_obfuscation",
+        "string_resolution",
+        "discovery",
+        "persistence_detail",
+        "evasion_antiforensics",
+    }
 )
 # The scenarios with no fault in the model's answers: every section of
 # ``WRITTEN_SECTIONS`` is written in them, never marked.

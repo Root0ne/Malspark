@@ -97,6 +97,15 @@ def standing_techniques(report: MalwareReport) -> list[str]:
     return [tid for tid in dict.fromkeys(found) if tid]
 
 
+def judge_dropped(report: MalwareReport) -> set[str]:
+    """The techniques the judge dropped when asked, by the rows of the report's table."""
+    return {
+        str(cell.technique_id or "").strip().upper()
+        for cell in report.capability_matrix
+        if is_judge_dropped(cell.not_published)
+    }
+
+
 def judge_decision(report: MalwareReport) -> JudgeDecision:
     """The judge's decision read off ``report`` (module docstring)."""
     from malspark.memory.attck_loader import technique_entry

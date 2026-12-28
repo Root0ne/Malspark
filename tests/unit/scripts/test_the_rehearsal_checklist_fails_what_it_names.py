@@ -299,7 +299,7 @@ class TestTheHolesAGreenRunCouldHide:
         # The sandbox saw a crypto API called: the encryption section had evidence.
         record.malware_report["dynamic"] = {"api_capabilities": {"crypto": 1}}
         statuses = section_statuses(record)
-        assert sum(s.startswith("not asked") for s in statuses.values()) == 4
+        assert sum(s.startswith("not asked") for s in statuses.values()) == 5
         assert statuses["encryption_scheme"].startswith("LOST: excused as evidence-empty")
         assert "every report section written or accounted for" in _failed(record)
 
