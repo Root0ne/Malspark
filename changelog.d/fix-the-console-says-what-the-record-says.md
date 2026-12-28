@@ -13,7 +13,8 @@
 
 - **Every request the console lists says whose it is.** The sample's own come
   first; one of another process names that process, one a network view names in
-  part says so, and one no record places says that, in the report's words.
+  part says so, and one no record places says that, in the report's words. A
+  run whose records place none of its requests is listed without the column.
 - **A sandbox signature that fired several times is listed once, as in the
   report.** The process ids it names are given per detonation, so the ids of
   two detonations are never read as one process.

@@ -32,7 +32,7 @@ same contract in short form.
 | Variable | Required | Default | Notes |
 | :-- | :-- | :-- | :-- |
 | `DATABASE_URL` | yes | `postgresql+asyncpg://malspark:malspark_dev@127.0.0.1:5432/malspark` | Async driver. |
-| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. A user and a password may stand before the host or in the query (`?username=…&password=…`). |
+| `REDIS_URL` | yes | `redis://127.0.0.1:6379/0` | Job queue, events, rate-limit counters. A user and a password may stand before the host or in the query (`?username=…&password=…`), percent-encoded. Neither the API nor a worker starts on an address it cannot read. For `rediss://` the query may name the certificates (`ssl_cert_reqs`, `ssl_ca_certs`, `ssl_ca_data`, `ssl_certfile`, `ssl_keyfile`, `ssl_check_hostname`). |
 | `MINIO_ENDPOINT` | yes | `127.0.0.1:9000` | Host and port, no scheme. |
 | `MINIO_ACCESS_KEY` | yes | `minioadmin` | |
 | `MINIO_SECRET_KEY` | yes | — | Refused outside debug while unset or left at `minioadmin`. |

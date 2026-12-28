@@ -603,7 +603,8 @@ async def enrich_threat_intel(
         finally:
             await _stop_event_feed(parent_job_id)
     except Exception as exc:  # noqa: BLE001
-        logger.warning("enrich: WS publish failed (%s)", exc)
+        # A timeout's own text is empty.
+        logger.warning("enrich: WS publish failed (%s: %s)", type(exc).__name__, exc)
 
     logger.info(
         "enrich: report=%s delta=%s",

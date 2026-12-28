@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 import type { ReportDetailDTO } from "@/lib/api";
 import type { MalwareReport, NetworkIOCs, NetworkIP, NetworkURL } from "@/types/malware-report";
 import { MALWARE_REPORT, REPORT } from "../../../../e2e/report-fixture";
-import { NO_REQUEST_RECORDED, orderedRequests, requestMadeBy, requestMaker } from "../requestMakers";
+import { NO_REQUEST_RECORDED, namesMakers, orderedRequests, requestMadeBy, requestMaker } from "../requestMakers";
 import NetworkContent from "../tabs/NetworkContent";
 
 const HELD = JSON.parse(
@@ -56,12 +56,57 @@ describe("whose a request is", () => {
     expect(orderedRequests(null)).toEqual([]);
   });
 
-  it("is said in every row of the table", () => {
+  const page = (network: NetworkIOCs) => {
     const report = {
       ...REPORT,
-      malware_report: { ...MALWARE_REPORT, network: net, sections: [] } as unknown as MalwareReport,
+      malware_report: { ...MALWARE_REPORT, network, sections: [] } as unknown as MalwareReport,
     } as ReportDetailDTO;
-    const html = renderToStaticMarkup(createElement(NetworkContent, { report })).replace(/&#x27;/g, "'");
+    return renderToStaticMarkup(createElement(NetworkContent, { report })).replace(/&#x27;/g, "'");
+  };
+
+  it("reads each address once, however many requests there are", () => {
+    let read = 0;
+    const ips = Array.from({ length: 50 }, (_, i) => ({
+      source: "sandbox",
+      sample_process_tree: true,
+      get address() {
+        read += 1;
+        return `192.0.2.${i}`;
+      },
+    }));
+    const urls = Array.from({ length: 200 }, (_, i) => url(`http://192.0.2.${i}/`));
+    const many = { ...net, ips, urls } as unknown as NetworkIOCs;
+    expect(orderedRequests(many)).toHaveLength(200);
+    urls.forEach((request) => requestMaker(many, request));
+    expect(read).toBe(ips.length);
+  });
+
+  it("is left out, and the rows keep their order, where no row names a maker", () => {
+    const unsaid = {
+      ...net,
+      ips: [{ address: "192.0.2.1", source: "sandbox" }],
+      urls: [url("http://listed.example/", { source: "strings" }), url("http://192.0.2.1/"), url("http://b.example/")],
+    } as unknown as NetworkIOCs;
+    expect(namesMakers(unsaid)).toBe(false);
+    expect(orderedRequests(unsaid)).toEqual(unsaid.urls);
+    const html = page(unsaid);
+    expect(html).toContain("http://b.example/");
+    expect(html).not.toContain("Made by");
+    expect(html).not.toContain("not established");
+  });
+
+  it("stays not established for the rows beside one that names its maker", () => {
+    const urls = [url("http://a.example/"), url("http://b.example/", { sample_process_tree: true })];
+    const one = { ...net, ips: [], urls };
+    expect(orderedRequests(one).map((u) => requestMaker(one, u))).toEqual([
+      "the sample's process tree",
+      "not established",
+    ]);
+    expect(page(one)).toContain("not established");
+  });
+
+  it("is said in every row of the table", () => {
+    const html = page(net);
     expect(html).toContain("Made by");
     expect(html).toContain("a process outside the sample's process tree (other.exe (procid 4))");
     expect(html.indexOf("http://own.example/")).toBeLessThan(html.indexOf("http://other.example/"));

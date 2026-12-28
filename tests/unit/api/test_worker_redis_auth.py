@@ -1,10 +1,13 @@
 import inspect
+import traceback
 from urllib.parse import quote, urlencode
 
 import pytest
 from redis.asyncio.connection import parse_url
 from tests.credential_shapes import password as made_password
 
+from app.bootstrap import BootstrapProblem, require_bootstrap
+from app.config import get_settings
 from app.services import analysis_service, report_service
 from app.worker.analysis_worker import build_redis_settings
 
@@ -67,6 +70,50 @@ def test_the_queue_opens_the_url_as_the_redis_client_does(
     assert (queue.host, queue.port) == (client["host"], client["port"])
     assert (queue.username, queue.password) == (client.get("username"), client.get("password"))
     assert queue.database == client.get("db", 0)
+
+
+@pytest.mark.parametrize("checked", ["true", "False", "0"])
+def test_the_queue_checks_the_certificates_as_the_redis_client_does(checked: str) -> None:
+    options = {
+        "ssl_cert_reqs": "optional",
+        "ssl_ca_certs": "/certs/ca.pem",
+        "ssl_ca_data": "inline",
+        "ssl_certfile": "/certs/own.pem",
+        "ssl_keyfile": "/certs/own.key",
+        "ssl_check_hostname": checked,
+    }
+    url = f"rediss://redis:6380/0?{urlencode(options)}"
+    client, queue = parse_url(url), build_redis_settings(url)
+    assert queue.ssl is True
+    assert {name: getattr(queue, name) for name in options} == {n: client[n] for n in options}
+
+
+HELD = made_password(14, variant=2)
+
+
+@pytest.mark.parametrize(
+    ("password", "rest"),
+    [
+        (f"{HELD}/x", "redis:6379/0"),
+        (f"{HELD}#x", "redis:6379/0"),
+        (f"6379/{HELD}", "redis:6379/0"),
+        (f"[{HELD}", "redis:6379/0"),
+        ("x", f"redis:6379/{HELD}"),
+    ],
+)
+def test_a_url_that_cannot_be_read_is_refused_without_its_password(
+    password: str, rest: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    url = _dsn("redis", f":{password}", rest)
+    with pytest.raises(ValueError, match="REDIS_URL cannot be read") as refused:
+        build_redis_settings(url)
+    assert HELD not in "".join(traceback.format_exception(refused.value))
+
+    # Neither the API nor a worker starts on it, so no client is given the URL.
+    settings = get_settings().model_copy(update={"redis_url": url})
+    with pytest.raises(BootstrapProblem, match="REDIS_URL cannot be read") as stopped:
+        require_bootstrap(settings)
+    assert HELD not in "".join(traceback.format_exception(stopped.value))
 
 
 def test_a_socket_url_names_its_path_and_no_database() -> None:

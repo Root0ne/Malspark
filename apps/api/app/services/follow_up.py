@@ -389,11 +389,13 @@ async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
     own = [r for r in records if str(r.get("agent") or "").lower() == REPORTER_AGENT_KEY]
     priced = charged["spend"]["per_agent"].get(REPORTER_AGENT_KEY) or {}
     meter = _meter()
-    own_tokens = sum(
-        _unpriced_tokens(r)
+    unpriced = [
+        r
         for r in own
         if "priced_usd" not in r and meter.price_of(str(r.get("model") or "")) is None
-    )
+    ]
+    # The run's events can be gone while a later question's are still stored.
+    asked_tokens = sum(_unpriced_tokens(r) for r in unpriced if r.get("call") == FOLLOW_UP_CALL)
     run_usd, run_tokens = _reporter_of_the_run(block, means, meter)
     if not any(r.get("reported") and _figure(r.get("output_tokens")) > 0 for r in own):
         records = [*records, *(record for record, _ in means)]
@@ -401,7 +403,7 @@ async def spent_so_far(db: Any, prepared: Prepared) -> JobSpend:
         usd=max(by_events, float(by_run or 0.0) + float(asked or 0.0)),
         reporter=(
             max(_figure(priced.get("spent_usd")), run_usd + float(asked or 0.0)),
-            max(own_tokens, run_tokens),
+            max(sum(map(_unpriced_tokens, unpriced)), run_tokens + asked_tokens),
         ),
         records=records,
         note=RUN_SPEND_GONE if short and by_run is None else "",

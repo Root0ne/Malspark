@@ -31,6 +31,7 @@ from app.config import (
     _is_test_env,
 )
 from app.logging_config import get_logger
+from app.worker.queues import build_redis_settings
 
 logger = get_logger("bootstrap")
 
@@ -69,6 +70,14 @@ def validate_bootstrap(s: APISettings) -> BootstrapReport:
     for attr, env_name in _REQUIRED_STRING_FIELDS:
         if not str(getattr(s, attr) or "").strip():
             problems.append(f"{env_name} is not set")
+
+    # Before any connection opens it: the client's own refusal of a URL it cannot
+    # read quotes part of the password.
+    if str(s.redis_url or "").strip():
+        try:
+            build_redis_settings(s.redis_url)
+        except ValueError as exc:
+            problems.append(str(exc))
 
     minio_secret = _secret_value(s.minio_secret_key).strip()
     if not minio_secret:
