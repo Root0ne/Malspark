@@ -78,7 +78,7 @@ def _hits(blob: bytes) -> Iterator[_Hit]:
         for match in S._REG_RE.finditer(encoded):
             value = match.group().decode("ascii", errors="ignore")
             yield ("registry", value, None, 0, *at(match.span()))
-        for match in S._PATH_RE.finditer(encoded):
+        for match in S.paths_in(encoded):
             candidate = match.group().decode("ascii", errors="ignore")
             if S._looks_like_path(candidate):
                 yield ("path", candidate, None, 0, *at(match.span()))

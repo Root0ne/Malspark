@@ -120,6 +120,9 @@ TOOL = "floss"
 # is what the ``strings`` tool already answers, and asking FLOSS for them again
 # would put a second copy of the same noise in front of the model.
 KINDS = ("decoded", "stack", "tight")
+# What the first kind is, said wherever its strings are counted: a formatter of numbers
+# writes text too.
+DECODED_IS = "decoded is any text an emulated routine wrote"
 
 # FLOSS's own default. Shorter than the ``strings`` tool's six because a
 # decoded string is already known to be a string: a four-character mutex or

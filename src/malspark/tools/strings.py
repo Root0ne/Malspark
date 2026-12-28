@@ -149,11 +149,56 @@ _REG_RE = re.compile(
 # which is how a path actually appears in a binary, matched nothing. On a
 # Windows-focused analyzer that meant filesystem IOCs were quietly missing from
 # every report unless the sample happened to embed escaped text.
-# A leading slash starts a path only where no word runs into it: the slashes of
-# ``output/error/progress`` separate a list. ``$HOME`` is the one word that may.
-_PATH_RE = re.compile(
-    rb"(?:[A-Za-z]:[\\/]|(?:(?<![A-Za-z0-9_\-.])|(?<=\$HOME))/)[A-Za-z0-9_\-./\\ ]+"
-)
+_PATH_RE = re.compile(rb"(?:[A-Za-z]:[\\/]|/)[A-Za-z0-9_\-./\\ ]+")
+# Where such a match may start, and what may run into a leading slash: a word with the
+# mark of a variable, a home or a format verb before it (``$HOME``, ``~user``, ``%s``).
+_PATH_START_RE = re.compile(rb"[A-Za-z]:[\\/]|/")
+_WORD_RUN_BYTES = frozenset(b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-.")
+_NAMED_BY = frozenset(b"%$")
+# These two mark a name only where no word runs into them: ``PROGRA~1`` and ``tool@v1.2``
+# are one word each.
+_NAMED_AT_ITS_START_BY = frozenset(b"~@")
+# The directories of the file system standard that a source tree seldom has one named as
+# (``sys`` and ``lib`` it has). A program that stores its literals end to end writes such a
+# path behind another literal's last word.
+_SYSTEM_DIRECTORY_RE = re.compile(rb"/(?:dev|etc|proc|usr|var)/")
+
+
+def _starts_a_path(data: bytes, at: int, floor: int) -> bool:
+    """Whether the slash at ``at`` starts a path, by the run of word characters before it.
+
+    The slashes of ``output/error/progress`` separate a list, so a plain word before a slash
+    refuses it. Dots alone, a marked name (:data:`_NAMED_BY`) and any other character do
+    not, and neither does a word before a system directory. ``floor`` is where the last
+    match or refused slash ended, before which the run is not read again.
+    """
+    start = at
+    while start > floor and data[start - 1] in _WORD_RUN_BYTES:
+        start -= 1
+    mark = data[start - 1] if start else None
+    if not data[start:at].strip(b".") or mark in _NAMED_BY:
+        return True
+    if mark in _NAMED_AT_ITS_START_BY and (start == 1 or data[start - 2] not in _WORD_RUN_BYTES):
+        return True
+    return _SYSTEM_DIRECTORY_RE.match(data, at) is not None
+
+
+def paths_in(data: bytes) -> Iterator[re.Match[bytes]]:
+    """The matches of ``_PATH_RE`` in ``data`` that start where a path does, in order.
+
+    The start is tested before the path is read, so a refused slash costs the word before
+    it and nothing after it, and the path behind a list on one line is still found.
+    """
+    floor = 0
+    while (start := _PATH_START_RE.search(data, floor)) is not None:
+        floor_before, floor = floor, start.end()
+        if start.group() == b"/" and not _starts_a_path(data, start.start(), floor_before):
+            continue
+        if (found := _PATH_RE.match(data, start.start())) is not None:
+            yield found
+            floor = found.end()
+
+
 _EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
 # The lookarounds are the token boundary. An underscore cannot appear in a
 # hostname label, so a match that begins or ends against one is the tail or the
@@ -349,8 +394,8 @@ def iter_string_iocs(
                 _add("ip", ip)
             elif why and left_out is not None:
                 left_out.setdefault(ip, why)
-        for kind, shape in (("registry", _REG_RE), ("path", _PATH_RE)):
-            spans = list(shape.finditer(encoded))
+        for kind, matches in (("registry", _REG_RE.finditer), ("path", paths_in)):
+            spans = list(matches(encoded))
             tokens = token_cuts(text, (span.span() for span in spans)) if cuts else []
             for at, span in enumerate(spans):
                 value = span.group().decode("ascii", errors="ignore")

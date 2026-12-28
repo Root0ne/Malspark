@@ -1296,7 +1296,8 @@ async def floss(
     virtual address, and ``function_rva`` relative to the image base, which is
     the address to look at in a disassembler) and, for a decoded string, the
     ``called_at`` call site. The first call emulates and takes up to a few
-    minutes; later pages of the same answer are immediate.
+    minutes; later pages of the same answer are immediate. ``decoded`` is any
+    text an emulated routine wrote, whether or not the file hides it.
 
     Paged like ``strings``: read ``next_offset`` and pass it as ``offset``.
     ``kinds`` keeps some of "decoded", "stack", "tight"; ``pattern`` keeps the
