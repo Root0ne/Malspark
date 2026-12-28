@@ -139,6 +139,8 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
+    JUDGED_FACTS,
+    LISTED_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
     VALUE_HOLDERS_FACT,
@@ -752,9 +754,11 @@ def _bundle_text(
             lines.append(UPLOAD_FACTS_HEADING)
             lines.extend(f"- {k}: {_fact_value(v, sample=True)}" for k, v in upload)
             lines.append("")
-    if facts:
-        lines.append("DETERMINISTIC FACTS:")
-        for k, v in facts.items():
+    # Each group under the words saying whose rows it holds: only a parser's outrank a claim
+    # as facts (rule 2).
+    for heading, group in _facts_by_writer(facts):
+        lines.append(heading)
+        for k, v in group.items():
             # A fact that holds nothing is left out; ``False`` and ``0`` are
             # facts (no packer was detected, the import table held no import).
             if v or isinstance(v, bool | int | float):
@@ -931,6 +935,32 @@ def _source_note(source: Sequence[str] | Mapping[str, Sequence[str]]) -> str:
         )
         return f" (source: {said})" if said else ""
     return f" (source: {', '.join(source)})" if source else f" ({SOURCE_NOT_NAMED})"
+
+
+# The headings of the facts no parser read (``evidence_bundles.JUDGED_FACTS``, ``LISTED_FACTS``).
+JUDGED_FACTS_HEADING = "THE JUDGE'S DECISION (it stands over any claim below; no parser read it):"
+LISTED_FACTS_HEADING = (
+    "LISTED BY ANALYSTS OR TAGGED BY MATCHED RULES (no parser read these, and they outrank no "
+    "claim):"
+)
+
+
+def _facts_by_writer(facts: Mapping[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """A section's facts, those parsers read first, each group with its heading; a group no
+    parser read is left out where it holds nothing."""
+    groups: dict[str, dict[str, Any]] = {
+        "DETERMINISTIC FACTS:": {},
+        JUDGED_FACTS_HEADING: {},
+        LISTED_FACTS_HEADING: {},
+    }
+    for key, value in facts.items():
+        if key not in JUDGED_FACTS and key not in LISTED_FACTS:
+            groups["DETERMINISTIC FACTS:"][key] = value
+        elif value or isinstance(value, bool | int | float):
+            groups[JUDGED_FACTS_HEADING if key in JUDGED_FACTS else LISTED_FACTS_HEADING][key] = (
+                value
+            )
+    return [(heading, group) for heading, group in groups.items() if group]
 
 
 def _fact_line(key: str, value: Any) -> str:

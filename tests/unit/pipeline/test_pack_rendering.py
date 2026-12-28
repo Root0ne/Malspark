@@ -111,7 +111,8 @@ class TestTheLines:
         assert "bytes" in lines[0]
         assert lines[1].startswith("[ev_0002] hashes: sha256 ")
         assert lines[2] == (
-            "[ev_0003] signature: authenticode present (subject Simon Tatham, issuer Sectigo)"
+            "[ev_0003] signature: authenticode present, not verified "
+            "(subject Simon Tatham, issuer Sectigo)"
         )
 
     def test_every_digest_is_printed_whole(self) -> None:
@@ -146,7 +147,9 @@ class TestTheLines:
             "apk": {"present": True, "schemes": ["v2"]},
             "macho": {"present": False},
         }
-        assert render_pack([_entry("signing_info", payload)], 0) == "[ev_0001] signature: apk v2"
+        assert render_pack([_entry("signing_info", payload)], 0) == (
+            "[ev_0001] signature: apk v2, not verified"
+        )
 
     def test_capa_carries_its_rule_asserted_technique_ids(self) -> None:
         payload = {

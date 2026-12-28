@@ -1,0 +1,14 @@
+### Fixed
+
+- **The triage pack says how far each first look went.** A code signature is "not
+  verified" where nothing checked it, a packer list that names none is no proof of
+  none, a YARA hit carries its rule's own description, a catalogue behaviour the share
+  of benign files that show it, and processes and flows are counted for each sandbox
+  task. A two-byte `INT 3` right after a call is no longer an anti-analysis finding.
+- **The report's sections are told whose rows their facts are.** The judge's decision
+  and what analysts listed or matched rules tagged stand apart from what parsers read.
+
+### Changed
+
+- **The capa answer's `meta.rule_count` is now `meta.rules_matched`.** It always
+  counted the rules that matched, never the rules that were run.

@@ -196,7 +196,7 @@ anti-disassembly, anti-forensic, anti-AV, anti-emulation or debugger-evasion
 rule with none (a stack string is not an `SIDT`); an anti-analysis rule whose
 namespace states no kind agrees with every row in its function. A TEB/PEB read with no such rule is counted: the 32-bit
 UCRT's exit path reads the PEB's `NtGlobalFlag` itself, and capa leaves the
-library functions it recognises out. An `INT3` counts only alone, not as the byte before a
+library functions it recognises out. An `INT3` (`CC`, or `CD 03` in two bytes) counts only alone, not as the byte before a
 function and not right after a call, jump or return (compilers put one after a
 call that never returns and pad with one where nothing falls through); a
 `CPUID` counts only where the code sets the hypervisor leaf in `eax`, or sets
@@ -869,14 +869,18 @@ The `measurement` baseline has no triage stage at all.
 
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
-`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (…)`,
+`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (name "what the rule says", …)`,
 `[ev_0008] capa: 6 capabilities over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts`,
 `[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Filisto` — cut at
 `reporting.upstream_findings_max_chars` (derived from the served window at
 its default of 0, like a tool answer's cap) with a last line saying how many
-entries were left out and that their full output is a tool call away. The
+entries were left out and that their full output is a tool call away. A line
+says how far its check went: a code signature is "not verified" unless the answer
+says it was, a YARA hit carries its rule's description, a catalogue behaviour the
+share of benign files that show it, and where a detonation ran in several tasks the
+processes and the TCP and UDP flows are counted for each. The
 decoded strings are one line: the counts, then each string quoted as
 `"string"@offset` (a decoded string's call site, a stack or tight string's
 routine, relative to the image base) grouped by the routine that produced it,

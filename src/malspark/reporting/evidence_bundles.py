@@ -800,6 +800,14 @@ PLATFORM_CITED_FACTS: frozenset[str] = frozenset(
         OTHER_QUESTIONS_FACT,
     }
 )
+# The section facts no parser read: the judge's decision, and what analysts listed or a
+# matched rule tagged. The composer writes each group under its own heading.
+JUDGED_FACTS: frozenset[str] = frozenset(
+    {"verdict", "confidence", "category", "severity", "family", "top_ttps", "ttps"}
+)
+LISTED_FACTS: frozenset[str] = frozenset(
+    {"persistence_assessed", "discovery_techniques", "evasion_techniques"}
+)
 # The fact mapping each of the sample's values to the entries holding it
 # (:func:`value_entries`): its values are the sample's, its ids the platform's.
 VALUE_HOLDERS_FACT = "entries_holding"

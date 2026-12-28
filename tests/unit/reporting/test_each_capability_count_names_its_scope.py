@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from malspark.reporting.composer import _bundle_text
+from malspark.reporting.composer import LISTED_FACTS_HEADING, _bundle_text
 from malspark.reporting.evidence_bundles import bundle_for, is_empty
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity, StaticAnalysis
 
@@ -143,9 +143,10 @@ def test_the_section_request_holds_both_scoped_lines_and_no_unscoped_count() -> 
         '- capability_profile_of_import_table: {"anti_debug": 0, "evasion": 0} (source: ev_0010)',
         "- capability_profile_of_names_resolved_at_runtime_not_imports:"
         ' {"anti_debug": 7, "evasion": 4} (source: ev_0011)',
-        # No entry of the run is recorded for this rule match.
-        '- evasion_techniques: ["T1622"] (source: T1622: source entry not named)',
     ]
+    # No entry of the run is recorded for this rule match, which no parser made.
+    tagged = '- evasion_techniques: ["T1622"] (source: T1622: source entry not named)'
+    assert f"{LISTED_FACTS_HEADING}\n{tagged}\n" in text
 
 
 def test_the_string_count_names_the_strings_it_counts() -> None:

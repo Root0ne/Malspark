@@ -1512,8 +1512,9 @@ def function_index(path: str, address: str = "", carved_path: str = "") -> dict[
     row of the function that starts at it or holds it, ``address_read`` which
     reading answered and whether the address is the start or inside, and
     ``callers`` and ``callees`` its neighbours; an address no function starts
-    at or holds is a ``no:`` sentence. Nothing is run. The triage pack's ledger
-    entry holds the index built with capa; its id is in the run-state block.
+    at or holds is a ``no:`` sentence. Nothing is run. The triage pack builds its
+    index with capa; the run-state block names that entry and says whether its
+    output was kept.
     """
     return _guard(
         artefact_index_tools.TOOL,

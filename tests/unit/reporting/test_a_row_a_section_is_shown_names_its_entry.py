@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from malspark.reporting.composer import _bundle_text
+from malspark.reporting.composer import LISTED_FACTS_HEADING, _bundle_text
 from malspark.reporting.evidence_bundles import bundle_for, is_empty
 from malspark.reporting.models import (
     EvidenceIndexRow,
@@ -72,7 +72,12 @@ def _report(outputs: list[dict[str, Any]], **static: Any) -> MalwareReport:
 def _facts(section: str, report: MalwareReport) -> list[str]:
     bundle = bundle_for(section, report, report.technical_evidence)
     text = _bundle_text(section, bundle)
-    return text.split("DETERMINISTIC FACTS:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    found: list[str] = []
+    # What a parser read, then what a matched rule tagged, each under its own heading.
+    for heading in ("DETERMINISTIC FACTS:", LISTED_FACTS_HEADING):
+        _, held, rest = text.partition(f"{heading}\n")
+        found += rest.split("\n\n", 1)[0].splitlines() if held else []
+    return found
 
 
 def test_a_packer_check_names_the_reading_that_looked() -> None:
