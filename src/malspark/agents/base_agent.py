@@ -7589,13 +7589,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                 [*(getattr(self, "_evidence_entries", None) or ()), *recorder.entries],
             ),
             earlier=lambda: list(getattr(self, "_evidence_entries", None) or ()),
-            # The sample's import table, by the same entries.
-            imports=lambda: import_table(
+            # What the sample's import table says of an answer's names, by the same entries.
+            imports=lambda entry, text: import_table.note(
                 [
                     *(getattr(self, "pack_entries", None) or ()),
                     *(getattr(self, "_evidence_entries", None) or ()),
                     *recorder.entries,
-                ]
+                ],
+                entry,
+                text,
             ),
         )
         # Sent with every request of this loop, so counted with its conversation.

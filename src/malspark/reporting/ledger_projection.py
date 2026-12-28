@@ -1204,6 +1204,16 @@ def _names_resolved_at_runtime(ledger: list[LedgerEntry], static: StaticAnalysis
     }
 
 
+def names_the_run_resolved(ledger: list[LedgerEntry]) -> frozenset[str]:
+    """The function names the run resolved from a stored value or gave a slot the code calls
+    through (``slot_names.slot_names``), compared canonically."""
+    from malspark.analysis.slot_names import slot_names
+
+    slots = (held[0].rpartition("!")[2] for held in slot_names(ledger).values() if held)
+    read = (name for name, held in _resolver_readings(ledger) if held)
+    return frozenset(_canonical(name) for name in (*read, *slots))
+
+
 def _names_read_not_held(ledger: list[LedgerEntry], static: StaticAnalysis) -> set[str]:
     """The names, compared canonically, a resolution read only under values not held.
 

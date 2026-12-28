@@ -74,7 +74,6 @@ if TYPE_CHECKING:
 
     from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
-    from malspark.agents.import_names import ImportTable
 
 
 def _platforms_own_resolution(entry: Any) -> bool:
@@ -2422,7 +2421,7 @@ def record_tools(
     on_question: Callable[[str], None] | None = None,
     image_range: Callable[[], ImageRange | None] | None = None,
     earlier: Callable[[], Sequence[Any]] | None = None,
-    imports: Callable[[], ImportTable | None] | None = None,
+    imports: Callable[[Any, str], str] | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2432,9 +2431,9 @@ def record_tools(
     the facts the run holds (``agents.image_range``): a failed call given an
     address outside it is told so. A failed call is told of the other tools of
     ``tools`` that could answer it (``agents.failed_call_notes``), read against
-    this loop's entries and the agent's ``earlier`` ones. ``imports`` answers the
-    sample's import table: an answer that names functions the table does not hold
-    says so beside it (``agents.import_names``).
+    this loop's entries and the agent's ``earlier`` ones. ``imports`` answers what
+    stands beside an entry's answer, held to the sample's import table: the names
+    in it the table does not list (``agents.import_names``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2466,7 +2465,7 @@ def _record_tool(
     image_range: Callable[[], ImageRange | None] | None = None,
     offered: Sequence[OfferedTool] = (),
     earlier: Callable[[], Sequence[Any]] | None = None,
-    imports: Callable[[], ImportTable | None] | None = None,
+    imports: Callable[[Any, str], str] | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2633,10 +2632,10 @@ def _record_tool(
 
         return _note
 
-    def _beside_answer(text: str) -> str:
+    def _beside_answer(entry: LedgerEntry, text: str) -> str:
         """What the platform says beside an answer's names and grades (``agents.import_names``)."""
         try:
-            note = answer_note(text, imports() if imports is not None else None)
+            note = answer_note(text, None) if imports is None else imports(entry, text)
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note beside '%s' was not read (%s).", name, exc)
             return ""
@@ -3436,7 +3435,7 @@ def _record_tool(
             unchanged = _steering(kwargs, None, times)
             return (
                 f"[{holder}]\n{fenced(str(holder), text)}{repaired}{shortened}{complete}{under}"
-                f"{_charged(_beside_answer(text))}\n\n{same}{unchanged}"
+                f"{_charged(_beside_answer(entry, text))}\n\n{same}{unchanged}"
             )
         if repeats is not None and entry.ok and function is not None:
             repeats.note_function(function, entry.id, filed)
@@ -3472,7 +3471,7 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
-        named = _beside_answer(text) if entry.ok and not_shown is None else ""
+        named = _beside_answer(entry, text) if entry.ok and not_shown is None else ""
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"

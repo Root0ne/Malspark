@@ -37,7 +37,13 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic.json_schema import SkipJsonSchema
 
 from malspark.agents.base_agent import retry_on_connection_error
-from malspark.agents.import_names import ImportTable, answer_note, import_table
+from malspark.agents.import_names import (
+    ImportTable,
+    RunRecord,
+    answer_note,
+    import_table,
+    names_not_imported,
+)
 from malspark.agents.ledger_reads import LedgerReads, StructuredReads, reading_model
 from malspark.agents.tool_fence import (
     QUOTED_VALUE_STATEMENT,
@@ -173,7 +179,8 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.stated_host_values import with_held_in
-from malspark.schemas.evidence import ENTRY_ID_RE, read_text
+from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, read_text
+from malspark.schemas.tool_evidence import CapturedToolOutput
 from malspark.utils.json_cleaner import safe_parse_json
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
@@ -1409,6 +1416,28 @@ def _import_table(report: MalwareReport) -> ImportTable | None:
     return import_table((row.dll, row.function) for row in (*static.imports, *static.delay_imports))
 
 
+def _with_notes(outputs: list[dict[str, Any]], report: MalwareReport) -> list[dict[str, Any]]:
+    """The captured answers a section is shown, each with the note that belongs beside it."""
+    table = _import_table(report)
+    texts = [read_text(output) for output in outputs]
+    captured: list[LedgerEntry] = []
+    # Every captured answer is read again as an entry, and only where a name has to be told.
+    if any(names_not_imported(text, table) for text in texts):
+        rows = [row for rows in report.technical_evidence.values() for row in rows or []]
+        captured = sorted(
+            (LedgerEntry.from_captured(CapturedToolOutput.model_validate(row)) for row in rows),
+            key=lambda entry: entry.seq,
+        )
+    run = RunRecord(captured)
+    entries = {(entry.tool, read_text(entry)): entry for entry in captured}
+    noted: list[dict[str, Any]] = []
+    for output, text in zip(outputs, texts, strict=True):
+        entry = entries.get((str(output.get("tool") or ""), text))
+        note = answer_note(text, table, entry, run)
+        noted.append({**output, "note": note} if note else output)
+    return noted
+
+
 def section_bundle(
     section: str,
     report: MalwareReport,
@@ -1428,12 +1457,7 @@ def section_bundle(
     if section in ANALYST_SECTIONS:
         return analyst_bundle(section, report, report.technical_evidence, isr_reports)
     bundle = bundle_for(section, report, report.technical_evidence, isr_reports)
-    table = _import_table(report)
-    outputs = [
-        {**output, "note": note} if (note := answer_note(read_text(output), table)) else output
-        for output in bundle.get("tool_outputs") or []
-    ]
-    bundle = {**bundle, "tool_outputs": outputs}
+    bundle = {**bundle, "tool_outputs": _with_notes(bundle.get("tool_outputs") or [], report)}
     if folded is None:
         folded = statements_to_fold(report)
     if folded.get(section):
