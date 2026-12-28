@@ -1600,6 +1600,7 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
                 _not_held(dropped, held_rows, observed_mark(dropped_entry))
             )
     _state_row_marks(dynamic.file_operations)
+    dynamic.listed_writes = _listed_writes(ledger)
 
     # A sandbox that cannot fill a section says so in the report's own
     # ``unavailable`` list, and that disclaimer is the difference between "the
@@ -1620,6 +1621,35 @@ def dynamic_from_ledger(ledger: list[LedgerEntry]) -> DynamicBehavior | None:
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
     return dynamic if seen else None
+
+
+def _listed_writes(ledger: list[LedgerEntry]) -> list[str]:
+    """The paths a sandbox's lists of written files hold in the answers the ledger holds, once each.
+
+    Read from the items of the files section and from a section answered as
+    the report holds it, by the names a report gives such a list
+    (``sandbox_sections.WRITE_LISTS``).
+    """
+    from malspark.analysis.sandbox_sections import WRITE_LISTS
+
+    rows: list[Any] = []
+
+    def _under(value: Any, depth: int = 0) -> None:
+        for name, held in value.items() if isinstance(value, Mapping) else ():
+            if name in WRITE_LISTS and isinstance(held, list):
+                rows.extend(held)
+            elif depth < 2:
+                _under(held, depth + 1)
+
+    for _entry, data in _payloads(ledger, "sandbox_items", detonations=True):
+        for item in data.get("items") or []:
+            if isinstance(item, Mapping) and item.get("kind") in WRITE_LISTS:
+                fields = item.get("fields")
+                rows.append(fields.get("value") if isinstance(fields, Mapping) else None)
+    for _entry, data in _payloads(ledger, "sandbox_report_section", detonations=True):
+        name = str(data.get("section") or "")
+        _under({name: data.get("rows"), "value": data.get("value")})
+    return list(dict.fromkeys(row for row in rows if isinstance(row, str) and row.strip()))
 
 
 # The registry hives a key path can name, and the label the typed model uses.
@@ -2577,8 +2607,9 @@ _KEEPING_KINDS = frozenset(
     }
 )
 # The words of any other kind that say its table lists indicators, those of a
-# note a file carries, and those that say it copies traffic the run observed,
-# which is never read as a listing whatever its other words are.
+# note a file carries, and those that say it copies traffic the run observed or
+# that its values are no indicators, which win over every other word: such a
+# table is never read as a listing.
 _INDICATOR_WORDS = frozenset(
     {
         "ioc",
@@ -2599,7 +2630,21 @@ _INDICATOR_WORDS = frozenset(
     }
 )
 _NOTE_WORDS = frozenset({"note", "notes"})
-_TRANSCRIPT_WORDS = frozenset({"observed", "traffic", "flow", "flows"})
+_TRANSCRIPT_WORDS = frozenset(
+    """
+    observed seen traffic flow flows contacted connected requested queried resolved captured dns
+    sandbox pcap
+    """.split()
+)
+# The words that say a table's values are not indicators, or not known to be.
+_DENYING_WORDS = frozenset(
+    """
+    not no non never without benign legitimate legit clean safe known trusted harmless false ruled
+    excluded exclude exclusions ignored ignore filtered rejected discarded dismissed removed
+    skipped unrelated irrelevant unconfirmed unverified allowlist allowlisted whitelist whitelisted
+    allowed noise internal victim
+    """.split()
+)
 # The kinds where an untyped cell is read as an address, a name or a URL: a
 # list of endpoints is nothing but those. An IOC list holds file names, hashes
 # and mutexes beside them, so its rows are read only where typed.
@@ -2749,12 +2794,14 @@ def _keeps_values(kind: str) -> bool:
 
     A kind that is asked for (:data:`_KEEPING_KINDS`), or one whose words say
     it lists indicators or what a note says, unless they say that it copies
-    observed traffic.
+    observed traffic or that its values are none.
     """
     if kind in _KEEPING_KINDS:
         return True
     words = _kind_words(kind)
-    return bool(words & (_INDICATOR_WORDS | _NOTE_WORDS)) and not words & _TRANSCRIPT_WORDS
+    return bool(words & (_INDICATOR_WORDS | _NOTE_WORDS)) and not words & (
+        _TRANSCRIPT_WORDS | _DENYING_WORDS
+    )
 
 
 # The artifact kinds whose typed rows list IOCs of any kind, and the non-network

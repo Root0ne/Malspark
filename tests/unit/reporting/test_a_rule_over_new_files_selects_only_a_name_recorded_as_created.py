@@ -1,16 +1,16 @@
-"""A drafted rule over the creation of files selects a name only where the record says so.
+"""A drafted rule leaves a file name out for a reason the record gives, and for nothing else.
 
 The Sigma category ``file_event`` selects a file's creation. A sandbox also
-records a file as opened for modification, as renamed, or as dropped with no
-act stated, and a rule over such a name selects an event nobody saw. A name is
-selected where a row says a process of the sample's tree created the file; a
-dropped file counts as created only where no row says it was renamed or opened
-for modification and its name is no other file's whole name with an ending
-appended; a name no detonation shows stands on the reading that states it. A
-name the platform's launcher gave and one of many different endings are in no
-rule, the YARA draft included. A YARA string only a run showed and the check
-finds nowhere in the file is taken out of the draft. Every name left out is
-counted in its draft, with why.
+records a file as opened, changed or renamed, and a rule over a name recorded
+only so selects an event nobody saw. A name is left out where the sample's own
+tree renamed or changed the file, or only opened it while no list holds it as
+dropped or written, or where its ending is one that many recorded files carry
+behind a complete name. A recorded creation admits it, one content under one
+name in several folders does, and where the record says nothing it stays. A
+name the platform's launcher gave and one with an ending of its own in a run
+that gave its files different ones are in no rule, the YARA draft included. A
+YARA string only a run showed and the check finds nowhere in the file is taken
+out, until none is missing. Every name left out is counted, with why.
 
 Every value is synthetic.
 """
@@ -18,8 +18,10 @@ Every value is synthetic.
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
+from unittest.mock import ANY, patch
 
 import pytest
 import yaml
@@ -35,14 +37,15 @@ from malspark.reporting.file_acts import (
     CHANGED,
     ENDING_APPENDED,
     ENDING_DIFFERS,
-    NOT_CREATED,
     NOT_IN_THE_FILE,
+    OPENED,
     PLATFORM_NAMED,
     RENAMED,
     file_act,
     file_record,
 )
 from malspark.reporting.indicator_records import indicator_records
+from malspark.reporting.ledger_projection import dynamic_from_ledger
 from malspark.reporting.models import (
     DynamicBehavior,
     EvidenceIndexRow,
@@ -87,6 +90,7 @@ def _report(
     dropped: tuple[dict[str, Any], ...] = (),
     read_in: str = RUN,
     given: tuple[str, ...] = (),
+    written: tuple[str, ...] = (),
 ) -> MalwareReport:
     """A run whose analysis states ``stated`` (a path, or a kind and a value) from ``read_in``."""
     rows = [one if isinstance(one, tuple) else ("file path", one) for one in stated]
@@ -104,6 +108,7 @@ def _report(
             ],
             indicator_records=list(acts),
             file_operations=list(dropped),
+            listed_writes=list(written),
         ),
         evidence_index=[
             EvidenceIndexRow(id=CODE, tool="decompile_function", agent="static", server="static"),
@@ -168,9 +173,21 @@ class TestWhatTheRecordSaysOfTheFile:
         acts = (_acted(NOTE, "changed"), _acted(NOTE, "created"))
         assert _file_rule(_report(NOTE, acts=acts))[0]
 
-    def test_a_creation_by_a_process_outside_the_tree_is_none_of_the_sample_s(self) -> None:
-        acts = (_acted(NOTE, "created"), _acted(OTHER, "created", side=False))
-        assert _file_rule(_report(NOTE, OTHER, acts=acts))[0] == [ELEMENT]
+    def test_a_file_only_opened_is_left_out(self) -> None:
+        acts = (_acted(NOTE, "created"), _acted(OTHER, "opened"))
+        assert _file_rule(_report(NOTE, OTHER, acts=acts))[2] == {OTHER: OPENED}
+
+    @pytest.mark.parametrize("act", ["opened", "changed", "renamed"])
+    @pytest.mark.parametrize("side", [False, None])
+    def test_an_act_not_stated_to_be_the_sample_s_refuses_nothing(
+        self, act: str, side: bool | None
+    ) -> None:
+        report = _report(NOTE, acts=(_acted(NOTE, act, side=side),), dropped=(_dropped(NOTE),))
+        assert _file_rule(report)[0] == [ELEMENT]
+
+    def test_an_act_on_another_file_of_the_name_refuses_nothing(self) -> None:
+        acts = (_acted("C:\\Windows\\Temp\\ExampleNote7731.txt", "changed"),)
+        assert _file_rule(_report(NOTE, acts=acts))[0] == [ELEMENT]
 
     def test_names_left_out_are_counted_by_why(self) -> None:
         opened = [f"C:\\Data\\ExampleOpened{n}.bin" for n in range(3)]
@@ -193,6 +210,17 @@ class TestAFileListedAsDropped:
     def test_it_counts_as_created_where_nothing_says_otherwise(self) -> None:
         assert _file_rule(_report(NOTE, dropped=(_dropped(NOTE),)))[0]
 
+    def test_it_stays_where_the_sample_opened_it_besides(self) -> None:
+        report = _report(NOTE, acts=(_acted(NOTE, "opened"),), dropped=(_dropped(NOTE),))
+        assert _file_rule(report)[0] == [ELEMENT]
+
+    def test_a_sandbox_s_list_of_written_files_is_read_as_the_dropped_list_is(self) -> None:
+        opened = (_acted(NOTE, "opened"),)
+        changed = (_acted(NOTE, "changed"),)
+        assert _file_rule(_report(NOTE, acts=opened, written=(NOTE,)))[0] == [ELEMENT]
+        assert _file_rule(_report(NOTE, written=(NOTE,)))[0] == [ELEMENT]
+        assert _file_rule(_report(NOTE, OTHER, acts=changed, written=(NOTE,)))[2] == {NOTE: CHANGED}
+
     @pytest.mark.parametrize(("act", "why"), [("changed", CHANGED), ("renamed", RENAMED)])
     def test_not_where_a_row_says_it_was_changed_or_renamed(self, act: str, why: str) -> None:
         report = _report(
@@ -203,10 +231,38 @@ class TestAFileListedAsDropped:
         )
         assert _file_rule(report)[2] == {OTHER: why}
 
-    def test_not_where_its_name_is_a_whole_name_with_an_ending_appended(self) -> None:
-        path = "C:\\Data\\ExamplePicture.svg.qzxwvu"
-        report = _report(NOTE, path, dropped=(_dropped(NOTE), _dropped(path, "2")))
-        assert _file_rule(report)[2] == {path: ENDING_APPENDED}
+    def test_not_where_many_files_carry_its_ending_behind_a_whole_name(self) -> None:
+        paths = [f"C:\\Data\\ExamplePicture{n}.svg.qzxwvu" for n in range(12)]
+        rows = tuple(_dropped(path, "2") for path in paths)
+
+        many = _report(NOTE, paths[0], dropped=(_dropped(NOTE), *rows))
+        assert _file_rule(many)[2] == {paths[0]: ENDING_APPENDED}
+        # Listed as written is listed too, and a few such files say nothing yet.
+        listed = _report(NOTE, paths[0], written=(NOTE, *paths))
+        assert _file_rule(listed)[2] == {paths[0]: ENDING_APPENDED}
+        few = _report(NOTE, paths[0], dropped=(_dropped(NOTE), *rows[:3]))
+        assert _file_rule(few)[2] == {}
+
+    @pytest.mark.parametrize(
+        "path",
+        [
+            "/usr/lib/libexample7731.so.1",
+            "C:\\ProgramData\\Example7731.Service.Helper",
+            "C:\\Data\\example7731.tar.gz",
+            "C:\\Data\\report7731.final.docx",
+            "C:\\Data\\setup7731.x64.exe",
+        ],
+    )
+    @pytest.mark.parametrize("act", [None, "created"])
+    def test_an_ordinary_dotted_name_stays(self, path: str, act: str | None) -> None:
+        # Beside files whose endings differ, too.
+        rows = tuple(_dropped(one, "2") for one in _differing())
+        acts = (_acted(path, act),) if act else ()
+        report = _report(path, acts=acts, dropped=(_dropped(path), *rows))
+
+        assert len(_file_rule(report)[0]) == 1
+        yara = next(rule for rule in build_detection_rules(report) if rule.kind == "yara")
+        assert yara.values_left_out == []
 
     def test_one_content_in_several_folders_is_a_new_file(self) -> None:
         # A changed original keeps a content of its own; a note does not.
@@ -223,34 +279,93 @@ class TestAFileListedAsDropped:
         )
         assert _file_rule(report)[0] == []
 
+    @pytest.mark.parametrize(
+        "again",
+        [
+            "\\Device\\HarddiskVolume1\\Users\\Admin\\Desktop\\ExampleNote7731.txt",
+            "\\??\\C:\\Users\\Admin\\Desktop\\ExampleNote7731.txt",
+            "\\\\?\\C:\\Users\\Admin\\Desktop\\ExampleNote7731.txt",
+            "C:\\Users\\Guest7731\\Desktop\\ExampleNote7731.txt",
+        ],
+    )
+    def test_one_folder_in_two_spellings_is_one(self, again: str) -> None:
+        acts = (_acted(NOTE, "changed"),)
+        rows = (_dropped(NOTE), _dropped(again))
+        assert _file_rule(_report(NOTE, OTHER, acts=acts, dropped=rows))[2] == {NOTE: CHANGED}
 
-class TestANameNoDetonationShows:
-    def test_one_read_in_the_sample_is_selected(self) -> None:
-        assert _file_rule(_report(NOTE, read_in=CODE))[0]
-
-    def test_one_only_a_run_s_entry_holds_with_no_row_of_a_file_is_not(self) -> None:
-        report = _report(NOTE, OTHER, acts=(_acted(NOTE, "created"),))
-        assert _file_rule(report)[2] == {OTHER: NOT_CREATED}
-
-
-class TestAFolder:
-    FOLDER = "C:\\ProgramData\\ExampleVendor7731"
-
-    def test_one_with_a_file_created_in_it_is_selected(self) -> None:
-        report = _report(("folder", self.FOLDER), acts=(_acted(OTHER, "created"),))
-        assert _file_rule(report)[0]
-
-    def test_one_whose_files_were_only_opened_is_not(self) -> None:
+    def test_folders_are_counted_within_one_detonation(self) -> None:
+        there = {**_dropped("C:\\Data\\ExampleNote7731.txt"), "observed_in": [{"detonation": "d2"}]}
         report = _report(
-            NOTE,
-            ("folder", self.FOLDER),
-            acts=(_acted(NOTE, "created"), _acted(OTHER, "changed")),
+            NOTE, OTHER, acts=(_acted(NOTE, "changed"),), dropped=(_dropped(NOTE), there)
         )
-        assert _file_rule(report)[2] == {self.FOLDER: CHANGED}
+        assert _file_rule(report)[2] == {NOTE: CHANGED}
+
+    def test_two_drives_are_two_folders(self) -> None:
+        rows = (_dropped("C:\\ExampleNote7731.txt"), _dropped("D:\\ExampleNote7731.txt"))
+        path = "C:\\ExampleNote7731.txt"
+        report = _report(path, acts=(_acted(path, "changed"),), dropped=rows)
+        assert _file_rule(report)[0] == [ELEMENT]
+
+    def test_a_device_s_path_names_the_file_a_drive_s_does(self) -> None:
+        acts = (
+            _acted(
+                "\\Device\\HarddiskVolume2\\ProgramData\\ExampleVendor7731\\state.bin", "changed"
+            ),
+        )
+        assert _file_rule(_report(NOTE, OTHER, acts=acts))[2] == {OTHER: CHANGED}
 
 
-def _differing(count: int = 6) -> list[str]:
-    return [f"C:\\Data\\ExampleFile{n}.docx.qz{n}wx" for n in range(count)]
+@pytest.mark.parametrize("read_in", [CODE, RUN])
+def test_a_name_the_record_says_nothing_of_stays(read_in: str) -> None:
+    assert _file_rule(_report(NOTE, read_in=read_in)) == ([ELEMENT], ANY, {})
+
+
+def test_a_folder_stays() -> None:
+    report = _report(
+        ("folder", "C:\\ProgramData\\ExampleVendor7731"), acts=(_acted(OTHER, "changed"),)
+    )
+    assert _file_rule(report)[0]
+
+
+def test_a_ledger_s_write_lists_are_read_into_the_record() -> None:
+    def _entry(number: int, tool: str, answer: dict[str, Any]) -> Any:
+        return build_entry(
+            entry_id=f"ev_{number:04d}",
+            seq=number,
+            agent="dynamic",
+            tool=tool,
+            args={},
+            server=None,
+            output=json.dumps(answer),
+        )
+
+    def _item(kind: str, path: str) -> dict[str, Any]:
+        return {"id": "file:1", "kind": kind, "fields": {"value": path}}
+
+    dynamic = dynamic_from_ledger(
+        [
+            _entry(1, "sandbox_mutexes", {"mutexes": ["ExampleMutex7731"]}),
+            _entry(
+                2,
+                "sandbox_items",
+                {
+                    "section": "files",
+                    "items": [_item("write_files", NOTE), _item("read_files", "x")],
+                },
+            ),
+            _entry(
+                3,
+                "sandbox_report_section",
+                {"section": "behavior", "value": {"summary": {"wrote_files": [OTHER, NOTE, 7]}}},
+            ),
+            _entry(4, "sandbox_report_section", {"section": "file_writes", "rows": ["C:\\z.bin"]}),
+        ]
+    )
+    assert dynamic is not None and dynamic.listed_writes == [NOTE, OTHER, "C:\\z.bin"]
+
+
+def _differing(count: int = 12) -> list[str]:
+    return [f"C:\\Data\\ExampleFile{n}.docx.qz{n:02d}wx" for n in range(count)]
 
 
 class TestANameInNoRule:
@@ -320,6 +435,22 @@ class TestAYaraStringOnlyARunShowed:
 
         assert "ExampleNote7731" in rule.body and rule.values_left_out == []
 
+    def test_every_name_the_file_lacks_is_taken_out_however_many(self, tmp_path: Path) -> None:
+        lacking = [f"C:\\Data\\ExampleLacking{n:03d}.bin" for n in range(60)]
+        report = _report(*lacking, NOTE)
+        opened: list[int] = []
+        sample = replace(self._sample(tmp_path, NOTE), on_open=lambda: opened.append(1))
+        with patch.object(drafts, "_draft_yara", wraps=drafts._draft_yara) as drafting:
+            rule = self._yara(report, sample)
+
+        # One round for each draft's worth of names, never one for each name.
+        assert drafting.call_count == 60 // drafts._MAX_YARA_STRINGS + 2
+        assert "ExampleLacking" not in rule.body and "ExampleNote7731" in rule.body
+        assert "more published" not in rule.body
+        assert f"// File names left out: 60 {NOT_IN_THE_FILE}." in rule.body
+        assert len(rule.values_left_out) == 60 and rule.sample_not_checked is None
+        assert opened == [1]
+
     def test_a_file_that_was_not_scanned_takes_nothing_out(self) -> None:
         rule = self._yara(_report(NOTE, acts=(_acted(NOTE, "created"),)), None)
 
@@ -334,7 +465,13 @@ class TestTheSandboxSWords:
             (("Creates a file in the user's folder",), "created"),
             (("Drops file in system folder",), "created"),
             (("File opened for modification",), "changed"),
-            (("File created", "file overwritten"), "changed"),
+            (("File created", "file overwritten"), None),
+            (("File opened (read-only)",), "opened"),
+            (("File opened for modification (read-only)",), "opened"),
+            (("File opened",), "opened"),
+            (("File not modified",), None),
+            (("Attempts to rename a file",), None),
+            (("Modifies file permissions",), None),
             (("File renamed",), "renamed"),
             (("Files moved and changed",), "renamed"),
             (("Key created",), None),

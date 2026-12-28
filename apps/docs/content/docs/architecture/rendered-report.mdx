@@ -460,9 +460,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   words say the same (`ioc`, `indicator`, `c2`, `endpoint`, `contact`,
   `address`, `url`, `domain` or their plurals, or a `note`'s table, joined by
   `_`, `-` or a space), read only where a row types its value, a note's also
-  where a cell is a whole URL. A kind with the word `observed`, `traffic`,
-  `flow` or `flows` is a copy of observed traffic and keeps nothing, whatever
-  its other words are. A table that types addresses, names or URLs and is
+  where a cell is a whole URL. A kind whose words say that the table copies
+  observed traffic (`observed`, `seen`, `contacted`, `traffic`, `dns`,
+  `sandbox`) or that its values are no indicators (`not`, `benign`, `excluded`,
+  `ignored`, `false`) keeps nothing, whatever its other words are. A table that types addresses, names or URLs and is
   still not read is named in section 11 with its kind and how many of its rows
   type one (`LimitationInventory.tables_not_read`). A row has one type
   cell: the column a heading names `type`, or else the first short cell (at
@@ -919,20 +920,24 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   value, is taken out for the narrower one, case and separators folded
   (`_contained`). Each value taken out of a built draft is kept on the rule's
   record (`DetectionRule.values_left_out`, not printed). **`file_event` selects
-  the creation of a file**, so a file or a folder is selected only where the
-  record does not say otherwise (`reporting.file_acts`): where a signature's
-  indicator says a process of the sample's tree created the file, or where it
-  is listed as dropped, no row says it was renamed or opened for modification,
-  and its name is no other file's whole name with an ending appended. A file
-  dropped with one content in several folders is a new file whatever act stands
-  beside it, and a name only the sample's own code or text states, which no
-  detonation shows, is selected on that reading. The files left out are counted
-  by why at the end of the rule's description. A name the platform's launcher
-  gave, and one that carries one of several different appended endings
+  the creation of a file**, so a file name leaves the draft for a reason the
+  record gives, and stays where the record says nothing (`reporting.file_acts`).
+  It is left out where a process of the sample's tree is recorded to have
+  renamed the file or opened it for modification or changed it; where the tree
+  only opened it and no list of dropped or written files holds it
+  (`DynamicBehavior.listed_writes`); and where at least ten recorded files
+  carry its ending behind a complete name. A recorded creation admits it
+  whatever else is recorded, and so does one content under one name in several
+  folders of one detonation (a drive's path and the device's are one folder, as
+  are two guest users'), except for a name with such an ending. The files left
+  out are counted by why at the end of the rule's description. A name the
+  platform's launcher gave, and one with an appended ending in a run that gave
+  its files at least ten different ones, none on more than half of them
   (`analysis.appended_endings`), is in no Sigma selection and is no YARA
   string; a YARA string of a file only a detonation showed is taken out when
-  the draft's check scans the sample and does not find it, and the draft's
-  closing comment counts them. A draft is tagged
+  the draft's check scans the sample and does not find it, the next published
+  value taking its place until none is missing, and the draft's closing comment
+  counts them. A draft is tagged
   only with the techniques whose evidence quotes or roots name a selected
   value (`delimited_in`, a code mark read as a quote), and the tactics of
   their published cells. With no value left the report records why

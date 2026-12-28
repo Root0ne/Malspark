@@ -3,11 +3,11 @@
 An analyst names a table freely: ``c2_iocs``, ``contact addresses``,
 ``ransom_note``. Its words decide whether its typed values are read as listed:
 one of an indicator's words, or a note's, unless another says the table copies
-traffic the run observed. Such a table is read only where a row types its
-value, a note's also where a cell is a whole URL; the publish rule then answers
-each value as it answers any other. A table that types addresses, names or URLs
-and is still not read is named in section 11, with its kind and how many rows
-type one.
+traffic the run observed or that its values are no indicators. Such a table is
+read only where a row types its value, a note's also where a cell is a whole
+URL; the publish rule then answers each value as it answers any other. A table
+that types addresses, names or URLs and is still not read is named in section
+11, with its kind and how many rows type one.
 
 Every value is synthetic.
 """
@@ -67,12 +67,22 @@ def test_a_kind_with_an_indicator_s_word_is_read(kind: str) -> None:
         "c2_traffic",
         "endpoint-flows",
         "domain_flow",
+        "contacted_domains",
+        "domains seen",
+        "sandbox_domains",
+        "dns_domains",
+        "excluded_urls",
+        "ignored-urls",
+        "benign_domains",
+        "not_indicators",
+        "false_positive_iocs",
+        "ruled_out_indicators",
         "capabilities",
         "addressing",
         "curls",
     ],
 )
-def test_a_copy_of_traffic_and_any_other_kind_is_not(kind: str) -> None:
+def test_a_copy_of_traffic_a_denial_and_any_other_kind_is_not(kind: str) -> None:
     assert _kept(kind, ["domain", NAME]) == []
     assert listing_kind(kind) == ""
 
@@ -114,6 +124,9 @@ class TestATableThatIsNotReadIsNamed:
             "Analysts' tables of addresses, names or URLs not read as indicators, since their "
             "kind lists none: observed_domains (2 rows)."
         ]
+
+    def test_one_whose_kind_denies_its_values_is_named_too(self) -> None:
+        assert "excluded_urls (1 row)" in _tables(_report("excluded_urls", ["url", SITE]))[0]
 
     @pytest.mark.parametrize(
         ("kind", "row"),

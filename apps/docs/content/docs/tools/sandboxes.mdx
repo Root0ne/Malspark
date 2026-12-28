@@ -258,13 +258,14 @@ as the record states it with no unit, as one code span read as text (never a
 link, an image or a tag), and only an empty or blank text or a
 value that is no scalar prints "not recorded".
 
-Where at least two dropped files carry an ending behind a complete file name
+Where at least ten dropped files carry an ending behind a complete file name
 (`report.docx.<ending>`), the dropped-files answer says so in one line before
 its rows (`appended_endings`), over the whole list whatever page is asked for:
 how many files carry one, how many different endings there are and how often
 the most frequent occurs, or that one ending is common to all of them. The
-pack's dropped-files line says the same. An ordinary file type's extension
-behind a name (`setup.exe.log`) is not counted.
+pack's dropped-files line says the same. Only an ending behind a known file
+type counts, and neither a file type (`archive.tar.gz`) nor digits alone
+(`example.so.1`) is one.
 
 The dropped-files view lists what the sandbox dumped while the sample ran, by
 any process of the guest: files, and on some sandboxes memory regions too. A

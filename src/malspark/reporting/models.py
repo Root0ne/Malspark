@@ -580,7 +580,7 @@ class IndicatorRecord(BaseModel):
     process_id: str
     guest_pid: str = Field(default="", exclude_if=lambda value: not value)
     task: str = Field(default="", exclude_if=lambda value: not value)
-    file_acts: list[Literal["created", "changed", "renamed"]] = Field(
+    file_acts: list[Literal["created", "changed", "renamed", "opened"]] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -605,6 +605,10 @@ class DynamicBehavior(BaseModel):
     )
     registry_mods: list[RegistryMod] = Field(default_factory=list)
     file_operations: list[dict[str, Any]] = Field(default_factory=list)
+    # The paths a sandbox's own lists of written files hold, in the answers the
+    # run read; they state neither a process nor an act. Left out of the dump
+    # where the run read no such list.
+    listed_writes: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     notable_apis: list[dict[str, Any]] = Field(default_factory=list)
     # The behaviour categories of the APIs the sandbox recorded the sample
     # calling, counted per category by what an API catalogue answer of the run

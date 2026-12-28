@@ -25,8 +25,8 @@ from malspark.analysis.appended_endings import (
 from malspark.pipeline.triage_pack import _sandbox_dropped
 from malspark.providers.sandbox_tools import sandbox_dropped_files
 
-OWN = [f"C:\\Data\\example{n}.docx.q{n:03d}zx" for n in range(6)]
-ONE = [f"C:\\Data\\example{n}.docx.qzxwvu" for n in range(6)]
+OWN = [f"C:\\Data\\example{n}.docx.q{n:03d}zx" for n in range(12)]
+ONE = [f"C:\\Data\\example{n}.docx.qzxwvu" for n in range(12)]
 PLAIN = ["C:\\Data\\readme.txt", "C:\\Data\\setup.exe"]
 
 
@@ -42,6 +42,13 @@ PLAIN = ["C:\\Data\\readme.txt", "C:\\Data\\setup.exe"]
         ("library-1.2.qzxw", ""),
         (".hidden.qzxw", ""),
         ("report.docx.", ""),
+        ("/usr/lib/libexample.so.1", ""),
+        ("access.log.12", ""),
+        ("Example.Service.Helper", ""),
+        ("com.example.agent.plist", ""),
+        ("example.timer.service", ""),
+        ("report.final.docx", ""),
+        ("setup.x64.exe", ""),
         ("", ""),
     ],
 )
@@ -54,28 +61,29 @@ def test_an_ending_stands_behind_a_name_with_an_extension_of_its_own(
 class TestWhatIsSaid:
     def test_many_different_endings_say_none_is_common(self) -> None:
         assert endings_of([*OWN, *PLAIN]).sentence() == (
-            "6 of the 8 files listed carry an ending appended to a complete file name: 6 "
+            "12 of the 14 files listed carry an ending appended to a complete file name: 12 "
             "different endings, the most frequent on one file, so no one ending is common to the "
             "files"
         )
 
     def test_one_ending_is_said_to_be_common_to_all(self) -> None:
         assert endings_of([*ONE, *PLAIN]).sentence() == (
-            "6 of the 8 files listed carry an ending appended to a complete file name: one "
+            "12 of the 14 files listed carry an ending appended to a complete file name: one "
             "ending (.qzxwvu), common to all of them"
         )
 
     def test_a_dominant_ending_is_not_called_uncommon(self) -> None:
         said = endings_of([*ONE, OWN[0]])
-        assert said.sentence().endswith("2 different endings, the most frequent on 6 files")
-        assert not said.differs(ONE[0]) and said.differs(OWN[0])
+        assert said.sentence().endswith("2 different endings, the most frequent on 12 files")
+        assert not said.differs(ONE[0]) and not said.differs(OWN[0])
+        assert said.shares(ONE[0]) and not said.shares(OWN[0])
 
-    @pytest.mark.parametrize("names", [[], PLAIN, OWN[:1]])
-    def test_fewer_than_two_carriers_say_nothing(self, names: list[str]) -> None:
+    @pytest.mark.parametrize("names", [[], PLAIN, OWN[:9], ONE[:9]])
+    def test_a_few_carriers_say_nothing(self, names: list[str]) -> None:
         assert endings_of(names).sentence() == ""
 
     def test_an_ending_of_other_characters_is_counted_and_not_named(self) -> None:
-        said = endings_of(["a.docx.x`y", "b.docx.x`y"]).sentence()
+        said = endings_of([f"a{n}.docx.x`y" for n in range(10)]).sentence()
         assert "`" not in said and said.endswith("one ending, common to all of them")
 
 
@@ -97,7 +105,7 @@ class TestTheDroppedFilesAnswer:
     def test_the_pack_s_line_says_it_after_the_count(self) -> None:
         said = _sandbox_dropped(self._answer(ONE))
 
-        assert said.startswith("6 files; 6 of the 6 files listed carry an ending")
+        assert said.startswith("12 files; 12 of the 12 files listed carry an ending")
         assert _sandbox_dropped(self._answer(PLAIN)) == "2 files"
 
 
