@@ -125,6 +125,7 @@ def test_a_reputation_lookup_read_from_its_listing_is_taken(nothing_kept: None) 
     (entry,) = _entries(held, ("svc", "lookup_hash"))
     assert entry["facts"]["effects"] == {"executes": "no", "network": True, "third_party": "hash"}
     assert entry["facts"][READ_KEY] == [
+        "kind",
         "effects.executes",
         "effects.network",
         "effects.third_party",
@@ -166,7 +167,7 @@ def test_a_program_reading_is_taken(nothing_kept: None) -> None:
     held = _declarations(dis={**PROGRAM, "listing": [SEND, EMULATE]})
     entries = _entries(held, ("dis", "send_program"), ("dis", "emulate_function"))
     assert entries[1]["facts"]["effects"] == {"executes": "emulation"}
-    assert entries[1]["facts"][READ_KEY] == ["effects.executes"]
+    assert entries[1]["facts"][READ_KEY] == ["kind", "effects.executes"]
     lines = effects_lines(effects_part(entries))
     assert lines[:3] == [
         "Taken as running the sample's code under emulation: `emulate_function` on tool server "
@@ -185,8 +186,8 @@ def test_what_the_block_declares_stays_declared_over_a_reading(nothing_kept: Non
         svc={**SERVICE, "tool_facts": {"lookup_hash": declared}, "listing": [LOOKUP]}
     )
     (entry,) = _entries(held, ("svc", "lookup_hash"))
-    # Recorded, and empty: nothing of it is the platform's reading.
-    assert entry["facts"][READ_KEY] == []
+    # The block states no kind, so that is the platform's reading; no effect is.
+    assert entry["facts"][READ_KEY] == ["kind"]
     assert effects_lines(effects_part([entry])) == [
         "Declared to reach the network: `lookup_hash` on tool server `svc`.",
         "Declared to send the sample's hash to a third party: `lookup_hash` on tool server `svc`.",
@@ -198,7 +199,7 @@ def test_the_block_s_statement_of_its_tools_as_a_whole_is_declared(nothing_kept:
     held = _declarations(dis={**PROGRAM, "default_effects": whole, "listing": [EMULATE]})
     (entry,) = _entries(held, ("dis", "emulate_function"))
     # The network and the third party are the block's own word; the run is the reading's.
-    assert entry["facts"][READ_KEY] == ["effects.executes"]
+    assert entry["facts"][READ_KEY] == ["kind", "effects.executes"]
     assert effects_lines(effects_part([entry]))[0].startswith(
         "Taken as running the sample's code under emulation: `emulate_function`"
     )
@@ -239,13 +240,13 @@ def test_every_rendering_of_a_declaration_a_model_reads_is_the_same_without_the_
         assert categories_of(kept.tools) == categories_of(bare.tools)
     called = (("svc", "lookup_hash"), ("svc", "removed_upload"), ("dis", "send_program"))
     marked = _entries(with_record, *called)
-    # And a tool its block declares, whose marker is recorded empty.
+    # And a tool whose effects its block declares, whose marker names none of them.
     monkeypatch.undo()
     effects = {"executes": "no", "network": True, "third_party": "hash"}
     owned = {"lookup_hash": {"effects": effects}}
     declared = _declarations(own={**SERVICE, "tool_facts": owned, "listing": [LOOKUP]})
     marked += _entries(declared, ("own", "lookup_hash"))
-    assert marked[-1]["facts"][READ_KEY] == []
+    assert marked[-1]["facts"][READ_KEY] == ["kind"]
     plain = [
         {**entry, "facts": {k: v for k, v in entry["facts"].items() if k != READ_KEY}}
         for entry in marked

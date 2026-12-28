@@ -153,7 +153,7 @@ def test_a_ghidra_tool_is_read_by_its_verb(
         ("analyze", "analyse_sample"),
         ("decompile_function", "decompile"),
         ("xrefs_to", "xrefs"),
-        ("list_decompilers", "listing"),
+        ("list_decompilers", "server_listing"),
         ("use_decompiler", "utility"),
         ("list_all_strings", "listing"),
         ("list_strings", "listing_strings"),

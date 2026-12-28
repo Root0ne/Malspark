@@ -458,19 +458,98 @@ def _holds_its_text(entry: Any, kind: str) -> bool:
     return any(isinstance(answer.get(part), list | dict) and answer[part] for part in parts)
 
 
+# The words of an argument that says which part or form of a whole list is asked for,
+# and those that name the program or file the list is of.
+_NARROWING_WORDS = frozenset(
+    "count cursor end filter format length limit max min offset order page size sort start".split()
+)
+_WHOLE_WORDS = frozenset({"program", "binary", "file", "sample"})
+_NAMING_WORDS = frozenset({"name", "id", "path"})
+# A dump of bytes: eight pairs or groups of four hex digits in a row, or one run longer
+# than any digest.
+_BYTES_RE = re.compile(r"\b(?:(?:[0-9A-Fa-f]{2} ){8}|(?:[0-9A-Fa-f]{4} ){8}|[0-9A-Fa-f]{130})")
+
+
+def _asks_about_a_part(name: str) -> bool:
+    """Whether an argument's name asks about one thing in the program, not for a list of all."""
+    from malspark.core.program_reading import name_words
+
+    words = set(name_words(name))
+    if words <= _NARROWING_WORDS:
+        return False
+    return not (words & _WHOLE_WORDS and words <= _WHOLE_WORDS | _NAMING_WORDS)
+
+
+def _texts(entry: Any) -> list[str] | None:
+    """The texts an entry's answer holds, a JSON one's values; ``None`` if the budget took it."""
+    from malspark.schemas.evidence import parse_structured
+
+    output = str(getattr(entry, "output", "") or "")
+    answer = getattr(entry, "structured", None)
+    if answer is None:
+        answer = parse_structured(output)
+    if answer is None:
+        return None if getattr(entry, "truncated", False) and not output.strip() else [output]
+    out: list[str] = []
+    pending: list[Any] = [answer]
+    while pending:
+        held = pending.pop()
+        if isinstance(held, str):
+            out.append(held)
+        elif isinstance(held, dict):
+            pending.extend(held.values())
+        elif isinstance(held, list):
+            pending.extend(held)
+    return out
+
+
+def _answered_beyond_its_name(entry: Any, kind: str) -> bool:
+    """Whether a call answered with more than the ``kind`` its tool's name gave says.
+
+    Code or bytes in the answer are more, and so is an answer the byte budget
+    took, which can no longer be asked. An act's answer is one statement: one of
+    several lines is more, and so is a call that names an address to read or one
+    that opens and names nothing to open. A list of how the program is laid out,
+    or of what its server holds, is asked for whole: a call that asks about one
+    thing in it may be answered with that thing's code.
+    """
+    from malspark.core.builtin_declarations import ACT_KINDS, OPENING_KINDS
+    from malspark.core.declared_reading import facts_of
+    from malspark.core.undeclared_tools import holds_code
+
+    texts = _texts(entry)
+    if texts is None or any(holds_code(text) or _BYTES_RE.search(text) for text in texts):
+        return True
+    facts = facts_of(entry)
+    roles = facts.arguments if facts is not None else {}
+    args = getattr(entry, "args", None) or {}
+    given = {str(n) for n, v in args.items() if v not in (None, "") and not isinstance(v, bool)}
+    if kind in ACT_KINDS:
+        if any(sum(1 for line in text.splitlines() if line.strip()) > 1 for text in texts):
+            return True
+        if kind in OPENING_KINDS and not {"path", "program"} & set(roles):
+            return True
+        return kind != "program_edit" and roles.get("address") in given
+    return any(
+        _asks_about_a_part(name) for name in given - {roles.get("path"), roles.get("program")}
+    )
+
+
 def _reads_the_sample(entry: Any) -> bool:
     """Whether the tool behind an entry reads the sample's code, its text or its behaviour.
 
-    By its declared kind (``builtin_declarations.UNREAD_KINDS`` holds those
-    that do not), never by its name; a tool that declares no kind does, and so
-    does one that says it answers the sample's strings, or an answer that holds
-    its text (:func:`_holds_its_text`). What the platform serves in process for
+    By its declared kind (``builtin_declarations.UNREAD_KINDS``, ``ACT_KINDS``
+    and ``LAYOUT_KINDS`` hold those that do not), never by its name; a tool that
+    declares no kind does, and so does one that says it answers the sample's
+    strings, or an answer that holds its text (:func:`_holds_its_text`). A kind
+    its name gave says so little of a tool that the call and its answer are read
+    too (:func:`_answered_beyond_its_name`). What the platform serves in process for
     the run's own record, and a question put to the team, whose own calls are
     entries of their own, do not (``analysis.tool_effects.is_platform_internal``).
     """
     from malspark.analysis.tool_effects import is_platform_internal
-    from malspark.core.builtin_declarations import UNREAD_KINDS
-    from malspark.core.declared_reading import facts_of, kind_of
+    from malspark.core.builtin_declarations import ACT_KINDS, LAYOUT_KINDS, UNREAD_KINDS
+    from malspark.core.declared_reading import facts_of, kind_is_declared, kind_of
     from malspark.reporting.tool_kinds import stored_platform_kind
 
     if is_platform_internal(entry):
@@ -478,7 +557,11 @@ def _reads_the_sample(entry: Any) -> bool:
     facts = facts_of(entry)
     if facts is not None and facts.holds_strings:
         return True
-    kind = kind_of(entry) or stored_platform_kind(entry)
+    own = kind_of(entry)
+    kind = own or stored_platform_kind(entry)
+    if kind in ACT_KINDS or kind in LAYOUT_KINDS:
+        stated = not own or kind_is_declared(entry)
+        return not stated and _answered_beyond_its_name(entry, kind)
     return kind not in UNREAD_KINDS or _holds_its_text(entry, kind)
 
 

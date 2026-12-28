@@ -18,7 +18,8 @@ from typing import Any
 
 import pytest
 
-from malspark.core.program_reading import program_facts
+from malspark.core.builtin_declarations import ACT_KINDS, LAYOUT_KINDS
+from malspark.core.program_reading import program_readings
 from malspark.pipeline.outcome import (
     INCONCLUSIVE_REASON,
     INCONCLUSIVE_REASONS,
@@ -158,10 +159,49 @@ def _of_kind(kind: str, n: int, **over: Any) -> Any:
     return entry
 
 
+def _read_as(name: str, output: str, args: dict[str, Any] | None = None, **block: Any) -> Any:
+    """An answer of a program server's tool nobody declared, stored as a call of it is.
+
+    The server lists the tool alone, under a block that states ``block`` beside its role.
+    """
+    from malspark.core.config import MCPServerConfig
+    from malspark.core.declared_reading import facts_record
+    from malspark.core.served_declarations import laid_under
+    from malspark.core.tool_declarations import Declared, SourceRef, ToolDeclarations
+
+    given = args or {}
+    listed = {"name": name, "inputSchema": {"properties": {n: {"type": "string"} for n in given}}}
+    config = MCPServerConfig(roles=["decompiler"], **block)
+    source = SourceRef("mcp", "any")
+    declared = laid_under(
+        Declared.of(source, config, enabled=True), {}, program=program_readings([listed])
+    )
+    entry = _of_kind("", 9, tool=name, output=output, args=given)
+    entry.facts = facts_record("mcp:any", name, declared=ToolDeclarations([declared]))
+    return entry
+
+
 def _platform_s_own(n: int, tool: str) -> Any:
     """An answer of a tool the platform serves in process: no server and no source."""
     return _of_kind("", n, tool=tool, server=None, source=None)
 
+
+CODE = "int main(void)\n{\n  run(1);\n}"
+BYTES = "00000000: 4d5a 9000 0300 0000 0400 0000 ffff 0000 b800"
+# Calls of tools nobody declared that said what their names say and no more.
+NAMED_AND_NO_MORE = {
+    "opened": _read_as("open_file", "File opened.", {"file_path": "/a"}),
+    "opened, as JSON": _read_as("load_program", '{"success": true}', {"file": "/a"}),
+    "selected": _read_as("switch_program", "Switched.", {"program": "a"}),
+    "closed": _read_as("close_program", "Closed.", {"name": "a"}),
+    "renamed": _read_as("rename_function", "Renamed.", {"address": "0x10", "name": "b"}),
+    "how the server stands": _read_as("server_status", '{"open": 1, "version": "1.2"}'),
+    "imports": _read_as("list_imports", "a.dll First\na.dll Second", {"offset": "0"}),
+    "segments": _read_as("list_segments", ".text: 401000 - 402000\n.data: 403000 - 404000"),
+    "which program": _read_as("get_program_info", '{"name": "a"}', {"program": "a"}),
+    "analyzers": _read_as("list_analyzers", '["One", "Two"]'),
+    "calling conventions": _read_as("list_calling_conventions", "__cdecl\n__stdcall"),
+}
 
 IDENTITY = [_of_kind("identity", 1, agent="pipeline", stage="triage_pack")]
 HEADER = [*IDENTITY, _of_kind("format_info", 2)]
@@ -257,41 +297,98 @@ class TestWhatReadsTheSample:
         assert nothing_read_the_sample([*IDENTITY, header], sandbox_report=None) is True
 
     @pytest.mark.parametrize(
-        ("name", "arguments"),
+        ("name", "arguments", "answer"),
         [
-            ("pseudocode", ["function_name"]),
-            ("strings", []),
-            ("load_function_code", ["address"]),
-            ("load_bytes", ["offset", "length"]),
-            ("hexdump", ["offset", "length"]),
-            ("functions", []),
-            ("callgraph", ["roots"]),
-            ("export_c", ["function"]),
-            ("grep_code", ["pattern"]),
-            ("lookup_funcs", ["queries"]),
-            ("read_section", ["name"]),
-            ("read_segment_bytes", ["name"]),
-            ("dump_segment", ["name"]),
-            ("validate_loop", ["address"]),
-            ("server_disassemble", ["address"]),
-            ("convert_to_c", ["address"]),
-            ("get_import_callers", ["name"]),
-            ("get_export_code", ["name"]),
+            ("pseudocode", ["function_name"], "an answer"),
+            ("strings", [], "an answer"),
+            ("load_function_code", ["address"], "an answer"),
+            ("load_bytes", ["offset", "length"], "an answer"),
+            ("hexdump", ["offset", "length"], "an answer"),
+            ("functions", [], "an answer"),
+            ("callgraph", ["roots"], "an answer"),
+            ("export_c", ["function"], "an answer"),
+            ("grep_code", ["pattern"], "an answer"),
+            ("lookup_funcs", ["queries"], "an answer"),
+            ("read_section", ["name"], "an answer"),
+            ("read_segment_bytes", ["name"], "an answer"),
+            ("dump_segment", ["name"], "an answer"),
+            ("validate_loop", ["address"], "an answer"),
+            ("server_disassemble", ["address"], "an answer"),
+            ("convert_to_c", ["address"], CODE),
+            ("convert_to_c", ["address"], json.dumps({"code": CODE})),
+            ("get_import_callers", ["name"], "an answer"),
+            ("get_export_code", ["name"], "an answer"),
+            ("get_export_code", [], CODE),
+            ("dump_segments", [], BYTES),
+            ("open_file", ["file_path"], "first line of it\nsecond line of it"),
         ],
     )
     def test_a_program_tool_nobody_declared_reads_it_whatever_its_name(
-        self, name: str, arguments: list[str]
+        self, name: str, arguments: list[str], answer: str
     ) -> None:
-        listed = {
-            "name": name,
-            "inputSchema": {"properties": {argument: {"type": "string"} for argument in arguments}},
-        }
-        facts = program_facts(listed)
-        assert facts is not None
-        entry = _of_kind("", 9, tool=name)
-        entry.facts = {"v": 1, **facts.model_dump(exclude_defaults=True)}
+        entry = _read_as(name, answer, dict.fromkeys(arguments, "0x10"))
 
         assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+
+    @pytest.mark.parametrize("entry", NAMED_AND_NO_MORE.values(), ids=NAMED_AND_NO_MORE)
+    def test_an_answer_that_says_no_more_than_the_tool_s_name_is_no_reading(
+        self, entry: Any
+    ) -> None:
+        assert entry.facts["kind"] and "kind" in entry.facts["platform_read"]
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is True
+
+    def test_an_answer_of_such_a_tool_the_budget_blanked_may_have_held_more(self) -> None:
+        entry = _read_as("open_file", "opened " * 20, {"file_path": "/a"})
+        assert apply_budget([entry], 1)[0] == 1
+
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+
+    @pytest.mark.parametrize("kind", sorted({**ACT_KINDS, **LAYOUT_KINDS}))
+    def test_a_kind_a_declaration_states_is_taken_at_its_word(self, kind: str) -> None:
+        """Whatever the call asked for: the server or its operator said what it answers."""
+        entry = _of_kind(kind, 9, output=CODE, args={"name": "a"}, facts={"platform_read": []})
+
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is True
+
+    def test_the_tool_a_block_names_to_open_a_program_is_declared_to(self) -> None:
+        named = {"open_tool": "fetch", "path_argument": "path"}
+        entry = _read_as("fetch", CODE, {"path": "/a"}, sample_open=named)
+
+        assert entry.facts["kind"] == "open_sample"
+        assert entry.facts["platform_read"] == []
+        assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is True
+
+    def test_a_list_of_the_server_s_own_scripts_is_told_by_the_program_it_does_not_name(
+        self,
+    ) -> None:
+        """A server whose tools name no program may list the sample's own scripts."""
+        block = {"open_tool": "open", "path_argument": "path", "program_arguments": ["program"]}
+        scripts = "a.py, b.py"
+
+        shared = _read_as("list_scripts", scripts, sample_open=block)
+        of_the_program = _read_as("list_scripts", scripts, {"program": "a"}, sample_open=block)
+        one_program = _read_as("list_scripts", scripts)
+
+        assert shared.facts["kind"] == "server_listing"
+        assert nothing_read_the_sample([*LOOKED_UP, shared], sandbox_report=None) is True
+        for entry in (of_the_program, one_program):
+            assert nothing_read_the_sample([*LOOKED_UP, entry], sandbox_report=None) is False
+
+    def test_the_sandbox_service_s_own_status_is_no_reading(self) -> None:
+        from malspark.core.declared_reading import facts_record
+
+        def answered(tool: str) -> Any:
+            entry = _of_kind("", 9, tool=tool, source="provider:cape2", server=None)
+            entry.facts = facts_record("provider:cape2", tool)
+            return entry
+
+        for tool, read in (
+            ("get_cuckoo_status", False),
+            ("get_task_status", False),
+            ("get_task_report", True),
+        ):
+            ledger = [*LOOKED_UP, answered(tool)]
+            assert nothing_read_the_sample(ledger, sandbox_report=None) is not read, tool
 
     @pytest.mark.parametrize(
         ("answer", "read"),

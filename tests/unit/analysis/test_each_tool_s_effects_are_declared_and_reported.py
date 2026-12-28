@@ -11,6 +11,7 @@ disclosure record and agrees with its upload rows and its isolation part.
 from __future__ import annotations
 
 import asyncio
+import json
 from types import SimpleNamespace
 from typing import Any
 
@@ -200,7 +201,7 @@ def test_a_tool_that_runs_any_script_it_is_given_is_left_undeclared(
         "whatever script or command it is given, so what it does is whatever that does."
     ]
     # The reason is the platform's reading of the tool's listing, not a declaration.
-    assert facts["platform_read"] == ["effects.why_undeclared"]
+    assert facts["platform_read"] == ["kind", "effects.why_undeclared"]
 
 
 def _declared_as_shipped(key: str) -> dict[str, Any]:
@@ -270,22 +271,53 @@ def test_every_built_in_tool_declares_its_effects_or_says_why_not() -> None:
 
 
 @pytest.mark.parametrize(
-    ("tool", "network"),
+    ("tool", "kind"),
     [
-        ("get_cuckoo_status", "operator_sandbox"),
-        ("search_task", "operator_sandbox"),
-        ("get_task_status", "operator_sandbox"),
-        ("get_task_report", "operator_sandbox"),
-        ("get_task_iocs", "operator_sandbox"),
-        ("get_task_config", "operator_sandbox"),
+        ("get_cuckoo_status", "status"),
+        ("search_task", ""),
+        ("get_task_status", "analysis_status"),
+        ("get_task_report", ""),
+        ("get_task_iocs", ""),
+        ("get_task_config", ""),
     ],
 )
 def test_the_cape_sidecar_asks_the_operator_s_own_sandbox(
-    shipped: ToolDeclarations, tool: str, network: str
+    shipped: ToolDeclarations, tool: str, kind: str
 ) -> None:
     facts = facts_record("provider:cape2", tool, declared=shipped)
-    assert facts is not None and facts["kind"] == ""
-    assert facts["effects"] == {"executes": "no", "network": network, "third_party": "no"}
+    assert facts is not None and facts["kind"] == kind
+    assert facts["effects"] == {
+        "executes": "no",
+        "network": "operator_sandbox",
+        "third_party": "no",
+    }
+
+
+@pytest.mark.parametrize("tool", ["get_cuckoo_status", "get_task_status"])
+def test_a_status_the_sidecar_could_not_read_is_filed_as_failed(tool: str) -> None:
+    """A tool of a kind is not read for an error's prose: its block says how it says one."""
+    from malspark.core.config import cape_mcp_block
+    from malspark.providers.declared_errors import declared_failure
+    from malspark.schemas.evidence import build_entry
+
+    patterns = cape_mcp_block().error_patterns
+    failed = declared_failure(patterns, tool, "Error: CAPE API unreachable")
+    assert failed is not None
+    entry = build_entry(
+        entry_id="ev_0001",
+        stage="dynamic",
+        agent="a",
+        server=None,
+        source="provider:cape2",
+        tool=tool,
+        args={},
+        output=json.dumps(failed),
+        ok=True,
+        seq=1,
+    )
+    assert (entry.ok, entry.error) == (False, "Error: CAPE API unreachable")
+    assert declared_failure(patterns, tool, '{"error": false, "data": "reported"}') is None
+    assert declared_failure(patterns, "submit_file", "Error: CAPE API unreachable") is None
 
 
 def test_a_submission_to_the_sidecar_s_sandbox_is_told_where_the_disclosure_placed_it(

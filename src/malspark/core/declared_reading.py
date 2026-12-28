@@ -129,10 +129,11 @@ SERVED_KEY = "served"
 # or reaches outside, ``core.served_declarations``): said as the server's,
 # never read as declared.
 SERVED_CLAIMS_KEY = "served_claims"
-# The key of the stored record that names, dotted, the fields of the tool's effects
-# that the platform's own reading of its listing or program gave, not a declaration
-# (``Declared.read_fields``): in force as any other, and read only by the tool-effects
-# part's lines, which say each such field as taken (:func:`platform_read`). Written on
+# The key of the stored record that names, dotted, the tool's kind and the fields of
+# its effects that the platform's own reading of its listing or program gave, not a
+# declaration (``Declared.read_fields``): in force as any other, and read by the
+# tool-effects part's lines, which say each such effect as taken (:func:`platform_read`),
+# and by what asks whether the kind was stated (:func:`kind_is_declared`). Written on
 # every record, empty where nothing was read, so a record without it is one whose
 # origin was not recorded.
 READ_KEY = "platform_read"
@@ -360,9 +361,9 @@ def _with_served(
 
 
 def platform_read(entry: Any) -> frozenset[str] | None:
-    """The fields of the entry's stored effects the platform read, not a declaration stated.
+    """The fields of the entry's stored record the platform read, not a declaration stated.
 
-    Dotted (``effects.network``), as the entry stored them (:data:`READ_KEY`); empty for
+    Dotted (``kind``, ``effects.network``), as the entry stored them (:data:`READ_KEY`); empty for
     a record that names none; ``None`` for a record that does not record the origin
     (one written before the key, or none at all).
     """
@@ -1061,6 +1062,20 @@ def kind_of(entry: Any) -> str:
     """The kind an entry's tool declares, ``""`` when it declares none."""
     facts = facts_of(entry)
     return facts.kind if facts is not None else ""
+
+
+def kind_is_declared(entry: Any) -> bool:
+    """Whether a declaration states the kind an entry stored, and no name gave it.
+
+    A block that names the tool its programs are opened, selected, analysed or
+    closed by states that tool's kind. ``False`` for a kind the platform read
+    off the tool's listing (:data:`READ_KEY`), for an entry read by its name
+    alone, and for one that stored no kind.
+    """
+    held = _field(entry, "facts")
+    if not isinstance(held, Mapping) or not str(held.get("kind") or ""):
+        return False
+    return "kind" not in (platform_read(entry) or ())
 
 
 def _consumer(consumer: str) -> Mapping[str, Any]:
