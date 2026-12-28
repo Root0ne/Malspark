@@ -434,7 +434,7 @@ class TestTheReportMatchesTheEvidence:
             "triage",
             [
                 Violation(
-                    code="attck.claim_does_not_describe",
+                    code="attck.absence_claim",
                     message=f"CLAIM 'x' carries TECHNIQUE {safe_finding_value(TECHNIQUE)}, and …",
                 )
             ],

@@ -4,6 +4,8 @@ import {
   isAdvisory,
   isAnswered,
   isExportDecision,
+  listedRows,
+  notListedLine,
   validationRowClass,
   validationRowText,
 } from "@/lib/validationRows";
@@ -172,5 +174,26 @@ describe("an answered row", () => {
     expect(
       validationRowClass({ agent: "static", code: "isr.confidence_range", message: "x" }),
     ).toBe("text-status-orange");
+  });
+});
+
+describe("a finding that is recorded and not listed", () => {
+  const describes = { agent: "static", code: "attck.claim_does_not_describe", message: "a" };
+  const other = { agent: "static", code: "attck.unknown_id", message: "b" };
+
+  it("is left out of the rows a reader is given", () => {
+    expect(listedRows([describes, other, { ...describes, asked: "false" }])).toEqual([other]);
+    expect(listedRows([])).toEqual([]);
+  });
+
+  it("is counted in one line, a row that stands for several by its count", () => {
+    expect(notListedLine([describes, other, { ...describes, count: "3" }])).toBe(
+      "Recorded, not listed: attck.claim_does_not_describe (4).",
+    );
+  });
+
+  it("leaves no line where every finding is listed", () => {
+    expect(notListedLine([other])).toBe("");
+    expect(notListedLine([])).toBe("");
   });
 });

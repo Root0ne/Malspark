@@ -11,6 +11,11 @@
   detection text use for how it is done, stored without a sentence of them in
   `data/attck_technique_words.json`: "vssadmin delete" is no longer asked under
   Inhibit System Recovery, nor "WMI" under Windows Management Instrumentation.
+- **A claim asked whether it describes its technique is no doubt a reader is given.**
+  The check matches terms, and a true claim may use none of them. Its findings are
+  recorded and counted as before; the report, the run summary's text, the command
+  line and the console say how many there are, and no longer list them or print
+  them beside a published technique.
 - **A technique claim may cite any entry the run issued.** An entry another
   agent's call produced is the run's evidence, and a technique claim citing it is
   no longer told that it cites none. An id cited in brackets in the claim's

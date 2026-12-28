@@ -278,7 +278,9 @@ def build_capability_matrix(
         # without the question, marked as not confirmed.
         asked = review is not None and tid in review.asked
         decided = review.decision_for(tid) if review is not None and asked else None
-        # The check's finding the question carried, when it was asked with one.
+        # The check's finding the question carried, when it was asked with one: said
+        # where the judge dropped the technique, as what it was asked after, and no
+        # doubt beside a published one (``validation.RECORDED_NOT_LISTED``).
         undescribed = (
             (review.undescribed.get(tid, "") if review is not None else "") if asked else ""
         )
@@ -354,8 +356,6 @@ def build_capability_matrix(
             # and nothing of this run stands behind it. The same rule as the
             # earlier run: a fact beside the row, never a reason either way.
             notes.append(SIMILAR_CASE_UNSUPPORTED_NOTE)
-        if undescribed and not not_published:
-            notes.append(undescribed)
         if foreign and not not_published:
             notes.append(foreign)
         if decided is not None and decided.decision == "keep":

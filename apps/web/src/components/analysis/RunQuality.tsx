@@ -13,7 +13,12 @@ import {
 } from "@/lib/report-utils";
 import { enrichmentAskSentence, enrichmentAsks } from "@/lib/enrichment";
 import { degradedBannerText } from "@/lib/degradedBanner";
-import { validationRowClass, validationRowText } from "@/lib/validationRows";
+import {
+  listedRows,
+  notListedLine,
+  validationRowClass,
+  validationRowText,
+} from "@/lib/validationRows";
 import {
   assessedSeverity,
   verdictHeadline,
@@ -361,6 +366,7 @@ function RunRecord({
   if (!runSummary) return null;
   const triage = runSummary.triage ?? null;
   const validation = runSummary.validation ?? null;
+  const notListed = notListedLine(validation?.unresolved ?? []);
   const retryMode = Object.entries(runSummary.nudge?.retry_mode ?? {});
   const toolAsks = Object.entries(runSummary.nudge?.no_tool_call ?? {});
   const bundleLoss = bundleLossSentence(runSummary.truncation ?? null);
@@ -455,11 +461,12 @@ function RunRecord({
             {bundleLoss && <li className="text-text-muted">{bundleLoss}</li>}
             {partialGrounding && <li className="text-text-muted">{partialGrounding}</li>}
             {corpusHeld && <li className="text-text-muted">{corpusHeld}</li>}
-            {(validation?.unresolved ?? []).map((item, i) => (
+            {listedRows(validation?.unresolved ?? []).map((item, i) => (
               <li key={i} className={validationRowClass(item)}>
                 {validationRowText(item)}
               </li>
             ))}
+            {notListed && <li className="text-text-muted">{notListed}</li>}
             {retryMode.map(([agent, mode]) => (
               <li key={agent} className="text-text-muted">
                 {agent} needed the final-answer nudge sent as {mode}.

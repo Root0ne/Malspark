@@ -28,14 +28,14 @@ def test_the_headline_counts_the_advisory_findings_by_their_folded_count() -> No
     markdown = _render(
         _row("attck.advisory_a", advisory="true", count="3"),
         _row("attck.advisory_b", advisory="true"),
-        _row("attck.claim_does_not_describe"),
+        _row("attck.absence_claim"),
     )
 
     assert "left unresolved, 4 of them advisory (nothing was dropped over them)" in markdown
 
 
 def test_no_advisory_finding_adds_nothing_to_the_headline() -> None:
-    markdown = _render(_row("attck.claim_does_not_describe"))
+    markdown = _render(_row("attck.absence_claim"))
 
     assert "1 finding(s) left unresolved." in markdown
     assert "advisory (nothing" not in markdown

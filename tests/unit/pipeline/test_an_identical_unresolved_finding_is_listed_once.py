@@ -12,7 +12,7 @@ from malspark.pipeline.validation import Violation, folded_rows, validation_metr
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 
-CODE = "attck.claim_does_not_describe"
+CODE = "attck.absence_claim"
 
 
 def _violation(message: str) -> Violation:

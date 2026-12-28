@@ -228,20 +228,26 @@ def summary_counts_line(summary: Any) -> str:
 
     The verdict (``final_decision``), the negotiation rounds, the techniques
     an analyst claimed (``corroboration`` rows with a ``claimed_by``), the
-    feedback retries and the unresolved findings (``validation``). A log line
+    feedback retries and the unresolved findings (``validation``), less those
+    the report counts and does not list, which are said beside them. A log line
     built from these says what the stored summary and the report say.
     """
+    from malspark.pipeline.validation import listed_findings, not_listed_clause
+
     stored = dict(summary or {})
     negotiation = stored.get("negotiation") or {}
     validation = stored.get("validation") or {}
     corroborated = stored.get("corroboration") or {}
     claimed = sum(1 for row in corroborated.values() if corroboration_row(row)["claimed_by"])
+    unresolved = list(validation.get("unresolved") or [])
+    not_listed = not_listed_clause(unresolved)
     return (
         f"verdict={stored.get('final_decision')}, "
         f"rounds={int(negotiation.get('rounds_completed') or 0)}, "
         f"claimed techniques={claimed}, "
         f"validation retries={int(validation.get('retries') or 0)}, "
-        f"unresolved={unresolved_total(list(validation.get('unresolved') or []))}"
+        f"unresolved={unresolved_total(listed_findings(unresolved))}"
+        + (f", not listed={not_listed}" if not_listed else "")
     )
 
 
@@ -1684,14 +1690,19 @@ class RunSummary:
 
         # Validation loop
         if self.validation:
+            from malspark.pipeline.validation import listed_findings, not_listed_clause
+
             v = self.validation
+            listed = listed_findings(v.unresolved)
+            not_listed = not_listed_clause(v.unresolved)
             lines += [
                 "## Validation",
                 "",
                 "| Metric | Value |",
                 "|---|---|",
                 f"| Feedback retries | {v.retries} |",
-                f"| Unresolved findings | {unresolved_total(v.unresolved)} |",
+                f"| Unresolved findings | {unresolved_total(listed)} |",
+                *([f"| Recorded, not listed | {not_listed} |"] if not_listed else []),
                 "",
             ]
             if v.by_code:
@@ -1710,10 +1721,10 @@ class RunSummary:
                 lines += ["**Items a validation retry withdrew:**", ""]
                 lines += [f"- {row.get('sentence', '')}" for row in withdrawn]
                 lines.append("")
-            if v.unresolved:
+            if listed:
                 lines.append("**Still wrong after the retry:**")
                 lines.append("")
-                for row in v.unresolved:
+                for row in listed:
                     times = f" (left {row['count']} times)" if row.get("count") else ""
                     lines.append(
                         f"- `{row.get('agent', '?')}` / `{row.get('code', '?')}`{times}: "

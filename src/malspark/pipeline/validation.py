@@ -2394,7 +2394,11 @@ def _negated_after(text: str, start: int, end: int) -> bool:
 # no validation turn of its own: beside a finding that opens one it is asked
 # there, with the technique's card; standing alone it is recorded as not asked,
 # and the judge's technique question asks about each technique no claim naming
-# it describes.
+# it describes. The check matches terms and does not read the sentence, and a
+# true claim often says what its technique is in words none of the data writes.
+# So the finding is a question to the analyst and no doubt about the technique:
+# it is recorded and counted, and it is printed neither beside a published
+# technique nor among the findings left unresolved.
 CLAIM_DOES_NOT_DESCRIBE_CODE = "attck.claim_does_not_describe"
 
 # The findings that open no validation turn of their own: each joins a turn
@@ -2404,6 +2408,15 @@ CLAIM_DOES_NOT_DESCRIBE_CODE = "attck.claim_does_not_describe"
 # thing without the analyst: the judge's technique question carries the
 # describe check's finding. Every other code opens its turn.
 OPENS_NO_TURN_OF_ITS_OWN: frozenset[str] = frozenset({CLAIM_DOES_NOT_DESCRIBE_CODE})
+
+# The findings that are recorded and counted and listed for no reader: the
+# report, the run summary's text, the command line and the console say how many
+# there are (:func:`listed_findings`, :func:`not_listed_clause`), and no
+# published technique's row names them. A check is declared here where fewer
+# than 24 of 30 of its findings, drawn at random and judged against the record,
+# are right. Of the describe check's, drawn from all it raises over twenty stored
+# runs, 11 of 30 were right (37 %).
+RECORDED_NOT_LISTED: frozenset[str] = frozenset({CLAIM_DOES_NOT_DESCRIBE_CODE})
 
 # The words of a catalogue name that name no behaviour of their own.
 _NAME_FILLER_WORDS = frozenset(
@@ -3558,7 +3571,8 @@ def claim_does_not_describe_violation(
     is called (:func:`said_by_a_cited_row`). Only a sentence that shares none of
     them is a finding, once: "accesses the PEB to bypass sandboxing" under OS
     Credential Dumping. It is asked in a validation turn another finding
-    opens, and opens none of its own (:func:`describe_stands_alone`). What
+    opens, and opens none of its own (:func:`describe_stands_alone`); it is
+    recorded and counted, and listed for no reader (:data:`RECORDED_NOT_LISTED`). What
     the analyst answers stands, and a technique kept after the question, or
     never asked, is published as the analyst stated it unless the judge's
     technique question drops it. Nothing is decided without the catalogue's
@@ -3671,7 +3685,7 @@ def undescribed_technique_finding(technique_id: str, attck: Any, claims: int) ->
 
     The fact :func:`claim_does_not_describe_violation` raises on each claim,
     said of the technique as a whole as the term match it is, for the judge's
-    question after its verdict and for the report row that shows its answer.
+    question after its verdict and for the row of a technique the judge dropped.
     ``""`` without the catalogue's name for the id: nothing is stated that
     cannot be checked.
     """
@@ -19793,6 +19807,22 @@ def unresolved_total(rows: Sequence[Mapping[str, Any]]) -> int:
         except ValueError:
             total += 1
     return total
+
+
+def listed_findings(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The unresolved findings of ``rows`` a reader is given: all but those of a check
+    whose findings are recorded and not listed (:data:`RECORDED_NOT_LISTED`)."""
+    return [dict(row) for row in rows if row.get("code") not in RECORDED_NOT_LISTED]
+
+
+def not_listed_clause(rows: Sequence[Mapping[str, Any]]) -> str:
+    """The findings :func:`listed_findings` leaves out of ``rows``, said where the others
+    are listed, each code with how many: "`attck.claim_does_not_describe` (3)"; ``""`` for none."""
+    left_out = {str(row.get("code")) for row in rows if row.get("code") in RECORDED_NOT_LISTED}
+    return ", ".join(
+        f"`{code}` ({unresolved_total([row for row in rows if row.get('code') == code])})"
+        for code in sorted(left_out)
+    )
 
 
 def validation_metrics(

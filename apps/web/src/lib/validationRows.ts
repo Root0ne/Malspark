@@ -43,10 +43,25 @@ const EXPORT_DECIDED: ReadonlySet<string> = new Set([
   "stix.unlinked_technique",
 ]);
 
+/**
+ * The codes whose findings are recorded and counted and not listed.
+ *
+ * A check is here when its findings are more often wrong than right: a row of it
+ * is no doubt a reader should be given. The same set as the pipeline's
+ * `RECORDED_NOT_LISTED`, which the report is written by, so the console and the
+ * report leave out the same rows, of a run stored before the set existed too.
+ */
+const RECORDED_NOT_LISTED: ReadonlySet<string> = new Set([
+  "attck.claim_does_not_describe",
+]);
+
 export interface ValidationRow {
   agent: string;
   code: string;
   message: string;
+  /** How many times the finding was left, on a row that stands for several. A
+   *  string on the wire. */
+  count?: number | string;
   /** The platform declined to act on this row: it measured an absence against
    *  evidence it knows is partial, so the producer's object was kept. Absent
    *  on an ordinary row and on a run stored before the flag existed.
@@ -74,6 +89,22 @@ export function isAnswered(row: { answered?: boolean | string }): boolean {
 /** The Run record's colour for a row: muted for an answered question, orange otherwise. */
 export function validationRowClass(row: ValidationRow): string {
   return isAnswered(row) ? "text-text-muted" : "text-status-orange";
+}
+
+/** The rows a reader is given: all but those of a check whose findings are not listed. */
+export function listedRows<Row extends { code: string }>(rows: readonly Row[]): Row[] {
+  return rows.filter((row) => !RECORDED_NOT_LISTED.has(row.code));
+}
+
+/** One line for the findings `listedRows` leaves out, by code, or "" when it leaves out none. */
+export function notListedLine(rows: readonly Pick<ValidationRow, "code" | "count">[]): string {
+  const counts = new Map<string, number>();
+  for (const row of rows) {
+    if (!RECORDED_NOT_LISTED.has(row.code)) continue;
+    counts.set(row.code, (counts.get(row.code) ?? 0) + Math.max(1, Number(row.count) || 1));
+  }
+  const said = [...counts].map(([code, count]) => `${code} (${count})`);
+  return said.length > 0 ? `Recorded, not listed: ${said.join(", ")}.` : "";
 }
 
 /** Whether this row records what the export left out rather than what a producer kept. */

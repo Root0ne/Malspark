@@ -1043,7 +1043,8 @@ class TechniqueReview(_SpecConformantModel):
     shortened: str | None = None
     # The techniques asked with the ATT&CK check's finding that no claim
     # naming them describes them, each with that finding as the question
-    # showed it; the report prints it beside the judge's answer.
+    # showed it; the report says it only of a technique the judge dropped, as
+    # what the judge was asked after.
     undescribed: dict[str, str] = Field(default_factory=dict)
     # The techniques the question put to the judge with the fact that only
     # processes outside the sample's tree stand behind them, each with that

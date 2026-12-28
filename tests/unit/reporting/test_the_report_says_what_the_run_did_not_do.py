@@ -599,26 +599,26 @@ class TestAFindingSitsOnTheTechniqueItIsAbout:
             {"agent": "static", "code": "attck.unknown_id", "message": self.UNKNOWN},
             {
                 "agent": "static",
-                "code": "attck.claim_does_not_describe",
-                "message": "TECHNIQUE T1055 and its claim share no term.",
+                "code": "attck.absence_claim",
+                "message": "TECHNIQUE T1055 is on a claim that reads as absence.",
             },
         )
 
         assert "attck.unknown_id" not in injection + run_key
-        assert "unresolved: attck.claim_does_not_describe" in injection
+        assert "unresolved: attck.absence_claim" in injection
 
     def test_a_subject_attaches_the_finding_to_its_own_row(self) -> None:
         injection, run_key = self._rows(
             {
                 "agent": "static",
-                "code": "attck.claim_does_not_describe",
+                "code": "attck.absence_claim",
                 "message": "CLAIM 'x' carries TECHNIQUE T1547.001, and names T1055 too.",
                 "subject": "T1547.001",
             }
         )
 
-        assert "claim_does_not_describe" in run_key
-        assert "claim_does_not_describe" not in injection
+        assert "attck.absence_claim" in run_key
+        assert "attck.absence_claim" not in injection
 
 
 class TestTheSandboxStatusIsAStatementNotAnObservation:
