@@ -20,6 +20,7 @@ from typing import Any
 from malspark.analysis.program_map import ProgramFunction, program_map
 from malspark.reporting.models import OwnFunction, OwnFunctions, OwnTextTable
 from malspark.utils.marked_cut import marked_cut
+from malspark.utils.written_forms import sample_written_out
 
 __all__ = ["FUNCTIONS_KEPT", "TABLES_KEPT", "TEXT_CHARS", "TEXTS_CHARS", "own_functions"]
 
@@ -32,11 +33,12 @@ TEXTS_CHARS = 1_000
 
 
 def _kept_texts(texts: Iterable[str]) -> list[str]:
-    """The first texts of a row that fit it, each cut to its own bound."""
+    """The first texts of a row that fit it, each cut to its own bound; control characters
+    and ledger ids are written out, since the stored report is read for the ids it cites."""
     out: list[str] = []
     room = TEXTS_CHARS
     for text in texts:
-        cut = marked_cut(text, TEXT_CHARS)
+        cut = marked_cut(sample_written_out(text), TEXT_CHARS)
         if len(cut) > room:
             break
         out.append(cut)
@@ -54,7 +56,7 @@ def _said_name(name: str) -> str:
 def _row(function: ProgramFunction, read_by: Mapping[int, Sequence[str]] | None) -> OwnFunction:
     return OwnFunction(
         address=hex(function.address),
-        name=marked_cut(_said_name(function.name), TEXT_CHARS),
+        name=marked_cut(sample_written_out(_said_name(function.name)), TEXT_CHARS),
         size=function.size,
         calls=function.calls,
         texts=_kept_texts(text.text for text in function.texts),

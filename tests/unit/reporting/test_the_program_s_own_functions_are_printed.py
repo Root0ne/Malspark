@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from malspark.reporting import program_functions
+from malspark.reporting.composer_pro import held_text
 from malspark.reporting.models import FileHashes, MalwareReport, OwnFunctions, SampleIdentity
 from malspark.reporting.program_functions import own_functions
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -143,6 +144,17 @@ def test_every_bound_says_what_it_left_out(monkeypatch: pytest.MonkeyPatch) -> N
     text = _printed(own)
     assert f" and {20 - len(row.texts)} more |" in text
     assert "_Not shown here: 1 more, in ev_0024._" in text
+
+
+def test_a_text_of_the_sample_cites_no_entry_and_is_held_by_no_other_reading() -> None:
+    texts = ["see [ev_0999] there", "only in the table"]
+    own = own_functions([_entry(_index(rows=[_function(FIRST, texts)]))])
+    report = _report(own)
+
+    assert "ev_0999" not in report.model_dump_json()
+    assert "ev_0999" not in _printed(own)
+    assert "only in the table" in _printed(own)
+    assert "only in the table" not in held_text(report)
 
 
 def test_a_large_index_costs_its_length() -> None:
