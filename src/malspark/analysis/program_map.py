@@ -17,7 +17,9 @@ give it:
   ``plain_strings`` may have ``at`` (the virtual address it starts at) and
   ``length`` (its bytes, where the code or a header counts them and no
   terminator ends the text); and ``text_tables`` lists the tables of texts the
-  function refers to, each with ``at``, ``entries`` and ``texts``.
+  function refers to, each with ``at``, ``entries`` and ``texts``, and with
+  ``entries_read`` where nothing in the file states the number: ``entries`` is
+  then how many hold up.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row.
 * ``function_names`` — ``{address: name}`` of the functions that table names
@@ -87,11 +89,16 @@ class ProgramText:
 
 @dataclass(frozen=True)
 class TextTable:
-    """A table of texts the code refers to: where it is, how many it holds, the ones read."""
+    """A table of texts the code refers to: where it is, how many it holds, the ones read.
+
+    ``stated`` is false where the file does not state how many it holds: the
+    entries were then read as far as they hold up.
+    """
 
     address: int
     texts: tuple[str, ...]
     entries: int
+    stated: bool = True
 
 
 @dataclass(frozen=True)
@@ -341,7 +348,8 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
         if at is None:
             continue
         texts = tuple(text for text in cell.get("texts") or [] if isinstance(text, str))
-        found.append(TextTable(at, texts, max(_count(cell.get("entries")), len(texts))))
+        entries = max(_count(cell.get("entries")), len(texts))
+        found.append(TextTable(at, texts, entries, not cell.get("entries_read")))
     return tuple(found)
 
 

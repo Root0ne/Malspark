@@ -60,6 +60,7 @@ from malspark.analysis.program_map import (
     ProgramMap,
     ProgramText,
     Sighting,
+    TextTable,
     name_family,
     program_map,
 )
@@ -322,10 +323,14 @@ _COUNTED = {
 }
 
 
-def _table_words(texts: Sequence[str], entries: int) -> str:
+def _table_words(table: TextTable) -> str:
+    """How many texts a table holds, as the file states it or as far as it reads, and the first."""
+    texts, entries = table.texts, table.entries
     listed = ", ".join(_quoted(text) for text in texts[:_TABLE_TEXTS])
     more = entries - min(len(texts), _TABLE_TEXTS)
     held = _counted(entries, *_COUNTED["text"])
+    if not table.stated:
+        held += " as far as entries hold up"
     if not listed:
         return held
     return f"{held}: {listed}" + (f" ({more} more)" if more else "")
@@ -377,7 +382,7 @@ def _facts(listing: str, addresses: Sequence[int], held: ProgramMap) -> list[_Fa
         quoted.add(text.address)
         found.append(_Fact("text", a, lambda a=a, t=text, q=quotes: _text_words(a, t, q)))  # type: ignore[misc]
     found += [
-        _Fact("table", t.address, lambda t=t: _table_words(t.texts, t.entries))  # type: ignore[misc]
+        _Fact("table", t.address, lambda t=t: _table_words(t))  # type: ignore[misc]
         for t in tables
         if t.entries > len(t.texts[:_TABLE_TEXTS])
         or not all(shown.text(text) for text in t.texts[:_TABLE_TEXTS])
@@ -553,7 +558,7 @@ def _asked_facts(
             ):
                 continue
         if table is not None:
-            what = f"is the start of a table of {_table_words(table.texts, table.entries)}"
+            what = f"is the start of a table of {_table_words(table)}"
         elif text is not None:
             said = _quoted(text.text, text.length)
             size = f" ({_counted(text.size, 'byte', 'bytes')})" if said.endswith('"') else ""
