@@ -3,9 +3,9 @@
 A table cell joining values is read value by value, by one helper for every table; a row is
 withheld where none of its values is held, and printed with the others named where some are.
 In the agreement round an entry that holds a value stands above a section that calls it not
-shown, and a sentence whose quote is refused stands where a section 5 statement or a fact says
-the same, or where it is a cell of values its entries hold. Any other sentence, a false row
-and a right correction end as before. Names, values and ids are made up.
+shown, and a cell of values alone whose quote is refused stands where its entries hold them.
+Any other sentence, a false row and a right correction end as before. Names, values and ids
+are made up.
 """
 
 from __future__ import annotations
@@ -25,12 +25,10 @@ from malspark.pipeline.validation import (
     stated_value_violations,
 )
 from malspark.reporting.entry_denials import (
-    affirms,
     called_unshown,
     checkable_values,
     new_hedge,
     only_values,
-    says_the_same,
 )
 from malspark.reporting.models import (
     ConfigItem,
@@ -45,7 +43,6 @@ from malspark.reporting.section_agreement import (
     CLAIM_LED,
     DROPPED_CODE,
     ENTRY_ROWS_CODE,
-    FACT,
     HELD_KEPT_CODE,
     REWRITE_LOSES_HELD_VALUE_CODE,
     REWRITTEN_CODE,
@@ -54,6 +51,7 @@ from malspark.reporting.section_agreement import (
     Refuted,
     agreement_violations,
     apply_rows,
+    prompt_text,
 )
 from malspark.schemas.evidence import LedgerEntry, entry_ids_in
 from tests.linear_cost import assert_scales_grown
@@ -142,7 +140,13 @@ def test_short_names_listed_together_are_read_in_the_strings_one_entry_joins() -
 
 
 @pytest.mark.parametrize(
-    "value", [f"AES-256 with key {'ab12' * 8}", "evil.example.net port 443", "AES-256 and XTEA-128"]
+    "value",
+    [
+        f"AES-256 with key {'ab12' * 8}",
+        "evil.example.net port 443",
+        "AES-256 and XTEA-128",
+        "port 443 and startOmega",
+    ],
 )
 def test_a_port_or_an_algorithm_s_name_alone_holds_no_row(value: str) -> None:
     (found,) = _found(value, "ev_0006")
@@ -232,7 +236,7 @@ def _passage(pid: str, text: str, kind: str = CLAIM_LED, **more: Any) -> Passage
     return passage
 
 
-SAID = "The sample adds startAlpha under the Run key and a task with ONLOGON [ev_0001]."
+SAID = "The sample adds the value startAlpha under the Run key and a task with ONLOGON [ev_0001]."
 DENIAL = "The value names are not shown in the listings read [ev_0004]."
 SECTION = _passage("persistence", DENIAL, SECTION_5)
 LOSES = (
@@ -262,7 +266,7 @@ def _ask(said: str, rewrite: str, source: Passage = SECTION, **more: Any) -> tup
 def test_a_rewrite_losing_a_held_value_to_a_denial_is_not_applied(closing: bool) -> None:
     asked, counts, records, written = _ask(SAID, LOSES, closing=closing)
     (found,) = [v for v in asked if v.code == REWRITE_LOSES_HELD_VALUE_CODE]
-    assert "'startAlpha' in ev_0001; 'ONLOGON' in ev_0001" in found.message
+    assert "calls not shown what the entries hold: 'startAlpha' in ev_0001." in found.message
     # The rows of the entries both sides cite are shown beside the refusal.
     (rows,) = [v for v in asked if v.code == ENTRY_ROWS_CODE]
     assert "ev_0001, whole: " in rows.shown and "ev_0004, whole: " in rows.shown
@@ -285,13 +289,80 @@ def test_a_rewrite_losing_a_held_value_to_a_denial_is_not_applied(closing: bool)
             ["ONLOGON"],
         ),
         (SAID, "startAlpha is not shown in the listings read [ev_0001] [ev_0004].", ["startAlpha"]),
-        # Not the noun the value stands under, and no noun at all.
+        (
+            SAID,
+            "It adds startAlpha; the stored ONLOGON setting is not confirmed in the listings.",
+            ["ONLOGON"],
+        ),
+        (
+            "The code writes the Run-key values startAlpha (HKLM) and startBeta (HKCU) [ev_0001].",
+            "The code writes the key [ev_0001]; the Run value names are not shown [ev_0004].",
+            ["startAlpha", "startBeta"],
+        ),
+        (
+            "The code writes the values startAlpha, startBeta [ev_0001].",
+            "The code writes startBeta; the names of the values are not shown [ev_0004].",
+            ["startAlpha"],
+        ),
+        # Not what the sentence calls the value, and another thing of that name.
         (SAID, "The sample writes the Run key [ev_0001]; no account is named [ev_0004].", []),
         (SAID, "The sample writes the Run key [ev_0001]; the host names are not shown.", []),
         (
-            "The code writes the Run-key values startAlpha [ev_0001].",
-            "The code writes the key [ev_0001]; the Run value names are not shown [ev_0004].",
-            ["startAlpha"],
+            "The task starts at the trigger ONLOGON [ev_0001].",
+            "A task is created [ev_0001]; the backup trigger is not shown [ev_0004].",
+            [],
+        ),
+        (
+            "The sample adds a task and starts helperTool.exe [ev_0002].",
+            "The sample adds a task [ev_0002]; the task name is not shown [ev_0004].",
+            [],
+        ),
+        (
+            "The sample adds a value and starts helperTool.exe [ev_0002].",
+            "The sample adds a value [ev_0002]; the value name is not shown [ev_0004].",
+            [],
+        ),
+        # What was done with it, in the verb of the sentence.
+        (
+            "The sample writes startAlpha under the Run key [ev_0001].",
+            "The sample holds the Run key [ev_0001]; no write is shown in the listings [ev_0004].",
+            [],
+        ),
+        (
+            "The sample writes startAlpha under the Run key [ev_0001].",
+            "The sample holds the Run key; the startAlpha write is not shown in the listings.",
+            [],
+        ),
+        (
+            "The sample starts helperTool.exe [ev_0002].",
+            "The sample holds a file name [ev_0002]. No start is shown in the entries [ev_0004].",
+            [],
+        ),
+        (
+            "A task runs with ONLOGON [ev_0001].",
+            "A task stands in the code [ev_0001]; no run is shown in the entries [ev_0004].",
+            [],
+        ),
+        (
+            "It writes helperTool.exe [ev_0002].",
+            "A file name stands in the strings [ev_0002]; it is not shown in the code [ev_0004].",
+            [],
+        ),
+        (
+            "It writes helperTool.exe [ev_0002].",
+            "It writes a file; the helperTool.exe output file name is not shown [ev_0004].",
+            [],
+        ),
+        # Said of what a run saw, not of what the entries write.
+        (
+            "The task starts at the trigger ONLOGON [ev_0001].",
+            "A task starts [ev_0001]; no trigger is shown in the records of the run [ev_0004].",
+            [],
+        ),
+        (
+            "The task starts at the trigger ONLOGON [ev_0001].",
+            "A task starts [ev_0001]; no trigger is shown in the evidence from the sandbox.",
+            [],
         ),
     ],
 )
@@ -383,108 +454,82 @@ def test_a_rewrite_less_sure_than_its_sentence_is_asked_with_the_rows() -> None:
 
 
 BULLET = "The sample starts helperTool.exe at 0x40a1f0, a step whose output was not captured."
-SAME = (
-    "In the run the sample starts helperTool.exe from the code at 0x40a1f0, and the output of "
-    "that step was not captured."
-)
+
+
+CELL = "a table cell, every sentence of which is answered"
 
 
 def _kept(
     sentence: str,
-    *sections: str,
-    whole: str = "a capability bullet",
-    rows: tuple[dict[str, Any], ...] = (),
-    kind: str = SECTION_5,
+    section: str = "A helper runs.",
+    *,
+    whole: str = CELL,
+    entries: EntryTexts | None = None,
+    cites: str = "ev_0002",
     **more: Any,
 ) -> tuple[dict[str, int], list[Any], list[str]]:
-    sources = [
-        _passage(f"section.{n}", text, kind, **more)
-        for n, text in enumerate(sections or ("A helper runs.",), 1)
-    ]
+    source = _passage("section.1", section, SECTION_5)
     cell = _passage(
         "capability_summary.1",
         sentence,
         closing=True,
         whole=whole,
         held=(sentence,),
-        cites=frozenset({"ev_0002"}),
+        cites=frozenset({cites}),
+        **more,
     )
     row = {
         "passage": cell.id,
         "sentence": sentence,
         "decision": "keep",
         "quote": "words that stand nowhere",
-        "sources": [sources[0].id],
+        "sources": [source.id],
     }
     counts, records = apply_rows(
-        {"sentences": [row, *rows]}, [*sources, cell], entries=_entries(), citable=["ev_0002"]
+        {"sentences": [row]}, [source, cell], entries=entries or _entries(), citable=[cites]
     )
     return counts, records, cell.__dict__["written"]
 
 
-@pytest.mark.parametrize("kind", [SECTION_5, FACT])
-def test_a_sentence_another_passage_says_stands_as_written(kind: str) -> None:
-    counts, records, written = _kept(BULLET, SAME, kind=kind, cites=frozenset({"ev_0002"}))
-    assert counts["dropped"] == 0 and counts["held_kept"] == 1
-    assert written in ([], [BULLET])
-    (record,) = records
-    assert record.code == HELD_KEPT_CODE and record.answered
-    assert "section.1 says the same" in record.message
-
-
-def test_a_statement_another_row_says_otherwise_of_bears_nothing_out() -> None:
-    row = {"passage": "section.1", "sentence": SAME, "decision": "keep", "sources": ["fact.1"]}
-    assert _kept(BULLET, SAME, rows=(row,))[0]["dropped"] == 1
-    assert _kept(BULLET, SAME, silent=True)[0]["dropped"] == 1
-
-
-# Each names helperTool.exe, which ev_0002 holds, beside what no entry holds or no section says.
-INVENTED = [
-    "helperTool.exe connects to 203.0.113.77 over TLS.",
-    "helperTool.exe connects to update.evil-host.example.",
-    "helperTool.exe fetches https://evil.example/payload.",
-    f"helperTool.exe drops a file with MD5 {'0a1b' * 8}.",
-    'helperTool.exe writes the text "all is lost".',
-    "helperTool.exe encrypts files with RC4 and deletes shadow copies.",
-    "helperTool.exe was run by the sample.",
-    "helperTool.exe deletes the backups.",
-    "Which process ran helperTool.exe, and with which arguments, was not established.",
-]
-
-
-@pytest.mark.parametrize("sentence", INVENTED)
-@pytest.mark.parametrize(
-    "section",
-    [
-        "A helper runs.",
-        "helperTool.exe stands in the strings of the sample, a file it carries.",
-        "helperTool.exe was never started in the run and deletes no backups.",
-        "The sample starts helperTool.exe, and its parent and arguments are recorded.",
-    ],
-)
-def test_an_invented_value_or_a_false_act_is_left_out(sentence: str, section: str) -> None:
-    counts, records, written = _kept(sentence, section)
+@pytest.mark.parametrize("sentence", [BULLET, "helperTool.exe was run by the sample."])
+@pytest.mark.parametrize("whole", [CELL, "a capability bullet"])
+def test_a_sentence_that_states_an_act_is_left_out_with_its_quote(
+    sentence: str, whole: str
+) -> None:
+    # Whatever a section says: its quote is what bears it out.
+    counts, records, written = _kept(sentence, sentence, whole=whole)
     assert counts["dropped"] == 1
     assert [v.code for v in records] == [DROPPED_CODE]
     assert not any("helperTool" in text for text in written)
 
 
-def test_a_sentence_a_second_section_denies_is_left_out() -> None:
-    said = "The sample starts helperTool.exe in the run."
-    assert _kept(said, "In the run the sample starts helperTool.exe.")[0]["dropped"] == 0
-    denied = "The sample never starts helperTool.exe in the run."
-    assert _kept(said, "In the run the sample starts helperTool.exe.", denied)[0]["dropped"] == 1
-
-
-CELL = "a table cell, every sentence of which is answered"
-
-
 def test_a_cell_of_values_its_entries_hold_stands() -> None:
     cell = "mixBlocks (0x40a1f0), 4235760"
-    counts, records, written = _kept(cell, whole=CELL)
-    assert counts["dropped"] == 0 and written in ([], [cell])
-    assert "ev_0002 holds every value it states" in records[0].message
-    assert _kept(cell)[0]["dropped"] == 1  # No cell: a sentence of the summary.
+    counts, records, written = _kept(cell)
+    assert counts["dropped"] == 0 and counts["held_kept"] == 1 and written in ([], [cell])
+    (record,) = records
+    assert record.code == HELD_KEPT_CODE and record.answered
+    assert "ev_0002 holds every value it states" in record.message
+    # No cell: a sentence of the summary; and one a line of the ledger holds.
+    assert _kept(cell, whole="a capability bullet")[0]["dropped"] == 1
+    assert _kept(cell, ledger_named=((cell, ("ledger.1",)),))[0]["dropped"] == 1
+
+
+def test_a_cell_of_what_the_platform_gave_is_borne_out_by_no_launch() -> None:
+    assert _kept("--modeAlpha", entries=_launched(), cites="ev_0001")[0]["dropped"] == 1
+    assert _kept("mixBlocks", entries=_entries())[0]["dropped"] == 0
+
+
+def test_the_question_says_when_a_refused_quote_leaves_a_cell_standing() -> None:
+    def _told(text: str, whole: str = CELL) -> bool:
+        cell = _passage("cell.1", text, closing=True, whole=whole, emptied="it prints nothing")
+        return (
+            "In [cell.1] a sentence of values alone stands where only its quote is refused and "
+            "the entries it cites hold each value."
+        ) in prompt_text([SECTION, cell])
+
+    assert _told("mixBlocks (0x40a1f0)")
+    assert not _told("mixBlocks deletes copies") and not _told("mixBlocks", "a capability bullet")
 
 
 @pytest.mark.parametrize(
@@ -500,37 +545,7 @@ def test_a_cell_of_values_its_entries_hold_stands() -> None:
     ],
 )
 def test_a_cell_with_one_thing_no_entry_holds_or_an_act_is_left_out(cell: str) -> None:
-    assert _kept(cell, whole=CELL)[0]["dropped"] == 1
-
-
-@pytest.mark.parametrize(
-    ("sentence", "statement"),
-    [
-        ("alphaTool starts betaTool.", "betaTool starts alphaTool."),
-        (
-            "The sample deletes startAlpha in the Run key.",
-            "The sample adds startAlpha in the Run key.",
-        ),
-        ("alphaTool deletes shadow copies on disk.", "alphaTool deletes old copies on disk."),
-        ("It starts alphaTool.", "It would start alphaTool."),
-        ("It starts alphaTool at logon.", "It likely starts alphaTool at logon."),
-        ("It encrypts all files with alphaTool.", "It encrypts files with alphaTool."),
-        ("It reads three files with alphaTool.", "It reads two files with alphaTool."),
-        ("It opens C:\\a\\b.exe files.", "It opens b.exe files."),
-        ("It asks evil.example hosts.", "It asks update.evil.example hosts."),
-    ],
-)
-def test_a_statement_that_says_another_thing_is_not_the_same(sentence: str, statement: str) -> None:
-    assert not says_the_same(sentence, statement)
-    assert says_the_same(sentence, sentence)
-
-
-def test_a_sentence_that_names_nothing_is_said_nowhere_else() -> None:
-    assert not says_the_same("None imported.", "None imported.")
-
-
-def test_a_number_is_the_same_in_decimal_and_hex() -> None:
-    assert says_the_same("The buffer takes 64 plain bytes.", "The plain buffer takes 0x40 bytes.")
+    assert _kept(cell)[0]["dropped"] == 1
 
 
 def test_every_checkable_value_is_read_whole() -> None:
@@ -540,16 +555,19 @@ def test_every_checkable_value_is_read_whole() -> None:
     assert only_values("CBC, mixBlocks") and not only_values("It is mixBlocks")
 
 
-def test_a_condition_a_clause_opens_on_is_no_denial_of_the_rest() -> None:
-    assert not affirms("It showed two banner lines.", "without options it showed two banner lines")
-    assert affirms("The shadow copy was deleted.", "no shadow copy was deleted")
-    assert not affirms("No shadow copy was deleted.", "no shadow copy was deleted")
+def _both_grown(n: int) -> tuple[str, str]:
+    """A sentence of ``n`` values and a rewrite calling each not shown, half by its noun."""
+    values = [f"nameAlpha{at}" for at in range(n)]
+    return (
+        "The code writes the values " + ", ".join(values) + ".",
+        "".join(f"{v} is not shown; the value names are not shown; " for v in values),
+    )
 
 
 def test_the_readers_are_linear() -> None:
     said = "startAlpha runs (ONLOGON, C:\\a\\b.exe) is not shown; raw_name_x at 0x40a1f0 is, "
     assert_scales_grown(lambda n: said * n, 50, lambda text: called_unshown(SAID, text))
     assert_scales_grown(lambda n: said * n, 50, checkable_values)
-    assert_scales_grown(lambda n: said * n, 50, lambda text: says_the_same(SAID, text))
+    assert_scales_grown(_both_grown, 50, lambda texts: called_unshown(*texts))
     assert_scales_grown(lambda n: "mixBlocks, some bytes " * n, 50, only_values)
     assert_scales_grown(lambda n: "alphaSvc and betaSvc, " * n, 50, joined_values)

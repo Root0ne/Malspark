@@ -193,10 +193,13 @@ def test_the_question_says_what_else_is_refused_of_the_rewrite_and_what_a_refuse
     assert "rewrite it in your own words on the rows shown, or drop it." in asked.shown
 
 
-# Each a denial of what was done, true or false: code does not say which.
+# Each a denial of what was done, or of what the sentence calls otherwise, true or false: code
+# does not say which.
 DENYING = [
     "Add-IndexSkip was never executed in the run [ev_0001] [ev_0002].",
     "No execution of a skip change appears in the records read [ev_0001] [ev_0002].",
+    "The skip entry names are not shown in the rows read [ev_0001] [ev_0002].",
+    "Add-IndexSkip was not seen to change anything [ev_0001] [ev_0002].",
     "No skip entry was added [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder was never executed in the run [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder was not seen to change anything [ev_0001] [ev_0002].",
@@ -207,11 +210,8 @@ DENYING = [
     "The sample runs Add-IndexSkip with -SkipFolder; whether an entry was added is not "
     "established [ev_0001] [ev_0002].",
 ]
-# Each calls a value its sentence states and ev_0001 holds, or its name, not shown.
-LOSING = [
-    "The skip entry names are not shown in the rows read [ev_0001] [ev_0002].",
-    "Add-IndexSkip -SkipFolder is not shown in the rows read [ev_0001] [ev_0002].",
-]
+# It calls the values its sentence states and ev_0001 holds not shown.
+LOSING = "Add-IndexSkip -SkipFolder is not shown in the rows read [ev_0001] [ev_0002]."
 
 
 @pytest.mark.parametrize("closing", [False, True])
@@ -228,12 +228,9 @@ def test_code_refuses_no_denial_by_itself(rewrite: str, closing: bool) -> None:
 
 
 @pytest.mark.parametrize("closing", [False, True])
-@pytest.mark.parametrize("rewrite", LOSING)
-def test_a_denial_that_takes_out_a_value_an_entry_holds_is_refused(
-    rewrite: str, closing: bool
-) -> None:
+def test_a_denial_that_takes_out_a_value_an_entry_holds_is_refused(closing: bool) -> None:
     place = _passage("conclusion", CLOSING, closing=closing)
-    payload = {"sentences": [_row(place.id, CLOSING, rewrite, "evasion")]}
+    payload = {"sentences": [_row(place.id, CLOSING, LOSING, "evasion")]}
     ids = ["ev_0001", "ev_0002"]
     found = agreement_violations(payload, [SECTION, place], ids, None, _entries())
     assert {v.code for v in found} == {ENTRY_ROWS_CODE, REWRITE_LOSES_HELD_VALUE_CODE}

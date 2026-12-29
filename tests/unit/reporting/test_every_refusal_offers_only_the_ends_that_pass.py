@@ -522,11 +522,6 @@ _UNKEPT = (
 )
 _DENIAL = "each denial in it followed at once by the entry it rests on, one shown for it"
 _LEFT_OUT = "If no answer for it passes the checks, it is left out of the report"
-# The same for a sentence of a field answered whole that no line of the ledger holds.
-_WHOLE_OUT = (
-    f"{_LEFT_OUT}, unless only its quote is refused and a section 5 statement or a fact says the "
-    "same, or it is a cell of values alone the entries it cites hold"
-)
 _DASH = 'a cell left with no sentence prints "-"'
 _NOT_PRINTED = "a bullet left with no sentence is not printed"
 _CELL_IS = "communications.1.encryption is a table cell, every sentence of which is answered"
@@ -578,7 +573,7 @@ TABLE: dict[str, list[str]] = {
         "agreement.unknown_source at sentences.0.sources: row 1 names executive_summary as "
         "what states otherwise than communications.1.encryption, but only the facts, the "
         "section 5 passages and the debate rounds listed are sources. Name the sources by "
-        f"their ids. {_CELL_IS}: {_WHOLE}. {_WHOLE_OUT}; {_DASH}.",
+        f"their ids. {_CELL_IS}: {_WHOLE}. {_LEFT_OUT}, and {_DASH}.",
     ],
     "cell | rewrite, no source | -": [
         "agreement.unknown_source at sentences.0.sources: row 1 names no source. Name the ids "
@@ -586,7 +581,7 @@ TABLE: dict[str, list[str]] = {
         "sentence no source speaks of, or leaving one out, give the reason.",
         "agreement.rewrite_ungrounded at sentences.0.rewrite: row 1: the rewrite cites none of "
         "the ids its sources cite, and sources that cite none ground no rewrite. Cite the "
-        f"entry a source rests on, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_WHOLE_OUT}; "
+        f"entry a source rests on, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_LEFT_OUT}, and "
         f"{_DASH}.",
     ],
     "cell | rewrite, citing an entry not shown | -": [
@@ -596,20 +591,20 @@ TABLE: dict[str, list[str]] = {
         "agreement.rewrite_ungrounded at sentences.0.rewrite: row 1: the rewrite cites none of "
         "the ids its sources cite. Cite the entry a source rests on, or keep the sentence.",
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN} {_CELL_IS}: "
-        f"{_WHOLE}. {_WHOLE_OUT}; {_DASH}.",
+        f"{_WHOLE}. {_LEFT_OUT}, and {_DASH}.",
     ],
     "cell | rewrite, saying a redone call failed | -": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
         "communications.1.encryption: the rewrite still says a call failed or a reading could "
         "not be made, but a later call redid it (ev_0101 by ev_0107). Cite ev_0107 and say "
-        f"what it answered, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_WHOLE_OUT}; "
+        f"what it answered, or keep the sentence. {_CELL_IS}: {_WHOLE}. {_LEFT_OUT}, and "
         f"{_DASH}.",
     ],
     "cell | rewrite, a count the ledger does not hold | -": [
         "agreement.failure_count at sentences.0.rewrite: row 1: communications.1.encryption "
         "gives failed calls a number the ledger's count (calls.1: 1 failed, 1 of them redone, "
         f"0 not redone) does not. State the ledger's count, or no number. {_CELL_IS}: {_WHOLE}. "
-        f"{_WHOLE_OUT}; {_DASH}.",
+        f"{_LEFT_OUT}, and {_DASH}.",
     ],
     "cell | rewrite, calling listed code not read | -": [
         "agreement.unread_standing at sentences.0.rewrite: communications.1.encryption: the "
@@ -621,7 +616,7 @@ TABLE: dict[str, list[str]] = {
         "report.absence_contradicts_ledger at sentences.0.rewrite: row 1: The text says 0x5a10 "
         "was not read ('The routine at 0x5a10 was not read [ev_0107].'); ev_0107 "
         "(lift_routine) holds it in this run. State what that entry shows, or say exactly what "
-        f"is absent. {_CELL_IS}: {_WHOLE}. {_WHOLE_OUT}; {_DASH}.",
+        f"is absent. {_CELL_IS}: {_WHOLE}. {_LEFT_OUT}, and {_DASH}.",
     ],
     "cell | rows naming no sentence of it | -": [
         "agreement.sentence_not_found at sentences.0.sentence: row 1: the sentence does not "
@@ -634,14 +629,14 @@ TABLE: dict[str, list[str]] = {
         "stand in communications.1.encryption as copied. Copy the whole sentence as the passage "
         "writes it; it must stand there once.",
         f"agreement.held_unlisted at [communications.1.encryption]: {_CELL_IS}, and no row "
-        f"lists this sentence: 'Not established.'. List it: {_WHOLE}. {_WHOLE_OUT}; {_DASH}. "
+        f"lists this sentence: 'Not established.'. List it: {_WHOLE}. {_LEFT_OUT}, and {_DASH}. "
         f"{_EVERY_ROW}",
     ],
     "bullet | drop, naming a passage as its source | not printed": [
         "agreement.unknown_source at sentences.0.sources: row 1 names executive_summary as "
         "what states otherwise than capability_summary.1, but only the facts, the section 5 "
         "passages and the debate rounds listed are sources. Name the sources by their ids. "
-        f"{_BULLET_IS}: {_WHOLE}. {_WHOLE_OUT}; {_NOT_PRINTED}.",
+        f"{_BULLET_IS}: {_WHOLE}. {_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "bullet | rewrite, no source | not printed": [
         "agreement.unknown_source at sentences.0.sources: row 1 names no source. Name the ids "
@@ -652,8 +647,8 @@ TABLE: dict[str, list[str]] = {
         "sentence.",
         "agreement.rewrite_ungrounded at sentences.0.rewrite: row 1: the rewrite cites none of "
         "the ids its sources cite, and sources that cite none ground no rewrite. Cite the "
-        f"entry a source rests on, or keep the sentence. {_BULLET_IS}: {_WHOLE}. {_WHOLE_OUT}; "
-        f"{_NOT_PRINTED}.",
+        f"entry a source rests on, or keep the sentence. {_BULLET_IS}: {_WHOLE}. {_LEFT_OUT}, "
+        f"and {_NOT_PRINTED}.",
     ],
     "bullet | rewrite, citing an entry not shown | not printed": [
         "agreement.rewrite_cites_elsewhere at sentences.0.rewrite: row 1: the rewrite cites "
@@ -665,7 +660,7 @@ TABLE: dict[str, list[str]] = {
         "agreement.rewrite_ungrounded at sentences.0.rewrite: row 1: the rewrite cites none of "
         "the ids its sources cite. Cite the entry a source rests on, or keep the sentence.",
         f"report.citation_not_evidence at sentences.0.rewrite: {_NOT_SHOWN} {_BULLET_IS}: "
-        f"{_WHOLE}. {_WHOLE_OUT}; {_NOT_PRINTED}.",
+        f"{_WHOLE}. {_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "bullet | rewrite, saying a redone call failed | not printed": [
         "agreement.failure_redone at sentences.0.rewrite: row 1: the rewrite of "
@@ -674,13 +669,13 @@ TABLE: dict[str, list[str]] = {
         "answered, or keep the sentence.",
         "agreement.rewrite_drops_citation at sentences.0.rewrite: row 1: the sentence cites "
         "ev_0107, which the rewrite does not. Keep every id the sentence cites, or keep the "
-        f"sentence. {_BULLET_IS}: {_WHOLE}. {_WHOLE_OUT}; {_NOT_PRINTED}.",
+        f"sentence. {_BULLET_IS}: {_WHOLE}. {_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "bullet | rewrite, a count the ledger does not hold | not printed": [
         "agreement.failure_count at sentences.0.rewrite: row 1: capability_summary.1 gives "
         "failed calls a number the ledger's count (calls.1: 1 failed, 1 of them redone, 0 not "
         f"redone) does not. State the ledger's count, or no number. {_BULLET_IS}: {_WHOLE}. "
-        f"{_WHOLE_OUT}; {_NOT_PRINTED}.",
+        f"{_LEFT_OUT}, and {_NOT_PRINTED}.",
     ],
     "bullet | rows naming no sentence of it | not printed": [
         "agreement.sentence_not_found at sentences.0.sentence: row 1: the sentence does not "
@@ -694,7 +689,7 @@ TABLE: dict[str, list[str]] = {
         "it; it must stand there once.",
         f"agreement.held_unlisted at [capability_summary.1]: {_BULLET_IS}, and no row lists "
         f"this sentence: 'The sample resolves a host mode [ev_0107].'. List it: {_WHOLE}. "
-        f"{_WHOLE_OUT}; {_NOT_PRINTED}. {_EVERY_ROW}",
+        f"{_LEFT_OUT}, and {_NOT_PRINTED}. {_EVERY_ROW}",
     ],
     "held cell | keep, no source, a reason | -": [
         "agreement.keep_unquoted at sentences.0.sources: row 1: communications.1.encryption "

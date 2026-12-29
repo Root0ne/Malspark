@@ -13,10 +13,10 @@ say when to ask and what to show (``section_agreement``):
 - :func:`stated_values` gives those a text writes outside what it denies, names in
   capitals or with an underscore among them, and :func:`new_hedge` says whether a rewrite is
   less sure than its sentence;
-- :func:`called_unshown` gives the values a rewrite takes out by calling them, or the noun they
-  stand under, not shown;
-- :func:`says_the_same` says whether one statement says what a sentence says, and
-  :func:`only_values` whether a cell states values and no act;
+- :func:`called_unshown` gives the values a rewrite takes out by calling them, or the noun the
+  sentence calls them by, not shown;
+- :func:`only_values` says whether a cell states values and no act, and :func:`value_held`
+  whether an entry holds one;
 - :class:`HeldValues` says which values are too common to pick a row by;
 - :func:`held_rows` gives the rows of an entry that hold a value, and :func:`entry_shown`
   what a question shows of an entry, each row cut round the value.
@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -127,7 +127,7 @@ def stated_values(text: str) -> list[str]:
     for part in denied_parts(plain):
         found = plain.find(part[:_PART_READ], at)
         at = max(found, at)
-        denied.append(_subject_before(plain, found, part) + part)
+        denied.append(plain[_subject_start(plain, found, part) : max(found, 0)] + part)
     return list(_values_in(plain) - _values_in("\n".join(denied)))
 
 
@@ -138,7 +138,7 @@ _CITATIONS = re.compile(r"\[(?:[\s,;]*\bev_\w+)+[\s,;]*\]|\bev_\w+", re.IGNORECA
 # listings", never "is not shown as executed", "was not seen running".
 _RECORD = (
     r"(?:in|by|from|among)\s+(?:[\w'-]+\s+){0,3}?"
-    r"(?:listings?|entry|entries|strings?|code|records?|rows?|evidence|outputs?|answers?)\b"
+    r"(?:listings?|entry|entries|strings?|code|rows?|evidence|outputs?|answers?)\b"
 )
 _CLAUSE_ENDS = r"\s*(?:$|[.,;:)])"
 _UNSHOWN = (
@@ -151,16 +151,17 @@ _NOT_SHOWN = re.compile(
     rf"|(?:^|\s)(?:no|none\s+of|neither)\s+(?P<none>[^.;]{{1,300}}?)\s+{_COPULA}\s+{_UNSHOWN}",
     re.IGNORECASE | re.DOTALL,
 )
-# The nouns every named value is an instance of. Any other noun is one only where the sentence
-# writes it beside the value ("the trigger ONLOGON").
+# The nouns a value is called by without a determiner before them ("values A and B").
 _NAMING = frozenset({"name", "value", "setting"})
-_PHRASE_WORD = re.compile(r"[\w$%.\\:/-]+")
-# What opens or qualifies a noun and names nothing.
-_DETERMINERS = frozenset(
-    "the a an its their this that these those any such exact actual stored own and or".split()
-)
-# The words read on either side of a value for the noun it stands under.
-_BESIDE = 2
+# What opens a noun, what may stand between the two, and each other word of a denied subject
+# that names nothing.
+_OPENING = frozenset("the a an its their each every any such no".split())
+_BETWEEN = frozenset("exact actual stored own".split())
+_NAMELESS = _OPENING | _BETWEEN | frozenset("this that these those and or".split())
+# One piece of a sentence: a bracket, a mark of a list, or a word with the marks inside it.
+_PIECE = re.compile(r"[()]|[,;/]|[^\s()\[\]{}\"'`“”‘’,;/]+")
+_JOINS = frozenset({",", "/", "and", "or", "&"})
+_ATOM = re.compile(r"[\w-]+")
 
 
 def _singular(word: str) -> str:
@@ -173,101 +174,146 @@ def called_unshown(sentence: str, rewrite: str) -> list[str]:
 
     Read are the clauses the rewrite newly denies in the words of :data:`_NOT_SHOWN`, whose
     subject is the value itself ("ONLOGON is not shown", "the settings (A, B) are not
-    confirmed in the listings") or a noun it is an instance of ("the value names are not
-    shown", "no account is named"). A denial of what was done with a value, of an entry made
-    or of anything seen in a run is none, nor is one in other words; and a value the rewrite
-    writes elsewhere is not taken out."""
+    confirmed in the listings") or the noun the sentence calls it by (:func:`_called`: "the
+    value names are not shown" of "writes the values A and B"). A denial of what was done with
+    a value, of an entry made, of another thing or of anything seen in a run is none, nor is
+    one in other words; and a value the rewrite writes elsewhere is not taken out."""
     sentence, rewrite = (_CITATIONS.sub(" ", _unescaped(text)) for text in (sentence, rewrite))
-    stated = stated_values(sentence)
-    out: list[str] = []
-    # The clauses and the values taken out, removed once each at the end: linear in the text.
-    clauses: dict[str, None] = {}
-    subjects: dict[str, None] = {}
-    at = 0
-    for part in new_denials(sentence, rewrite) if stated else ():
+    stated = {value.lower(): value for value in stated_values(sentence)}
+    if not stated:
+        return []
+    called = _called(sentence, stated)
+    said = {_singular(word) for word in re.findall(r"[^\W_]+", sentence)}
+    out: dict[str, None] = {}
+    taken: set[str] = set()
+    # What the rewrite writes beside the clauses whose subject is a value itself.
+    rest: list[str] = []
+    at = after = 0
+    for part in new_denials(sentence, rewrite):
         begin = rewrite.find(part[:_PART_READ], at)
         if begin < 0:
             continue
-        at = begin
-        before = _subject_before(rewrite, begin, part)
+        at = begin + 1
         # The clause as it stands: a bracket of its subject or behind it is read apart.
-        clause = before + rewrite[begin : begin + len(part) + _BRACKET_REACH].split(";")[0]
-        bracketed = " ".join(_BRACKET.findall(clause))
+        start, end = _subject_start(rewrite, begin, part), begin + len(part)
+        clause = rewrite[start:begin] + rewrite[begin : end + _BRACKET_REACH].split(";")[0]
         found = _NOT_SHOWN.search(" ".join(_BRACKET.sub(" ", clause).split()))
         if found is None or _OBSERVATION_FRAME.search(part):
             continue
-        subject = _own_phrase(found.group("subject") or found.group("none") or "")
-        here = [
-            v
-            for v in stated
-            if _stands_in(v, f"{subject} {bracketed}") and _is_the_subject(v, subject, sentence)
-        ]
-        named = here or [v for v in stated if _instance_of(v, subject, sentence)]
-        out.extend(v for v in named if v not in out)
-        if here:
-            clauses[before + part] = None
-            subjects.update(dict.fromkeys(here))
-    rest = rewrite
-    for clause in clauses:
-        rest = rest.replace(clause, " ")
-    for value in subjects:
-        rest = re.sub(rf"\([^()]*{re.escape(value)}[^()]*\)", " ", rest)
-    return [value for value in out if not _stands_in(value, rest)]
+        phrase = _pieces(_own_phrase(found.group("subject") or found.group("none") or ""))
+        own = [_singular(p) for p in phrase if p not in stated and p not in _NAMELESS]
+        noun = own[-1] if own else ""
+        inside = [stated[p] for p in phrase if p in stated]
+        listed = [stated[p] for b in _BRACKET.findall(clause) for p in _pieces(b) if p in stated]
+        if inside or listed:
+            # "The stored ONLOGON setting", never "the ONLOGON run" nor "its output file name".
+            here = [
+                value
+                for value in (*(inside if len(own) < 2 else ()), *listed)
+                if noun in ("", *_NAMING) or value in called.get(noun, ())
+            ]
+            out.update(dict.fromkeys(here))
+            if here:
+                rest.append(rewrite[after : max(start, after)])
+                after = max(end, after)
+            continue
+        if noun == "name" and len(own) > 1:
+            # "The Run value names": the names of what the sentence calls so.
+            noun = own[-2]
+        # A word the sentence does not hold speaks of another thing ("the backup trigger").
+        if noun not in taken and all(word in said for word in own if word != "name"):
+            taken.add(noun)
+            out.update(called.get(noun, {}))
+    written = _whole_in(" ".join([*rest, rewrite[after:]]))
+    return [value for value in out if not written(value)]
 
 
 _BRACKET = re.compile(r"\([^()]{0,300}\)")
 _BRACKET_REACH = 40
 
 
-def _stands_in(value: str, text: str) -> bool:
-    """Whether ``text`` writes ``value`` whole, in any case."""
-    return re.search(rf"(?<![\w-]){re.escape(value)}(?![\w-])", text, re.IGNORECASE) is not None
+def _pieces(text: str) -> list[str]:
+    """The words and values of ``text``, lowered, without the mark that ends each."""
+    return [p.rstrip(".:!?-").lower() for p in _PIECE.findall(text) if _ATOM.search(p)]
+
+
+def _called(sentence: str, stated: Mapping[str, str]) -> dict[str, dict[str, None]]:
+    """The values of ``stated`` under each noun ``sentence`` calls them by, in order.
+
+    A noun right before a value, before the list it stands in or before a bracket holding it,
+    with a determiner of its own ("the trigger ONLOGON") or one of :data:`_NAMING` ("values A
+    (x) and B"); and one of those right behind it ("the ONLOGON setting"). A verb is no noun:
+    "writes A" calls A by none. One pass."""
+    out: dict[str, dict[str, None]] = {}
+    noun = last = value = ""
+    opened = False
+    # The brackets open behind a value: what stands in them is said of it, not listed with it.
+    behind = 0
+    for piece in _PIECE.findall(sentence):
+        word = piece.rstrip(".:!?-").lower()
+        if behind or (piece == "(" and last != "noun"):
+            behind += {"(": 1, ")": -1}.get(piece, 0)
+        elif piece == "(" or (word in _JOINS and last in ("value", "join")):
+            last = "join"
+        elif word in stated:
+            value = stated[word]
+            if noun:
+                out.setdefault(noun, {})[value] = None
+            last = "value"
+        elif opened and word in _BETWEEN:
+            continue
+        else:
+            named = _singular(word)
+            if last == "value" and named in _NAMING:
+                out.setdefault(named, {})[value] = None
+                noun = last = ""
+            else:
+                noun = named if word and (opened or named in _NAMING) else ""
+                last = "noun" if noun else ""
+        if piece[-1] in ".!?":
+            noun = last = ""
+        opened = word in _OPENING
+    return out
+
+
+def _whole_in(text: str) -> Callable[[str], bool]:
+    """Whether ``text``, read once, writes a value whole, in any case."""
+    low = text.lower()
+    places: dict[str, list[int]] = {}
+    for atom in _ATOM.finditer(low):
+        places.setdefault(atom.group(0), []).append(atom.start())
+
+    def holds(value: str) -> bool:
+        value = value.lower()
+        # Looked for at its rarest part.
+        rarest = min(_ATOM.finditer(value), key=lambda a: len(places.get(a.group(0), ())))
+        for place in places.get(rarest.group(0), ()):
+            begin = place - rarest.start()
+            end = begin + len(value)
+            if (
+                begin >= 0
+                and low.startswith(value, begin)
+                and not _ATOM.match(low[max(begin - 1, 0) : begin])
+                and not _ATOM.match(low[end : end + 1])
+            ):
+                return True
+        return False
+
+    return holds
 
 
 _NEW_SUBJECT = re.compile(r",\s|\b(?:and|but|so|while|though|that)\s+(?=(?:the|its|no)\b)")
 
 
 def _own_phrase(subject: str) -> str:
-    """The noun phrase a clause denies something of: what stands before its first preposition
-    ("the names" of "the names of the values"), behind its last join of clauses."""
+    """The noun phrase a clause denies something of: what stands before its first preposition,
+    behind its last join of clauses; "the names of the values" is "the values name"."""
     words = _NEW_SUBJECT.split(subject)[-1].split()
-    end = next((n for n, w in enumerate(words) if n and w.lower() in PREPOSITIONS), len(words))
-    return " ".join(words[:end])
-
-
-def _is_the_subject(value: str, subject: str, sentence: str) -> bool:
-    """Whether ``subject``, which writes ``value`` or a bracket holding it, is the value itself
-    or a noun it is an instance of, and nothing done with it ("the ONLOGON execution")."""
-    own = _own_words(re.sub(re.escape(value), " ", subject, flags=re.IGNORECASE))
-    return not own or _singular(own[-1]) in _NAMING or _beside(value, own[-1], sentence)
-
-
-def _own_words(subject: str) -> list[str]:
-    return [w for w in _PHRASE_WORD.findall(subject) if w.lower() not in _DETERMINERS]
-
-
-def _instance_of(value: str, subject: str, sentence: str) -> bool:
-    """Whether the head noun of ``subject`` is one ``value`` is an instance of in ``sentence``."""
-    words = _own_words(subject)
-    if not words:
-        return False
-    said = {_singular(w) for w in re.findall(r"[^\W_]+", sentence)}
-    *own, head = (_singular(w) for w in words)
-    if head in _NAMING:
-        # "The Run value names": each other word is of what the sentence speaks of.
-        return all(word in _NAMING or word in said for word in own)
-    return _beside(value, head, sentence)
-
-
-def _beside(value: str, noun: str, sentence: str) -> bool:
-    """Whether ``sentence`` writes ``noun`` right beside ``value`` ("the trigger ONLOGON")."""
-    noun = _singular(noun)
-    for match in re.finditer(rf"(?<![\w-]){re.escape(value)}(?![\w-])", sentence):
-        before = _PHRASE_WORD.findall(sentence[max(match.start() - _PART_READ, 0) : match.start()])
-        after = _PHRASE_WORD.findall(sentence[match.end() : match.end() + _PART_READ])
-        if noun in {_singular(w) for w in (*before[-_BESIDE:], *after[:1])}:
-            return True
-    return False
+    ends = [n for n, word in enumerate(words) if n and word.lower() in PREPOSITIONS]
+    first, second = [*ends, len(words), len(words)][:2]
+    if words[first : first + 1] == ["of"] and _singular(words[first - 1]) == "name":
+        return " ".join([*words[first + 1 : second], "name"])
+    return " ".join(words[:first])
 
 
 # How much of a denied clause finds its place, and how far back its subject is read.
@@ -289,37 +335,20 @@ def _values_in(text: str) -> Counter[str]:
     return named
 
 
-def _subject_before(text: str, at: int, part: str) -> str:
-    """The subject a bracket parts from the denied clause at ``at`` ("the settings (A, B)"
-    of "are not confirmed"), ``""`` where the clause has its own."""
-    before = text[max(at - _SUBJECT_REACH, 0) : max(at, 0)].rstrip()
+def _subject_start(text: str, at: int, part: str) -> int:
+    """Where the subject begins that a bracket parts from the denied clause at ``at`` ("the
+    settings (A, B)" of "are not confirmed"); ``at`` where the clause has its own."""
+    at = max(at, 0)
+    begin = max(at - _SUBJECT_REACH, 0)
+    before = text[begin:at].rstrip()
     if not before.endswith(")") or _PREDICATE.match(part) is None:
-        return ""
+        return at
     opened = max(before.rfind("("), 0)
-    begin = max(before.rfind(mark, 0, opened) for mark in (";", ",", ". "))
-    return before[begin + 1 :] + " "
-
-
-# The condition a clause opens on, which denies nothing of what follows.
-_CONDITION = re.compile(r"^\W*(?:and\s+|but\s+)?without\b", re.IGNORECASE)
-
-
-def affirms(text: str, denied: str) -> bool:
-    """Whether a sentence of ``text`` says, denying nothing, what the clause ``denied``
-    denies: it holds half of that clause's words, two at least."""
-    if not carries_negation(_CONDITION.sub("", denied, count=1)):
-        # "Without arguments it showed A": a condition, and what follows is said.
-        return False
-    words = content_words(denied)
-    least = max(2, (len(words) + 1) // 2)
-    return any(
-        not carries_negation(said) and said_of(said).count(words) >= least
-        for said in _STATEMENT_END.split(text)
-    )
+    return begin + max(before.rfind(mark, 0, opened) for mark in (";", ",", ". ")) + 1
 
 
 # ---------------------------------------------------------------------------
-# The same said, and a cell of values
+# A cell of values
 # ---------------------------------------------------------------------------
 
 # One token of a sentence: a quoted text, or what stands between two spaces.
@@ -327,22 +356,7 @@ _TOKEN = re.compile(
     r"""["“](?P<q>[^"“”\n]{1,400})["”]|`(?P<b>[^`\n]{1,400})`|(?<!\w)'(?P<s>[^'\n]{1,400})'(?!\w)|\S+"""
 )
 _NUMBER = re.compile(r"0x[0-9a-f]+|\d[\d,]*", re.IGNORECASE)
-# What sets a statement under a condition or makes it an aim.
-_CONDITIONAL = re.compile(
-    r"\b(?:would|can|if|unless|until|only|attempt(?:s|ed)?|tr(?:y|ies|ied)|intend(?:s|ed)?"
-    r"|designed|whether)\b",
-    re.IGNORECASE,
-)
-_ALL = re.compile(r"\b(?:all|every|each|always|only)\b", re.IGNORECASE)
-# The fewest words of a sentence without a value that say what it speaks of.
-_WORDS_ALONE = 3
-# The words whose follower is what was done, whatever its ending ("was run", "to send").
-_BEFORE_AN_ACT = frozenset(
-    "is are was were be been being to can may could will would does do did not and then has have "
-    "had it that which".split()
-)
-# The words that join a clause to its noun and say nothing themselves.
-_RELATIVES = frozenset({"which", "who", "whom", "whose"})
+# A word with a verb's ending.
 _INFLECTED = re.compile(r"(?:[^su]s|ed|ing|en)$")
 
 
@@ -382,68 +396,6 @@ def _as_number(value: str) -> int | None:
 
 
 _NUMBER_LENGTH = 40
-
-
-def _place_of(value: str, text: str, numbers: dict[int, int]) -> int:
-    """Where ``text`` first writes ``value`` whole, a number in any of its spellings; -1."""
-    number = _as_number(value)
-    if number is not None:
-        return numbers.get(number, -1)
-    found = re.search(
-        rf"(?<![\w\\/@.$%-]){re.escape(value)}(?![\w\\/@$%-]|[.:]\w)", text, re.IGNORECASE
-    )
-    return found.start() if found else -1
-
-
-def says_the_same(sentence: str, statement: str, generic: Collection[str] = ()) -> bool:
-    """Whether one ``statement`` says what ``sentence`` says, as sure of it at least.
-
-    It writes every value of the sentence (:func:`checkable_values`) whole and in the
-    sentence's order, and every other word of it but those of ``generic``, of which none it
-    lacks says what was done (one with a verb's ending, or behind an auxiliary): with half of
-    them alone, "deletes the shadow copies" would be borne out by "deletes the old copies".
-    Neither denies what the other does not, and the statement sets no condition, no doubt and
-    no smaller scope the sentence leaves out."""
-    sentence, statement = (
-        " ".join(_CITATIONS.sub(" ", _unescaped(text)).split()) for text in (sentence, statement)
-    )
-    if (
-        new_hedge(sentence, statement)
-        or (_CONDITIONAL.search(statement) and not _CONDITIONAL.search(sentence))
-        or (_ALL.search(sentence) and not _ALL.search(statement))
-        or carries_negation(sentence) != carries_negation(statement)
-        or new_denials(sentence, statement)
-        or new_denials(statement, sentence)
-    ):
-        return False
-    values = checkable_values(sentence)
-    numbers: dict[int, int] = {}
-    for match in re.finditer(
-        r"(?<![\w.])(?:0x[0-9a-fA-F]+|\d[\d,]*|[A-Za-z]+)(?![\w]|\.\d)", statement
-    ):
-        number = _as_number(match.group(0).rstrip(","))
-        if number is not None:
-            numbers.setdefault(number, match.start())
-    places = [_place_of(value, statement, numbers) for value in values]
-    if min(places, default=0) < 0 or places != sorted(places):
-        return False
-    plain = sentence
-    for value in sorted(values, key=len, reverse=True):
-        plain = plain.replace(value, " ")
-    words = content_words(plain) - _RELATIVES
-    held = said_of(statement)
-    missing = {word for word in words if not held.holds(word)}
-    own = (words - frozenset(generic)) or words
-    if not values and len(own) < _WORDS_ALONE:
-        # "None imported.": it says of what only where it stands.
-        return False
-    if own & missing:
-        return False
-    tokens = [w.lower().strip(".,;:!?()[]'\"") for w in plain.split()]
-    return not any(
-        word in missing and (_INFLECTED.search(word) or (n and tokens[n - 1] in _BEFORE_AN_ACT))
-        for n, word in enumerate(tokens)
-    )
 
 
 def only_values(cell: str) -> bool:
