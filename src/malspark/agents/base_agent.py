@@ -11348,8 +11348,10 @@ class BaseAnalyst(BudgetMeter, ABC):
             self._last_answer_cut = cut
             self._last_answer_ended = ended
         asked = getattr(self, "_last_request_sent", None) != sent_before
-        if asked:
-            setattr(self, asked_mark, job)
+        if asked and again:
+            self._own_question_again_job = job
+        elif asked:
+            self._own_question_asked_job = job
         filed = [
             r
             for r in list(getattr(container, "detonation_requests", ()) or ())[filed_before:]
