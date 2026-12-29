@@ -769,6 +769,10 @@ DYNAMIC_SETATTR: dict[str, str] = {
         "the place of one model-written statement, handed to the caller that asked its writer "
         "about it; the module writes nothing of its own accord"
     ),
+    "reporting/statement_round.py": (
+        "every field put back to the copy taken before the round, where writing its answers "
+        "failed; no text but the report's own"
+    ),
     "agents/judge_postprocess.py": "a STIX object's property, not a report field",
     "agents/delegation.py": "a callee's attribute, not a report field",
     "core/config.py": "a settings attribute, not a report field",
