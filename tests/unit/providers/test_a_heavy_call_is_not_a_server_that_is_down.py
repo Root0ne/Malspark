@@ -23,6 +23,7 @@ from mcp.types import CONNECTION_CLOSED, ErrorData
 
 from malspark.agents import mcp_client
 from malspark.agents.mcp_client import MCPLangChainToolkit
+from malspark.providers import server_guard
 from malspark.providers.server_guard import ServerGuard, guarded_http
 from malspark.providers.static.ghidra.http_client import LISTING_PATH, GhidraHTTPClient
 from malspark.tools.errors import SERVER_RESTING, TIMEOUT, error_parts
@@ -52,6 +53,7 @@ class _Http:
 
     def __init__(self, guard: ServerGuard | None, *, up: bool = True) -> None:
         self.up = up
+        self.heavy = True
         self.asked: list[str] = []
         self.on_look: Callable[[], Any] | None = None
         self.client = GhidraHTTPClient(base_url="http://code.invalid", guard=guard)
@@ -61,7 +63,7 @@ class _Http:
         self.asked.append(path)
         if path == LISTING_PATH and self.on_look is not None:
             await self.on_look()
-        if not self.up or path == f"/{HEAVY}":
+        if not self.up or (self.heavy and path == f"/{HEAVY}"):
             raise httpx.ReadTimeout("", request=request)
         return httpx.Response(200, text="{}")
 
@@ -83,6 +85,7 @@ class _Mcp:
 
     def __init__(self, guard: ServerGuard | None, *, up: bool = True) -> None:
         self.up = up
+        self.heavy = True
         self.asked: list[str] = []
         self.on_look: Callable[[], Any] | None = None
         self.toolkit = MCPLangChainToolkit(guard=guard)
@@ -90,7 +93,7 @@ class _Mcp:
 
     async def call_tool(self, name: str, arguments: dict[str, Any], **_: Any) -> Any:
         self.asked.append(name)
-        if not self.up or name == HEAVY:
+        if not self.up or (self.heavy and name == HEAVY):
             raise McpError(ErrorData(code=408, message="Timed out. Waited 330.0 seconds."))
         return SimpleNamespace(isError=False, content=[SimpleNamespace(text="{}")])
 
@@ -282,12 +285,79 @@ def test_the_answer_says_the_server_is_up_and_what_can_be_done(transport: Any) -
 
     said = answer["detail"]
     assert "his call was not finished" in said
-    assert "the server is up and answers other calls. What was asked for can be read in " in said
-    assert "smaller parts where the tools allow it. " in said
+    assert "the server is up: it answered a short request just after. What was asked for " in said
+    assert "can be read in smaller parts where the tools allow it. " in said
     longer = "With timeout=300 the call is waited for up to 330 s."
     assert said.endswith(
         longer if transport is _Http else "One call is given no longer time than that."
     )
+
+
+@BOTH
+def test_the_answer_says_how_many_calls_in_a_row_were_not_finished(transport: Any) -> None:
+    guard, _clock = _guard()
+    server = transport(guard)
+
+    async def main() -> list[str]:
+        said = [await server.call(t) for t in (HEAVY, HEAVY, "list_callees", HEAVY)]
+        server.heavy = False
+        await server.call(HEAVY)
+        server.heavy = True
+        return [*said, await server.call(HEAVY)]
+
+    first, second, _other, third, after_an_answer = asyncio.run(main())
+
+    in_a_row = "calls of this tool in a row in this job were not finished in their time. What was"
+    assert f"just after; 2 {in_a_row}" in second
+    # A call of another tool is not one of the row; one of this tool that is answered ends it.
+    assert f"just after; 3 {in_a_row}" in third
+    assert "in a row" not in first + after_an_answer
+    assert server.sent(HEAVY) == 5
+
+
+@BOTH
+def test_a_look_not_answered_ends_the_row(transport: Any) -> None:
+    guard, _clock = _guard()
+    server = transport(guard)
+
+    async def main() -> str:
+        await server.call(HEAVY)
+        server.up = False
+        await server.call(HEAVY)
+        server.up = True
+        return str(await server.call(HEAVY))
+
+    assert "in a row" not in asyncio.run(main())
+
+
+def test_the_look_on_one_connection_does_not_answer_for_another() -> None:
+    guard, _clock = _guard(failures_to_open=1)
+    alive, dead = _Mcp(guard), _Mcp(guard, up=False)
+
+    async def main() -> tuple[str, str]:
+        looking = asyncio.Event()
+        other_done = asyncio.Event()
+
+        async def slow() -> None:
+            looking.set()
+            await other_done.wait()
+
+        alive.on_look = slow
+        first = asyncio.ensure_future(alive.call(HEAVY))
+        await looking.wait()
+        second = asyncio.ensure_future(dead.call(HEAVY))
+        for _ in range(200):
+            await asyncio.sleep(0)
+        rests.append(guard.rests_begun)
+        other_done.set()
+        return await first, await second
+
+    rests: list[int] = []
+    first, second = asyncio.run(main())
+
+    assert (alive.looks, dead.looks, rests) == (1, 1, [1])
+    assert "the server is up" in first
+    assert "the server is up" not in second
 
 
 def test_a_long_running_call_past_its_deadline_ends_the_rest_it_tried() -> None:
@@ -348,3 +418,31 @@ class TestAWalkOutsideALoop:
         with pytest.raises(KeyboardInterrupt), guard.held("t", ended):
             raise httpx.ReadTimeout("")
         assert guard.rests_begun == 1
+
+    @pytest.mark.parametrize(("held", "found"), [("status", False), ("body", True)])
+    def test_an_answer_that_comes_byte_by_byte_does_not_hold_the_look(
+        self, held: str, found: bool, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(server_guard, "LOOK_SECONDS", 0.5)
+        release, over = threading.Event(), threading.Event()
+
+        def wait() -> None:
+            release.wait(10)
+            over.set()
+
+        def body() -> Any:
+            wait()
+            yield b"{}"
+
+        def handler(_request: httpx.Request) -> httpx.Response:
+            if held == "status":
+                wait()
+                return httpx.Response(200)
+            return httpx.Response(200, content=body())
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as raw:
+            answered = server_guard._answers_http(raw, "http://code.invalid/listing")
+            still_held = not over.is_set()
+            release.set()
+
+        assert (answered, still_held) == (found, True)

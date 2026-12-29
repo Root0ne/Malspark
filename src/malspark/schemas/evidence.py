@@ -611,8 +611,8 @@ class LedgerEntry(BaseModel):
     args_repaired: bool = Field(
         default=False,
         description=(
-            "Whether the platform repaired the model's arguments before the call ran: closed off "
-            "ones that arrived cut off, or sent another value for one it could read "
+            "Whether the platform repaired the model's arguments: closed off ones that arrived "
+            "cut off, or put another value for one it could read "
             "(a number inside quotes, the job's own sample by another of its names)."
         ),
     )

@@ -32,10 +32,9 @@ from malspark.providers.server_guard import (
     CLIENT_METADATA_KEY,
     LOOK_SECONDS,
     NO_LONGER_TIME,
-    SMALLER_PARTS,
-    STILL_ANSWERS,
     client_token,
     transport_failure,
+    unfinished_said,
 )
 from malspark.tools.errors import SERVER_WORDS_LIMIT
 
@@ -226,21 +225,22 @@ def no_program_as_error(text: str, tool: str) -> str:
 
 
 def _not_in_time(
-    exc: httpx.ReadTimeout, waited: float, asked: CallTime | None, answers: bool | None = None
+    exc: httpx.ReadTimeout, waited: float, asked: CallTime | None, ran_out: int | None = None
 ) -> str:
     """What a call whose answer did not come in time is told: the time waited, and what to ask.
 
-    ``answers`` is what the look after it found: whether the server is up;
-    ``None`` where none was made.
+    ``ran_out`` is what the look after it found: how many calls of the tool in
+    a row ended so on a server that is up, 0 for one that did not answer the
+    look, ``None`` where none was made.
     """
     seconds = f"{waited:.{0 if waited >= 10 else 1}f} s"
     said = f"{type(exc).__name__}: no answer in {seconds}"
-    if answers is False or str(exc) == _LOOK_UNANSWERED:
+    if ran_out == 0 or str(exc) == _LOOK_UNANSWERED:
         return f"{said}; {_LOOK_UNANSWERED}."
     longer = asked.advice() if asked is not None else NO_LONGER_TIME
-    if answers:
-        said = f"{type(exc).__name__}: this call was not finished in {seconds}; {STILL_ANSWERS}"
-        return f"{said}. {SMALLER_PARTS} {longer}"
+    if ran_out:
+        said = f"{type(exc).__name__}: this call was not finished in {seconds}"
+        return f"{said}; {unfinished_said(ran_out)} {longer}"
     return f"{said}. {longer}"
 
 
@@ -469,7 +469,7 @@ class GhidraHTTPClient:
         on_failure: Any = None,
         asked: CallTime | None = None,
         on_life: Callable[[], None] | None = None,
-        still_there: Callable[[], Awaitable[bool]] | None = None,
+        still_there: Callable[[], Awaitable[int]] | None = None,
     ) -> str:
         """One request, as the answer a model reads; ``on_failure`` hears of a transport failure.
 
@@ -478,8 +478,9 @@ class GhidraHTTPClient:
         tells ``on_life`` each time the server is seen to answer, and an
         answer that did not come in time says what may be asked for.
         ``still_there`` is asked once when the call's time is over, where no
-        look has just gone unanswered: a server that answers it did not fail
-        the call, and ``on_failure`` hears nothing.
+        look has just gone unanswered, and gives the count :func:`_not_in_time`
+        reads: a server that answers it did not fail the call, and
+        ``on_failure`` hears nothing.
         """
         client = await self._get_http()
         wait = asked.wait() if asked is not None else 0.0
@@ -512,14 +513,14 @@ class GhidraHTTPClient:
             )
         except httpx.RequestError as exc:
             waited = time.monotonic() - began
-            answers: bool | None = None
+            ran_out: int | None = None
             if (
                 still_there is not None
                 and isinstance(exc, httpx.ReadTimeout)
                 and str(exc) != _LOOK_UNANSWERED
             ):
-                answers = await still_there()
-            if on_failure is not None and not answers:
+                ran_out = await still_there()
+            if on_failure is not None and not ran_out:
                 on_failure(exc)
             # An answer that did not come in time, or a pool with no connection
             # free, says nothing of whether the server is there; no connection does.
@@ -527,7 +528,7 @@ class GhidraHTTPClient:
                 self._not_heard(began)
             fields = {"type": type(exc).__name__, "path": path}
             if isinstance(exc, httpx.ReadTimeout):
-                fields["detail"] = _not_in_time(exc, waited, asked, answers)
+                fields["detail"] = _not_in_time(exc, waited, asked, ran_out)
             return tool_error_marker("request_failed", tool, **fields)
 
     async def _while_it_answers(
@@ -625,6 +626,13 @@ class GhidraHTTPClient:
             return str(refused)
         sent = False
         settled = False
+        ran_out = 0
+
+        async def still_there() -> int:
+            nonlocal ran_out
+            if await self._look():
+                ran_out = guard.ran_out(tool)
+            return ran_out
 
         def failed(exc: BaseException) -> None:
             nonlocal settled
@@ -657,7 +665,7 @@ class GhidraHTTPClient:
                     on_failure=failed,
                     asked=asked,
                     on_life=lives,
-                    still_there=self._look,
+                    still_there=still_there,
                 )
                 if not settled:
                     guard.answered()
@@ -674,6 +682,9 @@ class GhidraHTTPClient:
                 else:
                     guard.abandoned(trial=trial)
             raise
+        finally:
+            if sent and not ran_out:
+                guard.ended(tool)
 
     async def _call_endpoint(
         self,

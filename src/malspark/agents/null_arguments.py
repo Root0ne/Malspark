@@ -46,8 +46,7 @@ entry keeps the arguments as the model wrote them (``LedgerEntry.args_raw``).
 And it reads a number inside quotes of its own (``"\"0x10\""``), given for an
 argument whose schema takes a number, as that number (:func:`unquoted_numbers`).
 An argument that takes text alone keeps its quotes: they may be part of what
-is searched for. Each argument the platform repaired before the call was sent
-is named under the answer (:func:`repaired_notice`), and the ledger entry holds
+is searched for. Each argument the platform repaired is named under the answer (:func:`repaired_notice`), and the ledger entry holds
 the call as it was sent beside the arguments as the model wrote them
 (``LedgerEntry.args_repaired``, ``LedgerEntry.args_raw``).
 """
@@ -118,7 +117,7 @@ class Repair:
 
 # Why an argument was repaired, in the words its notice uses.
 QUOTED_NUMBER = "was read as the number inside its quotes"
-OWN_SAMPLE = "named this job's own sample, so the program this job opened from it was sent"
+OWN_SAMPLE = "named this job's own sample and was read as the program this job opened from it"
 
 
 @dataclass(frozen=True)
@@ -409,7 +408,9 @@ def _number_sent(text: str, taken: frozenset[Any]) -> Any:
         return text
     if "." in text:
         return float(text) if float in taken else None
-    return int(text, 16 if text[:2].lower() == "0x" else 10)
+    number = int(text, 16 if text[:2].lower() == "0x" else 10)
+    # As the validated call holds it: a float may not equal the integer written.
+    return number if int in taken else float(number)
 
 
 def unquoted_numbers(args: Any, model: Any) -> tuple[Any, tuple[Repair, ...]]:
@@ -454,7 +455,7 @@ def repaired_notice(repairs: Sequence[Repair]) -> str:
     )
     left = len(repairs) - _NAMES_LISTED
     more = f"; {left} more were repaired" if left > 0 else ""
-    return f"\n\nRepaired before the call was sent: {said}{more}."
+    return f"\n\nRepaired in this call: {said}{more}."
 
 
 def not_sent_notice(tool: str, unsent: Sequence[str], accepted: Sequence[str]) -> str:

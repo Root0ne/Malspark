@@ -467,7 +467,7 @@ export function entryNotes(entry: EvidenceEntry): string[] {
   if (entry.args_repaired) {
     notes.push(
       arrivedWhole(entry.args_raw)
-        ? "An argument of this call was repaired before it was sent; the arguments are also kept as the model wrote them."
+        ? "An argument of this call was repaired; the arguments are also kept as the model wrote them."
         : "The model's arguments arrived cut off and were closed before the call ran.",
     );
   } else if (entry.args_raw) {

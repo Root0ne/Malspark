@@ -74,9 +74,9 @@ describe("what a row says about how its answer was kept", () => {
     expect(entryNotes(entry({ args_raw: null }))).toEqual([]);
   });
 
-  it("says an argument sent as another value was repaired, and not that it arrived cut off", () => {
+  it("says an argument read as another value was repaired, and not that it arrived cut off", () => {
     const said = [
-      "An argument of this call was repaired before it was sent; the arguments are also kept as the model wrote them.",
+      "An argument of this call was repaired; the arguments are also kept as the model wrote them.",
     ];
     const quoted = JSON.stringify({ rva: '"0x10"' });
     expect(entryNotes(entry({ args_raw: quoted, args_repaired: true }))).toEqual(said);

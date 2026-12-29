@@ -25,7 +25,9 @@ from malspark.agents.evidence_recorder import (
 )
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.agents.null_arguments import unquoted_numbers
+from malspark.providers.server_guard import ServerGuard
 from malspark.schemas.evidence import EvidenceCounter
+from malspark.tools.errors import SERVER_RESTING
 
 EITHER = {"anyOf": [{"type": "integer"}, {"type": "string"}, {"type": "null"}], "default": None}
 SCHEMA = {
@@ -49,9 +51,11 @@ class _Session:
         return CallToolResult(content=[TextContent(type="text", text="ok")], isError=False)
 
 
-def _recorded(repairs: ArgumentRepairs | None = None) -> tuple[Any, _Session, EvidenceRecorder]:
+def _recorded(
+    repairs: ArgumentRepairs | None = None, guard: ServerGuard | None = None
+) -> tuple[Any, _Session, EvidenceRecorder]:
     session = _Session()
-    toolkit = MCPLangChainToolkit(None)
+    toolkit = MCPLangChainToolkit(None, guard=guard)
     toolkit.session = session  # type: ignore[assignment]
     attached = toolkit._create_langchain_tool(
         SimpleNamespace(name="read", description="r", inputSchema=SCHEMA, annotations=None)
@@ -75,6 +79,8 @@ def _call(tool: Any, args: dict[str, Any]) -> str:
         ("length", '"0x20"', 32),
         ("length", '"-4"', -4),
         ("ratio", '"0.5"', 0.5),
+        ("ratio", '"0xfffff80001234567"', float(0xFFFFF80001234567)),
+        ("ratio", '"9007199254740993"', float(9007199254740993)),
     ],
 )
 def test_the_number_is_sent_and_the_repair_recorded(argument: str, written: str, sent: Any) -> None:
@@ -83,7 +89,8 @@ def test_the_number_is_sent_and_the_repair_recorded(argument: str, written: str,
     answer = _call(tool, {argument: written})
 
     assert session.calls == [{argument: sent}]
-    said = f"Repaired before the call was sent: `{argument}` was read as the number inside its"
+    assert type(session.calls[0][argument]) is type(sent)
+    said = f"Repaired in this call: `{argument}` was read as the number inside its"
     assert said in answer
     (entry,) = recorder.entries
     assert entry.args[argument] == sent
@@ -114,6 +121,20 @@ def test_an_argument_that_takes_text_alone_keeps_its_quotes(written: str) -> Non
 
     assert session.calls == [{"needle": written}]
     assert recorder.entries[0].args_repaired is False
+
+
+def test_a_call_that_was_not_sent_is_not_said_to_have_been() -> None:
+    guard = ServerGuard("code", failures_to_open=1)
+    guard.failed("the server did not answer in time")
+    tool, session, recorder = _recorded(guard=guard)
+
+    answer = _call(tool, {"length": '"5"'})
+
+    assert session.calls == []
+    assert SERVER_RESTING in answer
+    assert "Repaired in this call: `length` was read as the number inside its quotes." in answer
+    assert "sent:" not in answer
+    assert recorder.entries[0].args_repaired is True
 
 
 def test_a_tool_of_the_platform_is_read_the_same() -> None:

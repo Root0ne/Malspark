@@ -1611,17 +1611,18 @@ class MCPLangChainToolkit:
         """Send one call and tell the guard whether the transport carried it."""
         from malspark.providers.server_guard import (
             NO_LONGER_TIME,
-            SMALLER_PARTS,
-            STILL_ANSWERS,
             deadline_spent,
             timed_out,
             transport_failure,
+            unfinished_said,
         )
         from malspark.tools.errors import TIMEOUT
 
         guard = self._guard
         settled = False
-        answers = False
+        # How many calls of the tool in a row, this one the last, ran out of
+        # their time on a server that is up; 0 for one that ended otherwise.
+        ran_out = 0
         deadline: float | None = None
         try:
             session = await self._live_session()
@@ -1663,14 +1664,16 @@ class MCPLangChainToolkit:
                     # before the time-out counts. The caller stopping meanwhile
                     # leaves it counted, as one that stopped before it is.
                     try:
-                        answers = await guard.answers_now(lambda: _answers_a_ping(session))
+                        answers = await guard.answers_now(
+                            lambda: _answers_a_ping(session), id(session)
+                        )
                     except asyncio.CancelledError:
                         if not long_running:
                             guard.failed(str(transport_failure(exc)), trial=trial)
                             settled = True
                         raise
-                    answers = answers and not self.connection_lost()
-                    if answers:
+                    if answers and not self.connection_lost():
+                        ran_out = guard.ran_out(tool_name)
                         guard.answered()
                         settled = True
                 if (
@@ -1732,10 +1735,10 @@ class MCPLangChainToolkit:
             said = self._said(exc)
             if deadline is not None and deadline_spent(exc):
                 # The deadline sent is the most the server's budget gives a call.
-                found = f"This call was not finished; {STILL_ANSWERS}. {SMALLER_PARTS} "
+                found = f"This call was not finished; {unfinished_said(ran_out)} "
                 said = (
                     f"{said.rstrip('.') or 'the call timed out'}. "
-                    f"{found if answers else ''}{NO_LONGER_TIME}"
+                    f"{found if ran_out else ''}{NO_LONGER_TIME}"
                 )
             if self.attach_again is not None and self.connection_lost():
                 after = _NOT_SENT if isinstance(exc, ServerGone) else _CONNECTION_ENDED
@@ -1754,6 +1757,8 @@ class MCPLangChainToolkit:
                 **({"code": TIMEOUT} if timed_out(exc) else {}),
             )
         finally:
+            if guard is not None and not ran_out:
+                guard.ended(tool_name)
             if guard is not None and not settled:
                 guard.abandoned(trial=trial)
 

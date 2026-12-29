@@ -347,8 +347,8 @@ class TestTheJobsOwnSampleByAnotherOfItsNames:
         answer = str(asyncio.run(tool.ainvoke({"address": "0x1", "program": DIGEST})))
 
         assert (
-            "Repaired before the call was sent: `program` named this job's own sample, so the "
-            "program this job opened from it was sent."
+            "Repaired in this call: `program` named this job's own sample and was read as the "
+            "program this job opened from it."
         ) in answer
         (entry,) = recorder.entries
         assert entry.args["program"] == f"{DIGEST}.job-1.exe"

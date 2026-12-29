@@ -11,7 +11,7 @@ connection, the server's process gone — or a call that did not finish within
 its caller's own budget while it waited on the server. A call whose own time is
 over says nothing yet of whether the server is there: the server is asked for
 something it answers at once (:meth:`ServerGuard.answers_now`, one short look
-at a time per server), and only a look not answered makes the time-out count.
+at a time per connection), and only a look not answered makes the time-out count.
 One that is answered is an answer like any other: a heavy call is not a server
 that is down, and the calls after it are sent. A server whose only worker is
 still busy with the call does not answer the look, and that counts. A tool
@@ -70,8 +70,19 @@ LOOK_SECONDS = 10.0
 
 # What a call that timed out is told of a server that answered that look, and
 # what is left to it besides a longer time.
-STILL_ANSWERS = "the server is up and answers other calls"
+STILL_ANSWERS = "the server is up: it answered a short request just after"
 SMALLER_PARTS = "What was asked for can be read in smaller parts where the tools allow it."
+
+
+def unfinished_said(times: int) -> str:
+    """What a call that timed out is told of a server that answered the look after it.
+
+    ``times`` is how many calls of the tool in a row ended so
+    (:meth:`ServerGuard.ran_out`), said from the second on.
+    """
+    again = f"; {times} calls of this tool in a row in this job were not finished in their time"
+    return f"{STILL_ANSWERS}{again if times > 1 else ''}. {SMALLER_PARTS}"
+
 
 # What :func:`transport_failure` says of a call whose answer did not come in time.
 _NOT_IN_TIME = "the server did not answer in time"
@@ -253,9 +264,12 @@ class ServerGuard:
         self._trial_in_flight = False
         # How many rests have begun, a failed trial's renewal among them.
         self._rests_begun = 0
-        # The look at the server being made now, which every call whose time is
-        # over meanwhile waits for (``answers_now``).
-        self._look: Future[bool | None] | None = None
+        # The look being made now on each connection, which every call on it
+        # whose time is over meanwhile waits for (``answers_now``).
+        self._looks: dict[Any, Future[bool | None]] = {}
+        # How many calls of each tool in a row ran out of their time on a
+        # server that answered the look after them (``ran_out``).
+        self._ran_out: dict[str, int] = {}
         self._semaphores: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Semaphore]] = {}
         # The slots of the calls made outside any loop (``held``).
         self._thread_slots = (
@@ -504,37 +518,56 @@ class ServerGuard:
 
     # -- the look ------------------------------------------------------------
 
-    def _join_look(self) -> tuple[Future[bool | None], bool]:
-        """The look being made at the server, and whether it is the caller's to make."""
-        with self._lock:
-            if self._look is not None:
-                return self._look, False
-            self._look = Future()
-            return self._look, True
+    def ran_out(self, tool: str) -> int:
+        """Count a call of ``tool`` that ran out of its time on a server that is up.
 
-    def _end_look(self, look: Future[bool | None], found: bool | None) -> None:
+        Returns how many in a row have, this one among them. Counted for the
+        call's answer only: no call is refused by it.
+        """
+        with self._lock:
+            self._ran_out[tool] = times = self._ran_out.get(tool, 0) + 1
+            return times
+
+    def ended(self, tool: str) -> None:
+        """A sent call of ``tool`` ended in any other way: the row of :meth:`ran_out` is over."""
+        with self._lock:
+            self._ran_out.pop(tool, None)
+
+    def _join_look(self, connection: Any) -> tuple[Future[bool | None], bool]:
+        """The look being made on ``connection``, and whether it is the caller's to make."""
+        with self._lock:
+            look = self._looks.get(connection)
+            if look is not None:
+                return look, False
+            look = self._looks[connection] = Future()
+            return look, True
+
+    def _end_look(self, connection: Any, look: Future[bool | None], found: bool | None) -> None:
         """Hand a look's finding to the calls that wait for it; ``None`` when it was cut short."""
         with self._lock:
-            self._look = None
+            self._looks.pop(connection, None)
         look.set_result(found)
 
-    async def answers_now(self, ask: Callable[[], Awaitable[bool]]) -> bool:
+    async def answers_now(self, ask: Callable[[], Awaitable[bool]], connection: Any = None) -> bool:
         """Whether the server answers right now, by ``ask``: a short request of its own.
 
         Asked when a call's time is over, before the time-out counts. One look
-        is made at a time per server, whichever loop or thread the calls are
-        on: a call whose time is over while another looks reads that look's
-        finding, and makes its own only where that one was cut short. A
+        is made at a time per ``connection``, whichever loop or thread the
+        calls are on: a call whose time is over while another looks reads that
+        look's finding, and makes its own only where that one was cut short. A
         finding that does not come is a server that did not answer.
+        ``connection`` tells apart what one look cannot answer for, as the
+        process a stdio server has for each loop; with none given every call
+        reaches the same server.
         """
         while True:
-            look, mine = self._join_look()
+            look, mine = self._join_look(connection)
             if mine:
                 found: bool | None = None
                 try:
                     found = bool(await ask())
                 finally:
-                    self._end_look(look, found)
+                    self._end_look(connection, look, found)
                 return found
             waiting = asyncio.wrap_future(look)
             # ``wait`` leaves the shared look alone when this caller is cancelled.
@@ -548,13 +581,13 @@ class ServerGuard:
     def answers_now_blocking(self, ask: Callable[[], bool]) -> bool:
         """:meth:`answers_now` for a call made outside an event loop."""
         while True:
-            look, mine = self._join_look()
+            look, mine = self._join_look(None)
             if mine:
                 found: bool | None = None
                 try:
                     found = bool(ask())
                 finally:
-                    self._end_look(look, found)
+                    self._end_look(None, look, found)
                 return found
             try:
                 shared = look.result(timeout=2 * LOOK_SECONDS)
@@ -634,6 +667,8 @@ class ServerGuard:
             except BaseException:
                 self.abandoned(trial=trial)
                 raise
+            finally:
+                self.ended(tool)
             self.answered()
         finally:
             if slots is not None:
@@ -641,12 +676,21 @@ class ServerGuard:
 
 
 def _answers_http(client: Any, url: str) -> bool:
-    """Whether the server answers ``client``'s request for ``url``, with any status, right now."""
-    try:
-        client.get(url, timeout=LOOK_SECONDS)
-    except Exception:  # noqa: BLE001 — whatever kept the answer away, none came
-        return False
-    return True
+    """Whether the server answers ``client``'s request for ``url``, with any status, right now.
+
+    The status is the answer; the body is not read. The client's own time-out
+    is one for each read, so the look is made on a thread of its own and left
+    when ``LOOK_SECONDS`` are over: an answer that arrives byte by byte holds
+    its caller no longer, and the thread ends with the client's connections.
+    """
+    seen = threading.Event()
+
+    def look() -> None:
+        with contextlib.suppress(Exception), client.stream("GET", url, timeout=LOOK_SECONDS):
+            seen.set()
+
+    threading.Thread(target=look, name="server-look", daemon=True).start()
+    return seen.wait(LOOK_SECONDS)
 
 
 class GuardedHTTP:
