@@ -990,10 +990,6 @@ NOT_PRINTED = frozenset(
         "evidence_index[].observed_in[].signatures[].revoked_by",
         "evidence_index[].observed_in[].signatures[].technique_id",
         "evidence_index[].source",
-        # A fixed word of the platform's, printed as the reason of a refused row.
-        "extracted[].addresses[].role",
-        # The place an extracted item was found in is printed, not the field that held it.
-        "extracted[].found[].field",
         "extracted[].listed",
         # Named in the refusal of a value only the judge names, as its entries are.
         "answers_not_searched[][]",
