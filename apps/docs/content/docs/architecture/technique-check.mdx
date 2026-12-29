@@ -20,7 +20,10 @@ decide.
 1. **Validity** (`attck.unknown_id`, exact). Every id against the vendored
    catalogue. When the catalogue cannot be read the check says so instead of
    answering "nothing unknown": `run_summary.validation.not_run` lists
-   `attck.unknown_id` and the run carries a degradation reason.
+   `attck.unknown_id` and the run carries a degradation reason. The question
+   names what to write instead: for an id the catalogue says another technique
+   revoked, that successor, with those of its family that are closest to the
+   claim beside it; for any other id, the closest real techniques.
    **A claim that reads as absence** (`attck.absence_claim`). A claim whose
    text names the technique's behaviour only to say it is absent — "The binary
    does not contain any obvious persistence mechanisms" with `T1547` — is
@@ -35,7 +38,11 @@ decide.
    comma and no coordinator ("and", "instead", "only", "but") between them,
    and not a cue that opens an assertion ("no longer", "not merely", "never
    stops") nor "never-" before a listed past participle ("a never-exercised
-   web C2"). A pair of dashes around an aside is read as if the aside were not
+   web C2"), nor one in brackets closed before the mention ("The run (no
+   arguments) starts PowerShell"). A mention in a word that is another
+   technique's catalogue name and none of its own family's ("injection" under
+   Native API, where the claim says the calls are made) is not read, unless it
+   is what the claim opens with. A pair of dashes around an aside is read as if the aside were not
    there; a single dash is a clause break where a clause with its own verb
    follows it or the cue before it is "instead of" or "rather than". Two more readings of absence do not need the cue next to the
    mention: an item of a noun list a cue in the clause negates, the list
@@ -423,7 +430,12 @@ decide.
    of one of those ids write, their weights adding up to one: one word alone is
    often an object a card acts on ("a short header" is not Masquerade File
    Type), and two words of two ids (one the parent's, one a sub-technique's)
-   are not what the data says of one technique. They are read as procedure
+   are not what the data says of one technique. Two words of one line of the
+   card or the API rule are also enough where they are half of the line's words
+   (three of a long line's) and one of them is written by no other family ("the
+   desktop wallpaper is changed"); of a parent's line, a word that
+   names a sibling is left out. The technique's own name is compared in the
+   singular and the plural ("enumerates the shares"). They are read as procedure
    words are: none counts in a sentence that says the behaviour was not seen,
    nor a word the absence reader reads as absent or one after a negating word
    of its own clause ("no string is encoded and nothing is decoded"). Beside

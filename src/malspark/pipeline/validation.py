@@ -1900,17 +1900,13 @@ def validate_isr(
                 violations.append(absence)
             continue
         if not _technique_is_known(tid, attck):
-            suggestions = _suggest_techniques(str(getattr(claim, "claim", "") or ""), attck)
-            hint = (
-                f" The closest real techniques are {', '.join(suggestions)}." if suggestions else ""
-            )
             violations.append(
                 Violation(
                     code="attck.unknown_id",
                     message=(
                         f"TECHNIQUE {safe_finding_value(tid)} is not in the MITRE ATT&CK catalogue"
-                        f"{_retired_note(tid, attck)}.{hint} "
-                        "Use one of them, or omit the technique id."
+                        f"{_retired_note(tid, attck)}."
+                        f"{_real_id_hint(tid, str(getattr(claim, 'claim', '') or ''), attck)}"
                     ),
                     path=path,
                     # The id the claim carries: the message also names the
@@ -2118,7 +2114,8 @@ def _governed_absence(text: str, start: int) -> bool:
     mistake asks an analyst to reconsider a positive claim, so only a cue that
     stands directly over the mention counts — with no comma and no coordinator
     between them, and not a cue that opens an assertion of its own ("no
-    longer", "never stops").
+    longer", "never stops") or that stands in brackets closed before the mention
+    (:func:`_closes_a_bracket`).
     """
     window = text[max(0, start - _NEGATION_WINDOW) : start]
     breaks = list(_CLAUSE_BREAK_RE.finditer(window))
@@ -2131,9 +2128,23 @@ def _governed_absence(text: str, start: int) -> bool:
         after = window[cue.end() :]
         if _CUE_THAT_ASSERTS_RE.match(after) or _NEED_VERB_RE.match(after):
             continue
-        if _ASSERTION_BETWEEN_RE.search(after) or _reach_ends(after):
+        if _ASSERTION_BETWEEN_RE.search(after) or _reach_ends(after) or _closes_a_bracket(after):
             continue
         return True
+    return False
+
+
+def _closes_a_bracket(after_cue: str) -> bool:
+    """Whether a bracket closes after a cue that opened before it: the cue stands in an
+    aside and says nothing of what follows ("The run (no arguments) starts PowerShell")."""
+    opened = 0
+    for char in after_cue:
+        if char == "(":
+            opened += 1
+        elif char == ")":
+            if not opened:
+                return True
+            opened -= 1
     return False
 
 
@@ -2258,7 +2269,7 @@ def states_absence(
     behaviour states nothing about it. The reading decides only whether the
     analyst is asked (``ABSENCE_CLAIM_CODE``); what the analyst answers stands.
     A mention ``another_s`` says belongs to another technique is not read
-    (:func:`_another_member_s_word`).
+    (:func:`_another_member_s_word`, :func:`_another_technique_s_word`).
     """
     if not text or pattern is None:
         return False
@@ -2305,7 +2316,9 @@ def absence_claim_violation(
     """
     text = str(getattr(claim, "claim", "") or "")
     pattern = behaviour_pattern(technique_id, attck)
-    if not states_absence(text, pattern, _another_member_s_word(technique_id, text)):
+    member_s = _another_member_s_word(technique_id, text)
+    technique_s = _another_technique_s_word(technique_id, text, pattern)
+    if not states_absence(text, pattern, lambda word: member_s(word) or technique_s(word)):
         return None
     tid = safe_finding_value(technique_id)
     # On a claim whose TECHNIQUE line lists other ids, NONE would take them
@@ -2418,6 +2431,42 @@ def _another_member_s_word(technique_id: str, text: str) -> Callable[[str], bool
             return True
         rarest = min(families.get(stem, 0) for stem in stems & others)
         return own_rarest_affirmed or any(count <= rarest for count in affirmed)
+
+    return another_s
+
+
+def _another_technique_s_word(
+    technique_id: str, text: str, pattern: re.Pattern[str] | None
+) -> Callable[[str], bool]:
+    """Whether a mention in ``text`` that a capability term reads for ``technique_id``
+    names another technique the same term lists: every word of it is in that
+    technique's catalogue names and none in ``technique_id``'s own family's.
+
+    "Injection" is read for Native API, since native calls inject; it is Process
+    Injection's name, so "it calls the loader functions directly; the list does not
+    show injection" denies Process Injection and says nothing against the calls. A
+    word no technique of the term is named for ("persistence") is each one's own. A
+    claim whose opening statement is the denial says nothing else of the sample, and
+    is asked as before.
+    """
+    base = _base_technique(technique_id)
+    own = frozenset().union(*_family_name_stems(technique_id))
+    named = [
+        (term, names)
+        for _label, term, techniques, _keys in _COMPILED_CAPABILITY_TERMS
+        if base in techniques
+        for other in techniques
+        if other != base and (names := frozenset().union(*_family_name_stems(other)))
+    ]
+    first_end = _SENTENCE_PART_END_RE.search(text)
+    if not named or states_absence(text[: first_end.start()] if first_end else text, pattern):
+        return lambda _mention: False
+
+    def another_s(mention: str) -> bool:
+        stems = {_stem(word) for word in re.findall(r"[A-Za-z]+", mention) if len(word) >= 3}
+        return bool(stems) and any(
+            stems <= names - own and term.search(mention) is not None for term, names in named
+        )
 
     return another_s
 
@@ -2653,12 +2702,24 @@ def _inflected_forms(name: str) -> set[str]:
     return forms
 
 
+def _other_number(name: str) -> set[str]:
+    """The plural or singular of each word of a catalogue name that ends in a silent "e".
+
+    ``_stem`` takes "-es" off "shares" and leaves "share" whole, so the one never
+    met the other ("Network Share Discovery" beside "enumerates the shares").
+    """
+    words = {word.lower() for word in re.findall(r"[A-Za-z]+", name)} - _NAME_FILLER_WORDS
+    plurals = {f"{word}s" for word in words if re.fullmatch(r"[a-z]{3,}e", word)}
+    return plurals | {word[:-1] for word in words if re.fullmatch(r"[a-z]{3,}es", word)}
+
+
 def _name_terms(technique_id: str, attck: Any) -> tuple[str, set[str], set[str]]:
     """The catalogue name, the stems of its words and the inflections of its leading verb.
 
     The parent's name is included for a sub-technique. The inflections
     (:func:`_inflected_forms`) are compared as whole words, so "deobfuscates"
-    and "decoded" share a term with Deobfuscate/Decode Files or Information.
+    and "decoded" share a term with Deobfuscate/Decode Files or Information, and
+    so is the other number of each word (:func:`_other_number`).
     ``("", set(), set())`` when the catalogue gives no name.
     """
     answer = _catalogue_answer(str(technique_id), attck, "attck_lookup")
@@ -2677,7 +2738,7 @@ def _name_terms(technique_id: str, attck: Any) -> tuple[str, set[str], set[str]]
     }
     forms: set[str] = set()
     for text in names:
-        forms |= _inflected_forms(text)
+        forms |= _inflected_forms(text) | _other_number(text)
     return name, stems, forms
 
 
@@ -3479,17 +3540,30 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
     """Whether ``text`` writes enough of the words the vendored texts of one
     technique id describe ``technique_id`` with, by their number and their
     weight (see above). A word of the technique's tactic (:data:`_TACTIC_ACT_STEMS`)
-    counts beside one of the technique's own.
+    counts beside one of the technique's own, and any word of one line of its card
+    or rule beside a word no other family's writes, where they are half of the line
+    or three words of it (:func:`_card_lines`).
     """
     phrases = (
         *description_phrases(technique_id),
         *_wider_description_phrases(technique_id),
         *_catalogue_description_phrases(technique_id),
     )
-    if not phrases:
+    lines, distinctive = _card_lines(technique_id)
+    if not phrases and not lines:
         return False
     acts = _tactic_act_stems(technique_id)
-    written = _stems_written(text, {stem for phrase in phrases for stem in phrase} | acts)
+    written = _stems_written(
+        text, {stem for phrase in phrases for stem in phrase}.union(acts, *lines)
+    )
+    for line in lines:
+        said = line & written
+        # Half of what the line says, or three words of a long one: "hard" and "sample" of
+        # ten are in any sentence.
+        if len(said) >= min(3, max(DESCRIPTION_STEMS_NEEDED, (len(line) + 1) // 2)) and (
+            said & distinctive
+        ):
+            return True
     for phrase in phrases:
         hits = [weight for stem, weight in phrase.items() if stem in written]
         hits.extend([DESCRIPTION_WEIGHT_NEEDED] * len((acts & written) - phrase.keys()))
@@ -3500,6 +3574,40 @@ def described_by_its_words(text: str, technique_id: str) -> bool:
         ):
             return True
     return False
+
+
+@cache
+def _card_lines(technique_id: str) -> tuple[tuple[frozenset[str], ...], frozenset[str]]:
+    """The stems of each line the card and API rule write for ``technique_id``, and those
+    of them no other technique family's texts write.
+
+    A line says one thing, so a common word of it counts beside the word only this
+    family writes: "wallpaper or background image changed" is "the desktop wallpaper
+    is changed", though many families write "changed". The lines are those
+    :func:`description_phrases` reads; for a sub-technique, a word of its parent's
+    line that names a sibling ("Startup folder" under LSASS Driver) is the sibling's.
+    """
+    from malspark.memory.attck_loader import sub_technique_entries
+
+    tid = str(technique_id or "").strip().upper()
+    sources = _procedure_sources()
+    siblings: set[str] = set()
+    if "." in tid:
+        own: set[str] = set()
+        for entry in sub_technique_entries(_family(tid)):
+            (own if entry.technique_id == tid else siblings).update(_description_stems(entry.name))
+        siblings -= own
+    lines = tuple(
+        frozenset(
+            _description_stems(_NEGATED_PHRASE_RE.sub(" ", text))
+            - (siblings if one != tid else set())
+        )
+        for one in _described_ids(tid)
+        for text in sources.get(one, ())
+    )
+    families = _description_phrases_by_id()[1]
+    distinctive = frozenset(s for s in frozenset().union(*lines) if families.get(s, 0) == 1)
+    return tuple(line for line in lines if line & distinctive), distinctive
 
 
 # The word a report writes a tactic's act with, by the tactic: "drive
@@ -4624,6 +4732,31 @@ def _catalogue_rejection(technique_id: str, attck: Any) -> str:
     if note:
         return f"the MITRE ATT&CK catalogue has no current entry for it: it was {note[2:-1]}"
     return "the MITRE ATT&CK catalogue has no entry for in any domain"
+
+
+def _real_id_hint(technique_id: str, claim_text: str, attck: Any) -> str:
+    """What to write in place of an id the catalogue rejects, as the question's last words.
+
+    Where the catalogue names the technique that revoked it, that successor is the
+    answer; of the techniques ranked by the claim's words only its own family stands
+    beside it, as a closer rung of it. Any other rejected id is offered the ranked ones.
+    """
+    suggestions = _suggest_techniques(claim_text, attck)
+    successor = str(
+        _catalogue_answer(technique_id, attck, "attck_lookup").get("revoked_by") or ""
+    ).upper()
+    if not successor or not _technique_is_known(successor, attck):
+        hint = f" The closest real techniques are {', '.join(suggestions)}." if suggestions else ""
+        return f"{hint} Use one of them, or omit the technique id."
+    name = str(_catalogue_answer(successor, attck, "attck_lookup").get("name") or "")
+    said = f" Its successor is {successor}{f' {safe_finding_value(name)}' if name else ''}"
+    beside = [t for t in suggestions if t != successor and _base_id(t) == _base_id(successor)]
+    if not beside:
+        return f"{said}. Use it, or omit the technique id."
+    return (
+        f"{said}, and the closest to the claim in its family: {', '.join(beside)}. "
+        "Use one of them, or omit the technique id."
+    )
 
 
 def _suggest_techniques(claim_text: str, attck: Any) -> list[str]:
