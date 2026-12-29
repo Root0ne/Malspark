@@ -180,7 +180,9 @@ def called_unshown(sentence: str, rewrite: str) -> list[str]:
     sentence, rewrite = (_CITATIONS.sub(" ", _unescaped(text)) for text in (sentence, rewrite))
     stated = stated_values(sentence)
     out: list[str] = []
-    rest = rewrite
+    # The clauses and the values taken out, removed once each at the end: linear in the text.
+    clauses: dict[str, None] = {}
+    subjects: dict[str, None] = {}
     at = 0
     for part in new_denials(sentence, rewrite) if stated else ():
         begin = rewrite.find(part[:_PART_READ], at)
@@ -189,7 +191,7 @@ def called_unshown(sentence: str, rewrite: str) -> list[str]:
         at = begin
         before = _subject_before(rewrite, begin, part)
         # The clause as it stands: a bracket of its subject or behind it is read apart.
-        clause = before + rewrite[begin:].split(";")[0][: len(part) + _BRACKET_REACH]
+        clause = before + rewrite[begin : begin + len(part) + _BRACKET_REACH].split(";")[0]
         bracketed = " ".join(_BRACKET.findall(clause))
         found = _NOT_SHOWN.search(" ".join(_BRACKET.sub(" ", clause).split()))
         if found is None or _OBSERVATION_FRAME.search(part):
@@ -203,9 +205,13 @@ def called_unshown(sentence: str, rewrite: str) -> list[str]:
         named = here or [v for v in stated if _instance_of(v, subject, sentence)]
         out.extend(v for v in named if v not in out)
         if here:
-            rest = rest.replace(before + part, " ")
-            for value in here:
-                rest = re.sub(rf"\([^()]*{re.escape(value)}[^()]*\)", " ", rest)
+            clauses[before + part] = None
+            subjects.update(dict.fromkeys(here))
+    rest = rewrite
+    for clause in clauses:
+        rest = rest.replace(clause, " ")
+    for value in subjects:
+        rest = re.sub(rf"\([^()]*{re.escape(value)}[^()]*\)", " ", rest)
     return [value for value in out if not _stands_in(value, rest)]
 
 
@@ -335,6 +341,8 @@ _BEFORE_AN_ACT = frozenset(
     "is are was were be been being to can may could will would does do did not and then has have "
     "had it that which".split()
 )
+# The words that join a clause to its noun and say nothing themselves.
+_RELATIVES = frozenset({"which", "who", "whom", "whose"})
 _INFLECTED = re.compile(r"(?:[^su]s|ed|ing|en)$")
 
 
@@ -422,7 +430,7 @@ def says_the_same(sentence: str, statement: str, generic: Collection[str] = ()) 
     plain = sentence
     for value in sorted(values, key=len, reverse=True):
         plain = plain.replace(value, " ")
-    words = content_words(plain)
+    words = content_words(plain) - _RELATIVES
     held = said_of(statement)
     missing = {word for word in words if not held.holds(word)}
     own = (words - frozenset(generic)) or words
