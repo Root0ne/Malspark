@@ -94,9 +94,14 @@ class TestANegationOfSomethingElse:
         ("text", "technique"),
         [
             ("The run (no arguments) starts PowerShell with an encoded command.", "T1059.001"),
+            (
+                "The routine (reached in the second mode only, when no copy of the sample is "
+                "installed) registers a scheduled task.",
+                "T1053.005",
+            ),
             ("The task (not signed (see the header)) creates a scheduled task.", "T1053.005"),
             (
-                "The sample calls the loader's functions by their native names; "
+                "The sample calls kernel32 directly for its threads; "
                 "the listing does not show injection.",
                 "T1106",
             ),
@@ -112,6 +117,15 @@ class TestANegationOfSomethingElse:
             ("The run (as listed) starts no PowerShell.", "T1059.001"),
             # The claim says nothing else of the sample than that.
             ("The sample does not inject into another process.", "T1106"),
+            # A sentence before the denial that says nothing of the technique.
+            ("The DLL was examined. No injection was found.", "T1106"),
+            ("Static review finished; no process injection, no native calls.", "T1106"),
+            ("The import table lists VirtualAlloc. No injection was found.", "T1106"),
+            ("Review of the file is complete. No encryption was found.", "T1140"),
+            ("The sample was run twice; it does not show packing.", "T1622"),
+            # The mark of an enumeration closes no bracket.
+            ("The sample does not 1) inject into a process.", "T1055"),
+            ("The sample does not a) persist or b) survive a reboot.", "T1547"),
             # The other technique's own claim is denied by its own word.
             ("The sample opens a process; the listing does not show injection.", "T1055"),
         ],
@@ -124,9 +138,10 @@ class TestANegationOfSomethingElse:
         assert found is not None and found.code == ABSENCE_CLAIM_CODE
 
     def test_an_aside_ends_where_its_bracket_does(self) -> None:
-        assert _closes_a_bracket(" arguments) starts ")
-        assert not _closes_a_bracket(" sign (of any kind) of ")
-        assert not _closes_a_bracket(" sign of (")
+        assert _closes_a_bracket("The run (", " arguments) starts ")
+        assert not _closes_a_bracket("The run (", " sign (of any kind) of ")
+        assert not _closes_a_bracket("The run (d1) shows ", " sign of a) ")
+        assert not _closes_a_bracket("The run shows ", " a) sign of ")
 
     def test_the_reading_is_linear(self) -> None:
         pattern = behaviour_pattern("T1106", knowledge)

@@ -2128,15 +2128,24 @@ def _governed_absence(text: str, start: int) -> bool:
         after = window[cue.end() :]
         if _CUE_THAT_ASSERTS_RE.match(after) or _NEED_VERB_RE.match(after):
             continue
-        if _ASSERTION_BETWEEN_RE.search(after) or _reach_ends(after) or _closes_a_bracket(after):
+        if (
+            _ASSERTION_BETWEEN_RE.search(after)
+            or _reach_ends(after)
+            or _closes_a_bracket(
+                text[max(0, start - _ASIDE_REACH) : start - len(window) + cue.start()], after
+            )
+        ):
             continue
         return True
     return False
 
 
-def _closes_a_bracket(after_cue: str) -> bool:
-    """Whether a bracket closes after a cue that opened before it: the cue stands in an
-    aside and says nothing of what follows ("The run (no arguments) starts PowerShell")."""
+def _closes_a_bracket(before_cue: str, after_cue: str) -> bool:
+    """Whether a bracket opened before a cue closes after it: the cue stands in an aside
+    and says nothing of what follows ("The run (no arguments) starts PowerShell"). The
+    mark of an enumeration ("does not 1) inject") closes no bracket."""
+    if before_cue.rfind("(") <= before_cue.rfind(")"):
+        return False
     opened = 0
     for char in after_cue:
         if char == "(":
@@ -2445,9 +2454,10 @@ def _another_technique_s_word(
     "Injection" is read for Native API, since native calls inject; it is Process
     Injection's name, so "it calls the loader functions directly; the list does not
     show injection" denies Process Injection and says nothing against the calls. A
-    word no technique of the term is named for ("persistence") is each one's own. A
-    claim whose opening statement is the denial says nothing else of the sample, and
-    is asked as before.
+    word no technique of the term is named for ("persistence") is each one's own. It
+    is set aside only where the claim, its sentences that deny anything left out,
+    plainly describes ``technique_id`` (:func:`_plainly_describes`); "The DLL was
+    examined. No injection was found." is asked.
     """
     base = _base_technique(technique_id)
     own = frozenset().union(*_family_name_stems(technique_id))
@@ -2458,8 +2468,7 @@ def _another_technique_s_word(
         for other in techniques
         if other != base and (names := frozenset().union(*_family_name_stems(other)))
     ]
-    first_end = _SENTENCE_PART_END_RE.search(text)
-    if not named or states_absence(text[: first_end.start()] if first_end else text, pattern):
+    if not named or not states_absence(text, pattern) or not _plainly_describes(text, technique_id):
         return lambda _mention: False
 
     def another_s(mention: str) -> bool:
@@ -2469,6 +2478,28 @@ def _another_technique_s_word(
         )
 
     return another_s
+
+
+def _plainly_describes(text: str, technique_id: str) -> bool:
+    """Whether a sentence of ``text`` that denies nothing says the sample does what
+    ``technique_id`` is.
+
+    It writes one of the technique's procedure words as something called or run, or
+    enough of the words that describe it. A word of its name alone is not enough: "Review
+    of the file is complete" says nothing of Deobfuscate/Decode Files or Information.
+    """
+    text = _read_dashes(text)
+    starts = [0, *(end.end() for end in _SENTENCE_PART_END_RE.finditer(text))]
+    kept = [
+        part
+        for start, end in zip(starts, [*starts[1:], len(text)], strict=True)
+        if not _NEGATION_RE.search(part := text[start:end])
+    ]
+    rest = " ".join(kept)
+    stems = _family_name_stems(technique_id)[0]
+    return _names_a_procedure(rest, technique_id, stems) or described_by_its_words(
+        rest, technique_id
+    )
 
 
 # The endings that write a stem as an act or its doing: "obfuscated",
@@ -5733,6 +5764,8 @@ _NOT_A_NEGATION = ("no doubt", "not only", *(f"never-{word}" for word in _NEVER_
 # ``TestTheKnownLimitsOfTheWindow`` pins both, so a later change to the break
 # set or the window is measured against them rather than discovering them.
 _NEGATION_WINDOW = 40
+# How far before a mention the bracket that opens an aside is looked for.
+_ASIDE_REACH = 200
 
 
 # What ends a negation's reach inside one clause: a relative clause or a new
