@@ -8696,7 +8696,7 @@ def _loses_a_held_value(
     only where in the file something stands, is none."""
     if held is None or passage.kind != CLAIM_LED or not new_denials(row.sentence, row.rewrite):
         return []
-    still = {value.lower() for value in stated_values(row.rewrite)}
+    still = {value.lower() for value in stated_values(row.rewrite, acts=True)}
     lost = [
         value
         for value in stated_values(row.sentence)
@@ -8717,7 +8717,7 @@ def _loses_a_held_value(
                 f"row {safe_finding_value(index + 1)}: the rewrite of "
                 f"{safe_finding_value(passage.id)} denies what the sentence says and no longer "
                 f"states what the entries hold: {named}"
-                + (f"; and {more} more" if more > 0 else "")
+                + (f"; and {safe_finding_value(more)} more" if more > 0 else "")
                 + ". An entry that holds a value stands above a passage that calls it not "
                 "shown. Rewrite the sentence with each value, saying what its entry shows of "
                 "it, or keep the sentence."

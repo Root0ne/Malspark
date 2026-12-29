@@ -3,7 +3,8 @@
 The agreement round's question shows entries by id alone, so a rewrite that turns an act into
 a denial, or a denial into an act, was judged on another section's words. Where a turn goes
 out anyway, each such rewrite is asked once more with the rows of the entries cited on either
-side; the entry decides, and the model reads it. Code refuses no denial by itself. A keep the
+side; the entry decides, and the model reads it. Code refuses no denial of an act by itself,
+only one that takes out a value an entry holds or calls it not shown. A keep the
 question offered stands, whatever another section says; a rewrite given again is printed. The
 rows are part of an entry, so they are read and named as no source. The question is no
 finding, opens no turn and is bounded, what did not fit named. Values and ids are made up.
@@ -42,6 +43,7 @@ from malspark.reporting.section_agreement import (
     DROPPED_CODE,
     ENTRY_ROWS_CODE,
     FACT,
+    REWRITE_LOSES_HELD_VALUE_CODE,
     SECTION_5,
     SYSTEM_PROMPT,
     UNKNOWN_SOURCE_CODE,
@@ -191,12 +193,20 @@ def test_the_question_says_what_else_is_refused_of_the_rewrite_and_what_a_refuse
     assert "rewrite it in your own words on the rows shown, or drop it." in asked.shown
 
 
-# Each a denial the model may give, true or false: code does not say which.
+# Each a denial of what was done, true or false: code does not say which. Each still writes the
+# values its sentence states.
 DENYING = [
+    "Add-IndexSkip -SkipFolder was never executed in the run [ev_0001] [ev_0002].",
+    "Add-IndexSkip -SkipFolder was not seen to change anything [ev_0001] [ev_0002].",
+    "Add-IndexSkip -SkipFolder stands in the strings, and no execution of it is recorded "
+    "[ev_0001] [ev_0002].",
+]
+# Each takes out a value its sentence states and ev_0001 holds, or calls it not shown.
+LOSING = [
     "Add-IndexSkip was never executed in the run [ev_0001] [ev_0002].",
     "No execution of a skip change appears in the records read [ev_0001] [ev_0002].",
     "The skip entry names are not shown in the rows read [ev_0001] [ev_0002].",
-    "Add-IndexSkip was not seen to change anything [ev_0001] [ev_0002].",
+    "Add-IndexSkip -SkipFolder is not shown in the rows read [ev_0001] [ev_0002].",
     "No skip entry was added [ev_0001] [ev_0002].",
 ]
 
@@ -212,6 +222,20 @@ def test_code_refuses_no_denial_by_itself(rewrite: str, closing: bool) -> None:
     assert "what your rewrite says, give the rewrite again. The sources" in found[0].shown
     counts, _records = apply_rows(payload, [SECTION, place], citable=ids, entries=_entries())
     assert counts["rewritten"] == 1 and place.__dict__["written"] == [rewrite]
+
+
+@pytest.mark.parametrize("closing", [False, True])
+@pytest.mark.parametrize("rewrite", LOSING)
+def test_a_denial_that_takes_out_a_value_an_entry_holds_is_refused(
+    rewrite: str, closing: bool
+) -> None:
+    place = _passage("conclusion", CLOSING, closing=closing)
+    payload = {"sentences": [_row(place.id, CLOSING, rewrite, "evasion")]}
+    ids = ["ev_0001", "ev_0002"]
+    found = agreement_violations(payload, [SECTION, place], ids, None, _entries())
+    assert {v.code for v in found} == {ENTRY_ROWS_CODE, REWRITE_LOSES_HELD_VALUE_CODE}
+    counts, _records = apply_rows(payload, [SECTION, place], citable=ids, entries=_entries())
+    assert counts["rewritten"] == 0 and place.__dict__["written"] in ([], [CLOSING])
 
 
 @pytest.mark.parametrize("closing", [False, True])

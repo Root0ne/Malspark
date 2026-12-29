@@ -15027,8 +15027,6 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     {value: whole}
                     if whole
                     else {span: _inside(span, among, missing) for span in missing}
-                    if whole
-                    else {span: _inside(span, among, missing) for span in missing}
                 )
                 # A cell with a span held nowhere is asked about that span alone.
                 asked = [span for span in missing if not (whole or read_out[span])]

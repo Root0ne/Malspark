@@ -14,7 +14,8 @@ The rule now:
   which they are: a word with a digit, a mark or a capital inside is one. A
   span holding a backslash or a slash runs to the end of its part, and a
   number is held with the span before it, or alone after a plain word. A cell of
-  one span, and an identifier row, are read whole;
+  one span, and an identifier row, are read whole, and value by value where they join
+  several and a cited entry holds one;
 - a doubled backslash, as a C string writes it, and a 32-bit constant
   sign-extended to 64 bits are spellings of the same value. A leading registry
   hive is held by its other name or its predefined handle only where that
@@ -277,8 +278,8 @@ class TestACompositeCell:
             "written"
         ) in found.message
 
-    def test_an_identifier_row_is_never_split(self) -> None:
-        found = _one(_identifiers("ws2_32.dll and LoadLibraryA", "ev_0010"))
+    def test_an_identifier_row_of_values_no_entry_holds_is_named_whole(self) -> None:
+        found = _one(_identifiers("nosuch_32.dll and NoSuchLibraryA", "ev_0010"))
 
         assert found.code == STATED_VALUE_UNHELD_CODE
         assert (
