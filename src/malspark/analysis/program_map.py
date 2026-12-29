@@ -62,6 +62,7 @@ from functools import cached_property
 from typing import Any
 
 from malspark.core.declared_reading import kind_of
+from malspark.utils.answer_fields import cells, listed
 
 __all__ = [
     "INDEX_KIND",
@@ -619,8 +620,8 @@ def _texts(row: Mapping[str, Any]) -> tuple[ProgramText, ...]:
     """The texts of a row that say where they start, in the row's order."""
     return tuple(
         text
-        for cell in row.get("plain_strings") or []
-        if isinstance(cell, Mapping) and (text := _text(cell, cell.get("text"))) is not None
+        for cell in cells(row, "plain_strings")
+        if (text := _text(cell, cell.get("text"))) is not None
     )
 
 
@@ -633,10 +634,9 @@ def _text(place: Mapping[str, Any], text: Any) -> ProgramText | None:
 
 def _elsewhere(row: Mapping[str, Any]) -> Iterator[ProgramText]:
     """The row's texts at the other places the function names them by."""
-    for cell in row.get("plain_strings") or []:
-        others = cell.get("also_at") if isinstance(cell, Mapping) else None
-        for place in others if isinstance(others, list) else ():
-            text = _text(place, cell.get("text")) if isinstance(place, Mapping) else None
+    for cell in cells(row, "plain_strings"):
+        for place in cells(cell, "also_at"):
+            text = _text(place, cell.get("text"))
             if text is not None:
                 yield text
 
@@ -648,12 +648,8 @@ def row_texts(row: Mapping[str, Any]) -> Iterator[tuple[str, str, Mapping[str, A
     what the row says of it: the text's own cell, or its table's.
     """
     for key in ROW_TEXT_KEYS:
-        listed = row.get(key)
-        for cell in listed if isinstance(listed, list) else ():
-            if not isinstance(cell, Mapping):
-                continue
-            held = cell.get("texts") if key == _TABLES else [cell.get("text")]
-            for text in held if isinstance(held, list) else ():
+        for cell in cells(row, key):
+            for text in listed(cell, "texts") if key == _TABLES else [cell.get("text")]:
                 if isinstance(text, str) and text:
                     yield key, text, cell
 
@@ -662,10 +658,8 @@ def _unplaced(row: Mapping[str, Any]) -> int:
     """How many texts of a row do not say where they start."""
     return sum(
         1
-        for cell in row.get("plain_strings") or []
-        if isinstance(cell, Mapping)
-        and isinstance(cell.get("text"), str)
-        and _hex(cell.get("at")) is None
+        for cell in cells(row, "plain_strings")
+        if isinstance(cell.get("text"), str) and _hex(cell.get("at")) is None
     )
 
 
@@ -673,11 +667,11 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
     from malspark.tools.artefact_index import reading_ended
 
     found = []
-    for cell in row.get(_TABLES) or []:
-        at = _hex(cell.get("at")) if isinstance(cell, Mapping) else None
+    for cell in cells(row, _TABLES):
+        at = _hex(cell.get("at"))
         if at is None:
             continue
-        texts = tuple(text for text in cell.get("texts") or [] if isinstance(text, str))
+        texts = tuple(text for text in listed(cell, "texts") if isinstance(text, str))
         entries = max(_count(cell.get("entries")), len(texts))
         found.append(TextTable(at, texts, entries, reading_ended(cell)))
     return tuple(found)
@@ -760,7 +754,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         name = row.get("name")
         if isinstance(name, str) and name:
             names[address] = name
-        held, listed = _texts(row), _tables(row)
+        held, held_tables = _texts(row), _tables(row)
         functions[address] = ProgramFunction(
             address,
             names.get(address, ""),
@@ -768,19 +762,19 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             _count(row.get("size")) or own.get(address, 0),
             _count(row.get("direct")),
             held,
-            listed,
-            sum(len(row[key]) for key in _CALLED if isinstance(row.get(key), list)),
+            held_tables,
+            sum(len(listed(row, key)) for key in _CALLED),
             _unplaced(row),
         )
-        for cell in row.get("imports") or []:
-            called = cell.get("name") if isinstance(cell, Mapping) else None
+        for cell in cells(row, "imports"):
+            called = cell.get("name")
             if isinstance(called, str) and called:
                 imports.setdefault(called, {})[address] = None
         for text in (*held, *_elsewhere(row)):
             texts.setdefault(text.address, text)
             if text.header is not None:
                 texts.setdefault(text.header, text)
-        for table in listed:
+        for table in held_tables:
             tables.setdefault(table.address, table)
     for address, size in own.items():
         if address not in functions:

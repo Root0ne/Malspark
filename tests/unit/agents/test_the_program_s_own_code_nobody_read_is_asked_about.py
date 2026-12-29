@@ -732,6 +732,13 @@ class TestTheQuestion:
         assert part.count(INDEX_IN_PART) == 1
         assert part.replace(INDEX_IN_PART, "") == asked()
 
+    def test_a_function_no_known_start_leads_to_is_said_to_be_one_none_is_known_to_reach(
+        self,
+    ) -> None:
+        reason = CalleeToRead(BASE, (MAIN,), 1, None, None, 2).reason()
+        assert reason.endswith("; no start is known to reach it")
+        assert "none is known to reach" in INDEX_IN_PART
+
     @pytest.mark.parametrize("count", [1, CALLEES_SHOWN, 40, 300])
     def test_it_is_no_longer_than_the_question_about_calls(self, count: int) -> None:
         def ranked(own: bool) -> tuple[CalleeToRead, ...]:

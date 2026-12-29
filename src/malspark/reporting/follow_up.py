@@ -595,7 +595,7 @@ def stored_run(
 
 
 async def answer_follow_up(
-    reporter: Any, run: StoredRun, question: str, *, facts_block: str = ""
+    reporter: Any, run: StoredRun, question: str, *, facts_block: str = "", sizer: Any = None
 ) -> QuestionRound:
     """Ask the reporter's model one question of the stored run; check and settle its answer.
 
@@ -604,7 +604,9 @@ async def answer_follow_up(
     ``NarrativeAgent`` (its ``ask`` holds the call to its output and spend
     bounds and records it on the token ledger under :data:`FOLLOW_UP_CALL`);
     ``None`` leaves the question "not determinable from this run" with the
-    reason. ``facts_block`` is the triage pack as the reporter is shown it.
+    reason. ``facts_block`` is the triage pack as the reporter is shown it, and
+    ``sizer`` the container's answer guardrail (``ServerRegistry.answer_sizer``),
+    which holds an entry read by its id to the room the conversation has.
     Never raises.
     """
     from malspark.agents.ledger_reads import LedgerReads
@@ -614,7 +616,7 @@ async def answer_follow_up(
     # The stored ledger, which the reporter's call may read by id, as the
     # question round reads the run's during the run.
     if run.ledger and reporter is not None and getattr(reporter, "ledger_reads", 0) is None:
-        reporter.ledger_reads = LedgerReads(run.ledger)
+        reporter.ledger_reads = LedgerReads(run.ledger, sizer=sizer)
     try:
         texts = EntryTexts.from_ledger(run.ledger, None)
     except Exception as exc:  # noqa: BLE001 — the prose checks then read no entry text

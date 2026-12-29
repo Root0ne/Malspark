@@ -77,6 +77,7 @@ from malspark.agents.judge_postprocess import (
     ASSESSMENT_UNREADABLE_CODE,
     PROPERTY_NOT_CARRIED_CODE,
 )
+from malspark.agents.ledger_reads import index_reader
 from malspark.agents.prompt_fragments import tools_statement
 from malspark.agents.run_evidence_corpus import read_of_entry as _read_of_entry
 from malspark.agents.tool_answer_clearing import read_evidence_tool
@@ -145,6 +146,12 @@ from malspark.pipeline.events import (
     scrub,
 )
 from malspark.pipeline.feedback_mode import feeds_back
+from malspark.pipeline.index_shown import (
+    INDEX_NOT_SHOWN,
+    SHOWN_BY_ROWS_MARK,
+    index_ids,
+    indexes_shown,
+)
 from malspark.pipeline.mediation_models import (
     AGREEMENT_UNREADABLE_NOTE,
     CONTRADICTIONS_BLOCK_MISSING_NOTE,
@@ -1767,6 +1774,9 @@ class QuestionEvidence(NamedTuple):
     # Whether the call answered: a failed call's text is its failure, which
     # the pack row says in the platform's words.
     ok: bool = True
+    # A function index shown by some of its rows (``pipeline.index_shown``): the text is
+    # never the entry's stored output.
+    by_rows: bool = False
 
 
 # What an entry's heading says when what is shown is not the whole answer as stored.
@@ -1864,6 +1874,9 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
     ledger records as trimmed is marked incomplete. A repeat is shown as the
     entry that holds its answer (``repeated_of``, followed to its end), never
     as the guard's note. Never raises.
+
+    Checks read these texts too, so each is the whole answer: a request that
+    cites a function index shows it by its rows (``pipeline.index_shown``).
     """
     from malspark.schemas.evidence import read_text, repeat_holders
 
@@ -1905,6 +1918,43 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
         else:
             shown.pop(repeat, None)
     return shown
+
+
+def _indexes_by_rows(
+    questions: Sequence[Any],
+    isr_reports: Mapping[str, Any] | None,
+    ledger: Sequence[Any] | None,
+    known: Mapping[str, QuestionEvidence],
+    above: str,
+) -> list[tuple[str, str]]:
+    """Each function index the ``questions`` cite, with its text by the rows they ask about.
+
+    A mention holds a claim's sentence and the ids it cites; the evidence line of
+    each claim that names one of the techniques is read too. Never raises: an
+    index not read by its rows says so, and is never shown whole.
+    """
+    cited = [i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids]
+    held = index_ids(ledger or (), cited)
+    if not held:
+        return []
+    asked = {q.technique_id for q in questions}
+    said: list[Any] = [f"{t} {' '.join(ids)}" for q in questions for _a, t, ids in q.mentions]
+    said += [
+        claim
+        for isr in (isr_reports or {}).values()
+        for claim in getattr(isr, "claims", None) or ()
+        if str(getattr(claim, "technique_id", "") or "").strip().upper() in asked
+    ]
+
+    def answer(entry_id: str) -> str:
+        return known[entry_id].text if entry_id in known else ""
+
+    try:
+        shown = indexes_shown(list(ledger or ()), held, answer, said, above=above)
+    except Exception as exc:  # noqa: BLE001 — a question without the rows is still asked
+        logger.warning("Judge technique question: index rows not read (%s).", type(exc).__name__)
+        shown = {}
+    return [(i, shown.get(i, INDEX_NOT_SHOWN)) for i in held if i in known and known[i].text]
 
 
 def _as_evidence(value: Any) -> QuestionEvidence:
@@ -2008,6 +2058,7 @@ def technique_question_text(
                 for m, on in (
                     (PARTIAL_ENTRY_MARK, entry.partial),
                     (LOWERED_ENTRY_MARK, entry.lowered),
+                    (SHOWN_BY_ROWS_MARK, entry.by_rows),
                 )
                 if on
             ]
@@ -4264,7 +4315,15 @@ class JudgeAgent(BudgetMeter):
         # An unknown id is none the ledger it reads holds.
         answer_of, copy_of, holds = read_again_over(recorder, self._run_ledger_reads())
         read_tool = record_tools(
-            [read_evidence_tool(answer_of, self._answer_sizer(), copy_of, holds=holds)],
+            [
+                read_evidence_tool(
+                    answer_of,
+                    self._answer_sizer(),
+                    copy_of,
+                    holds=holds,
+                    by_rows=index_reader(recorder.outside),
+                )
+            ],
             recorder,
             repeats,
             context_budget=room,
@@ -6553,6 +6612,13 @@ class JudgeAgent(BudgetMeter):
             dict.fromkeys(i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids)
         )
         entries = {i: known.get(i, QuestionEvidence("")) for i in cited}
+        # A function index is shown by the rows of the functions the claims and findings in
+        # question name; a row is still checked against its whole answer, and as shown.
+        for i, by_rows in _indexes_by_rows(questions, isr_reports, ledger, known, facts_block):
+            entries[i] = known[i]._replace(text=by_rows, lowered=False, by_rows=True)
+            if i in known_texts:
+                stored = known[i].text if known[i].lowered else known[i].text.lower()
+                known_texts[i] = f"{stored}\n{by_rows}"
         cap = self._output_cap().tokens or None
         # The checked techniques take no room from the others: the room is sized
         # without them, and they go in where it has some left (below).
@@ -6620,7 +6686,7 @@ class JudgeAgent(BudgetMeter):
         whole = {
             i: texts[i]
             for i, e in entries.items()
-            if e.ok and e.text and texts[i] == e.text and not e.partial and not e.lowered
+            if e.ok and e.text and texts[i] == e.text and not (e.partial or e.lowered or e.by_rows)
         }
         heads: dict[str, str] = {}
         if whole and ledger:

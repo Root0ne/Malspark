@@ -134,7 +134,7 @@ def kept_within(answer: Mapping[str, Any], room: int) -> dict[str, Any] | None:
     if _OWN in counts:
         take(_OWN)
     if own:
-        take(_ROWS, lambda row: isinstance(row, dict) and row.get("function") in own)
+        take(_ROWS, lambda row: isinstance(row, dict) and str(row.get("function")) in own)
     take(_ROWS)
     for key in parts:
         if key not in (_ROWS, _OWN):

@@ -30,6 +30,7 @@ from malspark.analysis.program_map import (
 from malspark.tools import artefact_index
 from malspark.tools.artefact_index import sample_text
 from malspark.tools.index_answer import left_out_of
+from malspark.utils.answer_fields import cells, listed, mapped
 
 __all__ = [
     "INDEX_ROWS_LEFT_OUT",
@@ -67,7 +68,8 @@ ROWS_NOT_KEPT = (
     "{n} {noun} not kept in [{entry}] (evidence byte budget); " + artefact_index.SERVED_BY
 )
 # Said in the head, for what the lines below it are good for; how many functions the program's
-# own code has, and what named them, the index's own head says (``artefact_index.head_text``).
+# own code has, and what named them, the index's own head says (``artefact_index.head_text``)
+# where the answer states what named them; else the number stands here.
 OWN_SAID = "; the {noun} of the program's own code {stand} first"
 # The same where the room holds none of them.
 OWN_NOT_SHOWN_SAID = "; the {noun} of the program's own code {stand} not shown here"
@@ -128,13 +130,10 @@ class _Group:
         return f"{self.lead}{said}{self.tail}"
 
 
-def _cells(row: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
-    return [cell for cell in row.get(key) or [] if isinstance(cell, Mapping)]
-
-
-def _cited(cells: Iterable[Any], entry_id: str) -> str:
-    """The entries that state ``cells``; none where the index itself does, as its head says."""
-    ids = artefact_index._ids(cells, entry_id)
+def _cited(stated: Iterable[Any], entry_id: str) -> str:
+    """The entries that state the cells ``stated``; none where the index itself does, as its
+    head says."""
+    ids = artefact_index._ids(stated, entry_id)
     return f" ({', '.join(ids)})" if ids != [entry_id] else ""
 
 
@@ -146,26 +145,26 @@ def _name_groups(row: Mapping[str, Any], entry_id: str) -> list[_Group]:
         ("slot_calls", artefact_index.SLOT_CALLS_SAID),
         ("resolved", "resolves"),
     ):
-        if cells := _cells(row, key):
-            items = [sample_text(cell.get("name")) for cell in cells]
-            out.append(_Group(f"{verb} ", items, _cited(cells, entry_id), "names"))
+        if named := cells(row, key):
+            items = [sample_text(cell.get("name")) for cell in named]
+            out.append(_Group(f"{verb} ", items, _cited(named, entry_id), "names"))
     return out
 
 
 def _rule_groups(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str]) -> list[_Group]:
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for cell in artefact_index.rule_cells(row):
-        cited = [str(source) for source in cell.get("sources") or []]
+        cited = [str(source) for source in listed(cell, "sources")]
         label = next((labels[s] for s in cited if s in labels), artefact_index.RULES_UNLABELLED)
         grouped.setdefault(label, []).append(cell)
     return [
         _Group(
             f"{label}: ",
-            [str(cell.get("rule") or "") for cell in cells],
-            _cited(cells, entry_id),
+            [artefact_index.plain_name(cell.get("rule") or "") for cell in matched],
+            _cited(matched, entry_id),
             "rules",
         )
-        for label, cells in grouped.items()
+        for label, matched in grouped.items()
     ]
 
 
@@ -175,10 +174,10 @@ def _text_groups(row: Mapping[str, Any], entry_id: str, chars: int) -> list[_Gro
         ("decoded_strings", "decoded string", "decoded strings"),
         ("plain_strings", "plain string", "plain strings"),
     ):
-        if cells := _cells(row, key):
-            noun = one if len(cells) == 1 else many
-            lead = f"{len(cells)} {noun}{_cited(cells, entry_id)}: "
-            items = [bounded_text(cell.get("text"), chars) for cell in cells]
+        if texts := cells(row, key):
+            noun = one if len(texts) == 1 else many
+            lead = f"{len(texts)} {noun}{_cited(texts, entry_id)}: "
+            items = [bounded_text(cell.get("text"), chars) for cell in texts]
             out.append(_Group(lead, items, noun="texts"))
     return out
 
@@ -201,7 +200,7 @@ def _where(row: Mapping[str, Any], function: ProgramFunction | None) -> str:
         said.append(bounded_text(function.name, NAME_CHARS))
     if function is not None and own:
         said.append("own code" + (f", {function.size:,} bytes" if function.size else ""))
-    exports = list(row.get("names") or [])
+    exports = listed(row, "names")
     shown = exports[:OWN_EXPORTS] if own else exports
     for name in shown:
         said.append(f"export {bounded_text(name, NAME_CHARS) if own else sample_text(name)}")
@@ -316,11 +315,11 @@ def _row_line(
 def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
     """What closes a row's line: its neighbours and how many artefacts its callees hold, then
     its thread starts and addresses taken; ``counted``: those by number alone."""
-    callers, callees = len(row.get("callers") or []), len(row.get("callees") or [])
+    callers, callees = len(listed(row, "callers")), len(listed(row, "callees"))
     said = f"called by {callers}, calls {callees}"
-    indirect = row.get("indirect") or {}
-    if reached := int(indirect.get("artefacts") or 0):
-        through = int(indirect.get("through") or 0)
+    indirect = mapped(row, "indirect")
+    if reached := artefact_index._number(indirect, "artefacts"):
+        through = artefact_index._number(indirect, "through")
         noun = "artefact" if reached == 1 else "artefacts"
         said += f" ({through} of them {'holds' if through == 1 else 'hold'} {reached} {noun}"
         said += f", {artefact_index.PER_CALLEE})" if through > 1 else ")"
@@ -330,7 +329,7 @@ def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
             said,
             *(part.removesuffix(artefact_index.NOT_A_CALL) + _NO_CALL for part in relations),
         ]
-    count = sum(len(row.get(key) or []) for key in artefact_index._RELATION_KEYS)
+    count = sum(len(listed(row, key)) for key in artefact_index._RELATION_KEYS)
     if not count:
         return [said]
     return [said, f"{count:,} thread starts and addresses taken, not shown here"]
@@ -410,6 +409,8 @@ def index_head(data: Mapping[str, Any], entry_id: str, own: int, *, shown: bool 
     note = TEXTS_SAID + SOURCE_SAID.format(entry=entry_id) if rows else ""
     if own:
         noun, stand = ("function", "stands") if own == 1 else ("functions", "stand")
+        if own > 1 and not data.get(artefact_index.NAMED_BY):
+            noun = f"{own:,} {noun}"
         said_of = OWN_SAID if shown else OWN_NOT_SHOWN_SAID
         stand = stand if shown else "is" if own == 1 else "are"
         note = said_of.format(noun=noun, stand=stand) + note
@@ -479,9 +480,9 @@ def index_lines(
     heads = [] if left_out_of(data) else _heads(read, every, starts, own=bool(own))
     if max_chars <= 0:
         led = [_heads_line(heads, read, None, own=bool(own))] if heads else []
-        named = [_bare_line(bare, None)] if bare else []
+        quiet = [_bare_line(bare, None)] if bare else []
         own_rows = _own_lines(held_own, entry_id, labels, None)
-        return [first, *own_rows, *named, *led, *other_rows, *last]
+        return [first, *own_rows, *quiet, *led, *other_rows, *last]
     # The line on them, in its share of the room at most, and in what the head leaves of it.
     free = (max_chars if own else left + max_chars // _OTHERS_SHARE) - _chars([first, *last])
     share = min(free - 1, max_chars // _HEADS_SHARE)
@@ -489,10 +490,12 @@ def index_lines(
     if own:
         # What stands beside those lines at its longest: they are written whole only where the
         # own functions with no artefact keep their names too.
+        named = max(_bare_line(bare, None), _bare_line(bare, 0), key=len) if bare else ""
+        of_all = len(held_own) + len(other_rows), len(held_own)
         beside = [
             *led,
-            *([_bare_line(bare, None)] if bare else []),
-            _rows_left_out(len(held_own) + len(other_rows), 0, entry_id, kept=not gone),
+            *([named] if bare else []),
+            _rows_left_out(*of_all, entry_id, kept=not gone),
         ]
         own_rows = _own_lines(held_own, entry_id, labels, free - _chars(beside))
         return _with_own_room(

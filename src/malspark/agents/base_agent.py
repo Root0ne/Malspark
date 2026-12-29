@@ -63,6 +63,7 @@ from malspark.agents.claim_headings import (
     disputes_section,
     writes_claim_fields,
 )
+from malspark.agents.ledger_reads import index_reader
 from malspark.agents.listing_notes import ProgramMapReader
 from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
@@ -4437,17 +4438,29 @@ PACK_SUMMARY_NOTE = (
 )
 
 
-def _cited_by(answer: Any) -> list[str]:
-    """The entry ids ``answer``'s claims and findings cite, in order."""
-    return [
-        entry_id
-        for item in [*answer.claims, *(answer.findings or [])]
-        for entry_id in retry_drop_cited(item)
-    ]
+def _cited_by(items: Iterable[Any]) -> list[str]:
+    """The entry ids the claims and findings ``items`` cite, in order."""
+    return [entry_id for item in items for entry_id in retry_drop_cited(item)]
+
+
+def _index_tool(agent: Any) -> str:
+    """The name of the tool ``agent`` holds that serves a function index, by its kind, or ``""``."""
+    from malspark.agents.own_question import declared_kind
+    from malspark.analysis.program_map import INDEX_KIND
+
+    held = (
+        tool for tool in getattr(agent, "tools", None) or () if declared_kind(tool) == INDEX_KIND
+    )
+    return str(getattr(next(held, None), "name", "") or "")
 
 
 def cited_entry_texts(
-    agent: Any, cited: Sequence[str], messages: Sequence[Any], *, summary_lines: bool = True
+    agent: Any,
+    cited: Sequence[str],
+    messages: Sequence[Any],
+    *,
+    said: Sequence[Any] = (),
+    summary_lines: bool = True,
 ) -> dict[str, str]:
     """The cited entries a turn after the loop does not hold, each as the agent had it in view, by id.
 
@@ -4462,8 +4475,11 @@ def cited_entry_texts(
     the conversation opening with its bracketed id) is named with a note
     that the line is in its brief and the whole entry in the ledger: that
     line is what its claims were written from, and the conversation already
-    carries it. Any other entry is shown whole. Keyed by id in the order
-    first cited. Never raises: an unreadable ledger shows nothing.
+    carries it. Any other entry is shown whole, but for the pack's function
+    index: that is shown by the rows of the functions named in ``said``, the
+    claims, findings or lines of the turn that cite it, and never whole
+    (``pipeline.index_shown``). Keyed by id in the order first cited. Never
+    raises: an unreadable ledger shows nothing.
 
     ``summary_lines=False`` is a turn for a reader that wrote no claim from such
     a line (a debate's revision or mediation): a pack entry whose summary
@@ -4472,6 +4488,7 @@ def cited_entry_texts(
     """
     from malspark.agents.judge_agent import NO_ENTRY_TEXT, PARTIAL_ENTRY_MARK, question_evidence
     from malspark.agents.tool_fence import fenced
+    from malspark.pipeline.index_shown import SHOWN_BY_ROWS_MARK, indexes_shown
     from malspark.pipeline.run_state import RUN_STATE_BEGIN, RUN_STATE_END
 
     wanted = list(dict.fromkeys(str(entry_id).lower() for entry_id in cited if entry_id))
@@ -4509,6 +4526,15 @@ def cited_entry_texts(
             found = re.match(rf"\s*\[({ENTRY_ID_RE.pattern})\]", line, re.IGNORECASE)
             if found:
                 summaries.setdefault(found.group(1).lower(), line.strip())
+        by_rows = indexes_shown(
+            rows,
+            [i for i in wanted if i in ledger and (i in touched or i not in summaries)],
+            lambda entry_id: ledger[entry_id].text,
+            said,
+            tool=_index_tool(agent),
+        )
+        for entry_id, rows_shown in by_rows.items():
+            ledger[entry_id] = ledger[entry_id]._replace(text=rows_shown, by_rows=True)
     except Exception:  # noqa: BLE001 — no ledger read is the question as it was
         return {}
     texts: dict[str, str] = {}
@@ -4528,7 +4554,8 @@ def cited_entry_texts(
         held = body in conversation or (view and view in conversation)
         if body and not shown.partial and not shown.lowered and held:
             continue
-        mark = f" ({PARTIAL_ENTRY_MARK})" if shown.partial else ""
+        marks = ((PARTIAL_ENTRY_MARK, shown.partial), (SHOWN_BY_ROWS_MARK, shown.by_rows))
+        mark = "".join(f" ({said_of})" for said_of, on in marks if on)
         tool = f" {shown.tool}" if shown.tool else ""
         texts[entry_id] = f"[{entry_id}]{tool}{mark}:\n{view or NO_ENTRY_TEXT}"
     return texts
@@ -7833,7 +7860,15 @@ class BaseAnalyst(BudgetMeter, ABC):
         # own are, each filed as a repeat of the entry it reads.
         answer_of, copy_of, holds = self._read_again_over(recorder)
         read_tool = record_tools(
-            [read_evidence_tool(answer_of, self._answer_sizer(), copy_of, holds=holds)],
+            [
+                read_evidence_tool(
+                    answer_of,
+                    self._answer_sizer(),
+                    copy_of,
+                    holds=holds,
+                    by_rows=index_reader(recorder.outside, _index_tool(self)),
+                )
+            ],
             recorder,
             repeats,
             repairs,
@@ -9756,6 +9791,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         rebuilt: str,
         base: KeptConversation,
         over_base: str,
+        *,
+        items: Sequence[Any] = (),
     ) -> bool:
         """Whether a question over ``base`` shows every entry body the rebuilt question shows.
 
@@ -9770,9 +9807,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         body counts for nothing; an entry the rebuilt conversation holds that
         the loop's conversation does not hold as written needs its view in
         either. A continued question never shows the model less than the
-        rebuilt one.
+        rebuilt one. ``items`` are the claims and findings that cite them.
         """
-        shown = cited_entry_texts(self, cited, messages)
+        shown = cited_entry_texts(self, cited, messages, said=items)
         held = "\n".join(
             content if isinstance(content, str) else answer_text(content)
             for content in (getattr(m, "content", "") for m in base.messages)
@@ -9797,9 +9834,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         # shows nothing of it, that the loop's conversation does not hold as
         # written: its fenced view must stand in the loop's conversation or
         # in the continued question.
-        unheld = cited_entry_texts(self, cited, list(base.messages))
+        unheld = cited_entry_texts(self, cited, list(base.messages), said=items)
         rest = [entry_id for entry_id in unheld if entry_id not in shown]
-        for text in cited_entry_texts(self, rest, []).values():
+        for text in cited_entry_texts(self, rest, [], said=items).values():
             _head, said, view = text.rstrip().partition(":\n")
             if said and view not in over_base and view not in held:
                 return False
@@ -12145,11 +12182,12 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
                     self,
-                    _cited_by(isr),
+                    _cited_by(items := [*isr.claims, *(isr.findings or [])]),
                     messages,
                     str(turns[-1].content),
                     base,
                     feedback_text(measured_now, closing=held, cards=cards),
+                    items=items,
                 ):
                     bare_turns = [
                         *turns[:-1],
@@ -12407,7 +12445,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # Continued only where it shows every entry the rebuilt
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
-                    self, _cited_by(first_answer), messages, rebuilt_closing, base, over_base
+                    self,
+                    _cited_by(items := [*first_answer.claims, *(first_answer.findings or [])]),
+                    messages,
+                    rebuilt_closing,
+                    base,
+                    over_base,
+                    items=items,
                 ):
                     continued = BaseAnalyst._continued_question(  # type: ignore[arg-type]
                         self,
@@ -13350,12 +13394,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         Nothing is cut. Linear in the entries. ``quiet`` logs nothing: a fit
         for a question that may not be sent so.
         """
-        cited = [
-            entry_id
-            for item in [*isr.claims, *(isr.findings or [])]
-            for entry_id in retry_drop_cited(item)
-        ]
-        entries = cited_entry_texts(self, cited, messages)
+        items = [*isr.claims, *(isr.findings or [])]
+        entries = cited_entry_texts(self, _cited_by(items), messages, said=items)
         if not entries:
             return closing
 
@@ -13525,8 +13565,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         if tools:
             question = functools.partial(question, tools=True)
         labelled = drops.labelled()
-        cited = [entry_id for _l, _k, item, _m in labelled for entry_id in retry_drop_cited(item)]
-        entries = cited_entry_texts(self, cited, messages)
+        dropped = [item for _label, _kind, item, _missing in labelled]
+        cited = _cited_by(dropped)
+        entries = cited_entry_texts(self, cited, messages, said=dropped)
         # Whether the question is asked over the loop's own conversation
         # (:meth:`_continued_question`) is decided once, for every part
         # together: the items are cut into parts beside that conversation's
@@ -13563,7 +13604,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 self,
                 drops,
                 question,
-                cited_entry_texts(self, cited, list(base.messages)),
+                cited_entry_texts(self, cited, list(base.messages), said=dropped),
                 answer,
                 list(base.messages),
             )
@@ -13578,7 +13619,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                     for text in texts
                 )
                 and BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
-                    self, cited, messages, "\n".join(_texts(rebuilt_in)), base, "\n".join(texts)
+                    self,
+                    cited,
+                    messages,
+                    "\n".join(_texts(rebuilt_in)),
+                    base,
+                    "\n".join(texts),
+                    items=dropped,
                 )
             ):
                 asked_in, continuing = base_in, True
