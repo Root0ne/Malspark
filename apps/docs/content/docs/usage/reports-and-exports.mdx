@@ -996,9 +996,12 @@ sample by itself, the report prints it from the record of the pack's
   `server`, `url`, `domain`) is enough where every other word of the name and
   every block above it is known to say nothing against it (`config`, `smtp`,
   `primary`, `payload_url`), or right under a block for the sample's contact; a
-  malware family's name over its configuration says nothing either way, and what
+  malware family's name over its configuration (the one the item states, or the
+  one key of an item of a configuration list) says nothing either way, and what
   a block states of its use (`usage`, `purpose`, `role`) counts as one more
-  name. A name for a thing (a file, a mutex, a key), for somebody else's site (a
+  name. A host the sample goes through or asks whether to go on (`proxy`,
+  `front`, `killswitch`) and the domain a listed account logs on to are no
+  contact of its own. A name for a thing (a file, a mutex, a key), for somebody else's site (a
   victim's, a target, a decoy, an allowed, tested or spoofed one, a
   certificate's issuer) or for the sandbox's or a rule's own link refuses, and a
   name nobody knows says nothing: the row stands in the table, is not published

@@ -96,6 +96,22 @@ def _everywhere(report: MalwareReport) -> str:
         ({"servers": [{"host": HOST, "type": "decoy"}]}, HOST, VICTIM),
         ({"hosts": [{"name": "the victim's", "value": HOST}]}, HOST, VICTIM),
         ({"config": {"c2_mutex": "svc.host"}}, "svc.host", THING),
+        # The one block beside a stated family says what it holds; its key is no family.
+        ({"config": {"family": "synth", "killswitch": {"url": URL}}}, URL, UNNAMED),
+        ({"config": {"family": "synth", "webfakes": [{"url": URL}]}}, URL, UNNAMED),
+        ({"config": {"family": "synth", "proxy": {"host": HOST}}}, HOST, UNNAMED),
+        ({"config": {"family": "synth", "dns": [{"ip": "45.77.12.9"}]}}, "45.77.12.9", UNNAMED),
+        ({"config": {"proxy": {"host": HOST}}}, HOST, UNNAMED),
+        # The name shown to a server and the server of names are no contact.
+        ({"config": {"tls": {"server_name": HOST}}}, HOST, UNNAMED),
+        ({"config": {"name_server": "45.77.12.9"}}, "45.77.12.9", UNNAMED),
+        # What a stolen account logs on to.
+        ({"credentials": [{"domain": HOST, "username": "a", "password": "x"}]}, HOST, UNNAMED),
+        ({"credentials": [{"domain": HOST, "login": f"a@{HOST}"}]}, f"a@{HOST}", UNNAMED),
+        # What a sample reaches its server through, or asks whether to go on.
+        ({"config": {"c2": {"proxy_host": HOST}}}, HOST, UNNAMED),
+        ({"config": {"c2": {"front_domain": HOST}}}, HOST, UNNAMED),
+        ({"config": {"c2": {"killswitch_url": URL}}}, URL, UNNAMED),
     ],
 )
 def test_one_its_field_says_is_something_else_is_a_row_that_is_not_published(
@@ -126,6 +142,14 @@ def test_one_its_field_says_is_something_else_is_a_row_that_is_not_published(
         ({"config": {"domain_name": "example7731.com"}}, "example7731.com"),
         ({"config": {"gate1": "example7731.com"}}, "example7731.com"),
         ({"config": {"contacts": ["example7731.com"]}}, "example7731.com"),
+        ({"config": {"host_names": ["example7731.com"]}}, "example7731.com"),
+        ({"config": {"beacon_url": "https://example7731.com/a"}}, "https://example7731.com/a"),
+        # A user name beside a domain with how it is reached is the sample's account there.
+        (
+            {"credentials": [{"domain": HOST, "protocol": "ftp", "username": "a"}]},
+            HOST,
+        ),
+        ({"config": {"domain": HOST, "user_agent": "Synthetic/1.0"}}, HOST),
         ({"config": [{"type": "domain", "value": "example7731.com"}]}, "example7731.com"),
         # The name beside a block is the block's, not what the values in it are.
         ({"name": "Log Reader", "data": {"c2": HOST}}, HOST),
@@ -201,6 +225,11 @@ def test_a_refused_value_gives_the_judge_s_indicator_nothing() -> None:
         ("c2.reference_url", "link"),
         ("c2.legit_url", "victim"),
         ("c2.region.host", "unnamed"),
+        ("c2.front_domain", "unnamed"),
+        ("c2.proxy_host", "unnamed"),
+        ("config.server_name", "unnamed"),
+        ("config.host_name", ""),
+        ("victim.host_name", "victim"),
         # A general word for a host among words that say nothing.
         ("config.Host:Port:Password", ""),
         ("config.log_server", ""),

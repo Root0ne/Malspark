@@ -7306,8 +7306,8 @@ def _note_lines(
         count = len(note.candidates)
         return [
             f"The sandbox extracted {'at least ' if note.at_least else ''}{count:,} "
-            f"{'note' if count == 1 else 'notes'} and nothing says which one is meant, so none is "
-            f"printed here: {named}{f'; {more:,} more' if more > 0 else ''}.",
+            f"{'note' if count == 1 else 'notes'} and nothing says which one is meant, so none of "
+            f"them is printed here: {named}{f'; {more:,} more' if more > 0 else ''}.",
             "",
         ]
     if note.unrecorded is not None:

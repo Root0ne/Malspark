@@ -108,8 +108,13 @@ OTHER_ROLES: dict[str, frozenset[str]] = {
 }
 # An item's own field of this one name links the item, not the sample.
 _ITEM_LINK = "link"
-# The words that can only mean the sample's own contact.
+# The words that can only mean the sample's own contact; one more of a field, which as a
+# block's word is as well the name of a tool.
 _C2_WORDS = frozenset({"c2", "cnc", "gate", "panel", "callback", "exfil", "exfiltration"})
+_C2_FIELD = _C2_WORDS | {"beacon"}
+# The words of a field for a host a sample reaches others through or asks whether to go on:
+# they do not say whose it is, beside a word for its contact either.
+_BETWEEN = frozenset({"proxy", "front", "fronted", "fronting", "killswitch"})
 _C2_SPELLED = re.compile(
     r"(?<![A-Za-z])(?:CnC|[Cc] ?& ?[Cc]|[Cc]ommand[ _-]?(?:[Aa]nd|&)[ _-]?[Cc]ontrol)s?(?![a-z])"
 )
@@ -136,13 +141,16 @@ _NEUTRAL_BLOCK = (
 )
 _NEUTRAL_NAME = _NEUTRAL_BLOCK | {
     *("payload", "download", "upload", "stage", "stager", "update", "file", "dll", "module"),
-    *("plugin", "key", "log", "password", "tunnel", "ransom", "name"),
+    *("plugin", "key", "log", "password", "tunnel", "ransom"),
 }
 # The words of a field that holds a mailbox by whose account it is.
 _ACCOUNT_WORDS = frozenset(
     {"user", "username", "login", "account", "sender", "from", "to", "recipient", "receiver"}
     | {"email", "mail", "mailbox"}
 )
+# The words of a field for whoever logs on, and those that say how a host is reached.
+_USER_WORDS = frozenset({"user", "username", "login", "account"})
+_REACHED_WORDS = frozenset({"protocol", "port", "scheme", "smtp", "imap", "pop3", "ftp", "sftp"})
 # The keys of a block that says beside a value what the value is
 # (``{"type": "mutex", "value": ...}``), and those the value stands under.
 _SAYING_KEYS = frozenset({"type", "kind", "key", "name", "field", "label", "category"})
@@ -213,9 +221,15 @@ def _forms(word: str) -> set[str]:
 def _words(name: str) -> list[set[str]]:
     """The words of one name in order, each as :func:`_forms` gives it.
 
-    A letter no word is read from leaves a word nobody knows, never nothing.
+    A letter no word is read from leaves a word nobody knows, never nothing. ``domain_name``
+    and ``host_name`` say no more than their first word.
     """
     words = [_forms(word) for word in _name_words(_C2_SPELLED.sub(" cnc ", name))]
+    words = [
+        word
+        for before, word in zip([set(), *words], words, strict=False)
+        if "name" not in word or before.isdisjoint({"domain", "host"})
+    ]
     if any(one.isalpha() and not one.isascii() for one in name):
         words.append({"?"})
     return words
@@ -279,7 +293,9 @@ def role_of(
     account = mailbox and _any(own, _ACCOUNT_WORDS) and not _any(own, frozenset({"contact"}))
     if not account and _names_a_thing(names[0]):
         unsaid = THING
-    elif _any(own, _C2_WORDS):
+    elif _any(own, _BETWEEN):
+        unsaid = UNNAMED
+    elif _any(own, _C2_FIELD):
         return ""
     elif under_c2:
         unsaid = "" if account or _any(own, _HOST_WORDS) or _all(own, _NEUTRAL_NAME) else UNNAMED
@@ -391,7 +407,21 @@ def _family_of(block: Mapping[Any, Any], under: str) -> Any:
     return None if said or _other_role(words) else keys[0]
 
 
-def _holds_a_host(block: Mapping[Any, Any]) -> bool:
+def _logon_domain(block: Mapping[Any, Any]) -> Any:
+    """The key ``domain`` of a block that is what its user logs on to, or ``None``: beside a
+    user and no field that names a host or says how one is reached (a stolen account)."""
+    named = {key: _words(_one_name(key)) for key in block}
+    domains = [key for key, words in named.items() if len(words) == 1 and "domain" in words[0]]
+    others = [words for key, words in named.items() if key not in domains]
+    # ``user_agent`` names nobody who logs on.
+    user = any(_any(words, _USER_WORDS) and _all(words, _USER_WORDS | {"name"}) for words in others)
+    if len(domains) != 1 or not user:
+        return None
+    reached = any(_any(words, _HOST_WORDS | _C2_FIELD | _REACHED_WORDS) for words in others)
+    return None if reached else domains[0]
+
+
+def _holds_a_host(block: Mapping[Any, Any], logon: Any) -> bool:
     """Whether a block with a mailbox's account names a host beside it."""
     named = [(_words(_one_name(key)), key) for key in block]
     if not any(_any(words, _ACCOUNT_WORDS) for words, _key in named):
@@ -399,7 +429,7 @@ def _holds_a_host(block: Mapping[Any, Any]) -> bool:
     hosts = [
         key
         for words, key in named
-        if _any(words, _HOST_WORDS | _C2_WORDS) and not _other_role(words)
+        if key is not logon and _any(words, _HOST_WORDS | _C2_FIELD) and not _other_role(words)
     ]
     for key in hosts[:MAX_LISTED]:
         held = block[key] if isinstance(block[key], list | tuple) else [block[key]]
@@ -424,8 +454,13 @@ class _Block(NamedTuple):
     host: bool = False
 
 
-def _members(block: Mapping[Any, Any], above: _Block) -> Iterator[tuple[Any, Any, _Block]]:
-    """Each key and value of a block with what is said of the value, its own name last."""
+def _members(
+    block: Mapping[Any, Any], above: _Block, *, of_an_item: bool = False
+) -> Iterator[tuple[Any, Any, _Block]]:
+    """Each key and value of a block with what is said of the value, its own name last.
+
+    Only an item of a configuration list may stand under the malware's name unsaid.
+    """
     labels = [
         one
         for key, value in block.items()
@@ -436,10 +471,11 @@ def _members(block: Mapping[Any, Any], above: _Block) -> Iterator[tuple[Any, Any
     families = above.families
     if len(families) < MAX_LISTED:
         families |= {_plain(one) for one in labels[:MAX_LISTED]} - {""}
-    family = _family_of(block, above.under)
-    use, host = _said_of_all(block), _holds_a_host(block)
+    family = _family_of(block, above.under) if of_an_item and not families else None
+    logon = _logon_domain(block)
+    use, host = _said_of_all(block), _holds_a_host(block, logon)
     for key, value in block.items():
-        own = _one_name(key)
+        own = _one_name(key) if logon is None or key is not logon else "logon domain"
         name = "" if key is family or _plain(key) in families else own
         said = ".".join([above.said, use, name, _said_beside(block, key)])
         yield key, value, _Block(said, own, families, host)
@@ -455,7 +491,7 @@ def _leaves(
     top = _Block(listed, listed.rpartition(".")[2], frozenset())
     stack: list[tuple[str, _Block, Any, int]] = [
         (str(key)[:_KEY_CHARS], said, value, 1)
-        for key, value, said in reversed(list(_members(fields, top)))
+        for key, value, said in reversed(list(_members(fields, top, of_an_item=True)))
     ]
     while stack:
         field, said, value, depth = stack.pop()
