@@ -17,6 +17,7 @@ from typing import Any
 
 import pytest
 
+from malspark.pipeline import index_lines
 from malspark.pipeline.index_lines import OWN_LINE_CHARS, ROW_TEXT_CHARS, SERVES_IT_WHOLE
 from malspark.pipeline.run_state import index_sentence, render_run_state
 from malspark.pipeline.triage_pack import (
@@ -27,7 +28,7 @@ from malspark.pipeline.triage_pack import (
     render_pack,
 )
 from malspark.schemas.evidence import build_entry, format_entry_id
-from malspark.tools.artefact_index import FUNCTION_LISTS_ABSENT, SELF
+from malspark.tools.artefact_index import FUNCTION_LISTS_ABSENT, SELF, sample_text
 from malspark.utils.written_forms import pack_escaped
 
 _FIXTURES = Path(__file__).resolve().parents[2] / "fixtures" / "ledger"
@@ -329,10 +330,10 @@ class TestTheProgramsOwnFunctionsStandFirst:
     def test_they_come_before_rows_of_a_higher_rank_with_their_texts(self) -> None:
         index = _with_own({0x7000: {"plain_strings": _texts("alpha path", "beta path")}})
         head, first, *rest = render_pack([index], 0).split("\n")
-        assert "; the 1 function of the program's own code, by the file's own function table, " in (
-            head
+        assert (
+            "; the function of the program's own code stands first; the texts shown are read from "
+            "the file, not from a run; " in head
         )
-        assert "stands first; the texts shown are read from the file, not from a run; " in head
         assert first == (
             '- 0x407000 ("main.f7000", own code, 321 bytes): 2 plain strings: '
             '"alpha path", "beta path"; called by 0, calls 0'
@@ -341,8 +342,11 @@ class TestTheProgramsOwnFunctionsStandFirst:
 
     def test_a_table_of_texts_says_where_it_is_and_how_many_it_holds(self) -> None:
         table = {"at": "0x500100", "entries": 24, "texts": ["one", "x" * 90]}
-        index = _with_own({0x7000: {"text_tables": [table]}})
-        line = render_pack([index], 0).split("\n")[1]
+        line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
+        assert f'table of 24 texts at 0x500100: "one", "{"x" * 90}" (22 of them not read)' in line
+        # Beside a text that takes the room of the line, each text keeps its own bound.
+        long = {"text_tables": [table], "plain_strings": _texts("y" * 2_000)}
+        line = render_pack([_with_own({0x7000: long})], 0).split("\n")[1]
         assert (
             f'table of 24 texts at 0x500100: "one", "{"x" * 60}" (cut: 90 characters) '
             "(22 of them not read)" in line
@@ -358,6 +362,40 @@ class TestTheProgramsOwnFunctionsStandFirst:
         assert shown > 10 and imported > 5
         assert f"and {200 - shown} more" in line and f"and {200 - imported} more" in line
         assert line.endswith(SERVES_IT_WHOLE)
+
+    def test_every_line_is_whole_where_the_own_functions_leave_the_room_for_it(self) -> None:
+        texts = [f"text number {i} " + "y" * 40 for i in range(60)]
+        long = "z" * 700
+        own = {
+            0x7000: {"plain_strings": _texts(*texts, long), "imports": [{"name": "SomeImport"}]},
+            **{0x7100 + 0x100 * i: {"plain_strings": _texts("w")} for i in range(5)},
+        }
+        for room, whole in ((0, True), (20_000, True), (3_000, False)):
+            index = _with_own(own, bare=4)
+            text = render_pack([index], room)
+            line = next(line for line in text.split("\n") if "0x407000" in line)
+            assert (len(line) > OWN_LINE_CHARS) == whole, room
+            assert all(f'"{one}"' in line for one in (*texts, long)) == whole
+            assert ("(cut: " in line or " more" in line) != whole
+            assert line.endswith(SERVES_IT_WHOLE) != whole
+            if whole:
+                # Nor does another line pay for it.
+                assert text.count("own code, 321 bytes") == 6 and "main.quiet3" in text
+
+    def test_a_text_of_any_length_is_not_written_out_to_be_measured(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        written: list[int] = []
+
+        def counting(value: Any) -> str:
+            written.append(len(str(value or "")))
+            return sample_text(value)
+
+        monkeypatch.setattr(index_lines, "sample_text", counting)
+        own = {0x7000 + 0x100 * i: {"plain_strings": _texts("\x01" * 100_000)} for i in range(5)}
+        text = render_pack([_with_own(own)], 40_000)
+        assert "(cut: 100000 characters)" in text
+        assert max(written) <= index_lines.OWN_TEXT_CHARS
 
     def test_the_own_functions_have_as_much_room_as_the_pack(self) -> None:
         own = {0x7000 + 0x100 * i: {"plain_strings": _texts("z" * 100)} for i in range(300)}
@@ -413,11 +451,11 @@ class TestTheProgramsOwnFunctionsStandFirst:
         shown = [line for line in lines if "own code, 321 bytes" in line]
         named = [line for line in lines if line.startswith("- own functions with no artefact")]
         assert len("\n".join([head, *shown, *named])) <= room
-        assert ("of the program's own code, by the file's own" in head) == bool(shown or named)
+        assert ("of the program's own code stand first" in head) == bool(shown or named)
         if room >= 1_500:
-            assert shown and "stand first" in head
+            assert shown
         else:
-            assert shown or named or "are the program's own code by the file's own" in head
+            assert shown or named or "of the program's own code are not shown here" in head
         # Every row and every own function is shown or counted.
         gone = re.search(
             r"^(\d+) more rows? not shown here \(pack room\)(?:, (\d+) of them)?",
