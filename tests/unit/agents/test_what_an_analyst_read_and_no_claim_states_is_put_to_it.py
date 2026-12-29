@@ -195,6 +195,15 @@ class TestTheTexts:
         assert _code_list(_isr("x"), known=first.seen).items == ()
         assert _code_list(_isr("x"), put_to_others=keys).items == ()
 
+    def test_an_item_names_the_entry_that_holds_its_texts(self) -> None:
+        # A listing shows where a text stands and seldom its characters.
+        looks = _code_list(_isr("x"))
+        listing = OWN[0]
+
+        (item,) = [i for i in looks.items if i.look.where == hex(MAIN)]
+        assert OPTION not in listing.output and OPTION in INDEX.output
+        assert item.line == f'{MAIN:#x} [{listing.id}], 1 text(s) that [ev_0002] holds: "{OPTION}"'
+
 
 class TestTheSandbox:
     def _pack(self) -> LedgerEntry:

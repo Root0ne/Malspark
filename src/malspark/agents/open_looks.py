@@ -262,9 +262,11 @@ def open_texts(index: ProgramMap, pack: Iterable[Any], listed: Listed, said: Sai
         ids = opened[at]
         left = sorted((t for t in texts if not said.holds(t)), key=lambda t: (-len(t), t))
         if left:
-            out.append(
-                Look(TEXTS, f"{TEXTS}:{at:#x}", tuple(left), len(left), hex(at), at, tuple(ids[:1]))
-            )
+            # The listing that opened it, and the entry that holds the texts: a listing
+            # often shows only where a text stands.
+            cited = (*ids[:1], index.entry)
+            key = f"{TEXTS}:{at:#x}"
+            out.append(Look(TEXTS, key, tuple(left), len(left), hex(at), at, cited))
     out.sort(key=lambda look: (-sum(map(len, look.values)), look.address))
     return out
 
@@ -522,7 +524,9 @@ def _look_line(look: Look, room: int) -> str:
     if look.kind == GAPS:
         return f"{look.where} says it was not read: {', '.join(look.values)}"
     if look.kind == TEXTS:
-        opening = f"{look.where} {_cited(look)}, {look.count} text(s): "
+        *listing, index = look.entries
+        read = "".join(f" [{entry}]" for entry in listing)
+        opening = f"{look.where}{read}, {look.count} text(s) that [{index}] holds: "
         most = len(look.values)
     else:
         opening = f"{look.where} {_cited(look)}, such as "
