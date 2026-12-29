@@ -1,23 +1,18 @@
-"""A kept sentence's mark never lands beside another sentence, nor anything on agreed words.
+"""A kept sentence is counted only where a report still prints it, and marked beside no other.
 
-A sentence the agreement round kept as written on its quote prints with the platform's mark
-after it (``KEPT_ON_ITS_QUOTE_MARK``), found by the words its record holds. The record holds the
-sentence bounded and cleaned as every finding row is (``events.safe_finding_value``): a long one
-cut, a path shortened. Where the cut copy fits two sentences of a passage, neither sentence nor
-the passage's end takes the mark; where the record's copy differs from the printed sentence only
-by that cleaning, the sentence is found in the form the record stores it. Where two different
-printed sentences answer a record, the passage ends in one note of its own
-(``KEPT_IN_PASSAGE_NOTE``), however many such records it has, which names no sentence. Where no
-printed sentence answers it (another rule left the sentence out, or the text changed), nothing
-is printed: no mark, no note, on a passage as on a value cell. In prose a passage's trailing note
-marker stands before the mark, so the note is not read as citing it. The run comparison shows
+The analyst report counts, at the end of a section, the sentences of it the agreement round kept
+as written on their quote, found by the words their records hold. A record holds its sentence
+bounded and cleaned as every finding row is (``events.safe_finding_value``): a long one cut, a
+path shortened. A cut copy that fits two sentences of a passage is one sentence of the count;
+one whose copy differs from the printed sentence only by that cleaning is found in the form the
+record stores it. Where no printed sentence answers a record (another rule left the sentence
+out, or the text changed), nothing is counted, and no cell is marked. The run comparison shows
 the mark beside a channel cell, shown and never compared (T-881). Every sentence, quote and id
 is made up.
 """
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,24 +26,23 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
-from malspark.reporting.renderers.html import HtmlRenderer
+from malspark.reporting.renderers.analyst import _stands_as_written
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.run_diff import CHANGED, UNCHANGED, RunRecord, diff_runs
 from malspark.reporting.section_agreement import (
     AGREEMENT_PRODUCER,
-    KEPT_IN_PASSAGE_NOTE,
     KEPT_ON_ITS_QUOTE_CODE,
     KEPT_ON_ITS_QUOTE_MARK,
     apply_rows,
     channel_cell_label,
     kept_on_its_quote,
-    kept_places,
+    kept_printed,
     passages_of,
 )
 
 MARK = f"**[{KEPT_ON_ITS_QUOTE_MARK}]**"
-NOTE = f"**[{KEPT_IN_PASSAGE_NOTE}]**"
+ONE = _stands_as_written(1)
 RELAY = (
     "The sample opens a listener on its own host [ev_0031]. The relay branch that forwards "
     "traffic to a second host was never reached in the sandbox [ev_0032]. It logs each request "
@@ -75,8 +69,6 @@ PATHED = (
 SHORT = "The relay link was not keyed."
 LONGER = "The relay link was not keyed by the loader at any point of the detonation [ev_0032]."
 CELL = "The cipher of the forwarding link was not identified while the file ran"
-# A note marker as the analyst report writes one.
-CITE = r"\[\[\d+\]\]\([^)\s]*\)"
 
 
 def _report(conclusion: str, limitations: str = "", cell: str = "") -> MalwareReport:
@@ -127,40 +119,36 @@ def _analyst(report: MalwareReport) -> str:
     return MarkdownRenderer(layout=ANALYST).render(report)
 
 
-def _after(text: str, words: str, what: str) -> bool:
-    """Whether ``what`` follows the sentence ending in ``words`` in ``text``, its citation's
-    note and a passage's trailing note marker read past."""
-    cited = f"(?:{CITE})?"
-    found = re.search(re.escape(words) + cited + r"\." + cited + re.escape(" " + what), text)
-    return found is not None
-
-
-def test_a_cut_copy_that_fits_two_sentences_marks_neither_nor_the_passage_s_end() -> None:
+def test_a_cut_copy_that_fits_two_sentences_is_one_sentence_of_the_count() -> None:
     assert len(FIRST) > 200 and len(SECOND) > 200 and FIRST[:200] == SECOND[:200]
     report = _report(f"{FIRST} {SECOND} {THIRD}")
     [row] = _rounded(report, _keep("conclusion", FIRST))
     assert FIRST not in row["message"]
     shown = _analyst(report)
-    assert MARK not in shown
-    assert KEPT_ON_ITS_QUOTE_MARK not in HtmlRenderer(layout=ANALYST).render(
-        report, embed_figures=False
-    )
-    # The refusal is said once, at the passage's end, after its note marker; no sentence is named.
-    assert shown.count(NOTE) == 1
-    assert re.search(
-        "on every start of the file" + CITE + r"\." + CITE + " " + re.escape(NOTE), shown
+    # One record is one sentence, whichever of the two it names; neither is marked.
+    assert MARK not in shown and shown.count(ONE) == 1
+    [said] = kept_on_its_quote(report)["conclusion"]
+    assert kept_printed([f"{FIRST} {SECOND} {THIRD}"], said) == {FIRST, SECOND}
+
+
+def test_two_kept_sentences_cut_to_the_same_words_are_two() -> None:
+    report = _report(f"{FIRST} {SECOND} {THIRD}", cell=f"{FIRST} {SECOND}")
+    _rounded(
+        report,
+        _keep("conclusion", FIRST),
+        _keep("conclusion", SECOND),
+        _keep("communications.2.encryption", FIRST),
+        _keep("communications.2.encryption", SECOND),
     )
     said = kept_on_its_quote(report)["conclusion"]
-    assert kept_places([f"{FIRST} {SECOND} {THIRD}"], said) == ([[]], KEPT_IN_PASSAGE_NOTE)
-
-
-def test_one_note_for_a_passage_however_many_records_find_no_sentence() -> None:
-    report = _report(f"{FIRST} {SECOND}\n\n{THIRD}")
-    _rounded(report, _keep("conclusion", FIRST), _keep("conclusion", SECOND))
+    assert len(said) == 2 and len(set(said)) == 1
+    assert _analyst(report).count(_stands_as_written(2)) == 2
+    # One of the two no longer printed is no longer counted.
+    ta = report.technical_analysis
+    assert ta is not None and ta.analyst_conclusion is not None
+    ta.analyst_conclusion.body = f"{SECOND} {THIRD}"
     shown = _analyst(report)
-    assert MARK not in shown and shown.count(NOTE) == 1
-    # It stands after the passage's last paragraph, not after the paragraph the records name.
-    assert shown.index(NOTE) > shown.index("on every start of the file")
+    assert shown.count(ONE) == 1 and shown.count(_stands_as_written(2)) == 1
 
 
 def test_a_sentence_is_found_in_the_form_its_record_stores_it() -> None:
@@ -168,9 +156,7 @@ def test_a_sentence_is_found_in_the_form_its_record_stores_it() -> None:
     [row] = _rounded(report, _keep("conclusion", PATHED))
     assert "C:\\Users" not in row["message"] and "relay.exe during" in row["message"]
     shown = _analyst(report)
-    assert shown.count(MARK) == 1 and NOTE not in shown
-    assert _after(shown, "during the detonation", MARK)
-    assert not _after(shown, "runs as", MARK) and not _after(shown, "start of the file", MARK)
+    assert MARK not in shown and shown.count(ONE) == 1
 
 
 def test_a_record_whose_sentence_the_passage_no_longer_holds_prints_nothing() -> None:
@@ -186,12 +172,13 @@ def test_a_record_whose_sentence_the_passage_no_longer_holds_prints_nothing() ->
     # them, so no printed sentence is taken for the refused one.
     for layout in (ANALYST, BUNDLE):
         shown = MarkdownRenderer(layout=layout).render(report)
-        assert MARK not in shown and NOTE not in shown
+        assert MARK not in shown and ONE not in shown
         assert "Not identified" in shown
     assert _analyst(report) == _analyst(_with_summary(unrecorded, report))
     text = f"{OPENING} {THIRD}"
-    assert kept_places([text], kept_on_its_quote(report)["conclusion"]) == ([[]], "")
-    assert kept_places(["", " "], ["Any sentence."]) == ([[], []], "")
+    [said] = kept_on_its_quote(report)["conclusion"]
+    assert kept_printed([text], said) == set()
+    assert kept_printed(["", " "], "Any sentence.") == set()
 
 
 def test_a_kept_sentence_another_rule_leaves_out_prints_nothing() -> None:
@@ -204,38 +191,19 @@ def test_a_kept_sentence_another_rule_leaves_out_prints_nothing() -> None:
     shown = _analyst(report)
     assert "not seen during the detonation" not in shown
     assert "runs as" in shown and "start of the file" in shown
-    assert MARK not in shown and NOTE not in shown
+    assert MARK not in shown and ONE not in shown
 
 
-def test_only_the_sentence_a_record_names_is_marked() -> None:
+def test_only_the_sentence_a_record_names_is_counted() -> None:
     report = _report(f"{OPENING} {MIDDLE} {THIRD}", limitations=f"{LONGER} {SHORT}")
     _rounded(report, _keep("conclusion", MIDDLE), _keep("limitations", SHORT))
     shown = _analyst(report)
-    assert shown.count(MARK) == 2 and NOTE not in shown
-    assert _after(shown, "not seen during the detonation", MARK)
-    assert not _after(shown, "runs as", MARK)
-    assert not _after(shown, "start of the file", MARK)
-    # A longer sentence the record's sentence opens is not it: only the exact one is marked.
-    assert _after(shown, "relay link was not keyed", MARK)
-    assert not _after(shown, "any point of the detonation", MARK)
+    assert shown.count(ONE) == 2
+    # A longer sentence the record's sentence opens is not it: only the exact one is counted.
     said = kept_on_its_quote(report)
-    text = f"{OPENING} {MIDDLE} {THIRD}"
-    assert kept_places([text], said["conclusion"]) == ([[text.index(THIRD) - 1]], "")
-    text = f"{LONGER} {SHORT}"
-    assert kept_places([text], said["limitations"]) == ([[len(text)]], "")
-
-
-def test_a_paragraph_s_note_marker_stands_before_a_mark_that_ends_it() -> None:
-    report = _report(f"{OPENING} {MIDDLE}")
-    _rounded(report, _keep("conclusion", MIDDLE))
-    shown = _analyst(report)
-    assert shown.count(MARK) == 1
-    # The conclusion cites ev_0040, which no sentence of it writes: its marker ends the
-    # paragraph, before the mark, never after it.
-    assert re.search(
-        "during the detonation" + CITE + r"\." + CITE + " " + re.escape(MARK) + "$", shown, re.M
-    )
-    assert re.search(re.escape(MARK) + r"\[\[", shown) is None
+    assert kept_printed([f"{OPENING} {MIDDLE} {THIRD}"], said["conclusion"][0]) == {MIDDLE}
+    assert kept_printed([f"{LONGER} {SHORT}"], said["limitations"][0]) == {SHORT}
+    assert kept_printed([LONGER], said["limitations"][0]) == set()
 
 
 def _with_summary(report: MalwareReport, source: MalwareReport) -> MalwareReport:

@@ -1142,6 +1142,20 @@ def _left_out_sentences(count: int) -> str:
     )
 
 
+def _stands_as_written(count: int) -> str:
+    """The line a section ends with where it prints sentences the agreement round kept as
+    written on a quote its check did not confirm (``KEPT_ON_ITS_QUOTE_CODE``)."""
+    if count == 1:
+        return (
+            "_1 sentence of this section stands as the report model wrote it, without a "
+            "confirmed source; the bundle lists it with the reason._"
+        )
+    return (
+        f"_{count} sentences of this section stand as the report model wrote them, without a "
+        "confirmed source; the bundle lists each with the reason._"
+    )
+
+
 # The number a written confidence holds, a percentage read as its fraction.
 _CONFIDENCE_NUMBER = re.compile(
     r"(\d{1,3}(?:\.\d+)?)\s?%" + _PIPE + r"(\d?\.\d{1,3}" + _PIPE + r"1\.0{1,3})"
@@ -1374,6 +1388,9 @@ class _Analyst:
         self.command_lines: list[str] = []
         # How many sentences the section being written left out (``counted``).
         self.left = 0
+        # The sentences it prints that the agreement round kept as written on their quote
+        # (``_Context.kept_here``): counted at its end, none marked where it stands.
+        self.ctx.kept_here = {}
         # The passages of the agreement question the section being written prints, by id or
         # by the id before a ``.N`` or ``.field`` (:meth:`_prints`): the sentences the question
         # left out of them are counted there (T-706).
@@ -1538,8 +1555,10 @@ class _Analyst:
         self.printing.update(passages)
 
     def counted(self, key: str, section: str) -> str:
-        """``section`` with the line saying how many of its sentences were left out, before
-        the line linking the bundle; the count starts over for the next section.
+        """``section`` with the line saying how many of its sentences were left out, and the
+        one saying how many stand as written on a quote the agreement round's check did not
+        confirm (:func:`_stands_as_written`), before the line linking the bundle; the counts
+        start over for the next section.
 
         It also counts the sentences the agreement question left out of the passages the
         section prints (``section_agreement.LEFT_OUT_CODES``, :meth:`_prints`): the conclusion's
@@ -1561,9 +1580,15 @@ class _Analyst:
         )
         self.left = 0
         self.printing = set()
-        if not left:
+        standing = self.ctx.kept_counted()
+        if not left and not standing:
             return section
-        said = _left_out_sentences(left)
+        said = " ".join(
+            [
+                *([_left_out_sentences(left)] if left else []),
+                *([_stands_as_written(standing)] if standing else []),
+            ]
+        )
         head, sep, tail = section.rpartition("\n_In the evidence bundle: ")
         if sep:
             return f"{head}\n{said}\n{sep.lstrip(chr(10))}{tail}"
@@ -1618,7 +1643,7 @@ class _Analyst:
     def _prose(self, text: str, ids: Iterable[Any] = (), *, passage: str = "") -> str:
         """Model prose as a paragraph: its flagged sentences left out, defanged, its
         citations moved to note markers. Each sentence of the agreement round's ``passage``
-        it kept as written on its quote is marked after it (:meth:`_passage_prose`, T-881)."""
+        it kept as written on its quote is counted (:meth:`_passage_prose`, T-881)."""
         return self._passage_prose([text], [ids], passage)[0]
 
     def _passage_prose(
@@ -1626,35 +1651,29 @@ class _Analyst:
     ) -> list[str]:
         """The paragraphs of one passage (``texts``, each citing its ``ids``) as
         :meth:`_prose` writes one. Each sentence of the agreement round's ``passage`` it kept
-        as written on its quote is marked after it, and a paragraph's note marker stands
-        before a mark that ends it, so the note is not read as citing the mark; where two
-        different sentences answer a record of the passage, it ends in one note
-        (``_Context.kept_pieces``, T-881)."""
+        as written on its quote is counted for the line the section ends with
+        (``_Context.note_kept``, T-881)."""
         kept = [self._unflagged(str(text or "").strip()) for text in texts]
+        self.ctx.note_kept(passage, kept)
         return [
-            _escape_block(
-                self.notes.moved(self.ctx.plain(self.ctx.commands_unescaped(body)), refs)
-                + self.ctx.plain(tail)
-            )
-            for (body, tail), refs in zip(self.ctx.kept_pieces(passage, kept), ids, strict=True)
+            _escape_block(self.notes.moved(self.ctx.plain(self.ctx.commands_unescaped(body)), refs))
+            for body, refs in zip(kept, ids, strict=True)
         ]
 
     def _line(
         self, text: Any, ids: Iterable[Any] = (), *, passage: str = "", cell: Iterable[str] = ()
     ) -> str:
         """Model prose on one line, for an item, a step or a cell; ``-`` where every
-        sentence of it was flagged. A sentence the agreement round kept as written on its
-        quote is marked: after it, of ``passage``, a note marker ending the line before the
-        mark; after the cell, of a value cell ``cell`` names (``_Context.kept_cell_mark``,
-        T-881)."""
+        sentence of it was flagged. A sentence of ``passage``, or of a value cell ``cell``
+        names, that the agreement round kept as written on its quote is counted for the line
+        the section ends with (``_Context.note_kept``, ``_Context.kept_cell_mark``, T-881)."""
         kept = self._unflagged(_one_line(text))
         if not kept.strip():
             return "-"
-        marks = self.ctx.kept_cell_mark(cell, kept)
-        [(body, tail)] = self.ctx.kept_pieces(passage, [kept])
-        said = self.ctx.plain(self.ctx.commands_unescaped(body))
-        line = _one_line(self.notes.moved(said, ids) + self.ctx.plain(tail))
-        return " ".join([line, *marks])
+        self.ctx.kept_cell_mark(cell, kept)
+        self.ctx.note_kept(passage, [kept])
+        said = self.ctx.plain(self.ctx.commands_unescaped(kept))
+        return _one_line(self.notes.moved(said, ids))
 
     def _as_written[T](self, build: Callable[[], T]) -> T:
         """What ``build`` writes with the shared writers, each cell's citations as written.
