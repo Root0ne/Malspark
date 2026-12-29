@@ -79,6 +79,14 @@ _DETERMINERS = frozenset(
 _PLACED_BY = frozenset(
     "at on in of for from by near offset offsets address addresses va rva".split()
 )
+_STANDS_AT = _PLACED_BY - {"by", "from"}
+# Where the clause that denies ends; a comma in a list of places does not end it.
+_CLAUSE_ENDS = re.compile(
+    r"[;:]|,(?!\s*(?:(?:and|or|nor)\s+)?(?:(?:not\s+)?(?:at|in|on|near)\s+)?\S{0,40}\d)|"
+    r"\band\s+(?:is|are|was|were|does|do|did|the|it|this|that)\b|"
+    r"\b(?:which|that|where|when|because|since|as|so)\b",
+    re.IGNORECASE,
+)
 _CLAUSE_LEAD = frozenset("and so therefore thus hence also".split())
 
 _ADVERBS = (
@@ -370,8 +378,33 @@ def _denied_subject(sentence: str, matches: _Matches) -> tuple[dict[str, list[st
             continue
         if _TURNED.search(masked[: span[0]]) or _TURNED.search(masked, span[1]):
             continue
-        return rules, instead
+        said_of = _places_after(sentence[span[1] :], matches)
+        return {rule: at or said_of.get(rule, []) for rule, at in rules.items()}, instead
     return {}, ""
+
+
+def _places_after(said: str, matches: _Matches) -> dict[str, list[str]]:
+    """The places each rule matched at that the denying clause names after its verb.
+
+    "is not an encoder at 0x1000 or in the loop at 0x2000" names two; a place no
+    word such as "at" stands before, "outside 0x1000", is none.
+    """
+    ended = _CLAUSE_ENDS.search(said)
+    placed = False
+    named: list[str] = []
+    for found in _TOKEN.finditer(said, 0, ended.start() if ended else len(said)):
+        word = found.group(0).lower().strip("'’\"*.()[]")
+        if word in _STANDS_AT:
+            placed = True
+        elif placed and addresses_in(word):
+            named.append(word)
+        elif word not in {"and", "or", ""}:
+            placed = placed and word in _PLACED_BY
+    out: dict[str, list[str]] = {}
+    for rule, written in matches.at(" ".join(named)):
+        if written not in out.setdefault(rule, []):
+            out[rule].append(written)
+    return out
 
 
 def _spoken_of(phrase: str, sentence: str, matches: _Matches) -> dict[str, list[str]]:
