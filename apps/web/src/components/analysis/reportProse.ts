@@ -307,7 +307,7 @@ export function technicalSubsections(mr: MalwareReport | null | undefined): Tech
       body: said(note.verbatim_content),
       items: list(note.sections),
       facts,
-      evidence: [],
+      evidence: said(note.evidence_ref)?.match(/\bev_\d+\b/g) ?? [],
     });
   }
   return blocks;

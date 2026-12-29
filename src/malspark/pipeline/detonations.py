@@ -375,18 +375,21 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
     """The reads the triage pack makes of the job's first detonation, made of ``record``'s report.
 
     The pack's own sandbox views (processes, network, signatures, dropped
-    files, channels) and the report's section index, each recorded as the
-    pack's entry (agent ``pipeline``, so every agent may cite it and the
-    report reads it as the pack's), its answer carrying the detonation, the
-    launch and who asked (``DetonationRecord.stated``), and, for one made
-    through a generated launcher, which tasks ran the sample with the arguments
-    and the names the platform gave (``launch_facts``). Returned as ledger
+    files, channels), the report's section index and, where the sandbox
+    extracted something, what it extracted, each recorded as the pack's entry
+    (agent ``pipeline``, so every agent may cite it and the report reads it as
+    the pack's), its answer carrying the detonation, the launch and who asked
+    (``DetonationRecord.stated``), and, for one made through a generated
+    launcher, which tasks ran the sample with the arguments and the names the
+    platform gave (``launch_facts``). Returned as ledger
     rows for the step's update, so a stored run holds them. ``[]`` for a
     detonation that returned no report.
     """
     from functools import partial
 
     from malspark.agents.evidence_recorder import EvidenceRecorder, result_text
+    from malspark.analysis.extracted_items import TOOL as EXTRACTED_TOOL
+    from malspark.analysis.extracted_items import read_extracted
     from malspark.analysis.launch_facts import launch_facts
     from malspark.analysis.sandbox_sections import SECTIONS_TOOL, section_index
     from malspark.pipeline.triage_pack import _SANDBOX_VIEWS, PACK_SOURCE, PIPELINE
@@ -429,6 +432,7 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
             for tool in _SANDBOX_VIEWS
         ),
         (SECTIONS_TOOL, partial(section_index, report, record.normalised_by, record.name)),
+        (EXTRACTED_TOOL, partial(read_extracted, report, record.normalised_by, record.name)),
     ]
     for tool, call in reads:
         started, wall_clock = time.monotonic(), time.time()
@@ -436,6 +440,9 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
             value = call()
         except Exception as exc:  # noqa: BLE001 — a failed read is an entry, never a crash
             value = {"error": f"{type(exc).__name__}: {exc}"}
+        if value is None:
+            # The report holds nothing of it: no entry, as in the pack.
+            continue
         answer = {**stated, **value} if isinstance(value, dict) else value
         if tool == "sandbox_network" and record.normalised_by and isinstance(value, dict):
             answer[ENTRY_READER_KEY] = list(record.normalised_by)

@@ -97,6 +97,7 @@ READING_KINDS = frozenset(
         "sandbox_api_calls",
         "sandbox_channels",
         "sandbox_dropped_files",
+        "sandbox_extracted",
         "sandbox_items",
         "sandbox_mutexes",
         "sandbox_network",

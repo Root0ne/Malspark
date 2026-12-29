@@ -269,6 +269,11 @@ class MalwareReportBuilder:
         from malspark.reporting.call_bindings import bound_values_from_ledger
 
         bound = bound_values_from_ledger(ledger)
+        # What the sandbox extracted by itself, each item once over every
+        # detonation: its addresses are rows, its note is printed from here.
+        from malspark.reporting.extracted_record import extracted_from_ledger
+
+        extracted, extracted_left_out = extracted_from_ledger(ledger)
         # Each 32-bit value the sample stores that a decoder or a hash resolver
         # read and named: what a drafted YARA rule matches the file's own bytes on.
         from malspark.reporting.code_constants import code_constants_from_ledger
@@ -371,6 +376,8 @@ class MalwareReportBuilder:
             rule_match_strings=yara_rule_strings(ledger),
             emulated_strings=emulated,
             bound_values=bound,
+            extracted=extracted,
+            extracted_left_out=extracted_left_out,
             code_constants=constants,
             tool_sightings=sightings,
             tool_queries=queries,
@@ -1616,6 +1623,7 @@ def _build_consolidated_iocs(
                 is_network=True,
             )
 
+    rows = _with_the_extracted(rows, report, word)
     table = _with_the_hosts_of_published_urls(_with_the_judge_s_values(rows, report), report, word)
     # Which tool recovered each network value the sample hid, and where: the
     # table states it on every row the record holds, whoever recorded the row.
@@ -1891,6 +1899,64 @@ _EXPORTED_TYPE_LABELS = {
     "mutex": "Mutex",
     "command": "Command line",
 }
+
+
+def _with_the_extracted(
+    rows: list[ConsolidatedIOC], report: MalwareReport, word: Callable[[str], str] = str
+) -> list[ConsolidatedIOC]:
+    """The table with a row for each address the sandbox extracted by itself.
+
+    A value another row holds stays that row where the rule publishes it; one
+    the rule refused there and publishes as the extraction's becomes the
+    extraction's row, keeping what the record said of it. Its entries join the
+    row's with the others that hold the value (``row_entries``).
+    """
+    from malspark.reporting.extracted_record import EXTRACTED_SOURCE, extracted_addresses
+    from malspark.reporting.ledger_projection import value_key
+    from malspark.reporting.renderers.stix_renderer import extracted_answer, publishes
+
+    found = extracted_addresses(report)
+    if not found:
+        return rows
+    out = list(rows)
+    held: dict[tuple[str, Any], int] = {}
+    for at, row in enumerate(out):
+        held.setdefault((row.kind or "", value_key(row.kind or "", row.value)), at)
+    for one in found:
+        answer = extracted_answer(report, one)
+        context = one.context(word)
+        at = held.get((one.kind, value_key(one.kind, one.value)), -1)
+        if at >= 0:
+            if publishes(answer) and not publishes(out[at].published):
+                said = "; ".join(part for part in (context, out[at].context) if part)
+                out[at] = out[at].model_copy(
+                    update={
+                        "source": EXTRACTED_SOURCE,
+                        "context": said,
+                        "description": said,
+                        "published": answer,
+                    }
+                )
+            continue
+        if one.kind == "ip":
+            label = "IPv6" if ":" in one.value else "IPv4"
+        elif one.kind == "crypto_wallet":
+            label = "Cryptocurrency address"
+        else:
+            label = _EXPORTED_TYPE_LABELS.get(one.kind, one.kind)
+        out.append(
+            ConsolidatedIOC(
+                type=label,
+                kind=one.kind,
+                value=one.value,
+                source=EXTRACTED_SOURCE,
+                context=context,
+                description=context,
+                published=answer,
+                is_network=one.kind != "crypto_wallet",
+            )
+        )
+    return out
 
 
 def _with_the_judge_s_values(

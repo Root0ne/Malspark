@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import time
 from collections import Counter
@@ -180,6 +181,12 @@ from malspark.reporting.evidence_bundles import (
     sandbox_start_question,
     subject_claims,
     without_earlier_wordings,
+)
+from malspark.reporting.extracted_record import (
+    item_name,
+    item_place,
+    note_candidates,
+    read_note,
 )
 from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.models import (
@@ -427,6 +434,14 @@ _INSTRUCTIONS: dict[str, str] = {
     ),
     "cli_flags": "Extract command-line flags.",
     "ransom_note": "Extract the ransom note.",
+    # Where the sandbox extracted one: the platform prints the text from the record.
+    "ransom_note_held": (
+        "Describe the ransom note. The record already holds a note's text and the platform "
+        "prints it from there: {held}. Name in evidence_ref the entry and the item that hold "
+        "this sample's note, as written here, give in filename the note's file name where an "
+        "entry shows it, and leave verbatim_content null. Write the text in verbatim_content "
+        "only when no entry holds the note whole."
+    ),
     "communications": (
         "Describe the C2 channel(s). Each channel is the traffic of one piece of code: name "
         "that code, and give the channel only the endpoints, verbs and strings an entry shows "
@@ -1893,8 +1908,21 @@ class ReportComposer:
             return 0
 
         def _note(out: BaseModel | None) -> int:
-            if out and isinstance(out, RansomNote) and _has_content(out):
-                ta.ransom_note = out
+            written = RansomNote(**out.model_dump()) if isinstance(out, RansomNote) else None
+            if written and not _has_content(written):
+                written = written if written.evidence_ref and report.extracted else None
+            read = read_note(report, written) if report.extracted else None
+            if read is not None and read.item is not None:
+                # The text is the record's, whole, whoever copied it and how.
+                ta.ransom_note = (written or RansomNote()).model_copy(
+                    update={
+                        "verbatim_content": read.text,
+                        "evidence_ref": " ".join([*read.item.entries, *read.item.ids[:1]]),
+                    }
+                )
+                return 1 if written else 0
+            if written:
+                ta.ransom_note = written
                 return 1
             return 0
 
@@ -2047,7 +2075,13 @@ class ReportComposer:
                 _encryption,
             ),
             _Planned("cli_flags", _CliFlagsOut, _INSTRUCTIONS["cli_flags"], None, _cli),
-            _Planned("ransom_note", RansomNote, _INSTRUCTIONS["ransom_note"], None, _note),
+            _Planned(
+                "ransom_note",
+                _HeldNoteOut if note_candidates(report) else RansomNote,
+                _note_instruction(report),
+                None,
+                _note,
+            ),
             _Planned(
                 "communications",
                 _C2Out,
@@ -3972,6 +4006,36 @@ def _says_nothing(payload: Any) -> bool:
         return False
     held = list(payload.values())
     return (not held or None in held) and all(v in (None, "", [], {}) for v in held)
+
+
+class _HeldNoteOut(RansomNote):
+    """A note the record holds: the writer names the entry instead of writing the text."""
+
+    evidence_ref: str | None = None
+
+
+def _note_instruction(report: MalwareReport) -> str:
+    """The ransom note's instruction: who holds the text, where the sandbox extracted one."""
+    held = note_candidates(report)
+    if not held:
+        return _INSTRUCTIONS["ransom_note"]
+    named = []
+    for item, text in held[:_NOTES_NAMED]:
+        place = item_place(item)[0]
+        at = f", found in {json.dumps(place[:_NOTE_PLACE_CHARS])}" if place else ""
+        named.append(
+            f"{' '.join([*item.entries, item_name(item)])} (field "
+            f"{json.dumps(text.field[:_NOTE_PLACE_CHARS])}, "
+            f"{text.characters or len(text.value):,} characters{at})"
+        )
+    if len(held) > _NOTES_NAMED:
+        named.append(f"{len(held) - _NOTES_NAMED:,} more items")
+    return _INSTRUCTIONS["ransom_note_held"].format(held="; ".join(named))
+
+
+# How many extracted notes the instruction names, and how much of a place or a field.
+_NOTES_NAMED = 10
+_NOTE_PLACE_CHARS = 200
 
 
 def _has_content(model: BaseModel) -> bool:

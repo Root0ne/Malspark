@@ -99,6 +99,13 @@ why. It runs under the pack's time budget. It is a pass line: among the passes
 with a fact no other line carries it comes in entry order, last, after the
 others, and before the passes with no such fact.
 
+After that, what the sandbox extracted by itself
+(``malspark.analysis.extracted_items``): configurations, contact and server
+addresses, credentials, a note's text, item by item with the ids
+``sandbox_items`` serves them under. Its line has a room of its own, at most a
+quarter of the pack's bound (``_render_beside_extracted``); a report that
+extracted nothing has neither entry nor line.
+
 When the pack does not fit its room, every pass line takes only the room the
 earlier lines leave, a pass with a fact no other line carries first; a pass
 entry with no room is counted in the trailer, which takes only free room or
@@ -129,7 +136,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from malspark.agents.evidence_recorder import EvidenceRecorder, result_text
-from malspark.analysis import behaviour_code, directed_text, sandbox_sections
+from malspark.analysis import behaviour_code, directed_text, extracted_items, sandbox_sections
 from malspark.analysis.anti_analysis import (
     PASS_FAILED_PREFIX,
     RULE_KIND,
@@ -2439,6 +2446,28 @@ class _Pack:
             ),
         )
 
+    def _sandbox_extracted(self, step: PackStep) -> None:
+        """What the sandbox extracted by itself, once, where its report holds an item of it.
+
+        Last, so every id issued before it keeps its value. Read in memory
+        from the report in hand, in time linear in its size and with a bound of
+        its own, so the pack's time budget does not stop it.
+        """
+        started = time.monotonic()
+        report = observed_report(self.inputs.sandbox_report)
+        try:
+            read = extracted_items.read_extracted(report, self.inputs.sandbox_normalised_by)
+        except Exception as exc:  # noqa: BLE001 — a part that could not be read is an entry
+            failed = exc
+
+            def raised() -> Any:
+                raise failed
+
+            self.record(extracted_items.TOOL, {}, raised, started=started)
+            return
+        if read is not None:
+            self.record(extracted_items.TOOL, {}, lambda: read, started=started)
+
 
 # How a step's peak memory is known.
 MEASURED = "measured"
@@ -2499,6 +2528,7 @@ _BUILTIN_STEPS: dict[str, Callable[[_Pack, PackStep], None]] = {
     sandbox_sections.SECTIONS_TOOL: _Pack._sandbox_sections,
     directed_text.TOOL: _Pack._directed_text,
     behaviour_code.TOOL: _Pack._behaviour_code_links,
+    extracted_items.TOOL: _Pack._sandbox_extracted,
 }
 
 
@@ -2521,17 +2551,21 @@ _EARLY_BUILTINS: dict[
 
 
 def budgeted_entries(entries: list[LedgerEntry]) -> list[LedgerEntry]:
-    """The entries the pack's shared evidence byte budget charges: all but the two indexes.
+    """The entries the pack's shared evidence byte budget charges: all but three.
 
-    The section index is a few runs and counts whatever the report's size, and
-    an item citation is checked against it, so it is never blanked. The
-    function index, by its declared kind, is held to a budget of its own
-    (:func:`hold_to_budget`). Neither displaces another entry.
+    The sandbox report's section index is a few runs and counts whatever the
+    report's size, and an item citation is checked against it, so it is never
+    blanked. What the sandbox extracted is bounded by its own reading
+    (``extracted_items``) and is what the report prints a note and a
+    configuration from. The function index, by its declared kind, is held to a
+    budget of its own (:func:`hold_to_budget`). None of them displaces another
+    entry.
     """
+    beside = ("sandbox_sections", extracted_items.RENDERER)
     return [
         entry
         for entry in entries
-        if renderer_of(entry) != "sandbox_sections" and kind_of(entry) != INDEX_KIND
+        if renderer_of(entry) not in beside and kind_of(entry) != INDEX_KIND
     ]
 
 
@@ -4186,19 +4220,75 @@ def _render_entries_alone(entries: list[LedgerEntry], max_chars: int) -> str:
     read from the entries rendered with it.
     """
     with _viewing(entries):
-        whole = _render_lines(entries, WHOLE)
-        if max_chars <= 0 or _joined_len(whole) <= max_chars:
-            return "\n".join(whole)
-        # No string of an answer longer than the whole room is kept whole, so a
-        # field no renderer cuts cannot push the later lines out.
-        token = _LEAF_ROOM.set(max_chars)
-        try:
-            passes = [entry for entry in entries if _is_pass(entry)]
-            if not passes:
-                return _render_fitted(entries, max_chars)
-            return _render_with_passes(entries, max_chars)[0]
-        finally:
-            _LEAF_ROOM.reset(token)
+        if any(_is_extracted(entry) for entry in entries):
+            return _render_beside_extracted(entries, max_chars)
+        return _render_plain(entries, max_chars)
+
+
+def _render_plain(entries: list[LedgerEntry], max_chars: int) -> str:
+    """The entries' lines whole, else fitted to ``max_chars``, the passes in what is left."""
+    whole = _render_lines(entries, WHOLE)
+    if max_chars <= 0 or _joined_len(whole) <= max_chars:
+        return "\n".join(whole)
+    # No string of an answer longer than the whole room is kept whole, so a
+    # field no renderer cuts cannot push the later lines out.
+    token = _LEAF_ROOM.set(max_chars)
+    try:
+        passes = [entry for entry in entries if _is_pass(entry)]
+        if not passes:
+            return _render_fitted(entries, max_chars)
+        return _render_with_passes(entries, max_chars)[0]
+    finally:
+        _LEAF_ROOM.reset(token)
+
+
+def _extracted_lines(
+    entries: list[LedgerEntry], max_chars: int
+) -> tuple[list[LedgerEntry], list[str], int]:
+    """The entries besides what the sandbox extracted, its lines, and the room left to the others.
+
+    Within a bound the lines take at most a quarter of it, shorter where they
+    must be, and say what they left out.
+    """
+    others = [entry for entry in entries if not _is_extracted(entry)]
+    lines: list[str] = []
+    room = max_chars
+    for entry in (e for e in entries if _is_extracted(e)):
+        line = _pack_line(entry)
+        if max_chars > 0:
+            share = min(room, max_chars // 4)
+            if len(line) > share:
+                line = _within_room(entry, share) or ""
+            if not line or len(line) > share:
+                # Counted in the trailer with the others that have no room.
+                others.append(entry)
+                continue
+            room = max(1, room - len(line) - 1)
+        lines.append(line)
+    return others, lines, room
+
+
+def _render_beside_extracted(entries: list[LedgerEntry], max_chars: int) -> str:
+    """The pack with the lines of what the sandbox extracted, each at its entry's place.
+
+    They are laid out first, in a room of their own (:func:`_extracted_lines`):
+    the most telling part of a detonation, recorded last, is not what a full
+    pack leaves out.
+    """
+    others, lines, room = _extracted_lines(entries, max_chars)
+    if not lines:
+        return _render_plain(others, max_chars)
+    kept = _render_plain(others, room).split("\n") if others else []
+    trailer = [kept.pop()] if kept and _LEFT_OUT_LINE.match(kept[-1]) else []
+    place = {f"[{entry.id}]": at for at, entry in enumerate(entries)}
+
+    def _place(line: str) -> int:
+        return place.get(line.partition(" ")[0], len(place))
+
+    for line in lines:
+        after = (at for at, one in enumerate(kept) if _place(one) > _place(line))
+        kept.insert(next(after, len(kept)), line)
+    return "\n".join([*kept, *trailer])
 
 
 @dataclass
@@ -4424,6 +4514,8 @@ def pack_unsaid(entries: list[LedgerEntry], max_chars: int) -> list[LedgerEntry]
     max_chars = _entries_room(entries, max_chars)
     # Read at the sizes the pack is laid out at (``render_pack``).
     with _viewing(entries), _laid_out(max_chars):
+        if any(_is_extracted(entry) for entry in entries):
+            entries, _lines, max_chars = _extracted_lines(entries, max_chars)
         if max_chars <= 0 or not any(_is_pass(entry) for entry in entries):
             return []
         if _joined_len(_render_lines(entries, WHOLE)) <= max_chars:
@@ -6307,6 +6399,136 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
     return "; ".join(parts) + f"; {SECTIONS_SERVED_BY}"
 
 
+# How much of the line an item of what a sandbox extracted takes, and all of them.
+_EXTRACTED_ITEM_CHARS = 1_500
+_EXTRACTED_CHARS = 5_000
+# How much of a long text the line quotes.
+_EXTRACTED_TEXT_HEAD = 300
+
+
+def _extracted_field(field: Any) -> str:
+    return _sample_text(field, 120)
+
+
+def _extracted_parts(item: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """An item's parts as its line lists them: its addresses, its short values, its long texts.
+
+    Each with what a count of parts left out calls it.
+    """
+    # An address the sandbox states comes before one a text only holds.
+    for row in sorted(item.get("addresses") or [], key=lambda one: not one.get("alone")):
+        port = f" port {row['port']}" if row.get("port") else ""
+        fields = [_extracted_field(name) for name in (row.get("fields") or [])[:2]]
+        yield (
+            "address",
+            f'"{_sample_text(row.get("value"), None, quoted=True)}"{port} ({", ".join(fields)})',
+        )
+    # A path nothing says is the guest's stands with the values, not as the place.
+    unplaced = [row for row in item.get("found") or [] if row.get("unplaced")]
+    for row in [*(item.get("values") or []), *unplaced]:
+        value = _sample_text(row.get("value"), _EXTRACTED_TEXT_HEAD, quoted=True)
+        yield "value", f'{_extracted_field(row.get("field"))} "{value}"'
+    for row in item.get("texts") or []:
+        head = _sample_text(row.get("text"), _EXTRACTED_TEXT_HEAD, quoted=True)
+        yield (
+            "text",
+            f"{_extracted_field(row.get('field'))}, a text of {_n(row.get('characters'))} "
+            f'characters: "{head}"',
+        )
+
+
+def _extracted_item(item: Mapping[str, Any], room: int) -> str:
+    """One item in ``room`` characters: its ids, place and family label, then what fits.
+
+    ``""`` where not even its head and the count of what it holds fit.
+    """
+    ids = extracted_items.ids_said(item.get("ids") or [], item.get("more_ids") or 0)
+    head = ids or "an item without an id"
+    if item.get("list"):
+        head += f" of {_extracted_field(item['list'])}"
+    place, more = extracted_items.found_at(item.get("found") or [])
+    if place:
+        head += f' found at "{_sample_text(place, 260, quoted=True, path=True)}"'
+        head += f" and {_n(more)} more" if more else ""
+    family = item.get("family") or []
+    if family:
+        named = ", ".join(f'"{_sample_text(one, 80, quoted=True)}"' for one in family[:3])
+        head += f" (family {named}: the sandbox's label)"
+    unread = extracted_items.left_out_said(item.get("left_out"))
+    parts = list(_extracted_parts(item))
+
+    def _said(shown: list[str], left: Counter[str]) -> str:
+        counts = [
+            f"{_n(count)} more {_EXTRACTED_WORDS[what][count != 1]}" for what, count in left.items()
+        ]
+        rest = [", ".join([*counts, *unread])] if counts or unread else []
+        body = "; ".join([*shown, *rest])
+        return f"{head}: {body}" if body else head
+
+    # Room for the longest count of what is left out is kept free of parts.
+    counted = Counter(what for what, _part in parts)
+    budget = room - len(_said([], counted))
+    if budget < 0:
+        return ""
+    shown: list[str] = []
+    left: Counter[str] = Counter()
+    for what, part in parts:
+        if len(part) + 2 > budget:
+            left[what] += 1
+            continue
+        shown.append(part)
+        budget -= len(part) + 2
+    return _said(shown, left)
+
+
+# What a count of an item's parts not shown calls one and several of them.
+_EXTRACTED_WORDS = {
+    "address": ("address", "addresses"),
+    "value": ("value", "values"),
+    "text": ("long text", "long texts"),
+}
+
+
+def _sandbox_extracted(data: dict[str, Any], max_chars: int | None = None) -> str:
+    """What the sandbox extracted, item by item, the items that hold an address first.
+
+    Every value is the sandbox's, quoted as sample text. An item takes at most
+    :data:`_EXTRACTED_ITEM_CHARS`, the line :data:`_EXTRACTED_CHARS`, and what
+    is left out is counted; ``sandbox_items`` serves every item whole.
+    """
+    items = [item for item in data.get("items") or [] if isinstance(item, dict)]
+    stated = data.get("items_stated") or len(items)
+    head = f"{_n(stated)} {'item' if stated == 1 else 'items'}"
+    if len(items) + (data.get("items_left_out") or 0) < stated:
+        head += f", {_n(len(items))} different"
+    head += ", as the sandbox wrote them (no address here is a contact it recorded)"
+    tail = f"; {SECTIONS_SERVED_BY}"
+    room = min(_EXTRACTED_CHARS, max_chars) if max_chars is not None else _EXTRACTED_CHARS
+    if _detail().list_head == 0:
+        return head + tail
+    ranked = sorted(
+        items,
+        key=lambda item: (
+            not any(row.get("alone") for row in item.get("addresses") or []),
+            not item.get("addresses"),
+            not item.get("texts"),
+        ),
+    )
+    reserve = len(f"; {_n(stated)} more items not shown") + len(tail)
+    lines: list[str] = []
+    used = len(head) + reserve
+    for item in ranked:
+        said = _extracted_item(item, min(_EXTRACTED_ITEM_CHARS, room - used - 3))
+        if not said:
+            break
+        lines.append(said)
+        used += len(said) + 3
+    left = len(items) - len(lines) + (data.get("items_left_out") or 0)
+    more = f"; {_n(left)} more {'item' if left == 1 else 'items'} not shown" if left else ""
+    line = f"{head}{': ' if lines else ''}{' | '.join(lines)}{more}{tail}"
+    return line if max_chars is None or len(line) <= max_chars else ""
+
+
 # The capture line: the packet count, the protocol counts and every external
 # conversation, heaviest first. It used to be the summary's heading alone, and
 # a report model then wrote that the capture entry "holds only a header line"
@@ -8111,6 +8333,11 @@ def _is_index(entry: LedgerEntry) -> bool:
     return renderer_of(entry) == "function_table"
 
 
+def _is_extracted(entry: LedgerEntry) -> bool:
+    """Whether an entry states what a sandbox extracted, whose line has a room of its own."""
+    return bool(entry.ok) and renderer_of(entry) == extracted_items.RENDERER
+
+
 def _is_pass(entry: LedgerEntry) -> bool:
     return renderer_of(entry) in PASS_RENDERERS
 
@@ -8206,6 +8433,7 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "sandbox_dropped_files": _where_given(_sandbox_dropped, "dropped", "files"),
     "sandbox_channels": _where_given(_sandbox_channels, "channels"),
     "sandbox_sections": _sandbox_sections,
+    extracted_items.RENDERER: _sandbox_extracted,
     "sandbox_status": lambda data: str(data.get("statement") or ""),
     "capture_summary": lambda data: _pcap(data, facts=_ADDRESS_FACTS.get()),
     "function_matches": _function_matches,
@@ -8232,6 +8460,7 @@ _SHORTER_RENDERERS: dict[str, Callable[[dict[str, Any], int], str]] = {
     "unpacked_image": lambda data, room: _unpacked(data, max_chars=room),
     directed_text.RENDERER: lambda data, room: _directed_text(data, max_chars=room),
     "behaviour_code": lambda data, room: _behaviour_code(data, max_chars=room),
+    extracted_items.RENDERER: lambda data, room: _sandbox_extracted(data, max_chars=room),
 }
 
 

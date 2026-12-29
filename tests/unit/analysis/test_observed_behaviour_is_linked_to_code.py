@@ -367,10 +367,11 @@ def _pack(tmp_path: Any, report: dict[str, Any] | None) -> Any:
 
 
 class TestThePackStep:
-    def test_the_step_reads_the_pack_s_answers_and_is_the_last_step(self, tmp_path: Any) -> None:
+    def test_the_step_reads_the_pack_s_answers_after_them(self, tmp_path: Any) -> None:
         from malspark.core.pack_steps import default_steps, shipped_step
 
-        assert default_steps()[-1].id == bc.TOOL
+        # Only what the sandbox extracted by itself, which it does not read, is recorded later.
+        assert [step.id for step in default_steps()][-2:] == [bc.TOOL, "sandbox_extracted"]
         pack = _pack(tmp_path, _report())
         pack.record("decode_string_blobs", {}, lambda: _blobs(function=None))
         pack.record("function_index", {}, lambda: _index(MUTEX, "0x2000"))

@@ -60,6 +60,8 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   detection_signatures: ["indicators#generated-rules"],
   drafts_not_built: ["indicators#generated-rules"],
   own_functions: ["export"],
+  extracted: ["export"],
+  extracted_left_out: ["export"],
   launch_by_task: ["export"],
   run_summary: ["evidence#run-quality"],
   limitation_inventory: ["static#call-map", "export"],
@@ -78,6 +80,7 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   flagged_statements: ["evidence#run-quality"],
   claims_not_discussed: ["evidence#run-quality"],
   claims_in_force: ["export"],
+  denied_rule_matches: ["export"],
   question_answers: ["overview#questions"],
 };
 
