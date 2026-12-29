@@ -140,8 +140,27 @@ def test_a_name_in_a_finding_or_the_body_alone_names_no_rule() -> None:
         "Matcher": ((), 5),
         "Bytes": ((), 1),
     }
-    # Nor does any rule of a report stored without what the run said of it.
-    assert _named(_report([text], key="It matched file_apis."))["Matcher"] == ((), 5)
+
+
+@pytest.mark.parametrize("layout", [ANALYST, FULL])
+def test_a_report_stored_without_standings_reads_as_it_was_written(layout: str) -> None:
+    texts = [
+        "The rule Encode Data Twice matched at 0x4010.",
+        "The rule list files is not supported by the code.",
+    ]
+    report = _report(texts, techniques=("T1083", "T1059.003"), key="It matched file_apis.")
+    # Named in a sentence that denies nothing, or by a published technique and not only denied.
+    assert _named(report) == {
+        "Matcher": (("open remote shell", "encode data twice"), 3),
+        "Bytes": (("file_apis",), 0),
+    }
+    heading = "### 8.2 Detection rules" if layout == ANALYST else "Rules that matched this sample"
+    said = _section(report, layout, heading)
+    assert (
+        "matched rules a finding or a published technique names: `open remote shell`, "
+        "`encode data twice`. 3 further rules of this engine matched, none named here; " in said
+    )
+    assert "opened" not in said and "beyond the match" not in said
 
 
 def test_a_rule_a_claim_backs_with_its_code_is_named() -> None:
@@ -176,6 +195,21 @@ def test_a_rule_behind_a_published_technique_is_named_where_more_stands_there(
     report.capability_matrix[0].evidence = ["The rule list files matched where it reads them."]
     assert _named(report)["Matcher"] == (named, 5 - len(named))
     report.capability_matrix[0].not_published = "held back"
+    assert _named(report)["Matcher"] == ((), 5)
+
+
+def test_a_statement_that_holds_a_text_the_rule_matched_names_the_rule() -> None:
+    held = {"texts": ["demo_value"]}
+    report = _stands(_report([], techniques=("T1083",)), list_files=held)
+    cell = report.capability_matrix[0]
+    cell.evidence_ids = ["ev_0008", "ev_0020"]
+    assert _named(report)["Matcher"] == ((), 5)
+    cell.evidence = ["It reads Demo_Value from the file."]
+    assert _named(report)["Matcher"] == (("list files",), 4)
+    # The match alone, and the text inside a longer word.
+    cell.evidence_ids = ["ev_0008"]
+    assert _named(report)["Matcher"] == ((), 5)
+    cell.evidence_ids, cell.evidence = ["ev_0008", "ev_0020"], ["It reads demo_values2."]
     assert _named(report)["Matcher"] == ((), 5)
 
 

@@ -2492,6 +2492,8 @@ class RuleStanding(BaseModel):
     in_data: bool = Field(default=False, exclude_if=lambda v: not v)
     # Whether its tool declares where a row gives its places, and the rule's row gives none.
     no_place: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The texts its byte matches found that the statements behind a published technique hold.
+    texts: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The agents that opened them, and the entries that hold the code.
     opened_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     opened_in: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)

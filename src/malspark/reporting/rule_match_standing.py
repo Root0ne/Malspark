@@ -429,6 +429,7 @@ def rule_standings(
                 where=read.where,
                 in_data=all(row.in_data for row in group),
                 no_place=not places and all(row.placed for row in group),
+                texts=list(dict.fromkeys(text for row in group for text in row.texts)),
                 elsewhere=list(dict.fromkeys(row.entry for row in group if row.elsewhere)),
                 denied_by=denied.get(name, ""),
                 technique_denied_by=technique.get(name, ""),
@@ -448,9 +449,13 @@ def record_standings(
 ) -> None:
     """Put the run's rule standings on ``report``, and the claims against a match by rule."""
     from malspark.pipeline.rule_match_statements import denials_by_rule
+    from malspark.reporting.rule_matches_said import texts_stated
 
     ledger = list(ledger or ())
-    report.rule_standings = rule_standings(ledger, isr_reports)
+    report.rule_standings = [
+        row.model_copy(update={"texts": texts_stated(report, row)})
+        for row in rule_standings(ledger, isr_reports)
+    ]
     report.denied_rule_matches = denials_by_rule(ledger, isr_reports)
 
 

@@ -2059,6 +2059,7 @@ class MarkdownRenderer:
                             [_code_span(ctx.plain(name)) for name in engine.named],
                             engine.others,
                             engine.unopened,
+                            by_name=engine.by_name,
                             where=section_reference(STATIC_TITLE),
                         )
                     )

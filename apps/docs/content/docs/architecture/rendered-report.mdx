@@ -1312,10 +1312,12 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a rule kind). By name stand the rules the report rests on beyond the match: one a
   claim in force says is right, citing the code it matched in, and one whose own
   entry stands behind a published technique it asserts together with an entry that
-  is no rule's answer, where a statement of the technique's row names the rule. A rule a claim denies, or whose technique it denies, is never
+  is no rule's answer, where a statement of the technique's row names the rule or holds a
+  text of six characters or more that the rule matched. A rule a claim denies, or whose technique it denies, is never
   named, and a rule a finding only names is not either. The others are a count, with
-  how many of them matched in code no agent opened; so are all of them in a report
-  stored without `rule_standings`. The table of the rule hits in the evidence bundle holds
+  how many of them matched in code no agent opened. A report stored without
+  `rule_standings` names the rules a kept finding or the body names in a sentence that
+  denies nothing, and those that assert a published technique. The table of the rule hits in the evidence bundle holds
   every row (`reporting.rule_matches_said`), each with where its rule stands (below).
 * **Every matched rule says where it stands in the run.** One reading
   (`reporting.rule_match_standing`, stored as `rule_standings`) covers every rule

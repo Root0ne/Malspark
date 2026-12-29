@@ -25,6 +25,7 @@ from malspark.core.declared_reading import FACTS_VERSION
 from malspark.pipeline.triage_pack import _with_functions_named
 from malspark.reporting.ledger_report import SHAPE_RULE_SECTION, build_sections
 from malspark.reporting.models import (
+    CapabilityCell,
     FileHashes,
     MalwareReport,
     RuleStanding,
@@ -573,6 +574,29 @@ def test_the_pack_names_the_functions_beside_the_places_in_the_room_it_has() -> 
     # Nothing laid out gives way to it, and a file without names keeps its line.
     assert _with_functions_named(line, entries, len(line) + 20, 0) == line
     assert _with_functions_named(line, [entries[0], _index({})], 0, 0) == line
+
+
+def test_the_matched_texts_a_published_technique_states_are_kept_and_no_other() -> None:
+    held = [text.encode("utf-16-le" if wide else "latin-1").hex() for text, wide in TEXTS]
+    data = {"rule": "a_text", "strings": [{"data_hex": text} for text in [*held, "zz", 5]]}
+    facts = {**BYTE_FACTS, "techniques": [{"path": "/attck", "format": "attck"}]}
+    ledger = [_rules([{**data, "attck": ["T1547"]}], facts=facts)]
+    report = _report(ledger, {})
+    assert report.rule_standings[0].texts == []
+    report.capability_matrix = [
+        CapabilityCell(
+            technique_id="T1547",
+            technique_name="a name",
+            tactic="TA0003",
+            tactic_name="Persistence",
+            evidence=["It writes Settings\\Autorun and short under demo_wide_value."],
+        )
+    ]
+    record_standings(report, ledger, {})
+    assert report.rule_standings[0].texts == ["Settings\\Autorun", "demo_wide_value"]
+
+
+TEXTS = [("Settings\\Autorun", False), ("demo_wide_value", True), ("short", False)]
 
 
 # -- hostile input and cost --------------------------------------------------

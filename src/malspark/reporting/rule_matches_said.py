@@ -6,13 +6,18 @@ section names a matched rule only where something beyond the match stands
 behind it, as its standing says (``rule_match_standing``): a claim in force says
 that the match is right and cites the code it matched in; or a published
 technique the rule's row asserts rests on an entry of the rule and on another
-that is no rule's answer, and a statement of its row names the rule (one answer
-holds many rules, so its entry alone does not say which). A rule whose match or
+that is no rule's answer, and a statement of its row names the rule or holds a
+text the rule matched (one answer holds many rules, so its entry alone does not
+say which). A rule whose match or
 technique a claim in force denies is never named. The other matched rules are
 counted, with how many matched in code no agent opened, and the table of the
 rule hits keeps every row. The rules and the engine are read from the stored table of each rule kind
-(``ledger_report.RULE_TABLES``), whichever tool filled it; of a report stored
-without standings no rule is named.
+(``ledger_report.RULE_TABLES``), whichever tool filled it.
+
+A report stored without standings does not say what stands behind a rule. It
+names the rules a kept finding or the body names in a sentence that denies
+nothing, and those a published technique is asserted by that no such sentence
+only denies.
 """
 
 from __future__ import annotations
@@ -23,6 +28,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
+from malspark.analysis.coverage import states_a_negative
+from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
+from malspark.reporting.claim_coverage import body_text
 from malspark.reporting.ledger_report import (
     RULE_TABLES,
     TOOL_COLUMN,
@@ -54,6 +62,8 @@ class EngineMatches:
     others: int
     evidence_ids: tuple[str, ...]
     unopened: int = 0
+    # Whether the report was stored without what the run says of its rules.
+    by_name: bool = False
 
 
 def sentences_of(text: str) -> list[str]:
@@ -83,9 +93,69 @@ def _reader_of(names: frozenset[str]) -> tuple[Mapping[str, str], re.Pattern[str
     return by_lower, re.compile(pattern)
 
 
+def _finding_texts(report: MalwareReport) -> list[str]:
+    """The kept findings' own words, as the findings table holds them."""
+    texts: list[str] = []
+    for section in report.sections:
+        if section.key != "findings" or "Finding" not in section.columns:
+            continue
+        at = section.columns.index("Finding")
+        texts.extend(str(row[at]) for row in section.rows if len(row) > at)
+    return texts
+
+
+def _stated_and_denied(report: MalwareReport, names: Iterable[str]) -> tuple[set[str], set[str]]:
+    """The rules a kept finding or the body names, and those it names only to deny something.
+
+    The first are named in a sentence that denies nothing
+    (``coverage.states_a_negative``).
+    """
+    wanted = list(names)
+    said = "\n".join([*_finding_texts(report), body_text(report)])
+    held = names_in(said, wanted)
+    if not held:
+        return set(), set()
+    stated = {
+        name
+        for sentence in sentences_of(said)
+        for name in names_in(sentence, held)
+        if not states_a_negative(sentence)
+    }
+    return stated, held - stated
+
+
+def _named_by_name(
+    report: MalwareReport, rules: Mapping[tuple[str, str], Mapping[str, set[str]]]
+) -> set[tuple[str, str, str]]:
+    """The table, engine and name of each rule a report without standings names."""
+    from malspark.reporting.composer_pro import published_techniques
+
+    stated, denied = _stated_and_denied(report, (n for names in rules.values() for n in names))
+    published = set(published_techniques(report))
+    return {
+        (*key, name)
+        for key, names in rules.items()
+        for name, asserted in names.items()
+        if name in stated or (asserted & published and name not in denied)
+    }
+
+
+def texts_stated(report: MalwareReport, row: RuleStanding) -> list[str]:
+    """The texts ``row``'s rule matched that a statement behind a published technique of it
+    holds."""
+    from malspark.reporting.composer_pro import published_techniques
+
+    if not row.texts:
+        return []
+    published = published_techniques(report)
+    said = "\n".join(t for tid in row.techniques if tid in published for t in published[tid][1])
+    held = names_in(said, row.texts)
+    return [text for text in row.texts if text in held]
+
+
 def _rests_on(report: MalwareReport) -> dict[tuple[str, str], set[str]]:
-    """Per published technique and rule its statements name, the entries behind the technique
-    (``technique_evidence_ids``)."""
+    """Per published technique and rule its statements name or hold a matched text of, the
+    entries behind the technique (``technique_evidence_ids``)."""
     from malspark.reporting.composer_pro import published_techniques
 
     published = published_techniques(report)
@@ -93,6 +163,10 @@ def _rests_on(report: MalwareReport) -> dict[tuple[str, str], set[str]]:
     named = {
         tid: names_in("\n".join(statements), rules) for tid, (_, statements, _) in published.items()
     }
+    for standing in report.rule_standings if published else ():
+        for tid in standing.techniques if standing.texts else ():
+            if tid in published and names_in("\n".join(published[tid][1]), standing.texts):
+                named[tid].add(standing.rule)
     out: dict[tuple[str, str], set[str]] = {}
     rows: list[CapabilityCell | TTPMapping] = [*report.capability_matrix, *report.ttp_mappings]
     for row in rows:
@@ -127,8 +201,8 @@ def _cell(row: Sequence[Any], at: int | None) -> str:
 def engine_matches(report: MalwareReport) -> list[EngineMatches]:
     """The matched rules of every engine whose rows the report's rule tables hold, in order."""
     titles = {section_key_of_kind(kind): table.title for kind, table in RULE_TABLES.items()}
-    # One row a rule: its table, its engine and its name.
-    rules: dict[tuple[str, str], dict[str, None]] = {}
+    # One row a rule: its table, its engine, its name and the techniques any of its rows asserts.
+    rules: dict[tuple[str, str], dict[str, set[str]]] = {}
     ids: dict[str, tuple[str, ...]] = {}
     for section in report.sections:
         if section.key not in titles:
@@ -136,6 +210,7 @@ def engine_matches(report: MalwareReport) -> list[EngineMatches]:
         columns = section.columns
         name_at = columns.index("Rule") if "Rule" in columns else 0
         tool_at = columns.index(TOOL_COLUMN) if TOOL_COLUMN in columns else None
+        tagged = [columns.index(c) for c in ("ATT&CK", "Technique") if c in columns]
         tools = rule_table_tools(section, titles[section.key])
         whole = tools[0] if len(tools) == 1 else str(section.title)
         ids[section.key] = tuple(section.evidence_ids)
@@ -143,9 +218,24 @@ def engine_matches(report: MalwareReport) -> list[EngineMatches]:
             name = _cell(row, name_at)
             if name:
                 engine = _cell(row, tool_at) or whole
-                rules.setdefault((section.key, engine), {})[name] = None
+                asserted = rules.setdefault((section.key, engine), {}).setdefault(name, set())
+                asserted.update(
+                    t for at in tagged for t in TECHNIQUE_WORD_RE.findall(_cell(row, at))
+                )
     if not rules:
         return []
+    if not report.rule_standings:
+        by_name = _named_by_name(report, rules)
+        named_of = {
+            key: tuple(name for name in names if (*key, name) in by_name)
+            for key, names in rules.items()
+        }
+        return [
+            EngineMatches(
+                key[1], named_of[key], len(names) - len(named_of[key]), ids[key[0]], by_name=True
+            )
+            for key, names in rules.items()
+        ]
     held, rests = standings_of(report), _rests_on(report)
     answers = {entry.lower() for row in report.rule_standings for entry in row.entries}
     out: list[EngineMatches] = []
@@ -162,13 +252,20 @@ def engine_matches(report: MalwareReport) -> list[EngineMatches]:
 
 
 def matches_sentence(
-    engine: str, names: Sequence[str], others: int, unopened: int = 0, *, where: str
+    engine: str,
+    names: Sequence[str],
+    others: int,
+    unopened: int = 0,
+    *,
+    where: str,
+    by_name: bool = False,
 ) -> str:
     """The line of one engine; ``engine`` and ``names`` come as the surface prints them.
 
     ``where`` names the place that lists every matched rule, as the subject of
     "lists". The rules that are not named are counted, and of these the ``unopened``
-    whose code no agent opened; nothing more is said of them.
+    whose code no agent opened; nothing more is said of them. ``by_name``: of a report
+    stored without standings.
     """
     what = "it" if others == 1 else "them"
     looked = ""
@@ -180,7 +277,12 @@ def matches_sentence(
     left = f"{'not' if others == 1 else 'none'} named here{looked}; {where} lists {what}."
     if not names:
         return f"{engine}: {others} {'rule' if others == 1 else 'rules'} matched, {left}"
-    said = f"{engine}, matched rules the report rests on beyond the match: {', '.join(names)}."
+    which = (
+        "a finding or a published technique names"
+        if by_name
+        else "the report rests on beyond the match"
+    )
+    said = f"{engine}, matched rules {which}: {', '.join(names)}."
     if others:
         plural = "rule" if others == 1 else "rules"
         said += f" {others} further {plural} of this engine matched, {left}"
