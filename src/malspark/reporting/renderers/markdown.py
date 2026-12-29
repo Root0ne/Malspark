@@ -7246,9 +7246,14 @@ def _encrypts_files(enc: Any) -> bool:
     )
 
 
+# What a field of the scheme prints where the agreement question left out all it said.
+FIELD_LEFT_OUT = "- (left out; the bundle says why)"
+
+
 def _encryption_table(enc: Any, ctx: _Context) -> list[str]:
     """The scheme the model wrote, the fields it filled only, or nothing. A field the
-    agreement question left no sentence of prints "-", not nothing (T-600)."""
+    agreement question left no sentence of prints "-" and where the reason stands, not
+    nothing: an empty cipher cell alone would read as none found (T-600)."""
     rows = [
         ("Cipher", "cipher", enc.cipher),
         ("Mode", "mode", enc.mode),
@@ -7266,7 +7271,7 @@ def _encryption_table(enc: Any, ctx: _Context) -> list[str]:
         ),
     ]
     present = [
-        (label, field, value if _said(value) else "-")
+        (label, field, value if _said(value) else FIELD_LEFT_OUT)
         for label, field, value in rows
         if _said(value) or ctx.left_out(f"encryption_scheme.{field}")
     ]

@@ -11,7 +11,7 @@ or missing one leaves the sentence out, a cell then printing "-" and a bullet no
 printed, recorded; where the question got no answer at all, they print as written.
 The routes the first step opened are closed: a procedure left out prints "-", not
 an analyst's claim; a host purpose left out says so; a scheme cell left out prints
-"-". Every address, entry and name here is a neutral synthetic value.
+"-" and where the reason stands. Every address, entry and name here is a neutral synthetic value.
 """
 
 from __future__ import annotations
@@ -332,7 +332,7 @@ def test_a_scheme_cell_left_out_prints_a_dash_in_its_row() -> None:
         ),
     ) in records
     bundle, _analyst = _printed(report, records)
-    assert "| Cipher | - |" in bundle
+    assert "| Cipher | - (left out; the bundle says why) |" in bundle
 
 
 def _with_record(report: MalwareReport, subject: str) -> MalwareReport:
