@@ -81,6 +81,7 @@ from malspark.reporting.dedupe import (
     registry_record,
     selected_control_set,
 )
+from malspark.reporting.own_texts import OwnRows, own_rows
 
 DEFAULT_KINDS = "data/host_identifier_kinds_v1.json"
 DEFAULT_CATALOGUE = "data/host_benign_locations_v1.json"
@@ -2669,6 +2670,8 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     A registry value stated as its key and name that no cited entry writes whole
     is held by the cited entries that record the write of it as a command. A value
     of any other kind is held as the scan says, whatever a command does with it.
+    Last, a value a cited function of the program's own refers to as one whole text
+    is held by the function index that lists it (:class:`_OwnFunctionRows`).
     """
     from malspark.reporting.renderers.stix_renderer import one_reading
 
@@ -2712,6 +2715,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
             )
         return writes[ref, echo_free]
 
+    own = _OwnFunctionRows(entries)
     for index, item in enumerate(rows):
         scan = (
             scan_cited(entries, item) if entries is not None and index < MAX_STATED_ROWS else None
@@ -2740,6 +2744,10 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
                 ]
                 if item.held_in:
                     item.unheld_as = item.held_inside = None
+            if not item.held_in and command_piece(kind, stated, report) is None:
+                item.held_in = own.holding(item, kind, stated)
+                if item.held_in:
+                    item.unheld_as = item.held_inside = None
             continue
         piece = command_piece(
             kind, stated, report, (write for ref in scan.held for write in _writes_in(ref))
@@ -2750,6 +2758,56 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
             item.recorded_as = stated
         elif piece is not None:
             item.held_in, item.unheld_as = [], NOT_WHOLE
+
+
+class _OwnFunctionRows:
+    """What the function index lists of the program's own functions a row's citations show.
+
+    Code writes the texts it stores one behind the other as one long run; the index
+    lists each as one text of the function that refers to it. Read once for all the
+    rows, and only where a cited entry holds a value nowhere whole.
+    """
+
+    def __init__(self, entries: Any) -> None:
+        self._entries: Mapping[str, Any] = getattr(entries, "entries", None) or {}
+        self._read: tuple[Any, OwnRows] | None = None
+        self._cited: dict[str, frozenset[int]] = {}
+
+    def holding(self, item: Any, kind: HostKind | None, stated: str) -> list[str]:
+        """The index entry, where a cited function of the program's own has ``stated`` as one
+        whole text no other function's row holds; else nothing. A piece of a longer text is none."""
+        if not self._entries or not stated:
+            return []
+        if self._read is None:
+            from malspark.analysis.program_map import program_map
+
+            held = list(self._entries.values())
+            rows = own_rows(held)
+            self._read = (program_map(held) if rows.texts else None, rows)
+        index, rows = self._read
+        if not rows.texts:
+            return []
+        lowered = stated.lower()
+        names = {lowered, *(name for name in _named_parts(kind, lowered) if name)}
+        for ref in _cited(getattr(item, "evidence_refs", None) or []):
+            for address in self._functions_of(index, ref.lower()):
+                for text in rows.texts.get(address, ()):
+                    written = text.strip().lower()
+                    if names & {written, *_named_parts(kind, written)}:
+                        return [rows.entry]
+        return []
+
+    def _functions_of(self, index: Any, ref: str) -> frozenset[int]:
+        """The functions whose code the cited entry ``ref`` shows."""
+        if ref not in self._cited:
+            from malspark.agents.own_code import functions_listed
+
+            entry = self._entries.get(ref)
+            listed = functions_listed(index, [entry]) if entry is not None else None
+            self._cited[ref] = (
+                frozenset({*listed.whole, *listed.in_part}) if listed is not None else frozenset()
+            )
+        return self._cited[ref]
 
 
 def _writes_recorded_in(lines: Iterable[RecordedLine], report: Any) -> list[_Write]:

@@ -30,11 +30,11 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["OwnText", "OwnTexts", "own_texts", "usable_texts"]
+__all__ = ["OwnRows", "OwnText", "OwnTexts", "own_rows", "own_texts", "usable_texts"]
 
 # The fewest characters a text has, and the fewest letters and different
 # letters outside its format directives.
@@ -118,6 +118,36 @@ def _says_something(text: str) -> bool:
         and markers_written_out(ids_written_out(text)) == text
         and not is_an_export_name(text)
     )
+
+
+@dataclass(frozen=True)
+class OwnRows:
+    """The whole texts each of the program's own functions refers to and no other function
+    does, by the function's address, with the entry that states them."""
+
+    entry: str = ""
+    texts: Mapping[int, frozenset[str]] = field(default_factory=dict)
+
+
+def own_rows(entries: Iterable[Any]) -> OwnRows:
+    """The rows of the program's own functions, a decoded text among a row's; empty where
+    nothing says which functions those are."""
+    from malspark.analysis.program_map import index_rows, program_map, row_texts
+
+    held = list(entries)
+    known = program_map(held)
+    own = set(known.own())
+    if not own:
+        return OwnRows()
+    rows: dict[int, set[str]] = {}
+    others: set[str] = set()
+    for address, row in index_rows(held, known.entry):
+        for _key, text, _cell in row_texts(row):
+            if address in own:
+                rows.setdefault(address, set()).add(text)
+            else:
+                others.add(text)
+    return OwnRows(known.entry, {at: frozenset(texts - others) for at, texts in rows.items()})
 
 
 def own_texts(entries: Iterable[Any], launches: Iterable[str] = ()) -> OwnTexts | None:
