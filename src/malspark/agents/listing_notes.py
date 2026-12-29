@@ -138,7 +138,7 @@ _OPERAND = re.compile(
 )
 # The address an instruction's line begins with, behind a disassembler's gutter.
 _LINE_START = re.compile(
-    r"^[ \t│|>*]{0,16}(?:0x)?([0-9a-f]{6,16})(?=[ \t:])", re.IGNORECASE | re.MULTILINE
+    r"^[ \t│>*|]{0,16}(?:0x)?([0-9a-f]{6,16})(?=[ \t:])", re.IGNORECASE | re.MULTILINE
 )
 # A short text between two quotes of one kind; every quote may open one.
 _SHORT_QUOTED = re.compile(r"(?=([\"'])(.{1,15}?)\1)", re.DOTALL)
