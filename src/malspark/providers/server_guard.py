@@ -8,10 +8,16 @@ rest that one loop's calls earned is a rest for the other's too.
 **The breaker.** ``failures_to_open`` unanswered calls in a row open it. An
 unanswered call is a transport failure — a timeout, a refused or dropped
 connection, the server's process gone — or a call that did not finish within
-its caller's own budget while it waited on the server. A tool that *answers* — with
-its result or with its own error, a bad argument, a missing file — has
-answered, and that is a success as far as the transport is concerned; it
-resets the count and never opens anything. While the breaker is open, a call
+its caller's own budget while it waited on the server. A call whose own time is
+over says nothing yet of whether the server is there: the server is asked for
+something it answers at once (:meth:`ServerGuard.answers_now`, one short look
+at a time per server), and only a look not answered makes the time-out count.
+One that is answered is an answer like any other: a heavy call is not a server
+that is down, and the calls after it are sent. A server whose only worker is
+still busy with the call does not answer the look, and that counts. A tool
+that *answers* — with its result or with its own error, a bad argument, a
+missing file — has answered, and that is a success as far as the transport is
+concerned; it resets the count and never opens anything. While the breaker is open, a call
 is not sent: the platform answers it with an authored tool error in the
 structured shape every tool failure has (``malspark.tools.errors``), naming the
 server, that it is resting and when it will be tried again. After the
@@ -25,7 +31,11 @@ stdio server that is one child process per loop, which is the thing being
 protected. Calls made outside any loop — a provider's own walk over the
 server's API in a worker thread (:meth:`ServerGuard.held`) — take the
 guard's own thread slots, ``max_concurrent_calls`` of them apart from each
-loop's, and the same breaker: a rest either side earned holds the other.
+loop's, and the same breaker: a rest either side earned holds the other. A
+call keeps its slot while the look after its time-out is made, so a server
+slow with heavy calls is still sent no more than the cap at once; what bounds
+the load on a slow server is this cap, and the breaker reads only whether the
+server answers.
 
 Every opening is recorded for the run summary and announced as an event.
 """
@@ -40,7 +50,8 @@ import math
 import threading
 import time
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from concurrent.futures import Future
 from typing import Any
 
 from malspark.core.logger import logger
@@ -53,6 +64,14 @@ CALL_TIMEOUT_GRACE_SECONDS = 30.0
 
 # What a call that timed out is told where no call is given more time than it had.
 NO_LONGER_TIME = "One call is given no longer time than that."
+
+# How long a server is given to answer the look made when a call's time is over.
+LOOK_SECONDS = 10.0
+
+# What a call that timed out is told of a server that answered that look, and
+# what is left to it besides a longer time.
+STILL_ANSWERS = "the server is up and answers other calls"
+SMALLER_PARTS = "What was asked for can be read in smaller parts where the tools allow it."
 
 # What :func:`transport_failure` says of a call whose answer did not come in time.
 _NOT_IN_TIME = "the server did not answer in time"
@@ -125,6 +144,15 @@ def deadline_spent(exc: BaseException) -> bool:
     """
     code = getattr(getattr(exc, "error", None), "code", None)
     return type(exc).__name__ == "McpError" and code == _MCP_REQUEST_TIMEOUT
+
+
+def time_over(exc: BaseException) -> bool:
+    """Whether ``exc`` ended a call that had been sent and whose time to answer was over.
+
+    The MCP library's own deadline (:func:`deadline_spent`) or an HTTP
+    client's wait for the answer; not a connection that was never made.
+    """
+    return deadline_spent(exc) or type(exc).__name__ == "ReadTimeout"
 
 
 # The metadata key of the client a tool calls its server through, as the token
@@ -225,6 +253,9 @@ class ServerGuard:
         self._trial_in_flight = False
         # How many rests have begun, a failed trial's renewal among them.
         self._rests_begun = 0
+        # The look at the server being made now, which every call whose time is
+        # over meanwhile waits for (``answers_now``).
+        self._look: Future[bool | None] | None = None
         self._semaphores: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Semaphore]] = {}
         # The slots of the calls made outside any loop (``held``).
         self._thread_slots = (
@@ -471,6 +502,67 @@ class ServerGuard:
             except Exception as exc:  # noqa: BLE001 — a record is never worth a call
                 logger.debug("tool server rest not recorded (%s).", exc)
 
+    # -- the look ------------------------------------------------------------
+
+    def _join_look(self) -> tuple[Future[bool | None], bool]:
+        """The look being made at the server, and whether it is the caller's to make."""
+        with self._lock:
+            if self._look is not None:
+                return self._look, False
+            self._look = Future()
+            return self._look, True
+
+    def _end_look(self, look: Future[bool | None], found: bool | None) -> None:
+        """Hand a look's finding to the calls that wait for it; ``None`` when it was cut short."""
+        with self._lock:
+            self._look = None
+        look.set_result(found)
+
+    async def answers_now(self, ask: Callable[[], Awaitable[bool]]) -> bool:
+        """Whether the server answers right now, by ``ask``: a short request of its own.
+
+        Asked when a call's time is over, before the time-out counts. One look
+        is made at a time per server, whichever loop or thread the calls are
+        on: a call whose time is over while another looks reads that look's
+        finding, and makes its own only where that one was cut short. A
+        finding that does not come is a server that did not answer.
+        """
+        while True:
+            look, mine = self._join_look()
+            if mine:
+                found: bool | None = None
+                try:
+                    found = bool(await ask())
+                finally:
+                    self._end_look(look, found)
+                return found
+            waiting = asyncio.wrap_future(look)
+            # ``wait`` leaves the shared look alone when this caller is cancelled.
+            await asyncio.wait({waiting}, timeout=2 * LOOK_SECONDS)
+            if not waiting.done():
+                return False
+            shared = waiting.result()
+            if shared is not None:
+                return shared
+
+    def answers_now_blocking(self, ask: Callable[[], bool]) -> bool:
+        """:meth:`answers_now` for a call made outside an event loop."""
+        while True:
+            look, mine = self._join_look()
+            if mine:
+                found: bool | None = None
+                try:
+                    found = bool(ask())
+                finally:
+                    self._end_look(look, found)
+                return found
+            try:
+                shared = look.result(timeout=2 * LOOK_SECONDS)
+            except TimeoutError:
+                return False
+            if shared is not None:
+                return shared
+
     # -- the cap -------------------------------------------------------------
 
     def _semaphore(self) -> asyncio.Semaphore | None:
@@ -494,8 +586,16 @@ class ServerGuard:
         async with semaphore:
             yield
 
+    def _seen(self, ask: Callable[[], bool], reason: str | None, trial: bool) -> bool:
+        """The look of :meth:`held`; one its caller ends leaves the time-out counted."""
+        try:
+            return self.answers_now_blocking(ask)
+        except BaseException:
+            self.failed(str(reason), trial=trial)
+            raise
+
     @contextlib.contextmanager
-    def held(self, tool: str) -> Iterator[None]:
+    def held(self, tool: str, ask: Callable[[], bool] | None = None) -> Iterator[None]:
         """One call made outside an event loop, held to this server's breaker and cap.
 
         For a walk a provider makes over the server's own API in a worker
@@ -503,9 +603,11 @@ class ServerGuard:
         the guard's thread slots is taken first, then the call is admitted
         once; a resting server raises :class:`ServerResting` and nothing is
         sent. A transport failure (:func:`transport_failure`) counts toward
-        the rest; any other HTTP error (``httpx.HTTPError``) is the server
-        having answered; anything else, an error of the caller's own or a
-        call its caller ended, says nothing about the server and is nothing.
+        the rest, a call whose time was over only where ``ask``, the caller's
+        look at the server (:meth:`answers_now`), is not answered; any other
+        HTTP error (``httpx.HTTPError``) is the server having answered;
+        anything else, an error of the caller's own or a call its caller
+        ended, says nothing about the server and is nothing.
         """
         import httpx
 
@@ -520,7 +622,9 @@ class ServerGuard:
                 yield
             except Exception as exc:
                 reason = transport_failure(exc)
-                if reason is not None:
+                if ask is not None and time_over(exc) and self._seen(ask, reason, trial):
+                    self.answered()
+                elif reason is not None:
                     self.failed(reason, trial=trial)
                 elif isinstance(exc, httpx.HTTPError):
                     self.answered()
@@ -536,20 +640,37 @@ class ServerGuard:
                 slots.release()
 
 
+def _answers_http(client: Any, url: str) -> bool:
+    """Whether the server answers ``client``'s request for ``url``, with any status, right now."""
+    try:
+        client.get(url, timeout=LOOK_SECONDS)
+    except Exception:  # noqa: BLE001 — whatever kept the answer away, none came
+        return False
+    return True
+
+
 class GuardedHTTP:
     """A synchronous HTTP client whose every request is one call held by ``guard``.
 
     Each request goes through :meth:`ServerGuard.held`, named by its path past
     ``base`` as a tool is (``/a/b`` is ``a_b``), and is made by the wrapped
     client's own method of that name (``get`` by its ``get``). A response
-    with an error status is an answer. Everything else is the wrapped
-    client's own.
+    with an error status is an answer. ``look`` is the path past ``base``
+    that the server is asked for when a request's time is over
+    (:meth:`ServerGuard.answers_now`); with none given, the time-out counts.
+    Everything else is the wrapped client's own.
     """
 
-    def __init__(self, client: Any, guard: ServerGuard, base: str = "") -> None:
+    def __init__(self, client: Any, guard: ServerGuard, base: str = "", look: str = "") -> None:
         self._client = client
         self._guard = guard
         self._base = base.rstrip("/")
+        self._look = look
+
+    def _held(self, url: Any) -> contextlib.AbstractContextManager[None]:
+        look = f"{self._base}{self._look}"
+        ask = (lambda: _answers_http(self._client, look)) if self._look else None
+        return self._guard.held(self._tool(url), ask)
 
     def _tool(self, url: Any) -> str:
         path = str(url)
@@ -560,24 +681,24 @@ class GuardedHTTP:
         return path.split("?", 1)[0].strip("/").replace("/", "_") or "request"
 
     def request(self, method: str, url: Any, **kwargs: Any) -> Any:
-        with self._guard.held(self._tool(url)):
+        with self._held(url):
             return self._client.request(method, url, **kwargs)
 
     def get(self, url: Any, **kwargs: Any) -> Any:
-        with self._guard.held(self._tool(url)):
+        with self._held(url):
             return self._client.get(url, **kwargs)
 
     def post(self, url: Any, **kwargs: Any) -> Any:
-        with self._guard.held(self._tool(url)):
+        with self._held(url):
             return self._client.post(url, **kwargs)
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._client, name)
 
 
-def guarded_http(client: Any, guard: ServerGuard | None, base: str = "") -> Any:
+def guarded_http(client: Any, guard: ServerGuard | None, base: str = "", look: str = "") -> Any:
     """``client`` with each request held by ``guard``; ``client`` itself with no guard."""
-    return client if guard is None else GuardedHTTP(client, guard, base)
+    return client if guard is None else GuardedHTTP(client, guard, base, look)
 
 
 def _resting_answer(tool: str, message: str) -> str:

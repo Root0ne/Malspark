@@ -610,7 +610,11 @@ class LedgerEntry(BaseModel):
     )
     args_repaired: bool = Field(
         default=False,
-        description="Whether the model's arguments were closed off before the call ran.",
+        description=(
+            "Whether the platform repaired the model's arguments before the call ran: closed off "
+            "ones that arrived cut off, or sent another value for one it could read "
+            "(a number inside quotes, the job's own sample by another of its names)."
+        ),
     )
     args_raw: str | None = Field(
         default=None,
@@ -891,7 +895,8 @@ def build_entry(
     false always, true only beside a ``repeated_of``.
 
     ``args_repaired`` says the model's arguments were truncated and were
-    closed off before the call ran (``agents.evidence_recorder``), and
+    closed off before the call ran (``agents.evidence_recorder``), or that one
+    of them was sent as another value (``agents.null_arguments.Repair``), and
     ``args_raw`` keeps them as the model wrote them. Both so a reader can see
     that a call was made on repaired arguments and check the repair against
     what arrived. ``args_raw`` without ``args_repaired`` is a call that named

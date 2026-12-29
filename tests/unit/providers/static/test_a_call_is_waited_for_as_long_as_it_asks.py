@@ -116,23 +116,23 @@ def test_a_call_is_waited_for_the_time_it_states() -> None:
 
 
 def test_a_call_that_states_no_time_waits_the_ordinary_wait_and_is_told_what_to_ask() -> None:
-    async def silent(path: str) -> None:
-        return None
+    async def busy(path: str) -> str | None:
+        return "{}" if path == "/mcp/schema" else None
 
-    (answer,), asked = _run(silent, [("/decompile_function", TIMED, {"address": "1"})], _guard())
+    (answer,), asked = _run(busy, [("/decompile_function", TIMED, {"address": "1"})], _guard())
 
-    assert asked == ["/decompile_function"]
+    assert asked == ["/decompile_function", "/mcp/schema"]
     assert json.loads(answer)["tool_error"] == "request_failed"
-    assert _detail(answer).startswith("ReadTimeout: no answer in ")
+    assert _detail(answer).startswith("ReadTimeout: this call was not finished in ")
     assert _detail(answer).endswith("With timeout=300 the call is waited for up to 300.2 s.")
     assert (error_parts(answer) or ("",))[0] == TIMEOUT
 
 
 def test_a_tool_that_takes_no_time_says_so() -> None:
-    async def silent(path: str) -> None:
-        return None
+    async def busy(path: str) -> str | None:
+        return "{}" if path == "/mcp/schema" else None
 
-    (answer,), _ = _run(silent, [("/batch_decompile", UNTIMED, {})], _guard())
+    (answer,), _ = _run(busy, [("/batch_decompile", UNTIMED, {})], _guard())
 
     assert _detail(answer).endswith("No argument of this tool is known to ask for a longer time.")
 

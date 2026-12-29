@@ -161,9 +161,11 @@ class GhidraPasses:
         import httpx
 
         from malspark.providers.server_guard import ServerResting, guarded_http
+        from malspark.providers.static.ghidra.http_client import LISTING_PATH
 
         try:
-            response = guarded_http(self._client(), self.guard).request(method, path, **kwargs)
+            client = guarded_http(self._client(), self.guard, look=LISTING_PATH)
+            response = client.request(method, path, **kwargs)
             response.raise_for_status()
         except ServerResting as exc:
             raise GhidraPassFailed(f"{exc}; {what} was not sent") from exc

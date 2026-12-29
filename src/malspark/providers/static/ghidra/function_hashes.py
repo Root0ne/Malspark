@@ -145,6 +145,7 @@ def fetch_bulk_function_hashes(
     (:class:`FunctionHashes`), never an empty read that looks like no matches.
     """
     from malspark.providers.server_guard import ServerResting, guarded_http
+    from malspark.providers.static.ghidra.http_client import LISTING_PATH
 
     try:
         import httpx
@@ -164,7 +165,7 @@ def fetch_bulk_function_hashes(
         )
 
         with httpx.Client(timeout=timeout, headers=headers) as raw:
-            http = guarded_http(raw, guard, base)
+            http = guarded_http(raw, guard, base, LISTING_PATH)
             # Best-effort load + activate + analyse; another pre-pass may have
             # done this. The activate step is not optional cleanup: a load only
             # becomes Ghidra's *current* program when nothing is current yet, so

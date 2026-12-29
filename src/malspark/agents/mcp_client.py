@@ -336,11 +336,17 @@ def _has_ended(process: Any) -> bool:
 async def _answers_a_ping(session: Any) -> bool:
     """Whether a server still answers on ``session``, be it with an error or no valid result.
 
-    ``False`` where no answer came in time or the ping could not be written.
+    ``False`` where no answer came in time, the ping could not be written or
+    the connection ended under it, which the library answers with an error of
+    its own.
     """
+    from malspark.providers.server_guard import transport_failure
+
     try:
         await asyncio.wait_for(session.send_ping(), _PING_SECONDS)
-    except (McpError, ValidationError):
+    except McpError as exc:
+        return transport_failure(exc) is None
+    except ValidationError:
         return True
     except Exception:  # noqa: BLE001 — whatever kept the answer away, none came
         return False
@@ -1605,6 +1611,8 @@ class MCPLangChainToolkit:
         """Send one call and tell the guard whether the transport carried it."""
         from malspark.providers.server_guard import (
             NO_LONGER_TIME,
+            SMALLER_PARTS,
+            STILL_ANSWERS,
             deadline_spent,
             timed_out,
             transport_failure,
@@ -1613,6 +1621,7 @@ class MCPLangChainToolkit:
 
         guard = self._guard
         settled = False
+        answers = False
         deadline: float | None = None
         try:
             session = await self._live_session()
@@ -1649,6 +1658,21 @@ class MCPLangChainToolkit:
                 self._note_unusable(session, exc)
                 if transport_failure(exc) is not None:
                     await self._abandon(session, requests, request_id, "the client gave up")
+                if guard is not None and deadline_spent(exc) and not self.connection_lost():
+                    # Its time is over: asked once whether the server is there
+                    # before the time-out counts. The caller stopping meanwhile
+                    # leaves it counted, as one that stopped before it is.
+                    try:
+                        answers = await guard.answers_now(lambda: _answers_a_ping(session))
+                    except asyncio.CancelledError:
+                        if not long_running:
+                            guard.failed(str(transport_failure(exc)), trial=trial)
+                            settled = True
+                        raise
+                    answers = answers and not self.connection_lost()
+                    if answers:
+                        guard.answered()
+                        settled = True
                 if (
                     long_running
                     and guard is not None
@@ -1708,7 +1732,11 @@ class MCPLangChainToolkit:
             said = self._said(exc)
             if deadline is not None and deadline_spent(exc):
                 # The deadline sent is the most the server's budget gives a call.
-                said = f"{said.rstrip('.') or 'the call timed out'}. {NO_LONGER_TIME}"
+                found = f"This call was not finished; {STILL_ANSWERS}. {SMALLER_PARTS} "
+                said = (
+                    f"{said.rstrip('.') or 'the call timed out'}. "
+                    f"{found if answers else ''}{NO_LONGER_TIME}"
+                )
             if self.attach_again is not None and self.connection_lost():
                 after = _NOT_SENT if isinstance(exc, ServerGone) else _CONNECTION_ENDED
                 said = f"{said.rstrip('.') or 'no answer came'}. {after}"

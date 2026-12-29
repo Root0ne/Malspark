@@ -337,7 +337,10 @@ a call that did not finish within its caller's budget — rest the server
 for `core.mcp.breaker.cooldown_seconds`. A call made while it rests is not
 sent; the platform answers it with a tool error in the structured shape
 (`malspark.tools.errors`, code `server_resting`) naming the server, that it is
-resting and when it will be tried again. A timeout counts: every call is sent
+resting and when it will be tried again. A timeout counts unless the server
+answers one short request made when the call's time is over (its tool list for
+Ghidra's REST server, a `ping` for an MCP server): a heavy call is not a server
+that is down. Every call is sent
 with a deadline — the larger of the tool's budget in the server's own
 `capabilities` manifest and the server's own budget (`call_timeout_seconds`
 on its block; for a block that declares none, every built-in, the longest budget configured, capa's; or `core.mcp.breaker.call_timeout_seconds`
