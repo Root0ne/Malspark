@@ -51,6 +51,7 @@ from malspark.reporting.detection_signatures import (
     not_drafted_sentence,
     rule_standing,
 )
+from malspark.reporting.extracted_record import table_rows
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
 from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
 from malspark.reporting.models import (
@@ -60,6 +61,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIP,
     NetworkURL,
+    TechnicalAnalysis,
     TechnicalSubsection,
     outcome_words,
 )
@@ -68,8 +70,11 @@ from malspark.reporting.renderers.layout import BUNDLE_HTML, BUNDLE_JSON
 from malspark.reporting.renderers.markdown import (
     _EV_RE,
     _NETWORK_KINDS,
+    _NOTE_LIMIT,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    EXTRACTED_NOTE,
+    EXTRACTED_TITLE,
     NO_ACTION_RECOMMENDED,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
@@ -82,6 +87,8 @@ from malspark.reporting.renderers.markdown import (
     _encrypts_files,
     _endpoint,
     _escape_block,
+    _extracted_rows,
+    _extracted_unread,
     _fenced,
     _finding_text,
     _header_facts,
@@ -175,7 +182,7 @@ _VALUE = re.compile(
 # The recorders of an indicator row that only observed it (``ConsolidatedIOC.source``):
 # a capture or a strings pass. An unexported row of theirs, bound to no code and
 # named by no model, is the bundle's; every other row stays in the table.
-_OBSERVED_ONLY = frozenset({"sandbox", "strings"})
+_OBSERVED_ONLY = frozenset({"sandbox", "strings", "extracted"})
 # What an identifier row the rule's answer could not be read for says.
 _IDENTIFIER_NOT_EXPORTED = "not exported: the publish rule's answer for it could not be read"
 
@@ -229,6 +236,9 @@ def _identifier_answers(report: Any) -> list[str]:
 
 # Where a reader of this report finds every process the sandbox recorded.
 _BUNDLE_TREE = "the evidence bundle's process tree"
+NO_C2_CHANNEL = "No command-and-control channel was described or observed in this run."
+# How many rows of what the sandbox extracted the report prints; the bundle prints all.
+_EXTRACTED_ROWS = 25
 # The bundle's section that prints the category with the export's malware types.
 _VERDICT_SECTION = "Verdict and assessment"
 # The entropy above which the single-file report flags a section [HIGH].
@@ -2107,9 +2117,12 @@ class _Analyst:
             blocks.extend(
                 self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
-        if ta is not None:
+        if ta is not None or report.extracted:
             ransomware = _states_ransomware(report)
-            family = self._as_written(lambda: _ransomware_block(ta, ctx, ransomware=ransomware))
+            told = ta or TechnicalAnalysis()
+            family = self._as_written(
+                lambda: _ransomware_block(told, ctx, ransomware=ransomware, note_limit=_NOTE_LIMIT)
+            )
             if family:
                 head, _, rest = family.partition("\n")
                 title = head.split(" · ", 1)[0].removeprefix("### 5.9 ")
@@ -2262,6 +2275,13 @@ class _Analyst:
                 # Every row the bundle's: the lines alone, with no empty table.
                 body = [*body, "", *said] if len(body) > 2 else said
             blocks.extend([_subheading("6.2", "Configuration"), "", *body, ""])
+        extracted = self._extracted()
+        if extracted:
+            if not blocks:
+                blocks.extend([NO_C2_CHANNEL, ""])
+            if ta is None or not ta.configuration:
+                blocks.extend([_subheading("6.2", "Configuration"), ""])
+            blocks.extend(extracted)
         if ta is not None and (ta.commands or ta.cli_flags):
             body = []
             # A row whose value a check left standing whole is the bundle's,
@@ -2316,11 +2336,39 @@ class _Analyst:
         lines.extend(
             blocks
             or [
-                "No command-and-control channel was described or observed in this run.",
+                NO_C2_CHANNEL,
                 "",
             ]
         )
         return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
+
+    def _extracted(self) -> list[str]:
+        """What the sandbox extracted by itself, a short table: its texts are the bundle's.
+
+        So are an address only a text of it names and the rows past
+        :data:`_EXTRACTED_ROWS`, all counted under the table.
+        """
+        if not self.report.extracted and not self.report.extracted_left_out:
+            return []
+        rows = table_rows(self.report)
+        shown = [row for row in rows if not row.in_text][:_EXTRACTED_ROWS]
+        lines = [f"{EXTRACTED_TITLE} _(observed)_:", "", EXTRACTED_NOTE, ""]
+        if shown:
+            table = self._as_written(lambda: _extracted_rows(shown, self.ctx))
+            lines.extend([*(self.notes.moved(row) for row in table), ""])
+        in_text = sum(row.in_text for row in rows)
+        past = len(rows) - in_text - len(shown)
+        rest = [
+            f"{count:,} {what if count == 1 else many}"
+            for count, what, many in (
+                (past, "more row", "more rows"),
+                (in_text, "address only a text names", "addresses only a text names"),
+            )
+            if count
+        ]
+        if rest:
+            lines.extend([f"_In the evidence bundle: {' and '.join(rest)}._", ""])
+        return [*lines, *_extracted_unread(self.report)]
 
     def _channels(self) -> list[str]:
         channels = self.report.c2_channels

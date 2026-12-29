@@ -196,6 +196,7 @@ PACK_RENDERERS: dict[str, str] = {
     "sandbox_dropped_files": "a count of the files and the memory regions a sandbox dumped",
     "sandbox_channels": "the channels a sandbox reports",
     "sandbox_sections": "a sandbox report's section index",
+    "sandbox_extracted": "what a sandbox extracted by itself, one item after another",
     "sandbox_status": "the sentence saying what the run's sandbox report is",
     "capture_summary": "a packet capture's counts and external conversations",
     "function_matches": "functions shared with known families",
@@ -656,9 +657,12 @@ def _shipped() -> tuple[PackStep, ...]:
             display_name="directed-text phrases",
         ),
         # The values the sandbox observed linked to the static places that
-        # hold them, read from the answers above: last, after the directed-text
-        # pass (which holds no text it compares), so every id issued before keeps its value.
+        # hold them, read from the answers above: after the directed-text pass
+        # (which holds no text it compares), so every id issued before keeps its value.
         _o(id="behaviour_code_links", renderer="behaviour_code", display_name="behaviour to code"),
+        # What the sandbox extracted by itself (configurations, addresses, a
+        # note's text): last, so every id issued before it keeps its value.
+        _o(id="sandbox_extracted", renderer="sandbox_extracted", display_name="sandbox extracted"),
     )
 
 

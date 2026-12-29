@@ -59,6 +59,7 @@ from malspark.analysis.disclosure import INTRO_SENTENCE as DISCLOSURE_INTRO
 from malspark.analysis.disclosure import disclosure_lines, not_built_line
 from malspark.analysis.efficiency import INTRO_SENTENCE as EFFICIENCY_INTRO
 from malspark.analysis.efficiency import efficiency_lines
+from malspark.analysis.extracted_items import left_out_said
 from malspark.analysis.isolation import intro_sentence as isolation_intro
 from malspark.analysis.isolation import isolation_lines
 from malspark.analysis.run_summary import (
@@ -99,6 +100,15 @@ from malspark.reporting.dedupe import (
     signature_identity_without_processes,
 )
 from malspark.reporting.defang import ProseDefanger, defang, inert_text
+from malspark.reporting.extracted_record import (
+    ExtractedRow,
+    NoteRead,
+    addresses_past,
+    item_name,
+    item_place,
+    read_note,
+    table_rows,
+)
 from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import (
     JUDGE_REASON_WIDTH,
@@ -136,13 +146,16 @@ from malspark.reporting.models import (
     DetectionRule,
     DraftNotBuilt,
     DynamicBehavior,
+    ExtractedItem,
     LimitationInventory,
     MalwareReport,
     PersistenceMechanism,
     ProcessNode,
+    RansomNote,
     RegistryMod,
     SandboxSignature,
     SignatureInfo,
+    TechnicalAnalysis,
     TechnicalSubsection,
     TTPMapping,
     is_open_question_section,
@@ -1125,6 +1138,9 @@ class MarkdownRenderer:
                     "Not written in this run: the report model extracted no configuration.",
                 )
             )
+        extracted = _extracted_tables(report, ctx)
+        if extracted:
+            blocks[-1] = "\n".join([blocks[-1], "", *extracted]).rstrip()
 
         # 5.4 Persistence.
         measured = []
@@ -1380,8 +1396,8 @@ class MarkdownRenderer:
 
         # 5.9 Family-specific behaviour.
         family_block = (
-            _ransomware_block(ta, ctx, ransomware=_states_ransomware(report))
-            if ta is not None
+            _ransomware_block(ta or TechnicalAnalysis(), ctx, ransomware=_states_ransomware(report))
+            if ta is not None or report.extracted
             else ""
         )
         blocks.append(
@@ -6797,8 +6813,11 @@ def _voice_of(measured: list[str]) -> str:
     return MEASURED
 
 
-# How much of a ransom note's verbatim text the report prints before saying so.
+# How much of a ransom note's verbatim text the report prints before saying so;
+# the bundle prints it whole.
 _NOTE_LIMIT = 4000
+# How many notes a sentence names where nothing says which one is meant.
+_NOTES_NAMED = 10
 
 
 # What a model writes in a field it has nothing for. A field holding one of
@@ -6898,7 +6917,143 @@ def _states_ransomware(report: MalwareReport) -> bool:
     )
 
 
-def _ransomware_block(ta: Any, ctx: _Context, *, ransomware: bool) -> str:
+_UNPRINTED = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]")
+
+
+def _fenced_record(text: str, ctx: _Context) -> list[str]:
+    """A text of the record in a fence, as recorded: no word of it is read as a citation.
+
+    A character that would print nothing or turn the line around is written as its escape.
+    """
+    text = _UNPRINTED.sub(
+        lambda found: found.group().encode("unicode_escape").decode(), _LINE_ENDING.sub("\n", text)
+    )
+    opened, _, closed = _fenced(text, "text")
+    return [opened, ctx.keep(ctx.plain(text)), closed]
+
+
+def _item_place(item: ExtractedItem, ctx: _Context) -> str:
+    """Where an extracted item was found, as a cell or a sentence prints it, or ``""``."""
+    place, more = item_place(item)
+    if not place:
+        return ""
+    return _code_span(ctx.plain(place)) + (f" and {more:,} more" if more else "")
+
+
+def _item_said(item: ExtractedItem, ctx: _Context) -> str:
+    place = _item_place(item, ctx)
+    cited = f" {_cite(item.entries)}" if item.entries else ""
+    return f"{_inline_safe(item_name(item))}{f', found in {place}' if place else ''}{cited}"
+
+
+EXTRACTED_TITLE = "What the sandbox extracted"
+EXTRACTED_NOTE = (
+    "As the sandbox's report states it: a family is the sandbox's own label, and no address "
+    "here is a contact it recorded."
+)
+
+
+def _extracted_rows(rows: Iterable[ExtractedRow], ctx: _Context) -> list[str]:
+    """The table's lines: item, where it was found, field, value, entries."""
+    lines = [_row("Item", "Found in", "Field", "Value", "Entry"), _divider(5)]
+    for row in rows:
+        if row.characters:
+            value = f"a text of {row.characters:,} characters"
+        elif row.kind:
+            value = _code_span(defang(row.value, row.kind))
+            value += f" port {row.port}" if row.port else ""
+        else:
+            value = _code_span(ctx.plain(row.value))
+        lines.append(
+            _row(
+                ctx.value(item_name(row.item)),
+                _item_place(row.item, ctx) or "-",
+                _code_span(ctx.plain(row.field)),
+                value,
+                _cite(row.item.entries) or "-",
+            )
+        )
+    return lines
+
+
+def _extracted_unread(report: MalwareReport) -> list[str]:
+    """What the reading of the extraction did not record, one line, or nothing."""
+    said = [
+        f"{item_name(item)}: {', '.join(left_out_said(item.left_out))}"
+        for item in report.extracted
+        if item.left_out
+    ]
+    if report.extracted_left_out:
+        said.append(f"{report.extracted_left_out:,} more items")
+    if not said:
+        return []
+    listed = _inline_safe("; ".join(said))
+    return [f"_Not recorded here, served by the sandbox_items tool: {listed}._", ""]
+
+
+def _extracted_tables(report: MalwareReport, ctx: _Context) -> list[str]:
+    """What the sandbox extracted by itself, whole: the table, then each long text in a fence."""
+    if not report.extracted and not report.extracted_left_out:
+        return []
+    lines = [f"{EXTRACTED_TITLE} _(observed)_:", "", EXTRACTED_NOTE, ""]
+    rows = table_rows(report)
+    if rows:
+        lines.extend([*_extracted_rows(rows, ctx), ""])
+    lines.extend(_extracted_unread(report))
+    ta = report.technical_analysis
+    note = read_note(report, ta.ransom_note if ta is not None else None)
+    for item in report.extracted:
+        for text in item.texts:
+            named = f"{_code_span(ctx.plain(text.field))} of {_item_said(item, ctx)}"
+            if note.item is not None and note.field == text.field and note.item is item:
+                lines.extend([f"{named}: printed under 5.9 as the note.", ""])
+                continue
+            whole = text.characters or len(text.value)
+            cut = f", the first {len(text.value):,} recorded" if whole > len(text.value) else ""
+            lines.extend([f"{named}, {whole:,} characters{cut}:", ""])
+            lines.extend([*_fenced_record(text.value, ctx), ""])
+    return lines
+
+
+def _note_lines(note: NoteRead, ctx: _Context, limit: int | None) -> list[str]:
+    """A note's text, whole or up to ``limit`` characters, and what the cut leaves out."""
+    if note.candidates:
+        named = "; ".join(_item_said(item, ctx) for item in note.candidates[:_NOTES_NAMED])
+        more = len(note.candidates) - _NOTES_NAMED
+        return [
+            f"The sandbox extracted {len(note.candidates):,} notes and nothing says which one is "
+            f"meant, so none is printed here: {named}{f'; {more:,} more' if more > 0 else ''}.",
+            "",
+        ]
+    shown = note.text if limit is None else note.text[:limit]
+    lines: list[str] = []
+    if note.item is not None:
+        lines.extend([f"The text as the sandbox extracted it: {_item_said(note.item, ctx)}.", ""])
+        lines.extend([*_fenced_record(shown, ctx), ""])
+    else:
+        # Fenced, not inlined: note text routinely contains markdown
+        # characters and onion URLs, and the verbatim wording is what
+        # links one incident to another.
+        lines.extend([*_fenced(shown, "text"), ""])
+    whole = max(note.characters, len(note.text))
+    if len(shown) == len(note.text) and whole > len(note.text):
+        lines.extend([f"_The first {len(shown):,} of its {whole:,} characters are recorded._", ""])
+    elif len(shown) < len(note.text):
+        lost = [_code_span(defang(v, kind)) for kind, v in addresses_past(note.text, len(shown))]
+        named = f" The part cut here holds {', '.join(lost)}." if lost else ""
+        lines.extend(
+            [
+                f"_The note is cut here at {len(shown):,} of its {whole:,} characters; the "
+                f"evidence bundle prints it whole._{named}",
+                "",
+            ]
+        )
+    return lines
+
+
+def _ransomware_block(
+    ta: Any, ctx: _Context, *, ransomware: bool, note_limit: int | None = None
+) -> str:
     lines: list[str] = []
     spk = ta.service_process_kill
     if spk is not None and (spk.kill_list or spk.white_list or spk.mechanism):
@@ -6925,26 +7080,18 @@ def _ransomware_block(ta: Any, ctx: _Context, *, ransomware: bool) -> str:
         lines.extend(_encryption_table(enc, ctx))
         lines.append("")
     note = ta.ransom_note
-    if note is not None and (note.filename or note.verbatim_content or note.sections):
+    read = read_note(ctx.report, note)
+    written = note is not None and (note.filename or note.verbatim_content or note.sections)
+    if written or read.item is not None or read.candidates:
         lines.extend(["Ransom note:", ""])
+        if note is None:
+            note = RansomNote()
         if note.filename:
             lines.extend([f"Filename: {_code_span(str(note.filename))}", ""])
         if note.company_id_hash:
             lines.extend([f"Victim/company ID: {_code_span(str(note.company_id_hash))}", ""])
-        if note.verbatim_content:
-            # Fenced, not inlined: note text routinely contains markdown
-            # characters and onion URLs, and the verbatim wording is what
-            # links one incident to another.
-            verbatim = note.verbatim_content.strip()
-            lines.extend([*_fenced(verbatim[:_NOTE_LIMIT], "text"), ""])
-            if len(verbatim) > _NOTE_LIMIT:
-                lines.extend(
-                    [
-                        f"_The note is cut here at {_NOTE_LIMIT:,} of its {len(verbatim):,} "
-                        "characters; the JSON report carries it whole._",
-                        "",
-                    ]
-                )
+        if note.verbatim_content or read.item is not None or read.candidates:
+            lines.extend(_note_lines(read, ctx, note_limit))
         elif note.sections:
             lines.extend(_prose_item(ctx.line(part)) for part in note.sections)
             lines.append("")

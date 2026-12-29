@@ -13354,6 +13354,10 @@
         "name": "sandbox_sections"
        },
        {
+        "meaning": "what a sandbox extracted by itself, one item after another",
+        "name": "sandbox_extracted"
+       },
+       {
         "meaning": "the sentence saying what the run's sandbox report is",
         "name": "sandbox_status"
        },
@@ -13654,6 +13658,11 @@
         "display_name": "behaviour to code",
         "id": "behaviour_code_links",
         "renderer": "behaviour_code"
+       },
+       {
+        "display_name": "sandbox extracted",
+        "id": "sandbox_extracted",
+        "renderer": "sandbox_extracted"
        }
       ],
       "shipped_compared": {
@@ -13763,6 +13772,10 @@
        },
        "sandbox_dropped_files": {
         "called": "sandbox_dropped_files",
+        "server": ""
+       },
+       "sandbox_extracted": {
+        "called": "sandbox_extracted",
         "server": ""
        },
        "sandbox_network": {

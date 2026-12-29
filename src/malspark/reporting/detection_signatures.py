@@ -2972,7 +2972,13 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             sid += 1
 
     if ips:
-        rule = _suricata_ip_rule(ips[:_MAX_SURICATA_RULES], sid, sha256, family)
+        # An address the sandbox only extracted is no server the sample was seen to reach.
+        what = (
+            "address"
+            if any(r.kind == "ip" and r.source == "extracted" for r in published)
+            else "C2 IP"
+        )
+        rule = _suricata_ip_rule(ips[:_MAX_SURICATA_RULES], sid, sha256, family, what)
         if rule is not None:
             lines.extend(
                 _comment(why.get(("ip", ip.address), ip.address))
@@ -3156,7 +3162,9 @@ def _suricata_dns_rule(domain: NetworkDomain, sid: int, sha256: str, family: str
     )
 
 
-def _suricata_ip_rule(ips: list[NetworkIP], sid: int, sha256: str, family: str) -> str | None:
+def _suricata_ip_rule(
+    ips: list[NetworkIP], sid: int, sha256: str, family: str, what: str = "C2 IP"
+) -> str | None:
     valid: list[str] = []
     for ip in ips:
         addr = ip.address.strip()
@@ -3169,7 +3177,7 @@ def _suricata_ip_rule(ips: list[NetworkIP], sid: int, sha256: str, family: str) 
     if not valid:
         return None
     ip_list = "[" + ",".join(valid) + "]"
-    msg = f"Malspark AutoGen C2 IP ({family})"
+    msg = f"Malspark AutoGen {what} ({family})"
     return (
         f'alert ip any any -> {ip_list} any (msg:"{_suricata_msg_escape(msg)}"; '
         f"classtype:trojan-activity; sid:{sid}; rev:1; "

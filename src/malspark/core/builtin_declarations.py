@@ -511,6 +511,7 @@ _PACK_TOOLS: dict[str, dict[str, Any]] = {
     "sandbox_status": {"kind": "sandbox_status"},
     "sandbox_sections": {"kind": "sandbox_sections"},
     "behaviour_code_links": {"kind": "behaviour_code_links"},
+    "sandbox_extracted": {"kind": "sandbox_extracted"},
     **{
         name: _SANDBOX_TOOLS[name]
         for name in (
@@ -731,6 +732,7 @@ CONSUMER_KINDS: dict[str, dict[str, Any]] = {
             "sandbox_items",
             "sandbox_status",
             "sandbox_sections",
+            "sandbox_extracted",
             "pcap",
         ]
     },
@@ -797,7 +799,9 @@ CONSUMER_KINDS: dict[str, dict[str, Any]] = {
 # from the file's text is confirmed by a cited entry of such a kind, or of a
 # tool that declares no kind (``reporting.tool_kinds.second_source_standing``);
 # every other declared kind reads the file's text again, and one source said
-# twice is one source.
+# twice is one source. What a sandbox extracted by itself is such a text, a
+# note naming anybody's site among it: its addresses are asked for themselves
+# (``reporting.extracted_record``).
 OBSERVING_KINDS: frozenset[str] = frozenset(
     {
         *CONSUMER_KINDS["evidence_bundles.SANDBOX_TOOL_PREFIXES"]["kinds"],
@@ -808,7 +812,7 @@ OBSERVING_KINDS: frozenset[str] = frozenset(
         "decoded_strings",
         "api_hash_resolution",
     }
-)
+) - {"sandbox_extracted"}
 # The platform's own kinds that recover a value by the steps a call names (a
 # transform: a cipher, a decoding, a decompression over a byte range): an
 # entry that ran at least one step recovered what it answers, one that ran
@@ -861,6 +865,7 @@ BUILDER_OF_KIND: dict[str, str] = {
     "sandbox_items": "_sandbox_items",
     "sandbox_status": "_sandbox_status",
     "behaviour_code_links": "_behaviour_code",
+    "sandbox_extracted": "_sandbox_extracted",
     "pcap": "_pcap",
     **{kind: "_reputation" for kind in REPUTATION_KINDS},
 }

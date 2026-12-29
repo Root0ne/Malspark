@@ -1428,6 +1428,13 @@ def _sandbox_items(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> 
     _generic_table(acc, entry, rows, key=f"sandbox_items_{name}", title=f"Sandbox items: {name}")
 
 
+def _sandbox_extracted(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
+    """What the sandbox extracted: no section, the report prints it beside the configuration.
+
+    Read into ``MalwareReport.extracted`` (``reporting.extracted_record``).
+    """
+
+
 def _sandbox_status(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) -> None:
     """The pack's one sentence on what the sandbox report is, as its own section.
 
@@ -1826,6 +1833,7 @@ _BUILDERS: dict[str, Any] = {
         _sandbox_items,
         _sandbox_status,
         _behaviour_code,
+        _sandbox_extracted,
         _pcap,
         _reputation,
     )

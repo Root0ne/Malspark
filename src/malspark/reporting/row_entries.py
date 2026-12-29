@@ -220,6 +220,7 @@ def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[Con
     so. Rows are as they were on a report stored without the record.
     """
     from malspark.extractors.network_extractor import url_host
+    from malspark.reporting.extracted_record import extracted_addresses
     from malspark.reporting.ledger_projection import value_key
     from malspark.reporting.renderers.stix_renderer import publishes
 
@@ -228,6 +229,11 @@ def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[Con
     if recorded is None:
         return rows
     order = {row.id: at for at, row in enumerate(report.evidence_index)}
+    # The entries of the sandbox's own extraction stand beside those that hold a value too.
+    extracted = {
+        (one.kind, value_key(one.kind, one.value)): one.entries
+        for one in extracted_addresses(report)
+    }
     known = {(one.kind, value_key(one.kind, one.value)): one.held_by for one in recorded}
 
     def _held(row: ConsolidatedIOC) -> list[str] | None:
@@ -240,6 +246,12 @@ def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[Con
             of_a_url.setdefault(host, []).extend(row.evidence_ids or _held(row) or [])
     out: list[ConsolidatedIOC] = []
     for row in rows:
+        read = extracted.get((str(row.kind or ""), value_key(str(row.kind or ""), row.value)), [])
+        if read:
+            held_by = {*(row.evidence_ids or _held(row) or ()), *read}
+            ids = sorted(held_by, key=lambda one: order.get(one, len(order)))
+            out.append(row.model_copy(update={"evidence_ids": ids}))
+            continue
         if row.evidence_ids or row.source == "identity" or not publishes(row.published):
             out.append(row)
             continue

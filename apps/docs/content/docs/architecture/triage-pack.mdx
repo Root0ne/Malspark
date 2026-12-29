@@ -768,9 +768,9 @@ so that it adds none to a run without one, and left out of the JSON when
 empty. Section 7 prints them under "Phrases of the directed-text families". A stored report without the field renders without it.
 
 **Observed behaviour is linked to the code that holds it, by exact match
-only.** Where a sandbox produced a report, the pack's last step, after
+only.** Where a sandbox produced a report, the step after
 `find_directed_text` (whose answer holds no text it compares, so every id
-issued before it keeps its value), is `behaviour_code_links` (`analysis.behaviour_code`, kind
+issued before it keeps its value) is `behaviour_code_links` (`analysis.behaviour_code`, kind
 `behaviour_code_links`, line `behaviour to code`). It reads the values the
 sandbox observed from the report's sections, whichever provider produced it
 (mutexes, registry keys and values, file paths and named pipes, domains,
@@ -836,6 +836,33 @@ fit, then "the rest are in this entry's full output"), every value quoted by
 the pack's escaping; the ledger entry holds every link, and the report's
 evidence appendix prints them as the table "Observed behaviour linked to code",
 each value and place written as a code span.
+
+**What a sandbox extracted by itself is read, not only counted.** A sandbox
+takes configurations, contact and server addresses, credentials and a note's
+text out of a sample or of a file it wrote. Where a report holds such items,
+the last step is `sandbox_extracted` (`analysis.extracted_items`, kind
+`sandbox_extracted`, line `sandbox extracted`), for the job's detonation and
+for each further one; a report that extracted nothing gives neither entry nor
+line. The reading takes any shape the report gives (a list, a block of named
+lists, nested configurations) and knows no sandbox's name and no vendor's key:
+per item its ids as `sandbox_items` serves them, where it was found, the family
+label as the sandbox's own word, and its values by the path of their keys. The
+addresses (a URL, a host with its port, a mailbox, a hidden service, a wallet)
+are the platform's own extractor's reading, and each says whether a field
+states it alone or a text only mentions it. A value with a line break or more
+than 300 characters is a long text, kept with its length. Items that hold the
+same values are one item with every id. The reading is linear and bounded
+(1,000 items, 65,536 characters of one text, 131,072 in all, 64 levels) and
+counts what it did not record.
+
+The line gives, per item, the addresses whole and first, the short values and
+the first 300 characters of each long text with its length: about 1,500
+characters an item and 5,000 in all, everything left out counted, with
+`sandbox_items` as the way to it. **Decision:** the line has a room of its own,
+at most a quarter of the pack's bound, laid out before the others, since what is
+recorded last would otherwise be the first a full pack leaves out. The report
+and the exports read the same entry
+([what the sandbox extracted](/docs/usage/reports-and-exports/#what-the-sandbox-extracted)).
 
 Ghidra's emulation is not run by the pack: Ghidra's `emulate_function`
 ignores its step limit and cannot be stopped, and it stays a tool the reverser may call.

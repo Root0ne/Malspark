@@ -1666,6 +1666,10 @@ class RansomNote(BaseModel):
     verbatim_content: str | None = None
     sections: list[str] = Field(default_factory=list)
     company_id_hash: str | None = None
+    # The entry and the sandbox item that hold the note whole: the platform
+    # prints the text from the record. Asked for only where the sandbox extracted
+    # a note (``composer._HeldNoteOut``), and left out of the dump elsewhere.
+    evidence_ref: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: not v)
 
 
 class TechnicalSubsection(BaseModel):
@@ -2228,6 +2232,55 @@ class CodeConstant(BaseModel):
     @built.setter
     def built(self, value: bool) -> None:
         self._built = value
+
+
+class ExtractedAddress(BaseModel):
+    """One address of an extracted item; ``alone`` where a field states it and nothing else."""
+
+    model_config = _STRICT_CONFIG
+
+    kind: str
+    value: str
+    alone: bool = False
+    port: int | None = None
+    fields: list[str] = Field(default_factory=list)
+
+
+class ExtractedValue(BaseModel):
+    """One value of an extracted item under the field the sandbox wrote it in.
+
+    ``characters`` is a long text's whole length, of which ``value`` may hold a part.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    field: str
+    value: str
+    characters: int | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class ExtractedItem(BaseModel):
+    """One item a sandbox extracted by itself (``analysis.extracted_items``).
+
+    ``ids`` are the item's ids as ``sandbox_items`` serves it, one for each
+    task and detonation that gave it, and ``entries`` the ledger entries they
+    were read in. ``found`` says where, by the sandbox's own field, and
+    ``family`` is the sandbox's label, no attribution of this run.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    ids: list[str] = Field(default_factory=list)
+    more_ids: int = 0
+    entries: list[str] = Field(default_factory=list)
+    listed: str = ""
+    found: list[ExtractedValue] = Field(default_factory=list)
+    more_places: int = 0
+    family: list[str] = Field(default_factory=list)
+    addresses: list[ExtractedAddress] = Field(default_factory=list)
+    values: list[ExtractedValue] = Field(default_factory=list)
+    texts: list[ExtractedValue] = Field(default_factory=list)
+    left_out: dict[str, int] = Field(default_factory=dict)
 
 
 class BoundValue(BaseModel):
@@ -2906,6 +2959,14 @@ class MalwareReport(BaseModel):
     # (``reporting.call_bindings``). Empty, and left out of the dump, on a
     # report stored before it existed or a run that bound none.
     bound_values: list[BoundValue] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # What the sandbox extracted by itself, in every detonation, each item once
+    # (``reporting.extracted_record``): the table beside the configuration, the
+    # note's text and the rows of source ``extracted`` are read from it. Empty,
+    # and left out of the dump, on a report stored before it existed or a run
+    # whose sandbox extracted nothing; ``extracted_left_out`` counts the items
+    # the reading did not record.
+    extracted: list[ExtractedItem] = Field(default_factory=list, exclude_if=lambda value: not value)
+    extracted_left_out: int = Field(default=0, exclude_if=lambda value: not value)
     # Each 32-bit value the sample stores that a tool read as a decoder's seed
     # or a name hash, built from the ledger at build time
     # (``reporting.code_constants``): what a drafted YARA rule matches on

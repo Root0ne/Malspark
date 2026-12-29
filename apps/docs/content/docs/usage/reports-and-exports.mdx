@@ -118,7 +118,7 @@ decides what comes back:
 | `all` | Both. |
 
 Every row carries its `kind`, its `value`, a `source` (`sandbox`, `analyst`,
-`strings`, `identity`, `judge`, `call_argument` or `analysis`), whether it is `published`, and
+`strings`, `identity`, `judge`, `call_argument`, `extracted` or `analysis`), whether it is `published`, and
 `publish_answer`: `yes:` and why the row is published, or `no:` and why not;
 its `role` (`sample_identity` for a digest of the sample's own bytes,
 `similarity` for its imphash, ssdeep or TLSH, `indicator`, or `listed` for a
@@ -961,6 +961,32 @@ or another spelling of its hive is held with no hive). The text above the table 
 compared and how much of it (the strings head is a page and says so). Every
 value and place is written as a code span. The analysts read the same links
 as the pack's `behaviour to code` line. A stored report without the step shows no such table.
+
+## What the sandbox extracted
+
+Where the sandbox took a configuration, an address or a note's text out of the
+sample by itself, the report prints it from the record of the pack's
+`sandbox_extracted` entry and not from a writer's copy.
+
+- **The table** "What the sandbox extracted" stands beside the configuration:
+  item, where it was found, field, value and entry. The report prints at most 25
+  rows and no long text, and counts the rest; the evidence bundle prints every
+  value and each long text in a fence. A family is the sandbox's own label.
+- **The note.** Where the record holds the text the report model copied, the
+  text printed is the record's, with its entry. Where the model gave none and
+  one item holds a text under a field that says it is a note, that text is
+  printed; of several, each is named and none is printed. The report prints the
+  first 4,000 characters and names every address the cut part holds; the bundle
+  prints it whole.
+- **The indicators.** An address a field of the extraction states is a row of
+  the indicator table with source `extracted`, its item and its entry, asked the
+  one publish rule: published under a verdict that publishes, never under a
+  Benign one, and an ordinary host is refused as everywhere. An address a note
+  only mentions is a row that is not published, a hidden service whose checksum
+  holds apart. No text calls such an address one the sample contacted. A value
+  another entry holds too stays one row that names every entry.
+
+A run whose sandbox extracted nothing shows none of this.
 
 ## Comparing two runs
 

@@ -91,6 +91,8 @@ PROVENANCE: list[tuple[str, str]] = [
     (r"^report\.figures\[\]\.(id|kind|legend|content)$", "P"),
     (r"^report\.(appendices\[\]|disclaimer)$", "P"),
     (r"^report\.drafts_not_built", "P"),
+    # An extracted item's id as the item reader serves it, and its ledger entries.
+    (r"^report\.extracted\[\]\.(ids|entries)\[\]$", "P"),
     (r"^report\.evidence_index\[\]\.(id|repeated_of)$", "P"),
     (r"^report\.detection_signatures\[\]\.(matched_by\[\]|source_evidence\[\])$", "P"),
     (r"^report\.sections\[\]\.(evidence_ids\[\]|key|source|kind)$", "P"),
@@ -988,6 +990,9 @@ NOT_PRINTED = frozenset(
         "evidence_index[].observed_in[].signatures[].revoked_by",
         "evidence_index[].observed_in[].signatures[].technique_id",
         "evidence_index[].source",
+        # The place an extracted item was found in is printed, not the field that held it.
+        "extracted[].found[].field",
+        "extracted[].listed",
         # Named in the refusal of a value only the judge names, as its entries are.
         "answers_not_searched[][]",
         "front_matter.authors",
