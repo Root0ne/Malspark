@@ -128,7 +128,7 @@ from malspark.pipeline.validation import (
     Violation,
     generic_function_name,
 )
-from malspark.tools.index_answer import left_out_of
+from malspark.tools.index_answer import kept_in_part
 from malspark.utils.answer_fields import cells
 
 __all__ = [
@@ -667,8 +667,8 @@ def callees_to_read(
     (:func:`_heads`), where the index states no own functions.
     """
     found = _found_to_read(claims, entries, pack, definition, job, put_to_others, heads)
-    in_part = any(_map_kind(e) == _INDEX_KIND and left_out_of(_parsed(e)) for e in _context(pack))
-    return replace(found, index_in_part=in_part)
+    cut = any(_map_kind(e) == _INDEX_KIND and kept_in_part(_parsed(e)) for e in _context(pack))
+    return replace(found, index_in_part=cut)
 
 
 def _found_to_read(

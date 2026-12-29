@@ -320,6 +320,24 @@ Each row holds, with the entry id that states each cell:
   it, the `header` that leads to it, and the other places the function names it
   by (`also_at`). Overlapping counts share one bound of four times the file's
   size, and what it left unread is counted (`texts_unread`);
+- the lists of texts it builds in its stack frame and hands to a call, as a
+  program does that starts another one with arguments or puts a line together
+  (`tools.argument_lists`), under `text_lists`: the call's address (`at`), what
+  is called (`callee`, or `slot` for a call through one), the texts among the
+  call's arguments before the list (`before`) and the entries in their order
+  (`items`). An entry is a text, `made_from` with the texts that the call whose
+  result it is was given, up to three calls deep, or `null` where it was not
+  read. What a call does with its texts is not said. The number of entries is the
+  one the code hands on beside the list, or what a stored null ends. Only what
+  holds on every path to the call is stated: each entry is stored in the
+  straight run of code before it, and a value taken from another slot counts
+  only where one store of the function sets that slot, before the load on every
+  path, and no call could write it. A function with a jump to a computed address
+  states no list, nor does one that holds nothing else the index lists. A list
+  has the same bounds as a table, all lists together at most the file's size,
+  and each says what it left out (`items_left_out`, `before_left_out`,
+  `texts_shortened`). It is no artefact of its own: its texts are counted once,
+  as the texts they are, and the row's line says only how many lists there are;
 - the capa rules that matched at its start or inside it;
 - its callers and callees, and how many of its direct callees hold artefacts
   of their own and how many those are, counted per callee: each callee's own
@@ -464,8 +482,10 @@ In the ledger too the index is counted apart: it may take twice
 answered it, and takes no byte of the pack's other answers. Its rows are kept
 without their empty parts, which reads the same. An index larger than that is
 kept in part (`tools.index_answer`; a structure a server returned beside a prose
-text shares the room with that text): its counts and sentences, the program's
-own functions, then the rows in rank order, then the calls and names it states
+text shares the room with that text). The lists of texts (`text_lists`) go first:
+where the index fits without them, only the lists past the room are left out, those of the
+program's own functions last, and nothing else is cut. Else it keeps its counts and
+sentences, the program's own functions, then the rows in rank order, then the calls and names it states
 beside the rows. `left_out` counts what was left out by its field,
 `left_out_note` says why and where it is, and the job's store keeps the whole
 answer as it keeps any answer the budget cuts. The question about unread
@@ -576,7 +596,7 @@ hexadecimal, with or without `0x` (the pack prints hex, so a bare number is
 never decimal); a value at or above the image base is tried first as a virtual
 address, then as an offset. The answer is the row of the function that starts
 at the address or holds it, with its callers and callees, the texts it refers to
-(`plain_strings`, `decoded_strings`, `text_tables`) and, where the code
+(`plain_strings`, `decoded_strings`, `text_tables`, `text_lists`) and, where the code
 shows one, its thread starts and addresses taken, and `address_read`
 says which reading answered and whether the address is the start or inside;
 an address no function starts at or holds, or text that is not an address, is

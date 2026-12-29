@@ -444,7 +444,8 @@ prompt.
 a text, a table or a callee by its address where its own analysis found none
 there. Under an answer that lists code, an analyst reads what the pack's
 function index states at the addresses the listing names
-(`agents.listing_notes`): the texts, the tables of texts, then the functions,
+(`agents.listing_notes`): the lists of texts the code hands to a call, the texts,
+the tables of texts, then the functions,
 those of the program's own code first, with the index's entry to cite. An
 answer lists code by its tool's declared kind; a tool that declares none is read
 by its name or by how its answer reads. The line says only what starts at such an
@@ -455,6 +456,16 @@ Where the index states the program's own code, at most eight functions outside i
 are named beside one listing, those of the smallest package first. It holds at
 most 4,000 characters, 1,000 where the conversation has less room, and 200 of a
 text; what does not fit is counted, with the tool that serves it. It is no part of the entry.
+The lists stand first, whole and in the order of their calls: a decompiler writes
+one as many stores into the frame, in an order of its own. Each gives the call's
+address, what is called, the texts before the list and the entries in order; an entry
+the index did not read is written as "not read here", and a result of another call as
+what that call was given. A list is said beside a listing that names its function or its
+call, names or shows every text that is an entry of it, and names what is called where it
+names any function called there. It is said once a conversation, also where
+each of its texts was said before, since their order was not. The lists have 6,000
+characters beside the rest of the line, none where the conversation has no room for
+them, and are then counted.
 Beside any answer, an empty or a failed one too, the same line says what the
 index states of the address the call asked about and the answer does not show:
 the text that address lies in and the functions that refer to it, since a search

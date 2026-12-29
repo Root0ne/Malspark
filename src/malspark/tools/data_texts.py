@@ -485,6 +485,14 @@ class DataTexts:
         text = self._to_terminator(at)
         return text if text is not None and len(text) >= TEXT_MIN_CHARS else None
 
+    def cut(self, at: int, length: int, counted: bool) -> str | None:
+        """The text the count ``length`` cuts at ``at``, by the rules of a reference's count."""
+        return self._held(at, length, counted)
+
+    def ended(self, at: int) -> str | None:
+        """The text at ``at`` to its terminator, of any length but none."""
+        return self._to_terminator(at)
+
     def table(self, at: int, counts: Counts, counted: bool) -> TextArray | None:
         """The table of texts at ``at``: behind a slice header there, or the array itself.
 

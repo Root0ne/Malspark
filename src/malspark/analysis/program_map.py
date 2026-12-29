@@ -23,7 +23,16 @@ give it:
   with ``at``, ``entries`` and ``texts``, and with ``entries_read`` where
   the number is a reading: it says what ended it (the first entry that is no
   text, or the next address the code refers to), and ``number_beside`` is
-  another number the code has beside the address, if any.
+  another number the code has beside the address, if any. ``text_lists`` has
+  the lists of texts the function builds and hands to a call, each with ``at``
+  (the call), ``callee`` (the address or the name of what is called, absent
+  where the code does not say) and ``slot`` (the address of the slot a call
+  goes through), ``before`` (the texts among the call's arguments before the
+  list), ``entries`` (how many it holds) and ``items``, in order: a text, or
+  ``{"made_from": [...]}`` for the result of a call that was given those, or
+  ``null`` for one that was not read. ``items_left_out``, ``before_left_out``
+  and a ``left_out`` beside ``made_from`` count what is not written, and
+  ``texts_shortened`` the texts written in part.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row;
   a row of one also says ``own_code``. How many functions of that table have an
@@ -70,6 +79,8 @@ __all__ = [
     "NO_INDEX",
     "ROW_TEXT_KEYS",
     "CodeHead",
+    "HandedList",
+    "MadeFrom",
     "ProgramFunction",
     "ProgramMap",
     "ProgramText",
@@ -91,6 +102,9 @@ INDEX_FAILED = "[{entry}] the function index failed"
 INDEX_NOT_KEPT = "[{entry}] the function index's answer is not kept"
 
 _TABLES = "text_tables"
+_LISTS = "text_lists"
+# How deep the values of a list made from others are read; the index writes no deeper ones.
+_MADE_DEEP = 8
 # The keys a row lists the texts it refers to under.
 ROW_TEXT_KEYS = ("decoded_strings", "plain_strings", _TABLES)
 # What a row lists of the calls its function makes.
@@ -136,6 +150,53 @@ class TextTable:
         """How many texts it holds, in the words every reader of the map says it in."""
         held = f"{self.entries:,} {'text' if self.entries == 1 else 'texts'}"
         return f"{held}, read {self.ended}" if self.ended else held
+
+
+@dataclass(frozen=True)
+class MadeFrom:
+    """The result of a call, by the texts and results that call was given.
+
+    What the call does with them is not said. ``left_out`` is how many of them
+    the answer does not write.
+    """
+
+    given: tuple[str | MadeFrom, ...]
+    left_out: int = 0
+
+
+@dataclass(frozen=True)
+class HandedList:
+    """A list of texts one call is handed, in order; an item that is ``None`` was not read.
+
+    ``callee`` is the address of the function called or, with ``through``, of
+    the slot the call goes through, and ``name`` the import or resolved name;
+    both are empty where the code does not say what is called. ``entries`` is
+    how many the list holds, ``shortened`` how many texts are written in part.
+    """
+
+    call: int
+    function: int
+    items: tuple[str | MadeFrom | None, ...]
+    entries: int
+    before: tuple[str | MadeFrom, ...] = ()
+    callee: int | None = None
+    name: str = ""
+    through: bool = False
+    shortened: int = 0
+    before_left_out: int = 0
+
+    @cached_property
+    def texts(self) -> frozenset[str]:
+        """Every text of its items, those a result was made from too."""
+        found: set[str] = set()
+        stack: list[str | MadeFrom | None] = list(self.items)
+        while stack:
+            item = stack.pop()
+            if isinstance(item, MadeFrom):
+                stack.extend(item.given)
+            elif item:
+                found.add(item)
+        return frozenset(found)
 
 
 @dataclass(frozen=True)
@@ -243,6 +304,8 @@ class ProgramMap:
     # where the answer does not name them all.
     ownerless: int = 0
     ownerless_packages: frozenset[str] | None = None
+    # The lists of texts calls are handed, by the rows' order and then the calls'.
+    lists: tuple[HandedList, ...] = ()
     # How many rows the entry had no room for (``tools.index_answer``).
     rows_left_out: int = 0
     absent: str = ""
@@ -339,6 +402,11 @@ class ProgramMap:
     def families(self) -> dict[str, int]:
         """How many names each first part of a name has (:func:`name_family`)."""
         return dict(Counter(map(name_family, self.names.values())))
+
+    @cached_property
+    def placed_texts(self) -> frozenset[str]:
+        """Every text the index places at an address."""
+        return frozenset(text.text for text in self.texts.values())
 
     @cached_property
     def _by_start(self) -> dict[int, ProgramText]:
@@ -708,6 +776,42 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
     return tuple(found)
 
 
+def _given(values: Any, deep: int = 0) -> tuple[str | MadeFrom | None, ...]:
+    """The items of a list as the answer writes them; what is in no known form was not read."""
+    out: list[str | MadeFrom | None] = []
+    for value in values if isinstance(values, list) else ():
+        if isinstance(value, Mapping) and deep < _MADE_DEEP:
+            given = tuple(v for v in _given(value.get("made_from"), deep + 1) if v is not None)
+            out.append(MadeFrom(given, _count(value.get("left_out"))) if given else None)
+        else:
+            out.append(value if isinstance(value, str) else None)
+    return tuple(out)
+
+
+def _lists(row: Mapping[str, Any], function: int) -> Iterator[HandedList]:
+    """The lists a row says its function hands to calls."""
+    for cell in cells(row, _LISTS):
+        at = _hex(cell.get("at"))
+        if at is None:
+            continue
+        callee, slot = cell.get("callee"), _hex(cell.get("slot"))
+        address = slot if slot is not None else _hex(callee)
+        name = callee if isinstance(callee, str) and _hex(callee) is None else ""
+        items = _given(cell.get("items"))
+        yield HandedList(
+            at,
+            function,
+            items,
+            max(_count(cell.get("entries")), len(items)),
+            tuple(value for value in _given(cell.get("before")) if value is not None),
+            address,
+            name,
+            slot is not None,
+            _count(cell.get("texts_shortened")),
+            _count(cell.get("before_left_out")),
+        )
+
+
 def _addresses(values: Any) -> list[int]:
     found = [_hex(value) for value in values] if isinstance(values, list) else []
     return [address for address in found if address is not None]
@@ -788,6 +892,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     texts: dict[int, ProgramText] = {}
     tables: dict[int, TextTable] = {}
     imports: dict[str, dict[int, None]] = {}
+    lists: list[HandedList] = []
     for row in data["rows"]:
         address = _hex(row.get("function")) if isinstance(row, Mapping) else None
         if address is None:
@@ -796,6 +901,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         if isinstance(name, str) and name:
             names[address] = name
         held, held_tables = _texts(row), _tables(row)
+        lists.extend(_lists(row, address))
         functions[address] = ProgramFunction(
             address,
             names.get(address, ""),
@@ -833,6 +939,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         imports={name: tuple(functions) for name, functions in imports.items()},
         ownerless=_count(data.get("functions_without_owner")),
         ownerless_packages=_ownerless_packages(data),
+        lists=tuple(lists),
         rows_left_out=left_out_of(data).get("rows", 0),
     )
 

@@ -4,7 +4,9 @@
 an empty list, an ``indirect`` of zeros, and the ``sources`` of a cell the
 answer itself states (``artefact_index.SELF``). No fact goes with them.
 
-:func:`kept_within` holds an answer larger than its room to it. What is kept,
+:func:`kept_within` holds an answer larger than its room to it. The lists of
+texts the functions hand to calls (``text_lists``) go first: where the answer
+fits without them, only the ones past the room are left out. What else is kept,
 in this order while the room lasts: the head (every count and sentence), the
 program's own functions (``own_functions``, then their rows), the other rows in
 rank order, and what the answer states by address beside the rows. What did not
@@ -25,6 +27,7 @@ __all__ = [
     "LEFT_OUT_NOTE",
     "by_address",
     "compacted",
+    "kept_in_part",
     "kept_within",
     "left_out_of",
 ]
@@ -38,6 +41,7 @@ _NOTE = "not kept in this entry (evidence byte budget: {room} bytes); " + SERVED
 _ROWS = "rows"
 _OWN = "own_functions"
 _TABLE = "table"
+_LISTS = "text_lists"
 
 
 def _compact_cell(cell: Any) -> Any:
@@ -85,6 +89,11 @@ def left_out_of(answer: Any) -> dict[str, int]:
     }
 
 
+def kept_in_part(answer: Any) -> bool:
+    """Whether the room left a function, a call or a name out of ``answer``: more than lists."""
+    return any(key != _LISTS for key in left_out_of(answer))
+
+
 def _items(value: Any) -> Iterator[tuple[Any, int]]:
     """Each item of a list or an object, with the bytes it takes beside its separators."""
     if isinstance(value, dict):
@@ -104,6 +113,10 @@ def kept_within(answer: Mapping[str, Any], room: int) -> dict[str, Any] | None:
         return dict(answer)
     if not isinstance(answer.get(_ROWS), list):
         return _table_within(answer, room) if isinstance(answer.get(_TABLE), str) else None
+    without, lists = _without_lists(answer, room)
+    if lists and _size(without) <= room:
+        return _with_lists(without, lists, room)
+    answer = without
     parts = [key for key, value in answer.items() if key == _ROWS or by_address(key, value)]
     counts = {key: len(answer[key]) for key in parts}
     before = left_out_of(answer)
@@ -154,6 +167,43 @@ def kept_within(answer: Mapping[str, Any], room: int) -> dict[str, Any] | None:
     out[LEFT_OUT] = missing
     out[LEFT_OUT_NOTE] = head[LEFT_OUT_NOTE]
     return out
+
+
+def _without_lists(
+    answer: Mapping[str, Any], room: int
+) -> tuple[Mapping[str, Any], dict[int, list[Any]]]:
+    """``answer`` with every list left out and counted, and the lists by their row's place."""
+    lists = {
+        at: row[_LISTS]
+        for at, row in enumerate(answer[_ROWS])
+        if isinstance(row, dict) and isinstance(row.get(_LISTS), list) and row[_LISTS]
+    }
+    if not lists:
+        return answer, lists
+    before = left_out_of(answer)
+    rows = list(answer[_ROWS])
+    for at in lists:
+        rows[at] = {key: value for key, value in rows[at].items() if key != _LISTS}
+    gone = sum(map(len, lists.values())) + before.get(_LISTS, 0)
+    out = {**answer, _ROWS: rows, LEFT_OUT: {**before, _LISTS: gone}}
+    return {**out, LEFT_OUT_NOTE: _NOTE.format(room=room)}, lists
+
+
+def _with_lists(
+    answer: Mapping[str, Any], lists: Mapping[int, list[Any]], room: int
+) -> dict[str, Any]:
+    """``answer`` with the lists of each row that still fit, the program's own functions first."""
+    own = answer.get(_OWN)
+    own = own if isinstance(own, dict) else {}
+    rows, left = list(answer[_ROWS]), room - _size(answer)
+    missing = left_out_of(answer)
+    for at in sorted(lists, key=lambda at: str(rows[at].get("function")) not in own):
+        size = _size({_LISTS: lists[at]})
+        if size <= left:
+            left -= size
+            rows[at] = {**rows[at], _LISTS: lists[at]}
+            missing[_LISTS] -= len(lists[at])
+    return {**answer, _ROWS: rows, LEFT_OUT: missing}
 
 
 def _table_within(answer: Mapping[str, Any], room: int) -> dict[str, Any] | None:

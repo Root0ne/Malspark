@@ -59,6 +59,8 @@ from typing import TYPE_CHECKING, Any
 from malspark.analysis.call_subject import argument_words, surely_of_the_sample
 from malspark.analysis.program_map import (
     INDEX_KIND,
+    HandedList,
+    MadeFrom,
     ProgramMap,
     ProgramText,
     Sighting,
@@ -93,6 +95,7 @@ if TYPE_CHECKING:
     from malspark.agents.failed_call_notes import OfferedTool
 
 __all__ = [
+    "MAX_LISTS_CHARS",
     "MAX_NOTE_CHARS",
     "NOTE_SIZES",
     "ListingNotes",
@@ -105,6 +108,8 @@ __all__ = [
 
 # The longest note, and the most characters of one text or name in it.
 MAX_NOTE_CHARS = 4_000
+# What the lists of texts in a note have beside that, so they take no room from the rest.
+MAX_LISTS_CHARS = 6_000
 # The sizes a note is written in, the largest the conversation has room for.
 NOTE_SIZES = (MAX_NOTE_CHARS, 1_000)
 MAX_TEXT_CHARS = 200
@@ -116,6 +121,8 @@ _LIBRARY_NAMES = 8
 _COUNTS_ROOM = 320
 # How much of a text a listing shows where it shows the text.
 _SHOWN_CHARS = 16
+# The shortest text looked for at the start of a quoted one.
+_OPENING_FLOOR = 4
 # The longest word of a listing read for the names it uses.
 _WORD_CHARS = 256
 
@@ -330,11 +337,19 @@ class _Fact:
     words: Callable[[], str]
     # A function the index places outside the program's own code.
     library: bool = False
+    # The same in fewer characters, for a room the words do not fit.
+    short: Callable[[], str] | None = None
 
 
 # The parts of a note in its order: what each is headed with, and one and many of it.
-_PARTS = {"text": "Texts", "table": "Tables of texts", "function": "Functions"}
+_PARTS = {
+    "list": "Lists of texts one call is handed, in order",
+    "text": "Texts",
+    "table": "Tables of texts",
+    "function": "Functions",
+}
 _COUNTED = {
+    "list": ("list of texts", "lists of texts"),
     "text": ("text", "texts"),
     "table": ("table of texts", "tables of texts"),
     "function": ("function", "functions"),
@@ -364,6 +379,119 @@ def _text_words(at: int, text: ProgramText, quotes: bool = True) -> str:
     if at == text.address:
         return said
     return f"(pointer and length of the text at {hex(text.address)}) {said}".rstrip()
+
+
+def _list_words(one: HandedList, name: str, whole: bool) -> str:
+    """What a call is handed: the texts before the list, then its entries in order.
+
+    A result is said by what its call was given and never as those texts
+    joined, and an entry that was not read as that. ``name`` is what is called,
+    beside its address. ``whole``: no text is cut.
+    """
+
+    def item(value: str | MadeFrom | None) -> str:
+        if value is None:
+            return "(not read here)"
+        if isinstance(value, str):
+            return sample_text(value) if whole else _quoted(value)
+        given = ", ".join(map(item, value.given))
+        more = f" and {value.left_out} more" if value.left_out else ""
+        return f"(the result of a call given {given}{more})"
+
+    if one.callee is None and not name:
+        said = "makes a call"
+    else:
+        where = hex(one.callee) if one.callee is not None else ""
+        named = " ".join(part for part in (where, _function_words(name, False)) if part)
+        said = f"calls {'through ' if one.through else ''}{named}"
+    before = [item(value) for value in one.before]
+    if one.before_left_out:
+        before.append(_counted(one.before_left_out, "more text", "more texts"))
+    said += f" with {', '.join(before)} and" if before else " with"
+    listed = ", ".join(map(item, one.items))
+    more = one.entries - len(one.items)
+    if not listed:
+        return f"{said} a list of {_counted(more, 'entry', 'entries')} the index does not write"
+    said += f" the list {listed}"
+    left = [_counted(more, "more entry", "more entries") + " not written"] if more else []
+    if one.shortened:
+        left.append(f"{_counted(one.shortened, 'text', 'texts')} written in part")
+    return f"{said} ({', '.join(left)})" if left else said
+
+
+def _opening(text: str) -> str:
+    """How C code writes the start of a text, its quote with it; nothing for a very short one."""
+    if len(text) < _OPENING_FLOOR:
+        return ""
+    return json.dumps(text[:_SHOWN_CHARS], ensure_ascii=False)[:-1][: _SHOWN_CHARS + 1]
+
+
+def _list_facts(
+    listing: str, addresses: Iterable[int], asked: Iterable[int], held: ProgramMap
+) -> list[_Fact]:
+    """The lists of texts the code of a listing hands to a call, in the order of their calls.
+
+    A list is of a listing that names its function or its call, names or shows
+    every text of it, and names what is called where it names any function
+    that its own calls. Two kinds of text are not asked for: one the index
+    places nowhere, as a very short one, and one a result was made from, since a
+    decompiler may leave out an argument of a call. The texts of a list may
+    each have been said already; their order was not.
+    """
+    if not held.lists:
+        return []
+    named = {*addresses, *asked}
+    texts = {text.text for a in named if (text := held.text_at(a))}
+    of_lists = {text for one in held.lists for text in one.texts}
+    called = {one.function: held.calls.get(one.function, ()) for one in held.lists}
+    names = {name for one in held.lists if (name := one.name)}
+    names |= {held.name_at(a) for f, callees in called.items() for a in (f, *callees)} - {""}
+    shown = _Shown(listing, of_lists, names)
+
+    # How a listing opens a quoted text, which may run on into the texts behind it.
+    quotes = [match.start() for match in re.finditer('"', listing)]
+    sizes = {len(_opening(text)) for text in of_lists} - {0}
+    opened = {listing[at : at + size] for size in sizes for at in quotes}
+
+    def names_it(address: int | None) -> bool:
+        if address is None:
+            return False
+        name = held.name_at(address)
+        return address in named or bool(name and shown.name(name))
+
+    # The functions of which the listing names one they call.
+    calling = {function for function, callees in called.items() if any(map(names_it, callees))}
+    found: dict[int, HandedList] = {}
+    for one in held.lists:
+        if one.call not in named and not names_it(one.function):
+            continue
+        there = {text for text in one.texts if text in texts or shown.text(text)}
+        there |= {text for text in one.texts - there if _opening(text) in opened}
+        entries = {item for item in one.items if isinstance(item, str)}
+        if not there or any(text in held.placed_texts for text in entries - there):
+            continue
+        if (one.callee is not None or one.name) and one.call not in named:
+            is_named = names_it(one.callee) or bool(one.name and shown.name(one.name))
+            if not is_named and one.function in calling:
+                continue
+        found[one.call] = one
+    facts = []
+    # What is called by its address is named once.
+    known: set[int] = set()
+    for call, one in sorted(found.items()):
+        name = one.name
+        if one.callee is not None and one.callee not in known and not (name or one.through):
+            name = held.name_at(one.callee)
+            known.add(one.callee)
+        facts.append(
+            _Fact(
+                "list",
+                call,
+                lambda o=one, n=name: _list_words(o, n, True),  # type: ignore[misc]
+                short=lambda o=one, n=name: _list_words(o, n, False),  # type: ignore[misc]
+            )
+        )
+    return facts
 
 
 def _facts(listing: str, addresses: Sequence[int], held: ProgramMap) -> list[_Fact]:
@@ -423,9 +551,11 @@ def _written(
     again: bool,
     above: str = "",
     beside: str = "",
+    lists: int = 0,
 ) -> tuple[str, list[_Fact]]:
     """The note of ``facts`` in at most ``limit`` characters, and the facts it spells out.
 
+    The lists of texts among them have ``lists`` characters beside that limit.
     ``again`` is whether a note above has said what the index is. What ``above``,
     the other notes of the conversation, or ``beside``, the rest of this one,
     say in the same words is not repeated.
@@ -435,7 +565,7 @@ def _written(
         head = f"{read_as} {HEAD_AGAIN.format(entry=held.entry)}".lstrip()
     else:
         head = HEAD.format(entry=held.entry) + read_as
-    room = limit - len(head) - _COUNTS_ROOM
+    rest = limit - len(head) - _COUNTS_ROOM
     said: dict[str, list[str]] = {}
     told: list[_Fact] = []
     left: dict[str, int] = {}
@@ -443,11 +573,14 @@ def _written(
     for fact in facts:
         opening = 0 if fact.part in said else len(_PARTS[fact.part]) + 4
         words = ""
+        room = lists if fact.part == "list" else rest
         if room > opening and not (fact.library and libraries >= _LIBRARY_NAMES):
             where = hex(fact.address)
             if offsets:
                 where += f" (offset {hex(fact.address - held.image_base)})"
             words = f"{where} {fact.words()}"
+            if fact.short is not None and len(words) + 2 + opening > room:
+                words = f"{where} {fact.short()}"
         if not words or len(words) + 2 + opening > room:
             left[fact.part] = left.get(fact.part, 0) + 1
             continue
@@ -457,7 +590,10 @@ def _written(
                 before += plain not in beside
                 told.append(fact)
                 continue
-        room -= len(words) + 2 + opening
+        if fact.part == "list":
+            lists -= len(words) + 2 + opening
+        else:
+            rest -= len(words) + 2 + opening
         said.setdefault(fact.part, []).append(words)
         told.append(fact)
         libraries += fact.library
@@ -1522,10 +1658,12 @@ class ListingNotes:
         text: str,
         limit: int = MAX_NOTE_CHARS,
         offered: OfferedArguments | None = None,
+        lists: int = MAX_LISTS_CHARS,
     ) -> str:
         """What stands beside ``entry``'s answer ``text``, or ``""`` where nothing is to be said.
 
-        ``offered`` is what the tool's schema says of its arguments.
+        ``offered`` is what the tool's schema says of its arguments, and ``lists`` how many
+        characters the lists of texts have beside ``limit``.
         """
         offered = offered or OfferedArguments()
         if kind_of(entry) == INDEX_KIND or not _may_read_the_file(entry):
@@ -1540,7 +1678,7 @@ class ListingNotes:
         found: list[_Fact] = []
         if getattr(entry, "ok", True) and is_a_listing(entry, plain):
             addresses, offsets = _addresses(entry, plain, held, offered)
-            found = _facts(plain, addresses, held)
+            found = _list_facts(plain, addresses, asked, held) + _facts(plain, addresses, held)
         questions = _asked_facts(
             plain, asked, {f.address for f in found if f.part == "function"}, held
         )
@@ -1593,7 +1731,7 @@ class ListingNotes:
             if fresh:
                 before, beside = len(found) - len(fresh), " ".join(notes)
                 note, told = _written(
-                    fresh, before, held, offsets, limit, again, self._above, beside
+                    fresh, before, held, offsets, limit, again, self._above, beside, lists
                 )
                 self._told.update((fact.part, fact.address) for fact in told)
                 if note:
