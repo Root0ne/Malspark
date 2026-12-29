@@ -42,7 +42,7 @@ from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 import yaml
@@ -83,6 +83,7 @@ from malspark.reporting.models import (
     SandboxSignature,
     ValueLeftOut,
 )
+from malspark.reporting.own_texts import OwnText, usable_texts
 from malspark.utils.marked_cut import marked_cut
 
 # yara-python is an optional dependency (C extension). When absent we still
@@ -114,6 +115,19 @@ EXTRACTED_LEFT_OUT = (
     "Addresses the sandbox extracted left out: {n} found nowhere in the sample's bytes."
 )
 _EXTRACTED_NOT_HELD = "extracted by the sandbox and found nowhere in the sample's bytes"
+# Every other published value the file does not hold, and one that stands inside
+# another string of the draft: a file with the longer one holds both.
+VALUES_LEFT_OUT = "Published values left out: {counted}."
+_NOT_HELD = "found nowhere in the sample's bytes"
+_INSIDE_ANOTHER = "standing inside another string of this draft"
+_HOLDS_ANOTHER = "holding another string of this draft"
+# The texts of the program's own functions a draft matches on (``own_texts``):
+# the longest, and the fewest that make a group, of which a file must then hold
+# three. A draft that leaves any out
+# for what it holds says how many.
+_MAX_OWN_TEXTS = 20
+_LEAST_OWN_TEXTS = 9
+OWN_TEXTS_LEFT_OUT = "Texts of the program's own functions left out: {counted}."
 # Said in a draft made after a scan took names out, where its own scan gave no answer.
 FIRST_SCAN_STANDS = (
     "The scan of this draft gave no answer: {why}. Its check states what the scan before it found."
@@ -254,7 +268,8 @@ class _YaraSources:
 class _SampleCheck:
     """A drafted rule checked against its own sample: the four fields its record carries.
 
-    ``asked`` is where each value asked for beside the draft was first found.
+    ``asked`` is where each value asked for beside the draft was first found, and
+    ``opens`` the first bytes that stand there.
     """
 
     matches: bool | None = None
@@ -262,6 +277,21 @@ class _SampleCheck:
     strings: list[SampleString] | None = None
     not_checked: str | None = None
     asked: tuple[int | None, ...] = ()
+    opens: tuple[bytes, ...] = ()
+
+
+@dataclass(frozen=True)
+class _DraftedText:
+    """A text of the program's own functions as a draft declares it: in the encoding it stands
+    in in the file, and where; ``wide`` is ``None`` before the file was asked."""
+
+    own: OwnText
+    wide: bool | None = None
+    offset: int | None = None
+
+    @property
+    def declared(self) -> str:
+        return _yara_own_text(self.own.matched, self.wide)
 
 
 # ---------------------------------------------------------------------------
@@ -298,9 +328,10 @@ def build_detection_rules(
     Twenty ``trojan-activity`` rules were drafted for a signed benign tool —
     certificate hosts, the vendor's home page and a version number read as an
     address — because the drafts read every row the string sweep produced.
-    The YARA draft matches on one thing more: the values the sample stores in
+    The YARA draft matches on two things more: the values the sample stores in
     its own bytes that the run's tools read as a decoder's seed or a
-    name hash (``report.code_constants``). They are no indicator and
+    name hash (``report.code_constants``), and the texts only the program's own
+    functions refer to (``reporting.own_texts``). They are no indicator and
     are published nowhere; they are what the file itself holds where it keeps
     the published values encoded.
 
@@ -416,11 +447,18 @@ def precision_line(rule: DetectionRule) -> str:
     if rule.kind == "yara":
         strings = rule.sample_strings or []
         published = [item for item in strings if item.identifier.startswith("$s")]
-        stored = [item for item in strings if not item.identifier.startswith("$s")]
-        counts = [
-            f"{_found(published)} of {len(published)} published strings"
-            + ("" if stored else " found"),
-        ]
+        texts = [item for item in strings if item.identifier.startswith("$t")]
+        stored = [item for item in strings if not item.identifier.startswith(("$s", "$t"))]
+        counts = []
+        if published or not (texts or stored):
+            counts.append(
+                f"{_found(published)} of {len(published)} published strings"
+                + ("" if stored or texts else " found")
+            )
+        if texts:
+            counts.append(
+                f"{_found(texts)} of {len(texts)} texts of the program's own functions found"
+            )
         if stored:
             counts.append(f"{_found(stored)} of {len(stored)} stored values found")
         return (
@@ -769,44 +807,62 @@ def _yara_rows(report: MalwareReport) -> tuple[list[Any], list[tuple[str, str]]]
 
 
 def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> DetectionRule | None:
-    """The YARA draft, made a second time where the file lacks a name only a detonation showed.
+    """The YARA draft, made a second time from what the scan of the first found in the file.
 
     A file's name the platform's launcher gave, or that carries one of several
     different endings, is no string (``file_acts.never_matched_on``), and
-    neither is one only a detonation showed that the check finds nowhere in
-    the file. The first scan asks for the drafted rows and for each that may
-    take the place of such a name, so one more draft, without the names the
-    file lacks, and one more scan are enough for any number of them. Both
-    scans share the check's budget; where the second does not fit, what the
-    first found stands, and the draft says so. Each name left out is counted
-    in the draft's closing comment. Where the file could not be scanned
-    nothing says that it lacks a name, and the name stays.
+    neither is a published value the check finds nowhere in the file, or one
+    that stands inside another string of the draft: a string no file of the
+    family is known to hold, and one counted twice, only make ``N of them``
+    say less. The first scan asks for the drafted rows, for every further one
+    that may take such a place, and for the texts of the program's own
+    functions (``own_texts``), so one more draft and one more scan are enough
+    for any number of them. The texts are a group of their own, longest first,
+    each in the encoding the file holds it in, and only where enough are
+    found. Both scans share the check's budget; where the second does not fit,
+    what the first found stands, and the draft says so. Each value left out is
+    counted in the draft's closing comments. Where the file could not be
+    scanned nothing says that it lacks a value: every one stays, and no text
+    is added.
 
-    An address only the sandbox's extraction states goes the same way, and one
-    that stays adds a string and never to the count a file must hold
-    (:func:`_strings_asked`).
+    An address only the sandbox's extraction states that stays adds a string
+    and never to the count a file must hold (:func:`_strings_asked`).
     """
     if not report.identity.hashes.sha256:
         return None
     rows, files_left_out = _yara_rows(report)
     counts = Counter(why for _value, why in files_left_out)
     run_only = seen_only_in_a_detonation(report)
-    may_go = [_only_extracted(row) or (row.kind == "path" and run_only(row)) for row in rows]
     room = _MAX_YARA_STRINGS
-    asked = rows[room : room + sum(may_go)]
+    texts, texts_left_out = usable_texts(report) if sample is not None else ([], Counter())
     began = time.monotonic()
-    rule, found = _draft_yara(report, sample, rows[:room], len(rows), counts, asked)
-    lacking = {n for n, offset in enumerate(found) if offset is None and may_go[n]}
-    if sample is not None and any(n < room for n in lacking):
-        kept = [n for n in range(len(found)) if n not in lacking][:room]
-        # The rows past a full draft are left out for its room alone.
-        end = kept[-1] if len(kept) == room else len(found)
-        gone = [rows[n] for n in sorted(lacking) if n < end]
-        addresses = [row.value for row in gone if _only_extracted(row)]
-        files = [row.value for row in gone if not _only_extracted(row)]
-        files_left_out.extend((value, NOT_IN_THE_FILE) for value in files)
-        if files:
-            counts[NOT_IN_THE_FILE] = len(files)
+    rule, found = _draft_yara(
+        report,
+        sample,
+        rows[:room],
+        len(rows),
+        counts,
+        rows[room:],
+        texts_asked=[_DraftedText(text) for text in texts],
+    )
+    kept, gone = _rows_held(rows, found.rows, room)
+    held = [text for text in found.texts if text.offset is not None][:_MAX_OWN_TEXTS]
+    if len(held) < _LEAST_OWN_TEXTS:
+        held = []
+    if sample is not None and (gone or held):
+        said: Counter[str] = Counter()
+        extracted = 0
+        for n, why in gone:
+            row = rows[n]
+            if why == _NOT_HELD and _only_extracted(row):
+                extracted += 1
+                why = _EXTRACTED_NOT_HELD
+            elif why == _NOT_HELD and row.kind == "path" and run_only(row):
+                why = NOT_IN_THE_FILE
+                counts[why] += 1
+            else:
+                said[why] += 1
+            files_left_out.append((row.value, why))
         # ``on_open`` is said once: both scans open one file.
         rest = replace(sample, spent_seconds=time.monotonic() - began, on_open=None)
         first = rule
@@ -816,12 +872,14 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
             [rows[n] for n in kept],
             len(rows) - len(gone),
             counts,
-            extracted_left_out=len(addresses),
+            extracted_left_out=extracted,
+            values_left_out=said,
+            texts=held,
+            texts_left_out=texts_left_out if held else Counter(),
         )
-        files_left_out.extend((value, _EXTRACTED_NOT_HELD) for value in addresses)
         if rule.sample_not_checked:
             asked_for = _strings_asked([rows[n] for n in kept])
-            rule = _with_first_answer(rule, first, [found[n] for n in kept], asked_for)
+            rule = _with_first_answer(rule, first, [found.rows[n] for n in kept], asked_for, held)
     if rule.sample_not_checked:
         logger.info(
             "detection_signatures: the YARA draft was not checked against its sample: %s.",
@@ -831,19 +889,57 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     return rule
 
 
+def _rows_held(
+    rows: Sequence[Any], found: Sequence[int | None], room: int
+) -> tuple[list[int], list[tuple[int, str]]]:
+    """The places of the first ``room`` rows the file holds, each counted once, and each row
+    left out before the last of them, with why.
+
+    ``found`` is where the scan found each row; empty, it says nothing and every row stays.
+    Of two that stand one inside the other the longer stays, but never an address the
+    sandbox only extracted for a published value. A row past a full draft is left out for
+    its room alone.
+    """
+    if not found:
+        return list(range(min(room, len(rows)))), []
+    folded = [_as_exported(row).lower() for row in rows]
+    extracted = [_only_extracted(row) for row in rows]
+    kept: list[int] = []
+    why: dict[int, str] = {}
+    for n in range(len(rows)):
+        if found[n] is None:
+            why[n] = _NOT_HELD
+        elif any(folded[n] in folded[k] for k in kept):
+            why[n] = _INSIDE_ANOTHER
+        elif extracted[n] and any(folded[k] in folded[n] and not extracted[k] for k in kept):
+            why[n] = _HOLDS_ANOTHER
+        else:
+            inside = [k for k in kept if folded[k] in folded[n]]
+            why.update(dict.fromkeys(inside, _INSIDE_ANOTHER))
+            kept = [*(k for k in kept if k not in inside), n]
+            if len(kept) == room:
+                break
+    return kept, sorted(why.items())
+
+
 def _with_first_answer(
-    rule: DetectionRule, first: DetectionRule, found: list[int | None], needed: int
+    rule: DetectionRule,
+    first: DetectionRule,
+    found: list[int | None],
+    needed: int,
+    texts: Sequence[_DraftedText] = (),
 ) -> DetectionRule:
     """``rule``, whose own scan gave no answer, with what the scan of the ``first`` draft found.
 
     ``found`` is where that scan found each published string of ``rule``, of
-    which its strings clause asks for ``needed``; the
+    which its strings clause asks for ``needed``, and ``texts`` the texts of the
+    program's own functions it holds, each found by that scan; the
     stored values are the same in both. A clause that held holds still, since
     only strings the file lacks went, and the strings clause holds too where
     the strings that took their places bring it to its count.
     """
     held = first.matched_by or []
-    enough = sum(offset is not None for offset in found) >= needed
+    enough = bool(texts) or (bool(found) and sum(offset is not None for offset in found) >= needed)
     matched_by: list[RuleClause] = [part for part in held if part != "strings"]
     if enough or "strings" in held:
         matched_by.append("strings")
@@ -857,11 +953,23 @@ def _with_first_answer(
             "matched_by": matched_by,
             "sample_strings": [
                 *(SampleString(identifier=f"$s{n}", offset=at) for n, at in enumerate(found)),
+                *(
+                    SampleString(identifier=f"$t{n}", offset=text.offset)
+                    for n, text in enumerate(texts)
+                ),
                 *(s for s in first.sample_strings or [] if not s.identifier.startswith("$s")),
             ],
             "sample_not_checked": None,
         }
     )
+
+
+class _Found(NamedTuple):
+    """Where a draft's scan found the rows it declares and asks for, and the texts it asks for;
+    both empty where the file was not scanned."""
+
+    rows: list[int | None]
+    texts: list[_DraftedText]
 
 
 def _draft_yara(
@@ -872,15 +980,23 @@ def _draft_yara(
     files_left_out: Counter[str],
     asked: Sequence[Any] = (),
     extracted_left_out: int = 0,
-) -> tuple[DetectionRule, list[int | None]]:
+    values_left_out: Counter[str] | None = None,
+    texts: Sequence[_DraftedText] = (),
+    texts_asked: Sequence[_DraftedText] = (),
+    texts_left_out: Counter[str] | None = None,
+) -> tuple[DetectionRule, _Found]:
     """One YARA rule that matches the sample by hash and IOC strings, and where its rows were found.
 
     ``rows`` are the published rows it declares, of ``eligible`` in all,
     ``files_left_out`` how many file names were left out, by why,
-    ``extracted_left_out`` how many addresses the sandbox extracted, and
-    ``asked`` rows it does not declare that its check looks for besides. The
-    second answer is the first offset of each of ``rows`` and ``asked``,
-    ``None`` for one found nowhere, and empty where the file was not scanned.
+    ``extracted_left_out`` how many addresses the sandbox extracted,
+    ``values_left_out`` how many other rows, by why, and
+    ``asked`` rows it does not declare that its check looks for besides.
+    ``texts`` are the texts of the program's own functions it declares,
+    ``texts_left_out`` how many it does not for what they hold, by why, and
+    ``texts_asked`` the ones the check looks for besides. The second answer is
+    the first offset of each of ``rows`` and ``asked``, ``None`` for one found
+    nowhere, and the same of ``texts_asked``; empty where the file was not scanned.
 
     Conditions chained with ``or`` so any one fingerprint triggers the rule:
     - ``hash.sha256(0, filesize) == "..."`` always present (sha256 is required)
@@ -894,8 +1010,9 @@ def _draft_yara(
     The strings are the published rows of the IOC table (``$sN``) and the
     values the sample stores that a tool read as a decoder's seed (``$dN``) or
     a name hash (``$hN``, ``report.code_constants``, chosen by
-    :func:`stored_selection`), each group with a quantifier of its own, and
-    nothing else. The import names the pack's
+    :func:`stored_selection`), and the texts only the program's own functions
+    refer to (``$tN``, ``own_texts``), each group with a quantifier of its own,
+    and nothing else. The import names the pack's
     technique rules fired on used to be strings here too, and ``8 of them``
     over common API names matches a great deal of ordinary software: an import
     name is not an indicator this run publishes. A published value the sample
@@ -921,8 +1038,18 @@ def _draft_yara(
             registry.add(slot)
         reasons[slot] = _why_published(row)
         sources.append(f"string:{row.kind}:{_as_exported(row)}")
-    beside = [(f"$a{n}", _as_exported(row)) for n, row in enumerate(asked)]
-    registry.update(f"$a{n}" for n, row in enumerate(asked) if row.kind in REGISTRY_KINDS)
+    beside = [
+        (_yara_registry_string if row.kind in REGISTRY_KINDS else _yara_string)(_as_exported(row))
+        for row in asked
+    ]
+    beside.extend(text.declared for text in texts_asked)
+    declared_texts: list[tuple[str, str]] = []
+    entry = report.own_texts.entry if texts and report.own_texts is not None else ""
+    for text in texts:
+        slot = f"$t{len(declared_texts)}"
+        declared_texts.append((slot, text.declared))
+        reasons[slot] = f"a text of the program's own function {text.own.function}; {entry}"
+        sources.append(f"own_text:{text.own.function}:{entry}")
 
     # The values the sample stores as they are, which a draft matches the
     # file's own bytes on where the published values are kept encoded.
@@ -939,7 +1066,11 @@ def _draft_yara(
     # Gated above when the seed is a placeholder, so this normally uses the real
     # family; _rule_name_component keeps the name honest anyway should the gate
     # ever be relaxed.
+    # The start of the digest keeps the rules of two samples of one family apart: a
+    # ruleset that holds both would not load with one name twice.
     rule_name = f"Malspark_AutoGen_{_rule_name_component(report)}"
+    if sha256 and not rule_name.endswith(sha256[:8]):
+        rule_name = f"{rule_name}_{sha256[:8]}"
 
     rendered = _render_yara(
         rule_name=rule_name,
@@ -955,6 +1086,7 @@ def _draft_yara(
         registry=registry,
         asked=beside,
         needed=_strings_asked(rows),
+        texts=declared_texts,
     )
     body = rendered.draft
 
@@ -966,13 +1098,18 @@ def _draft_yara(
         body += "\n// " + FILES_LEFT_OUT.format(counted=counted_reasons(files_left_out))
     if extracted_left_out:
         body += "\n// " + EXTRACTED_LEFT_OUT.format(n=extracted_left_out)
+    if values_left_out:
+        body += "\n// " + VALUES_LEFT_OUT.format(counted=counted_reasons(values_left_out))
+    if texts_left_out:
+        body += "\n// " + OWN_TEXTS_LEFT_OUT.format(counted=counted_reasons(texts_left_out))
     compiled, compile_error = _compile_yara(body)
     if compiled is None:
         check = _SampleCheck(
             not_checked=NOT_CHECKED_UNCOMPILED if _YARA_AVAILABLE else NOT_CHECKED_NO_ENGINE
         )
     else:
-        slots = [slot for slot, _value in strings] + [slot for slot, _raw in [*seeds, *hashes]]
+        slots = [slot for slot, _value in [*strings, *declared_texts]]
+        slots += [slot for slot, _raw in [*seeds, *hashes]]
         check = _run_on_sample(rendered, slots, sample)
     rule = DetectionRule(
         kind="yara",
@@ -985,7 +1122,16 @@ def _draft_yara(
         sample_strings=check.strings,
         sample_not_checked=check.not_checked,
     )
-    return rule, [*(item.offset for item in (check.strings or [])[: len(rows)]), *check.asked]
+    looked_for = [*(item.offset for item in (check.strings or [])[: len(rows)])]
+    return rule, _Found(
+        [*looked_for, *check.asked[: len(asked)]],
+        [
+            replace(text, offset=at, wide=_in_both_encodings(text.own.matched)[1][:4] == opened)
+            for text, at, opened in zip(
+                texts_asked, check.asked[len(asked) :], check.opens[len(asked) :], strict=False
+            )
+        ],
+    )
 
 
 def _render_yara(
@@ -1001,8 +1147,9 @@ def _render_yara(
     seeds: list[tuple[str, bytes]] | None = None,
     hashes: list[tuple[str, bytes]] | None = None,
     registry: Collection[str] = (),
-    asked: Sequence[tuple[str, str]] = (),
+    asked: Sequence[str] = (),
     needed: int | None = None,
+    texts: Sequence[tuple[str, str]] = (),
 ) -> _YaraSources:
     """The drafted rule and its probe ruleset, written from the same declarations.
 
@@ -1021,7 +1168,9 @@ def _render_yara(
 
     ``registry`` names the slots whose value is a registry path, declared under
     every name its hive has (:func:`_yara_registry_string`). ``asked`` are
-    slots and values the probe alone declares, each as the draft would.
+    strings the probe alone declares, each as a draft would. ``texts`` (``$tN``)
+    are the texts of the program's own functions, each as it is declared, a
+    group with a count of its own (:func:`_strings_needed`).
     ``needed`` is how many of ``strings`` a file must hold where that is not
     the share of all of them (:func:`_strings_needed`).
 
@@ -1036,6 +1185,7 @@ def _render_yara(
         return (_yara_registry_string if slot in registry else _yara_string)(value)
 
     declared = [(slot, _declared(slot, value)) for slot, value in strings]
+    declared += texts
     declared += [(slot, f"{{ {raw.hex(' ')} }}") for slot, raw in stored]
     needed = _strings_needed(len(strings)) if needed is None else needed
     quantifier = str(needed) if needed >= 2 else "any"
@@ -1052,16 +1202,20 @@ def _render_yara(
     if strings:
         drafted.append(f"({quantifier} of ($s*))")
         probed.append(f"({quantifier} of ({', '.join(string_rules[: len(strings)])}))")
+    if texts:
+        on_texts = string_rules[len(strings) : len(strings) + len(texts)]
+        drafted.append(f"({_strings_needed(len(texts))} of ($t*))")
+        probed.append(f"({_strings_needed(len(texts))} of ({', '.join(on_texts)}))")
     if stored:
         need = _hashes_quantifier(len(hashes))
-        first = len(strings)
+        first = len(strings) + len(texts)
         on_seeds = string_rules[first : first + len(seeds)]
         on_hashes = string_rules[first + len(seeds) :]
         drafted.append(f"(all of ($d*) and {need} of ($h*))")
         probed.append(f"(all of ({', '.join(on_seeds)}) and {need} of ({', '.join(on_hashes)}))")
-    if strings and not stored:
+    if strings and not stored and not texts:
         clauses.append(("strings", f"{quantifier} of them"))
-    elif stored:
+    elif stored or texts:
         clauses.append(("strings", " or ".join(drafted)))
 
     lines: list[str] = [*imports, ""]
@@ -1090,12 +1244,12 @@ def _render_yara(
     asked_rules = tuple(f"{_PROBE_ASKED}{index}" for index in range(len(asked)))
     alone = [
         *zip(string_rules, (text for _slot, text in declared), strict=True),
-        *zip(asked_rules, (_declared(slot, value) for slot, value in asked), strict=True),
+        *zip(asked_rules, asked, strict=True),
     ]
     probe: list[str] = [*imports, ""]
     probe.extend(f"rule {name} {{ strings: $a = {text} condition: $a }}" for name, text in alone)
     over_probes = f"{quantifier} of ({', '.join(string_rules)})"
-    if stored:
+    if stored or texts:
         over_probes = " or ".join(probed)
     for part, condition in clauses:
         written = over_probes if part == "strings" else condition
@@ -1260,6 +1414,24 @@ def _yara_string(value: str) -> str:
         return f'"{_escape_yara(value)}" {_YARA_STRING_MODIFIERS}'
     encoded = [raw.hex(" ").upper() for raw in _in_both_encodings(value)]
     return f"{{ ( {' | '.join(encoded)} ) }}"
+
+
+def _yara_own_text(text: str, wide: bool | None) -> str:
+    """A text of the file as a rule's string: exactly its characters, in the encoding it stands
+    in (``wide``), or in both where nothing says which.
+
+    ``wide`` puts a zero after each byte, which is UTF-16 for ASCII alone, so any
+    other text is written as its bytes.
+    """
+    if not text.isascii():
+        encoded = [raw.hex(" ").upper() for raw in _in_both_encodings(text)]
+        return f"{{ {encoded[wide] if wide is not None else f'( {encoded[0]} | {encoded[1]} )'} }}"
+    escaped = "".join(
+        c if " " <= c <= "~" and c not in '"\\' else f"\\{c}" if c in '"\\' else f"\\x{ord(c):02x}"
+        for c in text
+    )
+    modifiers = "ascii wide" if wide is None else "wide" if wide else "ascii"
+    return f'"{escaped}" {modifiers}'
 
 
 def _yara_registry_string(path: str) -> str:
@@ -1449,20 +1621,22 @@ def _run_on_sample(
 
     held: dict[str, bool] = {}
     first: dict[str, int] = {}
+    opens: dict[str, bytes] = {}
 
     def _answer(rule: dict[str, Any]) -> int:
         name = str(rule.get("rule") or "")
         held[name] = bool(rule.get("matches"))
         low = min(
             (
-                int(instance.offset)
+                (int(instance.offset), bytes(instance.matched_data[:4]))
                 for string in rule.get("strings") or []
                 for instance in string.instances
             ),
             default=None,
         )
         if low is not None:
-            first[name] = low
+            first[name] = low[0]
+            opens[name] = low[1]
         return int(yara.CALLBACK_CONTINUE)
 
     if sample.on_open is not None:
@@ -1497,6 +1671,7 @@ def _run_on_sample(
         matched_by=matched_by,
         strings=strings,
         asked=tuple(first.get(name) for name in rendered.asked_rules),
+        opens=tuple(opens.get(name, b"") for name in rendered.asked_rules),
     )
 
 

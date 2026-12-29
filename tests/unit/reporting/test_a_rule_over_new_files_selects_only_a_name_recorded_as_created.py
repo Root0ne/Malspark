@@ -550,13 +550,17 @@ class TestAYaraStringOnlyARunShowed:
         assert f"// File names left out: 1 {NOT_IN_THE_FILE}." in rule.body
         assert all(item.offset is not None for item in rule.sample_strings)
 
-    def test_one_the_code_holds_stays_and_the_check_says_it_was_not_found(
+    def test_one_read_in_code_is_left_out_as_a_value_the_file_does_not_hold(
         self, tmp_path: Path
     ) -> None:
         report = _report(NOTE, read_in=CODE)
         rule = self._yara(report, self._sample(tmp_path, "nothing of it"))
 
-        assert "ExampleNote7731" in rule.body and rule.values_left_out == []
+        assert "ExampleNote7731" not in rule.body
+        assert [(item.value, item.why) for item in rule.values_left_out] == [
+            (NOTE, "found nowhere in the sample's bytes")
+        ]
+        assert NOT_IN_THE_FILE not in rule.body
 
     def test_one_the_sandbox_s_own_row_brings_is_asked_for_too(self, tmp_path: Path) -> None:
         # A dropped file's row names no entry: its source says where it was seen.

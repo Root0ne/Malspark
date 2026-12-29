@@ -1199,7 +1199,19 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   compared in the case written. A registry path is one string that matches under
   every name its hive has (`HKCU`, `HKEY_CURRENT_USER`; `dedupe.hive_names`), so
   a file that writes several of them holds one value; its ASCII letters match in
-  any case, any other letter in the case written. A DNS alert matches the published name and the
+  any case, any other letter in the case written. Only a value the scan of the
+  sample finds in it is declared: one the file does not hold, and one that
+  stands inside another string of the draft, are left out and counted in a
+  comment. Where the function index says which functions are the program's own,
+  a second group (`$t…`, a count of its own) holds texts only those functions
+  refer to, the longest first, 20 at most (`reporting.own_texts`): never one a
+  library's function refers to, one every Windows host has, or one that is a
+  format and little else, and never one that holds a credential, an address, an
+  argument the run was started with, or the name of a user, a host or a signer
+  the run recorded. Those are counted by reason and never quoted. A victim's
+  name no record calls one, and a password written as an ordinary word, are not
+  recognised, so read these texts before you share the rule. The group is made
+  where at least nine texts are left. A DNS alert matches the published name and the
   names under it, not a name that only holds its letters (`dotprefix`,
   `endswith`). A URL alert matches the host alone, whole, without port, user or
   fragment; an `https` URL's request is encrypted, so its alert matches the name
@@ -1264,9 +1276,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `N of them` lists every match up to the engine's limit of a million per
   string, which a sample repeating a published name could turn into
   gigabytes; a probe string stops at its first match. The scan also asks, one
-  probe rule each, for the published values that may take the place of a file
-  name only a detonation showed. Where the sample lacks a string of that sort,
-  the draft is made once more without those it lacks and scanned within what is
+  probe rule each, for every published value and every text of the program's own
+  functions the draft could declare. Where the sample lacks one,
+  the draft is made once more with those it holds and scanned within what is
   left of the same budget: two scans for any number of names. Where the second
   gives no answer, the record states what the first one found and the draft's
   closing comment says so. The rule's record

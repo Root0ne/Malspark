@@ -426,6 +426,16 @@ literal it is: `*`, `?` and a backslash before either are escaped. A Benign
 verdict publishes no malicious indicator, so it gets no draft, and the report
 says so. They are drafts: review them before deploying them.
 
+A YARA draft declares only what the scan of the sample finds in it. A published
+value the file does not hold, and one that stands inside another string of the
+draft, are left out and counted in a comment. Where the run knows which
+functions are the program's own, the draft also matches on up to 20 texts only
+those functions refer to, as a group with its own count. Texts that hold a
+credential, an address, a launch argument, or the name of a user, a host or a
+signer the run recorded are left out and counted by reason. The platform cannot
+recognise a victim's name no record calls one, or a password written as an
+ordinary word, so read the texts before you share the rule.
+
 `signatures/{kind}` serves the drafts the report prints — each compiles and,
 for YARA, matched its sample by its content — as one file of the kind: each
 rule's name is a comment line in the kind's own syntax (`//` for YARA, `#` for
@@ -438,8 +448,8 @@ another, inside the range [reserved for local use](https://sidallocation.org/)
 (1000000 to 1999999): the same report always gives the same ids, and two samples
 seldom share one. The range is finite, and your own local rules use it too, so
 check for a repeated id before loading drafts of many samples into one ruleset.
-The YARA drafts of two samples of one family carry one rule name, so rename one
-before loading both.
+A YARA draft's name ends in the first eight digits of its sample's SHA-256, so the
+drafts of two samples of one family load together.
 
 ## Two confidence figures
 

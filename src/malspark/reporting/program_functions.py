@@ -5,7 +5,8 @@ function table places in the program's own code. The report keeps one row for
 each: where it starts, its name, its size, what it calls and the texts it
 refers to, and the tables of texts those functions refer to. They are read
 from the file by the platform and were not observed running; nothing of the
-report but its printed table reads them.
+report but its printed table reads them (a drafted file rule reads the texts from
+the index itself, ``reporting.own_texts``).
 
 ``read_by`` is the one reading of which functions an agent had listed, whole
 or not whole, with the entries to look at (``agents.own_code``).

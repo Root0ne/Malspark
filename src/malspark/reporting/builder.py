@@ -421,6 +421,16 @@ class MalwareReportBuilder:
         from malspark.reporting.program_functions import own_functions
 
         report.own_functions = own_functions(ledger, own_code_of_ledger(ledger).listed)
+        # The texts only those functions refer to, for the YARA draft alone.
+        from malspark.reporting.own_texts import own_texts
+        from malspark.reporting.platform_names import uploads_of
+
+        uploads = (
+            uploads_of(self.run_summary) if self.sample_uploads is None else self.sample_uploads
+        )
+        report.own_texts = own_texts(
+            ledger, [str(upload.get("launch_arguments") or "") for upload in uploads]
+        )
         # How each task of a further detonation ran the sample, for its printed processes.
         from malspark.reporting.further_detonations import launches_by_task
 

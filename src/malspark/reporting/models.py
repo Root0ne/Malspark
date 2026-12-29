@@ -38,6 +38,7 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from malspark.core.reputation import ReputationRecord
+from malspark.reporting.own_texts import OwnTexts
 from malspark.reporting.publish_parts import PublishAnswer
 from malspark.schemas.stix_models import get_utcnow
 
@@ -2945,6 +2946,14 @@ class MalwareReport(BaseModel):
         """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
         return _launch_marks_read(value) if isinstance(value, dict) else value
 
+    @property
+    def own_texts(self) -> OwnTexts | None:
+        return self._own_texts
+
+    @own_texts.setter
+    def own_texts(self, value: OwnTexts | None) -> None:
+        self._own_texts = value
+
     def verdict_as_published(self) -> str:
         """The verdict's word, saying beside it that nobody gave it where nobody did."""
         from malspark.pipeline.outcome import verdict_as_published
@@ -3060,6 +3069,11 @@ class MalwareReport(BaseModel):
     # ``None``, and left out of the dump, where it states none and on a report
     # stored before the field existed.
     own_functions: OwnFunctions | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    # The texts only the program's own functions refer to, kept for the draft
+    # built in the same process (``reporting.own_texts``); never serialised, so
+    # a report read back from storage has none and its draft no group of them.
+    _own_texts: OwnTexts | None = PrivateAttr(default=None)
 
     # How each task of a further detonation ran the sample, by the detonation's
     # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and

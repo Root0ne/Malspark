@@ -76,6 +76,7 @@ __all__ = [
     "Sighting",
     "TextTable",
     "answer_map",
+    "index_rows",
     "name_family",
     "program_map",
     "reached_only_through",
@@ -842,6 +843,18 @@ def answer_map(entry_id: str, data: Any) -> ProgramMap:
     if isinstance(data, Mapping) and isinstance(data.get("rows"), list):
         return _read(entry_id, data)
     return ProgramMap(absent=INDEX_NOT_KEPT.format(entry=entry_id))
+
+
+def index_rows(entries: Iterable[Any], entry_id: str) -> Iterator[tuple[int, Mapping[str, Any]]]:
+    """The rows of the index entry ``entry_id`` as it states them, each with its function."""
+    for entry in entries:
+        if str(getattr(entry, "id", "") or "") != entry_id or kind_of(entry) != INDEX_KIND:
+            continue
+        data = _answer(entry)
+        for row in listed(data, "rows") if isinstance(data, Mapping) else ():
+            address = _hex(row.get("function")) if isinstance(row, Mapping) else None
+            if address is not None:
+                yield address, row
 
 
 def program_map(entries: Iterable[Any]) -> ProgramMap:
