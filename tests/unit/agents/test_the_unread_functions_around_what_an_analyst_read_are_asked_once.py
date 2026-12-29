@@ -251,8 +251,8 @@ class TestWhatIsListed:
 
         assert found.starts == starts and found.index_in_part
         question = unread_callees_violation(found)
-        # Said whole beside where the code starts, before any row counts a caller.
-        assert question is not None and f"{starts}.{INDEX_IN_PART} Ranked" in question.message
+        # Said whole after the rows, which count callers and name the starts that reach them.
+        assert question is not None and f"{INDEX_IN_PART} Decide whether" in question.message
         whole = unread_callees_violation(callees_to_read(claims, OWN, PACK))
         assert whole is not None and INDEX_IN_PART not in whole.message
 

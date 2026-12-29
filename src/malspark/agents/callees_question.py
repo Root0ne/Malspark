@@ -181,7 +181,8 @@ STARTS_CLAIMED = (
     "start-up or command routine, since no answer states where the code starts"
 )
 STARTS_NONE = "no answer states where the code starts and no claim names such a routine"
-# Said after it where the function index's entry keeps a part of the index (``tools.index_answer``).
+# Said after the functions listed where the function index's entry keeps a part of the
+# index (``tools.index_answer``).
 INDEX_IN_PART = (
     " The function index's entry keeps only a part of the index, so a function may have callers "
     "and calls not counted here, and a start may reach one that none is said to reach."
@@ -1020,15 +1021,14 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
             f"{around} function(s) around the routines you read have code none of your "
             "listings holds: callees of those routines, and functions on the path from where "
             "the code starts down to them. Where the code starts: "
-            f"{safe_finding_value(found.starts)}.{_in_part_said(found)} Ranked first by whether it "
-            "lies on the path to routines you read, then by the artefacts the function index ties "
-            "to it and "
+            f"{safe_finding_value(found.starts)}. Ranked first by whether it lies on the path "
+            "to routines you read, then by the artefacts the function index ties to it and "
             "to the unread functions reached only through it, by power of two, then by "
             "distance from those starts (the calls between, plus one for each further function "
             f"calling it, since a routine called from many places is a shared helper){nearest}. "
             "A function's counts may include those of other functions listed: "
-            f"{listed}.{_heads_said(found)}{bound} Decide whether any matters to this analysis: "
-            "you may read any "
+            f"{listed}.{_heads_said(found)}{bound}{_in_part_said(found)} Decide whether any "
+            "matters to this analysis: you may read any "
             "of them with your tools and add or change claims for what their code does, "
             "citing the entries that list it, or leave them unread and change nothing. This "
             "is asked once."
