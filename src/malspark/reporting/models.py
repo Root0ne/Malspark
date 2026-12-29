@@ -2464,6 +2464,51 @@ class ClaimNotDiscussed(BaseModel):
     absence_kept_technique_ids: list[str] = Field(default_factory=list)
 
 
+class RuleStanding(BaseModel):
+    """Where one matched rule stands in the run (``reporting.rule_match_standing``).
+
+    One row a rule of one tool, whatever the kind of its answer: how many places in the
+    code it matched at, whose code they lie in, how many of them an agent opened, and what
+    the claims in force say of the match. A field that says nothing is left out of the
+    serialised row.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    # The key of the evidence table that holds the rule's row, and the row's tool and rule.
+    table: str
+    tool: str = ""
+    rule: str
+    # The entries the rule matched in; of those, the ones about another file than the sample.
+    entries: list[str] = Field(default_factory=list)
+    elsewhere: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    techniques: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Its places in the sample's code; of those, how many lie in a function an agent opened,
+    # and of how many that is not known.
+    places: int = 0
+    opened: int = Field(default=0, exclude_if=lambda v: not v)
+    not_known: int = Field(default=0, exclude_if=lambda v: not v)
+    # Whether its answer says that it matched in sections without code alone.
+    in_data: bool = Field(default=False, exclude_if=lambda v: not v)
+    # The agents that opened them, and the entries that hold the code.
+    opened_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    opened_in: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Of its places, how many lie in functions the file's function table places in the
+    # program's own code, and how many in functions it names and places outside it.
+    own: int = Field(default=0, exclude_if=lambda v: not v)
+    outside: int = Field(default=0, exclude_if=lambda v: not v)
+    # The functions the places lie in, in words.
+    where: str = Field(default="", exclude_if=lambda v: not v)
+    # The claims in force that doubt or deny the match, and those that deny only the
+    # technique it is tagged with, as a row says them.
+    denied_by: str = Field(default="", exclude_if=lambda v: not v)
+    technique_denied_by: str = Field(default="", exclude_if=lambda v: not v)
+    # The claims that say the match is right and cite code of a place of it, and the other
+    # claims that name the rule, or a place of it beside a word of its name.
+    supported_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    named_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
 class ClaimInForceRow(BaseModel):
     """One analyst claim in force, whole, as the report lists it.
 
@@ -3050,6 +3095,12 @@ class MalwareReport(BaseModel):
     # rows. Left out of the dump when empty.
     denied_rule_matches: dict[str, str] = Field(
         default_factory=dict, exclude_if=lambda value: not value
+    )
+    # Where every matched rule stands in the run (``reporting.rule_match_standing``), printed
+    # in the rule's rows. Left out of the dump when empty: a run no rule matched in, or a
+    # report stored before the field existed.
+    rule_standings: list[RuleStanding] = Field(
+        default_factory=list, exclude_if=lambda value: not value
     )
     # What the run could not do, measured once from the ledger before the report's
     # prose is written (``reporting.limitation_inventory``). ``None``, and left out of

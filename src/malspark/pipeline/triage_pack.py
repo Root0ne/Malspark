@@ -269,6 +269,7 @@ from malspark.utils.written_forms import (
 
 if TYPE_CHECKING:
     from malspark.reporting.code_constants import HashStanding
+    from malspark.reporting.rule_match_standing import FunctionsRead
 
 __all__ = [
     "PACK_HEADING",
@@ -3838,7 +3839,84 @@ def _own_and_index(
     own = _own_lines(others, max_chars)
     if counts_said:
         own = _own_counts_said(own, others, max_chars)
-    return _with_index(own, first, max_chars) if others is not first else (own, 0, [])
+    if others is first:
+        return own, 0, []
+    text, listed, unsaid = _with_index(own, first, max_chars)
+    return _with_functions_named(text, first, max_chars, listed), listed, unsaid
+
+
+# The places a rule's item shows, behind its name (:func:`_capa_item`).
+_ITEM_PLACES = re.compile(
+    r" @ (?:(?:[\d,]+ of [\d,]+ places: )?0x[0-9a-fA-F]+(?: 0x[0-9a-fA-F]+)*|[\d,]+ places)"
+)
+
+
+def _with_functions_named(
+    text: str, entries: list[LedgerEntry], max_chars: int, listed: int
+) -> str:
+    """``text`` with, behind a rule's places, the functions they lie in and whose code it is.
+
+    Read from the function index of the same entries, which is recorded after the rules
+    (``rule_match_standing.whose_functions``); a file whose index names no function keeps
+    its lines. The words take the room the laid-out lines leave of ``max_chars`` (``listed``
+    characters of ``text`` stand beside it), a tenth kept for what follows the pack; the
+    rules they have no room for are counted.
+    """
+    index = next((e for e in entries if _is_index(e) and e.ok), None)
+    if index is None or not _names_functions(index.structured):
+        return text
+    from malspark.reporting.rule_match_standing import FunctionsRead
+
+    left = max_chars - max_chars // 10 - (len(text) - listed) if max_chars > 0 else None
+    lines = text.split("\n")
+    read: FunctionsRead | None = None
+    for entry in entries:
+        kind, data = _shown(entry)
+        head = f"[{entry.id}] "
+        at = next((i for i, line in enumerate(lines) if line.startswith(head)), None)
+        if kind != RULES_RENDERER or not data or at is None:
+            continue
+        read = read or FunctionsRead.of(entries)
+        rows = [row for row in data.get("capabilities") or [] if isinstance(row, dict)]
+        worded = _rules_with_functions(lines[at], rows, read, left)
+        left = None if left is None else left - (len(worded) - len(lines[at]))
+        lines[at] = worded
+    return "\n".join(lines)
+
+
+def _rules_with_functions(
+    line: str, rows: list[dict[str, Any]], read: FunctionsRead, left: int | None
+) -> str:
+    """A rule line with the functions of each rule's places, in ``left`` characters."""
+    from malspark.reporting.rule_match_standing import WHOSE_FUNCTIONS, whose_functions
+
+    # What the closing words take, with the count of the rules nothing is said of.
+    room = None if left is None else left - len(WHOSE_FUNCTIONS) - 50
+    out: list[str] = []
+    at = said = unsaid = 0
+    for row in rows:
+        named, places = _line_safe(_rule_and_ids(row)), row.get("addresses") or []
+        begins = line.find(f"{named} @ ", at) if named and places else -1
+        shown = _ITEM_PLACES.match(line, begins + len(named)) if begins >= 0 else None
+        words = whose_functions(places, read) if shown is not None else ""
+        if shown is None or not words:
+            continue
+        words = _line_safe(f" ({words})")
+        if room is not None and len(words) > room:
+            unsaid += 1
+            continue
+        room = None if room is None else room - len(words)
+        out += [line[at : shown.end()], words]
+        at, said = shown.end(), said + 1
+    if not said:
+        return line
+    more = f" (no room to say it of {_n(unsaid)} more)" if unsaid else ""
+    return "".join([*out, line[at:], f"; {WHOSE_FUNCTIONS}{more}"])
+
+
+def _names_functions(data: Any) -> bool:
+    """Whether an index answer names functions, so that reading it whole can add a name."""
+    return isinstance(data, dict) and bool(data.get("function_names") or data.get("named_by"))
 
 
 def _own_lines(entries: list[LedgerEntry], max_chars: int) -> str:
@@ -5691,12 +5769,16 @@ def _rules_left_out(rows: list[dict[str, Any]]) -> str:
     )
 
 
-def _capa_item(row: dict[str, Any]) -> str:
-    """``rule [T1027] @ 0x1a2b 0x3c4d``: a rule, its ids, and as many places as the room gives."""
+def _rule_and_ids(row: dict[str, Any]) -> str:
+    """``rule [T1027]``: a rule's name and the ids it asserts."""
     rule = str(row.get("rule") or "")
     ids = technique_ids_in(row.get("attck"))
-    if ids:
-        rule = f"{rule} [{', '.join(ids)}]"
+    return f"{rule} [{', '.join(ids)}]" if ids else rule
+
+
+def _capa_item(row: dict[str, Any]) -> str:
+    """``rule [T1027] @ 0x1a2b 0x3c4d``: a rule, its ids, and as many places as the room gives."""
+    rule = _rule_and_ids(row)
     addresses = [str(a) for a in (row.get("addresses") or []) if str(a).strip()]
     if not addresses:
         return rule

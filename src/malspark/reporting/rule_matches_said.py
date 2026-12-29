@@ -14,8 +14,9 @@ and the engine are read from the stored table of each rule kind
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Any
 
 from malspark.analysis.coverage import states_a_negative
@@ -57,14 +58,24 @@ def sentences_of(text: str) -> list[str]:
 
 def names_in(text: str, names: Iterable[str]) -> set[str]:
     """The rule names ``text`` writes whole, in any case; the longest where one holds another."""
-    ordered = sorted({name for name in names if name}, key=lambda n: (-len(n), n))
-    if not ordered or not text:
+    wanted = frozenset(names)
+    if not wanted or not text:
         return set()
-    by_lower = {name.lower(): name for name in ordered}
-    pattern = re.compile(
-        r"(?<!\w)(?:" + "|".join(re.escape(name.lower()) for name in ordered) + r")(?!\w)"
-    )
+    by_lower, pattern = _reader_of(wanted)
+    if pattern is None:
+        return set()
     return {by_lower[found.group(0)] for found in pattern.finditer(text.lower())}
+
+
+@lru_cache(maxsize=16)
+def _reader_of(names: frozenset[str]) -> tuple[Mapping[str, str], re.Pattern[str] | None]:
+    """The names by their lower case, and the pattern that finds one of them."""
+    ordered = sorted((name for name in names if name), key=lambda n: (-len(n), n))
+    if not ordered:
+        return {}, None
+    by_lower = {name.lower(): name for name in ordered}
+    pattern = r"(?<!\w)(?:" + "|".join(re.escape(name.lower()) for name in ordered) + r")(?!\w)"
+    return by_lower, re.compile(pattern)
 
 
 def _finding_texts(report: MalwareReport) -> list[str]:

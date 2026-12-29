@@ -1278,12 +1278,15 @@ def _tags_a_claim_carries(
 
 
 def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:
-    """What the run decided of each technique a rule's tag gives the section."""
+    """What the run decided of each technique a rule's tag gives the section, and where the
+    rules tagged with it stand (``rule_match_standing``)."""
     from malspark.reporting.judge_decision import technique_decisions
+    from malspark.reporting.rule_match_standing import rules_tagged
 
     decided = technique_decisions(report)
     return {
         tid: decided.get(tid.upper(), "no row in the report's technique table")
+        + rules_tagged(report, tid)
         for key in RULE_FACTS
         for tid in facts.get(key) or []
     }

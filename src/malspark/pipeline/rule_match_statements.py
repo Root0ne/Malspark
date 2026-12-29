@@ -34,7 +34,7 @@ from typing import Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.coverage import states_a_negative
-from malspark.analysis.technique_ids import TECHNIQUE_ID_EXACT_RE
+from malspark.analysis.technique_ids import TECHNIQUE_ID_EXACT_RE, TECHNIQUE_WORD_RE
 from malspark.reporting.claim_coverage import addresses_in, claims_in_force
 from malspark.reporting.rule_matches_said import names_in, sentences_of
 
@@ -198,6 +198,9 @@ class Statement:
     # The last word of what it says the match is instead: "parsing" in "is
     # argument parsing, not execution".
     instead: str = ""
+    # Whether it denies the rule's technique alone and leaves the match as it is
+    # (:func:`_of_the_technique`).
+    technique_only: bool = False
     # The label and the sentence of each claim, its own among them, that takes
     # one of these matches as true.
     disputed_by: list[tuple[str, str]] = field(default_factory=list)
@@ -213,6 +216,8 @@ class _Matches:
     # What an address may stand above the offset it names: nothing, or an image base.
     bases: tuple[int, ...]
     engines: frozenset[str]
+    # The technique ids each rule is tagged with, where its row gives them.
+    techniques: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
     @classmethod
     def of(
@@ -220,18 +225,21 @@ class _Matches:
     ) -> _Matches:
         places: dict[int, dict[str, str]] = {}
         names: dict[str, None] = {}
+        techniques: dict[str, tuple[str, ...]] = {}
         for row in rules:
             name = str(row.get("rule") or "")
             if not name:
                 continue
             names[name] = None
+            tagged = (*techniques.get(name, ()), *map(str, row.get("techniques") or ()))
+            techniques[name] = tuple(dict.fromkeys(tagged))
             for written in row.get("addresses") or []:
                 try:
                     places.setdefault(int(str(written), 16), {}).setdefault(name, str(written))
                 except ValueError:
                     continue
         said = frozenset(word for engine in engines for word in str(engine).lower().split())
-        return cls(tuple(names), places, tuple(dict.fromkeys((0, *bases))), said)
+        return cls(tuple(names), places, tuple(dict.fromkeys((0, *bases))), said, techniques)
 
     def at(self, text: str) -> list[tuple[str, str]]:
         """Each rule that matched at a place ``text`` names, with the place as its row writes it."""
@@ -355,16 +363,55 @@ def _denies(masked: str, said: str, at: int, rules: Collection[str]) -> str | No
     return instead[-1] if instead else ""
 
 
-def _denied_subject(sentence: str, matches: _Matches) -> tuple[dict[str, list[str]], str]:
+def _of_the_technique(
+    sentence: str, masked: str, span: tuple[int, int], rule: str, matches: _Matches
+) -> bool:
+    """Whether a denial speaks of the technique ``rule`` is tagged with, not of its match.
+
+    It does in three forms: a technique id is what its subject calls the match ("the
+    T1059 row is not supported"); what the match is said to be instead is what the rule
+    looks for ("is argument parsing, not command execution", of a rule on arguments); or
+    what is denied has more words of the technique's name than of the rule's.
+    """
+    tagged = matches.techniques.get(rule, ())
+    if not tagged:
+        return False
+    if TECHNIQUE_WORD_RE.search(masked, span[0], span[1]):
+        return True
+    another = _IS_ANOTHER.match(masked, span[1])
+    if another is not None and _shared(_words(another.group(1)), rule):
+        return True
+    denied = another or _IS_NOT.match(masked, span[1]) or _DOES_NOT.match(masked, span[1])
+    if denied is None:
+        return False
+    proof = _PROVES.match(masked, denied.end())
+    clause = re.compile(r"[^,:;.()]*").match(sentence, proof.end() if proof else denied.end())
+    phrase = _WORD.findall(clause.group(0).lower())[:8] if clause else []
+    # "not supported by the strings" names the reason, not what is denied.
+    if re.match(r"\s*(?:by|in|with|from)\b", clause.group(0) if clause else "", re.IGNORECASE):
+        return False
+    return any(_shared(phrase, _technique_name(tid)) > _shared(phrase, rule) for tid in tagged)
+
+
+def _technique_name(technique: str) -> str:
+    """The catalogue's name for an id, ``""`` where it has none."""
+    from malspark.extractors.capability_matrix import _resolve_technique_meta
+
+    (name, _slug), _domain = _resolve_technique_meta(technique)
+    return "" if name == technique else str(name or "")
+
+
+def _denied_subject(sentence: str, matches: _Matches) -> tuple[dict[str, list[str]], str, bool]:
     """The rules whose match ``sentence`` denies, each with the places it names, or none.
 
-    With them, what it says the match is instead (:func:`_denies`).
+    With them, what it says the match is instead (:func:`_denies`), and whether the
+    technique alone is denied (:func:`_of_the_technique`).
     """
     if _NOT_LOOKED_AT.search(sentence):
-        return {}, ""
+        return {}, "", False
     near = {rule for rule, _ in matches.at(sentence)} | names_in(sentence, matches.names)
     if not near:
-        return {}, ""
+        return {}, "", False
     masked = _masked(sentence)
     heads = [
         *_OF_A_MATCH.finditer(masked),
@@ -385,8 +432,12 @@ def _denied_subject(sentence: str, matches: _Matches) -> tuple[dict[str, list[st
         if _TURNED.search(masked[: span[0]]) or _TURNED.search(masked, span[1]):
             continue
         said_of = _places_after(sentence[span[1] :], matches)
-        return {rule: at or said_of.get(rule, []) for rule, at in rules.items()}, instead
-    return {}, ""
+        technique = len(rules) == 1 and _of_the_technique(
+            sentence, masked, span, next(iter(rules)), matches
+        )
+        denied = {rule: at or said_of.get(rule, []) for rule, at in rules.items()}
+        return denied, instead, technique
+    return {}, "", False
 
 
 def _places_after(said: str, matches: _Matches) -> dict[str, list[str]]:
@@ -532,13 +583,67 @@ def _taken_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
     return out
 
 
-def _stated_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
+def supported_by(sentence: str, matches: _Matches) -> dict[str, set[str]]:
+    """The rules whose match ``sentence`` says is right, each with the places it names.
+
+    Narrower than :func:`_taken_as_true`, whose one shared word is enough to call a
+    denial disputed: here the sentence denies nothing and confirms the match, says
+    that the match or the place is what the rule looks for, or states most of what
+    the rule's name says (:func:`_states_most`) in words of its own.
+    """
+    if not matches.at(sentence) and not names_in(sentence, matches.names):
+        return {}
+    if states_a_negative(sentence) and not _NOT_FALSE.search(sentence):
+        return {}
+    return _stated_as_true(sentence, matches, most=True)
+
+
+# A part of an identifier: "Reg", "Set", "Value", "Ex" and "A" of "RegSetValueExA".
+_NAME_PART = re.compile(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+")
+# A name a rule looks for by itself, such as a cipher's: two capitals, or one and a digit.
+_OWN_NAME = re.compile(r"\b(?=\w*[A-Z]\w*[A-Z0-9])[A-Za-z0-9]{3,}\b")
+# What stands behind it in a rule's name is the means, not what the rule looks for.
+_MEANS = re.compile(r"\bvia\b", re.IGNORECASE)
+# The words of a rule's name that name neither an act nor a thing.
+_GRAMMAR = frozenset("and for from the using via windows with".split())
+_CONFIRMED = re.compile(r"\b(?:confirmed|corroborated|verified|substantiated)\b", re.IGNORECASE)
+
+
+def _states_most(own: str, rule: str) -> bool:
+    """Whether ``own`` states a name the rule looks for, or more than half of its name's words.
+
+    An identifier states the words it is made of where it has two of the rule's or more.
+    """
+    stated = _words(own)
+    names = tuple(name.lower() for name in _OWN_NAME.findall(_MEANS.split(rule)[0]))
+    if names and any(word.startswith(names) for word in stated):
+        return True
+    sought = _words(rule) - _GRAMMAR
+    said = {held for held in sought if any(_alike(word, held) for word in stated)}
+    for identifier in set(re.findall(r"[A-Za-z]{6,64}", own)):
+        parts = {part.lower() for part in _NAME_PART.findall(identifier)}
+        if len(held := parts & sought) > 1:
+            said |= held
+    return 2 * len(said) > len(sought)
+
+
+def _is_what_it_seeks(sentence: str, at: int, rule: str) -> bool:
+    """Whether the phrase at ``at`` states more than half of what ``rule`` looks for, or a
+    name with a digit in it that its name has ("is murmur3")."""
+    shared, sought = _sought(sentence, at, [rule]), _words(rule) - _GRAMMAR
+    if not shared or 2 * shared > len(sought):
+        return bool(shared)
+    phrase = _words(sentence[at : at + 60])
+    return any(word in phrase and not word.isalpha() for word in sought)
+
+
+def _stated_as_true(sentence: str, matches: _Matches, *, most: bool = False) -> dict[str, set[str]]:
     """The rules whose match a sentence that denies nothing takes as true.
 
     It names the rule, or a place of it, and leaves nothing open: it confirms
     the match, says that the match or the place is what the rule looks for, or
-    states in the analyst's own words what the rule's name does. One that only
-    says the tool reported the match takes no side.
+    states in the analyst's own words what the rule's name does, with ``most``
+    more than half of it. One that only says the tool reported the match takes no side.
     """
     sure = bool(_NOT_FALSE.search(sentence))
     if not sure and (_LEFT_OPEN.search(sentence) or _ASKED.match(sentence)):
@@ -565,6 +670,16 @@ def _stated_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
         for end in (*(end for _, end in spans), *placed)
         if (verb := _IS_OR_DOES.match(masked, end))
     ]
+    if most:
+        right = any(_TRUE.match(masked, end) for _, end in spans)
+        right = right or sure or bool(_CONFIRMED.search(own))
+        return {
+            rule: {written for at, written in stood if at == rule}
+            for rule in near
+            if right
+            or any(_is_what_it_seeks(sentence, at, rule) for at in said_to_be)
+            or _states_most(own, rule)
+        }
     out: dict[str, set[str]] = {}
     for rule in near:
         sought = [w for w in _WORD.findall(rule.lower()) if w not in _COMMON_WORDS]
@@ -606,10 +721,10 @@ def statements_on(
             if said in seen:
                 continue
             seen.add(said)
-            denied, instead = _denied_subject(said, matches)
+            denied, instead, technique = _denied_subject(said, matches)
             if denied:
                 places = len(addresses_in(said))
-                out.append(Statement(claim.label, said, places, denied, instead))
+                out.append(Statement(claim.label, said, places, denied, instead, technique))
     shown = _shown(out)
     if not shown:
         return []
@@ -631,36 +746,31 @@ def statements_on(
 
 def denials_by_rule(ledger: Iterable[Any], isr_reports: Mapping[str, Any] | None) -> dict[str, str]:
     """Per matched rule a claim in force doubts or denies, the labels of those claims as a row
-    says them.
+    says them (:func:`denial_labels`), over the rule answers of every kind in ``ledger``,
+    whichever agent asked for them.
+    """
+    from malspark.reporting.rule_match_standing import rule_answers
 
-    Read over every rule answer of ``ledger``, whichever agent asked for it:
+    answers = rule_answers(ledger)
+    return denial_labels(answers.rows, answers.statements(isr_reports))
+
+
+def denial_labels(
+    rules: Iterable[Mapping[str, Any]], statements: Iterable[Statement]
+) -> dict[str, str]:
+    """Per rule ``statements`` deny, the labels of their claims.
+
     ``static claim 5 (at 0x4010), dynamic claim 6``, with the places a claim
     speaks of where they are not all of the rule's, and ``(disputed)`` after them
     where another claim takes the match as true.
     """
-    from malspark.pipeline import triage_pack
-    from malspark.pipeline.validation import image_bases_in
-    from malspark.schemas.evidence import LedgerEntry
-
-    entries: list[LedgerEntry] = []
-    for row in ledger or ():
-        try:
-            entries.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
-        except ValueError:
-            logger.debug("A ledger row that is no entry holds no rule match.")
-    rows = triage_pack._rule_rows(entries)
     matched: dict[str, set[str]] = {}
-    for row in rows:
+    for row in rules:
         matched.setdefault(row["rule"], set()).update(str(at) for at in row["addresses"])
     # Per rule and claim the places it speaks of; ``None`` where it names none.
     labels: dict[str, dict[str, dict[str, None] | None]] = {}
     disputed: set[str] = set()
-    for statement in statements_on(
-        rows,
-        isr_reports,
-        bases=image_bases_in(entries),
-        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
-    ):
+    for statement in statements:
         for rule, places in statement.rules.items():
             said = labels.setdefault(rule, {})
             before = said.get(statement.label, {})

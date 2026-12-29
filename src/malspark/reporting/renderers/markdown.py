@@ -44,7 +44,7 @@ from dataclasses import dataclass
 from functools import partial
 from html.entities import html5
 from itertools import compress
-from types import MappingProxyType, SimpleNamespace
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
@@ -182,6 +182,14 @@ from malspark.reporting.renderers.prose_forms import (
     references_for_render,
     section_reference,
     tidied,
+)
+from malspark.reporting.rule_match_standing import (
+    STANDING,
+    STATUS_COLUMN,
+    standings_of,
+    status_by_rule,
+    with_standing,
+    with_status,
 )
 from malspark.reporting.rule_matches_said import (
     WHAT_A_MATCH_IS,
@@ -1046,7 +1054,7 @@ class MarkdownRenderer:
                 capability,
                 _is_evasion_rule,
                 _capability_tool(report),
-                report.denied_rule_matches,
+                report,
             )
         )
         # A cipher the model extracted that encrypts no files — a loader's
@@ -1117,7 +1125,7 @@ class MarkdownRenderer:
                 capability,
                 _is_resolution_rule,
                 _capability_tool(report),
-                report.denied_rule_matches,
+                report,
             )
         )
         blocks.append(
@@ -1857,6 +1865,7 @@ class MarkdownRenderer:
         # technique a row already holds is folded into that row — its name into
         # the Procedure, its evidence id into the Evidence — so a technique is
         # one row however many producers named it.
+        standings = standings_of(report)
         rules_by_tid: dict[str, list[dict[str, Any]]] = {}
         for hit in sorted(
             _distinct(hits, _rule_hit_key),
@@ -1866,7 +1875,9 @@ class MarkdownRenderer:
                 str(h.get("rule") or ""),
             ),
         ):
-            rules_by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(hit)
+            rules_by_tid.setdefault(str(hit.get("technique_id") or ""), []).append(
+                with_standing(hit, standings)
+            )
         capability_ids = _capability_evidence_ids(report)
         from malspark.extractors.capability_matrix import tactic_names
 
@@ -8244,7 +8255,8 @@ def _rule_words(hit: dict[str, Any]) -> str:
     source = _inline_safe(hit.get("source") or "rule", pipes=False)
     said = (f"rule {rule} ({source}), " if rule else "") + where
     rate = _inline_safe(hit.get("benign_rate"), pipes=False) or "not measured"
-    return said + f"; base rate {rate}"
+    standing = _inline_safe(hit.get(STANDING), pipes=False)
+    return said + f"; base rate {rate}" + (f"; {standing}" if standing else "")
 
 
 # How a rule that matched only names resolved at runtime is named as a source:
@@ -8766,7 +8778,10 @@ DENIED_BY = "Doubted or denied by"
 
 
 def _with_denials(section: Any, report: MalwareReport) -> Any:
-    """A rule table with the claims that doubt or deny a row's match beside it, if there are any."""
+    """A rule table with where each row's rule stands in the run beside it; of a report stored
+    without that, the claims that doubt or deny a row's match, if there are any."""
+    if report.rule_standings:
+        return with_status(section, report)
     denied = report.denied_rule_matches
     if not denied or section.key not in _RULE_SECTIONS:
         return section
@@ -8786,20 +8801,23 @@ def _capability_table(
     rules: list[tuple[dict[str, str], list[str]]],
     wanted: Callable[[dict[str, str]], bool],
     tool: str = "",
-    denied: Mapping[str, str] = MappingProxyType({}),
+    report: MalwareReport | None = None,
 ) -> list[str]:
     """The capability rules one subsection prints, as a Measured table, or nothing.
 
     Headed by the tool the table's title names (:func:`_capability_tool`),
-    else as capability rules. ``denied`` are the claims that doubt or
-    deny a rule's match, a column of their own where a rule printed here has any.
+    else as capability rules. Where each rule stands in ``report``'s run has a column of
+    its own; so have the claims that doubt or deny a match in a report stored without that.
     """
+    denied: Mapping[str, str] = report.denied_rule_matches if report is not None else {}
+    stands = status_by_rule(report, _CAPABILITY_SECTION) if report is not None else {}
+    column, denied = (STATUS_COLUMN, stands) if stands else (DENIED_BY, denied)
     chosen = [(rule, ids) for rule, ids in rules if wanted(rule)]
     if not chosen:
         return []
     lines = ["", f"_{MEASURED}:_ {tool or 'capability'} rules", ""]
     against = any(rule["rule"] in denied for rule, _ in chosen)
-    more = (DENIED_BY,) if against else ()
+    more = (column,) if against else ()
     lines.append(_row("Rule", "Namespace", "ATT&CK / MBC", "Evidence", *more))
     lines.append(_divider(4 + len(more)))
     for rule, ids in chosen:
