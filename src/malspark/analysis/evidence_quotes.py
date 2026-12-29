@@ -14,6 +14,7 @@ mark. It never goes past a bracketed entry id, so no citation is read as quoted.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 
 from malspark.schemas.evidence import ENTRY_ID_RE
 
@@ -127,6 +128,7 @@ def quotations(text: str) -> list[tuple[int, int]]:
     ]
 
 
+_CLOSING_MARKS = frozenset('"`”')
 # What joins an entry's id to its quotation, and one quotation of it to the next.
 _ID_BEFORE_RE = re.compile(
     r"(?:" + ENTRY_ID_RE.pattern + r")\s{0,4}\]?[\s:=,–—-]{0,4}\Z", ENTRY_ID_RE.flags
@@ -161,3 +163,20 @@ def without_quotations(text: str, *, of_an_entry: bool = False) -> str:
         at = stop
     out.append(text[at:])
     return "".join(out)
+
+
+def quoted_of_entries(text: str) -> Iterator[tuple[str, str]]:
+    """Each quotation written right after an entry's id, or after another one of that entry:
+    the id in small letters, and the quoted text without its marks, in order."""
+    entry_id, last, read = "", -1, 0
+    for start, stop in quotations(text):
+        # The last id before the quotation: the text between two is read once.
+        for found in ENTRY_ID_RE.finditer(text, read, start):
+            entry_id = found.group().lower()
+        read = stop
+        if not entry_id or not _follows_an_id(text, start, last):
+            continue
+        last = stop
+        quoted = text[start + 1 : stop - (text[stop - 1] in _CLOSING_MARKS)]
+        if not ENTRY_ID_RE.fullmatch(quoted.strip()):
+            yield entry_id, quoted

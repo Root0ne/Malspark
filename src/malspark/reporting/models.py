@@ -2513,6 +2513,17 @@ class RuleStanding(BaseModel):
     named_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
+class QuotedLineRow(BaseModel):
+    """A line a claim quotes beside an entry's id, and whether that text was found
+    (``reporting.quoted_lines``): ``found``, ``found shortened``, ``not found`` or
+    ``not compared``."""
+
+    model_config = _STRICT_CONFIG
+
+    entry_id: str
+    state: str
+
+
 class ClaimInForceRow(BaseModel):
     """One analyst claim in force, whole, as the report lists it.
 
@@ -2545,6 +2556,8 @@ class ClaimInForceRow(BaseModel):
     absence_kept_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Why the claim names no technique, as written (``ClaimEvidence.technique_reason``).
     technique_reason: str = Field(default="", exclude_if=lambda v: not v)
+    # Each line its evidence quotes beside an entry's id, in its order.
+    quoted_lines: list[QuotedLineRow] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class FlaggedStatement(BaseModel):

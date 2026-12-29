@@ -14,6 +14,7 @@ import pytest
 
 from malspark.reporting.models import MalwareReport
 from malspark.reporting.renderers import MarkdownRenderer
+from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.stages import paper_profile
 from tests.unit.pipeline.test_what_is_served_is_the_final_report import _state
@@ -65,3 +66,24 @@ async def test_a_claim_the_body_leaves_out_is_stored_counted_and_printed(contain
     assert "### 13.1 Claims in force, analyst by analyst" in served
     assert "1 claim is in force, and the body does not discuss 1 of them." in served
     assert "**static claim 1** (confidence 0.80; " in served
+
+
+@pytest.mark.asyncio
+async def test_a_line_the_claim_quotes_is_looked_for_in_the_run_s_entries(container: Any) -> None:
+    from malspark.pipeline.nodes import make_report_node
+
+    state = _state()
+    state["evidence_ledger"] = [
+        LedgerEntry(
+            id="ev_0001", agent="static", server="s", tool="read", output="limit (table) = 0x600"
+        )
+    ]
+    quoted = '[ev_0001] "limit (table) = 0x600"; [ev_0001] "limit (table) = 0x700"'
+    claim = ClaimEvidence(claim=CLAIM, evidence_ref=quoted, confidence=0.8)
+    state["isr_reports"] = {"static": AgentISR(agent_id="static", domain="static", claims=[claim])}
+    stage = next(step for step in container.active_profile().stages if step.kind == "report")
+
+    result = await make_report_node(container, stage=stage, announces=False)(state)  # type: ignore[arg-type]
+
+    (held,) = MalwareReport.model_validate(result["malware_report"]).claims_in_force
+    assert [line.state for line in held.quoted_lines] == ["found", "not found"]

@@ -468,7 +468,14 @@ Two producers use it:
   force whole (`MalwareReport.claims_in_force`) under §13.1 "Claims in force,
   analyst by analyst", with its evidence, its confidence, its techniques, a mark
   where a revision carried it forward or an objection names it,
-  and the names the body lacks where it lacks any. A claim whose words the ATT&CK
+  and the names the body lacks where it lacks any. Beside it stands whether each line
+  its evidence quotes after an entry's id was found (`reporting.quoted_lines`): looked
+  for by its letters and digits in that entry, as it was read and stored, and in the
+  whole triage pack of the run's entries, it is found, found shortened (its parts stand
+  there in their order, or its words in one line), not found, or not compared (no text
+  held, only a part of the entry held, or too short to tell). The text of each analyst's
+  prompt is not kept, so "not found" speaks of the entry and the pack alone. No analyst is
+  asked about it, and the analyst report prints nothing of it. A claim whose words the ATT&CK
   table prints whole names that row instead; an earlier wording of a listed claim
   is counted per analyst with the number of its later one, and the JSON report
   holds it. A report stored without `claims_in_force` lists the claims its body

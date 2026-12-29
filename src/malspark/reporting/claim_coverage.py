@@ -50,7 +50,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from malspark.reporting.models import ClaimInForceRow, ClaimNotDiscussed, MalwareReport
+from malspark.reporting.models import (
+    ClaimInForceRow,
+    ClaimNotDiscussed,
+    MalwareReport,
+    QuotedLineRow,
+)
 from malspark.schemas.isr_models import carried_beside_number, objections_name
 
 # The report fields the report models write, in the order a reader meets them.
@@ -365,6 +370,24 @@ def record_claims(report: MalwareReport, isr_reports: Mapping[str, Any] | None) 
     rows = [coverage_of(claim, body) for claim in claims]
     report.claims_not_discussed = [row for row in rows if row is not None]
     report.claims_in_force = [_in_force_row(claim) for claim in claims]
+
+
+def record_quoted_lines(report: MalwareReport, entries: Any, pack: str = "") -> None:
+    """Say on each claim in force of ``report`` whether the lines it quotes were found.
+
+    Looked for in the run's ``entries`` (``EntryTexts``) they stand beside and in the triage
+    ``pack`` (:mod:`~malspark.reporting.quoted_lines`); with no entries nothing is said.
+    """
+    if entries is None:
+        return
+    from malspark.reporting.quoted_lines import LinesRead
+
+    lines = LinesRead(entries, pack)
+    for row in report.claims_in_force:
+        row.quoted_lines = [
+            QuotedLineRow(entry_id=entry_id, state=state)
+            for entry_id, state in lines.of(row.evidence_ref)
+        ]
 
 
 def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:

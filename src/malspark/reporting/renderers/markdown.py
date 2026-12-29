@@ -6571,7 +6571,8 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         + (f"does not discuss {left} of them" if left else "discusses each of them")
         + f". {DISCUSSED_RULE}"
         + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else "")
-        + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else ""),
+        + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else "")
+        + (f" {QUOTED_LINES_RULE}" if any(row.quoted_lines for row in held) else ""),
         "",
     ]
     for agent, rows in by_agent.items():
@@ -6637,6 +6638,31 @@ def _no_technique_said(row: Any, ctx: _Context) -> str:
     return f"technique, as written: {_inline_safe(reason, plain=ctx.plain)}" if reason else ""
 
 
+# What the marks of a claim's quoted lines say, where a claim listed has one.
+QUOTED_LINES_RULE = (
+    "A line a claim quotes beside an entry's id was looked for in that entry and in the triage "
+    "pack, by its letters and digits: found shortened means that its parts stand there in their "
+    "order with words left out between them; not found speaks of these texts alone, since the "
+    "text as each analyst's prompt held it is not kept."
+)
+
+
+def _quoted_lines_said(row: Any, ctx: _Context) -> str:
+    """What was found of the lines a claim quotes, by result, each with its entries."""
+    by_state: dict[str, list[str]] = {}
+    for line in getattr(row, "quoted_lines", None) or []:
+        by_state.setdefault(line.state, []).append(line.entry_id)
+    if not by_state:
+        return ""
+    if set(by_state) == {"found"}:
+        return f"quoted line{'s' if len(by_state['found']) != 1 else ''} found"
+    return "quoted lines: " + ", ".join(
+        f"{len(ids)} {state}"
+        + ("" if state == "found" else f" ({', '.join(map(ctx.plain, dict.fromkeys(ids)))})")
+        for state, ids in by_state.items()
+    )
+
+
 def _claim_item(
     row: Any,
     ctx: _Context,
@@ -6665,6 +6691,7 @@ def _claim_item(
         carried,
         f"technique{'s' if len(ids) > 1 else ''} {', '.join(written)}" if ids else "",
         _no_technique_said(row, ctx),
+        _quoted_lines_said(row, ctx),
         f"confidence {row.confidence:.2f}" if isinstance(row.confidence, int | float) else "",
         found,
     ]

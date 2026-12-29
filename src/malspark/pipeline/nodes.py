@@ -3235,6 +3235,12 @@ def pack_text(
     return f"{pack}\n{denied}" if denied else pack
 
 
+def whole_pack(state: AnalysisState, container: ServiceContainer) -> str:
+    """The triage pack with no bound and nothing beside it: every line the entries give."""
+    entries = pack_entries(state.get("evidence_ledger") or [])
+    return pack_block_and_index_chars(entries, 0, normalised_by=_normalised_by_of(container))[0]
+
+
 def _pack_and_beside(
     state: AnalysisState,
     container: ServiceContainer,
@@ -9547,6 +9553,13 @@ def make_report_node(
                 )
         except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report
             logger.warning("report_node: the claim coverage was not read (%s).", exc)
+        # Whether the lines the claims quote stand in what the run holds.
+        try:
+            from malspark.reporting.claim_coverage import record_quoted_lines
+
+            record_quoted_lines(report, _entry_texts, whole_pack(state, container))
+        except Exception as exc:  # noqa: BLE001 — a note on a claim never costs the report
+            logger.warning("report_node: the quoted lines were not read (%s).", exc)
 
         # Deterministic figures (inline SVG + Ghidra
         # code listings) generated from the report's own data — real charts, no
