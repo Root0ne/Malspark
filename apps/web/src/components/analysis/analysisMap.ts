@@ -59,6 +59,8 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   defensive_recommendations: ["overview#recommendations"],
   detection_signatures: ["indicators#generated-rules"],
   drafts_not_built: ["indicators#generated-rules"],
+  own_functions: ["export"],
+  launch_by_task: ["export"],
   run_summary: ["evidence#run-quality"],
   limitation_inventory: ["static#call-map", "export"],
   sections: ["evidence"],
