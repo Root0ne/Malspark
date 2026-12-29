@@ -53,7 +53,6 @@ from malspark.agents._indicator_denylists import (
 from malspark.agents.answer_blocks import read_apart, texts_in
 from malspark.agents.run_evidence_corpus import read_apart_of_entry
 from malspark.analysis.corroboration import support_sentence
-from malspark.analysis.extracted_items import THING
 from malspark.analysis.technique_ids import written_technique_id
 from malspark.core.builtin_declarations import OBSERVING_KINDS
 from malspark.core.logger import logger
@@ -3370,7 +3369,7 @@ def _extraction_refusal(kind: str, value: str, alone: bool, role: str, verdict: 
     if not alone and not (kind in ("domain", "url") and tor_hidden_service(host)):
         return ONLY_IN_A_TEXT
     if role:
-        return ROLE_REASONS.get(role, ROLE_REASONS[THING])
+        return ROLE_REASONS[role]
     if _is_benign_verdict(verdict):
         return "the verdict is Benign, which publishes no malicious indicator"
     if verdict == UNSTATED_VERDICT:

@@ -2248,7 +2248,9 @@ class ExtractedAddress(BaseModel):
     alone: bool = False
     port: int | None = None
     fields: list[str] = Field(default_factory=list)
-    role: str = Field(default="", exclude_if=lambda value: not value)
+    role: Literal["", "thing", "victim", "link", "unnamed"] = Field(
+        default="", exclude_if=lambda value: not value
+    )
 
 
 class ExtractedValue(BaseModel):
