@@ -625,6 +625,10 @@ class TestTheReport:
         # Re-pinned when a line ending inside a value printed as code came to be written
         # ``\n`` where it showed as a space: every code span of the hostile Markdown whose
         # value holds one, and nothing else of it.
+        # Re-pinned when the sample's own digests came to name the entries that give them: four
+        # rows of the rich and hostile shapes, their MISP comments and the build's record; and
+        # when an endpoint that holds white space came to be said to be no host name: one cell
+        # of the hostile Markdown.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

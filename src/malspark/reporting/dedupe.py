@@ -255,6 +255,42 @@ def hive_names(key: Any) -> tuple[list[str], str]:
     return list(dict.fromkeys([full, *named])), rest
 
 
+# A control set, a copy of the machine's settings, by its number or as the selected one:
+# directly under ``SYSTEM``, in the machine's hive or with none written.
+_CONTROL_SET_RE = re.compile(
+    r"([\\/]*(?:(?:hkey_local_machine|hklm|registry[\\/]+machine|unknown)[\\/]+)*system[\\/]+)"
+    r"(controlset[0-9]+|currentcontrolset)(?=[\\/]|$)",
+    re.IGNORECASE,
+)
+# The selected set's name, which programs and event logs write.
+CURRENT_CONTROL_SET = "CurrentControlSet"
+
+
+def split_at_control_set(key: Any) -> tuple[str, str, str] | None:
+    """A registry path as what stands before its control set, the set and what follows it.
+
+    ``None`` for a path under no control set.
+    """
+    text = str(key or "")
+    found = _CONTROL_SET_RE.match(text)
+    return None if found is None else (found.group(1), found.group(2), text[found.end() :])
+
+
+def selected_control_set(key: Any) -> str:
+    """A registry path with a numbered control set written as ``CurrentControlSet``.
+
+    ``SYSTEM\\CurrentControlSet`` is a link to the numbered set the machine started
+    from, so one key has both spellings: a sandbox that reads the kernel's path
+    writes the number, a program and an event log the link. This is the one
+    place that says so. Any other path passes through as written.
+    """
+    text = str(key or "")
+    parts = split_at_control_set(text)
+    if parts is None or parts[1].lower() == CURRENT_CONTROL_SET.lower():
+        return text
+    return f"{parts[0]}{CURRENT_CONTROL_SET}{parts[2]}"
+
+
 def registry_record(key: Any, name: Any) -> tuple[str, str, str]:
     """A recorded registry write as its key, its value's name and the whole path of the value.
 
@@ -381,12 +417,13 @@ def indicator_fingerprint(kind: Any, value: Any) -> tuple[str, str]:
     as written; a host without its trailing dot, a name without the port its
     writer gave it, and an address in one form, its brackets off; a registry
     key by its hive's full name (:func:`full_hive`), whichever name its writer
-    gave it, and in one case whatever its value's name holds. A registry value
+    gave it, under the selected control set (:func:`selected_control_set`), and in
+    one case whatever its value's name holds. A registry value
     is read so where it names its key; a value's name alone only loses its case.
     """
     name = str(kind or "").strip().lower()
     if name in REGISTRY_KINDS:
-        key = full_hive(str(value or "").strip())
+        key = selected_control_set(full_hive(str(value or "").strip()))
         if name != "registry_value" or key.upper().startswith("HKEY_"):
             return (name, canonical_path(key).lower())
         return (name, canonical_value(value))
@@ -446,7 +483,7 @@ def _comparison_value(comparison: Comparison) -> str:
     if kind in _EDGE_SPACE_BLIND:
         return indicator_fingerprint(kind, literal)[1]
     if kind in REGISTRY_KINDS:
-        return canonical_path(full_hive(literal), strip=False).lower()
+        return canonical_path(selected_control_set(full_hive(literal)), strip=False).lower()
     if kind in _PATH_LIKE:
         return canonical_path(literal, strip=False)
     return canonical_value(literal, fold_case=False, strip=False)

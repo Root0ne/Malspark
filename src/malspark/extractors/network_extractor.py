@@ -1209,6 +1209,35 @@ def host_failure(host: Any, given: Any = None) -> str:
     return ""
 
 
+# Of a text that is no host's as a whole: what it is not, and that it names one among other words.
+NO_HOST_BY_ITS_FORM = "not a public host name, an address or a URL"
+MORE_THAN_A_HOST = "more than a host name, an address or a URL is written here"
+_WORDS_APART_RE = re.compile(r"[\s,;]+")
+# The longest name a computer goes by on its own network (its NetBIOS name).
+_MACHINE_NAME_LIMIT = 15
+
+
+def no_host_by_its_form(text: Any) -> str:
+    """Why a text is no host by how it is written, ``""`` where the host test says it better.
+
+    A messenger's id, a wallet's address and an account's name hold no dot, and
+    several words are no host; one of them may be a host, an address or a URL.
+    One short label may be a machine's name, which the host test tells apart.
+    """
+    words = [word.strip("()<>") for word in _WORDS_APART_RE.split(str(text or "").strip())]
+    words = [word for word in words if word]
+    if len(words) > 1:
+        named = any(
+            (url_failure(word) if "://" in word else host_failure(without_port(word.split("/")[0])))
+            == ""
+            for word in words
+        )
+        return MORE_THAN_A_HOST if named else NO_HOST_BY_ITS_FORM
+    name = without_port("".join(words).split("/")[0]).lower()
+    a_machine = len(name) <= _MACHINE_NAME_LIMIT and _LABEL_RE.fullmatch(name) is not None
+    return "" if a_machine or "." in "".join(words) else NO_HOST_BY_ITS_FORM
+
+
 def _quoted_suffix(suffix: str, name: str, written: str) -> str:
     """A listed suffix ``name`` ends in, quoted by what the written name holds at its place."""
     places = _written_labels(name.split("."), written)[len(name.split(".")) - suffix.count(".") :]

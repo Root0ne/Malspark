@@ -3462,6 +3462,31 @@ class _Context:
         said = self._cell_state(kind, whole, answer_state(answer))
         return f" ({_inline_safe(said, pipes=False, plain=self.plain)})"
 
+    def network_row_refusal(self, value: Any) -> str:
+        """The answer of the IOC table's unpublished network row that holds ``value`` whole,
+        or ``""``."""
+        from malspark.reporting.ledger_projection import value_key
+        from malspark.reporting.renderers.stix_renderer import publishes
+
+        return next(
+            (
+                str(row.published or "")
+                for row in (self.iocs if self._table_read else ())
+                if row.kind in _NETWORK_KINDS
+                and not publishes(row.published)
+                and value_key(str(row.kind), row.value) == value_key(str(row.kind), value)
+            ),
+            "",
+        )
+
+    def mailbox_state(self, value: Any) -> str:
+        """`` (no: <why>)`` for a mailbox whose own row this run does not publish, or ``""``."""
+        try:
+            return self._own_row_state(value, self._unstated(value)) or ""
+        except Exception as exc:  # noqa: BLE001 — the cell says what is not known
+            logger.debug("markdown: a mailbox's publish state was not read (%s).", exc)
+            return f" ({STATE_UNKNOWN})"
+
     def _cell_state(self, kind: str, value: str, state: str) -> str:
         """What a cell prints beside one unpublished value: its state, or its whole answer
         where this render prints that in no indicator row (:attr:`whole_answer_printed`).
@@ -7730,9 +7755,13 @@ def _endpoint_with_state(value: str, ctx: _Context) -> str:
     """An endpoint as :func:`_endpoint` writes it, with the IOC table's state where it adds one.
 
     An endpoint already marked as no host outside could answer keeps that
-    mark alone.
+    mark alone; a mailbox has the state of its own row.
     """
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox
+
     written = _endpoint(value)
+    if mailbox := bare_mailbox(value):
+        return written + ctx.mailbox_state(mailbox) if written.endswith("`") else written
     return written + ctx.publish_state(value) if written.endswith("`") else written
 
 
@@ -7744,18 +7773,24 @@ def _endpoint(value: str) -> str:
     host and prints as written, with no mark; a network path keeps its host
     defanged in place and asks the mark of that host; a URL written with
     backslashes prints as written, defanged as a URL, its host read from the
-    URL its forward slashes spell. Any other value is read as a host.
+    URL its forward slashes spell. A mailbox is asked its own test, and a text
+    no host is written as says that alone. Any other value is read as a host.
     """
     from malspark.extractors.network_extractor import (
         address_is_publishable,
         host_failure,
+        no_host_by_its_form,
         url_failure,
         url_host,
     )
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox, email_failure
 
     text = str(value or "").strip()
     if not text:
         return ""
+    if mailbox := bare_mailbox(text):
+        written, failure = _code_span(defang(_whole(text), "email")), email_failure(mailbox)
+        return f"{written} ({_inline_safe(failure, pipes=False)})" if failure else written
     form = path_or_host_form(text)
     if form.form in NO_HOST_FORMS:
         return _code_span(text)
@@ -7794,6 +7829,8 @@ def _endpoint(value: str) -> str:
     failure = url_failure(url) if url else host_failure(host)
     if not failure:
         return written
+    if not (url or form.host) and (by_its_form := no_host_by_its_form(text)):
+        return f"{written} ({by_its_form})"
     mark = failure if url else f"fails the host test: {failure}"
     return f"{written} ({_inline_safe(mark, pipes=False)})"
 
@@ -7820,7 +7857,8 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     (``stated_host_values.identifier_answers``): the IOC table holds a row for
     each one it publishes.
     """
-    from malspark.reporting.stated_host_values import identifier_values
+    from malspark.reporting.renderers.stix_renderer import publishes
+    from malspark.reporting.stated_host_values import identifier_values, typed_kind
 
     published = _published_in(ctx)
     answers = _identifier_answers(ctx)
@@ -7835,6 +7873,15 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
         cited += ctx.cited_row_mark(item)
         value = values[index]
         where = published(value)
+        kind = typed_kind(item.kind)
+        if (
+            kind is not None
+            and not kind.table_kind
+            and index < len(answers)
+            and not publishes(answers[index])
+        ):
+            # Typed a string, a value the IOC table refuses as a network value has that reason.
+            answers[index] = ctx.network_row_refusal(value) or answers[index]
         lines.append(
             _row(
                 ctx.cell(item.kind),

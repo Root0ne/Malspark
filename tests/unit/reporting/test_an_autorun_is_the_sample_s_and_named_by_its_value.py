@@ -51,6 +51,7 @@ from malspark.reporting.renderers.stix_renderer import (
     publishes,
     sandbox_facts_for_the_judge,
 )
+from malspark.reporting.stated_host_values import SETTING_REASON
 from malspark.schemas.evidence import build_entry
 from malspark.schemas.stix_models import Bundle, Indicator
 from malspark.schemas.stix_pattern import with_comparisons
@@ -450,6 +451,15 @@ class TestAKeyEveryHostHas:
             "recorded it from the sample's process tree"
         )
         assert not publishes(_rows(kept)[key].published)
+
+    def test_the_judge_naming_the_key_keeps_no_setting_of_windows_under_it(self) -> None:
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
+        report = _report(
+            [_write("DisableTaskMgr", "200", key=key)],
+            judge_indicators=[JudgeIndicator(kind="registry", value=key)],
+        )
+
+        assert _rows(report)[f"{key}\\DisableTaskMgr"].published == f"no: {SETTING_REASON}"
 
     def test_a_key_of_the_sample_s_own_the_judge_names_is_published_beside_its_value(self) -> None:
         report = _report(

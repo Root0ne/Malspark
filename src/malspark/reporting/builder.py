@@ -1006,6 +1006,7 @@ def _build_consolidated_iocs(
     from malspark.reporting.ledger_projection import listed_non_network_values, value_key
     from malspark.reporting.ledger_report import artifact_sections, listed_headings, listed_rows
     from malspark.reporting.renderers.stix_renderer import (
+        SETTING_REASON,
         UNATTRIBUTED_CAPTURE_VALUE,
         bound_kwargs,
         catalogue_registry_reason,
@@ -1287,8 +1288,12 @@ def _build_consolidated_iocs(
         if kind == "registry_value" and catalogue_registry_reason("registry", wrote.key):
             # What the value starts or sets, which its path does not say.
             shared = "written under a key every host has"
-        elif kind == "registry_value" and catalogue_registry_reason(kind, wrote.path):
-            shared = "written to a value every host has"
+        elif kind == "registry_value" and (why := catalogue_registry_reason(kind, wrote.path)):
+            shared = (
+                "written to a setting of Windows itself"
+                if why == SETTING_REASON
+                else "written to a value every host has"
+            )
         else:
             shared = ""
         if shared:

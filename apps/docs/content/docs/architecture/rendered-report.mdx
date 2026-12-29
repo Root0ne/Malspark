@@ -973,7 +973,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   drive, or first in a path written without one), files Windows ships in its system
   folders, keys and values every installation has, a service's key and a key
   exactly one level below it named as Windows names the subkeys it keeps a
-  service's settings in (`service_settings_subkeys`), Windows' own services
+  service's settings in (`service_settings_subkeys`), a value
+  whose name Windows defines under its key (`settings_values`, the names
+  Microsoft documents; another name under that key is its writer's; a value
+  stated by its name alone is read under the key a recorded write gives it), Windows' own services
   (every service name Microsoft's two system-services pages print, refused as
   "a service Microsoft ships as part of Windows"), pipes and streams, object-manager namespaces, task-definition words),
   a path asked past what opens it and no log writes
@@ -998,7 +1001,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   stated values in `file_event`, `create_stream_hash`, Security 4698 and
   `pipe_created` (`detection_signatures._stated_drafts`, at most 64 values a
   selection; a service is never published, so none is selected on), each value written with Sigma's wildcards escaped
-  (`sigma_literal`). A sandbox signature selects nothing. Every selection
+  (`sigma_literal`). A sandbox signature selects nothing. A numbered
+  control set (`SYSTEM\ControlSet001`) is the same key as
+  `CurrentControlSet` (`dedupe.selected_control_set`): the two are one row, which
+  keeps the recorded spelling, a selection writes `CurrentControlSet` as an event
+  log does, and a YARA string matches either. Every selection
   holds only values that stand alone (`detection_signatures.selection_specific`):
   a value `benign_reason` calls every host's is taken out whatever its
   source, asked of the value as printed (a path whose cut form is a name

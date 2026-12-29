@@ -50,11 +50,14 @@ import yaml
 from malspark.core import ctype_locale
 from malspark.core.logger import logger
 from malspark.reporting.dedupe import (
+    CURRENT_CONTROL_SET,
     REGISTRY_KINDS,
     full_hive,
     hive_names,
     printed_signatures,
     registry_record,
+    selected_control_set,
+    split_at_control_set,
 )
 from malspark.reporting.extracted_record import EXTRACTED_SOURCE
 from malspark.reporting.file_acts import (
@@ -1270,9 +1273,13 @@ def _yara_registry_string(path: str) -> str:
     is UTF-16 for ASCII alone, so a path outside plain ASCII is written out in
     UTF-8 and in UTF-16LE. Either way an ASCII letter matches in any case, as
     Windows reads a key, and any other letter in the case written. A path that
-    opens with no hive is any other value (:func:`_yara_string`).
+    opens with no hive is any other value (:func:`_yara_string`). The control
+    set of a path under one has two spellings too (:func:`_yara_control_set_string`).
     """
     names, rest = hive_names(path)
+    control_set = split_at_control_set(rest)
+    if control_set is not None and (not names or names[0] == "HKEY_LOCAL_MACHINE"):
+        return _yara_control_set_string(names, control_set[0], control_set[2])
     if not names:
         return _yara_string(path)
     if not _is_plain(rest):
@@ -1284,6 +1291,31 @@ def _yara_registry_string(path: str) -> str:
         return f"/({'|'.join(forms)})/ nocase"
     hives = "|".join(_yara_literal(name.encode("ascii")) for name in names)
     return f"/({hives}){_yara_literal(rest.encode('ascii'))}/ {_YARA_STRING_MODIFIERS}"
+
+
+def _yara_control_set_string(names: list[str], before: str, after: str) -> str:
+    """:func:`_yara_registry_string` of a path under a control set.
+
+    ``before`` and ``after`` are what stands on either side of the set, which a
+    file writes as ``CurrentControlSet`` or by its number: the string matches
+    both. ``names`` is empty for a path that opens with no hive.
+    """
+    forms = []
+    for wide in (False, True):
+        opened, start, rest = (
+            [_yara_literal(_in_both_encodings(text)[wide]) for text in texts]
+            for texts in (names, [before], [after])
+        )
+        selected, numbered = (
+            _yara_literal(_in_both_encodings(text)[wide])
+            for text in (CURRENT_CONTROL_SET, "ControlSet")
+        )
+        digits = r"([0-9]\x00)+" if wide else "[0-9]+"
+        hives = f"({'|'.join(opened)})" if opened else ""
+        forms.append(f"{hives}{start[0]}({selected}|{numbered}{digits}){rest[0]}")
+    if _is_plain(after):
+        return f"/{forms[0]}/ {_YARA_STRING_MODIFIERS}"
+    return f"/({'|'.join(forms)})/ nocase"
 
 
 def _is_plain(value: str) -> bool:
@@ -1655,6 +1687,8 @@ class _SigmaDraft:
     # The form a selected value was named in where it is not the value
     # itself, by its selection and folded value: what a reason is true of.
     stated: dict[tuple[str, str], str] = field(default_factory=dict)
+    # The selected registry paths that name a value, folded.
+    registry_values: set[str] = field(default_factory=set)
 
 
 # Each draft's name suffix, the words its title carries, and its log source.
@@ -1934,6 +1968,9 @@ _HIVE_PREFIXES_RE = re.compile(r"^(?:" + _HIVE_PREFIX_RE.pattern.removeprefix("^
 def hiveless_key(value: Any, *, value_suffix: bool = True) -> str:
     """A registry path without its hive, in the case written; the IOC table's suffix too.
 
+    A numbered control set is written as the selected one
+    (``dedupe.selected_control_set``), as an event log writes it.
+
     Every hive prefix the key opens with is stripped, so a key a sandbox
     wrote in long form under a short-name prefix (``HKCU\\HKEY_CURRENT_USER\\...``)
     reads as the key; the prefixes are read by one anchored match, in time
@@ -1945,7 +1982,7 @@ def hiveless_key(value: Any, *, value_suffix: bool = True) -> str:
     text = str(value or "").strip().replace("/", "\\")
     if value_suffix:
         text = _VALUE_NAME_SUFFIX_RE.sub("", text)
-    return _HIVE_PREFIXES_RE.sub("", text, count=1).strip("\\")
+    return _HIVE_PREFIXES_RE.sub("", selected_control_set(text), count=1).strip("\\")
 
 
 # The name this module's own callers read it by.
@@ -1969,8 +2006,11 @@ def _admitted_value(value: Any, admitted: frozenset[str]) -> bool:
     return bool(text) and text in admitted
 
 
-def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -> list[str]:
-    """Registry paths worth a Sigma selection, from wherever the run recorded them.
+def _collect_registry_targets(
+    report: MalwareReport, admitted: frozenset[str]
+) -> tuple[list[str], set[str]]:
+    """Registry paths worth a Sigma selection, from wherever the run recorded them, and
+    those of them that name a value, folded.
 
     Registry writes reach the report two ways now: a sandbox view that lists
     them, and a persistence entry an analyst wrote down after reading the call
@@ -1981,6 +2021,7 @@ def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -
     """
     out: list[str] = []
     seen: set[str] = set()
+    values: set[str] = set()
 
     def _add(at: str, called: str | None) -> None:
         # A record that names a value is admitted as that value: another
@@ -1999,6 +2040,8 @@ def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -
         # a selection naming ``HKCU`` would match no event; the key with a
         # leading separator matches every hive and SID it is written under.
         target = "\\" + _hiveless_key(key) + (f"\\{name}" if name else "")
+        if name:
+            values.add(target.lower())
         if target.lower() in seen:
             return
         seen.add(target.lower())
@@ -2010,7 +2053,7 @@ def _collect_registry_targets(report: MalwareReport, admitted: frozenset[str]) -
     for mech in report.persistence:
         if mech.kind in _REGISTRY_PERSISTENCE_KINDS:
             _add(mech.target, mech.value_name)
-    return out
+    return out, values
 
 
 def _registry_full_path(reg: RegistryMod) -> str:
@@ -2314,19 +2357,20 @@ def _collect_persistence_images(
     return out
 
 
-def _sigma_values(report: MalwareReport) -> tuple[list[str], _Registered, _Held]:
+def _sigma_values(report: MalwareReport) -> tuple[list[str], _Registered, _Held, set[str]]:
     """The registry keys, and the images and paths persistence registers, a Sigma draft
     selects on, each admitted and whole.
 
     Third, each selected key with the marks of every record of it
     (:data:`_Held`), which the keys only a further detonation observed are read
     from (:func:`_observed_values`): a key the sandbox's or a persistence
-    record of the job's own detonation gives is the job's own.
+    record of the job's own detonation gives is the job's own. Fourth, the
+    selected paths that name a registry value, folded.
     """
     from malspark.reporting.ledger_projection import FIRST_DETONATION, marks_of
 
     admitted = frozenset(_registry_form(item) for item in sigma_admits(report))
-    targets = _collect_registry_targets(report, admitted)
+    targets, values = _collect_registry_targets(report, admitted)
     own = [ObservedIn(detonation=FIRST_DETONATION)]
     observed: dict[str, tuple[str, list[ObservedIn]]] = {
         target.lower(): (target, list(own)) for target in targets
@@ -2341,6 +2385,8 @@ def _sigma_values(report: MalwareReport) -> tuple[list[str], _Registered, _Held]
         target = "\\" + _hiveless_key(row.value, value_suffix=False)
         if target == "\\":
             continue
+        if row.kind == "registry_value":
+            values.add(target.lower())
         if target.lower() in observed:
             observed[target.lower()][1].extend(marks_of(row))
         if target.lower() not in held and len(held) < _MAX_STATED_VALUES * 4:
@@ -2353,12 +2399,14 @@ def _sigma_values(report: MalwareReport) -> tuple[list[str], _Registered, _Held]
             report.persistence, admitted, tuple(_written_data(report, admitted))
         ),
         {("selection_registry", key): held for key, held in observed.items()},
+        values,
     )
 
 
 def selection_specific(
     selections: dict[str, dict[str, Any]],
     asked: dict[tuple[str, str], str] | None = None,
+    values_named: Collection[str] = (),
 ) -> tuple[dict[str, dict[str, Any]], list[tuple[str, str]]]:
     """A draft's selections narrowed to the values that stand alone, and each value left out.
 
@@ -2368,7 +2416,9 @@ def selection_specific(
     value the platform's catalogue calls every Windows host's
     (``stated_host_values.benign_reason``), asked of the value as it is
     printed, is taken out; the reason given is true of the value as it was
-    stated, which ``asked`` names (by selection and folded value). Last, a
+    stated, which ``asked`` names (by selection and folded value);
+    ``values_named`` are the folded registry paths known to name a value, which
+    the catalogue is asked of as one. Last, a
     value some path or key Windows ships matches under the field's own
     operator (``stated_host_values.shipped_match``) is taken out: it fires on
     every host. A path matched by ``contains`` that names no folder is taken
@@ -2391,9 +2441,9 @@ def selection_specific(
         for field_name, values in selection.items():
             for value in values if isinstance(values, list) else []:
                 stated = str((asked or {}).get((name, value.lower()), value))
-                why = _why_not_specific(name, field_name, value, stated) or _no_folder(
-                    name, field_name, value
-                )
+                why = _why_not_specific(
+                    name, field_name, value, stated, value.lower() in values_named
+                ) or _no_folder(name, field_name, value)
                 if why:
                     left_out.append((value, why))
                 else:
@@ -2419,13 +2469,16 @@ def _not_specific(selection: str, value: str) -> str:
     return benign_reason(kind, value) if kind is not None else ""
 
 
-def _why_not_specific(selection: str, field_name: str, value: str, stated: str) -> str:
+def _why_not_specific(
+    selection: str, field_name: str, value: str, stated: str, names_a_value: bool = False
+) -> str:
     """Why a value printed in ``field_name`` of ``selection`` does not stand alone, or ``""``.
 
     First the catalogue, asked of the printed value; its reason is true of
     the value as it was stated (``stated``): the catalogue's own where the
     stated value is every host's, else, for a path printed as a name Windows
-    ships alone, :data:`NAME_ALONE_REASON`. Then the last check, asked of the
+    ships alone, :data:`NAME_ALONE_REASON`. A registry path that names a value
+    (``names_a_value``) is asked as one. Then the last check, asked of the
     value as it is printed and the way the rule matches it
     (``stated_host_values.shipped_match``): a value some path or key Windows
     ships matches under the field's operator fires on every host, and its
@@ -2433,6 +2486,7 @@ def _why_not_specific(selection: str, field_name: str, value: str, stated: str) 
     service's own key or a settings subkey under one, the catalogue's words
     for it.
     """
+    from malspark.reporting.renderers.stix_renderer import catalogue_registry_reason
     from malspark.reporting.stated_host_values import (
         SERVICE_KEY_REASON,
         SERVICE_SUBKEY_REASON,
@@ -2446,6 +2500,8 @@ def _why_not_specific(selection: str, field_name: str, value: str, stated: str) 
     if kind is None:
         return ""
     why = benign_reason(kind, value)
+    if not why and names_a_value:
+        why = catalogue_registry_reason("registry_value", value)
     if why and kind.shape == "path":
         why = benign_reason(kind, stated) or NAME_ALONE_REASON
     if why:
@@ -2583,7 +2639,7 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     """
     from malspark.reporting.stated_host_values import ends_not_marked
 
-    registry_targets, registered, held = _sigma_values(report)
+    registry_targets, registered, held, value_paths = _sigma_values(report)
 
     def _first(category: str) -> tuple[_SigmaDraft, list[tuple[str, str]]]:
         selections: dict[str, dict[str, Any]] = {}
@@ -2596,7 +2652,16 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
             for values in selection.values():
                 picked.update({(name, p.lower()): f"persistence:{p}" for p in values})
         logsource = {"product": "windows", "category": category}
-        draft = _SigmaDraft("", logsource, selections, [], picked=picked, held=held, stated=named)
+        draft = _SigmaDraft(
+            "",
+            logsource,
+            selections,
+            [],
+            picked=picked,
+            held=held,
+            stated=named,
+            registry_values=value_paths,
+        )
         return draft, unheld
 
     # A registry event while a key is left to select on, else a process
@@ -2660,6 +2725,7 @@ def _narrowed(draft: _SigmaDraft) -> tuple[dict[str, dict[str, Any]], list[tuple
     return selection_specific(
         draft.selections,
         {**{key: shown for key, (shown, _) in draft.held.items()}, **draft.stated},
+        draft.registry_values,
     )
 
 

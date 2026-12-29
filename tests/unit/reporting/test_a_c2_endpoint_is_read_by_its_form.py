@@ -8,14 +8,17 @@ host form is defanged and asked whether a host outside the analysed network
 could answer: a name on the machine prints as written, with no mark; a network
 path keeps its host defanged and asks the mark of that host alone; a URL
 written with backslashes prints as written, defanged as a URL, its host read
-from the URL its forward slashes spell. Everything else reads as it did.
+from the URL its forward slashes spell. A mailbox has the reason of its own row,
+and a text no host is written as (a messenger's id) says that alone.
 """
 
 from __future__ import annotations
 
 import pytest
 
+from malspark.extractors.network_extractor import MORE_THAN_A_HOST, NO_HOST_BY_ITS_FORM
 from malspark.reporting.ledger_projection import path_or_host_form
+from malspark.reporting.models import MalwareReport
 from malspark.reporting.renderers.markdown import _endpoint
 
 # The mark names the test that refused the host and what it read.
@@ -178,8 +181,92 @@ def test_a_host_an_address_and_a_url_read_as_they_did(value: str, printed: str) 
     assert _endpoint(value) == printed
 
 
-def _channel_report() -> object:
-    from malspark.reporting.models import C2Channel, FileHashes, MalwareReport, SampleIdentity
+MAILBOX = "reach_us@example7731.com"
+
+
+@pytest.mark.parametrize(
+    ("value", "printed"),
+    [
+        # A mailbox is asked its own test, never a host's of its whole text.
+        (MAILBOX, "`reach_us[@]example7731[.]com`"),
+        # A messenger's id is written as no host is.
+        ("TOX ID " + "8A" * 38, "`TOX ID " + "8A" * 38 + f"` ({NO_HOST_BY_ITS_FORM})"),
+        ("8A" * 38, "`" + "8A" * 38 + f"` ({NO_HOST_BY_ITS_FORM})"),
+        # A wallet's address and an account's name neither.
+        ("bc1q" + "7a" * 19, "`bc1q" + "7a" * 19 + f"` ({NO_HOST_BY_ITS_FORM})"),
+        ("0x" + "7a" * 20, "`0x" + "7a" * 20 + f"` ({NO_HOST_BY_ITS_FORM})"),
+        ("@some_user7731", f"`@some_user7731` ({NO_HOST_BY_ITS_FORM})"),
+        # The forms a mailbox is also written in.
+        (f"<{MAILBOX}>", "`<reach_us[@]example7731[.]com>`"),
+        (f"mailto:{MAILBOX}", "`mailto:reach_us[@]example7731[.]com`"),
+    ],
+)
+def test_a_contact_that_is_no_host_is_not_asked_the_host_test(value: str, printed: str) -> None:
+    assert _endpoint(value) == printed
+
+
+def test_one_short_label_may_be_a_machine_s_name_and_keeps_the_host_test() -> None:
+    assert _endpoint("srv-7731").endswith('(fails the host test: "srv-7731" is a single label)')
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "example7731.com port 443",
+        "93.184.216.34 8080",
+        "example7731.com (backup)",
+        "example7731.com, example8842.net",
+        "example7731.com,example8842.net",
+        "panel (example7731.com:8443)",
+    ],
+)
+def test_a_host_beside_other_words_is_not_said_to_be_none(value: str) -> None:
+    assert _endpoint(value).endswith(f" ({MORE_THAN_A_HOST})")
+
+
+def test_a_mailbox_no_host_stands_behind_says_so_of_its_domain() -> None:
+    written = _endpoint("reach_us@nowhere")
+
+    assert written.startswith("`reach_us[@]nowhere` (its domain part fails the host test: ")
+    assert "reach_us" not in written.partition(" (")[2]
+
+
+def test_a_mailbox_has_the_reason_of_its_own_row_in_both_places() -> None:
+    from malspark.reporting.builder import build_consolidated_iocs
+    from malspark.reporting.models import (
+        C2Channel,
+        HostIdentifier,
+        StaticAnalysis,
+        StringIOC,
+        TechnicalAnalysis,
+    )
+    from malspark.reporting.publish_parts import answer_state
+    from malspark.reporting.renderers.markdown import MarkdownRenderer
+
+    report = _channel_report()
+    report.c2_channels = [C2Channel(name="note contact", endpoints=[MAILBOX])]
+    report.static = StaticAnalysis(
+        interesting_strings=[StringIOC(value=MAILBOX, kind="email", entry="ev_0001")]
+    )
+    report.technical_analysis = TechnicalAnalysis(
+        host_identifiers=[HostIdentifier(kind="string", value=MAILBOX, use="creates/writes")]
+    )
+    report.overall_confidence = 0.9
+    report.consolidated_iocs = build_consolidated_iocs(report)
+    (row,) = [r for r in report.consolidated_iocs if r.kind == "email"]
+    assert str(row.published).startswith("no: ")
+
+    lines = MarkdownRenderer().render(report).splitlines()
+    (channel,) = [line for line in lines if line.startswith("| note contact")]
+    (identifier,) = [line for line in lines if line.startswith("| string")]
+    state = str(answer_state(row.published)).removeprefix("no: ")
+    assert state in channel.replace("\\_", "_")
+    assert state in identifier.replace("\\_", "_")
+    assert "names no host object" not in identifier
+
+
+def _channel_report() -> MalwareReport:
+    from malspark.reporting.models import C2Channel, FileHashes, SampleIdentity
 
     return MalwareReport(
         identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64), file_name="s.exe"),
@@ -200,7 +287,7 @@ def test_the_channel_table_prints_each_endpoint_by_its_form(layout: str) -> None
     from malspark.reporting.renderers.markdown import MarkdownRenderer
 
     renderer = MarkdownRenderer(layout=ANALYST) if layout == "analyst" else MarkdownRenderer()
-    text = renderer.render(_channel_report())  # type: ignore[arg-type]
+    text = renderer.render(_channel_report())
     (row,) = [line for line in text.splitlines() if line.startswith("| pipe channel")]
     assert r"`\\.\pipe\putty-connshare`" in row
     assert r"\\[.]\pipe" not in row
