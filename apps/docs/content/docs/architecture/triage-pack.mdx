@@ -346,10 +346,16 @@ Each row holds, with the entry id that states each cell:
   call, those beside which it hands on a larger number, and those that a member of a
   structure may stand behind are counted (`text_lists_unsure`). The last are, in code
   that does not count its texts, those right behind whose end the function stores
-  something anywhere (behind a stated number of entries, something other than null), and
-  those ended by a null where an earlier call was handed an address at or below the
-  list's start, unless as this list. A structure that is whole with its texts and a null
-  is stated as a list of them: nothing in the code tells the two apart. In x86 code
+  something anywhere (behind a stated number of entries, something other than null) or
+  hands on the very address of that place (to a call, into memory, or in a register past
+  a branch; an address counted from another stack pointer may be that one), and those
+  ended by a null where an address at or below the list's start was handed on before,
+  unless as this list, or a store of no stated extent began there. Three stores do not
+  count: a register the function saves for its caller, the compiler's guard of the stack
+  and, on x86, the saved chain of exception handlers. Not seen is a member set by a call
+  that was handed the structure itself, where the number beside the structure equals the
+  number of its texts. A structure that is whole with its texts and a null is stated as
+  a list of them: nothing in the code tells the two apart. In x86 code
   that does not count its texts, a list whose slots are addressed by `esp` after a call
   is not stated. At most 8 MiB of code are read for
   lists; the functions past that and the bytes of their code are counted

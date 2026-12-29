@@ -29,6 +29,7 @@ from .test_a_function_hands_a_list_of_texts_to_a_call import (
     FIRST,
     RAX,
     RCX,
+    RDI,
     RDX,
     SECOND,
     _call,
@@ -360,9 +361,173 @@ class TestANumberThatIsNoCount:
         assert self._numbered(_store(9, 0x40), _store_count(0, 0x40)) == ([], 1)
 
 
+class TestWhatIsNoGuardOfTheStack:
+    """Only the guard, and on x86 the chain of handlers, is left out of what is stored."""
+
+    # mov rax, [rbx]; xor rax, rsp: the way one is read that is kept in the data.
+    MIXED = [_raw(b"\x48\x8b\x03\x48\x33\xc4")]
+
+    def test_what_a_call_leaves_in_the_guard_s_register(self) -> None:
+        assert _pair(*self.MIXED, _store(RAX, 0x50), _call(), _store(RAX, 0x48)) == ([], 1)
+        assert _pair(*self.MIXED, _store(RAX, 0x48), _call()) == ([STATED], 0)
+
+    @pytest.mark.parametrize("at", [0x18, 0x30, 0x60])
+    def test_another_word_that_stands_beside_it(self, at: int) -> None:
+        load = _raw(b"\x65\x48\x8b\x04\x25" + struct.pack("<I", at))  # mov rax, gs:[at]
+        assert _pair(load, _store(RAX, 0x48)) == ([], 1)
+
+    def test_half_of_it_or_one_through_a_register(self) -> None:
+        for load in (b"\x65\x8b\x04\x25\x28\x00\x00\x00", b"\x65\x48\x8b\x43\x28"):
+            assert _pair(_raw(load), _store(RAX, 0x48)) == ([], 1)
+
+    @pytest.mark.parametrize(
+        ("load", "stated"),
+        [
+            (b"\x65\xa1\x14\x00\x00\x00", True),  # mov eax, gs:[0x14]
+            (b"\x64\xa1\x00\x00\x00\x00", True),  # mov eax, fs:[0]
+            (b"\x64\x8b\x05\x00\x00\x00\x00", True),
+            (b"\x64\xa1\x18\x00\x00\x00", False),
+            (b"\x64\x8b\x05\x30\x00\x00\x00", False),
+        ],
+    )
+    def test_on_x86(self, load: bytes, stated: bool) -> None:
+        found = TestARegisterPushedBehindTheNull._pushed(load, b"\x50")
+        assert found == (([STATED], 0) if stated else ([], 1))
+
+    @pytest.mark.parametrize(
+        ("base", "stated"),
+        [(b"\x48\x8d\x6c\x24\x20", True), (b"\x48\x8b\x2b", False)],
+        ids=["lea rbp, [rsp+0x20]", "mov rbp, [rbx]"],
+    )
+    def test_one_mixed_with_rbp_only_where_that_is_a_frame_s(
+        self, base: bytes, stated: bool
+    ) -> None:
+        mixed = _raw(b"\x48\x8b\x03\x48\x33\xc5")  # mov rax, [rbx]; xor rax, rbp
+        found = _pair(_raw(base), mixed, _store(RAX, 0x48))
+        assert found == (([STATED], 0) if stated else ([], 1))
+
+
+# Ways the address in rax goes where a call may be handed it, each followed by a call.
+HANDED = {
+    "in its register": [_raw(b"\x48\x89\xc1")],  # mov rcx, rax
+    "in a register the callee gives back": [_raw(b"\x48\x89\xc3")],  # mov rbx, rax
+    "in the frame": [_store(RAX, 0x20)],
+    "in memory": [_raw(b"\x49\x89\x03")],  # mov [r11], rax
+    "past a branch": [_raw(b"\x48\x89\xc1"), BRANCH],
+    "by a condition": [
+        _raw(b"\x49\x0f\x44\xcb\x48\x0f\x45\xc8")
+    ],  # cmove rcx, r11; cmovne rcx, rax
+    "aligned": [_raw(b"\x48\x89\xc1\x48\x83\xe1\xf0")],  # mov rcx, rax; and rcx, -16
+    "with a number added": [_raw(b"\x49\x01\xc3\x4c\x89\xd9")],  # add r11, rax; mov rcx, r11
+    "at an index": [_raw(b"\x4a\x8d\x0c\xd8")],  # lea rcx, [rax+r11*8]
+    "in a vector register": [_raw(b"\x66\x48\x0f\x6e\xc0")],  # movq xmm0, rax
+}
+
+
+@pytest.mark.parametrize("way", list(HANDED))
+class TestAMemberWhoseOwnAddressIsHandedOn:
+    def test_behind_a_null(self, way: str) -> None:
+        hand = [_slot(RAX, 0x48), *HANDED[way], _call()]
+        assert _pair(*hand) == ([], 1)
+        assert _pair(pair=[*PAIR, *hand]) == ([], 1)
+
+    def test_behind_a_number_of_entries(self, way: str) -> None:
+        hand = [_slot(RAX, 0x40), *HANDED[way], _call()]
+        numbered = [*TestANumberThatIsNoCount.TEXTS, *TestANumberThatIsNoCount.HAND]
+        assert _pair(*hand, room=0x48, pair=numbered) == ([], 1)
+        assert _pair(room=0x48, pair=[*numbered, *hand]) == ([], 1)
+
+    def test_the_address_of_the_whole_and_of_another(self, way: str) -> None:
+        assert _pair(_slot(RAX, 0x28), *HANDED[way], _call()) == ([], 1)
+        assert _pair(_slot(RAX, 0x50), *HANDED[way], _call()) == ([STATED], 0)
+        assert _pair(pair=[*PAIR, _slot(RAX, 0x28), *HANDED[way], _call()]) == ([STATED], 0)
+        # What it is the address of is written before the call.
+        assert _pair(_slot(RAX, 0x28), *HANDED[way], _store(9, 0x28), _call()) == ([], 1)
+
+
+@pytest.mark.parametrize(
+    "store",
+    [b"\xf3\x48\xab", b"\x48\x89\x04\xcf", b"\x48\x89\x04\x39"],
+    ids=["rep stosq", "mov [rdi+rcx*8], rax", "mov [rcx+rdi], rax"],
+)
+def test_a_store_of_no_stated_extent_reaches_what_stands_behind_the_null(store: bytes) -> None:
+    assert _pair(_slot(RDI, 0x28), _raw(store)) == ([], 1)
+    assert _pair(_slot(RDI, 0x28), _raw(store), BRANCH) == ([], 1)
+    assert _pair(_slot(RDI, 0x48), _raw(store)) == ([], 1)
+    assert _pair(_slot(RDI, 0x50), _raw(store)) == ([STATED], 0)
+
+
+class TestAnX86CallHandedAnAddress:
+    """``{a, b, null}`` from ebp-0x10 on, and what sets the word behind it."""
+
+    FRAME = [_raw(b"\x55\x8b\xec\x83\xec\x10")]  # push ebp; mov ebp, esp; sub esp, 0x10
+    TEXTS = [_put(-16, 0x400000 + DATA + E_FIRST), _put(-12, 0x400000 + DATA + E_SECOND)]
+    # lea eax, [ebp-0x10]; push eax; call; add esp, 4
+    HAND = [_raw(b"\x8d\x45\xf0\x50"), _call(), _raw(b"\x83\xc4\x04")]
+
+    def _found(self, *before: Emit) -> tuple[list[Any], int]:
+        body = [*self.FRAME, *before, *self.TEXTS, _put(-8, 0), *self.HAND]
+        stated, unsure = _read(body, data=ENDED, is64=False)
+        return [one["items"] for one in stated], unsure
+
+    @pytest.mark.parametrize("register", [0, 1, 2, 3, 6, 7])
+    def test_in_any_register(self, register: int) -> None:
+        def lea(slot: int) -> Emit:
+            return _raw(b"\x8d" + struct.pack("<Bb", 0x45 | register << 3, slot))
+
+        assert self._found(_call()) == ([STATED], 0)
+        assert self._found(lea(-16), _call()) == ([], 1)
+        assert self._found(lea(-4), _call()) == ([], 1)
+        assert self._found(lea(-2), _call()) == ([], 1)
+
+    def test_pushed_before_a_call_in_between(self) -> None:
+        # lea eax, [ebp-0x10]; push eax; sub esp, 8; call; add esp, 8; call; add esp, 4
+        between = [_raw(b"\x8d\x45\xf0\x50\x83\xec\x08"), _call(), _raw(b"\x83\xc4\x08")]
+        assert self._found(*between, _call(), _raw(b"\x83\xc4\x04")) == ([], 1)
+
+    def test_the_list_handed_on_twice(self) -> None:
+        again = [*self.TEXTS, _put(-8, 0), *self.HAND]
+        assert self._found(*again) == ([STATED, STATED], 0)
+
+    def test_the_stack_pointer_put_aside_for_a_handler_is_handed_to_none(self) -> None:
+        # The frame has two words more below the list: sub esp, 8; mov [ebp-0x14], esp
+        aside = [_raw(b"\x83\xec\x08\x89\x65\xec"), _call()]
+        assert self._found(*aside) == ([STATED], 0)
+
+    def test_a_place_counted_from_another_stack_pointer_may_be_any(self) -> None:
+        def put(slot: int, value: int) -> Emit:
+            return _raw(b"\xc7\x44\x24" + struct.pack("<bI", slot, value))
+
+        texts = [put(0, 0x400000 + DATA + E_FIRST), put(4, 0x400000 + DATA + E_SECOND), put(8, 0)]
+        # sub esp, 0x10; ...; lea eax, [esp]; push eax; call; add esp, 4
+        body = [_raw(b"\x83\xec\x10"), *texts, _raw(b"\x8d\x04\x24\x50"), _call()]
+        body.append(_raw(b"\x83\xc4\x04"))
+        ((one,), unsure) = _read([*body, _call()], data=ENDED, is64=False)
+        assert (one["items"], unsure) == (STATED, 0)
+        body += [_raw(b"\x8d\x44\x24\x0c\x50"), _call()]  # lea eax, [esp+0xc]; push eax
+        assert _read(body, data=ENDED, is64=False) == ([], 1)
+
+
 def test_many_lists_and_blocks_cost_what_their_code_does() -> None:
     def image(count: int) -> Any:
         turn = [_slot(RCX, 0x28), _call(), BRANCH, *PAIR, BRANCH]
         return _image([CALLEE, [_room(0x58), *turn * count]], ENDED)
 
     assert_scales(image, 300, artefact_index.index_image)
+
+
+def test_many_addresses_handed_on_cost_what_their_code_does() -> None:
+    """Each address goes into memory before a branch, and no call takes them."""
+
+    def body(count: int) -> list[Emit]:
+        away = _raw(b"\x49\x89\x03\x0f\x84\x00\x00\x10\x00")  # mov [r11], rax; je away
+        # lea rax, [rsp+...], all above the list
+        slots = [_raw(b"\x48\x8d\x84\x24" + struct.pack("<I", 8 * n)) for n in range(13, count)]
+        return [emit for slot in slots for emit in (slot, away)]
+
+    assert _pair(*body(20)) == ([STATED], 0)
+    assert_scales(
+        lambda count: _image([CALLEE, [_room(0x58), *body(count), *PAIR]], ENDED),
+        500,
+        artefact_index.index_image,
+    )
