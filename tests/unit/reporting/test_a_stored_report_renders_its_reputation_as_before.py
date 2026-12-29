@@ -175,11 +175,13 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # count of the sandbox's network rows came to name their kinds; and when the validator's
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table; the STIX did not change.
+# Re-pinned when the end of each engine's line in section 5 came to say only that the further
+# rules are not named there: those two lines are the only change; the STIX did not change.
 STORED_RENDERS = {
-    "run7": ("0b019b07d08436e9", "d7111c01fad4dd7f", "b15eda451166721a"),
-    "run5": ("a3a6a0cafcfc3a09", "25d117f4e5873b5a", "da124711a6423447"),
-    "run4": ("7ffd0bff2729017b", "26c279269ec9486a", "c98bd74e8825a72a"),
-    "local8": ("5b33fb55b7e62bc5", "8cd927c16414df4f", "5ef0ca19f5e5ec42"),
+    "run7": ("374cf40a12ad7118", "e7f21e6780fad443", "b15eda451166721a"),
+    "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be", "da124711a6423447"),
+    "run4": ("fbf4dec8d5966d62", "ec417bee66db3c79", "c98bd74e8825a72a"),
+    "local8": ("0c12c440d7d0d5e1", "433f7e61b228a860", "5ef0ca19f5e5ec42"),
 }
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
