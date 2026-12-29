@@ -231,38 +231,61 @@ _KIND_WORDS: dict[str, tuple[str, str]] = {
         "artefacts of the file (names, strings, tables or index rows)",
     ),
     "report": ("external assessment of the whole file", "external assessments of the whole file"),
-    "unplaced": ("citation that gives no root", "citations that give no root"),
+    "unplaced": (
+        "citation not tied to a row of the record",
+        "citations not tied to a row of the record",
+    ),
 }
 _KIND_ORDER = ("artefact", "report", "unplaced")
 NO_BEHAVIOUR_SOURCE = "no sandbox observation, code listing or rule match stands behind it"
 UNPLACED_NOT_COUNTED = "what such a citation shows is not counted"
+SHOWN_NOT_COUNTED = "not counted as a separate source"
 
 
-def behind_it(kinds: Mapping[str, int] | None) -> str:
+def behind_it(kinds: Mapping[str, int] | None, shown: Sequence[str] = ()) -> str:
     """The clause on what stands behind a technique with no behaviour source.
 
     ``NO_BEHAVIOUR_SOURCE`` where every source was placed. A source is
     ``unplaced`` when the statement's root could not be read, when it is cited
     for an absence, or when a rule entry's rows do not name the technique: with
     any, the clause says that what such a citation shows is not counted, which
-    holds for all three.
+    holds for all three. Where one of them is ``shown`` to hold the act
+    (:func:`support_label`), it says that it is no separate source.
     """
+    if shown:
+        return SHOWN_NOT_COUNTED
     if int((kinds or {}).get("unplaced") or 0) <= 0:
         return NO_BEHAVIOUR_SOURCE
     return UNPLACED_NOT_COUNTED
 
 
-def support_label(support: str) -> str:
-    """The words a published technique's support is named by: ``capability, not observed``."""
+def support_label(
+    support: str,
+    kinds: Mapping[str, int] | None = None,
+    denied: int = 0,
+    shown: Sequence[str] = (),
+) -> str:
+    """The words a published technique's support is named by: ``capability, not observed``.
+
+    "Not observed" is said only where every source was placed, or cited for an
+    absence (``denied`` of them): what a citation placed nowhere (``unplaced``
+    in ``kinds``) shows is not known here, so the support is then "not
+    settled", and a capability is only that. ``shown`` are the entries placed
+    nowhere whose rows of the sample's own processes hold what a statement
+    says (``validation.shown_not_counted``): there it was observed.
+    """
+    if support not in NOT_OBSERVED_SUPPORTS:
+        return ""
+    if shown:
+        return f"observed in {', '.join(shown)}"
+    settled = int((kinds or {}).get("unplaced") or 0) <= denied
     if support == "capability":
-        return "capability, not observed"
-    if support == "unobserved":
-        return "not observed"
-    return ""
+        return "capability, not observed" if settled else "capability"
+    return "not observed" if settled else "support not settled"
 
 
 def sources_phrase(kinds: Mapping[str, int] | None, total: int, absent: int = 0) -> str:
-    """``3 sources: 2 artefacts of the file (…), 1 citation that gives no root``.
+    """``3 sources: 2 artefacts of the file (…), 1 citation not tied to a row of the record``.
 
     The kinds a technique with no behaviour source has, each counted, in one
     order; the total alone where the kinds were not recorded. ``absent``
@@ -283,19 +306,26 @@ def sources_phrase(kinds: Mapping[str, int] | None, total: int, absent: int = 0)
 
 
 def support_sentence(
-    support: str, kinds: Mapping[str, int] | None, total: int, absent: int = 0
+    support: str,
+    kinds: Mapping[str, int] | None,
+    total: int,
+    absent: int = 0,
+    *,
+    denied: int = 0,
+    shown: Sequence[str] = (),
 ) -> str:
     """One sentence on a technique no source of which is behaviour, or ``""``.
 
-    It names the label, counts its sources by kind and says that no sandbox
-    observation, code listing or rule match stands behind it, or, with a source
-    placed nowhere, that what such a citation shows is not counted
-    (:func:`behind_it`): the facts the judge, the report models, the ATT&CK
-    table and the export are told alike.
-    ``absent``: how many of the total are cited only to state an absence
-    (:func:`sources_phrase`).
+    It names the label (:func:`support_label`), counts its sources by kind and
+    says that no sandbox observation, code listing or rule match stands behind
+    it, or, with a source placed nowhere, that what such a citation shows is
+    not counted (:func:`behind_it`): the facts the judge, the report models,
+    the ATT&CK table and the export are told alike.
+    ``absent``: how many of the total are cited only to state an absence, said
+    beside the total (:func:`sources_phrase`); ``denied`` is the same number
+    where the sentence does not say it.
     """
-    label = support_label(support)
+    label = support_label(support, kinds, max(absent, denied), shown)
     if not label:
         return ""
-    return f"{label}: {sources_phrase(kinds, total, absent)}; {behind_it(kinds)}"
+    return f"{label}: {sources_phrase(kinds, total, absent)}; {behind_it(kinds, shown)}"

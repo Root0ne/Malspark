@@ -130,10 +130,10 @@ def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given(
     own = own_functions([_entry(_index())], Listed(whole={FIRST: ("ev_0050", "ev_0061")}))
     text = _printed(own)
 
-    assert "2 functions of the program's own code, 1 listed by an agent." in text
+    assert "2 functions of the program's own code; an agent opened the code of 1." in text
     assert "| ev_0050, ev_0061 |" in text
-    assert "| not listed by any agent |" in text
-    assert "1 of them listed by an agent; the evidence bundle" in _printed(own, "analyst")
+    assert "| not opened by any agent |" in text
+    assert ": 2; an agent opened the code of 1; the evidence bundle" in _printed(own, "analyst")
 
 
 def test_a_function_not_listed_whole_is_said_to_be() -> None:
@@ -142,20 +142,19 @@ def test_a_function_not_listed_whole_is_said_to_be() -> None:
     text = _printed(own)
 
     assert (
-        "2 functions of the program's own code, 1 listed by an agent, 1 not listed whole." in text
-    )
+        "2 functions of the program's own code; an agent opened the code of 1; the code of 1 "
+        "more was opened only in part."
+    ) in text
     assert "| ev_0050 |" in text
-    assert "| ev_0061 (not listed whole) |" in text
-    assert "1 of them listed by an agent, 1 not listed whole; the evidence" in _printed(
-        own, "analyst"
-    )
+    assert "| ev_0061 (only in part) |" in text
+    assert "the code of 1 more was opened only in part; the evidence" in _printed(own, "analyst")
 
 
 def test_where_no_function_was_listed_the_head_says_so_once_and_no_row_does() -> None:
     text = _printed(own_functions([_entry(_index())], Listed()))
 
-    assert "2 functions of the program's own code, none listed by an agent." in text
-    assert "not listed by any agent" not in text
+    assert "2 functions of the program's own code; an agent opened the code of none." in text
+    assert "not opened by any agent" not in text
     assert '| 0x401000 | `main.first` | 320 | 3 | 2 | `"alpha text"`, ' in text
 
 

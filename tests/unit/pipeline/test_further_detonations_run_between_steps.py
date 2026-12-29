@@ -792,3 +792,15 @@ def test_the_family_note_is_printed_where_the_family_s_source_is_worded() -> Non
     assert _family_words(report) == (  # type: ignore[arg-type]
         "somefam (named by the sandbox's own classification; the judge named none)"
     )
+
+
+class TestWhatWasWrittenBeforeADetonation:
+    def test_only_a_reported_one_the_debate_carried_out_is_named_with_its_readers(self) -> None:
+        container = _container()
+        container.detonations += [
+            DetonationRecord(ordinal=2, report={}, step="network_analyst"),
+            DetonationRecord(ordinal=3, report={}, step="negotiation"),
+            DetonationRecord(ordinal=4, report=None, step="negotiation"),
+        ]
+        container.further_turns = [{"agent": "dynamic", "detonations": ["d3"]}]
+        assert dt.revised_after(container) == {"d3": frozenset({"dynamic"})}

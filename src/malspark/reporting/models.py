@@ -2481,6 +2481,9 @@ class ClaimInForceRow(BaseModel):
     carried_since_round: int | None = Field(default=None, exclude_if=lambda v: v is None)
     carried_beside: str = Field(default="", exclude_if=lambda v: not v)
     carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The further detonations (``d2``…) made after the claim was last written
+    # (``pipeline.detonations.revised_after``).
+    written_before: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # The mediator's rulings at the round limit (``ClaimEvidence.limit_rulings``).
     limit_rulings: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)

@@ -326,6 +326,9 @@ describe("the backend's corroboration record", () => {
 
   it("labels a technique on an external assessment alone as not observed", () => {
     expect(supportLabel(only([row({ support: "unobserved" })]))).toBe("not observed");
+    expect(supportLabel(only([row({ support: "unobserved", source_kinds: { unplaced: 1 } })]))).toBe(
+      "support not settled",
+    );
   });
 
   it("reads a /mitre row's sources as its layers, as before", () => {

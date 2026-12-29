@@ -15,6 +15,7 @@ from typing import Any
 import pytest
 
 from malspark.analysis.corroboration import corroborated, corroboration_row
+from malspark.pipeline.evidence_summary import _source_facts
 from malspark.pipeline.validation import corroboration
 from malspark.reporting.narrative_agent import support_note
 from malspark.schemas.evidence import LedgerEntry
@@ -66,7 +67,11 @@ def test_the_entry_is_named_and_nothing_is_counted_for_it() -> None:
     assert row["support"] == "unobserved"
     assert not corroborated(row)
     note = support_note(SimpleNamespace(**row))
-    assert note.endswith("; observed in ev_0001, not counted as a separate source")
+    assert note == (
+        "published as observed in ev_0001: 1 source: 1 citation not tied to a row of the "
+        "record; not counted as a separate source"
+    )
+    assert "observed in ev_0001: 1 source" in _source_facts(row)
 
 
 def test_a_later_detonation_s_item_says_why_it_gives_no_root() -> None:
@@ -97,4 +102,4 @@ def test_an_entry_that_shows_no_such_act_is_not_named(
 ) -> None:
     row = _row(claim, items)
     assert "shown_in" not in row
-    assert "observed in" not in support_note(SimpleNamespace(**row))
+    assert "observed" not in support_note(SimpleNamespace(**row))

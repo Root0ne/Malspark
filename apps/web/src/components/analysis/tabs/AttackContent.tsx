@@ -333,7 +333,7 @@ function TechniqueFacts({
           {supportLabel(tech) ? (
             <span
               className="rounded bg-status-orange/10 px-1.5 py-0.5 text-[10px] text-status-orange"
-              title={`${supportLabel(tech)}: sources ${sourceWords(tech)}; none of them a sandbox observation, a code listing or a rule match`}
+              title={`${supportLabel(tech)}: sources ${sourceWords(tech)}; ${tech.unplaced ? "what a source tied to no row of the record shows is not counted" : "none of them a sandbox observation, a code listing or a rule match"}`}
             >
               {supportLabel(tech)}
             </span>

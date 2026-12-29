@@ -297,7 +297,11 @@ def _source_facts(row: Any) -> str:
     # The sentence counts every source of the row, as each surface states it,
     # and says right after its total how many of them are cited for an absence.
     sentence = support_sentence(
-        str(row.get("support") or ""), row.get("source_kinds"), len(held), len(absent)
+        str(row.get("support") or ""),
+        row.get("source_kinds"),
+        len(held),
+        len(absent),
+        shown=[str(entry) for entry in row.get("shown_in") or []],
     )
     if sentence:
         said.append(sentence)

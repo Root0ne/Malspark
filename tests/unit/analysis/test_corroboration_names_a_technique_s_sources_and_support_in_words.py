@@ -37,16 +37,34 @@ class TestTheSupportLabel:
         assert support_label("") == ""
         assert support_label("observed") == ""
 
+    def test_not_observed_is_not_said_of_a_source_tied_to_no_row(self) -> None:
+        assert support_label("unobserved", {"unplaced": 1}) == "support not settled"
+        assert support_label("capability", {"artefact": 1, "unplaced": 2}, 1) == "capability"
+
+    def test_a_source_cited_for_an_absence_leaves_it_not_observed(self) -> None:
+        assert support_label("unobserved", {"unplaced": 2}, 2) == "not observed"
+        assert support_label("capability", {"artefact": 1, "unplaced": 1}, 1) == (
+            "capability, not observed"
+        )
+
+    def test_an_entry_that_holds_the_act_is_named(self) -> None:
+        kinds = {"unplaced": 1}
+        assert support_label("unobserved", kinds, 0, ["ev_0001"]) == "observed in ev_0001"
+        assert support_words("unobserved", kinds, 1, 0, shown=["ev_0001"]) == (
+            "as observed in ev_0001 (1 source: 1 citation not tied to a row of the record; "
+            "not counted as a separate source)"
+        )
+
 
 class TestTheSourcesAreCountedByKind:
     def test_each_kind_is_named_once_in_its_order_singular_or_plural(self) -> None:
         assert sources_phrase({"unplaced": 1, "report": 2, "artefact": 1}, 4) == (
             "4 sources: 1 artefact of the file (a name, string, table or index row), "
-            "2 external assessments of the whole file, 1 citation that gives no root"
+            "2 external assessments of the whole file, 1 citation not tied to a row of the record"
         )
         assert sources_phrase({"artefact": 2, "report": 1, "unplaced": 2}, 5) == (
             "5 sources: 2 artefacts of the file (names, strings, tables or index rows), "
-            "1 external assessment of the whole file, 2 citations that give no root"
+            "1 external assessment of the whole file, 2 citations not tied to a row of the record"
         )
 
     def test_the_total_alone_where_the_kinds_were_not_recorded(self) -> None:

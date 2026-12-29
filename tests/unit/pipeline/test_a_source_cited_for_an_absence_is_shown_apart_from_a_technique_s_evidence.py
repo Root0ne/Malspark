@@ -442,8 +442,11 @@ def test_the_judge_s_summary_shows_one_total_beside_the_support_sentence() -> No
     }
     sentence = support_sentence("capability", kinds, 3)
     qualified = support_sentence("capability", kinds, 3, absent=1)
+    # What a source cited for an absence shows is known: nothing of it was observed.
+    assert sentence.startswith("capability: 3 sources: ")
     assert qualified == sentence.replace(
-        "3 sources:", "3 sources (1 of them cited for an absence):"
+        "capability: 3 sources:",
+        "capability, not observed: 3 sources (1 of them cited for an absence):",
     )
     assert _source_facts(row) == (
         " [traced to 2 cited source(s), each counted once: ev_0006, ev_0007; "

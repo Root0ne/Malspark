@@ -98,6 +98,9 @@ export interface Technique {
   /** "capability" or "unobserved" when no source of the technique is a
    *  sandbox observation, a code listing or a rule match; "" otherwise. */
   support: string;
+  /** Whether a source of it was tied to no row of the record, so what it shows
+   *  is not known here. */
+  unplaced?: boolean;
   /** How many ledger entries and sandbox items it cites, each once. */
   sourceCount: number;
   /** How many of them are independent (`independent_sources`), or `null` on a
@@ -131,7 +134,7 @@ export function sourceWords(technique: Technique): string {
 /** The badge words for a technique no source of which is behaviour, or "". */
 export function supportLabel(technique: Technique): string {
   if (technique.support === "capability") return "capability, not observed";
-  if (technique.support === "unobserved") return "not observed";
+  if (technique.support === "unobserved") return technique.unplaced ? "support not settled" : "not observed";
   return "";
 }
 
@@ -212,6 +215,7 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
       : [];
     const corroborated = typeof t.is_corroborated === "boolean" ? t.is_corroborated : null;
     const support = String(t.support ?? "");
+    const unplaced = Number((t.source_kinds as Record<string, unknown> | undefined)?.unplaced ?? 0) > 0;
     const sourceCount =
       Array.isArray(t.contributing_layers) && Array.isArray(t.sources) ? t.sources.length : 0;
     const independentCount =
@@ -261,6 +265,7 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
       existing.corroborated =
         existing.corroborated === null ? corroborated : existing.corroborated && corroborated !== false;
       existing.support = existing.support || support;
+      existing.unplaced = existing.unplaced || unplaced;
       existing.sourceCount = Math.max(existing.sourceCount, sourceCount);
       existing.independentCount =
         existing.independentCount === null
@@ -278,6 +283,7 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
         note,
         corroborated,
         support,
+        ...(unplaced ? { unplaced } : {}),
         sourceCount,
         independentCount,
       });

@@ -431,7 +431,7 @@ export function kpis(mr: MalwareReport | null | undefined): Kpi[] {
  * A sandbox signature is what the sandbox saw the sample do. A technique
  * carries the report's own basis: `support` ("capability" when every source
  * is an artefact of the file, "unobserved" when no behaviour source stands
- * behind it) and `source_kinds`, its sources counted by what each is
+ * behind it, which says nothing of a source tied to no row, `unplaced`) and `source_kinds`, its sources counted by what each is
  * (`run`, `code`, `rule`, `artefact`, `report`, `unplaced`). Which analyst
  * named it says nothing about how it is known, so it is never read: an
  * analyst of the dynamic layer may well name a technique only the code shows.
@@ -450,13 +450,16 @@ export const VOICE_TEXT: Record<Voice, string> = {
 
 /** The basis of one technique, from its published row and its matrix cell. */
 export function techniqueVoice(
-  row: { support?: string; source_kinds?: Record<string, number> } | null | undefined,
+  row: { support?: string; source_kinds?: Record<string, number>; shown_in?: string[] } | null | undefined,
   cell?: { support?: string; source_kinds?: Record<string, number> } | null,
 ): Voice {
   const support = (row?.support || cell?.support || "").trim().toLowerCase();
   if (support === "capability") return "capability";
-  if (support === "unobserved") return "unobserved";
   const kinds = row?.source_kinds && Object.keys(row.source_kinds).length > 0 ? row.source_kinds : cell?.source_kinds;
+  if (support === "unobserved") {
+    if (row?.shown_in?.length) return "observed";
+    return (kinds?.unplaced ?? 0) > 0 ? "unstated" : "unobserved";
+  }
   if (!kinds) return "unstated";
   if ((kinds.run ?? 0) > 0) return "observed";
   if ((kinds.code ?? 0) > 0) return "code";

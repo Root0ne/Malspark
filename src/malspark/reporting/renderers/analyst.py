@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_right
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from functools import partial
@@ -53,7 +53,11 @@ from malspark.reporting.detection_signatures import (
 )
 from malspark.reporting.extracted_record import table_rows
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
-from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
+from malspark.reporting.ledger_projection import (
+    ACTED_ON_BY_THE_SAMPLE,
+    FIRST_DETONATION,
+    marks_of,
+)
 from malspark.reporting.models import (
     DetectionRule,
     LimitationInventory,
@@ -117,20 +121,21 @@ from malspark.reporting.renderers.markdown import (
     _value_parts,
     _whole,
     analysts_words,
+    commands_started_rows,
     confidence_word,
     dropped_by,
     dropped_size_cell,
     heading_under,
+    in_the_first,
     is_carve_note,
     judge_cut_note,
     lost_tools_sentence,
     names_apart,
-    not_started_by_the_sample_line,
+    opened_by_an_agent,
     recommends_nothing,
     report_title,
     rules_on_no_import,
     signed_words,
-    started_by_the_sample,
     stored_report_id,
 )
 from malspark.reporting.sentence_ends import SENTENCE_CLOSE, close_end, ends_sentence
@@ -236,6 +241,8 @@ def _identifier_answers(report: Any) -> list[str]:
 
 # Where a reader of this report finds every process the sandbox recorded.
 _BUNDLE_TREE = "the evidence bundle's process tree"
+# The heading of what each further detonation ran.
+_FURTHER_TITLE = "Observed in further detonations"
 NO_C2_CHANNEL = "No command-and-control channel was described or observed in this run."
 # How many rows of what the sandbox extracted the report prints; the bundle prints all.
 _EXTRACTED_ROWS = 25
@@ -1625,7 +1632,10 @@ class _Analyst:
         (``_Context.kept_pieces``, T-881)."""
         kept = [self._unflagged(str(text or "").strip()) for text in texts]
         return [
-            _escape_block(self.notes.moved(self.ctx.plain(body), refs) + self.ctx.plain(tail))
+            _escape_block(
+                self.notes.moved(self.ctx.plain(self.ctx.commands_unescaped(body)), refs)
+                + self.ctx.plain(tail)
+            )
             for (body, tail), refs in zip(self.ctx.kept_pieces(passage, kept), ids, strict=True)
         ]
 
@@ -1642,7 +1652,8 @@ class _Analyst:
             return "-"
         marks = self.ctx.kept_cell_mark(cell, kept)
         [(body, tail)] = self.ctx.kept_pieces(passage, [kept])
-        line = _one_line(self.notes.moved(self.ctx.plain(body), ids) + self.ctx.plain(tail))
+        said = self.ctx.plain(self.ctx.commands_unescaped(body))
+        line = _one_line(self.notes.moved(said, ids) + self.ctx.plain(tail))
         return " ".join([line, *marks])
 
     def _as_written[T](self, build: Callable[[], T]) -> T:
@@ -2006,10 +2017,9 @@ class _Analyst:
         title = "Static properties"
         link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
         one = own.total == 1
-        listed = f", {own.listed:,} of them listed by an agent" if own.listed is not None else ""
-        listed += f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else ""
         return [
-            f"Functions of the program's own code, read from the file: {own.total:,}{listed}; "
+            f"Functions of the program's own code, read from the file: {own.total:,}"
+            f"{opened_by_an_agent(own)}; "
             f"the evidence bundle lists {'it' if one else 'them'} with "
             f"{'its' if one else 'their'} texts under {link}."
         ]
@@ -2154,9 +2164,7 @@ class _Analyst:
                 blocks.extend([_subheading(numbered(), title), self.notes.moved(rest), ""])
         further = self._further_detonations()
         if further:
-            blocks.extend(
-                [_subheading(numbered(), "Observed in further detonations"), "", *further]
-            )
+            blocks.extend([_subheading(numbered(), _FURTHER_TITLE), "", *further])
         lines = [_heading(5, "Functionality"), ""]
         lines.extend(blocks or ["The report model described no capability in this run.", ""])
         return "\n".join([*lines, _behind("functionality", self.ctx.keep)])
@@ -2199,16 +2207,12 @@ class _Analyst:
     def _commands_started(self) -> list[str]:
         # Only the sample's own processes, by the export's lineage rule; the ones
         # left out are said under a table that has rows.
-        commands, _others = started_by_the_sample(self.report)
-        if not commands:
+        further = f'"{_FURTHER_TITLE}" below' if self._further_detonations() else ""
+        rows = commands_started_rows(self.report, self.ctx.plain, _BUNDLE_TREE, further)
+        if not rows:
             return []
-        lines = ["Commands the sample started _(observed)_:", "", _row("PID", "Command line")]
-        lines.append(_divider(2))
-        for node in commands[:20]:
-            lines.append(_row(node.pid, _code_span(_whole(self.ctx.plain(node.command_line)))))
-        lines.extend(_left_out(len(commands), 20, "commands"))
-        lines.extend(not_started_by_the_sample_line(self.report, _BUNDLE_TREE))
-        return [*lines, ""]
+        title = f"Commands the sample started{in_the_first(self.report)} _(observed)_:"
+        return [title, "", *rows, ""]
 
     def _further_detonations(self) -> list[str]:
         """What each further detonation ran, by kind of command; nothing for one detonation."""
@@ -2223,6 +2227,20 @@ class _Analyst:
         # A command line is recorded there, not discussed: a finding on a value of it stays.
         self.command_lines = [line for line in lines if line]
         return lines
+
+    def _detonation_of(self, row: Mapping[str, Any]) -> str:
+        """`` of the first detonation and detonation 2``: where the report holds several, the
+        ones the row was observed in; ``""`` for one."""
+        if not in_the_first(self.report):
+            return ""
+        names = [mark.detonation for mark in marks_of(row)]
+        said = [
+            "the first detonation"
+            if name == FIRST_DETONATION
+            else f"detonation {self.ctx.value(name.removeprefix('d'))}"
+            for name in names
+        ]
+        return f" of {' and '.join(said)}"
 
     def _payloads(self) -> list[str]:
         report, ctx = self.report, self.ctx
@@ -2254,7 +2272,10 @@ class _Analyst:
                     _code_span(str(op.get("sha256")).lower()) if op.get("sha256") else "-",
                     "; ".join(
                         part
-                        for part in ("in the sandbox's dropped-files list", dropped_by(op))
+                        for part in (
+                            "in the sandbox's dropped-files list" + self._detonation_of(op),
+                            dropped_by(op),
+                        )
                         if part
                     ),
                 )
