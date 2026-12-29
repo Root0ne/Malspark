@@ -448,6 +448,15 @@ def test_the_pages_of_one_listing_show_what_they_make_together() -> None:
         "Assuming the key is static, 0x1010 encodes data using XOR.",
         "The engine reports XOR data encoding at 0x1010.",
         "The pack lists XOR data encoding at 0x1010.",
+        "The scanner reported XOR data encoding at 0x1010.",
+        "The signature flags 0x1010, which encodes data using XOR.",
+        "0x1010 encodes data using AES as opposed to XOR.",
+        "0x1010 encodes data using AES in place of XOR.",
+        "0x1010 encodes data, XOR is excluded.",
+        "0x1010 encodes data, ruling out XOR.",
+        "0x1010 was misidentified as encoding data using XOR.",
+        "0x1010 was misread as encoding data using XOR.",
+        "0x1010 is easily confused with an XOR encoding of data.",
         # The rule's name alone, and its words far apart.
         "At 0x1010: encode data using XOR.",
         "0x1010 encodes a header, then waits for the next message and hands the data on.",
@@ -466,6 +475,7 @@ def test_a_guess_a_report_and_words_far_apart_back_no_match(text: str) -> None:
         ("resume thread", "The wrapper at 0x401010 creates a thread and calls ResumeThread."),
         ("encrypt data using Salsa20 or ChaCha", "The cipher is ChaCha20 (FUN_00401000)."),
         (XOR, "The loop in FUN_00401000 XORs the buffer."),
+        (XOR, "The tool listens on port 8080 and FUN_00401000 encodes data using XOR."),
     ],
 )
 def test_a_claim_on_the_function_of_a_place_backs_the_match_it_describes(

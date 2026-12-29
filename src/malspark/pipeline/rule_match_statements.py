@@ -588,7 +588,8 @@ _HEDGED = re.compile(
     r"\b(?:can|could|may|might|should|possibly|perhaps|presumably|probably|likely|potentially|"
     r"apparently|allegedly|supposedly|suspected|appears?|seems?|suggest(?:s|ed)?|resembles?|"
     r"looks?\s+like|reportedly|hypothes\w+|assum\w+|"
-    r"rather\s+than|instead\s+of|unlike|mistaken|ruled\s+out|"
+    r"rather\s+than|instead\s+of|in\s+place\s+of|as\s+opposed\s+to|unlike|excluded|"
+    r"mistaken|misidentified|misread|confused\s+with|rul(?:ed|es|ing)\s+out|"
     r"consistent\s+with|asked\s+to|remains?\s+to|(?:yet|still)\s+to|"
     r"to\s+be\s+(?:confirmed|checked|verified|shown))\b",
     re.IGNORECASE,
@@ -598,7 +599,8 @@ _PASSED_ON = re.compile(
     r"\b(?:says?|said|claim(?:s|ed)|alleg(?:es?|ed)|assert(?:s|ed)|argue[sd]?|believe[sd]?|"
     r"according\s+to|(?:report|state|note|conclude|find)s?\s+that|"
     r"(?:reported|stated|noted|concluded|found|confirmed|identified|labell?ed|flagged|tagged)\s+by|"
-    r"peer(?:-reported|\s+\w+)|(?:engine|tool|pack|scan)s?\s+(?:also\s+)?(?:report|list|flag)\w*|"
+    r"peer(?:-reported|\s+\w+)|(?:engine|tool|pack|scan|scanner|signature)s?\s+(?:also\s+)?"
+    r"(?:reports?|reported|lists?|listed|flags?|flagged)|"
     r"(?:analysts?|agents?|upstream|specialists?|reviewers?|reversers?|claim\s+\d+)\s+(?:also\s+)?"
     r"(?:report|state|note|conclude|find|found|confirm|identif|label|call|read|see|saw)\w*)\b",
     re.IGNORECASE,
