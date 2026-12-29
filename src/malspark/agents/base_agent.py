@@ -9786,17 +9786,19 @@ class BaseAnalyst(BudgetMeter, ABC):
 
     def _shows_what_the_rebuilt_shows(
         self,
-        items: Sequence[Any],
+        cited: Sequence[str],
         messages: list[Any],
         rebuilt: str,
         base: KeptConversation,
         over_base: str,
+        *,
+        items: Sequence[Any] = (),
     ) -> bool:
         """Whether a question over ``base`` shows every entry body the rebuilt question shows.
 
         ``rebuilt`` is the text of the question's new turns over the rebuilt
         conversation ``messages``, ``over_base`` their text over the loop's.
-        For each entry ``items`` cite the rebuilt text shows whole (its id, its
+        For each entry of ``cited`` the rebuilt text shows whole (its id, its
         tool and its view, as :func:`cited_entry_texts` writes it), the
         continued question shows it too: either the entry's fenced view, which
         carries its id and its digest, stands verbatim in the loop's
@@ -9805,9 +9807,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         body counts for nothing; an entry the rebuilt conversation holds that
         the loop's conversation does not hold as written needs its view in
         either. A continued question never shows the model less than the
-        rebuilt one.
+        rebuilt one. ``items`` are the claims and findings that cite them.
         """
-        cited = _cited_by(items)
         shown = cited_entry_texts(self, cited, messages, said=items)
         held = "\n".join(
             content if isinstance(content, str) else answer_text(content)
@@ -12179,11 +12180,12 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
                     self,
-                    [*isr.claims, *(isr.findings or [])],
+                    _cited_by(items := [*isr.claims, *(isr.findings or [])]),
                     messages,
                     str(turns[-1].content),
                     base,
                     feedback_text(measured_now, closing=held, cards=cards),
+                    items=items,
                 ):
                     bare_turns = [
                         *turns[:-1],
@@ -12442,11 +12444,12 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
                     self,
-                    [*first_answer.claims, *(first_answer.findings or [])],
+                    _cited_by(items := [*first_answer.claims, *(first_answer.findings or [])]),
                     messages,
                     rebuilt_closing,
                     base,
                     over_base,
+                    items=items,
                 ):
                     continued = BaseAnalyst._continued_question(  # type: ignore[arg-type]
                         self,
@@ -13614,7 +13617,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                     for text in texts
                 )
                 and BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
-                    self, dropped, messages, "\n".join(_texts(rebuilt_in)), base, "\n".join(texts)
+                    self,
+                    cited,
+                    messages,
+                    "\n".join(_texts(rebuilt_in)),
+                    base,
+                    "\n".join(texts),
+                    items=dropped,
                 )
             ):
                 asked_in, continuing = base_in, True
