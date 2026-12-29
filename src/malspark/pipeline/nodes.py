@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from concurrent.futures import CancelledError as FutureCancelled
 from contextlib import suppress
 from dataclasses import replace
@@ -52,6 +52,7 @@ from malspark.agents.run_evidence_corpus import (
     state_of,
 )
 from malspark.analysis.corroboration import corroborated, corroboration_row
+from malspark.analysis.efficiency import reads_again
 from malspark.analysis.run_environment import environment_record
 from malspark.analysis.run_summary import RunSummaryBuilder, summary_counts_line, tool_asks_of
 from malspark.core.cancellation import current as current_job
@@ -6428,6 +6429,37 @@ NOT_ASKED_TO_REVISE = "not asked: no data to revise"
 NOT_NAMED_BY_MEDIATOR = "not asked: not named by the mediator"
 
 
+def _reads_an_entry_back(row: Mapping[str, Any]) -> bool:
+    """Whether a ledger row is a stored entry read again by its id (``read_evidence``)."""
+    return bool(row.get("repeated_of")) and reads_again(row)
+
+
+def _peer_entries_read(
+    state: AnalysisState, round_ledger: Sequence[Mapping[str, Any]], analysts: Collection[str]
+) -> dict[str, list[str]]:
+    """Per analyst, the entries of the other ``analysts`` it read by their id in the round.
+
+    Such an entry is a peer's tool result in the analyst's view, as one the
+    round showed it is; an entry of the pack is no analyst's.
+    """
+    reads = [row for row in round_ledger if _reads_an_entry_back(row)]
+    if not reads:
+        return {}
+    filed_by: dict[str, str] = {}
+    for row in [*(state.get("evidence_ledger") or []), *round_ledger]:
+        held = isinstance(row, Mapping)
+        entry_id = str((row.get("id") if held else getattr(row, "id", "")) or "").lower()
+        agent = str((row.get("agent") if held else getattr(row, "agent", "")) or "")
+        filed_by[entry_id] = agent
+    found: dict[str, list[str]] = {}
+    for row in reads:
+        reader, entry_id = str(row.get("agent") or ""), str(row["repeated_of"]).lower()
+        owner = filed_by.get(entry_id, "")
+        if owner != reader and owner in analysts and entry_id not in found.get(reader, ()):
+            found.setdefault(reader, []).append(entry_id)
+    return found
+
+
 def _round_convergence(
     state: AnalysisState,
     before: Mapping[str, Any],
@@ -6438,8 +6470,9 @@ def _round_convergence(
 ) -> list[dict[str, Any]]:
     """The round's convergence flags (``sycophancy_detector.convergence_flags``). Never raises.
 
-    ``shown`` is the entries each revision was shown: citing one is no
-    citation of the analyst's own.
+    ``shown`` is the entries each revision was shown or read back by their id:
+    citing one is no citation of the analyst's own, and such a read is no
+    call of its own.
     """
     try:
         texts: dict[str, str] = {}
@@ -6451,6 +6484,8 @@ def _round_convergence(
                 texts[entry_id] = read_text(row)
         calls: dict[str, int] = {}
         for row in round_ledger:
+            if _reads_an_entry_back(row):
+                continue
             agent = str(row.get("agent") or "")
             calls[agent] = calls.get(agent, 0) + 1
         return convergence_flags(before, after, revised, calls, texts, shown=shown or None)
@@ -6492,7 +6527,8 @@ def _mark_claims_on_shown_entries(
     """Mark each revised claim that cites only other agents' entries the debate showed it.
 
     The entries shown are this round's and every earlier round's of the
-    debate (``revision_rounds[].shown``). A claim citing at least one entry,
+    debate, a peer's entry read back by its id among them
+    (``revision_rounds[].shown``). A claim citing at least one entry,
     all of them shown to its analyst and none filed by its analyst, is
     replaced in ``isrs`` by a copy carrying ``rests_on_shown_entries``: the
     corroboration reading counts it as no support of its own
@@ -6547,11 +6583,11 @@ def _round_line_facts(
     """What the round did on each blocking line it answered, for the next mediation. Never raises.
 
     ``lines`` per line (``debate_facts.line_round_facts``), and ``filed``,
-    the entries the round filed by agent. Each line also records who cited
-    in its revised answer, beside the line's entries or places, an entry it
-    filed in the round (``cited_new``), and whether its own carried mark
-    counted (``carried_valid``). Nothing for a round that answered no
-    blocking line.
+    the entries the round filed by agent, less the reads of a stored one by
+    its id. Each line also records who cited in its revised answer, beside the
+    line's entries or places, an entry it filed in the round (``cited_new``),
+    and whether its own carried mark counted (``carried_valid``). Nothing for a
+    round that answered no blocking line.
     """
     if not contested:
         return {}
@@ -6577,7 +6613,8 @@ def _round_line_facts(
         filed: dict[str, list[str]] = {}
         for row in round_ledger:
             entry_id = str(row.get("id") or "")
-            if entry_id:
+            # An entry read back by its id is the entry it reads, not a new one.
+            if entry_id and not _reads_an_entry_back(row):
                 filed.setdefault(str(row.get("agent") or ""), []).append(entry_id)
         return {
             "lines": line_round_facts(
@@ -6925,7 +6962,8 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # The claims a validation retry added beside the answer in force after
         # a revision that wrote none, per analyst (``answer_with_retry_additions``).
         retry_added: dict[str, int] = {}
-        # The entries of the contested lines each revision was shown.
+        # The entries of the contested lines each revision was shown, and the
+        # peers' entries it read by their id.
         entries_shown: dict[str, list[str]] = {}
 
         def _keep_the_answer_in_force(
@@ -7231,6 +7269,11 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                     display_name=label_of(container, name),
                 )
 
+        # A peer's entry read by its id is one the analyst was shown, however
+        # it came into view.
+        for name, read in _peer_entries_read(state, revision_ledger, set(revised_isrs)).items():
+            held = entries_shown.setdefault(name, [])
+            held.extend(i for i in read if i not in {h.lower() for h in held})
         # A claim restating only what the debate showed its analyst from a
         # peer's calls is no support of its own for corroboration.
         _mark_claims_on_shown_entries(

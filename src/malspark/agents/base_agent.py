@@ -246,6 +246,7 @@ from malspark.schemas.evidence import (
     answers_held,
     apply_budget,
     beside_bytes,
+    entry_ids_in,
     is_guard_answer,
     issued_by,
     read_text,
@@ -7485,6 +7486,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         asked: str = "",
         seconds: float | None = None,
         steps: Any = _OWN_STEPS,
+        names_entries: bool = False,
     ) -> str:
         """Run the tool loop (``_run_tool_loop``) and let go of its run-state copies.
 
@@ -7497,6 +7499,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         drops question, the whole-answer question; :meth:`_answer_after_loop`):
         the loop then runs over that conversation, held to ``seconds`` and to
         ``steps``, the steps the loop it follows left (``None`` for no limit).
+
+        ``names_entries`` is a loop whose request names ledger entries by id:
+        it offers ``read_evidence`` from its first turn, as every revision
+        does (:meth:`_reads_from_its_first_turn`).
         """
         from malspark.llm.transient import carrying_loop_clock, loop_clock
 
@@ -7505,12 +7511,31 @@ class BaseAnalyst(BudgetMeter, ABC):
             # the clock that stood before.
             with carrying_loop_clock(loop_clock()):
                 return self._run_tool_loop(
-                    prompt_messages, asked=asked, seconds=seconds, steps=steps
+                    prompt_messages,
+                    asked=asked,
+                    seconds=seconds,
+                    steps=steps,
+                    names_entries=names_entries,
                 )
         finally:
             self._replayed_blocks = {}
             self._replay_upto = None
             self._offered_after_clear: list[Any] = []
+
+    def _reads_from_its_first_turn(self, asked: str, names_entries: bool) -> bool:
+        """Whether the loop about to run offers ``read_evidence`` from its first turn.
+
+        A revision does: its lines, its cited entries and its peers' claims
+        name entries by id, most of them no call of its own, and so does any
+        loop told its request names some. A first pass does not: the tool list
+        is the beginning of every request, and its own answers stand in the
+        conversation until a clear takes one. A question asked after a loop
+        (``asked``) follows that loop, so both send one tool list and the
+        question goes on over the loop's cached conversation.
+        """
+        if asked:
+            return bool(getattr(self, "_loop_read_first", False))
+        return bool(names_entries or getattr(self, "_revision_tooled", False))
 
     def _run_tool_loop(
         self,
@@ -7519,6 +7544,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         asked: str = "",
         seconds: float | None = None,
         steps: Any = _OWN_STEPS,
+        names_entries: bool = False,
     ) -> str:
         """Executes a tool-calling ReAct loop if tools are available.
 
@@ -7599,6 +7625,9 @@ class BaseAnalyst(BudgetMeter, ABC):
             # A question asked after this loop continues this loop's own
             # conversation, never an earlier one's.
             self._kept_conversation: KeptConversation | None = None
+            # Whether this loop offers read_evidence from its first turn, which
+            # the questions asked after it follow.
+            self._loop_read_first = False
         # What each model turn is recorded as: a question's turns under its
         # own call (``analysis.efficiency`` reads their share), a loop's as
         # loop turns.
@@ -7852,6 +7881,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         # copy is kept, the tool is nowhere: not in the graph, the request or
         # any list a model reads. Before that request the graph is
         # built again with it (``_offer_read_again``), from public calls only.
+        # A loop whose request names entries by id has it from its first turn
+        # (``_reads_from_its_first_turn``).
         self._offered_after_clear = []
         clearing: ToolAnswerClearing | None = self._tool_answer_clearing()
         # The loop's own entries first, then the run's ledger and this
@@ -7929,8 +7960,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             self._offered_after_clear = [read_tool]
             return True
 
+        read_first = self._reads_from_its_first_turn(asked, names_entries) and _offer_read_again()
+        if read_first and not asked:
+            self._loop_read_first = True
         try:
-            graph["executor"] = _executor(loop_model, held_binding)
+            if not read_first:
+                graph["executor"] = _executor(loop_model, held_binding)
         except Exception as exc:
             if not asked:
                 raise
@@ -8709,12 +8744,14 @@ class BaseAnalyst(BudgetMeter, ABC):
         # The conversation as the loop last sent it and the answer it ended on,
         # for the questions asked after it to be asked over
         # (:meth:`_question_base_of`). A loop that offered ``read_evidence``
-        # sent a tool list its questions do not bind, so its prefix is not
-        # theirs; a question's own loop keeps the loop it follows.
+        # after its first turn sent a tool list its questions do not bind, and
+        # one that cleared an answer sent other messages than these, so its
+        # prefix is not theirs; a question's own loop keeps the loop it follows.
         if not asked:
+            cleared = clearing is not None and bool(clearing.cleared)
             self._kept_conversation = (
                 None
-                if self._offered_after_clear
+                if self._offered_after_clear and (cleared or not read_first)
                 else KeptConversation(tuple(msgs), float(getattr(self, "_last_request_sent", 0.0)))
             )
         # A question asked after a loop: its answer is the model's last turn,
@@ -9293,7 +9330,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         except Exception as exc:  # noqa: BLE001 — the bare tools are the fallback's fallback
             self.logger.debug("%s: tools bound unpinned for the nudge (%s).", self.name, exc)
             pinned = tools
-        # And the read-again tool, where the loop offered it after a clear
+        # And the read-again tool, where the loop offered it
         # (``_offer_read_again``): the transcript was produced against it too.
         pinned = [*pinned, *(getattr(self, "_offered_after_clear", None) or [])]
         try:
@@ -10390,7 +10427,11 @@ class BaseAnalyst(BudgetMeter, ABC):
         """
         self._try_initialize_mcp()
         before = len(self._evidence_entries)
-        text = self.execute_tool_loop([("system", self._system_prompt("")), ("human", task)])
+        # Said only for a task that names an entry; any other runs as it did.
+        reads: dict[str, Any] = {"names_entries": True} if entry_ids_in(task) else {}
+        text = self.execute_tool_loop(
+            [("system", self._system_prompt("")), ("human", task)], **reads
+        )
         # A guard's answer is what the model was told, not what a tool said.
         gathered = "\n".join(
             read_text(entry)

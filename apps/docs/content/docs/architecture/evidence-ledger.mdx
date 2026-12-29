@@ -194,8 +194,8 @@ no second citable id exists. With an optional `offset` (a byte position) or
 a cut answer the job's store holds, else from the stored answer, each page
 opening with a line naming its bytes, its copy and where the next page starts.
 A call with neither is the read above, and a page's text reaches the run's
-corpus under its own key. Before the request that carries a loop's first
-clear, or its first answer that was shortened or cut to fit and whose whole copy
+corpus under its own key. In an analyst's first pass, before the request that
+carries the loop's first clear, or its first answer that was shortened or cut to fit and whose whole copy
 the job's store holds, the tool is nowhere — not in the loop's graph, the request
 or the no-tool-call question — so a loop that has neither sends its requests
 unchanged; the graph is built again with it before that request. On a prefix-bound Claude
@@ -270,7 +270,15 @@ loop's own. Such a read is filed on the judge's ledger as a repeat of the entry
 it reads, as a read of the loop's own entry is, so no second citable id exists.
 
 An analyst's tool loop reads the job's ledger too, with the `read_evidence`
-tool it offers from the request that carries its first clear on. A read answers
+tool it offers from the request that carries its first clear on. A turn whose
+request names entries by id offers it from its first request: every debate
+revision and further turn, and a task another agent hands over that names an
+entry. The tool list is the beginning of a request, so such a turn does not
+continue the first pass's cached beginning; a revision comes minutes later, when
+that has mostly ended, and the revisions of one analyst, which all carry the
+tool, share theirs. A question asked after a loop sends the tool list that loop
+began with, so it goes on over the loop's cached conversation. A model that
+cannot bind tools revises in one call without any. A read answers
 an id from the loop's own entries first, then from the job's ledger the agent
 was briefed with (the pack's entries, an upstream analyst's: the ids its prompt
 names) and from the entries the same analysis filed in its earlier chunks and

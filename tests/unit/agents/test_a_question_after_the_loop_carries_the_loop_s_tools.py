@@ -671,7 +671,8 @@ class TestARevisionAsksTheNoToolCallQuestionOncePerAnalyst:
         assert "CLAIM" in first and "CLAIM" in second
         # The first answer called no tool: asked once (two requests), then never again.
         assert len(llm.seen) == 3
-        assert all(r["tools"] == ["decompile", "rename"] for r in llm.seen)
+        # Its own tools and the read of a stored entry, which a revision has from the first turn.
+        assert all(r["tools"] == ["decompile", "rename", "read_evidence"] for r in llm.seen)
 
 
 class TestEveryFallbackIsWordedForNoTools:
