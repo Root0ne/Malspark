@@ -11,7 +11,7 @@ or missing one leaves the sentence out, a cell then printing "-" and a bullet no
 printed, recorded; where the question got no answer at all, they print as written.
 The routes the first step opened are closed: a procedure left out prints "-", not
 an analyst's claim; a host purpose left out says so; a scheme cell left out prints
-"-". Every address, entry and name here is a neutral synthetic value.
+"-" and where the reason stands. Every address, entry and name here is a neutral synthetic value.
 """
 
 from __future__ import annotations
@@ -165,8 +165,9 @@ def test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so() -> None:
         ),
     ]
     bundle, analyst = _printed(report, records)
-    assert "| HTTP channel | - | - | - | - | no evidence cited |" in bundle
-    assert "| HTTP channel | - | - | - | - |" in analyst
+    left = "(left out; the evidence bundle gives the reason)"
+    assert f"| HTTP channel | - | - | {left} | - | no evidence cited |" in bundle
+    assert f"| HTTP channel | - | - | {left} | - |" in analyst
     assert BULLET.split(" [")[0] not in analyst
     # No empty item stands where the bullet was.
     assert "\n- -\n" not in analyst
@@ -332,7 +333,7 @@ def test_a_scheme_cell_left_out_prints_a_dash_in_its_row() -> None:
         ),
     ) in records
     bundle, _analyst = _printed(report, records)
-    assert "| Cipher | - |" in bundle
+    assert "| Cipher | (left out; the evidence bundle gives the reason) |" in bundle
 
 
 def _with_record(report: MalwareReport, subject: str) -> MalwareReport:

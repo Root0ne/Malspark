@@ -26,7 +26,7 @@
    "condition": "the name of each kind of source sources_phrase counts, singular for a count of one and plural otherwise; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
    "basis": ["source_kinds"],
    "test": "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSourcesAreCountedByKind::test_each_kind_is_named_once_in_its_order_singular_or_plural",
-   "text_digest": "b871572a84902cf7b3f41b5023b86be909e18ed5b60304b427c492d2515bbf70"
+   "text_digest": "b08a68c2d13508c452b77729eb5f759b18b861aa5d525be16f0fdfdd9834afeb"
   },
   {
    "function": "malspark.analysis.corroboration:rule_match_only",
@@ -53,10 +53,10 @@
   },
   {
    "function": "malspark.analysis.corroboration:support_label",
-   "condition": "for a published technique whose support is capability or unobserved: 'capability, not observed' or 'not observed', empty for any other support; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
-   "basis": ["the corroboration row's and TTPMapping's support"],
+   "condition": "for a published technique whose support is capability or unobserved: 'capability, not observed' or 'not observed', or, where a source of it is placed nowhere and not cited for an absence, 'capability' or 'support not settled'; empty for any other support; prints in the ATT&CK table's status words, the export's support note on the uses relationship, and the lines the judge and the report models read",
+   "basis": ["the corroboration row's and TTPMapping's support", "the row's count of sources placed nowhere, or whether such a source is unsettled (support_unsettled)"],
    "test": "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestTheSupportLabel::test_a_capability_and_an_unobserved_technique_are_named_and_any_other_is_not",
-   "text_digest": "7f7a2641fb84473620869b21c5d06280c24688ff99e08beed4644e158d27f54c"
+   "text_digest": "6db6856a01959afcbba32074e310b4dcb9db784d25513b088488ff4b97079f16"
   },
   {
    "function": "malspark.analysis.corroboration:technique_label",

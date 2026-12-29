@@ -113,6 +113,7 @@ from malspark.reporting.extracted_record import (
     read_note,
     table_rows,
 )
+from malspark.reporting.file_acts import EMPTY_SHA256
 from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.judge_reasons import (
     JUDGE_REASON_WIDTH,
@@ -1227,15 +1228,12 @@ class MarkdownRenderer:
 
         # 5.5 Discovery.
         measured = []
-        commands, _others = started_by_the_sample(report)
-        if commands:
-            measured.extend([f"_{OBSERVED}:_ commands the sample started", ""])
-            measured.append(_row("PID", "Command line"))
-            measured.append(_divider(2))
-            for node in commands[:20]:
-                measured.append(_row(node.pid, _code_span(_whole(ctx.plain(node.command_line)))))
-            measured.extend(_left_out(len(commands), 20, "commands"))
-            measured.extend(not_started_by_the_sample_line(report))
+        rows = commands_started_rows(
+            report, ctx.plain, "the process tree", section_reference("Observed behaviour")
+        )
+        if rows:
+            measured.append(f"_{OBSERVED}:_ commands the sample started{in_the_first(report)}")
+            measured.extend(["", *rows])
         blocks.append(
             _subsection(
                 "5.5",
@@ -1318,10 +1316,19 @@ class MarkdownRenderer:
                 measured.append(
                     _row(
                         ctx.cell(ch.name),
-                        ctx.cell(ch.protocol or "-", kept=answered["protocol"]),
+                        ctx.cell(
+                            ctx.or_left_out(ch.protocol, *answered["protocol"]),
+                            kept=answered["protocol"],
+                        ),
                         "; ".join(_endpoint_with_state(e, ctx) for e in ch.endpoints) or "-",
-                        ctx.cell(ch.encryption or "-", kept=answered["encryption"]),
-                        ctx.cell(fmt or "-", kept=answered["packet_layout"]),
+                        ctx.cell(
+                            ctx.or_left_out(ch.encryption, *answered["encryption"]),
+                            kept=answered["encryption"],
+                        ),
+                        ctx.cell(
+                            ctx.or_left_out(fmt, *answered["packet_layout"]),
+                            kept=answered["packet_layout"],
+                        ),
                         (", ".join(dict.fromkeys(refs)) or "no evidence cited")
                         + ctx.cited_row_mark(ch),
                     )
@@ -1386,7 +1393,8 @@ class MarkdownRenderer:
                             for part in (
                                 "dropped (sandbox)",
                                 dropped_by(op),
-                                _observed_cell(op.get("observed_in"), ctx),
+                                _observed_cell(op.get("observed_in"), ctx)
+                                or in_the_first(report).strip(),
                             )
                             if part
                         ),
@@ -3014,6 +3022,11 @@ def _inconclusive_reasons() -> tuple[str, ...]:
 _INCONCLUSIVE = _inconclusive_reasons()
 
 
+# What a value cell prints where the agreement question left out all it said: a dash alone
+# would read as nothing found.
+FIELD_LEFT_OUT = "(left out; the evidence bundle gives the reason)"
+
+
 class _Context:
     """What several sections read, computed once per render."""
 
@@ -3023,6 +3036,8 @@ class _Context:
         # The token carries a value drawn for this render, so no text a
         # sample, a sandbox or a model wrote can name one.
         self._kept: dict[str, str] = {}
+        # The run's command lines as one text, read once (:meth:`commands_unescaped`).
+        self._command_lines: str | None = None
         self._nonce = secrets.token_hex(8)
         self._labels: set[str] | None = None
         self._hosts: set[str] | None = None
@@ -3036,10 +3051,14 @@ class _Context:
             row for row in (validation.get("unresolved") or []) if isinstance(row, dict)
         ]
         # The sentences the agreement round kept as written on their quote, by passage, read
-        # off its records now: each prints with the platform's mark beside it (T-881).
+        # off its records now: a value cell prints with the platform's mark beside it (T-881).
         from malspark.reporting.section_agreement import kept_on_its_quote
 
         self.kept_on_quote = kept_on_its_quote(report)
+        # Those the section being written prints, by passage and recorded words, each with the
+        # different sentences printed that the words fit, where the layout says them once at the
+        # section's end (:meth:`kept_counted`); ``None`` where each cell carries its mark.
+        self.kept_here: dict[tuple[str, str], set[str]] | None = None
         self.verdict_findings = [
             {
                 "code": str(row.get("code", "")),
@@ -3240,6 +3259,11 @@ class _Context:
             for row in self.unresolved
         )
 
+    def or_left_out(self, value: str | None, subject: str) -> str:
+        """``value``, or what its cell prints where it is empty: where the reason stands when
+        the agreement question left out all the cell said (:meth:`left_out`), "-" otherwise."""
+        return value or (FIELD_LEFT_OUT if self.left_out(subject) else "-")
+
     def left_out_clause(self, *subjects: str, on: str = "") -> str:
         """The clause a line saying nothing was written for a passage says instead where the
         agreement question left its sentences out (T-600), with their count, naming no one
@@ -3324,7 +3348,7 @@ class _Context:
         heading or a code fence, which would re-section the report or swallow
         everything after it.
         """
-        return _escape_block(self._defang(self.marked(text)))
+        return _escape_block(self._defang(self.commands_unescaped(self.marked(text))))
 
     def marked(self, text: str) -> str:
         """``text`` with each flagged sentence followed by its mark; the words are unchanged."""
@@ -3454,6 +3478,31 @@ class _Context:
         said = self._cell_state(kind, whole, answer_state(answer))
         return f" ({_inline_safe(said, pipes=False, plain=self.plain)})"
 
+    def network_row_refusal(self, value: Any) -> str:
+        """The answer of the IOC table's unpublished network row that holds ``value`` whole,
+        or ``""``."""
+        from malspark.reporting.ledger_projection import value_key
+        from malspark.reporting.renderers.stix_renderer import publishes
+
+        return next(
+            (
+                str(row.published or "")
+                for row in (self.iocs if self._table_read else ())
+                if row.kind in _NETWORK_KINDS
+                and not publishes(row.published)
+                and value_key(str(row.kind), row.value) == value_key(str(row.kind), value)
+            ),
+            "",
+        )
+
+    def mailbox_state(self, value: Any) -> str:
+        """`` (no: <why>)`` for a mailbox whose own row this run does not publish, or ``""``."""
+        try:
+            return self._own_row_state(value, self._unstated(value)) or ""
+        except Exception as exc:  # noqa: BLE001 — the cell says what is not known
+            logger.debug("markdown: a mailbox's publish state was not read (%s).", exc)
+            return f" ({STATE_UNKNOWN})"
+
     def _cell_state(self, kind: str, value: str, state: str) -> str:
         """What a cell prints beside one unpublished value: its state, or its whole answer
         where this render prints that in no indicator row (:attr:`whole_answer_printed`).
@@ -3534,6 +3583,40 @@ class _Context:
     def plain(self, text: str) -> str:
         """A value with the run's network indicators defanged and nothing else changed."""
         return self._defang(text)
+
+    def commands_unescaped(self, text: str) -> str:
+        r"""Model prose with each recorded command its code spans hold escaped, as recorded.
+
+        A model that copies a command out of a JSON answer may leave its quotes
+        and backslashes escaped. Only a span written whole as an escaped string
+        is changed, where no recorded command line holds it as written and one
+        holds it with the escapes read once, from its start or after white
+        space or a quote: ``\\host\share`` is never cut to a path of the machine.
+        """
+        if not _ESCAPED_SPAN.search(text):
+            return text
+        if self._command_lines is None:
+            dynamic = self.report.dynamic
+            trees = [dynamic.process_tree, *dynamic.detonation_trees.values()] if dynamic else []
+            nodes = [root for tree in trees for root in tree]
+            held: dict[str, None] = {}
+            while nodes:
+                node = nodes.pop()
+                held.setdefault(node.command_line)
+                nodes.extend(node.children)
+            self._command_lines = "\n".join(held)
+        lines = self._command_lines
+
+        def _read_once(span: re.Match[str]) -> str:
+            once = _ESCAPED_MARK.sub(r"\1", span[1])
+            if once == span[1] or not any(map(str.isalnum, once)) or span[1] in lines:
+                return span[0]
+            if not _ESCAPED_WHOLE.fullmatch(span[1]):
+                return span[0]
+            held = re.search(rf"(?<![^\s\"']){re.escape(once)}", lines)
+            return _code_span(once) if held else span[0]
+
+        return _ESCAPED_SPAN.sub(_read_once, text)
 
     def inline(self, text: Any) -> str:
         """A sample's, a sandbox's or a tool's text, its Markdown escaped, then defanged.
@@ -3669,45 +3752,46 @@ class _Context:
         marks = [*self.kept_cell_mark(kept, raw), *self.cell_marks(raw)]
         return f"{whole} {' '.join(marks)}" if marks else whole
 
-    def kept_pieces(self, passage: str, pieces: Sequence[str]) -> list[tuple[str, str]]:
-        """Each of ``pieces``, the printed parts of the agreement round's ``passage`` in order,
-        with the platform's mark after each sentence of it the round kept as written on its
-        quote (``kept_places``), and what follows the piece's own note marker: the mark of a
-        sentence that ends the piece, and, after the last piece printing words, the one passage
-        note where two different sentences answer a record (``KEPT_IN_PASSAGE_NOTE``). The words are
-        unchanged; a passage printing none of them comes back as it is (T-881)."""
+    def note_kept(self, passage: str, pieces: Sequence[str]) -> None:
+        """Count, for the section being written (:attr:`kept_here`), the sentences of the
+        agreement round's ``passage`` kept as written on their quote that ``pieces``, its
+        printed parts, still print (``section_agreement.kept_printed``)."""
         said = self.kept_on_quote.get(passage, ())
-        if not said:
-            return [(piece, "") for piece in pieces]
-        from malspark.reporting.section_agreement import kept_places
+        if not said or self.kept_here is None:
+            return
+        from malspark.reporting.section_agreement import kept_printed
 
-        mark = f" {_kept_mark()}"
-        places, note = kept_places(pieces, said)
-        out: list[tuple[str, str]] = []
-        for piece, ends in zip(pieces, places, strict=True):
-            tail = ""
-            for end in reversed(ends):
-                if piece.startswith(mark, end):
-                    continue
-                if not piece[end:].strip():
-                    piece, tail = piece[:end], mark
-                else:
-                    piece = piece[:end] + mark + piece[end:]
-            out.append((piece, tail))
-        if note:
-            last = max(i for i, piece in enumerate(pieces) if piece.strip())
-            out[last] = (out[last][0], f"{out[last][1]} **[{note}]**")
-        return out
+        for words in dict.fromkeys(said):
+            if printed := kept_printed(pieces, words):
+                self.kept_here.setdefault((passage, words), set()).update(printed)
+
+    def kept_counted(self) -> int:
+        """How many kept sentences the section being written prints, and start over: as many as
+        there are records of the same words, but no more than different sentences printed that
+        the words fit."""
+        here, self.kept_here = self.kept_here or {}, {}
+        return sum(
+            min(self.kept_on_quote[passage].count(words), len(printed))
+            for (passage, words), printed in here.items()
+        )
 
     def kept_cell_mark(self, passages: Iterable[str], text: str) -> list[str]:
         """The platform's mark, once, where a value cell's printed ``text`` holds a sentence one
         of the agreement round's ``passages`` kept as written on its quote (``kept_cell_said``);
-        else none. A cell's marks follow its text, as a flagged sentence's do (T-881)."""
-        said = [words for passage in passages for words in self.kept_on_quote.get(passage, ())]
+        else none. A cell's marks follow its text, as a flagged sentence's do (T-881). Where the
+        section says them once at its end (:attr:`kept_here`), they are counted there instead."""
+        named = [(at, words) for at in passages for words in self.kept_on_quote.get(at, ())]
+        said = [words for _at, words in named]
         if not said:
             return []
-        from malspark.reporting.section_agreement import kept_cell_said
+        from malspark.reporting.section_agreement import kept_cell_said, kept_printed
 
+        if self.kept_here is not None:
+            for at, words in named:
+                if kept_cell_said(text, [words]):
+                    printed = kept_printed([text], words) or {text}
+                    self.kept_here.setdefault((at, words), set()).update(printed)
+            return []
         shown = kept_cell_said(text, said)
         return [f"**[{shown}]**"] if shown else []
 
@@ -4415,6 +4499,11 @@ _PIPE = chr(124)
 # wherever it starts: no word boundary before it, since GFM starts a link after
 # a digit or "_" as readily as after a space.
 _URL_IN_TEXT = re.compile(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s<>()\[\]`'\"" + _PIPE + r"]+")
+# A code span on one line, the text of one written whole as an escaped string,
+# and a quote or a backslash escaped in one.
+_ESCAPED_SPAN = re.compile(r"`([^`\n]*)`")
+_ESCAPED_WHOLE = re.compile(r"(?:[^\\\"]" + _PIPE + r"\\[\"\\])*")
+_ESCAPED_MARK = re.compile(r"\\([\"\\])")
 # A host after an "@" no mailbox name stands before.
 _BARE_AT_HOST = re.compile(r"(?<![\w.+-])@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 # A "www." host, which a forge links whatever its top-level label, after any
@@ -5838,6 +5927,19 @@ def _or_none(count: int) -> str:
     return f"{count:,}" if count else "none"
 
 
+def opened_by_an_agent(own: OwnFunctions) -> str:
+    """How many of the program's own functions an agent opened the code of, as the end of the
+    sentence that counts them; ``""`` where the record does not say."""
+    said = "" if own.listed is None else f"; an agent opened the code of {_or_none(own.listed)}"
+    if own.listed_in_part:
+        one = own.listed_in_part == 1
+        said += (
+            f"; the code of {own.listed_in_part:,}{' more' if own.listed else ''} "
+            f"{'was' if one else 'were'} opened only in part"
+        )
+    return said
+
+
 def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
     """The program's own functions and the tables of texts they refer to."""
     entry = ctx.value(own.entry, pipes=True) or "this run's ledger"
@@ -5854,8 +5956,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         f"The platform read these functions from the file{by}: this is the program's code, not "
         f"a record of what ran{', which section 6 holds' if ran else ''}. "
         f"{own.total:,} function{'' if own.total == 1 else 's'} of the program's own code"
-        + ("" if own.listed is None else f", {_or_none(own.listed)} listed by an agent")
-        + (f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else "")
+        + opened_by_an_agent(own)
         + ". Calls counts the different functions and names a function calls, and is a dash "
         "where the index states none"
         + (
@@ -5866,7 +5967,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         )
         + f". Source: {entry}.",
         "",
-        _row(*head, *(["Listed in"] if asked else [])),
+        _row(*head, *(["Opened in"] if asked else [])),
         _divider(len(head) + asked),
     ]
     for row in own.rows:
@@ -5881,7 +5982,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         if asked:
             ids = _ids(ctx.value(i) for i in row.listed_in or ())
             cells.append(
-                ids + (" (not listed whole)" if row.in_part else "") or "not listed by any agent"
+                ids + (" (only in part)" if row.in_part else "") or "not opened by any agent"
             )
         lines.append(_row(*cells))
     left = own.total - len(own.rows)
@@ -6132,14 +6233,6 @@ def _flag_mark(code: str, label: str, *, asked: bool = True) -> str:
     return f"**[{said}; not asked]**" if not asked else f"**[{said}]**"
 
 
-def _kept_mark() -> str:
-    """The mark printed beside a sentence the agreement round kept as written on its quote, in
-    the platform's voice (``section_agreement.KEPT_ON_ITS_QUOTE_MARK``, T-881)."""
-    from malspark.reporting.section_agreement import KEPT_ON_ITS_QUOTE_MARK
-
-    return f"**[{KEPT_ON_ITS_QUOTE_MARK}]**"
-
-
 def _findings_beside(rows: list[dict[str, str]], plain: Callable[[str], str]) -> list[str]:
     """The platform's unresolved findings on a section, printed under it."""
     if not rows:
@@ -6371,6 +6464,10 @@ CARRIED_RULE = (
     "from that round on; where a later claim of the same analyst says otherwise, the later one "
     "is the analyst's last word."
 )
+# What the mark of a claim older than a further detonation says, where a claim listed has it.
+BEFORE_RULE = (
+    "A claim written before a further detonation does not take in what that detonation showed."
+)
 
 
 def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
@@ -6408,7 +6505,8 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         f"{'are' if count != 1 else 'is'} in force, and the body "
         + (f"does not discuss {left} of them" if left else "discusses each of them")
         + f". {DISCUSSED_RULE}"
-        + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else ""),
+        + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else "")
+        + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else ""),
         "",
     ]
     for agent, rows in by_agent.items():
@@ -6455,13 +6553,17 @@ def _claims_in_the_table(report: MalwareReport) -> dict[str, str]:
 
 def _carried_words(row: Any, ctx: _Context) -> str:
     """The short marks of a claim in force: carried forward unwritten, named by an
-    objection. The reason of a ruling stands once, in the note beside the claim's evidence."""
+    objection, and the further detonations made after it was written. The reason of a ruling
+    stands once, in the note beside the claim's evidence."""
     from malspark.reporting.claim_coverage import objection_mark
 
     since = row.carried_since_round
     said = f"carried forward unwritten since round {since}" if since else ""
+    numbers = [_inline_safe(name.removeprefix("d")) for name in row.written_before]
+    many = "s" if len(numbers) > 1 else ""
+    before = f"written before detonation{many} {' and '.join(numbers)}" if numbers else ""
     objection = _inline_safe(objection_mark(row), plain=ctx.plain)
-    return "; ".join(mark for mark in (said, objection) if mark)
+    return "; ".join(mark for mark in (said, before, objection) if mark)
 
 
 def _claim_item(
@@ -7160,7 +7262,8 @@ def _encrypts_files(enc: Any) -> bool:
 
 def _encryption_table(enc: Any, ctx: _Context) -> list[str]:
     """The scheme the model wrote, the fields it filled only, or nothing. A field the
-    agreement question left no sentence of prints "-", not nothing (T-600)."""
+    agreement question left no sentence of prints "-" and where the reason stands, not
+    nothing: an empty cipher cell alone would read as none found (T-600)."""
     rows = [
         ("Cipher", "cipher", enc.cipher),
         ("Mode", "mode", enc.mode),
@@ -7178,7 +7281,7 @@ def _encryption_table(enc: Any, ctx: _Context) -> list[str]:
         ),
     ]
     present = [
-        (label, field, value if _said(value) else "-")
+        (label, field, value if _said(value) else FIELD_LEFT_OUT)
         for label, field, value in rows
         if _said(value) or ctx.left_out(f"encryption_scheme.{field}")
     ]
@@ -7650,6 +7753,10 @@ def _model_line(snapshot: Any) -> str:
     return f"{provider} {model}".strip()
 
 
+# An IPv6 address in brackets, as one with a port or a path after it is written.
+_BRACKETED_IPV6 = re.compile(r"(\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\])(?::[0-9]{1,5})?(?:/\S*)?")
+
+
 def _is_address(text: str) -> bool:
     try:
         ipaddress.ip_address(text.strip("[]"))
@@ -7667,9 +7774,13 @@ def _endpoint_with_state(value: str, ctx: _Context) -> str:
     """An endpoint as :func:`_endpoint` writes it, with the IOC table's state where it adds one.
 
     An endpoint already marked as no host outside could answer keeps that
-    mark alone.
+    mark alone; a mailbox has the state of its own row.
     """
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox
+
     written = _endpoint(value)
+    if mailbox := bare_mailbox(value):
+        return written + ctx.mailbox_state(mailbox) if written.endswith("`") else written
     return written + ctx.publish_state(value) if written.endswith("`") else written
 
 
@@ -7681,25 +7792,33 @@ def _endpoint(value: str) -> str:
     host and prints as written, with no mark; a network path keeps its host
     defanged in place and asks the mark of that host; a URL written with
     backslashes prints as written, defanged as a URL, its host read from the
-    URL its forward slashes spell. Any other value is read as a host.
+    URL its forward slashes spell. A mailbox is asked its own test, and a text
+    no host is written as says that alone. Any other value is read as a host.
     """
     from malspark.extractors.network_extractor import (
         address_is_publishable,
         host_failure,
+        no_host_by_its_form,
         url_failure,
         url_host,
     )
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox, email_failure
 
     text = str(value or "").strip()
     if not text:
         return ""
+    # A dot the model wrote in brackets is the dot it stands for in every test.
+    read = text.replace("[.]", ".")
+    if mailbox := bare_mailbox(read):
+        written, failure = _code_span(defang(_whole(text), "email")), email_failure(mailbox)
+        return f"{written} ({_inline_safe(failure, pipes=False)})" if failure else written
     form = path_or_host_form(text)
     if form.form in NO_HOST_FORMS:
         return _code_span(text)
     url = ""
     if form.host or form.form == FORM_URL:
-        host = form.host
-        url = text.replace("\\", "/") if form.form == FORM_URL else ""
+        host = form.host.replace("[.]", ".")
+        url = read.replace("\\", "/") if form.form == FORM_URL else ""
         start, end = form.at
         if form.form == FORM_URL:
             # The scheme renamed and the authority's dots bracketed, as the URL
@@ -7710,12 +7829,15 @@ def _endpoint(value: str) -> str:
             head = text[:start] + defang(text[start:end], "ip" if _is_address(host) else "domain")
         written = _code_span(head + text[end:])
     else:
-        if "://" in text:
-            kind, host, url = "url", url_host(text), text
-        elif _is_address(text):
-            kind, host = "ip", text
+        if "://" in read:
+            kind, host, url = "url", url_host(read), read
+        elif _is_address(read):
+            kind, host = "ip", read
+        elif (bracketed := _BRACKETED_IPV6.fullmatch(read)) and _is_address(bracketed[1]):
+            # The colons inside the brackets are the address's own, and separate no port.
+            kind, host = "ip", bracketed[1]
         else:
-            kind, host = "domain", text.split("/", 1)[0].split(":", 1)[0]
+            kind, host = "domain", read.split("/", 1)[0].split(":", 1)[0]
         written = _code_span(defang(_whole(text), kind))
     if _is_address(host):
         # The publish rule's own question, asked of an address a model wrote:
@@ -7731,6 +7853,8 @@ def _endpoint(value: str) -> str:
     failure = url_failure(url) if url else host_failure(host)
     if not failure:
         return written
+    if not (url or form.host) and (by_its_form := no_host_by_its_form(text)):
+        return f"{written} ({by_its_form})"
     mark = failure if url else f"fails the host test: {failure}"
     return f"{written} ({_inline_safe(mark, pipes=False)})"
 
@@ -7757,7 +7881,8 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     (``stated_host_values.identifier_answers``): the IOC table holds a row for
     each one it publishes.
     """
-    from malspark.reporting.stated_host_values import identifier_values
+    from malspark.reporting.renderers.stix_renderer import publishes
+    from malspark.reporting.stated_host_values import identifier_values, typed_kind
 
     published = _published_in(ctx)
     answers = _identifier_answers(ctx)
@@ -7772,6 +7897,15 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
         cited += ctx.cited_row_mark(item)
         value = values[index]
         where = published(value)
+        kind = typed_kind(item.kind)
+        if (
+            kind is not None
+            and not kind.table_kind
+            and index < len(answers)
+            and not publishes(answers[index])
+        ):
+            # Typed a string, a value the IOC table refuses as a network value has that reason.
+            answers[index] = ctx.network_row_refusal(value) or answers[index]
         lines.append(
             _row(
                 ctx.cell(item.kind),
@@ -8208,14 +8342,25 @@ def _named_layers(mapping: Any) -> int:
     )
 
 
-def support_words(support: str, kinds: Any, sources: int, named: int, listed: str = "") -> str:
+def support_words(
+    support: str,
+    kinds: Any,
+    sources: int,
+    named: int,
+    listed: str = "",
+    *,
+    unsettled: bool | None = None,
+    shown: Sequence[str] = (),
+) -> str:
     """The status words of a technique no source of which is behaviour.
 
-    ``as a capability, not observed (…)`` or ``as not observed (…)``: its
-    sources counted by kind (each one ledger entry or sandbox item however
-    many analysts cite it), that no sandbox observation, code listing or rule
-    match stands behind it or, with a source placed nowhere, that what such a
-    citation shows is not counted, and how many analyst layers named it.
+    ``as a capability, not observed (…)``, ``as not observed (…)``, or, with a
+    source placed nowhere, ``as a capability (…)`` or ``with its support not
+    settled (…)`` (``corroboration.support_label``): its sources counted by
+    kind (each one ledger entry or sandbox item however many analysts cite
+    it), that no sandbox observation, code listing or rule match stands behind
+    it or, with a source placed nowhere, what is known of it
+    (``corroboration.behind_it``), and how many analyst layers named it.
     """
     from malspark.analysis.corroboration import (
         behind_it,
@@ -8223,10 +8368,10 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
         support_label,
     )
 
-    label = support_label(support)
+    label = support_label(support, kinds, unsettled)
     if not label:
         return ""
-    parts = [f"{sources_phrase(kinds, sources)}; {behind_it(kinds)}"]
+    parts = [f"{sources_phrase(kinds, sources)}; {behind_it(kinds, shown)}"]
     if named:
         parts.append(
             f"named by {named} analyst layer{'' if named == 1 else 's'}, counted as the "
@@ -8234,7 +8379,9 @@ def support_words(support: str, kinds: Any, sources: int, named: int, listed: st
         )
     if listed:
         parts.append(listed)
-    opening = "as a capability, not observed" if support == "capability" else "as not observed"
+    if label.startswith("capability"):
+        label = f"a {label}"
+    opening = f"with its {label}" if label.startswith("support") else f"as {label}"
     return f"{opening} ({'; '.join(parts)})"
 
 
@@ -8264,6 +8411,8 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
         if identical
         else ""
     )
+    from malspark.analysis.corroboration import support_unsettled
+
     listed = rules and all(map(_no_import, rules))
     said = support_words(
         str(getattr(mapping, "support", "") or ""),
@@ -8271,6 +8420,8 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
         len(getattr(mapping, "sources", None) or []),
         named,
         "their statements are listed below the table" if listed else "",
+        unsettled=support_unsettled(mapping),
+        shown=[str(entry) for entry in getattr(mapping, "shown_in", None) or []],
     )
     if said:
         return " " + said
@@ -8759,15 +8910,16 @@ def started_by_the_sample(report: MalwareReport) -> tuple[list[ProcessNode], lis
     their own lineage, and one with no recorded pid by its own facts and its
     parent.
     """
-    started, others, _unsettled = _commands_by_place(report)
+    started, others, _roots, _in_tree, _unsettled = _commands_by_place(report)
     return started, others
 
 
 def _commands_by_place(
     report: MalwareReport,
-) -> tuple[list[ProcessNode], list[ProcessNode], set[int]]:
-    """The two lists of :func:`started_by_the_sample`, and which processes (by ``id``) the
-    listing does not settle (``PLACED_UNSETTLED``): neither the sample's nor another's."""
+) -> tuple[list[ProcessNode], list[ProcessNode], list[ProcessNode], set[int], set[int]]:
+    """The two lists of :func:`started_by_the_sample`, the roots with a command line, which
+    processes (by ``id``) are of the sample's process tree, and which the listing does not
+    settle (``PLACED_UNSETTLED``): neither the sample's nor another's."""
     from malspark.schemas.sandbox_report import (
         PLACED_IN_TREE,
         PLACED_UNSETTLED,
@@ -8794,7 +8946,54 @@ def _commands_by_place(
 
     for root in roots:
         _walk(root)
-    return started, others, unsettled
+    return started, others, [root for root in roots if root.command_line], in_tree, unsettled
+
+
+def process_number(node: ProcessNode) -> str:
+    """A process's id as the machine it ran on gave it, where the record states it.
+
+    A sandbox that numbers the processes of each task itself states the id of
+    the machine beside its own number (``ProcessNode.guest_pid``). Where a
+    listing of several tasks states none, the number is said to be the
+    listing's.
+    """
+    if node.guest_pid:
+        return _inline_safe(node.guest_pid, pipes=False)
+    return f"{node.pid} (as the sandbox lists it)" if node.task else str(node.pid)
+
+
+def in_the_first(report: MalwareReport) -> str:
+    """`` in the first detonation``, where the report holds a further one; ``""`` for one."""
+    dynamic = report.dynamic
+    return " in the first detonation" if dynamic and dynamic.detonation_trees else ""
+
+
+def commands_started_rows(
+    report: MalwareReport, plain: Callable[[str], str], tree: str, further: str = ""
+) -> list[str]:
+    """The table of the commands the sample started, and under it what the table leaves out.
+
+    The process tree is the first detonation's, so a report of several says
+    where the others' processes stand (``further``, ``""`` where nowhere).
+    ``tree`` names where every process of this one is listed. ``[]`` where the
+    sample started none.
+    """
+    commands, _others = started_by_the_sample(report)
+    if not commands:
+        return []
+    lines = [_row("PID", "Command line"), _divider(2)]
+    for node in commands[:20]:
+        lines.append(_row(process_number(node), _code_span(_whole(plain(node.command_line)))))
+    lines.extend(_left_out(len(commands), 20, "commands"))
+    lines.extend(not_started_by_the_sample_line(report, tree))
+    trees = report.dynamic.detonation_trees if report.dynamic else {}
+    if further and trees:
+        names = [_inline_safe(str(name).removeprefix("d")) for name in trees]
+        many = "s" if len(names) > 1 else ""
+        lines.extend(
+            ["", f"_The processes of detonation{many} {' and '.join(names)} stand in {further}._"]
+        )
+    return lines
 
 
 def not_started_by_the_sample_line(
@@ -8803,13 +9002,22 @@ def not_started_by_the_sample_line(
     """The line under a table of the sample's commands for the processes it leaves out,
     naming where ``tree`` lists every process.
 
-    A process the listing does not settle is said as such, apart from the
-    ones that are not the sample's.
+    A process of the sample's own tree that none of its processes started (the
+    submitted file as the sandbox ran it) and one the listing does not settle
+    are said as such, apart from the ones that are not the sample's.
     """
-    _started, others, unsettled = _commands_by_place(report)
+    _started, below, roots, in_tree, unsettled = _commands_by_place(report)
+    others = [*roots, *below]
     said = []
     for held, words in (
-        ([n for n in others if id(n) not in unsettled], "not attributed to the sample"),
+        (
+            [n for n in others if id(n) not in in_tree | unsettled],
+            "not attributed to the sample",
+        ),
+        (
+            [n for n in others if id(n) in in_tree],
+            "of the sample's process tree that no process of it started",
+        ),
         (
             [n for n in others if id(n) in unsettled],
             "not settled, since the listing does not say whether the process is the sample's",
@@ -8817,7 +9025,7 @@ def not_started_by_the_sample_line(
     ):
         if not held:
             continue
-        pids = ", ".join(str(node.pid) for node in held[:10])
+        pids = ", ".join(map(process_number, held[:10]))
         more = f" and {len(held) - 10:,} more" if len(held) > 10 else ""
         many = "" if len(held) == 1 else "s"
         said.append(f"{len(held):,} command line{many} {words} (pid{many} {pids}{more})")
@@ -9744,6 +9952,7 @@ def signed_words(signing: SignatureInfo, plain: Callable[[str], str] = str) -> s
 _SIZE_TEXT_RE = re.compile(r"[+-]?\d+(?:\.\d+)?")
 # What a size cell says where its row states no size.
 SIZE_NOT_RECORDED = "not recorded"
+SIZE_RECORDED_EMPTY = "recorded empty"
 
 
 def dropped_size_cell(op: Mapping[str, Any]) -> str:
@@ -9751,7 +9960,8 @@ def dropped_size_cell(op: Mapping[str, Any]) -> str:
 
     ``"<size> bytes"`` where the row states a size that is a number (``0`` is
     a file of no bytes), or text that is a number, written without the white
-    space around it. Any other size the row states is a sandbox's free text:
+    space around it. A row with no size whose digest is that of empty content
+    is a file the sandbox recorded empty. Any other size the row states is a sandbox's free text:
     it is printed as it states it, trimmed, with no unit added, as one code
     span (:func:`_code_span`, as every other untrusted value of the table), so
     a viewer reads it as text and never as a link, an image or a tag
@@ -9766,6 +9976,8 @@ def dropped_size_cell(op: Mapping[str, Any]) -> str:
     if isinstance(size, str) and size.strip():
         text = size.strip()
         return f"{text} bytes" if _SIZE_TEXT_RE.fullmatch(text) else _code_span(text)
+    if str(op.get("sha256") or "").strip().lower() == EMPTY_SHA256:
+        return SIZE_RECORDED_EMPTY
     return SIZE_NOT_RECORDED
 
 
@@ -9775,7 +9987,8 @@ def _process_tree_lines(
     """The process tree, one line per process, each name and command line defanged.
 
     A process whose image is the submitted file as the sandbox started it says
-    so in words beside it (``sandbox_report.staged_words``).
+    so in words beside it (``sandbox_report.staged_words``). The id the machine
+    gave it stands beside the sandbox's own number, where the record states it.
     """
     from malspark.schemas.sandbox_report import staged_words
 
@@ -9784,7 +9997,8 @@ def _process_tree_lines(
     label = _one_line(plain(node.name)) or f"pid={node.pid}"
     extra = f"  ({_one_line(plain(node.command_line))})" if node.command_line else ""
     staged = f"  [{staged_words(node)}]" if staged_words(node) else ""
-    line = f"{indent}{prefix}pid={node.pid} ppid={node.ppid} {label}{extra}{staged}"
+    guest = f" guest_pid={_one_line(plain(node.guest_pid))}" if node.guest_pid else ""
+    line = f"{indent}{prefix}pid={node.pid}{guest} ppid={node.ppid} {label}{extra}{staged}"
     out = [line]
     if node.injected_into:
         out.append(f"{indent}    [injected_into={', '.join(str(p) for p in node.injected_into)}]")

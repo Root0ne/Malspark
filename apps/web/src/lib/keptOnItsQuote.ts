@@ -4,9 +4,10 @@
  * Where the round's check refused a kept closing sentence only on the words of what it denies,
  * and its quote stands whole in one sentence of a section 5 passage, the sentence stands as the
  * report model wrote it, recorded under `agreement.kept_on_its_quote`
- * (`section_agreement.KEPT_ON_ITS_QUOTE_CODE`). Every surface printing such a sentence prints the
- * platform's mark beside it, in one set of words (`section_agreement.KEPT_ON_ITS_QUOTE_MARK`),
- * drawn from the run's own records when it is shown: the report document holds no field of them.
+ * (`section_agreement.KEPT_ON_ITS_QUOTE_CODE`). The analyst report counts such sentences at the
+ * end of a section; a value cell shown elsewhere carries the platform's mark, in one set of words
+ * (`section_agreement.KEPT_ON_ITS_QUOTE_MARK`), drawn from the run's own records when it is
+ * shown: the report document holds no field of them.
  * The console prints the value cells (a channel's protocol, encryption and packet layout; the
  * encryption scheme's cipher, mode, library and IV), so it reads the records as the report does
  * (`kept_on_its_quote_named`, `holds_kept`) and marks a cell after its text; a cell that holds
@@ -22,9 +23,8 @@ export const KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote";
 
 /** The mark's words (`section_agreement.KEPT_ON_ITS_QUOTE_MARK`). */
 export const KEPT_ON_ITS_QUOTE_MARK =
-  "kept as the report model wrote it; the report's check did not agree to it: the quote " +
-  "given for it, from the report's technical analysis as the check read it, holds too few " +
-  "of the words of what the sentence denies; the bundle lists the quote";
+  "stands as the report model wrote it: the quote given for it names too little of what it " +
+  "denies; the bundle lists the quote";
 
 /** The longest text a record holds uncut (`events.FINDING_VALUE_LIMIT`), in code points. */
 export const FINDING_VALUE_LIMIT = 200;
@@ -176,10 +176,10 @@ export function keptOf(mr: MalwareReport | null | undefined, label: string): str
 
 /** What a value cell the round answers under `label`, printing `text`, carries after it
  *  (`section_agreement.kept_cell_said`): the mark where it holds a sentence a record names, else
- *  `""`; a cell never carries the passage note. The report also matches a sentence in the form
- *  the record stores it, after the record's own value cleaning, which masks the operator's
- *  configured credential values the console never holds: a cell whose record went through that
- *  cleaning shows no mark here (the report does). */
+ *  `""`. The report also matches a sentence in the form the record stores it, after the
+ *  record's own value cleaning, which masks the operator's configured credential values the
+ *  console never holds: a cell whose record went through that cleaning shows no mark here (the
+ *  report does). */
 export function keptCellSaid(mr: MalwareReport | null | undefined, label: string, text: unknown): string {
   const said = keptOf(mr, label);
   if (said.length === 0 || typeof text !== "string") return "";

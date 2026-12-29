@@ -1,22 +1,19 @@
-"""A sentence kept as written on its quote prints with the platform's mark beside it.
+"""A sentence kept as written on its quote is said to be one where its section ends.
 
 Where the agreement round's check refused a closing keep only on the words of what the sentence
-denies, and the whole quote stands in one sentence of a section 5 passage the round leaves as it
-is, the composer's sentence stands as written (``KEPT_ON_ITS_QUOTE_CODE``, T-736). The report
-printed it exactly like a sentence the check agreed to; the record stood only in the bundle's
-list. Now every surface printing it prints it as written with one platform mark beside it, in one
-set of words (``KEPT_ON_ITS_QUOTE_MARK``): after the sentence in the conclusion, the limitations
-and a capability bullet, after the cell in a value cell, in the analyst report, its HTML and the
-single-file report the bundle prints. The mark is drawn from the round's own record when the
-report is rendered: the report document gains nothing, a stored report prints it too, a record
-whose sentence the text no longer holds prints nothing (no mark, and not the passage note,
-``KEPT_IN_PASSAGE_NOTE``), and no other end of the round and nothing a model reads changes
-(T-881). Every sentence, quote and id is made up.
+denies, and the whole quote stands in one sentence of a source the round leaves as it is, the
+composer's sentence stands as written (``KEPT_ON_ITS_QUOTE_CODE``, T-736). A mark behind each
+such sentence reads as if it were disputed, so the analyst report prints none: the section ends
+in one line saying how many of its sentences stand so, beside the line on those left out. A
+value cell of the single-file report the bundle prints, of the console and of the run comparison
+carries one short mark (``KEPT_ON_ITS_QUOTE_MARK``). Both are drawn from the round's own record
+when the report is rendered: the report document gains nothing, a stored report prints them too,
+a record whose sentence the text no longer holds is not counted, and no other end of the round
+and nothing a model reads changes (T-881). Every sentence, quote and id is made up.
 """
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -31,13 +28,13 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.renderers.analyst import _stands_as_written
 from malspark.reporting.renderers.html import HtmlRenderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import (
     AGREEMENT_PRODUCER,
     DROPPED_CODE,
-    KEPT_IN_PASSAGE_NOTE,
     KEPT_ON_ITS_QUOTE_CODE,
     KEPT_ON_ITS_QUOTE_MARK,
     agreement_violations,
@@ -47,6 +44,7 @@ from malspark.reporting.section_agreement import (
 )
 
 MARK = f"**[{KEPT_ON_ITS_QUOTE_MARK}]**"
+ONE = _stands_as_written(1)
 RELAY = (
     "The sample opens a listener on its own host [ev_0031]. The relay branch that forwards "
     "traffic to a second host was never reached in the sandbox [ev_0032]. It logs each request "
@@ -110,13 +108,6 @@ def _rounded(report: MalwareReport) -> list[dict[str, Any]]:
     return tally.unresolved
 
 
-def _marked_after(text: str, words: str) -> bool:
-    """Whether the mark follows the sentence ending in ``words`` in ``text``: right after its end
-    mark, its citation's note read past."""
-    cited = r"(?:\[\[\d+\]\]\([^)\s]*\))?"
-    return re.search(re.escape(words) + cited + re.escape(". " + MARK), text) is not None
-
-
 def _surfaces(report: MalwareReport) -> dict[str, str]:
     return {
         "analyst": MarkdownRenderer(layout=ANALYST).render(report),
@@ -126,26 +117,56 @@ def _surfaces(report: MalwareReport) -> dict[str, str]:
     }
 
 
-def test_each_kept_sentence_prints_as_written_with_one_mark_beside_it() -> None:
+def test_a_section_says_once_at_its_end_how_many_kept_sentences_it_prints() -> None:
     report = _report()
     rows = _rounded(report)
     assert [row["code"] for row in rows].count(KEPT_ON_ITS_QUOTE_CODE) == 4
     assert len(LONG) > 200 and LONG not in str(rows)
     shown = _surfaces(report)
     analyst = shown["analyst"]
-    assert analyst.count(MARK) == 4
-    # Every record found its sentence: no passage carries the note.
-    assert all(KEPT_IN_PASSAGE_NOTE not in text for text in shown.values())
-    # In prose the mark follows its sentence, a long one whose record holds it cut among them.
-    for said in ("was not seen during the detonation", "without its options", "while the file ran"):
-        assert _marked_after(analyst, said)
-    assert analyst.count(f". {MARK}") == 3
-    # A value cell's mark follows the cell, as a flagged sentence's does.
-    assert f"{CELL} {MARK}" in analyst
-    assert shown["analyst.html"].count(f"<strong>[{KEPT_ON_ITS_QUOTE_MARK}]</strong>") == 4
-    # The single-file report, which the bundle prints, prints the value cells.
+    # No sentence and no cell of the analyst report carries a mark: each of the four sections
+    # printing one ends in one line, a long sentence whose record holds it cut among them.
+    assert MARK not in analyst and f"[{KEPT_ON_ITS_QUOTE_MARK}]" not in shown["analyst.html"]
+    assert analyst.count(ONE) == 4
+    assert ONE == (
+        "_1 sentence of this section that denies something stands as the report model wrote it: "
+        "the quote given for it names too little of what it denies; the bundle lists it with its "
+        "quote._"
+    )
+    for said in ("was not seen during the detonation", "without its options", CELL):
+        section = next(part for part in analyst.split("\n## ") if said in part)
+        assert section.count(ONE) == 1 and section.index(said) < section.index(ONE)
+    assert (
+        shown["analyst.html"].count("<em>1 sentence of this section that denies something stands")
+        == 4
+    )
+    # The single-file report, which the bundle prints, marks the value cell itself.
     for name in ("full", "bundle"):
         assert shown[name].count(MARK) == 1 and f"{CELL} {MARK}" in shown[name]
+
+
+def test_two_kept_sentences_of_a_section_are_one_line_after_those_left_out() -> None:
+    second = "The upload of the request log was not seen during the detonation [ev_0032]."
+    report = _report(f"{LONG} {second}")
+    rows = [
+        _keep("limitations", LONG),
+        _keep("limitations", second),
+        {"passage": "conclusion", "sentence": LEFT, "decision": "drop", "reason": "unsure"},
+        _keep("conclusion", KEPT),
+    ]
+    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
+    tally = ValidationTally()
+    tally.record_unresolved(AGREEMENT_PRODUCER, found)
+    report.run_summary = {"validation": tally.to_dict()}
+    analyst = MarkdownRenderer(layout=ANALYST).render(report)
+    assert analyst.count(_stands_as_written(2)) == 1
+    assert _stands_as_written(2) == (
+        "_2 sentences of this section that deny something stand as the report model wrote them: "
+        "the quote given for each names too little of what it denies; the bundle lists each with "
+        "its quote._"
+    )
+    left = "_1 sentence of this section was left out; the bundle lists each with the reason._"
+    assert f"{left} {ONE}" in analyst
 
 
 def test_no_other_end_prints_the_mark() -> None:
@@ -155,12 +176,13 @@ def test_no_other_end_prints_the_mark() -> None:
     shown = _surfaces(report)
     # The sentence left out is not printed in the analyst report, and nothing marks its place.
     assert LEFT[:40] not in shown["analyst"]
-    assert shown["analyst"].count(MARK) == 4
+    assert shown["analyst"].count(ONE) == 4
     unmarked = _report()
     unmarked.run_summary = {
         "validation": {"unresolved": [r for r in rows if r["code"] != KEPT_ON_ITS_QUOTE_CODE]}
     }
-    assert all(KEPT_ON_ITS_QUOTE_MARK not in text for text in _surfaces(unmarked).values())
+    for text in _surfaces(unmarked).values():
+        assert KEPT_ON_ITS_QUOTE_MARK not in text and "as the report model wrote" not in text
 
 
 def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() -> None:
@@ -172,11 +194,9 @@ def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() ->
     ta.capability_summary[0].text = "Forwarding was not observed [ev_0032]."
     report.c2_channels[0].encryption = "Not identified"
     shown = _surfaces(report)
-    assert shown["analyst"].count(MARK) == 1
-    assert _marked_after(shown["analyst"], "without its options")
+    assert shown["analyst"].count(ONE) == 1
+    assert "without its options" in shown["analyst"]
     assert all(KEPT_ON_ITS_QUOTE_MARK not in shown[name] for name in ("full", "bundle"))
-    # No passage or cell it names prints the passage note: none prints the sentence.
-    assert all(KEPT_IN_PASSAGE_NOTE not in text for text in shown.values())
     # A record another writer wrote, or one naming a passage the report does not hold, names none.
     report.run_summary = {
         "validation": {
@@ -197,8 +217,8 @@ def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() ->
         }
     }
     assert section_agreement.kept_on_its_quote(report) == {}
-    assert all(KEPT_ON_ITS_QUOTE_MARK not in text for text in _surfaces(report).values())
-    assert all(KEPT_IN_PASSAGE_NOTE not in text for text in _surfaces(report).values())
+    for text in _surfaces(report).values():
+        assert KEPT_ON_ITS_QUOTE_MARK not in text and "as the report model wrote" not in text
 
 
 def test_the_report_document_gains_nothing_and_a_stored_report_prints_the_mark() -> None:
@@ -209,7 +229,7 @@ def test_the_report_document_gains_nothing_and_a_stored_report_prints_the_mark()
     assert report.model_dump(mode="json") == stored
     assert KEPT_ON_ITS_QUOTE_MARK not in str(stored)
     again = MalwareReport.model_validate(stored)
-    assert MarkdownRenderer(layout=ANALYST).render(again).count(MARK) == 4
+    assert MarkdownRenderer(layout=ANALYST).render(again).count(ONE) == 4
 
 
 def test_nothing_a_model_reads_carries_the_mark() -> None:
@@ -223,5 +243,35 @@ def test_nothing_a_model_reads_carries_the_mark() -> None:
 
 def test_the_module_says_what_it_does() -> None:
     said = " ".join(str(section_agreement.__doc__).split())
-    assert "``KEPT_ON_ITS_QUOTE_CODE``, T-736), and every report printing it prints" in said
+    assert "one line at the end of the section that prints them" in said
     assert "``KEPT_ON_ITS_QUOTE_MARK``" in said
+
+
+def test_a_kept_sentence_with_an_escaped_command_is_counted_and_printed_as_recorded() -> None:
+    from malspark.reporting.models import DynamicBehavior, ProcessNode
+
+    command = 'cmd.exe /c copy "C:\\Lab\\a.txt" C:\\Lab\\b.txt'
+    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    said = f"The collector named by `{escaped}` was not seen during the detonation [ev_0032]."
+    report = _report(said)
+    report.dynamic = DynamicBehavior(
+        process_tree=[ProcessNode(pid=1, ppid=0, name="cmd.exe", command_line=command)]
+    )
+    rows = [_keep("limitations", said)]
+    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
+    assert KEPT_ON_ITS_QUOTE_CODE in [violation.code for violation in found]
+    tally = ValidationTally()
+    tally.record_unresolved(AGREEMENT_PRODUCER, found)
+    report.run_summary = {"validation": tally.to_dict()}
+
+    analyst = _surfaces(report)["analyst"]
+    section = next(part for part in analyst.split("\n## ") if "The collector named by" in part)
+    assert f"`{command}`" in section and escaped not in section
+    assert ONE in section
+
+
+def test_the_line_is_true_of_a_quote_that_names_nothing_the_sentence_denies() -> None:
+    """The record says only that the quote named too little of it, never that it says the same."""
+    for words in (_stands_as_written(1), _stands_as_written(2), KEPT_ON_ITS_QUOTE_MARK):
+        assert "names too little of what" in words
+        assert "source" not in words and "section 5" not in words and "not shown" not in words

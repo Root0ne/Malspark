@@ -872,6 +872,21 @@ def identity_from_ledger(
     )
 
 
+def identity_digests(ledger: list[LedgerEntry]) -> list[tuple[str, frozenset[str]]]:
+    """``(entry id, digests)`` of each identity tool's answer, the digests in lower case."""
+    return [
+        (
+            str(entry.id),
+            frozenset(
+                str(data[name]).strip().lower()
+                for name in FileHashes.model_fields
+                if data.get(name)
+            ),
+        )
+        for entry, data in _payloads(ledger, *_IDENTITY_KINDS)
+    ]
+
+
 # The PE ``Machine`` values a reader recognises, by the name they go by.
 PE_MACHINES: dict[int, str] = {
     0x14C: "x86",

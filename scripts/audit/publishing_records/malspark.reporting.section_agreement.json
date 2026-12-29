@@ -2,18 +2,18 @@
  "entries": [
   {
    "constant": "malspark.reporting.section_agreement:KEPT_ON_ITS_QUOTE_MARK",
-   "condition": "beside each sentence the agreement round kept as written on its quote, wherever a report prints it: after the sentence in the analyst report's conclusion, limitations and capability bullets (after the paragraph's trailing note marker where the sentence ends it), after the cell in a value cell of the analyst report and of the single-file report the bundle prints (channel protocol, encryption and packet layout; the encryption scheme's cipher, mode, library and IV), in the console's value cells, and beside a channel's protocol or encryption cell in the run comparison, shown and never compared; only where the record finds one sentence (two candidates print KEPT_IN_PASSAGE_NOTE instead; none prints nothing)",
+   "condition": "after a value cell the agreement round kept as written on its quote, in the single-file report the bundle prints (channel protocol, encryption and packet layout; the encryption scheme's cipher, mode, library and IV), in the console's value cells, and beside a channel's protocol or encryption cell in the run comparison, shown and never compared; only where the cell holds the sentence its record names. The analyst report prints no mark: each section ends in one line counting such sentences (analyst._stands_as_written)",
    "basis": [
     "run_summary.validation.unresolved: the agreement round's records, each with its code and message (written by section_agreement.apply_rows): each agreement.kept_on_its_quote record's passage label and sentence (kept_on_its_quote_named)",
-    "the report's closing passages as stored (technical_analysis.analyst_conclusion and analyst_limitations, each capability bullet, the encryption scheme's and each channel's value cells): the sentence a record names, found by its words, also in the form the record stores it (kept_places, holds_kept, kept_cell_said)"
+    "the report's closing passages as stored (technical_analysis.analyst_conclusion and analyst_limitations, each capability bullet, the encryption scheme's and each channel's value cells): the sentence a record names, found by its words, also in the form the record stores it (kept_printed, holds_kept, kept_cell_said)"
    ],
    "test": [
-    "tests/unit/reporting/test_a_sentence_kept_on_its_quote_prints_with_its_mark.py::test_each_kept_sentence_prints_as_written_with_one_mark_beside_it",
+    "tests/unit/reporting/test_a_sentence_kept_on_its_quote_prints_with_its_mark.py::test_a_section_says_once_at_its_end_how_many_kept_sentences_it_prints",
     "tests/unit/reporting/test_the_console_marks_a_kept_cell_as_the_report_does.py::test_the_fixture_is_what_the_report_s_functions_give",
-    "tests/unit/reporting/test_a_kept_sentence_s_mark_never_lands_beside_another.py::test_only_the_sentence_a_record_names_is_marked",
+    "tests/unit/reporting/test_a_kept_sentence_s_mark_never_lands_beside_another.py::test_only_the_sentence_a_record_names_is_counted",
     "tests/unit/reporting/test_a_kept_sentence_s_mark_never_lands_beside_another.py::test_the_run_comparison_shows_a_kept_cell_s_mark_and_never_compares_it"
    ],
-   "text_digest": "694534778ed4015a3edd7c4330097da47ccc91f2179340fd9a8ecbb142cd32e8"
+   "text_digest": "cc17468e828d45854b0fb49f1adc112a446a49f3495d0aca5376950b5c884eb2"
   },
   {
    "constant": "malspark.reporting.section_agreement:_KEPT_HEAD",

@@ -136,8 +136,8 @@ SEEDS: tuple[tuple[str, str, str, str, frozenset[str], Callable[[Change], bool]]
     ),
     (
         f"{R}/renderers/markdown.py",
-        'line = f"{indent}{prefix}pid={node.pid} ppid=',
-        'line = f"{indent}{prefix}pid={node.pid} SEED-FENCED ppid=',
+        'line = f"{indent}{prefix}pid={node.pid}{guest} ppid=',
+        'line = f"{indent}{prefix}pid={node.pid}{guest} SEED-FENCED ppid=',
         "serve",
         frozenset({"bundle.lines"}),
         _says("SEED-FENCED"),

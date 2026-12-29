@@ -479,13 +479,15 @@ BUILTIN_NAMES: frozenset[str] = BUILTIN_ANSWERS | frozenset(
 CODE_OWNED_CALLS: frozenset[str] = (
     # ``_term_ids_said`` joins the grounding check's own technique ids;
     # ``count_claims_begun`` answers a number of claim headings; ``_catalogue_rejection``
-    # answers in the retired set's own words, as ``_retired_note`` does.
+    # answers in the retired set's own words, as ``_retired_note`` does;
+    # ``_real_id_hint`` names catalogue ids and passes a catalogue name through the helper.
     # ``_where_it_stopped`` answers in this codebase's words and quotes the
     # answer only through the helper, after masking the whole of it.
     frozenset(
         {
             "_where_it_stopped",
             "_retired_note",
+            "_real_id_hint",
             "_catalogue_rejection",
             "_object_path",
             "_object_problem",

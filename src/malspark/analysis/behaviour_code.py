@@ -67,7 +67,12 @@ from urllib.parse import urlsplit
 from malspark.analysis.program_map import row_texts
 from malspark.analysis.sandbox_sections import Sections
 from malspark.extractors.network_extractor import host_form
-from malspark.reporting.dedupe import canonical_path, canonical_value, indicator_fingerprint
+from malspark.reporting.dedupe import (
+    canonical_path,
+    canonical_value,
+    indicator_fingerprint,
+    selected_control_set,
+)
 from malspark.schemas.sandbox_document import dns_row_name, joined_url
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, STAGED_KEY, flow_row_read
 
@@ -817,7 +822,7 @@ def _hiveless_index(observed: Iterable[Observed]) -> dict[tuple[str, str], list[
         if one.kind != "registry key":
             continue
         rest = hiveless_key(one.value, value_suffix=False)
-        if rest and rest != one.value.strip().strip("\\"):
+        if rest and rest != selected_control_set(one.value.strip().strip("\\")):
             out.setdefault(indicator_fingerprint("registry", rest), []).append(one)
     return out
 
@@ -826,7 +831,7 @@ def _is_hiveless_path(text: str) -> bool:
     """Whether a held text is a registry-style path naming no hive: two parts or more."""
     from malspark.reporting.detection_signatures import hiveless_key
 
-    stripped = text.strip().strip("\\")
+    stripped = selected_control_set(text.strip().strip("\\"))
     return "\\" in stripped and hiveless_key(text, value_suffix=False) == stripped
 
 

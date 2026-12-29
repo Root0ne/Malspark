@@ -136,6 +136,12 @@ def old_governed_absence(text: str, start: int) -> bool:
             continue
         if _ASSERTION_BETWEEN_RE.search(after) or old_reach_ends(after):
             continue
+        # Not verbatim: a cue in brackets closed before the mention governs nothing after them.
+        before = text[max(0, start - 200) : start - len(window) + cue.start()]
+        if before.rfind("(") > before.rfind(")") and any(
+            after[:at].count(")") > after[:at].count("(") for at in range(len(after) + 1)
+        ):
+            continue
         return True
     return False
 

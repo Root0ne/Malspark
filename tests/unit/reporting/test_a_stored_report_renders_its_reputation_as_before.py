@@ -180,10 +180,13 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # The runs that hold a sandbox's command line were re-pinned when its row came to call the
 # platform's number of the process one ("process 89", where it read "pid 89"): that cell is the
 # only change; the STIX did not change.
+# run4 re-pinned when the table of the sandbox's command lines came to count, in one line under
+# it, the command lines it does not list and why: that line is the only change; the STIX did not
+# change.
 STORED_RENDERS = {
     "run7": ("374cf40a12ad7118", "e7f21e6780fad443", "b15eda451166721a"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be", "da124711a6423447"),
-    "run4": ("ce916ddf63a510df", "bc4c66112804b121", "c98bd74e8825a72a"),
+    "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47", "c98bd74e8825a72a"),
     "local8": ("37cb9787984269a7", "97ac007823cea8b1", "5ef0ca19f5e5ec42"),
 }
 
