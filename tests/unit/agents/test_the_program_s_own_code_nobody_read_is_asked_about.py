@@ -664,6 +664,27 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
     def test_a_mark_of_a_cut_is_read_where_a_tool_writes_it(self, change: Any, state: str) -> None:
         assert self._state(_answered("decompile_function", change(self.PSEUDO))) == state
 
+    @pytest.mark.parametrize(
+        ("line", "state"),
+        [
+            ("jmp 0x403000", "listed"),
+            ("e8 00 00 00 00  call 0x403000", "listed"),
+            ("call failed", "in part"),
+            ("retry later", "in part"),
+        ],
+    )
+    def test_one_line_of_a_short_function_proves_its_end_by_its_form(
+        self, line: str, state: str
+    ) -> None:
+        index = program_map([_index(own={BIG: 5}, direct={})])
+
+        listed = functions_listed(index, [_answered("disassemble_function", f"{hex(BIG)}: {line}")])
+
+        assert (BIG in listed.whole, BIG in listed.in_part) == (
+            state == "listed",
+            state == "in part",
+        )
+
     def test_a_body_that_closes_what_it_did_not_open_is_no_whole_one(self) -> None:
         for text in ("  }\n  if (a) {\n    g();\n", "if (a) {\n  g();\n}\n", "g(); }\n{ h();"):
             assert self._state(_answered("decompile_function", text)) == "in part"
@@ -675,6 +696,10 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             "00402004        int32_t rax = sub_403000(arg1)\n00402009        return rax\n"
         )
         assert self._state(_answered("decompile_function", led)) == "listed"
+        by_name = LedgerEntry(
+            id="ev_0003", tool="decompile_function", args={"name": "q"}, output=led
+        )
+        assert self._state(by_name) == "in part"
         assert self._state(_answered("decompile_function", led[:100])) == "in part"
         in_words = "int f(int x)\nThe rest timed out\nTry again\n"
         assert self._state(_answered("decompile_function", in_words)) == "in part"

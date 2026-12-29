@@ -321,6 +321,15 @@ def _asked_for(entry: Any) -> list[tuple[int | None, list[str]]]:
     return found
 
 
+def _leaves(line: ListedLine) -> bool:
+    """Whether a line is an instruction nothing runs on from, whatever it calls."""
+    return (
+        not line.data
+        and _LAST_INSTRUCTION.match(line.text) is not None
+        and _COMES_BACK.match(line.text) is None
+    )
+
+
 def _joined_on(line: ListedLine, at: int, after: int) -> bool:
     """Whether no code stands between a line at ``at`` and the next one shown, at ``after``.
 
@@ -329,8 +338,7 @@ def _joined_on(line: ListedLine, at: int, after: int) -> bool:
     if after - at <= _INSTRUCTION_BYTES:
         return True
     aligned = after % _ALIGNED_TO == 0 and after - at < _INSTRUCTION_BYTES + _ALIGNED_TO
-    ends = _LAST_INSTRUCTION.match(line.text) is not None
-    return aligned and ends and _COMES_BACK.match(line.text) is None
+    return aligned and _leaves(line)
 
 
 class _Text(NamedTuple):
@@ -560,10 +568,12 @@ class _Shown:
         if not all(_joined_on(lines[a], a, b) for a, b in zip(inside, inside[1:], strict=False)):
             return False
         last = lines[inside[-1]]
+        # One line alone may be words behind an address: it proves an end only as a jump or a
+        # return, or with its bytes.
+        if not size or (len(inside) == 1 and not last.size):
+            return _leaves(last) and not (full or text.cut)
+        # Only behind an instruction code can end in may the rest be what pads the function.
         ends = not last.data and not text.cut and _LAST_INSTRUCTION.match(last.text) is not None
-        if not size:
-            return ends and not full and _COMES_BACK.match(last.text) is None
-        # Only behind such an instruction may the rest be what pads the function.
         shown = last.size if 0 < last.size < _WHOLE_BYTES else _INSTRUCTION_BYTES
         return inside[-1] + (_PADDING_BYTES if ends else shown) >= start + size
 
@@ -599,7 +609,7 @@ class _Shown:
         line = self.lines[address]
         if 0 < line.size < _WHOLE_BYTES:
             return address + line.size
-        if line.size or _LAST_INSTRUCTION.match(line.text):
+        if line.size or _leaves(line):
             return address + _INSTRUCTION_BYTES
         return address + 1
 
@@ -680,7 +690,8 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 part = kept.state != reading.MEMBER_WHOLE or not there
             else:
                 part = cut or not there or (not output and bool(page))
-            lines = text if in_range or disassembled else None
+            # Asked for by a name nobody knows, a text is of the functions its lines stand in.
+            lines = text if in_range or disassembled or address is None else None
             if address is None or in_range:
                 shown.add(entry_id, address, lines)
                 continue
