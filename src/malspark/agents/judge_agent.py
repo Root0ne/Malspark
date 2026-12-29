@@ -148,6 +148,7 @@ from malspark.pipeline.events import (
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.index_shown import (
     INDEX_NOT_SHOWN,
+    INDEX_SHOWN_CHARS,
     SHOWN_BY_ROWS_MARK,
     index_ids,
     indexes_shown,
@@ -1926,15 +1927,23 @@ def _indexes_by_rows(
     ledger: Sequence[Any] | None,
     known: Mapping[str, QuestionEvidence],
     above: str,
-) -> list[tuple[str, str]]:
-    """Each function index the ``questions`` cite, with its text by the rows they ask about.
+) -> list[tuple[str, str, str, str]]:
+    """Each long function index the ``questions`` cite, by the rows they ask about.
 
-    A mention holds a claim's sentence and the ids it cites; the evidence line of
-    each claim that names one of the techniques is read too. Never raises: an
-    index not read by its rows says so, and is never shown whole.
+    Its id, the id of the entry that holds its answer, the text the question shows,
+    and that text with the rows that stand in ``above`` already, for the check of
+    what the answer quotes. A mention holds a claim's sentence and the ids it cites;
+    the evidence line of each claim that names one of the techniques is read too.
+    Never raises: an index not read by its rows says so, and is never shown whole.
     """
+    from malspark.schemas.evidence import repeat_holders
+
     cited = [i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids]
-    held = index_ids(ledger or (), cited)
+    held = [
+        i
+        for i in index_ids(ledger or (), cited)
+        if i in known and len(known[i].text) > INDEX_SHOWN_CHARS
+    ]
     if not held:
         return []
     asked = {q.technique_id for q in questions}
@@ -1949,12 +1958,19 @@ def _indexes_by_rows(
     def answer(entry_id: str) -> str:
         return known[entry_id].text if entry_id in known else ""
 
+    shown: dict[str, str] = {}
+    whole: dict[str, str] = {}
     try:
-        shown = indexes_shown(list(ledger or ()), held, answer, said, above=above)
+        entries = list(ledger or ())
+        shown = indexes_shown(entries, held, answer, said, above=above)
+        whole = indexes_shown(entries, held, answer, said) if above else shown
     except Exception as exc:  # noqa: BLE001 — a question without the rows is still asked
         logger.warning("Judge technique question: index rows not read (%s).", type(exc).__name__)
-        shown = {}
-    return [(i, shown.get(i, INDEX_NOT_SHOWN)) for i in held if i in known and known[i].text]
+    holders = repeat_holders(ledger or ())
+    return [
+        (i, holders.get(i, i), said_of := shown.get(i, INDEX_NOT_SHOWN), whole.get(i, said_of))
+        for i in held
+    ]
 
 
 def _as_evidence(value: Any) -> QuestionEvidence:
@@ -6614,11 +6630,13 @@ class JudgeAgent(BudgetMeter):
         entries = {i: known.get(i, QuestionEvidence("")) for i in cited}
         # A function index is shown by the rows of the functions the claims and findings in
         # question name; a row is still checked against its whole answer, and as shown.
-        for i, by_rows in _indexes_by_rows(questions, isr_reports, ledger, known, facts_block):
+        long_indexes = _indexes_by_rows(questions, isr_reports, ledger, known, facts_block)
+        for i, holder, by_rows, checked_text in long_indexes:
             entries[i] = known[i]._replace(text=by_rows, lowered=False, by_rows=True)
-            if i in known_texts:
-                stored = known[i].text if known[i].lowered else known[i].text.lower()
-                known_texts[i] = f"{stored}\n{by_rows}"
+            for held_as in {i, holder} & known_texts.keys():
+                stored = known[held_as].text
+                stored = stored if known[held_as].lowered else stored.lower()
+                known_texts[held_as] = f"{stored}\n{checked_text}"
         cap = self._output_cap().tokens or None
         # The checked techniques take no room from the others: the room is sized
         # without them, and they go in where it has some left (below).

@@ -7,7 +7,8 @@ shown to a model as the pack shows it (``pipeline.index_lines``):
 * where claims cite it, the lines of the functions those claims name, by an
   address in any form the platform reads or by a name, then of the functions
   that refer to a text they quote; where they name none the index knows, the
-  program's own functions, or the first rows where the file states none;
+  program's own functions, or the first rows where the file states none. An
+  index that fits the bound is given as it is stored;
 * where ``read_evidence`` reads it without an offset or a limit, the
   program's own functions and then the other rows, in the pack's order. An
   answer that fits the read's bound is given as it is stored.
@@ -36,6 +37,7 @@ from malspark.pipeline.index_lines import (
     _row_line,
     bounded_text,
     index_head,
+    rows_cut,
 )
 from malspark.schemas.evidence import (
     ENTRY_ID_RE,
@@ -45,6 +47,7 @@ from malspark.schemas.evidence import (
     repeat_holders,
 )
 from malspark.tools import artefact_index
+from malspark.tools.index_answer import left_out_of
 from malspark.utils.answer_fields import listed
 from malspark.utils.marked_cut import marked_cut
 
@@ -78,18 +81,18 @@ _PAGED = "read_evidence with evidence_id {entry}, an offset and a limit gives th
 _BY_TOOL = " and {tool} one function by its address"
 _NAMED_SHOWN = (
     "functions of this index named by the claims that cite it: {named}, shown here: "
-    "{shown}{above}; functions it lists: {rows}; {paged} page by page{tool}, where this turn "
-    "offers {them}"
+    "{shown}{above}; functions it lists: {rows}{cut}; {paged} page by page{tool}, where this "
+    "turn offers {them}"
 )
 _NONE_NAMED = (
     "the claims citing it name no function this index knows; {shown} of the {rows} functions it "
-    "lists are shown here{own}; {paged} page by page{tool}, where this turn offers {them}"
+    "lists are shown here{own}{cut}; {paged} page by page{tool}, where this turn offers {them}"
 )
 _ABOVE = ", standing in the pack above: {n}"
 _OWN_FIRST = ", first {own} of the {all} that are the program's own code"
 _ALL_OWN_FIRST = ", first all {all} that are the program's own code"
 _READ_SHOWN = (
-    "{shown} of the {rows} functions this index lists are shown here{own}, each on a line; "
+    "{shown} of the {rows} functions this index lists are shown here{own}, each on a line{cut}; "
     "read_evidence with evidence_id {entry}, offset 0 and a limit gives the stored answer from "
     "its start, and each page names the offset the next one starts at{tool}"
 )
@@ -105,6 +108,10 @@ _AROUND_A_NAME = ".:!?*()[]{}<>"
 # A name's last part that is no plain word of a sentence: it has a capital inside, a digit
 # or an underscore.
 _CODED_WORD = re.compile(r"\w*(?:[a-z][A-Z]|\d|_)\w*")
+# Digits alone: an address where they spell a known one, or an offset where the word says so.
+_DIGITS = re.compile(r"(?<![\w.])(?:(offset|rva)[ ]{1,4})?(\d{4,16})(?!\w)", re.IGNORECASE)
+# How many names that begin with one word are looked for behind it (``operator new``).
+_OF_ONE_WORD = 200
 
 
 @dataclass
@@ -144,6 +151,15 @@ class _Index:
         """The program's own functions that hold nothing the index lists."""
         rows = {function.address for _row, function in self.own}
         return [self.read.functions[at] for at in self.read.own() if at not in rows]
+
+    @property
+    def cut(self) -> int:
+        """How many rows the entry was kept without."""
+        return left_out_of(self.data).get("rows", 0)
+
+    @property
+    def cut_said(self) -> str:
+        return f"; {rows_cut(self.cut)}" if self.cut else ""
 
 
 def _is_index(entry: Any) -> LedgerEntry | None:
@@ -206,6 +222,14 @@ def _named_in(said: Sequence[str], index: _Index) -> dict[int, None]:
 
     known, base = _known(index.read), index.read.image_base
     names = _names(index)
+    # The names of several words, by the first of them.
+    longer: dict[str, list[str]] = {}
+    for name in names:
+        first = _WORD.match(name)
+        if first is not None and first.end() < len(name):
+            behind = longer.setdefault(first.group(0), [])
+            if len(behind) < _OF_ONE_WORD:
+                behind.append(name)
     found: dict[int, None] = {}
     quoted: dict[str, None] = {}
     for text in said:
@@ -214,8 +238,17 @@ def _named_in(said: Sequence[str], index: _Index) -> dict[int, None]:
                 found[address] = None
             elif 0 <= address < base and address + base in known:
                 found[address + base] = None
-        for word in _WORD.findall(text):
-            for spelling in _spellings(word):
+        for offset, digits in _DIGITS.findall(text):
+            address = int(digits, 16)
+            if address in known:
+                found[address] = None
+            elif offset and address + base in known:
+                found[address + base] = None
+        for at in _WORD.finditer(text):
+            for name in longer.get(at.group(0), ()):
+                if text.startswith(name, at.start()):
+                    found.update(names[name])
+            for spelling in _spellings(at.group(0)):
                 if spelling in names:
                     found.update(names[spelling])
                     break
@@ -224,6 +257,8 @@ def _named_in(said: Sequence[str], index: _Index) -> dict[int, None]:
             if len(quote.strip()) >= _LEAST_QUOTED:
                 quoted[quote] = None
                 quoted[quote.replace("\\\\", "\\")] = None
+    for quote in quoted:
+        found.update(names.get(quote, {}))
     wanted = [q for q in quoted if q not in names]
     if wanted:
         found.update(_referring(wanted, index))
@@ -253,14 +288,20 @@ def _referring(quotes: Sequence[str], index: _Index) -> dict[int, None]:
     return found
 
 
-def _quiet_line(functions: Sequence[int], read: ProgramMap, room: int) -> tuple[str, int]:
-    """The named functions the index lists no artefact of, on one line, and how many it shows."""
+def _quiet_line(
+    functions: Sequence[int], read: ProgramMap, room: int, cut: int = 0
+) -> tuple[str, int]:
+    """The named functions the index has no row of, on one line, and how many it shows.
+
+    Such a function has no artefact, unless the entry was kept without ``cut`` rows."""
     callers: dict[int, int] = {at: 0 for at in functions}
     for callees in read.calls.values():
         for callee in callees:
             if callee in callers:
                 callers[callee] += 1
     lead, shown = "- named, with no artefact of their own: ", 0
+    if cut:
+        lead = f"- named, with no row kept here ({rows_cut(cut)}): "
     line = ""
     for at in functions:
         name = read.name_at(at)
@@ -327,15 +368,16 @@ def _laid_out(
         return marked_cut(f"{index.lead}{said}", max(1, room // _HEAD_SHARE))
 
     left = room - max(len(head(True)), len(head(False))) - 1
-    quiet_line, quiet_shown = _quiet_line(quiet, index.read, min(left, room // _QUIET_SHARE))
+    quiet_room = min(left, room // _QUIET_SHARE)
+    quiet_line, quiet_shown = _quiet_line(quiet, index.read, quiet_room, index.cut)
     left -= len(quiet_line) + 1 if quiet_line else 0
     # The own functions with no row keep the room of their number at least.
-    counted = len(_bare_line(bare, 0)) + 1 if bare else 0
+    counted = len(_bare_line(bare, 0, index.cut)) + 1 if bare else 0
     own_lines = _own_lines(own, index.entry_id, index.labels, max(0, left - counted))
     fresh = [line for line in own_lines if line not in above]
     kept_own, _gone = _fitting(fresh, left - counted)
     left -= sum(len(line) + 1 for line in kept_own)
-    named = _bare_line(bare, left - 1) if bare and left > counted else ""
+    named = _bare_line(bare, left - 1, index.cut) if bare and left > counted else ""
     left -= len(named) + 1 if named else 0
     rows = [_row_line(row, index.entry_id, index.labels, held) for row, held in others]
     fresh_rows = [line for line in rows if line not in above]
@@ -368,6 +410,7 @@ def index_shown(
         return _of_a_text(entry, text, room) or text
     paged = _PAGED.format(entry=entry.id)
     ends = {"paged": paged, "tool": _tool_said(tool), "them": "them" if tool else "it"}
+    ends["cut"] = index.cut_said
     rows = len(index.own) + len(index.others)
     named = _named_in(said, index)
     if named:
@@ -419,7 +462,8 @@ def index_read(
     def closing(shown: int, own_shown: int) -> str:
         told = _own_said(own_shown, index)
         by_tool = f"; {tool} gives one function by its address" if tool else ""
-        return _READ_SHOWN.format(shown=shown, rows=rows, own=told, entry=entry.id, tool=by_tool)
+        ends = {"entry": entry.id, "tool": by_tool, "cut": index.cut_said}
+        return _READ_SHOWN.format(shown=shown, rows=rows, own=told, **ends)
 
     inside = room - len(closing(rows, rows + 1)) - 2
     found, _stand = _laid_out(index, index.own, index.others, inside, bare=index.bare)
@@ -474,7 +518,8 @@ def indexes_shown(
     ``cited`` are lower-cased ids; a repeat is shown as the entry that holds its
     answer. ``texts`` gives the answer of an id, ``said`` are the claims, findings
     and lines of the request: those citing the index, by its id or a repeat's,
-    say which functions are shown. Empty for a request that cites none.
+    say which functions are shown. An index that fits the bound is left out: it is
+    shown as it is stored. Empty for a request that cites none.
     """
     held = {str(getattr(e, "id", "") or "").strip().lower(): e for e in ledger}
     holders = repeat_holders(ledger)
@@ -485,7 +530,7 @@ def indexes_shown(
         holder = holders.get(entry_id, entry_id)
         entry = _is_index(held[holder])
         text = texts(entry_id) if entry is not None else ""
-        if entry is None or not text.strip():
+        if entry is None or len(text) <= INDEX_SHOWN_CHARS:
             continue
         if labels is None or written is None:
             from malspark.pipeline.triage_pack import rule_labels

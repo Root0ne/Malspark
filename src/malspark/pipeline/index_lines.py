@@ -81,6 +81,9 @@ _NO_CALL = "(no call)"
 SERVES_IT_WHOLE = "the analysis server's function_index tool gives this function whole"
 # The line naming the program's own functions that hold nothing the index lists.
 OWN_BARE = "- own functions with no artefact of their own ({n}): "
+# The same where the entry does not keep every row: which of them hold one is then not known.
+OWN_WITHOUT_A_ROW = "- own functions with no row kept here ({n}; {cut}): "
+ROWS_CUT = "{cut:,} {noun} left out of the entry for its byte budget"
 # The line naming the functions that call others, hold nothing the index lists and are called
 # by none it knows: a call through a register, a table or a pointer leads to them, or none.
 HEADS = "- {own}functions with no artefact that no call the index knows reaches ({n}): "
@@ -335,10 +338,18 @@ def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
     return [said, f"{count:,} thread starts and addresses taken, not shown here"]
 
 
-def _bare_line(functions: Sequence[ProgramFunction], room: int | None) -> str:
-    """The own functions with no artefact on one line within ``room``, or counted on it alone."""
+def rows_cut(cut: int) -> str:
+    """How many rows the entry itself was kept without."""
+    return ROWS_CUT.format(cut=cut, noun="row" if cut == 1 else "rows")
+
+
+def _bare_line(functions: Sequence[ProgramFunction], room: int | None, cut: int = 0) -> str:
+    """The own functions with no artefact on one line within ``room``, or counted on it alone.
+
+    ``cut`` rows the entry was kept without: they may be theirs, so none is called bare."""
+    lead = OWN_WITHOUT_A_ROW if cut else OWN_BARE
     group = _Group(
-        OWN_BARE.format(n=f"{len(functions):,}"),
+        lead.format(n=f"{len(functions):,}", cut=rows_cut(cut)),
         [
             hex(one.address)
             + (f" {bounded_text(one.name, NAME_CHARS)}" if one.name else "")
@@ -480,7 +491,7 @@ def index_lines(
     heads = [] if left_out_of(data) else _heads(read, every, starts, own=bool(own))
     if max_chars <= 0:
         led = [_heads_line(heads, read, None, own=bool(own))] if heads else []
-        quiet = [_bare_line(bare, None)] if bare else []
+        quiet = [_bare_line(bare, None, gone)] if bare else []
         own_rows = _own_lines(held_own, entry_id, labels, None)
         return [first, *own_rows, *quiet, *led, *other_rows, *last]
     # The line on them, in its share of the room at most, and in what the head leaves of it.
@@ -490,7 +501,8 @@ def index_lines(
     if own:
         # What stands beside those lines at its longest: they are written whole only where the
         # own functions with no artefact keep their names too.
-        named = max(_bare_line(bare, None), _bare_line(bare, 0), key=len) if bare else ""
+        lines = (_bare_line(bare, None, gone), _bare_line(bare, 0, gone))
+        named = max(lines, key=len) if bare else ""
         of_all = len(held_own) + len(other_rows), len(held_own)
         beside = [
             *led,
@@ -499,7 +511,7 @@ def index_lines(
         ]
         own_rows = _own_lines(held_own, entry_id, labels, free - _chars(beside))
         return _with_own_room(
-            _Rows(entry_id, first, own_rows, bare, led, other_rows, last, not gone),
+            _Rows(entry_id, first, own_rows, bare, led, other_rows, last, gone),
             f"{lead}{index_head(data, entry_id, len(own), shown=False)}",
             left,
             max_chars,
@@ -527,8 +539,8 @@ class _Rows:
     led: list[str]
     others: list[str]
     last: list[str]
-    # Whether the entry keeps every row.
-    whole: bool
+    # How many rows the entry does not keep.
+    cut: int
 
 
 def _chars(lines: Iterable[str]) -> int:
@@ -542,9 +554,10 @@ def _with_own_room(rows: _Rows, bare_head: str, left: int, max_chars: int) -> li
     ``bare_head`` is the head where the room holds no line of an own function."""
 
     def counted(own: int, others: int) -> str:
-        return _rows_left_out(own + others, own, rows.entry_id, kept=rows.whole)
+        return _rows_left_out(own + others, own, rows.entry_id, kept=not rows.cut)
 
-    always = [rows.head, *rows.led, *rows.last, *([_bare_line(rows.bare, 0)] if rows.bare else [])]
+    counted_bare = [_bare_line(rows.bare, 0, rows.cut)] if rows.bare else []
+    always = [rows.head, *rows.led, *rows.last, *counted_bare]
     room = max_chars - _chars(always)
     others, others_gone = _fitting(rows.others, left)
     own, own_gone = _fitting(rows.own, room)
@@ -561,8 +574,8 @@ def _with_own_room(rows: _Rows, bare_head: str, left: int, max_chars: int) -> li
     last = [counted(own_gone, others_gone), *rows.last] if own_gone or others_gone else rows.last
     named = []
     if rows.bare:
-        room += len(_bare_line(rows.bare, 0)) - _chars(own)
-        named = [_bare_line(rows.bare, room)]
+        room += len(counted_bare[0]) - _chars(own)
+        named = [_bare_line(rows.bare, room, rows.cut)]
     head = rows.head if own or named else bare_head
     return [head, *own, *named, *rows.led, *others, *last]
 

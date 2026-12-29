@@ -420,7 +420,9 @@ holds, where, and its texts), the rules matched in it and its callers and
 callees counted. The lines are written whole where together they take at most
 1,500 characters each and fit the pack's room; else each is held to about 1,500
 characters, a text to 160 and a table's text to 60. The program's own functions
-with no artefact follow on one line, by address and size. One more line names
+with no artefact follow on one line, by address and size; where the entry was
+kept without some rows, that line names those with no row in it and says how many
+rows were left out. One more line names
 functions that hold no artefact, call others and that no call the index knows
 reaches (`program_map.heads`), the ones most code is reached through first: how
 many each calls, how many functions are reached only through it and where its address is

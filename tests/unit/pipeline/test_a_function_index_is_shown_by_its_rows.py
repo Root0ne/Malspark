@@ -26,6 +26,7 @@ from malspark.agents.tool_answer_clearing import INDEX_READ_CHARS, read_evidence
 from malspark.pipeline.index_shown import (
     INDEX_SHOWN_CHARS,
     SHOWN_BY_ROWS_MARK,
+    index_read,
     index_shown,
 )
 from malspark.pipeline.triage_pack import INDEX_TOOL, PIPELINE, render_pack
@@ -33,6 +34,7 @@ from malspark.schemas.evidence import LedgerEntry, build_entry, format_entry_id
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from malspark.schemas.stix_models import Bundle
 from malspark.tools.artefact_index import FUNCTION_LISTS_ABSENT, SELF
+from malspark.tools.index_answer import kept_within, left_out_of
 from tests.linear_cost import assert_ratio
 
 BASE = 0x400000
@@ -138,8 +140,20 @@ class TestTheRowsAreThoseTheClaimsName:
             "the routine sub_401230 does it",
             "the routine at offset 0x1230 does it",
             'the routine that refers to "library text 00035" does it',
+            "the routine 401230 does it",
+            "the routine 00401230 does it",
+            "the routine at offset 1230 does it",
         ],
-        ids=["address", "FUN_", "sub_", "offset", "quoted text"],
+        ids=[
+            "address",
+            "FUN_",
+            "sub_",
+            "offset",
+            "quoted text",
+            "digits",
+            "zeros",
+            "offset digits",
+        ],
     )
     def test_each_form_the_platform_reads_finds_the_function(
         self, large: LedgerEntry, said: str
@@ -151,6 +165,37 @@ class TestTheRowsAreThoseTheClaimsName:
         assert _rows(_shown(large, f"The routine {name}, once started, does it.")) == [
             _at(0x800070)
         ]
+
+    def test_a_number_that_is_no_address_names_nothing(self, large: LedgerEntry) -> None:
+        text = _shown(large, "It waits 1230 seconds and writes 401235 bytes in 2026")
+        assert "name no function this index knows" in text
+
+    @pytest.mark.parametrize("name", ["operator new", "main.Map[go.shape.int,go.shape.string]"])
+    @pytest.mark.parametrize("mark", ["", "`", '"'])
+    def test_a_name_of_several_words_finds_it(self, name: str, mark: str) -> None:
+        data = _data(2_500)
+        data["function_names"][_at(0x800070)] = name
+        text = _shown(_entry(data), f"The routine {mark}{name}{mark} takes the memory.")
+        assert _rows(text) == [_at(0x800070)]
+
+    def test_a_row_the_entry_was_kept_without_is_not_called_empty(self) -> None:
+        whole = _data(500, own=2_000)
+        kept = kept_within(whole, 200_000)
+        assert kept is not None
+        cut = left_out_of(kept)["rows"]
+        entry, held = _entry(kept), {row["function"] for row in kept["rows"]}
+        gone = next(at for at in kept["own_functions"] if at not in held)
+        said = f"{cut:,} rows left out of the entry for its byte budget"
+        question = _shown(entry, f"{gone} does it")
+        assert f"\n- named, with no row kept here ({said}): {gone} " in question
+        assert f"functions it lists: {len(kept['rows'])}; {said}; " in question
+        for text in (_shown(entry, "It does it"), index_read(entry, entry.output, room=60_000)):
+            assert text is not None and "\n- own functions with no row kept here (" in text
+            assert text.split("\n")[-1].count(said) == 1
+        pack = render_pack([entry], 0)
+        assert said in pack
+        for text in (question, pack):
+            assert "no artefact of their own" not in text
 
     def test_a_named_function_with_no_row_is_named_with_its_calls(self, large: LedgerEntry) -> None:
         text = _shown(large, "0x400900 starts it")
@@ -231,11 +276,18 @@ class _Llm:
         return SimpleNamespace(content=self.answer)
 
 
-def _question(ledger: list[LedgerEntry], claim: ClaimEvidence, row: str = "") -> tuple[Any, str]:
+def _question(
+    ledger: list[LedgerEntry],
+    claim: ClaimEvidence,
+    row: str = "",
+    *,
+    cited: str = INDEX_ID,
+    **more: Any,
+) -> tuple[Any, str]:
     from malspark.agents.judge_agent import JudgeAgent
 
     said = {"id": TECHNIQUE, "decision": "keep", "reason": "the code does it"}
-    llm = _Llm([{**said, "evidence_id": INDEX_ID, "row": row}])
+    llm = _Llm([{**said, "evidence_id": cited, "row": row}])
     review = asyncio.run(
         JudgeAgent(llm=llm).decide_techniques(  # type: ignore[arg-type]
             _bundle(),
@@ -243,6 +295,7 @@ def _question(ledger: list[LedgerEntry], claim: ClaimEvidence, row: str = "") ->
             reports={"reverser": "r"},
             evidence_texts=question_evidence(ledger, SimpleNamespace(text_for=lambda _id: "")),
             ledger=ledger,
+            **more,
         )
     )
     return review, llm.sent
@@ -279,6 +332,26 @@ class TestTheTechniqueQuestion:
             notes.append(review.decisions[0].check_finding)
         held, unheld = ("not found there" in note for note in notes)
         assert (held, unheld) == (False, True)
+
+    def test_an_index_that_fits_the_bound_stands_as_it_is_stored(self) -> None:
+        small = _entry(_data(20, own=3))
+        assert len(small.output) <= INDEX_SHOWN_CHARS
+        _review, sent = _question([small], _claim("0x401000 deletes the file"))
+        assert SHOWN_BY_ROWS_MARK not in sent
+        assert all(json.dumps(row["callers"]) in sent for row in _data(20, own=3)["rows"])
+        assert sent.count("library text") == 20
+
+    def test_a_row_that_stands_in_the_pack_above_may_be_quoted(self, large: LedgerEntry) -> None:
+        pack = render_pack([large], 0)
+        row = next(line for line in pack.split("\n") if line.startswith("- 0xc00020"))
+        again = large.model_copy(
+            update={"id": "ev_0009", "seq": 9, "output": "", "repeated_of": INDEX_ID}
+        )
+        for ledger, cited in (([large], INDEX_ID), ([large, again], "ev_0009")):
+            claim = _claim("0xc00020 deletes the file", f"[{cited}]")
+            review, sent = _question(ledger, claim, row, cited=cited, facts_block=pack)
+            assert "standing in the pack above: 1" in sent
+            assert "not found there" not in review.decisions[0].check_finding
 
 
 class TestTheTurnsAfterTheLoop:
