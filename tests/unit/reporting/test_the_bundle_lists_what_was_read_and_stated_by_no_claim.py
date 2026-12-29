@@ -79,6 +79,7 @@ def test_the_bundle_says_the_counts_and_the_open_and_declined_items() -> None:
 def test_an_item_closed_in_part_says_how_much_of_it() -> None:
     row = {"item": "A", "kind": "sandbox", "what": "81 command line(s) of stopper.exe"}
     row |= {"count": 81, "closed": 1, "outcome": "a claim states it", "entries": ["ev_0005"]}
+    row |= {"reason": "the rest is alike"}
     record = {**RECORD, "questions": [{"asked": 1, "items": [row]}]}
 
     (part,) = [
@@ -87,7 +88,7 @@ def test_an_item_closed_in_part_says_how_much_of_it() -> None:
         if LOOKS_TITLE in p
     ]
     assert "1 closed by a claim or an entry (1 of them in part), 0 declined, 0 open" in part
-    assert "1 of 81 stated by a claim" in part
+    assert "1 of 81 stated by a claim (the rest is alike)" in part
 
 
 def test_the_analyst_report_says_nothing_of_it() -> None:

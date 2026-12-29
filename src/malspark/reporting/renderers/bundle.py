@@ -154,10 +154,10 @@ def _partly(row: Mapping[str, Any]) -> bool:
 
 
 def _outcome(row: Mapping[str, Any]) -> str:
+    reason = f" ({row['reason']})" if row.get("reason") else ""
     if _partly(row):
         done = "stated by a claim" if row.get("kind") in ("texts", "sandbox") else "opened"
-        return f": {row['closed']} of {row['count']} {done}"
-    reason = f" ({row['reason']})" if row.get("reason") else ""
+        return f": {row['closed']} of {row['count']} {done}{reason}"
     return f": {row.get('outcome') or 'open'}{reason}"
 
 

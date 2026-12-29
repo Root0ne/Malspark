@@ -837,13 +837,14 @@ class TestWhatAnAnswerSays:
         assert (row["outcome"], row["reason"]) == ("declined", "only a banner")
 
     def test_a_claim_that_states_one_value_of_many_says_how_many(self) -> None:
-        analyst = _Analyst([_block(3, f"The text says '{LETTER}'.", "ev_0004")], [OWN[1]])
+        said = _block(3, f"The text says '{LETTER}'.", "ev_0004")
+        analyst = _Analyst([f"{said}A: declined: the other is help text\n"], [OWN[1]])
 
         analyst.turn(FIRST)
 
         row = analyst.record["questions"][0]["items"][0]
         assert (row["closed"], row["count"]) == (1, 2)
-        assert row["quoted"] == [f'"{SERVICE}"']
+        assert row["quoted"] == [f'"{SERVICE}"'] and row["reason"] == "the other is help text"
 
 
 @pytest.mark.usefixtures("tools")

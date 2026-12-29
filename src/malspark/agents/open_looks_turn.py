@@ -512,11 +512,12 @@ class LooksTurn:
             row["quoted"] = [quoted(value) for value in (still or look.values)[:2]]
         else:
             closed, how = [v for v in look.values if int(v, 16) in read], OPENED
+        if item.letter in self._reasons:
+            # Kept beside a claim too: it may speak of the values the claim leaves out.
+            row["reason"] = self._reasons[item.letter]
         if closed:
             return {**row, "outcome": how, "closed": len(closed)}
-        if item.letter in self._reasons:
-            return {**row, "outcome": DECLINED, "reason": self._reasons[item.letter]}
-        return {**row, "outcome": OPEN}
+        return {**row, "outcome": DECLINED if "reason" in row else OPEN}
 
     def record(self) -> dict[str, Any]:
         """What the job holds of the list and of the dropped values, or ``{}`` for nothing."""
