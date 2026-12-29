@@ -28,6 +28,7 @@ from malspark.core.logger import logger
 
 __all__ = [
     "READING_CHARS",
+    "WHOLE_CHARS",
     "WHOLE_REPORT",
     "for_the_input",
     "handed_short",
@@ -39,9 +40,12 @@ __all__ = [
 
 # The source that is the whole document.
 WHOLE_REPORT = "sandbox.full"
-# What a person would still read through: a document this long always goes
-# whole, whatever the window, and a short form is never longer.
+# What a person would still read through: a short form is never longer.
 READING_CHARS = 100_000
+# The longest document that goes whole, whatever the window: it stands in every
+# request of its agent. Up to here a short form and the tools it binds would
+# take nearly as much.
+WHOLE_CHARS = 150_000
 # The roles that bind the job's sandbox tools (``ToolRef(kind="sandbox")``):
 # the ones built from their definition, and the analysts that attach their own.
 _BINDING_ROLES = frozenset({*PROMPT_ROLES, "static", "dynamic", "network"})
@@ -68,23 +72,11 @@ def _configured(container: Any) -> int | None:
 def sandbox_document_room(container: Any) -> tuple[int, int]:
     """``(whole, short)``: the longest document that goes whole, and the most a short form takes.
 
-    The operator's number is both. Derived, a document goes whole within the
-    room the triage pack's text has (``context_window.upstream_block_chars``),
-    and always within :data:`READING_CHARS`, which is what a short form takes.
+    The operator's number is both; without one they are :data:`WHOLE_CHARS`
+    and :data:`READING_CHARS`.
     """
-    from malspark.llm.context_window import upstream_block_chars
-
     configured = _configured(container)
-    if configured is not None:
-        return configured, configured
-    try:
-        budget = container.get_context_budget()
-    except Exception as exc:  # noqa: BLE001 — no window is the documented fallback
-        logger.debug("sandbox document: no context budget (%s)", exc)
-        budget = None
-    upstream = getattr(container.config.reporting, "upstream_findings_max_chars", 0)
-    pack, _how = upstream_block_chars(upstream if isinstance(upstream, int) else 0, budget)
-    return max(pack, READING_CHARS), READING_CHARS
+    return (WHOLE_CHARS, READING_CHARS) if configured is None else (configured, configured)
 
 
 def _answer_chars(container: Any) -> int:
@@ -127,18 +119,16 @@ def _written(container: Any) -> ShortForm | None:
     configured = _configured(container)
     if configured != 0 and observed_report(report) is not None:
         chars = len(compact(report))
-        # No window is asked for a document that goes whole on every one.
-        if chars > (READING_CHARS if configured is None else configured):
-            whole, short = sandbox_document_room(container)
-            if chars > whole:
-                written = short_form(
-                    report, normalised_by_of(container), short, _answer_chars(container)
-                )
-                logger.info(
-                    "The sandbox report of %d characters is handed in short form, %d characters.",
-                    chars,
-                    len(written.text),
-                )
+        whole, short = sandbox_document_room(container)
+        if chars > whole:
+            written = short_form(
+                report, normalised_by_of(container), short, _answer_chars(container)
+            )
+            logger.info(
+                "The sandbox report of %d characters is handed in short form, %d characters.",
+                chars,
+                len(written.text),
+            )
     container._sandbox_short_form = (report, written)
     return written
 

@@ -252,9 +252,9 @@ ANNOTATIONS: dict[str, Annotation] = {
         "title": "Max characters of the sandbox report",
         "description": (
             "How long a sandbox report an agent that reads all of it is handed whole. "
-            "Empty, the default, derives it from the context window as the triage pack's "
-            "room is, and never takes less than 100,000 characters. A longer report goes "
-            "in short form, of at most 100,000 characters: its small parts whole, its "
+            "Empty, the default, is 150,000 characters, whatever the model's context "
+            "window is, since the report stands in every request of that agent. A longer "
+            "report goes in short form, of at most 100,000 characters: its small parts whole, its "
             "large ones counted, with the rows unlike the others and the first of those "
             "alike, and the agent is given the sandbox tools that read the rest. A number "
             "set here is the limit for both (a short form still takes the few thousand "

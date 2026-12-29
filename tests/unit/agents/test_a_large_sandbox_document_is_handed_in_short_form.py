@@ -19,6 +19,7 @@ from malspark.agents.composition import resolve_agent
 from malspark.agents.prompt_fragments import SANDBOX_FAMILY, stamp_source
 from malspark.agents.sandbox_input import (
     READING_CHARS,
+    WHOLE_CHARS,
     handed_short,
     only_for_the_input,
     sandbox_document_room,
@@ -146,19 +147,16 @@ class TestWithinTheRoom:
         assert _handed(container)[-1] == json.dumps(report, separators=(",", ":"))
         assert not any(name.startswith("sandbox_") for name in _names(container))
 
-    def test_a_document_of_reading_length_goes_whole_on_every_window(self) -> None:
-        report = _report(dropped=_dropped(130))
-        assert 60_000 < len(compact(report)) <= READING_CHARS
+    def test_the_same_document_goes_whole_on_every_window(self) -> None:
+        within, beyond = _report(dropped=_dropped(220)), _report(dropped=_dropped(300))
+        assert READING_CHARS < len(compact(within)) <= WHOLE_CHARS < len(compact(beyond))
         for window in (None, 8_192, 128_000, 1_000_000):
-            assert _handed(_container(report, window=window))[-1] == compact(report)
+            assert _handed(_container(within, window=window))[-1] == compact(within)
+            assert SHORT_FORM_KEY in json.loads(_handed(_container(beyond, window=window))[-1])
 
-    def test_the_derived_room_is_at_least_the_packs(self) -> None:
-        from malspark.llm.context_window import upstream_block_chars
-
-        container = _container(_large())
-        whole, short = sandbox_document_room(container)
-        assert whole >= upstream_block_chars(0, container.get_context_budget())[0]
-        assert short == READING_CHARS
+    def test_a_number_set_is_the_limit_for_both(self) -> None:
+        assert sandbox_document_room(_container(_large())) == (WHOLE_CHARS, READING_CHARS)
+        assert sandbox_document_room(_container(_large(), room=40_000)) == (40_000, 40_000)
 
     @pytest.mark.parametrize(
         "over",

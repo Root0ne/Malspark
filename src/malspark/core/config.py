@@ -1122,9 +1122,8 @@ class ChunkingConfig(BaseModel):
     overlap_tokens: Annotated[int, Field(ge=0)] = 200
 
     # Characters of the sandbox report an agent that reads all of it
-    # (``sandbox.full``) is handed. ``None``, the default, derives it: the room
-    # the triage pack's text has, never under 100,000 characters
-    # (``agents.sandbox_input``). A longer report goes in short form, its large
+    # (``sandbox.full``) is handed. ``None``, the default, is 150,000 on every
+    # window (``agents.sandbox_input``). A longer report goes in short form, its large
     # parts counted with their telling rows, and the agent then holds the
     # sandbox tools that read the rest. 0 hands every report whole.
     max_sandbox_document_chars: Annotated[int, Field(ge=0)] | None = None
