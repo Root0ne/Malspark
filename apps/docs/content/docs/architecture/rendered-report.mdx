@@ -63,6 +63,33 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   regions under "Memory regions dumped", with the process each was dumped from.
   The payloads and dropped files list the files alone. Where the sandbox's report settles it, a row says
   whether its process is in the sample's process tree or outside it.
+* **What a further detonation ran is printed.** Where the report holds further
+  detonations, §6 of the evidence bundle and of the single-file report prints
+  each one's processes by image (the sample's process tree first, then the
+  others) with every different command line and how often it was recorded, and
+  the files, registry entries, mutexes and digests its signatures name with the
+  processes. More than eight lines that differ only in numbers or paths are one
+  line with two of them and a count; lines that differ in a switch or a name
+  are never joined, and nor are quoted programs followed by words. A sandbox can
+  run the file in several tasks and pass the launch arguments in some of them
+  only: the processes stand under "Launched with" for the tasks the record says
+  ran with the arguments (`launch_by_task`), under "Requested with" where it
+  does not say, and apart for the tasks that ran without them. The analyst
+  report's functionality section prints one line per kind of command of the
+  sample's process tree for the first of these groups, at most 40 over all
+  further detonations, counts the other tasks in a sentence, and links to the
+  bundle. A command that the line of the command that started it names whole is
+  left out of that table and counted under it
+  (`reporting.further_detonations`, `renderers/detonation_parts.py`). Every
+  bound says how much it left out and which entries hold it. Techniques,
+  indicators and rules do not read this printing.
+* **The program's own functions have a table.** Where the function index states
+  which functions the file's own function table places in the program's own
+  code, §7 of the bundle lists them (`own_functions`: address, name, size, how
+  many functions and names each calls, its texts quoted) and the tables of texts
+  they refer to, and says first that they were read from the file and not
+  observed. The analyst report gives their number in one sentence. An index that
+  states none prints nothing.
 * **A degraded run's first screen is one sentence.** The header builds it from
   the stage and agent records — the failed-analyst list, each analyst's
   recorded skip reason or no-data flag, its claim count — and the sandbox's

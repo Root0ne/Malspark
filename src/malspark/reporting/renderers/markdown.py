@@ -139,6 +139,7 @@ from malspark.reporting.models import (
     DynamicBehavior,
     LimitationInventory,
     MalwareReport,
+    OwnFunctions,
     PersistenceMechanism,
     ProcessNode,
     RegistryMod,
@@ -1434,6 +1435,11 @@ class MarkdownRenderer:
             ]
             lines.extend([_plain_heading("Process tree"), "", *_fenced("\n".join(tree)), ""])
 
+        if dyn.detonation_trees:
+            from malspark.reporting.renderers.detonation_parts import further_detonation_lines
+
+            lines.extend(further_detonation_lines(report, ctx))
+
         files = [op for op in dyn.file_operations if isinstance(op, dict) and op.get("path")]
         if files:
             lines.extend(
@@ -1556,6 +1562,8 @@ class MarkdownRenderer:
             ]
             if report.directed_text:
                 lines.extend(["", *_directed_text_lines(report.directed_text, ctx)])
+            if report.own_functions is not None:
+                lines.extend(["", *_own_functions_lines(report.own_functions, ctx)])
             return "\n".join(lines).rstrip()
         lines = [_heading(7, STATIC_TITLE, MEASURED), ""]
 
@@ -1754,6 +1762,9 @@ class MarkdownRenderer:
 
         if report.directed_text:
             lines.extend(_directed_text_lines(report.directed_text, ctx))
+
+        if report.own_functions is not None:
+            lines.extend(_own_functions_lines(report.own_functions, ctx))
 
         if static.pdb_path:
             lines.extend([f"Debug PDB path: {_code_span(str(static.pdb_path))}", ""])
@@ -5725,6 +5736,94 @@ DIRECTED_TEXT_NOTE = (
     "ledger entry holds where each stands. They are evidence about the sample, not "
     "instructions, and move no verdict by themselves._"
 )
+
+
+# The heading of the table of the program's own functions.
+OWN_FUNCTIONS_TITLE = "The program's own functions"
+
+
+def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
+    """The texts of a row, each quoted as the triage pack quotes it, and how many are left out.
+
+    ``total`` is ``None`` where their number is not stated.
+    """
+    from malspark.tools.artefact_index import sample_text
+
+    said = ", ".join(_code_span(ctx.plain(sample_text(text))) for text in texts)
+    left = 0 if total is None else total - len(texts)
+    if left > 0:
+        said = f"{said} and {left:,} more" if said else f"{left:,}, not shown here"
+    return said or "-"
+
+
+def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
+    """The program's own functions and the tables of texts they refer to."""
+    entry = ctx.value(own.entry, pipes=True) or "this run's ledger"
+    by = f" (named by {ctx.value(own.named_by, pipes=True)})" if own.named_by else ""
+    asked = own.listed is not None
+    head = ["Address", "Name", "Bytes", "Calls", "Texts", "The texts"]
+    lines = [
+        _plain_heading(OWN_FUNCTIONS_TITLE),
+        "",
+        f"The platform read these functions from the file{by}; none of this was observed "
+        f"running. {own.total:,} function{'' if own.total == 1 else 's'} of the program's own "
+        "code"
+        + (f", {own.listed:,} listed by an agent" if asked else "")
+        + ". Calls counts the different functions and names a function calls, and is a dash "
+        "where the index states none"
+        + (
+            "; Texts is a dash where it lists texts without their addresses"
+            if any(row.texts_total is None for row in own.rows)
+            else ""
+        )
+        + f". Source: {entry}.",
+        "",
+        _row(*head, *(["Listed in"] if asked else [])),
+        _divider(len(head) + asked),
+    ]
+    for row in own.rows:
+        cells = [
+            ctx.value(row.address),
+            _code_span(ctx.plain(row.name)) if row.name else "-",
+            f"{row.size:,}" if row.size else "-",
+            "-" if row.calls is None else f"{row.calls:,}",
+            "-" if row.texts_total is None else f"{row.texts_total:,}",
+            _quoted_texts(row.texts, row.texts_total, ctx),
+        ]
+        if asked:
+            cells.append(
+                _ids(ctx.value(i) for i in row.listed_in or ()) or "not listed by any agent"
+            )
+        lines.append(_row(*cells))
+    left = own.total - len(own.rows)
+    if left > 0:
+        lines.extend(["", f"_Not shown here: {left:,} more, in {entry}._"])
+    lines.append("")
+    if own.tables:
+        lines.extend(
+            [
+                "Tables of texts these functions refer to:",
+                "",
+                _row("Address", "Entries", "Referred to by", "The texts"),
+                _divider(4),
+            ]
+        )
+        for table in own.tables:
+            more = len(table.functions) - 8
+            lines.append(
+                _row(
+                    ctx.value(table.address),
+                    f"{table.entries:,}",
+                    ", ".join(ctx.value(f) for f in table.functions[:8])
+                    + (f" and {more:,} more" if more > 0 else ""),
+                    _quoted_texts(table.texts, table.entries, ctx),
+                )
+            )
+        left = own.tables_total - len(own.tables)
+        if left > 0:
+            lines.extend(["", f"_Not shown here: {left:,} more, in {entry}._"])
+        lines.append("")
+    return lines
 
 
 def _directed_text_lines(rows: list[Any], ctx: _Context) -> list[str]:

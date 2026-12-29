@@ -1523,6 +1523,57 @@ class DetectionRule(BaseModel):
     )
 
 
+class OwnFunction(BaseModel):
+    """One function of the program's own code, as the run's function index states it.
+
+    ``calls`` is ``None`` where the index lists nothing of what it calls;
+    ``texts`` holds the first of its ``texts_total`` texts, each the sample's
+    own, and the total is ``None`` where the index lists texts of it without
+    their addresses; ``listed_in`` the entries that hold its code, ``None`` where the
+    report did not ask who read it.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    address: str
+    name: str = ""
+    size: int = 0
+    calls: int | None = None
+    texts: list[str] = Field(default_factory=list)
+    texts_total: int | None = 0
+    listed_in: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+
+
+class OwnTextTable(BaseModel):
+    """A table of texts the program's own functions refer to, and which of them do."""
+
+    model_config = _STRICT_CONFIG
+
+    address: str
+    entries: int = 0
+    functions: list[str] = Field(default_factory=list)
+    texts: list[str] = Field(default_factory=list)
+
+
+class OwnFunctions(BaseModel):
+    """The functions the file's own function table places in the program's own code.
+
+    Read from the file, not observed (``reporting.program_functions``).
+    ``total`` and ``tables_total`` count what ``entry`` states; ``listed`` how
+    many of the functions an agent had listed, ``None`` where not asked.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    entry: str = ""
+    named_by: str = ""
+    total: int = 0
+    listed: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    rows: list[OwnFunction] = Field(default_factory=list)
+    tables: list[OwnTextTable] = Field(default_factory=list)
+    tables_total: int = 0
+
+
 class DraftNotBuilt(BaseModel):
     """A rule format the run drafted nothing in, and why (``detection_signatures``).
 
@@ -2856,6 +2907,20 @@ class MalwareReport(BaseModel):
     # dump when empty, so a report stored before the record dumps as it did.
     drafts_not_built: list[DraftNotBuilt] = Field(
         default_factory=list, exclude_if=lambda value: not value
+    )
+
+    # The program's own functions, where the run's function index states them.
+    # ``None``, and left out of the dump, where it states none and on a report
+    # stored before the field existed.
+    own_functions: OwnFunctions | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    # How each task of a further detonation ran the sample, by the detonation's
+    # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and
+    # ``UNSETTLED``, as the platform's reads of it state them. Printing reads
+    # it. Empty, and left out of the dump, where no read states it and on a
+    # report stored before the field existed.
+    launch_by_task: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
     )
 
     # --- Pipeline observability ---
