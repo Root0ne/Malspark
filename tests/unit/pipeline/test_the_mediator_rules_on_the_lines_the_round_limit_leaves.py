@@ -249,6 +249,41 @@ class TestTheRulingsAreWrittenOntoTheClaims:
             for s in out.sentences
         )
 
+    @pytest.mark.parametrize(
+        "elsewhere",
+        ["lists 1482 files at ev_0031", "says the table holds 1482 names at ev_0031"],
+        ids=["a value", "four words"],
+    )
+    def test_a_claim_reached_only_through_a_range_is_held_to_the_range_s_own_clause(
+        self, elsewhere: str
+    ) -> None:
+        # The rest of the line speaks of another claim: what it shares with one of the range
+        # says nothing of that one.
+        def _isr(name: str, *claims: tuple[str, str]) -> AgentISR:
+            rows = [ClaimEvidence(claim=c, evidence_ref=e, confidence=0.8) for c, e in claims]
+            return AgentISR(agent_id=name, domain=name, claims=rows)
+
+        isrs = {
+            "static": _isr(
+                "static",
+                ("No child process is started.", "[ev_0002]"),
+                ("The table holds 1482 names.", "[ev_0003]"),
+                ("It starts no process.", "[ev_0005]"),
+            ),
+            "dynamic": _isr("dynamic", ("The run lists 1482 files.", "[ev_0031]")),
+        }
+        line = (
+            "[analysts: STATIC ANALYST, DYNAMIC ANALYST] STATIC claims 1-3 deny a child process "
+            f"at ev_0002; DYNAMIC claim 1 {elsewhere}. [blocking: they conflict.]"
+        )
+
+        out = mark_claims([line], {1: Ruling(1, True, "r")}, isrs, ["static", "dynamic"], 5)
+
+        noted = [bool(c.limit_rulings) for c in out.isrs["static"].claims]
+        assert noted == [True, False, False]
+        assert out.isrs["dynamic"].claims[0].limit_rulings
+        assert any("claim 2 (" in s and "is not written onto it" in s for s in out.sentences)
+
     def test_both_sides_of_a_line_carry_the_same_neutral_note(self) -> None:
         # The review's probe: a two-sided line names the claim it supports
         # too; the note never says the ruling is against it.

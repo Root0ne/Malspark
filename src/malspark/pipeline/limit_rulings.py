@@ -14,10 +14,11 @@ held and no analyst is called.
 
 Each ruling is written onto the claims the line names, read as the revision
 merge reads them (``debate_facts.claims_named_by_lines``), and only onto a
-claim the line speaks to by the merge's own test
-(``revision_merge.anchored_lines``: a shared ledger id or value, or four
-consecutive words of the claim quoted) or by a shared ledger id or address
-(with the reference's own clause, for a claim a range reaches), as a note the
+claim the line speaks to: by its number, one that anchors the line by the
+merge's own test (``revision_merge.anchored_lines``: a shared ledger id or
+value, or four consecutive words of the claim quoted) or shares a ledger id or
+an address with it; only through a range or a list, one that shares a ledger
+id or an address with that reference's own clause. The ruling is a note the
 claim carries to the judge's summary, the transcript and the report
 (``ClaimEvidence.limit_rulings``, ``isr_models.carried_note``). The claim
 itself stands as its analyst wrote it: a ruling never removes a value, and a
@@ -292,15 +293,16 @@ def mark_claims(
 
     ``lines`` are the mediation's lines, as ``(number, line)`` or numbered
     from 1 as the block listed them; only the blocking ones are read
-    (:func:`numbered_blocking`), each by its own number. A claim is marked
-    only when it anchors the line as the merge reads it
-    (``revision_merge.anchored_lines``: a line may contest what a claim says
-    by an entry the claim never cites), or shares a ledger id or an address
-    with what names it: the line, or, for a claim the line reaches only
-    through a range or a list, that reference's own clause. A claim number
-    the mediator gave from another numbering than the answer in force, whose
-    claim is about something else, is so not marked; it is stated. A
-    reference that names no claim marks none and is stated.
+    (:func:`numbered_blocking`), each by its own number. A claim the line
+    names by its number is marked only when it anchors the line as the merge
+    reads it (``revision_merge.anchored_lines``: a line may contest what a
+    claim says by an entry the claim never cites), or shares a ledger id or
+    an address with the line; one the line reaches only through a range or a
+    list, only when it shares a ledger id or an address with that reference's
+    own clause, since the rest of the line speaks of other claims. A claim
+    that shares nothing is not marked, and it is stated; a number the mediator
+    gave from another numbering than the answer in force is found out only so.
+    A reference that names no claim marks none and is stated.
     ``isr_reports`` is not changed: the marked answers are copies.
     """
     r = int(mediation_round)
@@ -379,9 +381,11 @@ def mark_claims(
                 if ruling is None:
                     continue
                 # The tokens the reference speaks with: its own clause for a
-                # range or a list, the whole line for a number it names.
+                # range or a list, the whole line for a number it names. The merge's
+                # anchors read the whole line, so they count for the second alone.
                 spoken = reaching[line].tokens if line in reaching else line_tokens(by_number[line])
-                if block.number not in anchored.get(line, ()) and not spoken & _block_tokens(block):
+                speaks = line not in reaching and block.number in anchored.get(line, ())
+                if not speaks and not spoken & _block_tokens(block):
                     quoted = _quoted_line(block.sentence)
                     reference = (
                         reaching[line].reference if line in reaching else f"claim {block.number}"
