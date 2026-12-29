@@ -331,6 +331,7 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
     """Every form in which an answer to a call for a whole function is not all of it."""
 
     PSEUDO = "void f(void)\n{\n  a = 1;\n  if (a) {\n    g();\n  }\n  return;\n}\n"
+    LED = "00402000  int f(int x)\n00402004      a = 1\n00402009      return a\n"
 
     def _state(self, *entries: LedgerEntry, at: int = BIG) -> str:
         listed = functions_listed(program_map([_index()]), entries)
@@ -382,8 +383,8 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         assert page(self.PSEUDO, page_size=8) == "listed"
         assert page(self.PSEUDO, page_size=500, cursor="") == "listed"
         assert page("a = 1;\nb = 2;\n", max_lines=2) == "in part"
-        assert page("int f(int x)\n    a = 1\n    return a\n", max_lines=3) == "in part"
-        assert page("int f(int x)\n    a = 1\n    return a\n", max_lines=30) == "listed"
+        assert page(self.LED, max_lines=3) == "in part"
+        assert page(self.LED, max_lines=30) == "listed"
         assert page(self.PSEUDO, cursor="abc") == "in part"
 
     def test_pages_that_run_on_from_each_other_to_the_end_are_the_whole_listing(self) -> None:
@@ -472,7 +473,6 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         at = UNNAMED
         for tool, text in (
             ("acme_disassemble_function", _asm(at, *["mov eax, ebx"] * 8, "ret")),
-            ("acme_decompile_function", "int f(int x)\n    a = 1\n    return a"),
             ("acme_decompile_function", self.PSEUDO),
         ):
             assert self._state(_answered(tool, f"{text}\n{last}\n", at), at=at) == state
@@ -703,6 +703,95 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         assert self._state(_answered("decompile_function", led[:100])) == "in part"
         in_words = "int f(int x)\nThe rest timed out\nTry again\n"
         assert self._state(_answered("decompile_function", in_words)) == "in part"
+        assert (
+            self._state(_answered("decompile_function", self.LED + "The rest: f(x)\n")) == "in part"
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Callees of main (2):\n  FUN_00403000()\n  FUN_00404000()\n",
+            "Function main (0x402000)\n  calls: CreateFileW(), ReadFile()\n  returns: int (4)\n",
+            "Decompiler error (timeout)\n  retry for 0x402000 (30 s)\n  waited while busy (60 s)\n",
+            "00402000 main (2 callees)\n00403000   FUN_00403000()\n00404000   FUN_00404000()\n",
+            "00403000 f (int x)\n00402004   a = 1\n00402008   return a\n",
+            "int f(int x)\n    a = 1\n    return a\n",
+        ],
+    )
+    def test_without_braces_only_the_function_s_addresses_make_a_text_its_body(
+        self, text: str
+    ) -> None:
+        for said in (text, json.dumps(text)):
+            assert self._state(_answered("decompile_function", said)) == "in part"
+
+    @pytest.mark.parametrize(
+        ("text", "state"),
+        [
+            ("void f(void)\n{\n  // decompilation failed: timeout\n}\n", "in part"),
+            ("void f(void)\n{\n  /* the rest is not shown */\n}\n", "in part"),
+            ("{'error': 'timeout while reading; retry'}", "in part"),
+            ('result (json): {"error": "x"; }', "in part"),
+            ("void f(void)\n{\n}\n", "listed"),
+            ("func f(a int) int {\n\treturn a\n}\n", "listed"),
+            ("{\n  if (a) { b(); }\n}\n", "listed"),
+        ],
+    )
+    def test_braces_are_a_body_only_with_code_or_nothing_between_them(
+        self, text: str, state: str
+    ) -> None:
+        assert self._state(_answered("decompile_function", text)) == state
+
+    @pytest.mark.parametrize(
+        ("said", "state"),
+        [
+            ({"error": "timed out in a callee"}, "in part"),
+            ({"partial": True}, "in part"),
+            ({"complete": False}, "in part"),
+            ({"success": False}, "in part"),
+            ({"timedOut": True}, "in part"),
+            ({"status": "timed out"}, "in part"),
+            ({"meta": {"hasMore": True}}, "in part"),
+            ({"total_lines": 90, "line_count": 4}, "in part"),
+            ({"total": 90, "count": 4}, "in part"),
+            ({"error": None, "partial": False, "success": True, "status": "ok"}, "listed"),
+            ({"total_lines": 8, "line_count": 8}, "listed"),
+            ({"total_functions": 90, "line_count": 8}, "listed"),
+        ],
+    )
+    def test_a_document_that_says_it_is_no_whole_answer_is_believed(
+        self, said: dict[str, Any], state: str
+    ) -> None:
+        for key in ("code", "hlil"):
+            answer = json.dumps({key: self.PSEUDO, **said})
+            assert self._state(_answered("decompile_function", answer)) == state
+
+    def test_a_row_without_its_bytes_shows_its_instruction(self) -> None:
+        rows = [
+            {"address": hex(SMALL + 4 * n), "opcode": "", "disp": line}
+            for n, line in enumerate(["mov eax, ebx"] * 15 + ["ret"])
+        ]
+
+        entry = _answered("acme_disassemble_function", json.dumps(rows), SMALL)
+
+        assert self._state(entry, at=SMALL) == "listed"
+        assert self._state(_answered("disassemble", '[{"opcode": "", "code": ""}]')) == "not"
+
+    @pytest.mark.parametrize("last", ["call 0x403000", "jmp 0x402000", "ret"])
+    def test_a_page_as_long_as_its_call_allowed_proves_what_it_shows(self, last: str) -> None:
+        def page(count: int, tool: str, limit: int) -> LedgerEntry:
+            shown = _asm(BIG, *["mov eax, ebx"] * (count - 1), last)
+            return _answered(tool, shown, limit=limit)
+
+        for tool in ("disassemble_function", "disassemble"):
+            # Behind a call, a jump or an inner return the code may run on.
+            for count in (57, 60, 63):
+                assert self._state(page(count, tool, count)) == "in part"
+            assert self._state(page(64, tool, 64)) == "listed"
+            on = _answered(tool, _asm(BIG + 4 * 57, *["mov eax, ebx"] * 6, "ret"), BIG + 4 * 57)
+            rest = on.model_copy(update={"id": "ev_0004"})
+            assert self._state(page(57, tool, 57), rest) == "listed"
+        # A listing that ended by itself: what is left pads the function.
+        assert self._state(page(57, "disassemble_function", 900)) == "listed"
 
     def test_a_batch_the_guardrail_shortened_is_read_member_by_member(self) -> None:
         answer: dict[str, Any] = {hex(BIG): "Error: Function not found", hex(WIDE): self.PSEUDO}
@@ -1446,7 +1535,7 @@ class TestTheHeadsOfCodeNobodyReaches:
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
         assert message.startswith(
             "3 function(s) around the routines you read have code none of your listings holds "
-            "whole (1 of them not listed whole, see the entries named): callees"
+            "whole (1 of them asked for or partly shown already, see the entries named): callees"
         )
         assert "0x402000 (5 artefact(s); not listed whole, see [ev_0004]; called by" in message
 

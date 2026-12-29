@@ -1177,6 +1177,19 @@ _SHOWN_KEY_RE = re.compile(
 # The counts a document gives of what it returns and of what there is.
 _RETURNED_KEY_RE = re.compile(r"(?:\w+_)?(?:returned|shown|displayed)(?:_\w+)?", re.IGNORECASE)
 _TOTAL_KEY_RE = re.compile(r"(?:\w+_)?total(?:_\w+)?", re.IGNORECASE)
+_COUNT_KEY_RE = re.compile(r"(?:\w+_)?count|(?:num|number|n)_\w+", re.IGNORECASE)
+# What such a key is left with is the thing it counts.
+_COUNTS_RE = re.compile(r"(?:total|count|number|num|of|n)(?=_|\Z)|_|s\Z")
+# What a document says of itself: a part or a failure, and the whole or a success.
+_PART_RE = re.compile(
+    r"(?:(?:is|was|has)_)?(?:partial|incomplete|truncated|shortened|abridged|clipped|cut|more|"
+    r"timed?_?out|error|failed|failure|aborted|cancell?ed|interrupted)",
+)
+_WHOLE_RE = re.compile(
+    r"(?:(?:is|was)_)?(?:complete|completed|whole|finished|success|successful|succeeded|ok)"
+)
+# A field for the bytes of an instruction, whose name holds "code" too.
+_BYTES_KEY_RE = re.compile(r"(?:\w+_)?(?:op|byte|machine)_?codes?", re.IGNORECASE)
 
 
 def _holds_something(value: Any) -> bool:
@@ -1197,26 +1210,59 @@ def _shows_none(held: Mapping[str, Any]) -> bool:
     if _states_an_error(held):
         # A word there (a server's name, a state) is no code beside the error.
         return not any(re.search(r"\S\s+\S", value) for value in shown)
-    code = [v for k, v in fields.items() if _CODE_KEY_RE.search(k) and not isinstance(v, int)]
+    code = [
+        value
+        for key, value in fields.items()
+        if _CODE_KEY_RE.search(key)
+        and not _BYTES_KEY_RE.fullmatch(key)
+        and not isinstance(value, int)
+    ]
     return any(not _holds_something(v) for v in code) and not any(map(_holds_something, shown))
 
 
+def _worded(name: str) -> str:
+    """A key or a state in lower case, its words joined by ``_``: ``timedOut``, ``Timed out``."""
+    apart = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.strip()[:64])
+    return re.sub(r"[\s-]+", "_", apart).lower()
+
+
 def _returns_less(document: Mapping[str, Any]) -> bool:
-    """Whether a document's own counts say it returns less than there is."""
-    counts = [
-        (str(key), value)
+    """Whether a document says it returns less than there is: by two of its counts, or by a
+    field that calls it a part, a failure or not complete."""
+    said = [
+        (_worded(str(key)), value)
         for held in (document, *(v for v in document.values() if isinstance(v, Mapping)))
         for key, value in held.items()
-        if isinstance(value, int) and not isinstance(value, bool)
     ]
+    for key, value in said:
+        if isinstance(value, bool) and (_PART_RE if value else _WHOLE_RE).fullmatch(key):
+            return True
+        if (
+            key in ("status", "state")
+            and isinstance(value, str)
+            and _PART_RE.fullmatch(_worded(value))
+        ):
+            return True
+    counts = [(k, v) for k, v in said if isinstance(v, int) and not isinstance(v, bool)]
     returned = [value for key, value in counts if _RETURNED_KEY_RE.fullmatch(key)]
-    total = [value for key, value in counts if _TOTAL_KEY_RE.fullmatch(key)]
-    return bool(returned and total) and min(returned) < max(total)
+    total = [(key, value) for key, value in counts if _TOTAL_KEY_RE.fullmatch(key)]
+    if returned and total and min(returned) < max(value for _, value in total):
+        return True
+    # A count and a total of one thing: ``line_count`` beside ``total_lines``.
+    most: dict[str, int] = {}
+    for key, value in total:
+        of = _COUNTS_RE.sub("", key)
+        most[of] = max(value, most.get(of, value))
+    return any(
+        value < most.get(_COUNTS_RE.sub("", key), value)
+        for key, value in counts
+        if _COUNT_KEY_RE.fullmatch(key)
+    )
 
 
 def rows_as_lines(document: Any) -> tuple[str, bool]:
     """The texts of a JSON document, one per line, the texts and numbers of one row on one line,
-    and whether it says itself that they are not all: an error beside them, or its counts.
+    and whether it says itself that they are not all: an error, its counts or its state.
 
     A row is an object or a list in a list that holds no further object and no text of several
     lines; its cells stand in its order. A number is written as an address where its key says
@@ -1257,7 +1303,7 @@ def rows_as_lines(document: Any) -> tuple[str, bool]:
                     for k, v in value.items()
                     if v and isinstance(v, (Mapping, list)) and not _ERROR_KEY_RE.fullmatch(str(k))
                 ]
-                less = less or (bool(inner) and _states_an_error(value))
+                less = less or _states_an_error(value)
                 stack.extend(reversed(inner))
                 continue
             less = less or _states_an_error(value)

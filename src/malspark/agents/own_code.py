@@ -10,10 +10,13 @@ on it reads one of three states here:
 * **Listed whole**: the kept answers prove that they show its code to the end. A
   disassembly by its addresses: they run without a gap (what aligns code aside) from the
   function's start to its last byte by the size the index states or, where it states none,
-  to an instruction nothing runs on from. A decompiled text by its form: from its first line on it closes
-  every body it opens or, without braces, holds two lines of code under the signature and
-  fewer lines than the call allowed; and it carries no mark of a cut. Pages that run on
-  from each other are read as the one text they make.
+  to an instruction nothing runs on from; where the call's own bound or a mark of a cut may
+  have ended it, what its last line shows has to reach that byte. A decompiled text by its
+  form: from its first line on it closes every body it opens; or, without braces, each line
+  is led by an address of the function, the first by its start, with two lines of code under
+  the signature and fewer lines than the call allowed. It carries no mark of a cut, and its
+  document states no error and no part. Pages that run on from each other are read as the one
+  text they make.
 * **Not listed**: nothing asked for it, or more than an answer's wording proves that it
   shows nothing of it: the call failed, the answer is empty or no model was shown it, a
   document or a row holds an error or an empty field for the code, the text has an error's
@@ -134,10 +137,15 @@ _ASIDE = re.compile(
 )
 # The address a line of a lifted text is led by, and what a line of code in it holds: an
 # assignment, a call or a word that steers.
-_LED_BY = re.compile(r"^[ \t]*(?:0x)?[0-9A-Fa-f]{6,16}:?(?=[ \t])")
+_LED_BY = re.compile(r"^[ \t]*(?:0x)?([0-9A-Fa-f]{6,16}):?(?=[ \t])")
 _CODE_LINE = re.compile(r"=|\w[ \t]*\(|\b(?:return|if|else|while|for|do|goto|break|continue)\b")
-# What stands before a body that is a block of a function, not the function.
-_BLOCK = re.compile(r"^[ \t]*+(?:else|if|while|for|switch|do|try|catch|case)\b|;", re.MULTILINE)
+# What stands before a body that is a block of a function, or a value, not the function.
+_BLOCK = re.compile(
+    r"^[ \t]*+(?:else|if|while|for|switch|do|try|catch|case)\b|;|[:=,(\[][ \t\r\n]*+\Z",
+    re.MULTILINE,
+)
+# A statement that ends its line, but for the braces it closes.
+_STATEMENT = re.compile(r";[ \t}]*$", re.MULTILINE)
 # A line that is a mark of a cut and nothing else: ``...``, ``[... truncated ...]``, ``// ...``.
 _MARK_ALONE = re.compile(
     r"^[ \t]*+(?://+|#+|;+|/\*+)?[ \t]*+(?:(?:[\[(<]|--+)?[ \t]*+(?:\.{3,}|\u2026)(?=[ \t\]>]|$)"
@@ -341,6 +349,13 @@ def _joined_on(line: ListedLine, at: int, after: int) -> bool:
     return aligned and _leaves(line)
 
 
+def _least_size(last: ListedLine, shown: Sequence[int]) -> int:
+    """The bytes the last line of a listing takes at least: the ones it writes, else as many as
+    the closest two of the addresses ``shown`` stand apart."""
+    apart = (b - a for a, b in zip(shown, shown[1:], strict=False))
+    return last.size or min(apart, default=1)
+
+
 class _Text(NamedTuple):
     """What one listing's text shows: its lines (all, and the filled ones), characters and
     instructions."""
@@ -357,6 +372,8 @@ class _Text(NamedTuple):
     starts: str
     body: bool
     braces: bool
+    # The addresses the lines of a body without braces are led by.
+    led: tuple[int, ...] = ()
 
 
 @lru_cache(maxsize=1024)
@@ -368,23 +385,27 @@ def _read_text(text: str) -> _Text:
     signature = printed_signature(head) if opened else None
     starts = signature["name"] if signature is not None else ""
     around = [*filled[:_ENDS_READ], *filled[_ENDS_READ:][-_ENDS_READ:]]
-    body = braces = _closes_its_body(said)
+    led: tuple[int, ...] = ()
+    body = braces = _closes_its_body(said, text)
     if braces:
         # What a comment or a text of the program says between its braces is no mark.
         before = text[: len(head) if signature is None else signature.start()].splitlines()
         behind = text[said.rindex("}") + 1 :].splitlines()
         around = [*filter(str.strip, before)][:_ENDS_READ]
         around += [*filter(str.strip, behind)][-_ENDS_READ:]
-    elif len(filled) > 2 and said.count("{") == said.count("}"):
-        bare = [_LED_BY.sub("", line) for line in said.splitlines() if line.strip()]
+    elif (
+        len(filled) > 2
+        and said.count("{") == said.count("}")
+        and all(leads := [_LED_BY.match(line) for line in filled])
+    ):
+        bare = [line for line in map(_without_lead, said.splitlines()) if line.strip()]
         signature = printed_signature(bare[0]) if bare else None
         under = [line for line in bare[1:] if _indent(line) > _indent(bare[0])]
         if signature is not None and sum(1 for line in under if _CODE_LINE.search(line)) > 1:
-            body = True
-            # Behind an address the line may be of a function this one calls.
-            starts = "" if _LED_BY.match(filled[0]) else signature["name"]
+            body, starts = True, ""
+            led = tuple(int(lead.group(1), 16) for lead in leads if lead)
             depth = _indent(bare[0])
-            around = [line for line in around[1:] if _indent(_LED_BY.sub("", line)) <= depth]
+            around = [line for line in around[1:] if _indent(_without_lead(line)) <= depth]
     return _Text(
         lines=len(text.splitlines()),
         filled=len(filled),
@@ -395,6 +416,7 @@ def _read_text(text: str) -> _Text:
         starts=starts,
         body=body,
         braces=braces,
+        led=led,
     )
 
 
@@ -402,8 +424,15 @@ def _indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
 
-def _closes_its_body(said: str) -> bool:
-    """Whether a text opens the body of a function and closes every one it opens, in order."""
+def _without_lead(line: str) -> str:
+    return _LED_BY.sub("", line)
+
+
+def _closes_its_body(said: str, text: str) -> bool:
+    """Whether a text opens the body of a function and closes every one it opens, in order.
+
+    ``said`` is ``text`` without its comments and texts, each place in one the same in the other.
+    """
     head, opened, rest = said.partition("{")
     if not opened or _BLOCK.search(head) or (head.strip() and ")" not in head):
         return False
@@ -412,9 +441,15 @@ def _closes_its_body(said: str) -> bool:
         depth += 1 if brace.group() == "{" else -1
         if depth < 0:
             return False
+    if depth:
+        return False
     body = rest[: rest.rfind("}")]
-    # A statement in it or, under a head, lines of its own or nothing at all.
-    return depth == 0 and (";" in body or ("\n" in body or not body.strip()) and ")" in head)
+    if _STATEMENT.search(body):
+        return True
+    # Under a head a language may end no statement with a sign, and a body may hold nothing: one
+    # that holds a comment alone is no code shown.
+    written = text[len(head) + 1 :][: len(body)]
+    return ")" in head and (_CODE_LINE.search(body) is not None or not written.strip())
 
 
 def _more_follows(line: str) -> bool:
@@ -531,19 +566,26 @@ class _Shown:
     places: _Places
     # The lines shown, by address, and the entries that show some code of each function.
     lines: dict[int, ListedLine] = field(default_factory=dict)
+    # Of those, the ones every listing of them may have been stopped behind, by its call's bound
+    # or a cut, each with the bytes it takes at least.
+    stops: dict[int, int] = field(default_factory=dict)
     of: dict[int, dict[str, None]] = field(default_factory=dict)
     # The pages of each function's listing, by the tool that gave them: where each starts, its
     # text, whether it is as long as the call allowed, and whether it is a disassembly.
     pages: dict[tuple[int, str], list[tuple[int, str, bool, bool]]] = field(default_factory=dict)
 
-    def add(self, entry_id: str, asked: int | None, text: _Text | None) -> None:
-        """One entry's piece; ``text`` is ``None`` for one whose answer is not kept."""
-        starts: set[int] = set()
-        for line in text.at if text is not None else ():
-            at = self.places.virtual(line.address)
+    def add(self, entry_id: str, asked: int | None, text: _Text | None, full: bool = False) -> None:
+        """One entry's piece, ``full`` where it is as long as the call allowed; ``text`` is
+        ``None`` for one whose answer is not kept."""
+        shown = {self.places.virtual(line.address): line for line in text.at} if text else {}
+        last = max(shown, default=0) if text is not None and (full or text.cut) else None
+        for at, line in shown.items():
+            if at == last and (at in self.stops or at not in self.lines):
+                self.stops[at] = _least_size(line, sorted(shown))
+            else:
+                self.stops.pop(at, None)
             self.lines[at] = line
-            if not line.data:
-                starts.add(self.places.of(at))
+        starts = {self.places.of(at) for at, line in shown.items() if not line.data}
         starts &= self.places.known
         if asked is not None:
             starts.add(self.places.of(asked))
@@ -556,10 +598,13 @@ class _Shown:
 
         ``full`` is whether it is as long as the call allowed.
         """
-        if not disassembled:
-            return text.body and not text.cut and (text.braces or not full)
         function = self.places.index.functions.get(start)
         size = function.size if function is not None else 0
+        if not disassembled:
+            led = [self.places.virtual(at) for at in text.led]
+            # Without braces the addresses say that the text is of this function.
+            within = led[:1] == [start] == [min(led)] and (not size or max(led) < start + size)
+            return text.body and not text.cut and (text.braces or (within and not full))
         lines = {self.places.virtual(line.address): line for line in text.at}
         inside = sorted(at for at in lines if not size or start <= at < start + size)
         # Without a size the first line is the start: the address asked for may stand behind it.
@@ -572,8 +617,10 @@ class _Shown:
         # return, or with its bytes.
         if not size or (len(inside) == 1 and not last.size):
             return _leaves(last) and not (full or text.cut)
+        if full or text.cut:
+            return inside[-1] + _least_size(last, inside) >= start + size
         # Only behind an instruction code can end in may the rest be what pads the function.
-        ends = not last.data and not text.cut and _LAST_INSTRUCTION.match(last.text) is not None
+        ends = not last.data and _LAST_INSTRUCTION.match(last.text) is not None
         shown = last.size if 0 < last.size < _WHOLE_BYTES else _INSTRUCTION_BYTES
         return inside[-1] + (_PADDING_BYTES if ends else shown) >= start + size
 
@@ -607,6 +654,8 @@ class _Shown:
     def _end(self, address: int) -> int:
         """Where the instruction at ``address`` ends at most, from what its line shows."""
         line = self.lines[address]
+        if address in self.stops:
+            return address + self.stops[address]
         if 0 < line.size < _WHOLE_BYTES:
             return address + line.size
         if line.size or _leaves(line):
@@ -633,7 +682,7 @@ def _texts_of(
     ]
     rest = [members[key] for key in members if isinstance(key, str) and key not in keys]
     there = 0 < keys.count(None) <= len(rest) and all(
-        _read_text(said).body and not less for said, less in rest
+        _read_text(said).braces and not less for said, less in rest
     )
     return [
         (None, there) if key is None else (members[key][0], not members[key][1]) for key in keys
@@ -692,14 +741,14 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 part = cut or not there or (not output and bool(page))
             # Asked for by a name nobody knows, a text is of the functions its lines stand in.
             lines = text if in_range or disassembled or address is None else None
+            full = text is not None and page.filled(text)
             if address is None or in_range:
-                shown.add(entry_id, address, lines)
+                shown.add(entry_id, address, lines, full)
                 continue
             at = places.of(address)
             if text is None or said is None:
                 proved = not part
             else:
-                full = page.filled(text)
                 proved = not part and page.start == 0 and shown.whole(at, text, full, disassembled)
                 if not part and not proved and page.start is not None:
                     tool = str(getattr(entry, "tool", "") or "")
@@ -709,7 +758,7 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 whole.setdefault(at, {})[entry_id] = None
             if disassembled or not proved:
                 # A disassembly may run on through a function behind this one.
-                shown.add(entry_id, address, lines)
+                shown.add(entry_id, address, lines, full)
     for start in shown.covered():
         whole.setdefault(start, {})
     return Listed(

@@ -1125,7 +1125,8 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     around = sum(1 for c in ranked if not c.head)
     heads = around < len(ranked)
     parts = sum(1 for c in ranked if c.in_part)
-    in_part = f" whole ({parts} of them not listed whole, see the entries named)" if parts else ""
+    already = f"{parts} of them asked for or partly shown already, see the entries named"
+    in_part = f" whole ({already})" if parts else ""
     # Each item is the platform's own words (addresses and counts), held to
     # the row rule all the same, item by item, so a bound cuts one reason and
     # never the list.

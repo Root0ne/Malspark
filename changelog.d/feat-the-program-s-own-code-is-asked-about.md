@@ -6,8 +6,8 @@
   analyst of the run has listed, called by a routine it read or not, those that hold
   the most first. Functions of the runtime and of libraries are left out and counted.
   Where no call is known at all, the functions of the function index are listed
-  instead of nothing. A function counts as listed only where the answers show its code
-  from the start to the end. One that was asked for and is not shown so (a page, a listing
+  instead of nothing. A function counts as listed only where the answers the run keeps show
+  its code from the start to the end. One that was asked for and is not shown so (a page, a listing
   cut for length, a form Malspark does not know) is said to be not listed whole, with the
   entries to look at, and is asked about too. The analyst still decides what to read.
 - **Code that no known call reaches is listed too.** Where the file does not say which
