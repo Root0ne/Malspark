@@ -74,7 +74,7 @@ if TYPE_CHECKING:
 
     from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
-    from malspark.agents.listing_notes import ListingNotes
+    from malspark.agents.listing_notes import ListingNotes, OfferedArguments
 
 
 def _platforms_own_resolution(entry: Any) -> bool:
@@ -2676,11 +2676,11 @@ def _record_tool(
     from malspark.agents.import_names import answer_note
 
     itself = next((o for o in offered if o.name == name), None)
-    listed: frozenset[str] = frozenset()
+    schema_says: OfferedArguments | None = None
     if listings is not None:
-        from malspark.agents.listing_notes import listed_values
+        from malspark.agents.listing_notes import offered_arguments
 
-        listed = listed_values(args_schema)
+        schema_says = offered_arguments(args_schema)
 
     def _outside(kwargs: dict[str, Any], said: str) -> str:
         if not locates or image_range is None:
@@ -2748,7 +2748,7 @@ def _record_tool(
             limit = next(
                 (n for n in NOTE_SIZES if room is None or room.room_for(n, recorder.agent)), 0
             )
-            note = listings.note(entry, text, limit, listed) if limit else ""
+            note = listings.note(entry, text, limit, schema_says) if limit else ""
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note on the listing of '%s' was not read (%s).", name, exc)
             return ""

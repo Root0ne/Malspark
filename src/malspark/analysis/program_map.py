@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -52,6 +53,7 @@ __all__ = [
     "ProgramText",
     "Sighting",
     "TextTable",
+    "name_family",
     "program_map",
 ]
 
@@ -190,12 +192,29 @@ class ProgramMap:
         return self._spelled(self.names, address) or ""
 
     def text_at(self, address: int) -> ProgramText | None:
-        """The text that starts at ``address``, where the code refers to one there."""
+        """The text the code refers to that starts at ``address``, or whose header does."""
         return self._spelled(self.texts, address)
 
     def table_at(self, address: int) -> TextTable | None:
         """The table of texts the code refers to at ``address``."""
         return self._spelled(self.tables, address)
+
+    @cached_property
+    def families(self) -> dict[str, int]:
+        """How many names each first part of a name has (:func:`name_family`)."""
+        return dict(Counter(map(name_family, self.names.values())))
+
+    @cached_property
+    def _by_start(self) -> dict[int, ProgramText]:
+        """Each text once, under the address it starts at.
+
+        ``texts`` may also hold a text under the address of its header, the
+        pointer and length the code refers to, where no byte of the text stands.
+        """
+        found = {at: text for at, text in self.texts.items() if text.address == at}
+        for text in self.texts.values():
+            found.setdefault(text.address, text)
+        return found
 
     @cached_property
     def _spans(self) -> tuple[list[int], list[int | None]]:
@@ -214,8 +233,8 @@ class ProgramMap:
                 places.append(opened.pop()[1])
                 starts.append(opened[-1][0] if opened else None)
 
-        for start in sorted(self.texts):
-            end = start + self.texts[start].size
+        for start in sorted(self._by_start):
+            end = start + self._by_start[start].size
             close(start)
             while opened and opened[-1][1] <= end:
                 opened.pop()
@@ -232,7 +251,7 @@ class ProgramMap:
             at = bisect_right(places, spelled) - 1
             start = starts[at] if at >= 0 else None
             if start is not None:
-                return self.texts[start]
+                return self._by_start[start]
             if not 0 <= address < self.image_base:
                 break
         return None
@@ -255,8 +274,8 @@ class ProgramMap:
     def _values(self) -> list[tuple[str, str, int | None]]:
         held: list[tuple[str, str, int | None]] = [("import", n, None) for n in self.imports]
         held += [("function", name, address) for address, name in self.names.items()]
-        held += [("text", text.text, address) for address, text in self.texts.items()]
-        known = {text.text for text in self.texts.values()}
+        held += [("text", text.text, address) for address, text in self._by_start.items()]
+        known = {text.text for text in self._by_start.values()}
         for address, table in self.tables.items():
             # Tables may overlap: a text is said once, of the first that lists it.
             fresh = [text for text in dict.fromkeys(table.texts) if text not in known]
@@ -279,6 +298,11 @@ class ProgramMap:
         its functions refer to.
         """
         return (self._in_any_case if any_case else self._as_written).holding(term)
+
+
+def name_family(name: str) -> str:
+    """The first part of a function's name: its package, its namespace or its class."""
+    return re.split(r"[^0-9A-Za-z_]", name, maxsplit=1)[0]
 
 
 def _hex(value: Any) -> int | None:

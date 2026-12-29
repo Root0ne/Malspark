@@ -7,6 +7,7 @@ index's entry to cite, and the answer itself is never changed.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Mapping
 from typing import Any
@@ -22,9 +23,10 @@ from malspark.agents.evidence_recorder import EvidenceRecorder, RepeatGuard, rec
 from malspark.agents.listing_notes import (
     MAX_NOTE_CHARS,
     ListingNotes,
+    OfferedArguments,
     ProgramMapReader,
     _ImportWords,
-    listed_values,
+    offered_arguments,
 )
 from malspark.analysis.program_map import ProgramMap, program_map
 from malspark.llm.context_window import ContextBudget
@@ -140,7 +142,10 @@ def test_a_tool_of_another_kind_is_no_listing(tool: str) -> None:
 def test_offsets_from_the_image_base_are_said_as_offsets() -> None:
     text = "0x000fee40  lea rax, [0x13d593]\n0x000fee47  call 0x5f2a0\n0x000fee4c  ret 0"
     said = _note(text, "disassemble_function")
-    assert "The listing writes offsets from the image base 0x400000." in said
+    assert (
+        "The addresses in this listing are below the image base 0x400000; they are read as "
+        "offsets from it."
+    ) in said
     assert f'0x53d593 (offset 0x13d593) "{_LONG}"' in said
     assert "0x45f2a0 (offset 0x5f2a0) runtime.concatstrings3" in said
 
@@ -356,7 +361,10 @@ def test_the_arguments_an_address_is_read_from() -> None:
     assert inside in _note("", "find_references", to="DAT_0053d594")
     assert inside in _note("", "find_references", addresses=["0x53d594"])
     said = _note("", "find_references", address="0x13d594")
-    assert "0x53d594 (offset 0x13d594), " in said and inside in said
+    assert (
+        "the address asked for, 0x13d594, is below the image base 0x400000; read as an offset "
+        "from it, it is 0x53d594, which lies inside the text at 0x53d593"
+    ) in said
     # A number of an argument that is not named for an address is none.
     for other in ({"limit": 0x53D594}, {"limit": "0x13d594"}, {"query": "a " * 50 + "0x53d594"}):
         assert _note("", "find_references", **other) == ""
@@ -431,7 +439,8 @@ def _searchable(**changes: Any) -> LedgerEntry:
 
 
 def _search(answer: str, tool: str = "find_text", ok: bool = True, **args: Any) -> str:
-    entry = _listing(tool, **args).model_copy(update={"ok": ok})
+    # The program argument says the tool searches a program and no other place.
+    entry = _listing(tool, **{"program": "", **args}).model_copy(update={"ok": ok})
     return _notes(_searchable()).note(entry, answer)
 
 
@@ -532,10 +541,18 @@ def test_what_is_no_text_of_the_index_is_not_mentioned(args: dict[str, Any]) -> 
 def test_the_sample_s_name_and_a_listed_value_are_not_searched_for() -> None:
     held = program_map([_searchable()])
     named = ListingNotes(lambda: held, lambda: [], sample=lambda: {"main.worker"})
-    assert named.note(_listing("find", query="main.worker"), "") == ""
-    assert _notes(_searchable()).note(_listing("find", q="main"), "", listed={"main"}) == ""
+    assert named.note(_listing("find", program="", query="main.worker"), "") == ""
+    assert (
+        _notes(_searchable()).note(
+            _listing("find", program="", q="main"),
+            "",
+            offered=OfferedArguments(listed=frozenset({"main"})),
+        )
+        == ""
+    )
     schema = {"properties": {"q": {"anyOf": [{"enum": ["main", 4]}, {"type": "null"}]}}}
-    assert listed_values(schema) == {"main"} and listed_values(None) == frozenset()
+    assert offered_arguments(schema).listed == {"main"}
+    assert offered_arguments(None) == OfferedArguments()
 
 
 def test_an_empty_search_of_a_record_or_a_reference_stays_as_it_is() -> None:
@@ -567,21 +584,24 @@ def test_a_function_searched_for_may_be_an_import() -> None:
 
 def test_a_long_text_is_shown_around_the_place() -> None:
     said = _search(_EMPTY, query="needle")
-    assert "x" * 30 + "needle" + "y" * 84 + '" (120 of its 606 characters)' in said
+    assert (
+        "x" * 30 + "needle" + "y" * 84 + '" (120 of its 606 characters, after the first 270)'
+        in said
+    )
 
 
 def test_the_places_and_the_texts_searched_for_are_bounded_and_counted() -> None:
     index = _many(100)[0]
-    said = _notes(index).note(_listing("find", query="of the file"), "")
+    said = _notes(index).note(_listing("find", program="", query="of the file"), "")
     assert "in 100 texts: " in said and said.endswith(", 95 more.")
     many = "|".join(f"text {n:06d}" for n in range(100))
-    said = _notes(index).note(_listing("find", query=many), "")
+    said = _notes(index).note(_listing("find", program="", query=many), "")
     assert f" Of the other texts searched for, 84 were not looked for; {_SERVED}." in said
-    short = _notes(index).note(_listing("find", query=many), "", 1_000)
+    short = _notes(index).note(_listing("find", program="", query=many), "", 1_000)
     assert len(short) <= 1_000 and "stand in it too and 84 were not looked for" in short
     notes = _notes(index)
-    assert notes.note(_listing("find", query="000001 of"), "")
-    assert notes.note(_listing("find", text="000001 of"), "") == ""
+    assert notes.note(_listing("find", program="", query="000001 of"), "")
+    assert notes.note(_listing("find", program="", text="000001 of"), "") == ""
 
 
 def test_a_hostile_text_of_the_index_or_the_search_stays_quoted() -> None:
@@ -589,7 +609,7 @@ def test_a_hostile_text_of_the_index_or_the_search_stays_quoted() -> None:
     row = {"function": "0x410000", "plain_strings": [{"text": hostile, "at": "0x53d000"}]}
     row["imports"] = [{"name": hostile}]
     index = _index(rows=[row], own_functions={}, function_names={})
-    said = _notes(index).note(_listing("find", query=hostile[:40]), "")
+    said = _notes(index).note(_listing("find", program="", query=hostile[:40]), "")
     assert "in an import" in said and "in a text" in said
     assert said.isprintable() and "[ev_0001]" not in said and 'needle"' not in said
 
@@ -598,10 +618,228 @@ def test_the_cost_of_a_search_grows_with_its_arguments() -> None:
     held = program_map([_searchable()])
 
     def _read(value: str) -> str:
-        return ListingNotes(lambda: held, lambda: []).note(_listing("find", query=value), "")
+        return ListingNotes(lambda: held, lambda: []).note(
+            _listing("find", program="", query=value), ""
+        )
 
     for piece in ("abcd|", "(", "\\b", "4142 ", "^", "x\\"):
         assert_scales_grown(lambda n, p=piece: p * n, 20_000, _read, factor=4)  # type: ignore[misc]
+
+
+# -- only where it is certain what the call was about -----------------------------------------
+
+
+def _headed(headers: tuple[int, ...] = (), twice: bool = True) -> ProgramMap:
+    """An index whose text at 0x500000 the code reaches through ``headers``."""
+    cell = {"text": _LONG, "at": "0x500000", "length": len(_LONG)}
+    held = program_map([_index(rows=[{"function": "0x4fee40", "plain_strings": [cell]}])])
+    text = held.texts[0x500000]
+    texts = {**({0x500000: text} if twice else {}), **dict.fromkeys(headers, text)}
+    return dataclasses.replace(held, texts=texts)
+
+
+def _of(held: ProgramMap, text: str, tool: str = "decompile_function", **args: Any) -> str:
+    return ListingNotes(lambda: held, lambda: []).note(_listing(tool, **args), text)
+
+
+@pytest.mark.parametrize("header", [0x40D000, 0x6BE1C0])
+def test_a_text_behind_a_header_is_said_of_the_header(header: int) -> None:
+    held = _headed((header,))
+    behind = f'{header:#x} (pointer and length of the text at 0x500000) "{_LONG}"'
+    assert f"Texts: {behind}." in _of(held, f"f(&DAT_{header:08x});")
+    # Named by both, the text is quoted once, where it stands.
+    both = _of(held, f"f(&DAT_{header:08x}, &DAT_00500000);")
+    assert f'0x500000 "{_LONG}"' in both and both.count(_LONG) == 1
+    said = _of(held, "[]", "find_references", address=hex(header))
+    assert (
+        f"the address asked for, {header:#x}, is the pointer and length of the text at 0x500000 "
+        f'"{_LONG}"; 0x4fee40 (the program\'s own code) refers to that text.'
+    ) in said
+    # The rest of the header and what follows it lie in no text.
+    for beside in (8, 16):
+        assert _of(held, "[]", "find_references", address=hex(header + beside)) == ""
+    inside = _of(held, "[]", "find_references", address="0x500008")
+    assert "0x500008, lies inside the text at 0x500000" in inside
+
+
+@pytest.mark.parametrize("headers", [(), (0x40D000,), (0x40D000, 0x6BE1C0)])
+@pytest.mark.parametrize("twice", [True, False])
+def test_a_text_is_found_once_however_many_headers_it_has(
+    headers: tuple[int, ...], twice: bool
+) -> None:
+    held = _headed(headers, twice or not headers)
+    said = _of(held, "[]", "find", program="", query="no terminator")
+    assert f'"no terminator" in a text: 0x500000 "{_LONG}" (used by 0x4fee40' in said
+    listing = " ".join(f"f(&DAT_{header:08x});" for header in headers)
+    assert _of(held, listing).count(_LONG) == bool(headers)
+
+
+_AUTO = {
+    "properties": {
+        "backend": {"type": "string", "default": "worker", "description": "Which one reads it."},
+        "what": {"type": "string", "description": "The text to search for."},
+        "query": {"type": "string", "default": "Set-Example"},
+        "program": {"type": "string"},
+    }
+}
+
+
+@pytest.mark.parametrize(
+    ("tool", "args"),
+    [
+        ("scan", {"backend": "worker"}),
+        ("scan", {"query": "Set-Example"}),
+        ("emulate", {"engine": "worker"}),
+        ("decompile_function", {"name": "main.worker"}),
+        ("rename_function", {"old_name": "main.worker", "new_name": "Set-Example"}),
+        ("set_comment", {"address": "0x401000", "text": "Set-Example"}),
+    ],
+)
+def test_a_failed_call_that_searched_for_nothing_is_told_nothing(
+    tool: str, args: dict[str, Any]
+) -> None:
+    entry = _listing(tool, program="", **args).model_copy(update={"ok": False})
+    note = _notes(_searchable()).note(entry, "timed out", offered=offered_arguments(_AUTO))
+    assert note == ""
+
+
+def test_a_failed_search_is_told_as_one_that_failed() -> None:
+    held = "the function index [ev_0024] holds, read from the file; cite [ev_0024] for it: "
+    assert _search("range restricted", ok=False, query="Set-Example").startswith(
+        f'This call failed; {held}"Set-Example" in 2 texts: '
+    )
+    # What the schema says of an argument counts where its name says nothing.
+    entry = _listing("scan", what="Set-Example")
+    said = _notes(_searchable()).note(entry, "[]", offered=offered_arguments(_AUTO))
+    assert "holds what this search did not find" in said
+
+
+def test_a_name_that_is_not_there_is_told_what_holds_it() -> None:
+    said = _search("Function not found: LoadLibraryExW", "callers", ok=False, name="LoadLibraryExW")
+    assert said.startswith("This call failed; the function index") and "in an import" in said
+    said = _search('{"callers": []}', "callers", name="LoadLibraryExW")
+    assert said.startswith("This call found nothing; the function index")
+    assert _search("", "callers", name="LoadLibraryExW") == ""
+
+
+def test_a_search_of_something_else_than_the_program_is_told_nothing() -> None:
+    notes = _notes(_searchable())
+    asked: list[dict[str, Any]] = [
+        {"query": "Set-Example"},
+        {"evidence_id": "ev_0003", "find": "Set-Example"},
+    ]
+    for args in asked:
+        assert notes.note(_listing("look_up", **args), "[]") == ""
+    # Another answer of the same server shows that it reads the program.
+    held = program_map([_searchable()])
+    other = _listing(address="0x401000").model_copy(update={"source": "mcp:one", "id": "ev_0090"})
+    for source, told in (("mcp:one", True), ("mcp:two", False)):
+        entry = _listing("look_up", query="Set-Example").model_copy(update={"source": source})
+        assert bool(ListingNotes(lambda: held, lambda: [other]).note(entry, "[]")) is told
+
+
+@pytest.mark.parametrize(
+    "name", ["program", "binary", "target", "dump", "program_name", "sha256", "imageName", "files"]
+)
+def test_a_call_that_may_name_another_file_is_told_nothing(name: str) -> None:
+    digest = "ab" * 32
+    pack = LedgerEntry(
+        id="ev_0001", tool="t", agent="pipeline", ok=True, args={"path": f"/work/{digest}.exe"}
+    )
+    held = program_map([_index()])
+    told = ListingNotes(lambda: held, lambda: [pack], sample=lambda: {"the-sample.exe"})
+
+    def said(value: Any) -> tuple[bool, bool]:
+        listing = _listing(address="0x401000", **{name: value})
+        search = _listing("find", program="", query="concatstrings3")
+        search = search.model_copy(update={"args": {**search.args, name: value}})
+        fresh = ListingNotes(lambda: held, lambda: [pack], sample=lambda: {"the-sample.exe"})
+        return bool(fresh.note(listing, _C)), bool(fresh.note(search, "[]"))
+
+    assert told.note(_listing(), _C)
+    for other in ("dropped.exe", "/work/dropped.exe", "cd" * 32, ["/work/dropped.exe"]):
+        assert said(other) == (False, False), other
+    own = (digest, f"{digest}.exe", f"/data/{digest}.0a1b.exe", "the-sample.exe", "", "None", None)
+    for same in own:
+        assert said(same) == (True, True), same
+
+
+def test_a_number_that_was_no_address_is_not_the_one_asked_for() -> None:
+    for name in ("length", "max_length", "endOffset", "value", "mask", "pattern", "registers"):
+        assert _note("", "read_memory", address="0x401000", **{name: "0x53d593"}) == "", name
+    # A schema that says what an argument is counts before its name.
+    rows = {"properties": {"start": {"type": "string", "description": "The first row."}}}
+    asked = _listing("list_rows", start="0x53d594")
+    assert _notes().note(asked, "") != ""
+    assert _notes().note(asked, "", offered=offered_arguments(rows)) == ""
+    assert _note("", "run_command", command="?v 0x53d594") == ""
+
+
+def test_a_mistyped_address_is_only_read_as_an_offset() -> None:
+    assert _note("No function found for 0x5f2a0", "get_function", address="0x5f2a0") == (
+        f"{_HEAD}the address asked for, 0x5f2a0, is below the image base 0x400000; read as an "
+        "offset from it, it is 0x45f2a0, which is the function runtime.concatstrings3."
+    )
+
+
+def test_the_index_is_introduced_once_until_an_answer_is_cleared() -> None:
+    cleared = [0]
+    notes = _notes(cleared=lambda: cleared[0])
+    first = notes.note(_listing(), "f(&DAT_0053d593);")
+    assert first.startswith("The function index [ev_0024] states")
+    assert (
+        notes.note(_listing(), "f(&DAT_0053d700);")
+        == '[ev_0024] also states: Texts: 0x53d700 "net".'
+    )
+    said = notes.note(_listing("find", address="0x4fee40"), "[]")
+    assert said.startswith("[ev_0024] also states: the address asked for, 0x4fee40, is ")
+    said = notes.note(_listing("find", program="", query="concat"), "[]")
+    assert said.startswith('[ev_0024] also holds what this search did not find: "concat" in ')
+    failed = _listing("find", program="", query="service").model_copy(update={"ok": False})
+    assert notes.note(failed, "x").startswith('This call failed; [ev_0024] also holds: "service"')
+    cleared[0] = 1
+    assert notes.note(_listing(), "f(&DAT_0053d593);") == first
+
+
+def test_library_functions_are_named_a_few_the_rarest_part_first_and_counted() -> None:
+    names = {hex(0x410000 + n * 16): f"runtime.helper{n}" for n in range(30)}
+    names["0x420000"] = "os/exec.(*Cmd).Run"
+    listing = "\n".join(f"  FUN_{int(at, 16):08x}();" for at in names)
+    notes = _notes(_index(function_names=names))
+    said = notes.note(_listing(), listing)
+    assert "Functions: 0x420000 os/exec.(*Cmd).Run; 0x410000 runtime.helper0; " in said
+    assert said.count("runtime.helper") == 7 and f"Not shown here: 23 functions; {_SERVED}" in said
+    assert "runtime.helper7" in notes.note(_listing(), listing)
+    # Where the index does not say which code is the program's own, every name counts alike.
+    plain = _index(function_names=names, own_functions={})
+    assert _notes(plain).note(_listing(), listing).count("runtime.helper") == 30
+
+
+def test_an_excerpt_states_the_length_of_the_text_and_its_place() -> None:
+    text = "\x01" * 1_000 + "needle" + "\x01" * 3_994
+    cell = {"text": text, "at": "0x53d200"}
+    index = _index(rows=[{"function": "0x410000", "plain_strings": [cell]}])
+    said = _notes(index).note(_listing("find", program="", query="needle"), "[]")
+    assert '"needle' in said and " of its 5000 characters, after the first 1000)" in said
+    cell["length"] = 9_000  # type: ignore[assignment]
+    index = _index(rows=[{"function": "0x410000", "plain_strings": [cell]}])
+    said = _notes(index).note(_listing("find", program="", query="needle"), "[]")
+    assert " characters of its 9000 bytes, after the first 1000)" in said
+
+
+@pytest.mark.parametrize(
+    ("answer", "empty"),
+    [
+        ('{"strings": [], "total": 14384, "total_matched": 0}', True),
+        ('{"strings": [], "total": 14384, "total_matched": 2}', False),
+        ("0 of 14384 strings matched", True),
+        ("No strings matched; 3 functions matched instead", False),
+        ('{"found": true, "note": "nothing suspicious"}', False),
+        ('{"note": "nothing suspicious"}', False),
+    ],
+)
+def test_an_answer_that_found_something_is_not_empty(answer: str, empty: bool) -> None:
+    assert bool(_search(answer, query="Set-Example")) is empty
 
 
 # -- a word an earlier answer gave beside an import ------------------------------------------
@@ -629,6 +867,38 @@ def test_a_word_beside_an_import_is_told_the_import_and_its_callers(listing: str
     assert notes.note(asked, "Unknown address space") == ""
     unknown = _listing("references", address="EXTERNAL:00000009")
     assert notes.note(unknown, "") == ""
+
+
+@pytest.mark.parametrize(
+    ("row", "asked"),
+    [
+        ('{"from": "0x00401000", "to": "CreateFileW"}', "0x00401000"),
+        ('{"hint": 1234, "name": "CreateFileW"}', "1234"),
+        ("CreateFileW 0x5bad0", "0x5bad0"),
+        (".text:00401000 call CreateFileW", ".text:00401000"),
+    ],
+)
+def test_a_number_beside_an_import_is_no_word_for_it(row: str, asked: str) -> None:
+    held = program_map(
+        [_index(rows=[{"function": "0x45bad0", "imports": [{"name": "CreateFileW"}]}])]
+    )
+    index = _index().model_copy(update={"output": "CreateFileW EXTERNAL:00000007"})
+    earlier = _listing("callers").model_copy(update={"id": "ev_0050", "output": row})
+    for asked_for, entries in ((asked, [earlier]), ("EXTERNAL:00000007", [index])):
+        if entries[0] is index:
+            entries = [index.model_copy(update={"facts": {"v": 1, "kind": "function_index"}})]
+        notes = ListingNotes(lambda: held, lambda e=entries: e)  # type: ignore[misc]
+        assert "beside the import" not in notes.note(_listing("xrefs", address=asked_for), "[]")
+
+
+def test_an_address_of_an_import_listing_is_a_word_for_the_import() -> None:
+    held = program_map([_searchable()])
+    row = '[{"name": "CloseHandle", "address": "0x004c2010"}]'
+    facts = {"v": 1, "kind": "import_listing"}
+    earlier = _listing("i").model_copy(update={"id": "ev_0050", "output": row, "facts": facts})
+    notes = ListingNotes(lambda: held, lambda: [earlier])
+    said = notes.note(_listing("xrefs", address="0x004c2010"), "[]")
+    assert said.startswith('[ev_0050] gives "0x004c2010" beside the import CloseHandle')
 
 
 def test_a_word_beside_two_imports_or_none_of_the_index_names_none() -> None:

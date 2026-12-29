@@ -425,7 +425,10 @@ those of the program's own code first, with the index's entry to cite. An
 answer lists code by its tool's declared kind; a tool that declares none is read
 by its name or by how its answer reads. The line says only what starts at such an
 address and the listing does not show, and says it once while it stands in the
-conversation: after answers were cleared it may be said again. It holds at
+conversation: after answers were cleared it may be said again. An address that
+holds a text's pointer and length is said as that, with where the text stands.
+Where the index states the program's own code, at most eight functions outside it
+are named beside one listing, those of the smallest package first. It holds at
 most 4,000 characters, 1,000 where the conversation has less room, and 200 of a
 text; what does not fit is counted, with the tool that serves it. It is no part of the entry.
 Beside any answer, an empty or a failed one too, the same line says what the
@@ -441,6 +444,10 @@ the file; an empty search of a sandbox report, a capture or a reference stays as
 is. An argument that an earlier answer gave beside an import's name, such as an
 address of its tool's own making, is told that import and the functions that call it.
 Without an index, or with one that states no such text or name, nothing is added.
+Nor is anything where it is not certain what the call was about: an argument named
+for a file that holds another value than the sample's, a value that is a setting of
+the tool or a measure, a search by a tool that nothing shows to read the program.
+An address below the image base is said as one read as an offset from it.
 
 The coverage record reads the same answers with the same reading
 (`read_answer(...).capped`, `platform_cut`): a call is `capped` exactly where

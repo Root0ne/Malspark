@@ -88,7 +88,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -735,6 +735,29 @@ def _unquoted(value: str) -> str:
 _PROGRAM_KEYS = ("path", "executable_path", "file_path", "program_path", "name", "program")
 _PATH_ARGS = ("path", "file_path", "file", "filename", "binary_path")
 _PIPELINE = "pipeline"
+# The words an argument's name says a file by, and the words that make it a
+# property of one, a place in one or another file than the one read.
+_FILE_WORDS = frozenset(
+    {
+        *("program", "binary", "sample", "executable", "exe", "module", "image", "dump"),
+        *("file", "filename", "filepath", "path", "target", "carved", "artifact", "sha256"),
+    }
+)
+_NO_FILE_WORDS = frozenset(
+    {
+        *("type", "kind", "format", "mode", "offset", "size", "base", "address", "addr"),
+        *("function", "symbol", "output", "out", "rule", "folder", "dir"),
+    }
+)
+_NO_FILE = re.compile(r"(?:null|none)?|0x[0-9a-f]{1,16}|\d{1,19}", re.IGNORECASE)
+_SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def names_a_file(argument: Any) -> bool:
+    """Whether an argument's name says its value is a file: ``program``, ``binary_name``."""
+    split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(argument)).lower()
+    words = {word for part in re.split(r"[^a-z0-9]+", split) for word in (part, part[:-1])}
+    return bool(words & _FILE_WORDS) and not words & _NO_FILE_WORDS
 
 
 def _basename(path: str) -> str:
@@ -871,6 +894,50 @@ class _Files:
         if id(entry) in self._file:
             return self._file[id(entry)]
         return self._named(entry)[1]
+
+    def surely_the_sample(self, entry: Any, names: Collection[str] = ()) -> bool:
+        """Whether ``entry`` is about the sample and no argument may name another file.
+
+        :meth:`of` places a call by the arguments that are paths. Here a call
+        that gives any argument named for a file (:func:`names_a_file`) a value
+        not known to be the sample's is not certain. ``names`` are more names
+        the sample goes by.
+        """
+        if self.of(entry) != "":
+            return False
+        args = getattr(entry, "args", None) or {}
+        for name, value in args.items():
+            if not names_a_file(name):
+                continue
+            for item in value if isinstance(value, list | tuple) else (value,):
+                if isinstance(item, str) and not self._is_the_sample(_unquoted(item), names):
+                    return False
+        return True
+
+    def _is_the_sample(self, value: str, names: Collection[str]) -> bool:
+        """Whether ``value`` names the sample, or no file at all."""
+        name = _basename(value)
+        if _NO_FILE.fullmatch(value) or value in names or name in names:
+            return True
+        # A server may hold the program under its digest, or without its extension.
+        stems = {_basename(path).split(".", 1)[0].lower() for path in self._sample_paths}
+        stem = name.split(".", 1)[0].lower()
+        if stem in stems and (stem == name.lower() or _SHA256.fullmatch(stem)):
+            return True
+        return self._file_of_path(value) == ""
+
+
+def surely_of_the_sample(
+    entries: Sequence[Any], names: Collection[str] = ()
+) -> Callable[[Any], bool]:
+    """Whether each of ``entries`` is certainly about the sample (:meth:`_Files.surely_the_sample`).
+
+    For a sentence that would be false of another file. What places a row or a
+    root asks :func:`files_read`, which takes a call that names no path as the
+    program its server holds.
+    """
+    files = _Files(list(entries))
+    return lambda entry: files.surely_the_sample(entry, names)
 
 
 def files_read(entries: Sequence[Any]) -> Callable[[Any], str | None]:
