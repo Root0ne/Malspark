@@ -33,6 +33,7 @@ from malspark.pipeline.index_lines import (
     NAME_CHARS,
     _bare_line,
     _fitting,
+    _own_line,
     _own_lines,
     _row_line,
     bounded_text,
@@ -50,6 +51,7 @@ from malspark.tools import artefact_index
 from malspark.tools.index_answer import left_out_of
 from malspark.utils.answer_fields import listed
 from malspark.utils.marked_cut import marked_cut
+from malspark.utils.written_forms import pack_escaped
 
 __all__ = [
     "INDEX_NOT_SHOWN",
@@ -103,6 +105,8 @@ _TEXT_SHOWN = (
 
 # A text a claim quotes, in any of the marks it is quoted with.
 _QUOTED = re.compile(r"\"([^\"\n]*+)\"|`([^`\n]*+)`|“([^”\n]*+)”|(?<!\w)'([^'\n]*+)'(?!\w)")
+# The same with a mark inside, as the pack writes it (``\\"``).
+_QUOTED_AS_WRITTEN = re.compile(r"\"((?:[^\"\\\n]|\\[^\n]){1,400}+)\"")
 _WORD = re.compile(r"[^\s\"'`“”,;]++")
 _AROUND_A_NAME = ".:!?*()[]{}<>"
 # A name's last part that is no plain word of a sentence: it has a capital inside, a digit
@@ -252,8 +256,8 @@ def _named_in(said: Sequence[str], index: _Index) -> dict[int, None]:
                 if spelling in names:
                     found.update(names[spelling])
                     break
-        for parts in _QUOTED.findall(text):
-            quote = next((part for part in parts if part), "")
+        marked = [next((part for part in parts if part), "") for parts in _QUOTED.findall(text)]
+        for quote in (*marked, *_QUOTED_AS_WRITTEN.findall(text)):
             if len(quote.strip()) >= _LEAST_QUOTED:
                 quoted[quote] = None
                 quoted[quote.replace("\\\\", "\\")] = None
@@ -266,13 +270,18 @@ def _named_in(said: Sequence[str], index: _Index) -> dict[int, None]:
 
 
 def _referring(quotes: Sequence[str], index: _Index) -> dict[int, None]:
-    """The functions that refer to one of ``quotes``: to that very text, else to one holding it."""
+    """The functions that refer to one of ``quotes``: to that very text, else to one holding it.
+
+    A text is found as it is and as the pack writes it, with its line breaks and marks escaped."""
+    as_written = any("\\" in quote for quote in quotes)
     whole: dict[str, dict[int, None]] = {}
     joined: list[tuple[int, str]] = []
     for row, function in (*index.own, *index.others):
         if function is None:
             continue
         texts = dict.fromkeys(text for _key, text, _cell in row_texts(row))
+        if as_written:
+            texts |= dict.fromkeys(pack_escaped(text, ids=True) for text in tuple(texts))
         for text in texts:
             whole.setdefault(text, {})[function.address] = None
         if texts:
@@ -380,6 +389,10 @@ def _laid_out(
     named = _bare_line(bare, left - 1, index.cut) if bare and left > counted else ""
     left -= len(named) + 1 if named else 0
     rows = [_row_line(row, index.entry_id, index.labels, held) for row, held in others]
+    # A row that alone takes more than the room is written within the bound of an own one.
+    for at, (row, held) in enumerate(others):
+        if held is not None and len(rows[at]) >= left:
+            rows[at] = _own_line(row, index.entry_id, index.labels, held)
     fresh_rows = [line for line in rows if line not in above]
     kept, _gone = _fitting(fresh_rows, left)
     stand_above = len(own_lines) - len(fresh) + len(rows) - len(fresh_rows)

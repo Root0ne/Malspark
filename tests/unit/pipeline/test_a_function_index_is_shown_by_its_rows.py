@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from types import SimpleNamespace
 from typing import Any
 
@@ -23,6 +24,7 @@ from malspark.agents.base_agent import cited_entry_texts
 from malspark.agents.judge_agent import question_evidence
 from malspark.agents.ledger_reads import LedgerReads, index_reader
 from malspark.agents.tool_answer_clearing import INDEX_READ_CHARS, read_evidence_tool
+from malspark.pipeline.index_lines import OWN_LINE_CHARS
 from malspark.pipeline.index_shown import (
     INDEX_SHOWN_CHARS,
     SHOWN_BY_ROWS_MARK,
@@ -177,6 +179,36 @@ class TestTheRowsAreThoseTheClaimsName:
         data["function_names"][_at(0x800070)] = name
         text = _shown(_entry(data), f"The routine {mark}{name}{mark} takes the memory.")
         assert _rows(text) == [_at(0x800070)]
+
+    @pytest.mark.parametrize("whole", [True, False], ids=["whole", "a part"])
+    def test_a_text_quoted_as_the_pack_writes_it_finds_its_function(self, whole: bool) -> None:
+        text = 'cmd /c "del %s"\r\nping -n 3 C:\\Temp\\'
+        data = _data(2_500)
+        data["rows"][7] = _row(0x1070, text)
+        entry = _entry(data)
+        line = next(x for x in render_pack([entry], 0).split("\n") if x.startswith("- 0x401070:"))
+        written = line[line.index('"') : line.rindex('"') + 1]
+        assert "\\r\\n" in written and '\\"' in written
+        said = written if whole else f'"{written[8:-9]}"'
+        assert _rows(_shown(entry, f"It writes {said} to a script.")) == [_at(0x1070)]
+
+    def test_a_named_row_longer_than_the_room_is_shown_within_a_bound(self) -> None:
+        data = _data(2_500)
+        many = [{"name": f"kernel32.dll!Function{i:05d}", "sources": [SELF]} for i in range(9_000)]
+        data["rows"][7]["imports"] = many
+        text = _shown(_entry(data), "0x401070 and 0x401080 do it")
+        assert _rows(text) == [_at(0x1070), _at(0x1080)]
+        assert "cite it: 2, shown here: 2; " in text
+        line = next(x for x in text.split("\n") if x.startswith("- 0x401070:"))
+        assert '"kernel32.dll!Function00000", "kernel32.dll!Function00001"' in line
+        assert re.search(r'" and 8,?\d{3} more; ', line) and len(line) <= OWN_LINE_CHARS
+        assert len(text) <= INDEX_SHOWN_CHARS
+
+    def test_the_cost_of_a_text_full_of_marks_is_linear(self, large: LedgerEntry) -> None:
+        def shows(count: int) -> Any:
+            return lambda: _shown(large, '\\"' * count)
+
+        assert_ratio(shows(8_000), shows(64_000), 8 * 2.5, what="eight times the marks")
 
     def test_a_row_the_entry_was_kept_without_is_not_called_empty(self) -> None:
         whole = _data(500, own=2_000)
