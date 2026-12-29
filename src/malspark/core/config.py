@@ -4797,6 +4797,11 @@ class ReportingConfig(BaseModel):
     # legacy single-round NarrativeAgent. Bounded per-section prompts + hard
     # per-section timeout keep the local SWA model from stalling.
     composer_enabled: bool = True
+    # Whether each statement of the report is held to the run's record once the sections are
+    # written (``reporting.statement_round``): "question" asks the writer about the statements
+    # that name no entry, "reading" has every statement read against its rows first. What stays
+    # without evidence is left out, and the bundle lists it.
+    statement_check: Literal["off", "question", "reading"] = "off"
     # What one report section may generate, in tokens. 0, the default, takes
     # the reporter's ``judge_max_tokens`` where the operator set it, else the
     # derivation every role's cap follows (``context_window.derived_reply``):

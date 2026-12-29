@@ -499,8 +499,10 @@ FAILURE_COUNT_CODE = "agreement.failure_count"
 # one may give, whatever else it names: recorded with the row's sources, the reason and the
 # sentence whole, and counted where it is left out as a ``DROPPED_CODE`` sentence is.
 JUDGE_LEFT_OUT_CODE = "agreement.judge_left_out"
-# The records of a sentence the round left out, which the analyst report counts.
-LEFT_OUT_CODES = frozenset({DROPPED_CODE, JUDGE_LEFT_OUT_CODE})
+# A sentence the statement check left out for want of evidence (``reporting.statement_round``).
+STATEMENT_LEFT_OUT_CODE = "statement.left_out"
+# The records of a sentence left out, which the analyst report counts.
+LEFT_OUT_CODES = frozenset({DROPPED_CODE, JUDGE_LEFT_OUT_CODE, STATEMENT_LEFT_OUT_CODE})
 # A rewrite that turns a sentence giving the family the judge decided into a denial of it on
 # a debate round, a step before that decision.
 REWRITE_DENIES_JUDGE_CODE = "agreement.rewrite_denies_judge"

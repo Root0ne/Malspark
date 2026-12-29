@@ -345,6 +345,63 @@ def _reporter_ledger_reads(container: Any, ledger: Sequence[Any] | None) -> Any:
     return LedgerReads(ledger, sizer=sizer, spill=spill, container=container)
 
 
+async def _check_statements(
+    report: Any,
+    narrative_agent: Any,
+    container: Any,
+    *,
+    tally: ValidationTally,
+    narrative_written: bool,
+    isr_reports: Any,
+    citable_ids: Any,
+    items: Any,
+    evidence_texts: Any,
+    at_once: int | None,
+) -> None:
+    """Hold each statement of the report to the record, as ``reporting.statement_check`` says.
+
+    Called once every section is written and before the agreement question. What it named,
+    wrote anew and left out goes on ``tally``, what it could not do on the report's degradation
+    reasons, and its counts on the run summary (``statement_round``). Never raises: a failure
+    keeps every section as written and says so.
+    """
+    mode: Any = getattr(getattr(container.config, "reporting", None), "statement_check", "off")
+    if mode not in ("question", "reading"):
+        return
+    try:
+        from malspark.reporting.claim_coverage import in_force_rows
+        from malspark.reporting.statement_round import check_statements
+
+        # The reporter's next loop: its model list starts over.
+        _restart_reporter(getattr(narrative_agent, "llm", None), None, container)
+        done = await check_statements(
+            narrative_agent,
+            report,
+            mode=mode,
+            narrative_written=narrative_written,
+            claims=in_force_rows(isr_reports),
+            citable_ids=citable_ids,
+            items=items,
+            evidence_texts=evidence_texts,
+            at_once=at_once,
+        )
+    except Exception as exc:  # noqa: BLE001 — the check never costs the report
+        logger.warning("report_node: the statement check failed (%s).", fault_for_log(exc))
+        said = f"The statements of the report were not checked ({type(exc).__name__})."
+        if said not in report.degradation_reasons:
+            report.degradation_reasons.append(said)
+        return
+    tally.merge(done.tally)
+    for reason in done.degradations:
+        if reason not in report.degradation_reasons:
+            report.degradation_reasons.append(reason)
+    if done.summary:
+        report.run_summary = {
+            **(report.run_summary or {}),
+            "statement_check": dict(done.summary),
+        }
+
+
 async def _ask_section_agreement(
     report: Any,
     narrative_agent: Any,
@@ -9539,6 +9596,22 @@ def make_report_node(
                 if _reason not in report.degradation_reasons:
                     report.degradation_reasons.append(str(_reason))
             _limitations_as_recorded(report)
+
+            # A statement without evidence is asked about, and left out where none
+            # is found (``reporting.statement_round``), before the agreement question,
+            # whose clauses would stand inside the statements.
+            await _check_statements(
+                report,
+                narrative_agent,
+                container,
+                tally=_report_tally,
+                narrative_written=narrative_dict is not None,
+                isr_reports=state.get("isr_reports"),
+                citable_ids=_citable_ids,
+                items=_items,
+                evidence_texts=_entry_texts,
+                at_once=_reporter_mode.at_once,
+            )
 
             # The passages written without the code were written beside
             # section 5, not after it: asked once whether one says otherwise

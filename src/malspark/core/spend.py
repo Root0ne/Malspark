@@ -178,6 +178,9 @@ TAIL_CALLS = {
     "questions": "report",
     # The report's agreement question (``reporting.section_agreement.AGREEMENT_CALL``).
     "agreement": "report",
+    # The report's statement check (``reporting.statement_round``).
+    "statement reading": "report",
+    "statement question": "report",
     # A follow-up question asked of a finished run (``reporting.follow_up.FOLLOW_UP_CALL``).
     "follow-up": "report",
 }

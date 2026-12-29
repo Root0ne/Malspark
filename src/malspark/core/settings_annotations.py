@@ -1583,6 +1583,19 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "subgroup": "Report content",
     },
+    "reporting.statement_check": {
+        "title": "Statement check",
+        "description": (
+            "Holds each statement of the report to the run's evidence once the composer has "
+            "written the sections. off: no check. question: the report model is asked once "
+            "about the statements that name no evidence entry. reading: the report model "
+            "first reads every statement against its entries; one it finds shown gets the "
+            "entry it did not name, and the writer is asked about the rest. A statement "
+            "without evidence is left out of the report and listed in the evidence bundle "
+            "with the reason. Both add report calls to the cost of a run, reading the most."
+        ),
+        "subgroup": "Report content",
+    },
     "reporting.composer_per_section_timeout": {
         "title": "Composer per-section timeout (s)",
         "description": (
