@@ -476,6 +476,50 @@ def _run_summary(tokens: _Tokens) -> dict[str, Any]:
         ],
         # A tool a degraded run went without, and why.
         "lost_tools": [{"tool": v("lost_tools[].tool"), "reason": v("lost_tools[].reason")}],
+        # What an analyst read and no claim states: texts of the sample, the reason a
+        # model gave for an item, and a value an earlier wording stated.
+        "budget": {
+            v("budget.<key>"): {
+                "open_looks": {
+                    "asked_at_most": 2,
+                    "not_run": v("budget.key.open_looks.not_run"),
+                    "questions": [
+                        {
+                            "asked": 1,
+                            "items": [
+                                {
+                                    "item": "A",
+                                    "kind": "sandbox",
+                                    "what": v("budget.key.open_looks.questions[].items[].what"),
+                                    "count": 3,
+                                    "entries": ["ev_0001"],
+                                    "quoted": [
+                                        v("budget.key.open_looks.questions[].items[].quoted[]")
+                                    ],
+                                    "outcome": "declined",
+                                    "reason": v("budget.key.open_looks.questions[].items[].reason"),
+                                }
+                            ],
+                        }
+                    ],
+                    "dropped_values": [
+                        {
+                            "value": v("budget.key.open_looks.dropped_values[].value"),
+                            "entry": "ev_0001",
+                            "outcome": "declined",
+                            "reason": v("budget.key.open_looks.dropped_values[].reason"),
+                        }
+                    ],
+                    "dropped_not_asked": 1,
+                    "dropped_waiting": [
+                        {
+                            "value": v("budget.key.open_looks.dropped_waiting[].value"),
+                            "entry": "ev_0001",
+                        }
+                    ],
+                }
+            }
+        },
         # The operator's model and call names and the sources of a measured rate.
         "generation": {
             "models": {
