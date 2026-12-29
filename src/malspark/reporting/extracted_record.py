@@ -25,11 +25,18 @@ from typing import Any
 
 from malspark.analysis.extracted_items import (
     KIND,
+    LINK,
     SHORT_CHARS,
+    THING,
+    UNNAMED,
+    VICTIM,
     content_key,
     found_at,
+    holds_the_note,
     ids_said,
+    is_the_note,
     merge_into,
+    merged_role,
     names_a_note,
 )
 from malspark.reporting import tool_kinds
@@ -41,13 +48,26 @@ EXTRACTED_SOURCE = "extracted"
 ONLY_IN_A_TEXT = (
     "it stands only inside a text the sandbox extracted, which may name anybody's address"
 )
+# Why one a field says is something else publishes nothing, by what it says.
+ROLE_REASONS = {
+    THING: "the field that holds it names a file, a key, a user or another thing, not an address",
+    VICTIM: "the field that holds it names a victim, a target or an allowed or excluded site",
+    LINK: "the field that holds it names the sandbox's or a rule's own link",
+    UNNAMED: "it is a bare name of two labels and no field that holds it names a host",
+}
 NOT_A_CONTACT = "an extracted value, not a recorded contact"
 
-# A copy of fewer words than this is no note's text: a pointer or a placeholder.
-_FEWEST_WORDS = 5
+# A copy of fewer characters than this, white space apart, is a placeholder and
+# is compared with no text.
+_FEWEST_COMPARED = 24
+# One no record holds is a remark on the note, not its text, below this many where
+# the record says which note is meant, and below the second where it does not.
+_FEWEST_BESIDE_ONE = 300
+_FEWEST_BESIDE_SEVERAL = 120
 # How much of a writer's copy a recorded text must hold to be the text it copied.
 _SAME_TEXT = 0.8
 _SHINGLE = 12
+_ENTRY_NAMED = re.compile(r"(?:d\d+/)?\bext:\d+|\bev_\d+", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
 
 
@@ -60,6 +80,7 @@ def _item_of(row: dict[str, Any], entry_id: str) -> ExtractedItem:
         found=[ExtractedValue(**one) for one in row.get("found") or []],
         more_places=int(row.get("more_places") or 0),
         family=[str(one) for one in row.get("family") or []],
+        ransom=bool(row.get("ransom")),
         addresses=[ExtractedAddress(**one) for one in row.get("addresses") or []],
         values=[ExtractedValue(**one) for one in row.get("values") or []],
         texts=[
@@ -128,7 +149,7 @@ def _record(report: Any) -> list[ExtractedItem]:
 
 def item_place(item: ExtractedItem) -> tuple[str, int]:
     """Where an item was found, and in how many further places of the same kind."""
-    place, more = found_at([{"field": one.field, "value": one.value} for one in item.found])
+    place, more = found_at([one.model_dump() for one in item.found])
     return place, more + item.more_places
 
 
@@ -144,6 +165,8 @@ class ExtractedOccurrence:
     kind: str
     value: str
     alone: bool = False
+    # What the fields that hold it say it is, where that is no address of the sample's.
+    role: str = ""
     ports: list[int] = dataclass_field(default_factory=list)
     items: list[ExtractedItem] = dataclass_field(default_factory=list)
 
@@ -175,6 +198,7 @@ def extracted_addresses(report: Any) -> list[ExtractedOccurrence]:
     where that text is a note; the addresses of any other text (the strings
     of a payload) are in the item's own table.
     """
+    from malspark.extractors.network_extractor import tor_hidden_service, url_host
     from malspark.reporting.ledger_projection import value_key
 
     out: dict[tuple[str, Any], ExtractedOccurrence] = {}
@@ -183,7 +207,15 @@ def extracted_addresses(report: Any) -> list[ExtractedOccurrence]:
             if not row.alone and not any(names_a_note(name) for name in row.fields):
                 continue
             key = (row.kind, value_key(row.kind, row.value))
-            held = out.setdefault(key, ExtractedOccurrence(row.kind, row.value))
+            hidden = tor_hidden_service(url_host(row.value) if row.kind == "url" else row.value)
+            held = out.get(key)
+            if held is None:
+                held = out[key] = ExtractedOccurrence(row.kind, row.value, role=row.role)
+            elif held.alone == row.alone or hidden:
+                held.role = merged_role(held.role, row.role, hidden_service=hidden)
+            elif row.alone:
+                # What a field states weighs over what another text mentions.
+                held.role = row.role
             held.alone = held.alone or row.alone
             if row.port and row.port not in held.ports:
                 held.ports.append(row.port)
@@ -194,7 +226,11 @@ def extracted_addresses(report: Any) -> list[ExtractedOccurrence]:
 
 def extraction_kwargs(occurrence: ExtractedOccurrence) -> dict[str, Any]:
     """The publish rule's arguments for an extracted address."""
-    return {"extracted": occurrence.said(), "extracted_alone": occurrence.alone}
+    return {
+        "extracted": occurrence.said(),
+        "extracted_alone": occurrence.alone,
+        "extracted_role": occurrence.role,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -206,17 +242,24 @@ def extraction_kwargs(occurrence: ExtractedOccurrence) -> dict[str, Any]:
 class NoteRead:
     """What the report prints of a note: its text and whose it is.
 
-    ``item`` is the extracted item the text is printed from. With no item the
-    text is the writer's own.
+    ``item`` is the extracted item the text is printed from, ``source`` the value
+    of it that holds the text. With no item the text is the writer's own.
+    ``characters`` is the note's whole length and ``recorded`` how much of it the
+    record holds, both counted as the text is printed.
     ``candidates`` are the items that each hold a note where the record does
-    not say which one is meant: they are named and none is printed.
+    not say which one is meant: they are named and none is printed; with
+    ``at_least`` there may be more. ``unrecorded`` is the one item that holds
+    the note where the record has no room for its text.
     """
 
     text: str = ""
     item: ExtractedItem | None = None
-    field: str = ""
+    source: ExtractedValue | None = None
     characters: int = 0
+    recorded: int = 0
     candidates: list[ExtractedItem] = dataclass_field(default_factory=list)
+    at_least: bool = False
+    unrecorded: ExtractedItem | None = None
 
 
 def _bare(text: str) -> str:
@@ -241,61 +284,104 @@ def _texts(report: Any) -> Iterator[tuple[ExtractedItem, ExtractedValue]]:
             yield item, text
 
 
+def _states_ransomware(report: Any) -> bool:
+    from malspark.reporting.renderers.markdown import _states_ransomware as stated
+
+    return stated(report)
+
+
 def note_candidates(report: Any) -> list[tuple[ExtractedItem, ExtractedValue]]:
-    """Each extracted item with its longest text under a field that says it is a note."""
+    """Each extracted item with its longest text under a field that is the note itself.
+
+    Only where the item or the run states ransomware: any program's file may
+    have a field of that name.
+    """
     out: list[tuple[ExtractedItem, ExtractedValue]] = []
     for item in _record(report):
-        notes = [text for text in item.texts if names_a_note(text.field)]
-        if notes:
+        notes = [text for text in item.texts if is_the_note(text.field)]
+        if notes and (item.ransom or _states_ransomware(report)):
             out.append((item, max(notes, key=lambda one: one.characters or len(one.value))))
     return out
 
 
-def _named(candidates: list[Any], reference: str | None) -> list[Any]:
-    """The candidates a writer's reference names: by item id first, else by entry."""
-    said = {
-        one.lower() for one in re.findall(r"(?:d\d+/)?ext:\d+|ev_\d+", str(reference or ""), re.I)
-    }
-    if not said:
-        return candidates
-    by_id = [one for one in candidates if said & {i.lower() for i in one[0].ids}]
-    return by_id or [one for one in candidates if said & {i.lower() for i in one[0].entries}]
+def _unrecorded_notes(report: Any) -> list[ExtractedItem]:
+    """The items whose note the record had no room for."""
+    return [
+        item
+        for item in _record(report)
+        if item.left_out.get("notes")
+        and not any(is_the_note(text.field) for text in item.texts)
+        and (item.ransom or _states_ransomware(report))
+    ]
+
+
+def _named(items: list[ExtractedItem], reference: str) -> ExtractedItem | None:
+    """The one item a reference names: by item id first, else by entry."""
+    said = {one.lower() for one in _ENTRY_NAMED.findall(reference)}
+    by_id = [one for one in items if said & {i.lower() for i in one.ids}]
+    named = by_id or [one for one in items if said & {i.lower() for i in one.entries}]
+    return named[0] if len(named) == 1 else None
+
+
+def _held_text(copy: str, report: Any) -> tuple[ExtractedItem, ExtractedValue] | None:
+    """The recorded text a writer's copy (``_bare``) is of, or ``None``.
+
+    A note's text holds the copy, which may be cut. Any other text is the one
+    copied only where the copy is most of it too: a payload's strings hold every
+    line of the note it carries. Of several the one the copy covers most.
+    """
+    notes: list[tuple[float, float, ExtractedItem, ExtractedValue]] = []
+    others: list[tuple[float, float, ExtractedItem, ExtractedValue]] = []
+    for item, text in _texts(report):
+        bare = _bare(text.value)
+        shared = _shared(copy, bare)
+        if shared < _SAME_TEXT:
+            continue
+        covered = _shared(bare, copy)
+        if holds_the_note(text.field):
+            notes.append((shared, covered, item, text))
+        elif covered >= _SAME_TEXT:
+            others.append((shared, covered, item, text))
+    for found in (notes, others):
+        if found:
+            best = max(found, key=lambda one: one[:2])
+            return best[2], best[3]
+    return None
+
+
+def _from_the_record(item: ExtractedItem, text: ExtractedValue) -> NoteRead:
+    whole = text.characters or len(text.value)
+    if whole > len(text.value):
+        # Its end is not recorded: what is held is printed as it is and counted so.
+        return NoteRead(text.value, item, text, whole, len(text.value))
+    printed = text.value.strip()
+    return NoteRead(printed, item, text, len(printed), len(printed))
 
 
 def read_note(report: Any, note: Any) -> NoteRead:
     """The text the report prints for the note the writer described (``None``: it wrote none)."""
     copy = str(getattr(note, "verbatim_content", None) or "").strip()
-    reference = getattr(note, "evidence_ref", None)
     bare = _bare(copy)
-    if len(copy.split()) >= _FEWEST_WORDS:
-        best: tuple[float, ExtractedItem, ExtractedValue] | None = None
-        for item, text in _texts(report):
-            shared = _shared(bare, _bare(text.value))
-            if shared >= _SAME_TEXT and (best is None or shared > best[0]):
-                best = (shared, item, text)
-        if best is not None:
-            text = best[2]
-            return NoteRead(
-                text=text.value.strip(),
-                item=best[1],
-                field=text.field,
-                characters=text.characters or len(text.value),
-            )
-        if "\n" in copy or len(copy) > SHORT_CHARS:
-            return NoteRead(text=copy, characters=len(copy))
-        # One short line no record holds is a remark on the note, not its text.
-    candidates = _named(note_candidates(report), reference) or note_candidates(report)
-    if len(candidates) == 1:
-        item, text = candidates[0]
-        return NoteRead(
-            text=text.value.strip(),
-            item=item,
-            field=text.field,
-            characters=text.characters or len(text.value),
-        )
-    if candidates:
-        return NoteRead(candidates=[one for one, _ in candidates])
-    return NoteRead(text=copy, characters=len(copy))
+    if len(bare) >= _FEWEST_COMPARED:
+        found = _held_text(bare, report)
+        if found is not None:
+            return _from_the_record(*found)
+    texts = {id(item): (item, text) for item, text in note_candidates(report)}
+    unrecorded = _unrecorded_notes(report)
+    items = [*(item for item, _ in texts.values()), *unrecorded]
+    # Items the reading did not record may hold a note too.
+    more = bool(getattr(report, "extracted_left_out", 0))
+    reference = f"{getattr(note, 'evidence_ref', None) or ''} {copy}"
+    meant = _named(items, reference) or (items[0] if len(items) == 1 and not more else None)
+    fewest = _FEWEST_BESIDE_ONE if meant is not None else _FEWEST_BESIDE_SEVERAL
+    a_text = len(bare) >= fewest and not _ENTRY_NAMED.search(copy)
+    if not items or a_text:
+        return NoteRead(text=copy, characters=len(copy), recorded=len(copy))
+    if meant is None:
+        return NoteRead(candidates=items, at_least=more)
+    if id(meant) in texts:
+        return _from_the_record(*texts[id(meant)])
+    return NoteRead(unrecorded=meant)
 
 
 def addresses_past(text: str, limit: int) -> list[tuple[str, str]]:
@@ -309,6 +395,19 @@ def addresses_past(text: str, limit: int) -> list[tuple[str, str]]:
         for row in _addresses(text)
         if (row["kind"], row["value"]) not in shown
     ]
+
+
+def addresses_lacking(note: NoteRead, limit: int) -> list[tuple[str, str]]:
+    """Each address of a note's item, by kind and value, its first ``limit`` characters lack.
+
+    For a note whose end is not recorded: the item was read whole, so its record
+    holds addresses no printed part does.
+    """
+    from malspark.analysis.extracted_items import _addresses
+
+    shown = {(row["kind"], row["value"]) for row in _addresses(note.text[:limit])}
+    held = [(row.kind, row.value) for row in note.item.addresses] if note.item else []
+    return [one for one in held if one not in shown]
 
 
 # ---------------------------------------------------------------------------
@@ -349,7 +448,10 @@ def table_rows(report: Any) -> list[ExtractedRow]:
             ExtractedRow(item, one.field, one.value, characters=one.characters or len(one.value))
             for one in item.texts
         )
-        if not (item.addresses or item.family or item.values or item.texts) and item.found:
+        unplaced = [one for one in item.found if one.unplaced]
+        ranked[2].extend(ExtractedRow(item, one.field, one.value) for one in unplaced)
+        held = item.addresses or item.family or item.values or item.texts or unplaced
+        if not held and item.found:
             ranked[2].append(ExtractedRow(item, item.found[0].field, item.found[0].value))
     return [row for rows in ranked for row in rows]
 
@@ -360,6 +462,7 @@ __all__ = [
     "ExtractedOccurrence",
     "ExtractedRow",
     "NoteRead",
+    "addresses_lacking",
     "addresses_past",
     "extracted_addresses",
     "extracted_from_ledger",

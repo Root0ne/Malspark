@@ -53,6 +53,7 @@ from malspark.agents._indicator_denylists import (
 from malspark.agents.answer_blocks import read_apart, texts_in
 from malspark.agents.run_evidence_corpus import read_apart_of_entry
 from malspark.analysis.corroboration import support_sentence
+from malspark.analysis.extracted_items import THING
 from malspark.analysis.technique_ids import written_technique_id
 from malspark.core.builtin_declarations import OBSERVING_KINDS
 from malspark.core.logger import logger
@@ -99,6 +100,7 @@ from malspark.reporting.dedupe import (
 from malspark.reporting.extracted_record import (
     EXTRACTED_SOURCE,
     ONLY_IN_A_TEXT,
+    ROLE_REASONS,
     ExtractedOccurrence,
     extracted_addresses,
     extraction_kwargs,
@@ -3095,6 +3097,7 @@ def _evidence_reason(
     judge_s_value: bool = False,
     extracted: str = "",
     extracted_alone: bool = False,
+    extracted_role: str = "",
 ) -> str | None:
     """Why the evidence lets this run publish one indicator of ``kind``, or ``None``.
 
@@ -3121,7 +3124,8 @@ def _evidence_reason(
     ``extracted``, ``reporting.extracted_record``): it says which item and
     entry state it, and such a value stands on that statement under the tests
     of :func:`_extraction_refusal`. ``extracted_alone`` says a field holds the
-    address and nothing else, not a text that only mentions it.
+    address and nothing else, not a text that only mentions it, and
+    ``extracted_role`` what the field says it is where that is something else.
 
     ``untold`` is set on a sandbox row the judge's indicator names when the
     judge was never asked with the sandbox's fact (:func:`sandbox_row_kwargs`):
@@ -3202,7 +3206,8 @@ def _evidence_reason(
 
         return None if stated_refusal(stated, verdict) else stated_reason(stated)
     if extracted:
-        return None if _extraction_refusal(kind, value, extracted_alone, verdict) else extracted
+        refusal = _extraction_refusal(kind, value, extracted_alone, extracted_role, verdict)
+        return None if refusal else extracted
     if kind in REGISTRY_KINDS and catalogue_registry_reason(kind, value):
         # Every Windows host's, whoever recorded it and whoever names it.
         return None
@@ -3335,13 +3340,15 @@ def _evidence_reason(
     return corroborated_by or None
 
 
-def _extraction_refusal(kind: str, value: str, alone: bool, verdict: Any) -> str:
+def _extraction_refusal(kind: str, value: str, alone: bool, role: str, verdict: Any) -> str:
     """Why an address the sandbox extracted is not published, or ``""`` when it is.
 
     The questions a value a recovering tool read is asked: the host test, the
     address classes, a background host, a verdict that publishes. One a text
     only mentions is anybody's (a note names where to buy coins), save a
-    hidden service, which its own checksum makes an address.
+    hidden service, which its own checksum makes an address. One a field says is
+    something else (``role``: a file, a victim's site, a rule's link) is no
+    address of the sample's.
     """
     host = url_host(value) if kind == "url" else value
     if kind == "domain" and domain_failure(value):
@@ -3362,6 +3369,8 @@ def _extraction_refusal(kind: str, value: str, alone: bool, verdict: Any) -> str
         return "it is on a developer or package-registry host"
     if not alone and not (kind in ("domain", "url") and tor_hidden_service(host)):
         return ONLY_IN_A_TEXT
+    if role:
+        return ROLE_REASONS.get(role, ROLE_REASONS[THING])
     if _is_benign_verdict(verdict):
         return "the verdict is Benign, which publishes no malicious indicator"
     if verdict == UNSTATED_VERDICT:
@@ -7202,6 +7211,7 @@ def publish_answer(
     judge_names_none: bool = False,
     extracted: str = "",
     extracted_alone: bool = False,
+    extracted_role: str = "",
     report: Any = None,
 ) -> str:
     """The publish rule's answer for one row, as the report prints it.
@@ -7247,6 +7257,7 @@ def publish_answer(
         judge_names_none=judge_names_none,
         extracted=extracted,
         extracted_alone=extracted_alone,
+        extracted_role=extracted_role,
     )
     if report is None or digest or not publishes(answer):
         return answer
@@ -7300,6 +7311,7 @@ def _evidence_answer(
     judge_names_none: bool = False,
     extracted: str = "",
     extracted_alone: bool = False,
+    extracted_role: str = "",
 ) -> str:
     """The publish rule's answer for one row on the evidence, as the report prints it.
 
@@ -7343,6 +7355,7 @@ def _evidence_answer(
             judge_s_value=judge_s_value,
             extracted=extracted,
             extracted_alone=extracted_alone,
+            extracted_role=extracted_role,
         )
     )
     withheld = withheld_by_the_verdict(verdict, digest)
@@ -7359,9 +7372,8 @@ def _evidence_answer(
     if kind == "url" and is_public_resolver(url_host(text).strip("[]")):
         return public_resolver_reason(unattributed, listed_by, mentioned_by)
     if extracted:
-        return refused(
-            f"{extracted}, but {_extraction_refusal(kind, text, extracted_alone, verdict)}"
-        )
+        why = _extraction_refusal(kind, text, extracted_alone, extracted_role, verdict)
+        return refused(f"{extracted}, but {why}")
     # The host test decides and gives its reason: one function each
     # (``host_is_public`` is ``host_failure(h) == ""``, and a URL's is
     # ``url_failure``).

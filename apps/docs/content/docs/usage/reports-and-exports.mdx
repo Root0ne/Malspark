@@ -971,20 +971,35 @@ sample by itself, the report prints it from the record of the pack's
 - **The table** "What the sandbox extracted" stands beside the configuration:
   item, where it was found, field, value and entry. The report prints at most 25
   rows and no long text, and counts the rest; the evidence bundle prints every
-  value and each long text in a fence. A family is the sandbox's own label.
-- **The note.** Where the record holds the text the report model copied, the
-  text printed is the record's, with its entry. Where the model gave none and
-  one item holds a text under a field that says it is a note, that text is
-  printed; of several, each is named and none is printed. The report prints the
-  first 4,000 characters and names every address the cut part holds; the bundle
-  prints it whole.
+  value and each long text in a fence. A family is the sandbox's own label. The
+  place is the guest's; a path that may be one on the sandbox's own server is
+  printed as a value under its field.
+- **The note.** Where a note's field holds the text the report model copied, or
+  another field's text is that copy for its most part, the text printed is the
+  record's, with its entry. Where the model gave none, or named the entry, and
+  one item that states ransomware (or an item of a run that does) holds a text
+  under a field that is the note itself, that text is printed; of several, each
+  is named and none is printed. Any other text stays in the table. The report
+  prints the first 4,000 characters and names every address the cut part holds;
+  the bundle prints what the record holds, up to 65,536 characters, and where
+  that is less than the item it says both numbers and names the item's addresses
+  the shown part lacks.
 - **The indicators.** An address a field of the extraction states is a row of
   the indicator table with source `extracted`, its item and its entry, asked the
   one publish rule: published under a verdict that publishes, never under a
-  Benign one, and an ordinary host is refused as everywhere. An address a note
-  only mentions is a row that is not published, a hidden service whose checksum
-  holds apart. No text calls such an address one the sample contacted. A value
-  another entry holds too stays one row that names every entry.
+  Benign one, and an ordinary host is refused as everywhere. The general words
+  of the field, and of each block above it, say what the value is. One they call
+  a file, a path, a library, a log, a mutex, a key, a user, a name, a campaign
+  or a label, a victim's, a targeted, an allowed or an excluded site, or the
+  sandbox's or a rule's own link is a row that is not published and says why. So
+  is a bare name of two labels (no scheme, port or path) under no field that
+  names a host, a server, a domain, a gate or a contact. An address a note only
+  mentions is a row that is not published, a hidden service whose checksum holds
+  apart. No text calls such an address one the sample contacted. A value another
+  entry holds too stays one row that names every entry.
+- **The YARA draft.** An extracted address adds a string and never to the number
+  of strings a file must hold. One the scan does not find in the sample is left
+  out, and the rule's closing comment counts it.
 
 A run whose sandbox extracted nothing shows none of this.
 

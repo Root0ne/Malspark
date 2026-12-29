@@ -6328,7 +6328,9 @@ def _extracted_parts(item: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
             "address",
             f'"{_sample_text(row.get("value"), None, quoted=True)}"{port} ({", ".join(fields)})',
         )
-    for row in item.get("values") or []:
+    # A path nothing says is the guest's stands with the values, not as the place.
+    unplaced = [row for row in item.get("found") or [] if row.get("unplaced")]
+    for row in [*(item.get("values") or []), *unplaced]:
         value = _sample_text(row.get("value"), _EXTRACTED_TEXT_HEAD, quoted=True)
         yield "value", f'{_extracted_field(row.get("field"))} "{value}"'
     for row in item.get("texts") or []:

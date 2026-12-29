@@ -2235,7 +2235,11 @@ class CodeConstant(BaseModel):
 
 
 class ExtractedAddress(BaseModel):
-    """One address of an extracted item; ``alone`` where a field states it and nothing else."""
+    """One address of an extracted item; ``alone`` where a field states it and nothing else.
+
+    ``role`` is what its fields say it is where that is no address of the
+    sample's (``analysis.extracted_items.OTHER_ROLES``).
+    """
 
     model_config = _STRICT_CONFIG
 
@@ -2244,12 +2248,14 @@ class ExtractedAddress(BaseModel):
     alone: bool = False
     port: int | None = None
     fields: list[str] = Field(default_factory=list)
+    role: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class ExtractedValue(BaseModel):
     """One value of an extracted item under the field the sandbox wrote it in.
 
     ``characters`` is a long text's whole length, of which ``value`` may hold a part.
+    ``unplaced`` marks a path nothing says is the guest's: no place the item was found.
     """
 
     model_config = _STRICT_CONFIG
@@ -2257,6 +2263,7 @@ class ExtractedValue(BaseModel):
     field: str
     value: str
     characters: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    unplaced: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class ExtractedItem(BaseModel):
@@ -2265,7 +2272,8 @@ class ExtractedItem(BaseModel):
     ``ids`` are the item's ids as ``sandbox_items`` serves it, one for each
     task and detonation that gave it, and ``entries`` the ledger entries they
     were read in. ``found`` says where, by the sandbox's own field, and
-    ``family`` is the sandbox's label, no attribution of this run.
+    ``family`` is the sandbox's label, no attribution of this run; ``ransom``
+    says its own fields speak of a ransom.
     """
 
     model_config = _STRICT_CONFIG
@@ -2277,6 +2285,7 @@ class ExtractedItem(BaseModel):
     found: list[ExtractedValue] = Field(default_factory=list)
     more_places: int = 0
     family: list[str] = Field(default_factory=list)
+    ransom: bool = Field(default=False, exclude_if=lambda value: not value)
     addresses: list[ExtractedAddress] = Field(default_factory=list)
     values: list[ExtractedValue] = Field(default_factory=list)
     texts: list[ExtractedValue] = Field(default_factory=list)

@@ -7,6 +7,8 @@
   item, in every detonation, and says its addresses, its values and the head of
   each text on one line. The report prints a table of them beside the
   configuration and a note's text from the record; a note cut in the report names
-  the addresses the cut part holds, and the evidence bundle prints it whole. An
-  address the extraction states is an indicator row of its own source (`extracted`)
-  under the one publish rule. A run whose sandbox extracted nothing is unchanged.
+  the addresses the cut part holds, and the evidence bundle prints all the record
+  holds. An address the extraction states is an indicator row of its own source
+  (`extracted`) under the one publish rule, published only where its field does
+  not say it is something else, such as a file, a mutex, a victim's site or the
+  sandbox's own link. A run whose sandbox extracted nothing is unchanged.

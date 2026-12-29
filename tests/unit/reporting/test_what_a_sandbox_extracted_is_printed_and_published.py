@@ -207,7 +207,7 @@ class TestTheNote:
         assert "Your files were taken" in _printed(report_of(entry("ev_0003", [NOTE_ITEM])))
 
     def test_of_two_notes_none_is_printed_and_both_are_named(self) -> None:
-        other = {"path": "C:\\other.txt", "note": "Another text of some words here.\n" * 9}
+        other = {"path": "C:\\other.txt", "ransom_note": "Another text of some words here.\n" * 9}
         report = report_of(entry("ev_0003", [NOTE_ITEM, other]), note=_note("none"))
         printed = _printed(report)
         assert "extracted 2 notes" in printed and "ext:1" in printed and "ext:2" in printed
@@ -225,7 +225,7 @@ class TestTheNote:
         assert "The note is cut here at 4,000" in _printed(report)
 
     def test_a_citation_inside_the_note_is_no_citation(self) -> None:
-        item = {"path": "a", "note": "Pay as told in [ev_0001] today, friend.\n" * 3}
+        item = {"path": "a", "ransom_note": "Pay as told in [ev_0001] today, friend.\n" * 3}
         assert "[ev_0001] today" in _printed(report_of(entry("ev_0003", [item])))
 
 
