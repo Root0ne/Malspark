@@ -8879,7 +8879,7 @@ def process_number(node: ProcessNode) -> str:
     listing's.
     """
     if node.guest_pid:
-        return node.guest_pid
+        return _inline_safe(node.guest_pid, pipes=False)
     return f"{node.pid} (as the sandbox lists it)" if node.task else str(node.pid)
 
 
@@ -9918,7 +9918,7 @@ def _process_tree_lines(
     label = _one_line(plain(node.name)) or f"pid={node.pid}"
     extra = f"  ({_one_line(plain(node.command_line))})" if node.command_line else ""
     staged = f"  [{staged_words(node)}]" if staged_words(node) else ""
-    guest = f" guest_pid={node.guest_pid}" if node.guest_pid else ""
+    guest = f" guest_pid={_one_line(plain(node.guest_pid))}" if node.guest_pid else ""
     line = f"{indent}{prefix}pid={node.pid}{guest} ppid={node.ppid} {label}{extra}{staged}"
     out = [line]
     if node.injected_into:
