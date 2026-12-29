@@ -603,7 +603,7 @@ class TestEveryWrittenCallReturnsWhatItNames:
 
 
 class TestWhoReadsTheSandbox:
-    """One answer to whether an agent reads the job's report, before it is built and after."""
+    """Whether an agent reads the job's report: by its definition, and by its tools once built."""
 
     @staticmethod
     def _asked(container: Any, tools: list[Any] | None = None) -> bool:
@@ -633,9 +633,9 @@ class TestWhoReadsTheSandbox:
         assert self._asked(container, [*tools, *own])
 
     @pytest.mark.parametrize("report", [None, _report()])
-    def test_the_network_analyst_reads_it_where_a_sandbox_made_one(self, report: Any) -> None:
+    def test_the_network_analyst_reads_it_by_the_tool_its_class_adds(self, report: Any) -> None:
         container = _container(report, agent={"role": "network", "prompt": ""})
-        assert self._asked(container) is (report is not None)
+        assert not self._asked(container), "its definition names no sandbox source"
         agent = container.get_agent("reader")
         assert self._asked(container, agent._sandbox_items_tool()) is (report is not None)
 
