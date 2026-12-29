@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from malspark.agents.evidence_recorder import EvidenceRecorder
 from malspark.analysis.efficiency import uncited_record
 from malspark.pipeline.nodes import (
     STEP_NO_SERVER,
@@ -128,12 +129,49 @@ def test_a_step_whose_answer_the_run_was_to_have_stays_a_failed_call(reason: str
     assert not step_not_run(lost)
     summary = evidence_summary([HELD, lost])
     assert summary["failed"] == 1 and "not_run" not in summary
-    rows = _rows(_report(HELD, lost))
+    report = _report(HELD, lost)
+    rows = _rows(report)
     assert NOT_RUN not in rows and rows[FAILED].startswith("Tool calls: 1 of 2 failed ")
+    # Its reason is an operator's to act on and stands in the report; a budget stop is the
+    # setting at work and is left out there, as the run state leaves it out.
+    listed = [(row["tool"], row["error"]) for row in summary["failures"]]
+    page = MarkdownRenderer(layout=BUNDLE).render(report)
+    if lost.error.startswith(STOPPED_BY_BUDGET):
+        assert listed == [] and "Tool failures:" not in page
+    else:
+        assert listed == [("look_up", lost.error)] and "Tool failures:" in page
+
+
+def test_a_step_with_nothing_to_ask_is_not_listed_among_the_failures() -> None:
+    assert [row["tool"] for row in evidence_summary([HELD, UNASKED, LOST, BROKEN])["failures"]] == [
+        "list_parts",
+        "lift_routine",
+    ]
+
+
+def test_the_live_feed_marks_it_and_no_other_call() -> None:
+    told: list[dict[str, Any]] = []
+    for agent in ("pipeline", "reader"):
+        recorder = EvidenceRecorder(
+            agent, stage="triage_pack", sink=lambda _name, data: told.append(data)
+        )
+        for said in (f"{NOT_RUN_PREFIX} {NO_LOOKUP}", STOPPED_BY_BUDGET + "60 s was spent"):
+            recorder.record(tool="look_up", args={}, server=None, output=said, ok=False, error=said)
+
+    assert [(one["agent"], one["ok"], one.get("not_run")) for one in told] == [
+        ("pipeline", False, True),
+        ("pipeline", False, None),
+        ("reader", False, None),
+        ("reader", False, None),
+    ]
 
 
 def test_an_agent_s_call_is_a_failed_call_whatever_its_tool_answered() -> None:
-    assert not step_not_run(_filed("the box is off", agent="reader"))
+    call = _filed("the box is off", agent="reader")
+    assert not step_not_run(call)
+    summary = evidence_summary([HELD, call])
+    assert summary["failed"] == 1
+    assert [row["error"] for row in summary["failures"]] == ["not run: the box is off"]
 
 
 def test_the_run_summary_counts_it_apart_and_every_entry_once() -> None:
@@ -207,8 +245,8 @@ def test_the_page_names_three_reasons_and_the_bundle_every_step_by_its_reason() 
     (printed,) = [r.text for r in printed_rows(report.limitation_inventory) if r.part == NOT_RUN]
     assert printed == (
         'Steps not run, each with the reason recorded: look_up (ev_0100): "it is off"; '
-        'look_up (ev_0101), look_up (ev_0102), look_up (ev_0104) and 1 more: "no file"; '
-        'look_up (ev_0103): "no capture"; and 1 more, listed in the bundle.'
+        "look_up (ev_0101), look_up (ev_0102), look_up (ev_0104) and 1 more, listed in the "
+        'bundle: "no file"; look_up (ev_0103): "no capture"; and 1 more, listed in the bundle.'
     )
     # The writer of section 11 is shown the words section 11 prints.
     (shown,) = [

@@ -18,11 +18,13 @@ from malspark.agents.own_code import Listed
 from malspark.reporting import program_functions
 from malspark.reporting.composer_pro import held_text
 from malspark.reporting.models import (
+    DynamicBehavior,
     FileHashes,
     MalwareReport,
     NetworkDomain,
     NetworkIOCs,
     OwnFunctions,
+    ProcessNode,
     SampleIdentity,
 )
 from malspark.reporting.program_functions import own_functions
@@ -111,10 +113,15 @@ def test_the_bundle_lists_each_own_function_with_its_size_calls_and_texts() -> N
     assert "analyst" not in text.split("### The program's own functions")[1].split("##")[0]
 
 
-def test_the_head_names_section_6_only_where_a_sandbox_recorded_a_run() -> None:
+def test_the_head_names_section_6_only_where_that_section_holds_what_ran() -> None:
     report = _report(own_functions([_entry(_index())]))
+    # Of network rows alone section 6 says that they stand elsewhere.
     report.network = NetworkIOCs(domains=[NetworkDomain(fqdn="a.example.org", source="sandbox")])
+    text = MarkdownRenderer(layout="bundle").render(report)
+    assert "The sandbox recorded network activity only; it is in " in text
+    assert "not a record of what ran. 2 functions of the" in text
 
+    report.dynamic = DynamicBehavior(process_tree=[ProcessNode(pid=4, name="sample.exe")])
     text = MarkdownRenderer(layout="bundle").render(report)
     assert "not a record of what ran, which section 6 holds. 2 functions of the" in text
 

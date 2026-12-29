@@ -1291,7 +1291,8 @@ PUBLISHED_TECHNIQUES_HEADING = (
 )
 # The heading of the network indicators the report publishes, for every section's prompt; the
 # line under the list that says what a value it does not hold is, by whether the list names
-# every one published; how many it names, and how much of a value or of a reason it writes.
+# every one published; how many it names, how much of a value or of a reason it writes, and how
+# many entries of a value it names beside the reason.
 PUBLISHED_INDICATORS_HEADING = (
     "NETWORK INDICATORS THIS REPORT PUBLISHES (its indicator table, with the reason):"
 )
@@ -1305,6 +1306,7 @@ PUBLISHED_BESIDE_THE_LIST = (
 )
 PUBLISHED_INDICATORS_LISTED = 40
 PUBLISHED_INDICATOR_CHARS = 300
+PUBLISHED_INDICATOR_ENTRIES = 10
 # Said under the list when a published technique stands on a rule match alone.
 RULE_ONLY_NOTE = (
     "A technique marked 'rule match only' was matched by a rule and claimed by no "
@@ -1380,23 +1382,41 @@ def _published_indicators(answers: Any) -> str:
         )
     rows = []
     for row in published[:PUBLISHED_INDICATORS_LISTED]:
-        entries = [entry for entry in row.entries if entry not in row.why]
+        why = _part_written(row.why)
+        named = set(ENTRY_ID_RE.findall(why))
+        entries = [entry for entry in row.entries if entry not in named]
+        more = len(entries) - PUBLISHED_INDICATOR_ENTRIES
         rows.append(
-            f"- {row.kind.replace('_', ' ')} {_quoted_part(row.value)}"
-            + (f": {_quoted_part(row.why)}" if row.why else "")
-            + (f" [{', '.join(entries)}]" if entries else "")
+            f"- {row.kind.replace('_', ' ')} "
+            + _quoted_part(_part_written(row.value), row.value)
+            + (f": {_quoted_part(why, row.why)}" if why else "")
+            + (f" [{', '.join(entries[:PUBLISHED_INDICATOR_ENTRIES])}" if entries else "")
+            + (f" and {more:,} more" if more > 0 else "")
+            + ("]" if entries else "")
         )
     left = len(published) - len(rows)
     rows.append(PUBLISHED_BESIDE_THE_LIST.format(left=left) if left else NOT_IN_THE_LIST)
     return "\n".join([PUBLISHED_INDICATORS_HEADING, *rows])
 
 
-def _quoted_part(text: str) -> str:
-    """``text`` quoted, or its first :data:`PUBLISHED_INDICATOR_CHARS` characters and its length."""
+def _part_written(text: str) -> str:
+    """``text``, or its first :data:`PUBLISHED_INDICATOR_CHARS` characters at most.
+
+    The cut falls between two words where one ends near there, so that no entry id is cut
+    into another one's.
+    """
     if len(text) <= PUBLISHED_INDICATOR_CHARS:
-        return str(quoted_value(text))
-    head = quoted_value(text[:PUBLISHED_INDICATOR_CHARS])
-    return f"{head} (its first {PUBLISHED_INDICATOR_CHARS} of {len(text):,} characters)"
+        return text
+    end = text.rfind(" ", PUBLISHED_INDICATOR_CHARS - 40, PUBLISHED_INDICATOR_CHARS + 1)
+    return text[: end if end > 0 else PUBLISHED_INDICATOR_CHARS]
+
+
+def _quoted_part(part: str, whole: str) -> str:
+    """``part`` quoted, and the length of ``whole`` where the part is not all of it."""
+    said = str(quoted_value(part))
+    if len(part) == len(whole):
+        return said
+    return f"{said} (its first {len(part):,} of {len(whole):,} characters)"
 
 
 # The calls one section may take: its answer and the one retry the validation

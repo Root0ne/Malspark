@@ -599,7 +599,7 @@ def _cost_the_run(entry: LedgerEntry) -> bool:
     """Whether a pack entry is a failure: a call that broke, or one the run lost unmade."""
     if entry.ok or entry.repeated_of:
         return False
-    return not _was_not_made(entry) or lost_unmade(entry) or _stopped_by_budget(entry)
+    return not _was_not_made(entry) or lost_unmade(entry) or stopped_by_budget(entry)
 
 
 def _answers_the_step(
@@ -5038,7 +5038,8 @@ def lost_unmade(entry: Any) -> bool:
     return _said_of_failure(entry).startswith(NO_TOOL_TO_CALL.split("{", 1)[0])
 
 
-def _stopped_by_budget(entry: Any) -> bool:
+def stopped_by_budget(entry: Any) -> bool:
+    """Whether an entry is a step the pack's time budget left no room for."""
     return _said_of_failure(entry).startswith(STOPPED_BY_BUDGET)
 
 
@@ -5052,7 +5053,7 @@ def answer_lost(entry: Any) -> bool:
     said = _said_of_failure(entry)
     return (
         lost_unmade(entry)
-        or _stopped_by_budget(entry)
+        or stopped_by_budget(entry)
         or said.startswith(FILE_NOT_HANDED.split("{", 1)[0])
         or NOT_TAKEN_IN in said
         or said.endswith(EXCLUSIONS_UNREAD)

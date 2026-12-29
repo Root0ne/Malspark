@@ -75,7 +75,9 @@ never false or empty. The text of a resource the tool server embedded beside
 its own text is `embedded_text`, left out the same way; the result text
 (`output`) is the server's own. `documents_dropped` says how many of the
 characters cut (`chars_dropped`) were the embedded text's, and is left out where
-the entry does not say. `stage`, `agent` and `tool` narrow it — the three grains the
+the entry does not say. `not_run` is true on a step the pipeline had nothing to
+call for (a lookup no server declares), whose `ok` is false and whose `error`
+says why; every other entry leaves it out. `stage`, `agent` and `tool` narrow it — the three grains the
 console groups by — and `page` and `page_size` (up to 200) page it. Ordering is
 by the sequence the ids were issued in across the whole run, so paging walks
 the analysis rather than one agent at a time, and the page an id is on is

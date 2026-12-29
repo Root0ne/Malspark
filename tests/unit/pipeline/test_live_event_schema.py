@@ -170,6 +170,15 @@ class TestToolCalls:
         assert data["ok"] is False
         assert data["duration_ms"] == 1234
 
+    def test_a_step_the_pipeline_had_nothing_to_call_for_is_marked(self) -> None:
+        recorded, sink = _sink()
+        for not_run in (True, False):
+            ev.emit_tool_call_finished(
+                sink, stage="triage_pack", agent="pipeline", tool="t", ok=False, not_run=not_run
+            )
+        assert recorded[0][1]["not_run"] is True
+        assert "not_run" not in recorded[1][1]
+
     def test_a_negative_duration_is_not_published(self) -> None:
         recorded, sink = _sink()
         ev.emit_tool_call_finished(

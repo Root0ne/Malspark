@@ -5842,7 +5842,9 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
     """The program's own functions and the tables of texts they refer to."""
     entry = ctx.value(own.entry, pipes=True) or "this run's ledger"
     by = f" (named by {ctx.value(own.named_by, pipes=True)})" if own.named_by else ""
-    ran = ctx.sandbox_state == "observed"
+    # Section 6 holds a record of what ran only with a sandbox report; network rows alone
+    # stand elsewhere.
+    ran = ctx.sandbox_observed and ctx.report.dynamic is not None
     # With no function listed the head says so once, and the column has nothing to add.
     asked = bool(own.listed or own.listed_in_part)
     head = ["Address", "Name", "Bytes", "Calls", "Texts", "The texts"]

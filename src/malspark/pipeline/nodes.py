@@ -225,7 +225,6 @@ from malspark.pipeline.triage_pack import (
     PackInputs,
     failure_reason,
     hold_to_budget,
-    lost_unmade,
     pack_block_and_index_chars,
     pack_entries,
     process_searches,
@@ -234,6 +233,7 @@ from malspark.pipeline.triage_pack import (
     run_is_degraded,
     run_pack,
     standing_reasons,
+    stopped_by_budget,
 )
 from malspark.pipeline.validation import (
     VALIDITY_CODE,
@@ -258,6 +258,7 @@ from malspark.schemas.evidence import (
     fit_structures_to_budget,
     is_guard_answer,
     read_text,
+    step_not_run,
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -2281,8 +2282,11 @@ def tool_failures(
     Keyed by tool and message so a call that failed the same way five times
     is one row with a count of five; the report header and the console read
     this rather than walking the ledger. A step the pack's budget stopped is
-    not a failure and is left out, as the run-state block leaves it out; one
-    whose server gave no tool to call is an operator's to fix and is listed.
+    left out, as the run-state block leaves it out, and so is one with nothing
+    to call for (``schemas.evidence.step_not_run``). A step whose answer was
+    lost before its call (its server gave no tool, its file did not reach the
+    server, the team's exclusions could not be read) is an operator's to fix
+    and is listed.
 
     Nothing is cut here unless the caller asks: ``limit`` is how many distinct
     failures are listed (the rest said as "and N more"), ``message_chars`` how
@@ -2303,9 +2307,9 @@ def tool_failures(
         # list, which is why this reads the refusal rather than the server.
         if str(getattr(entry, "error", "") or "").startswith(REFUSAL_PREFIX):
             continue
-        message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
-        if message.startswith(NOT_RUN_PREFIX) and not lost_unmade(entry):
+        if step_not_run(entry) or stopped_by_budget(entry):
             continue
+        message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
         if message_chars is not None:
             message = trim_output(message, message_chars)
         key = (str(getattr(entry, "tool", "")), message)
@@ -2349,7 +2353,7 @@ def evidence_summary(ledger: Sequence[Any]) -> dict[str, Any]:
     # A call answered from an earlier entry or by a guard is an entry and is
     # counted apart: it neither worked nor failed, it was not run
     # (``schemas.evidence.call_state``).
-    from malspark.schemas.evidence import SERVED, call_state, step_not_run
+    from malspark.schemas.evidence import SERVED, call_state
 
     # A step the run made no call for (a lookup no server declares, a step whose
     # condition does not hold) is an entry too, and no failed call.

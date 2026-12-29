@@ -605,7 +605,7 @@ def _not_run_rows(
         more = len(steps) - len(steps[:most])
         named.append(
             ", ".join(f"{name(step.tool)} ({entry(step.entry)})" for step in steps[:most])
-            + (f" and {_number(more)} more" if more else "")
+            + (f" and {_number(more)} more, listed in the bundle" if more else "")
             + f": {quote(reason)}"
         )
     left = len(inv.steps_not_run) - sum(len(steps) for _reason, steps in shown)

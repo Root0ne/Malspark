@@ -135,6 +135,17 @@ describe("kinds", () => {
     expect(items[0].text).toBe("41 functions");
   });
 
+  it("marks a step the pipeline had nothing to call for, and no other failed call", () => {
+    const finished = (data: Record<string, unknown>) =>
+      event("tool_call_finished", { stage: "triage_pack", agent: "pipeline", tool: "look_up", ok: false, ...data });
+    const { stages } = buildConversation([finished({ not_run: true }), finished({})], null);
+
+    expect(stages[0].rounds[0].items.map((i) => [i.tool?.ok, i.tool?.notRun])).toEqual([
+      [false, true],
+      [false, undefined],
+    ]);
+  });
+
   it("leaves a call that has not answered marked as running", () => {
     const { stages } = buildConversation(
       [event("tool_call_started", { stage: "analysis", agent: "lead", tool: "afl" })],

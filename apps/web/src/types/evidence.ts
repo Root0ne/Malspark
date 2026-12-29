@@ -23,6 +23,9 @@ export interface EvidenceEntry {
    *  two columns existed. */
   error?: string | null;
   remediation?: string | null;
+  /** True on a step the pipeline had nothing to call for, which is no failed
+   *  call; absent on every other row. */
+  not_run?: boolean;
   duration_ms: number;
   /** Time the call waited for a free slot at its server before it was sent;
    *  absent when it did not wait and on rows written before the field. */

@@ -158,7 +158,15 @@ export interface LiveCall {
   args: string;
   /** Null while the call runs. */
   ok: boolean | null;
+  /** Whether it is a step the pipeline had nothing to call for. */
+  notRun: boolean;
   durationMs: number;
+}
+
+/** How an ended call's result reads, with the tone it is drawn in. */
+export function callWords(ok: boolean, notRun = false): { text: string; tone: string } {
+  if (notRun) return { text: "not run", tone: "text-text-secondary" };
+  return ok ? { text: "ok", tone: "text-status-green" } : { text: "error", tone: "text-status-red" };
 }
 
 /**
@@ -188,6 +196,7 @@ export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
         tool,
         args: text(data.args_summary),
         ok: null,
+        notRun: false,
         durationMs: 0,
       };
       calls.push(call);
@@ -196,6 +205,7 @@ export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
     if (type === "tool_call_finished") {
       call.evidenceId = text(data.evidence_id);
       call.ok = data.ok !== false;
+      call.notRun = data.not_run === true;
       call.durationMs = Number(data.duration_ms ?? 0) || 0;
     }
   }

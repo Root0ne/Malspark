@@ -70,6 +70,7 @@ from malspark.schemas.evidence import (
     holds_its_answer,
     not_shown_record,
     read_text,
+    step_not_run,
 )
 
 if TYPE_CHECKING:
@@ -685,6 +686,7 @@ class EvidenceRecorder:
                 entry.output, ok=entry.ok, remediation=entry.remediation or ""
             ),
             repeated_of=entry.repeated_of or "",
+            not_run=step_not_run(entry),
         )
         return entry
 

@@ -14,6 +14,7 @@ from malspark.reporting import composer
 from malspark.reporting.composer import (
     NOT_IN_THE_LIST,
     PUBLISHED_INDICATOR_CHARS,
+    PUBLISHED_INDICATOR_ENTRIES,
     PUBLISHED_INDICATORS_HEADING,
     PUBLISHED_INDICATORS_LISTED,
     ReportComposer,
@@ -27,6 +28,7 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.narrative_agent import PublishedAnswers, published_answers
+from malspark.schemas.evidence import ENTRY_ID_RE
 from tests.unit._extracted_runs import CHAT, LEAK, NOTE_ITEM, WALLET_SHOP, entry, report_of
 
 
@@ -93,6 +95,27 @@ def test_a_long_value_and_a_long_reason_stand_by_their_head_and_their_length() -
     assert line == (
         f'- url "{value[:PUBLISHED_INDICATOR_CHARS]}" (its first 300 of 20,025 characters): '
         f'"{why[:PUBLISHED_INDICATOR_CHARS]}" (its first 300 of 9,005 characters)'
+    )
+
+
+def test_a_reason_cut_short_names_whole_entry_ids_and_the_others_stand_beside_it() -> None:
+    ids = [f"ev_{n:04}" for n in range(50, 85)]
+    why = ", ".join(["the sandbox extracted it", *ids])
+    line = _said(_row("http://a.example7731.com/", f"yes: {why}", evidence_ids=ids)).splitlines()[1]
+
+    written, _, beside = line.partition(" characters) [")
+    assert len(why) > PUBLISHED_INDICATOR_CHARS and f" of {len(why)}" in written
+    held = ENTRY_ID_RE.findall(written)
+    assert held == ids[: len(held)] and len(held) > 25
+    assert beside == ", ".join(ids[len(held) :]) + "]"
+
+
+def test_past_ten_entries_the_rest_is_counted() -> None:
+    ids = [f"ev_{n:04}" for n in range(1, 1_213)]
+    line = _said(_row("a.example7731.com", "yes: kept", "domain", evidence_ids=ids)).splitlines()[1]
+    assert line == (
+        f'- domain "a.example7731.com": "kept" [{", ".join(ids[:PUBLISHED_INDICATOR_ENTRIES])} '
+        "and 1,202 more]"
     )
 
 

@@ -2,9 +2,10 @@
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import Any, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from malspark.schemas.evidence import step_not_run
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 def _absent(value: Any) -> bool:
@@ -89,6 +90,10 @@ class EvidenceEntryResponse(BaseModel):
     # say it (``LedgerEntry.ran``). Left out where the row holds none and on an
     # older row; false is kept.
     ran: bool | None = Field(default=None, exclude_if=_absent)
+    # True on a step the pipeline had nothing to call for, which is no failed
+    # call (``malspark.schemas.evidence.step_not_run``): read off the row when it
+    # is served, no column of it. Left out of every other row.
+    not_run: bool | None = Field(default=None, exclude_if=_absent)
     # Where the parts of the answer this entry does not keep whole are kept
     # whole: one reference per part the run shortened, blanked or dropped
     # (``answer``, ``structured_content``, ``output``, ``structured``), each
@@ -128,6 +133,12 @@ class EvidenceEntryResponse(BaseModel):
     def _absent_is_zero(cls, value: Any) -> int:
         """A row written before the column existed recorded no cut and no wait."""
         return int(value or 0)
+
+    @model_validator(mode="after")
+    def _a_step_not_run_is_marked(self) -> Self:
+        """``not_run`` is what the row's own words say, whatever was handed in."""
+        self.not_run = step_not_run(self) or None
+        return self
 
 
 class LedgerVerificationResponse(BaseModel):

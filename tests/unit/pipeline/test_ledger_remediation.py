@@ -13,6 +13,7 @@ from langchain_core.tools import StructuredTool
 
 from malspark.agents.evidence_recorder import EvidenceRecorder, record_tools
 from malspark.pipeline.nodes import tool_failures
+from malspark.pipeline.triage_pack import STOPPED_BY_BUDGET
 from malspark.schemas.evidence import LedgerEntry
 from malspark.tools.errors import tool_error
 
@@ -78,7 +79,13 @@ class TestTheReportListsFailuresOnce:
             LedgerEntry(id="ev_0001", tool="hashes", ok=True),
             LedgerEntry(id="ev_0002", **failed),
             LedgerEntry(id="ev_0003", **failed),
-            LedgerEntry(id="ev_0004", tool="capa", ok=False, error="not run: the pack's budget"),
+            LedgerEntry(
+                id="ev_0004",
+                agent="pipeline",
+                tool="capa",
+                ok=False,
+                error=f"{STOPPED_BY_BUDGET}60 s was spent before this step",
+            ),
             LedgerEntry(
                 id="ev_0005", tool="strings", ok=False, error="boom", repeated_of="ev_0001"
             ),

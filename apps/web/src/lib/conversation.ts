@@ -104,6 +104,8 @@ export interface ToolDetail {
   evidenceId: string;
   /** `null` while the call is still running. */
   ok: boolean | null;
+  /** True on a step the pipeline had nothing to call for: no failed call. */
+  notRun?: boolean;
   durationMs: number;
   summary: string;
 }
@@ -342,7 +344,7 @@ export function itemGroup(item: ConversationItem): ItemGroup {
  *  the failure that ended the run. */
 export function isFailure(item: ConversationItem): boolean {
   if (item.kind === "run_failed") return true;
-  if (item.tool && item.tool.ok === false) return true;
+  if (item.tool && item.tool.ok === false && !item.tool.notRun) return true;
   if (item.status === "failed" || item.status === "timeout") return true;
   const states = item.feedback ?? [];
   return states.length > 0 && states[states.length - 1].state === "survived";
@@ -769,6 +771,7 @@ function fold(state: BuilderState, event: RunEvent): void {
       server: text(data.server) || null,
       evidenceId: text(data.evidence_id),
       ok: data.ok !== false,
+      ...(data.not_run === true ? { notRun: true } : {}),
       durationMs: Number(data.duration_ms ?? 0) || 0,
       summary: text(data.summary),
     };
