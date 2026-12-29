@@ -1353,6 +1353,8 @@ class _Analyst:
         self.written: list[str] = []
         # The lines of section 11's measured list, once written (``_measured_limitations``).
         self.measured_list: list[str] = []
+        # The lines on the further detonations, once written (``_further_detonations``).
+        self.command_lines: list[str] = []
         # How many sentences the section being written left out (``counted``).
         self.left = 0
         # The passages of the agreement question the section being written prints, by id or
@@ -1558,13 +1560,15 @@ class _Analyst:
         )
 
     def described(self, sections: list[str]) -> list[str]:
-        """``sections`` with section 11's measured list taken out: an address or a value only
-        the list names is named, not described, so replaced text naming it stays."""
-        if not self.measured_list:
+        """``sections`` with section 11's measured list and the further detonations' command
+        lines taken out: an address or a value only they name is named, not described, so
+        replaced text naming it stays."""
+        named = [*self.measured_list, *self.command_lines]
+        if not named:
             return sections
         out = []
         for section in sections:
-            for line in self.measured_list:
+            for line in named:
                 section = section.replace(line, "")
             out.append(section)
         return out
@@ -2201,7 +2205,10 @@ class _Analyst:
 
         title = "Observed behaviour"
         link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
-        return actions_lines(self.report, self.ctx, f"the evidence bundle's section {link}")
+        lines = actions_lines(self.report, self.ctx, f"the evidence bundle's section {link}")
+        # A command line is recorded there, not discussed: a finding on a value of it stays.
+        self.command_lines = [line for line in lines if line]
+        return lines
 
     def _payloads(self) -> list[str]:
         report, ctx = self.report, self.ctx

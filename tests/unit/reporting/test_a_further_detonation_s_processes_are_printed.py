@@ -23,15 +23,18 @@ from malspark.reporting.further_detonations import (
     whole_lines,
 )
 from malspark.reporting.models import (
+    CapabilityBullet,
     DynamicBehavior,
     EvidenceSection,
     FileHashes,
     IndicatorRecord,
+    KeyFinding,
     MalwareReport,
     ObservedIn,
     ProcessNode,
     SampleIdentity,
     SandboxSignature,
+    TechnicalAnalysis,
 )
 from malspark.reporting.renderers import detonation_parts
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -248,6 +251,20 @@ def test_a_detonation_with_no_listed_process_says_so() -> None:
     printed = _part(_bundle(_report({"d2": []})), "Detonation 2: processes")
 
     assert "The sandbox's process list names no process." in printed
+
+
+def test_a_finding_on_a_value_only_a_command_line_names_stays_in_the_summary() -> None:
+    finding = "The program tried 192.0.2.44 once and got no answer."
+    report = _report({"d2": _tree(["tool -ping 192.0.2.44"])})
+    report.technical_analysis = TechnicalAnalysis(
+        capability_summary=[CapabilityBullet(text="The program lists its services.")]
+    )
+    report.key_findings = [KeyFinding(text=finding)]
+
+    printed = _analyst(report)
+
+    assert "-ping 192" in _part(printed, "Observed in further detonations")
+    assert "once and got no answer" in _part(printed, "Executive summary")
 
 
 def test_a_report_of_one_detonation_prints_nothing_of_a_further_one() -> None:
