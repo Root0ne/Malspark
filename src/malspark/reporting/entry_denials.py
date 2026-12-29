@@ -10,6 +10,9 @@ say when to ask and what to show (``section_agreement``):
   nothing write: a path or a registry key, a command option, a name written in mixed
   case, a file's name, a hex number, an id of four digits or more;
 - :func:`new_denials` gives what a rewrite denies that its sentence did not;
+- :func:`stated_values` gives those a text writes outside what it denies, names in
+  capitals or with an underscore among them, and :func:`new_hedge` says whether a rewrite is
+  less sure than its sentence;
 - :class:`HeldValues` says which values are too common to pick a row by;
 - :func:`held_rows` gives the rows of an entry that hold a value, and :func:`entry_shown`
   what a question shows of an entry, each row cut round the value.
@@ -22,6 +25,7 @@ its text.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
@@ -84,6 +88,137 @@ def affirmed_values(sentence: str, *, denied: bool = False) -> dict[str, str]:
             if len(number) >= _ID_DIGITS:
                 out.setdefault(number, statement)
     return out
+
+
+# A name written in capitals or with an underscore in it.
+_MARKED = re.compile(
+    r"(?<![\w\\-])(?:[A-Z]{5,60}|(?=[A-Za-z0-9]{1,60}_)[A-Za-z]\w{2,120})(?![\w-]|\.\w)"
+)
+# A name a tool made of an address, which says where and not what.
+_PLACE_NAME = re.compile(r"_[0-9a-fA-F]{5,16}$")
+# A word that lowers how sure a sentence is of what it says.
+_HEDGE = re.compile(
+    r"\b(?:suggest(?:s|ed|ing)?|appears?|seems?|likely|probabl[ey]|possibl[ey]|may|might|could"
+    r"|(?:low|moderate|medium)(?:[- ]to[- ]\w+)?[- ]confidence)\b",
+    re.IGNORECASE,
+)
+
+
+def stated_values(text: str) -> list[str]:
+    """The named values ``text`` writes outside what it denies: those of
+    :func:`affirmed_values`, a name in capitals and one with an underscore, each once. A
+    value it writes in a denied clause alone (:func:`denied_parts`) is none."""
+    plain = _CITED.sub(" ", _unescaped(text))
+    denied: list[str] = []
+    at = 0
+    for part in denied_parts(plain):
+        found = plain.find(part[:_PART_READ], at)
+        at = max(found, at)
+        denied.append(_subject_before(plain, found, part) + part)
+    return list(_values_in(plain) - _values_in("\n".join(denied)))
+
+
+# What denies that a thing is shown, not that it did something ("not shown", and not "not
+# shown to run").
+_SHOWN = re.compile(
+    r"\b(?:shown?|shows|seen|appears?|recorded|confirmed|established|observed|named|stated|given"
+    r"|listed|identified|recovered|visible|present|known|determined|found|resolved)\b(?!\s+to\b)",
+    re.IGNORECASE,
+)
+# Where a denied clause ends what it says before it denies ("A matches, and B shows no C"). A
+# citation taken out leaves two spaces for its comma.
+_BEFORE_DENIAL = re.compile(
+    r"(?:,\s|\s\s)\s*(?:and|but|so|while|though)\s|\bwhether\b", re.IGNORECASE
+)
+# The most joins of one clause read for it, from its end.
+_JOINS_READ = 8
+
+
+def still_states(text: str, values: Sequence[str]) -> set[str]:
+    """Those of ``values`` that ``text`` writes, in any case, elsewhere than where it calls them
+    not shown. A denial of what was done with a value states the value."""
+    plain = _CITED.sub(" ", _unescaped(text))
+    rest: list[str] = []
+    at = 0
+    for part in denied_parts(plain):
+        found = plain.find(part[:_PART_READ], at)
+        if found < 0 or _SHOWN.search(part) is None:
+            continue
+        begin = max(
+            (
+                m.start()
+                for m in list(_BEFORE_DENIAL.finditer(part))[-_JOINS_READ:]
+                if carries_negation(part[m.end() :])
+            ),
+            default=-len(_subject_before(plain, found, part)),
+        )
+        rest.append(plain[at : max(found + begin, at)])
+        at = found + len(part)
+    said = " ".join((*rest, plain[at:]))
+    return {
+        value
+        for value in values
+        if re.search(rf"(?<!\w){re.escape(_unescaped(value))}(?!\w)", said, re.IGNORECASE)
+    }
+
+
+# How much of a denied clause finds its place, and how far back its subject is read.
+_PART_READ = 60
+_SUBJECT_REACH = 300
+
+
+def _values_in(text: str) -> Counter[str]:
+    """Each named value of ``text``, with how often it is written, in order."""
+    named: Counter[str] = Counter()
+    for match in _NAMED.finditer(text):
+        value = match.group(0).rstrip(".:-")
+        if match.lastgroup != "name" or value[0] != "-":
+            named[value] += 1
+    named.update(number for number in plain_numbers(text) if len(number) >= _ID_DIGITS)
+    named.update(
+        value for match in _MARKED.finditer(text) if (value := match.group(0)) not in named
+    )
+    return named
+
+
+def _subject_before(text: str, at: int, part: str) -> str:
+    """The subject a bracket parts from the denied clause at ``at`` ("the settings (A, B)"
+    of "are not confirmed"), ``""`` where the clause has its own."""
+    before = text[max(at - _SUBJECT_REACH, 0) : max(at, 0)].rstrip()
+    if not before.endswith(")") or _PREDICATE.match(part) is None:
+        return ""
+    opened = max(before.rfind("("), 0)
+    begin = max(before.rfind(mark, 0, opened) for mark in (";", ",", ". "))
+    return before[begin + 1 :] + " "
+
+
+# The condition a clause opens on, which denies nothing of what follows.
+_CONDITION = re.compile(r"^\W*(?:and\s+|but\s+)?without\b", re.IGNORECASE)
+
+
+def affirms(text: str, denied: str) -> bool:
+    """Whether a sentence of ``text`` says, denying nothing, what the clause ``denied``
+    denies: it holds half of that clause's words, two at least."""
+    if not carries_negation(_CONDITION.sub("", denied, count=1)):
+        # "Without arguments it showed A": a condition, and what follows is said.
+        return False
+    words = content_words(denied)
+    least = max(2, (len(words) + 1) // 2)
+    return any(
+        not carries_negation(said) and said_of(said).count(words) >= least
+        for said in _STATEMENT_END.split(text)
+    )
+
+
+def says_what(value: str) -> bool:
+    """Whether a named value says what a thing is, not where in the file it stands: no number
+    and no name made of an address."""
+    return not value[:1].isdigit() and _PLACE_NAME.search(value) is None
+
+
+def new_hedge(sentence: str, rewrite: str) -> bool:
+    """Whether ``rewrite`` lowers how sure ``sentence`` is: a word of doubt it does not hold."""
+    return _HEDGE.search(rewrite) is not None and _HEDGE.search(sentence) is None
 
 
 def _unescaped(text: str) -> str:

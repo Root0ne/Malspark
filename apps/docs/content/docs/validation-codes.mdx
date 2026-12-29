@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**145 codes in 14 families:** [agreement](#agreement) 23 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 16 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [section](#section) 2 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**146 codes in 14 families:** [agreement](#agreement) 24 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 16 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [section](#section) 2 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -92,11 +92,11 @@ A rewrite of a limitations sentence that still says a call failed, or a reading 
 
 ### `agreement.held_kept`
 
-A sentence of the conclusion or the limitations, of a record's value cell or of a capability bullet, or a held absence of the body, that the answer kept on no source with its reason, or on a source a check refused (a body absence stands then too): it stands, and is recorded where a reader finds it. One kept on a source whose quote passed every check is counted, not recorded.
+A sentence of the conclusion or the limitations, of a record's value cell or of a capability bullet, or a held absence of the body, that the answer kept on no source with its reason, or on a source a check refused (a body absence stands then too): it stands, and is recorded where a reader finds it. One kept on a source whose quote passed every check is counted, not recorded. One whose quote the checks refused while the entries it cites hold what it states stands too (`_borne_out`), each value none of them holds named at its end.
 
 - **Raised at** `malspark.reporting.section_agreement:apply_rows`
 - **Constant** `malspark.reporting.section_agreement:HELD_KEPT_CODE`
-- **Docs** none
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `agreement.held_unlisted`
 
@@ -177,6 +177,14 @@ A rewrite that leaves out an id the sentence it replaces cites.
 - **Raised at** `malspark.reporting.section_agreement:_grounding_violations`
 - **Constant** `malspark.reporting.section_agreement:REWRITE_DROPS_CITATION_CODE`
 - **Docs** none
+
+### `agreement.rewrite_loses_held_value`
+
+A rewrite that adds a denial and no longer states a value of its sentence that an entry the passage cites holds: the entry decides, however many sections call the value not shown.
+
+- **Raised at** `malspark.reporting.section_agreement:_loses_a_held_value`
+- **Constant** `malspark.reporting.section_agreement:REWRITE_LOSES_HELD_VALUE_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `agreement.rewrite_ungrounded`
 

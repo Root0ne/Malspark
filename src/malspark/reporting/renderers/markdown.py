@@ -3061,6 +3061,10 @@ class _Context:
         self.identifier_unheld = _rows_named_in(
             self.unresolved, "report.value_not_in_cited_entry", "identifier"
         )
+        # Of those rows, the ones a cited entry holds another value of, each with the
+        # values none does: the analyst report prints the row with those named.
+        self.config_partly = _partly_held(self.unresolved, "configuration item")
+        self.identifier_partly = _partly_held(self.unresolved, "identifier")
         # What the run knows about a sandbox, in four answers: it recorded
         # something; its tools were called and returned nothing; none was
         # called; or the report does not say (stored without its index).
@@ -4093,6 +4097,31 @@ def _rows_named_in(rows: list[dict[str, Any]], code: str, noun: str) -> dict[int
                     continue
                 found[at] = found.get(at, False) or _was_asked(row)
     return found
+
+
+def _partly_held(rows: list[dict[str, Any]], noun: str) -> dict[int, tuple[str, ...]]:
+    """The table rows an unheld-value finding says hold some of their values, each with those
+    no cited entry holds (``Violation.unheld``). A row another finding of the code names
+    whole is none, and neither is one whose record cannot be read."""
+    from malspark.pipeline.validation import UNHELD_KEY
+
+    code = "report.value_not_in_cited_entry"
+    out: dict[int, tuple[str, ...]] = {}
+    whole: set[int] = set()
+    for row in rows:
+        named = _rows_named_in([row], code, noun)
+        try:
+            read = json.loads(str(row.get(UNHELD_KEY) or "{}"))
+        except ValueError:
+            read = {}
+        parts = read if isinstance(read, dict) else {}
+        for number in named:
+            lacking = parts.get(str(number))
+            if isinstance(lacking, list) and lacking:
+                out[number] = (*out.get(number, ()), *(str(part) for part in lacking))
+            else:
+                whole.add(number)
+    return {number: parts for number, parts in out.items() if number not in whole}
 
 
 def _numbers_asked(rows: list[dict[str, Any]], code: str, pattern: str) -> dict[int, bool]:
