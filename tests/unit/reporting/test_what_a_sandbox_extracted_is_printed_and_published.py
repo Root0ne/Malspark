@@ -8,14 +8,17 @@ published the addresses and the next did not.
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 import pytest
 
+from malspark.pipeline.validation import flow_voice_violations
 from malspark.reporting.composer import _INSTRUCTIONS, ReportComposer, _note_instruction
 from malspark.reporting.defang import defang
 from malspark.reporting.detection_signatures import build_detection_rules
+from malspark.reporting.evidence_bundles import sandbox_entry_ids, sandbox_item_observation
 from malspark.reporting.models import ConsolidatedIOC, MalwareReport, RansomNote
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -56,6 +59,17 @@ def _bundle(report: MalwareReport) -> str:
 
 def _stix(report: MalwareReport) -> str:
     return ExtendedSTIXRenderer().render(report).model_dump_json()
+
+
+def test_the_entry_it_was_read_in_is_an_observation_to_cite() -> None:
+    """An item cited by its own id is one, so a step citing the entry is not asked for another."""
+    report = report_of(entry("ev_0003", [NOTE_ITEM]))
+    index = SimpleNamespace(holds_items=True, known=lambda one: one == "ext:1")
+    observed = sandbox_item_observation(report, index)  # type: ignore[arg-type]
+    assert observed is not None and observed("ext:1")
+    assert sandbox_entry_ids(report) == ["ev_0003"]
+    step = {"order": 1, "voice": "observed", "action": "x", "evidence_refs": ["ev_0003"]}
+    assert flow_voice_violations({"steps": [step]}, sandbox_entry_ids(report)) == []
 
 
 # ---------------------------------------------------------------------------

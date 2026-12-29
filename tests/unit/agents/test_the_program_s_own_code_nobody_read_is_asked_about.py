@@ -317,6 +317,41 @@ class TestWhatAListingHolds:
 
         assert self._listed(carved) == set()
 
+    @pytest.mark.parametrize(
+        ("program", "of_the_sample"),
+        [
+            ("other.exe", False),
+            ("/work/other.exe", False),
+            ("ab.exe", True),
+            ("/ghidra/ab.exe", True),
+            ("", True),
+        ],
+    )
+    def test_a_listing_of_another_program_is_not_the_sample_s(
+        self, program: str, of_the_sample: bool
+    ) -> None:
+        identity = LedgerEntry(
+            id="ev_0001",
+            seq=1,
+            agent="pipeline",
+            tool="identify_file",
+            facts={"v": 1, "kind": "identity", "arguments": {"path": "path"}},
+            args={"path": "/samples/ab.exe"},
+            output='{"category": "executable"}',
+        )
+        read = _decompile("ev_0003", BIG)
+        read.args["program"] = program
+        read.facts = {"v": 1, "kind": "decompile", "arguments": {"program": "program"}}
+        rest = _decompile("ev_0004", MAIN)
+
+        code = own_code_of_ledger([identity, _index(), read, rest])
+        asked = callees_to_read((), [read, rest], [identity, _index()])
+
+        assert (BIG in {f.function.address for f in code.read()}) is of_the_sample
+        assert (BIG not in _addresses(asked)) is of_the_sample
+        # Where nothing names the sample, no program is known to be another.
+        assert BIG in {f.function.address for f in own_code_of_ledger([_index(), read]).read()}
+
 
 def _answered(tool: str, output: str, at: int = BIG, **args: Any) -> LedgerEntry:
     """An answer to ``tool`` about the function at ``at``, ``args`` beside the address."""

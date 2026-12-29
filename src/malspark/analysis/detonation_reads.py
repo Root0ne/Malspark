@@ -70,8 +70,9 @@ def own_detonation_read(entry: Any) -> bool:
     The same source and agent test as :func:`later_detonation_name`'s, no
     later detonation's name, and a tool the platform reads a detonation with:
     a reader of the in-process sandbox source
-    (``providers.sandbox_tools.DETONATION_READERS``) or the sandbox report's
-    section index, the tools ``pipeline.detonations.platform_reads`` reads a
+    (``providers.sandbox_tools.DETONATION_READERS``), the sandbox report's
+    section index or what the sandbox extracted by itself, the tools
+    ``pipeline.detonations.platform_reads`` reads a
     later one with. So a pack's static step and a request for a detonation
     observed none, and a read of a further detonation whose answer the ledger
     holds no more (:func:`asked_detonation_name`) is not the job's own. The
@@ -96,8 +97,9 @@ def _platform_source(entry: Any) -> bool:
 
 @cache
 def _detonation_tools() -> frozenset[str]:
-    """The sandbox source's readers of a detonation, and a sandbox report's section index."""
+    """The sandbox source's readers of a detonation, and the pack's own two of a report."""
+    from malspark.analysis.extracted_items import TOOL
     from malspark.analysis.sandbox_sections import SECTIONS_TOOL
     from malspark.providers.sandbox_tools import DETONATION_READERS
 
-    return frozenset([*DETONATION_READERS, SECTIONS_TOOL])
+    return frozenset([*DETONATION_READERS, SECTIONS_TOOL, TOOL])

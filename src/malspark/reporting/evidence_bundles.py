@@ -1487,6 +1487,9 @@ def sandbox_entry_ids(report: MalwareReport) -> list[str]:
     sandbox attributed to the sample's process tree: without one, what it
     recorded is the guest's traffic, and a step citing it was not observed.
     Process, file and registry answers are the sample's by what they record.
+    What the sandbox extracted by itself stands in no section
+    (``MalwareReport.extracted``): the entries its items were read in recorded
+    something, as an item cited by its own id did.
     """
     sample_flow = _sample_tree_made_a_flow(report)
     # The pack's sandbox-status entry states what the sandbox report is, and
@@ -1508,6 +1511,7 @@ def sandbox_entry_ids(report: MalwareReport) -> list[str]:
         if not sample_flow:
             cited = {eid for eid in cited if not _answers_about_the_network(rows[eid], section)}
         holding.update(cited)
+    holding.update(eid for item in report.extracted for eid in item.entries if eid in rows)
     return [row.id for row in report.evidence_index if row.id in holding]
 
 

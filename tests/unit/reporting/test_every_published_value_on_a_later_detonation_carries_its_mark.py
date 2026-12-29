@@ -18,11 +18,13 @@ signatures that tag it, never by the reads it cites (T-871).
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 
+from malspark.analysis.detonation_reads import own_detonation_read
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.builder import (
     MalwareReportBuilder,
@@ -378,8 +380,6 @@ class TestTheOneRule:
         ],
     )
     def test_a_read_of_the_job_s_own_detonation(self, entry: dict[str, Any], own: bool) -> None:
-        from malspark.analysis.detonation_reads import own_detonation_read
-
         assert own_detonation_read(entry) is own
 
     def test_a_request_beside_a_later_read_gives_the_later_detonation_only(self) -> None:
@@ -394,3 +394,27 @@ class TestTheOneRule:
         from malspark.providers.sandbox_tools import DETONATION_READERS
 
         assert set(_SANDBOX_VIEWS) <= set(DETONATION_READERS)
+
+    def test_every_read_the_platform_makes_of_a_detonation_is_known_as_one(self) -> None:
+        from malspark.pipeline.detonations import DetonationRecord, platform_reads
+
+        record = DetonationRecord(
+            ordinal=2,
+            origin="agent",
+            arguments=ARGS,
+            report={
+                "processes": [{"pid": 7, "name": "a.exe"}],
+                "extracted": [{"path": "C:\\a.txt", "config": {"family": "synthlock"}}],
+            },
+            requested_by=[{"agent": "reversing", "cited_entries": ["ev_0001"]}],
+        )
+        rows = platform_reads(SimpleNamespace(event_sink=None, detonations=[]), record, "")
+        tools = {row["tool"] for row in rows}
+
+        assert "sandbox_extracted" in tools
+        # The same read made of the job's own detonation names no later one.
+        assert [
+            tool
+            for tool in tools
+            if not own_detonation_read({"tool": tool, "agent": "pipeline", "source": "pack"})
+        ] == []

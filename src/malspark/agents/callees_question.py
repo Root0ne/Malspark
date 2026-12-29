@@ -107,6 +107,7 @@ from malspark.agents.own_code import (
     cited,
     functions_listed,
     library_functions,
+    of_the_sample,
     own_code,
     weight,
 )
@@ -684,6 +685,7 @@ def _found_to_read(
     code, why = reads_code(definition, own)
     if not code:
         return CalleesFound(not_run=why)
+    own, job = of_the_sample(own, pack), of_the_sample(job, pack)
     found = _reading(own, pack)
     read, graph, bases = found.read, found.graph, found.bases
     if not read:
@@ -1325,6 +1327,7 @@ def callees_asked_record(
     """
     if not found.ranked:
         return {}, None
+    now, job = of_the_sample(now, pack), of_the_sample(job, pack)
     shown = found.ranked[:CALLEES_SHOWN]
     index = program_map(pack)
     own, run = functions_listed(index, now), functions_listed(index, [*now, *job])

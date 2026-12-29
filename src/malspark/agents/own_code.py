@@ -20,7 +20,8 @@ on it reads one of three states here:
 * **Not listed**: nothing asked for it, or more than an answer's wording proves that it
   shows nothing of it: the call failed, the answer is empty or no model was shown it, a
   document or a row holds an error or an empty field for the code, the text has an error's
-  form (``prose_error``) or only data and bytes, the entry is about another file.
+  form (``prose_error``) or only data and bytes, the call names another file by an argument
+  its tool declares for one (:func:`of_the_sample`).
 * **Not listed whole**: everything else a listing call asked for: a part, a form this
   reading does not know, an error in plain words. It says no more than that, and names the
   entries to look at. The code calls it ``in_part``.
@@ -92,6 +93,7 @@ __all__ = [
     "cited",
     "functions_listed",
     "library_functions",
+    "of_the_sample",
     "own_code",
     "own_code_line",
     "own_code_of_ledger",
@@ -788,6 +790,20 @@ def _entry_texts(
     return read, _texts_of(functions, output), cut
 
 
+def of_the_sample(entries: Iterable[Any], pack: Iterable[Any]) -> list[Any]:
+    """The entries whose call read the sample: no file the run produced, and no program or path
+    that is not one of the sample's by the arguments the tool declares for them.
+
+    A listing of another program holds nothing of the sample's functions, whatever address it is
+    at. The sample's names are the ones ``pack``'s answers record; without one every entry counts.
+    """
+    from malspark.agents.image_range import _sample_names
+    from malspark.reporting.ledger_entities import _about_the_sample as about
+
+    names = _sample_names(pack)
+    return [entry for entry in entries if not names or about(entry, lambda: names)]
+
+
 def own_code(index: ProgramMap, entries: Iterable[Any]) -> OwnCode:
     """The program's own functions ``index`` states and what ``entries`` list of them."""
     own = index.own()
@@ -816,7 +832,8 @@ def own_code_of_ledger(rows: Iterable[Any], pack: Sequence[Any] | None = None) -
     from malspark.pipeline.triage_pack import pack_entries
 
     rows = list(rows)
-    index = program_map(pack_entries(rows) if pack is None else pack)
+    pack = pack_entries(rows) if pack is None else pack
+    index = program_map(pack)
     if not index.own():
         return OwnCode(index)
     listings: list[LedgerEntry] = []
@@ -828,7 +845,7 @@ def own_code_of_ledger(rows: Iterable[Any], pack: Sequence[Any] | None = None) -
             listings.append(
                 row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
             )
-    return own_code(index, listings)
+    return own_code(index, of_the_sample(listings, pack))
 
 
 def _named(functions: Sequence[ProgramFunction], room: int) -> str:
