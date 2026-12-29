@@ -232,3 +232,35 @@ def test_a_sentence_that_denies_joins_the_ids_of_two_silent_lines() -> None:
     (claim,) = merge_chunk_isrs(parts).claims
 
     assert claim.evidence_ref == "[ev_0001], [ev_0002]"
+
+
+@pytest.mark.parametrize(
+    ("quoting", "other", "joined"),
+    [
+        (
+            '[ev_0002] "The file was not found."',
+            "[ev_0003]",
+            '[ev_0002] "The file was not found.", [ev_0003]',
+        ),
+        (
+            '[ev_0002] "if (x) {", "no match"; string at 0x4010',
+            "[ev_0002]; NOT IN: [ev_0003]",
+            '[ev_0002] "if (x) {", "no match"; string at 0x4010; NOT IN: [ev_0003]',
+        ),
+    ],
+)
+def test_what_an_entry_s_quotation_says_denies_nothing(
+    quoting: str, other: str, joined: str
+) -> None:
+    text = "The strings are encoded."
+    merged = merge_chunk_isrs(
+        [_isr(_claim(text, quoting, confidence=0.9)), _isr(_claim(text, other, confidence=0.5))]
+    )
+    assert [c.evidence_ref for c in merged.claims] == [joined]
+
+
+def test_a_denial_after_an_entry_s_quotation_is_the_analyst_s() -> None:
+    text = "The strings are encoded."
+    denying = '[ev_0002] "return 0;"; no write was observed in [ev_0003]'
+    merged = merge_chunk_isrs([_isr(_claim(text, denying)), _isr(_claim(text, "[ev_0002]"))])
+    assert {c.evidence_ref for c in merged.claims} == {denying, "[ev_0002]"}

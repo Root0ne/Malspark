@@ -2947,6 +2947,12 @@ class MalwareReport(BaseModel):
     claims_in_force: list[ClaimInForceRow] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # Per matched rule a claim in force doubts or denies, those claims by their labels
+    # (``pipeline.rule_match_statements.denials_by_rule``), printed in the rule's
+    # rows. Left out of the dump when empty.
+    denied_rule_matches: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # What the run could not do, measured once from the ledger before the report's
     # prose is written (``reporting.limitation_inventory``). ``None``, and left out of
     # the dump, on a report stored before it existed, which renders as it did.

@@ -43,7 +43,7 @@ from dataclasses import dataclass
 from functools import partial
 from html.entities import html5
 from itertools import compress
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Any
 from urllib.parse import urlparse
 
@@ -1022,7 +1022,14 @@ class MarkdownRenderer:
         elif static is not None and static.packer_hint:
             hint = ctx.value(_one_line(static.packer_hint), pipes=True)
             measured.append(f"_{MEASURED}:_ packer hint {hint}.")
-        measured.extend(_capability_table(capability, _is_evasion_rule, _capability_tool(report)))
+        measured.extend(
+            _capability_table(
+                capability,
+                _is_evasion_rule,
+                _capability_tool(report),
+                report.denied_rule_matches,
+            )
+        )
         # A cipher the model extracted that encrypts no files — a loader's
         # string or traffic cipher — belongs beside the obfuscation prose, not
         # under a ransomware heading.
@@ -1087,7 +1094,12 @@ class MarkdownRenderer:
             )
             measured.append(f"_{MEASURED}:_ rule hits {names}.")
         measured.extend(
-            _capability_table(capability, _is_resolution_rule, _capability_tool(report))
+            _capability_table(
+                capability,
+                _is_resolution_rule,
+                _capability_tool(report),
+                report.denied_rule_matches,
+            )
         )
         blocks.append(
             _subsection(
@@ -1730,7 +1742,7 @@ class MarkdownRenderer:
             for section in rules:
                 title = ctx.value(_one_line(section.title), pipes=True)
                 lines.extend([_paragraph_line(f"{title}:"), ""])
-                lines.extend(_evidence_rows(section, ctx.plain))
+                lines.extend(_evidence_rows(_with_denials(section, report), ctx.plain))
                 if section.evidence_ids:
                     lines.extend(["", f"_Evidence: {_ids(section.evidence_ids)}_"])
                 lines.append("")
@@ -2562,7 +2574,7 @@ class MarkdownRenderer:
                 lines.extend([OPEN_QUESTIONS_NOTE, ""])
             lines.extend(
                 _evidence_body(
-                    section,
+                    _with_denials(section, report),
                     ctx.plain,
                     declared_code=declares_code(section.evidence_ids, report.evidence_index),
                     cites_cut=cites_a_cut_entry(section.evidence_ids, report.evidence_index),
@@ -8317,22 +8329,47 @@ def _capability_owner(report: MalwareReport) -> str:
     return f"{tool}'s" if tool else "a capability rule tool's"
 
 
+# The column that says which claims in force doubt or deny a rule's match.
+DENIED_BY = "Doubted or denied by"
+
+
+def _with_denials(section: Any, report: MalwareReport) -> Any:
+    """A rule table with the claims that doubt or deny a row's match beside it, if there are any."""
+    denied = report.denied_rule_matches
+    if not denied or section.key not in _RULE_SECTIONS:
+        return section
+    columns = list(section.columns or [])
+    at = columns.index("Rule") if "Rule" in columns else 0
+    said = [denied.get(str(row[at]), "") if len(row) > at else "" for row in section.rows]
+    if not any(said):
+        return section
+    rows = [
+        [*row, *[""] * (len(columns) - len(row)), label or "-"]
+        for row, label in zip(section.rows, said, strict=True)
+    ]
+    return section.model_copy(update={"columns": [*columns, DENIED_BY], "rows": rows})
+
+
 def _capability_table(
     rules: list[tuple[dict[str, str], list[str]]],
     wanted: Callable[[dict[str, str]], bool],
     tool: str = "",
+    denied: Mapping[str, str] = MappingProxyType({}),
 ) -> list[str]:
     """The capability rules one subsection prints, as a Measured table, or nothing.
 
     Headed by the tool the table's title names (:func:`_capability_tool`),
-    else as capability rules.
+    else as capability rules. ``denied`` are the claims that doubt or
+    deny a rule's match, a column of their own where a rule printed here has any.
     """
     chosen = [(rule, ids) for rule, ids in rules if wanted(rule)]
     if not chosen:
         return []
     lines = ["", f"_{MEASURED}:_ {tool or 'capability'} rules", ""]
-    lines.append(_row("Rule", "Namespace", "ATT&CK / MBC", "Evidence"))
-    lines.append(_divider(4))
+    against = any(rule["rule"] in denied for rule, _ in chosen)
+    more = (DENIED_BY,) if against else ()
+    lines.append(_row("Rule", "Namespace", "ATT&CK / MBC", "Evidence", *more))
+    lines.append(_divider(4 + len(more)))
     for rule, ids in chosen:
         tags = _BRACKETED_ID_RE.findall(rule["attck"] + " " + rule["mbc"])
         lines.append(
@@ -8341,6 +8378,7 @@ def _capability_table(
                 _code_span(rule["namespace"]) if rule["namespace"] else "-",
                 ", ".join(dict.fromkeys(tags)) or "-",
                 _ids(ids) or "-",
+                *((_emphasis_escaped(_escaped(denied.get(rule["rule"], "-"))),) if against else ()),
             )
         )
     return lines

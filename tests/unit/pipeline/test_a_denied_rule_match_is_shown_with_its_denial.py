@@ -26,6 +26,7 @@ from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.rule_match_statements import (
     HEADING,
     PER_RULE,
+    denials_by_rule,
     statements_block,
     statements_on,
 )
@@ -343,3 +344,40 @@ def test_a_list_of_matched_places_is_read_in_linear_time(said: str) -> None:
         500,
         lambda isr: statements_on(rules, isr),
     )
+
+
+def test_a_row_is_given_the_claims_that_deny_its_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: RULES)
+    reports = _isr(DENIAL, "It reads a file.", DENIAL.replace("hit", "match"))
+    assert denials_by_rule([], reports) == {
+        "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
+    }
+    reports |= _isr("The code at 0x31c00 opens a remote shell.", agent="static")
+    assert denials_by_rule([{"no": "entry"}], reports) == {
+        "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
+        " (disputed)"
+    }
+    assert denials_by_rule([], {}) == {}
+
+
+def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    places = [f"0x{n}000" for n in range(1, 8)]
+    rules = [{"rule": "encode data using XOR", "addresses": places}]
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
+
+    def _said(*claims: str) -> str:
+        return denials_by_rule([], _isr(*claims))["encode data using XOR"]
+
+    one = "The XOR match at 0x1000 is not an encoder."
+    assert _said(one) == "reverser claim 1 (at 0x1000)"
+    assert _said(f"{one} The XOR match at 0x3000 is not an encoder.") == (
+        "reverser claim 1 (at 0x1000, 0x3000)"
+    )
+    six = f"The XOR matches at {', '.join(places[:6])} are not encoders."
+    assert _said(six) == "reverser claim 1 (at 0x1000, 0x2000, 0x3000, 0x4000 and 2 more)"
+    # The whole rule: every place of it, or none named.
+    assert _said(six.replace(places[5], f"{places[5]}, {places[6]}")) == "reverser claim 1"
+    whole = '"Encode data using XOR" is not supported by the code.'
+    assert _said(f"{one} {whole}") == _said(f"{whole} {one}") == "reverser claim 1"

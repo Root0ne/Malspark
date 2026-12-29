@@ -47,6 +47,8 @@ HEADING = (
 # How many sentences are shown for one rule, those that name the fewest places
 # first: a sentence on one place says more of it than a list of places does.
 PER_RULE = 3
+# How many places of one claim a rule's row names; the row counts the others.
+_ROW_PLACES = 4
 # The most characters of one sentence that are quoted.
 _SENTENCE_CHARS = 320
 # The most characters quoted of a sentence that takes the same match as true.
@@ -578,6 +580,61 @@ def statements_on(
                     if not apart and (claim.label, said) not in statement.disputed_by:
                         statement.disputed_by.append((claim.label, said))
     return out
+
+
+def denials_by_rule(ledger: Iterable[Any], isr_reports: Mapping[str, Any] | None) -> dict[str, str]:
+    """Per matched rule a claim in force doubts or denies, the labels of those claims as a row
+    says them.
+
+    Read over every rule answer of ``ledger``, whichever agent asked for it:
+    ``static claim 5 (at 0x4010), dynamic claim 6``, with the places a claim
+    speaks of where they are not all of the rule's, and ``(disputed)`` after them
+    where another claim takes the match as true.
+    """
+    from malspark.pipeline import triage_pack
+    from malspark.pipeline.validation import image_bases_in
+    from malspark.schemas.evidence import LedgerEntry
+
+    entries: list[LedgerEntry] = []
+    for row in ledger or ():
+        try:
+            entries.append(row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row))
+        except ValueError:
+            logger.debug("A ledger row that is no entry holds no rule match.")
+    rows = triage_pack._rule_rows(entries)
+    matched: dict[str, set[str]] = {}
+    for row in rows:
+        matched.setdefault(row["rule"], set()).update(str(at) for at in row["addresses"])
+    # Per rule and claim the places it speaks of; ``None`` where it names none.
+    labels: dict[str, dict[str, dict[str, None] | None]] = {}
+    disputed: set[str] = set()
+    for statement in statements_on(
+        rows,
+        isr_reports,
+        bases=image_bases_in(entries),
+        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
+    ):
+        for rule, places in statement.rules.items():
+            said = labels.setdefault(rule, {})
+            before = said.get(statement.label, {})
+            whole = not places or before is None
+            said[statement.label] = None if whole else {**(before or {}), **dict.fromkeys(places)}
+            if statement.disputed_by:
+                disputed.add(rule)
+    return {
+        rule: ", ".join(f"{label}{_only_at(at, matched[rule])}" for label, at in said.items())
+        + (" (disputed)" if rule in disputed else "")
+        for rule, said in labels.items()
+    }
+
+
+def _only_at(places: Iterable[str] | None, matched: Collection[str]) -> str:
+    """The places a claim speaks of, where the rule matched at others too."""
+    named = list(places or ())
+    if not named or len(named) >= len(matched):
+        return ""
+    more = f" and {len(named) - _ROW_PLACES} more" if len(named) > _ROW_PLACES else ""
+    return f" (at {', '.join(named[:_ROW_PLACES])}{more})"
 
 
 def _shown(statements: list[Statement]) -> list[Statement]:

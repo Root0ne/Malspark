@@ -120,7 +120,10 @@ is assembled from what the run gathered rather than recomputed beside it:
   the label is evidence. Each label governs its own part of the line, up to a
   semicolon, a stop or a line break, and on over a part that lists ids alone;
   `NONE` after it says that no entry is cited for an absence, and an empty
-  `not_in_ids` says nothing. Only a statement that says nothing of the kind is read
+  `not_in_ids` says nothing. The line also quotes the deciding line of an entry
+  after its id (`[ev_0002] "MaxRetries (REG_DWORD) = 5"`); the quotation is the
+  entry's text, of any length, and neither a label nor a negation inside it is the
+  analyst's (`analysis.evidence_quotes`). Only a statement that says nothing of the kind is read
   by its words, and one that names a technique, holds a negation and rests on
   one run observation is asked which it means (`isr.absence_not_stated`) beside
   a question its analyst is sent anyway. By its words, a run

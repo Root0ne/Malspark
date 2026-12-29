@@ -40,7 +40,11 @@ from typing import Annotated, Any, NamedTuple, Union, get_args, get_origin
 from pydantic import ValidationError
 
 from malspark.agents.claim_headings import claim_blocks, count_claims_begun
-from malspark.agents.prompt_fragments import EVIDENCE_LINE_RULE, TECHNIQUE_LINE_RULE
+from malspark.agents.prompt_fragments import (
+    EVIDENCE_LINE_FORMAT,
+    EVIDENCE_LINE_RULE,
+    TECHNIQUE_LINE_RULE,
+)
 from malspark.agents.run_evidence_corpus import CorpusState, both_searched
 from malspark.agents.tool_fence import quoted_value
 
@@ -48,6 +52,7 @@ from malspark.agents.tool_fence import quoted_value
 # re-exported here, where every reader of a run's validation looks for them.
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
+from malspark.analysis.evidence_quotes import without_quotations
 from malspark.analysis.sandbox_sections import (
     ITEM_ID_RE,
     SECTION_OF_PREFIX,
@@ -675,8 +680,7 @@ _UNPARSED_ANSWER_MESSAGE = (
     "is kept as prose. Restate each finding as a block, with the confidence you "
     "hold it at:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
+    f"{EVIDENCE_LINE_FORMAT}"
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---\n"
@@ -689,8 +693,7 @@ _UNPARSED_ANSWER_MESSAGE_WITHOUT_TECHNIQUES = (
     "is kept as prose. Restate each finding as a block, with the confidence you "
     "hold it at:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
+    f"{EVIDENCE_LINE_FORMAT}"
     "CONFIDENCE: <0.0-1.0>\n"
     "---\n"
     f"{EVIDENCE_LINE_RULE}\n"
@@ -4646,11 +4649,12 @@ def _only_entry_references(ref: str) -> bool:
 
     A sandbox item, a file, a section or any other word is a reference that
     is not an entry, so a claim naming one rests on more than its entries.
+    What the field quotes is a cited entry's text and no reference of its own.
     Linear in the field.
     """
     return all(
         ENTRY_ID_RE.fullmatch(token.strip(".:"))
-        for token in _REFERENCE_SPLIT.split(ref)
+        for token in _REFERENCE_SPLIT.split(without_quotations(ref))
         if token.strip(".:")
     )
 
@@ -21085,7 +21089,7 @@ _OTHER_NEGATION_RE = re.compile(r"\b(?:cannot|neither|nor|unable\s+to)\b", re.IG
 
 def _holds_a_negation(text: str) -> bool:
     """Whether ``text`` negates anything at all outside what it quotes."""
-    own = _QUOTED_SPAN_RE.sub(" ", _read_dashes(text))
+    own = _QUOTED_SPAN_RE.sub(" ", without_quotations(_read_dashes(text)))
     return bool(_NEGATION_RE.search(own) or _OTHER_NEGATION_RE.search(own))
 
 
@@ -21231,9 +21235,12 @@ def _cites_to_negate(
     which say what it was cited for: one that negates makes it cited for an
     absence, unless the claim reports the behaviour from the entry and closes with
     "No network traffic was observed." (:func:`_only_the_network_was_silent`). A
-    statement that writes the citation nowhere is read whole.
+    statement that writes the citation nowhere is read whole. What the evidence
+    line quotes is the entry's text and negates nothing.
     """
     text = _read_dashes(said)
+    if claim is not None and said.startswith(claim):
+        text = text[: len(claim)] + without_quotations(text[len(claim) :])
     needle = citation.lower()
     pieces = [p for p in _CITING_PIECE_BREAK.split(text) if p.strip()]
     mine = [p for p in pieces if needle in p.lower()] or [text]
@@ -21260,7 +21267,7 @@ def _citing_clauses(said: str, citation: str) -> list[str]:
     (``_CITING_PIECE_BREAK``) between commas, colons and dashes; what it
     quotes (``_QUOTED_SPAN_RE``) is a quotation, not its own statement.
     """
-    text = _read_dashes(said)
+    text = without_quotations(_read_dashes(said))
     written = re.compile(r"(?<![\w:])" + re.escape(citation) + r"(?![\w])", re.IGNORECASE)
     return [
         _QUOTED_SPAN_RE.sub(" ", clause)

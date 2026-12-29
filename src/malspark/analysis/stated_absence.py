@@ -14,6 +14,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
+from malspark.analysis.evidence_quotes import quotations
 from malspark.analysis.sandbox_sections import ITEM_ID_RE, is_item_id
 from malspark.schemas.evidence import ENTRY_ID_RE
 
@@ -102,6 +103,14 @@ def _labels(text: str) -> list[tuple[int, int]]:
         for m in _QUOTED_RE.finditer(text)
         if not _LABEL_RE.fullmatch(m.group()[1:-1].strip())
     ]
+    # A longer quotation, one that holds marks of its own or one over a line
+    # break is a quotation too; one no mark closes is none here.
+    quoted += [
+        (begin, end)
+        for begin, end in quotations(text)
+        if text[end - 1] in '"”`' and not _LABEL_RE.fullmatch(text[begin + 1 : end - 1].strip())
+    ]
+    quoted.sort()
     labels: list[tuple[int, int]] = []
     place = 0
     for match in found:

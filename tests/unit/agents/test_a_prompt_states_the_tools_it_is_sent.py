@@ -449,6 +449,10 @@ class TestTheHumanTurnSaysWhatTheListHolds:
         agent.tools = [_Tool("read_pcap_summary", "network"), _Tool("x", "knowledge")]
         turns = _turns(agent, "analyze_isr", "flows here")
         assert "(read_pcap_summary)" in turns["human"]
+        # What the tools add is said; how often to call one is the analyst's.
+        for limit in ("at most", "one or two", "do NOT block"):
+            assert limit not in turns["human"]
+            assert limit not in UNDECLARED_TOOLS_LINE
 
 
 @pytest.mark.parametrize("role", ["static", "dynamic", "network"])
