@@ -19,11 +19,17 @@ What counts, line by line of a text:
   at least :data:`DECLARED_MIN` of each. They are likely names, not certain
   ones, and :attr:`OptionTexts.declared_in` says which function it is.
 
+``/name`` is the form of a program for Windows; elsewhere it is a path
+(``/tmp``), so the caller says whether it counts (``slash``).
+
 One option alone may be anything (a path, a fragment), so without a usage line
 the file is said to hold options only where one function, or one strings
 answer, holds :data:`OPTIONS_MIN` of them. Where the index states which
 functions are the program's own, options in any other function count only
 beside a usage line there: a runtime's messages are not the program's options.
+
+Whether another text names one of the options is read in one place too
+(:class:`OptionNames`), for claims and for tool output alike.
 
 Linear in the entries read.
 """
@@ -38,7 +44,7 @@ from typing import Any
 from malspark.analysis.program_map import ProgramFunction, ProgramMap, program_map
 from malspark.core.declared_reading import facts_of
 
-__all__ = ["OptionTexts", "option_texts"]
+__all__ = ["OptionNames", "OptionTexts", "option_texts"]
 
 STRING_KINDS = frozenset({"strings", "listing_strings", "emulated_strings", "decoded_strings"})
 OPTIONS_MIN = 2
@@ -54,6 +60,49 @@ _OPTION = re.compile(
 _NO_NUMBER = re.compile(r"\s*-(?:inf|infinity|nan)\b", re.IGNORECASE)
 _WORD = re.compile(r"[a-z][\w-]{0,30}", re.IGNORECASE | re.ASCII)
 _PHRASE = re.compile(r"[a-z][\w,.()'%!/:;+-]*(?: +[\w,.()'%!/:;+-]+)+", re.IGNORECASE)
+
+# An option as a text writes it, sign included: a whole token, so ``--log`` is
+# not read in ``--logger``. Before and after ``/name`` no further part of a path.
+# A line break a structured answer writes as ``\\n`` ends the token before it.
+_SIGNED = re.compile(
+    r"(?:(?<![\w-])|(?<=\\[nrt]))--?[a-z][\w-]*"
+    r"|(?:(?<![\w/\\.:-])|(?<=\\[nrt]))/(?:\?|[a-z][\w-]*)(?![\w/\\-])",
+    re.IGNORECASE,
+)
+# A word the text quotes, in quotes of any kind or escaped ones; the key of a
+# structured answer (``"key": 1``) is none.
+_QUOTED = re.compile(r"""(["'`])([a-z][\w-]*)\\?\1(?!\s*:)""", re.IGNORECASE)
+# A name without its sign is looked for from this length on: ``'a'`` is a character.
+BARE_MIN = 3
+
+
+class OptionNames:
+    """The rule for "a text names an option", for one set of options.
+
+    An option with a sign is named where the text holds it whole, sign
+    included. A bare word (a name a parser declares, or an option without its
+    sign) is an ordinary word of any text, so it counts only where the text
+    quotes it.
+    """
+
+    def __init__(self, names: Iterable[str]) -> None:
+        kept = tuple(names)
+        self._signed = {name for name in kept if name[:1] in ("-", "/")}
+        self._bare = {
+            bare
+            for name in kept
+            if len(bare := name.lstrip("-/")) >= BARE_MIN or name not in self._signed
+        }
+
+    def __len__(self) -> int:
+        return len(self._bare | {name.lstrip("-/") for name in self._signed})
+
+    def named_in(self, text: str) -> set[str]:
+        """The options ``text`` names, each without its sign."""
+        signed = {
+            m.group().lstrip("-/") for m in _SIGNED.finditer(text) if m.group() in self._signed
+        }
+        return signed | {m.group(2) for m in _QUOTED.finditer(text) if m.group(2) in self._bare}
 
 
 @dataclass(frozen=True)
@@ -96,7 +145,7 @@ class _Holder:
     own: bool = False
 
 
-def _lines(texts: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+def _lines(texts: Iterable[str], slash: bool) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """The usage lines and the options among ``texts``, once each, in order."""
     usage: dict[str, None] = {}
     options: dict[str, None] = {}
@@ -105,7 +154,11 @@ def _lines(texts: Iterable[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
             head = line[:LINE_READ]
             if _USAGE.match(head):
                 usage[line.strip()] = None
-            elif _OPTION.match(head) and not _NO_NUMBER.match(head):
+            elif (
+                _OPTION.match(head)
+                and not _NO_NUMBER.match(head)
+                and (slash or not head.lstrip().startswith("/"))
+            ):
                 options[line.strip()] = None
     return tuple(usage), tuple(options)
 
@@ -143,17 +196,20 @@ def _declared(found: ProgramMap) -> tuple[int, tuple[str, ...]] | None:
     return None if best is None else best[1:]
 
 
-def option_texts(pack: Sequence[Any]) -> OptionTexts:
-    """The option-like texts the pack's entries hold; empty where the file shows none."""
+def option_texts(pack: Sequence[Any], *, slash: bool = True) -> OptionTexts:
+    """The option-like texts the pack's entries hold; empty where the file shows none.
+
+    ``slash``: whether ``/name`` is an option of the file's platform.
+    """
     found = program_map(pack)
     own_known = bool(found.own())
     holders: list[_Holder] = []
     for address, function in sorted(found.functions.items()):
-        usage, options = _lines(_texts_of(function))
+        usage, options = _lines(_texts_of(function), slash)
         if usage or (options and (function.own or not own_known)):
             holders.append(_Holder(found.entry, usage, options, address, function.own))
     for entry in pack:
-        usage, options = _lines(_strings_of(entry))
+        usage, options = _lines(_strings_of(entry), slash)
         if usage or options:
             holders.append(_Holder(str(getattr(entry, "id", "") or ""), usage, options))
     used = [u for holder in holders for u in holder.usage]

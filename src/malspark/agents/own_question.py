@@ -21,8 +21,11 @@ By a launch without arguments (:func:`launch_opening`), since a program that
 takes arguments shows little when it is started with none:
 
 * the agent holds a tool of such a kind and reads the job's sandbox report;
-* the job's own detonation was submitted without arguments and reported;
+* the job's own detonation was submitted without arguments, neither the
+  platform's nor any the operator's submit options state, and reported;
 * no request of any agent is accepted or joined on the job's record;
+* the platform's reading of the file's type is no document and no archive,
+  which take no command line (a script does, and an unknown type is asked);
 * the file holds texts that read like options (``analysis.option_texts``).
 
 For both, the answer holds a claim or a written answer, and the agent was not
@@ -35,7 +38,9 @@ agents beside it found.
 Where all of these hold and the job's ceiling is reached, the job's time
 limit leaves no room for a detonation, the model cannot bind the tools, or
 the loop's steps or time cannot hold a turn, it is not asked and the loop's
-record says why. The question says the decision is the agent's and the
+record says why. The question put once more follows no loop, so its record
+stands on a row of its own (:func:`again_row`) that counts as no loop, in
+every case in which its opening held. The question says the decision is the agent's and the
 platform makes no further detonation of its own; it never says one is
 needed. Its reply is recorded and never read as the answer: the answer in
 force is the one validated before it. A request filed in it is on the job's
@@ -49,7 +54,7 @@ from collections.abc import Container, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from malspark.analysis.option_texts import OptionTexts, option_texts
+from malspark.analysis.option_texts import OptionNames, OptionTexts, option_texts
 from malspark.pipeline.events import safe_answer_text, safe_finding_value
 from malspark.schemas.isr_models import OpenQuestion, open_question_line
 
@@ -59,6 +64,8 @@ OWN_QUESTION_CALL = "own-question turn"
 OWN_QUESTION_RECORD = "own_question"
 
 QUESTION_HEAD = "One more question, about your own answer; it is asked once."
+# Where the launch is asked about too it may be put once more, so "once" is not said.
+QUESTION_HEAD_WITH_LAUNCH = "One more question, about your own answer."
 QUESTION_MARKED = (
     "Your answer leaves {n} question(s) open that you marked as needing a sandbox run:"
 )
@@ -66,6 +73,12 @@ QUESTION_HELD = (
     "You hold {tools}, which asks the platform for a further detonation of the sample with "
     "launch arguments; the job's record holds no request of yours. The job can accept {left} "
     "more detonation(s). {limits}"
+)
+# In place of the limits sentence where the held tool's description states it.
+LIMITS_POINTER = (
+    "The tool's description states the limits: the network the guest is given as far as the "
+    "settings state it, what a submission discloses, and that nobody's approval is needed for "
+    "an accepted request."
 )
 RUN_STATE_LISTS = " The run state lists the job's detonations."
 QUESTION_CLOSING = (
@@ -76,10 +89,10 @@ QUESTION_CLOSING = (
 )
 
 # The question opened by a launch without arguments.
-LAUNCH_HEAD = "One more question, about the job's own detonation; it is asked once."
+LAUNCH_HEAD = "One more question, about the job's own detonation."
 LAUNCH_MADE = (
-    "The job's own detonation ran the program without arguments{entry}. It went to the sandbox "
-    "a further one would go to, under the same operator's settings."
+    "The platform gave the job's own detonation no launch arguments{entry}. That detonation went "
+    "to the sandbox a further one would go to, under the same operator's settings."
 )
 LAUNCH_TEXTS = (
     "The file holds {n} text(s) that read like options of a command line, quoted as text of the "
@@ -116,7 +129,7 @@ MARKED_DECIDES = (
 # The same question put once more, when the agents beside this one have answered.
 AGAIN_HEAD = (
     "One more question, about the job's own detonation, now that the other agents have "
-    "answered; it is asked once."
+    "answered; it is not asked again."
 )
 LAUNCH_CLAIMED = (
     " Entries cited by other agents' claims in force that name some of these options, at most "
@@ -138,6 +151,8 @@ WINDOW_SHORT = (
     "the conversation the question is sent in and an answer of {cap} tokens do not fit "
     "this model's window"
 )
+INPUT_ABSENT = "its input could not be given again ({why})"
+REQUEST_MADE = "another agent's request for a further detonation was accepted first"
 FILED_NONE = "asked; it filed no request"
 NO_ANSWER = "asked; no answer came ({why})"
 
@@ -233,7 +248,7 @@ def _held_by_others(state: Any, agent: str, texts: OptionTexts) -> tuple[str, ..
     (or the only one), at most :data:`PLACES_SHOWN`."""
     from malspark.pipeline.triage_pack import PIPELINE
 
-    wanted = [name for name in texts.names()[:TEXTS_SHOWN] if len(name) > 2]
+    wanted = OptionNames(texts.names()[:TEXTS_SHOWN])
     needs = min(2, len(wanted))
     rows = state.get("evidence_ledger") if needs and isinstance(state, Mapping) else None
     out: list[str] = []
@@ -242,7 +257,7 @@ def _held_by_others(state: Any, agent: str, texts: OptionTexts) -> tuple[str, ..
         if held.get("ok") is False or str(held.get("agent") or "") in ("", PIPELINE, agent):
             continue
         output = str(held.get("output") or "")
-        if sum(1 for name in wanted if name in output) >= needs and held.get("id"):
+        if held.get("id") and len(wanted.named_in(output)) >= needs:
             out.append(str(held["id"]))
             if len(out) == PLACES_SHOWN:
                 break
@@ -250,30 +265,20 @@ def _held_by_others(state: Any, agent: str, texts: OptionTexts) -> tuple[str, ..
 
 
 _CITED = re.compile(r"\bev_\d{1,9}\b")
-_NAMED = re.compile(r"(?:--?|/)?\w[\w-]*")
 
 
 def claims_naming(
     isr_reports: Any, agents: Iterable[str], texts: OptionTexts, held: Container[str]
 ) -> tuple[str, ...]:
-    """The entries of the ledger (``held``) cited by the claims of ``agents`` that name one of the options, at most
-    :data:`PLACES_SHOWN`, those of the claims naming the most first.
-
-    A claim names an option as the file writes it, or without its sign where
-    the bare name has three characters or more.
-    """
-    names = set(texts.names())
-    bare = {name.lstrip("-/") for name in names}
+    """The entries of the ledger (``held``) cited by the claims of ``agents`` that name an option
+    (``option_texts.OptionNames``), at most :data:`PLACES_SHOWN`, those of the claims naming
+    the most first."""
+    names = OptionNames(texts.names())
     found: list[tuple[int, list[str]]] = []
     for agent in agents:
         isr = isr_reports.get(agent) if isinstance(isr_reports, Mapping) else None
         for claim in getattr(isr, "claims", None) or ():
-            words = set(_NAMED.findall(str(claim.claim or "")))
-            named = {
-                word.lstrip("-/")
-                for word in words
-                if word in names or (len(word.lstrip("-/")) > 2 and word.lstrip("-/") in bare)
-            }
+            named = names.named_in(str(claim.claim or ""))
             cited = [i for i in _CITED.findall(str(claim.evidence_ref or "")) if i in held]
             if named and cited:
                 found.append((len(named), cited))
@@ -288,9 +293,11 @@ def launch_opening(
 
     The file's texts are read last: every other fact is a lookup.
     """
+    from malspark.agents.composition import sample_format
+    from malspark.extractors.sample_identity import file_type_category
     from malspark.pipeline.detonations import reads_the_sandbox
     from malspark.providers.detonation import JOB_ORIGIN
-    from malspark.providers.detonation_requests import ACCEPTED, JOINED
+    from malspark.providers.detonation_requests import ACCEPTED, JOINED, operator_gives_arguments
 
     if not request_tools(tools) or not reads_the_sandbox(container, agent):
         return None
@@ -299,12 +306,17 @@ def launch_opening(
     )
     if made is None or not made.submit_returned or not made.reported or made.arguments:
         return None
+    if operator_gives_arguments(container):
+        return None
+    file_type, platform = sample_format(container)
+    if file_type_category(file_type) in ("document", "archive"):
+        return None
     if any(
         getattr(request, "state", "") in (ACCEPTED, JOINED)
         for request in list(getattr(container, "detonation_requests", ()) or ())
     ):
         return None
-    texts = option_texts(pack)
+    texts = option_texts(pack, slash=platform in ("windows", "unknown"))
     if not texts:
         return None
     return LaunchOpening(texts, _own_launch_entry(pack), _held_by_others(state, agent, texts))
@@ -359,12 +371,20 @@ def question_text(
     *,
     run_state_lists: bool,
     launch: LaunchOpening | None = None,
+    limits_described: bool = False,
 ) -> str:
-    """The question, built from the agent's own questions, the job's record and the file's texts."""
+    """The question, built from the agent's own questions, the job's record and the file's texts.
+
+    ``limits_described``: the held tool's description, bound in the same
+    request, states ``limits``, so the question about the launch points to it.
+    """
+    if launch is not None and limits_described:
+        limits = LIMITS_POINTER
     held = QUESTION_HELD if questions else LAUNCH_HELD
     decides = LAUNCH_DECIDES if launch is not None else MARKED_DECIDES
     again = launch is not None and bool(launch.claimed)
-    lines = [QUESTION_HEAD if questions else AGAIN_HEAD if again else LAUNCH_HEAD]
+    own_head = QUESTION_HEAD if launch is None else QUESTION_HEAD_WITH_LAUNCH
+    lines = [own_head if questions else AGAIN_HEAD if again else LAUNCH_HEAD]
     if questions:
         lines.append(QUESTION_MARKED.format(n=len(questions)))
         lines += [f"- {open_question_line(q)}" for q in questions]
@@ -438,3 +458,35 @@ def own_question_record(
     if reply:
         record["reply"] = safe_answer_text(reply)
     return record
+
+
+def again_row(agent: str, record: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The budget row the question put once more is recorded on, holding ``record`` where given.
+
+    The agent's loops were recorded and handed over when its stage ended.
+    ``loop`` is false, so the run's summary counts no loop for the row
+    (``RunSummaryBuilder.set_budget``); what the turn spends is folded onto it
+    as any question's is (``asked_after``).
+    """
+    row: dict[str, Any] = {"agent": agent, "loop": False}
+    return {**row, OWN_QUESTION_RECORD: dict(record)} if record is not None else row
+
+
+def not_put_again(
+    container: Any, agent: Any, name: str, launch: LaunchOpening, why: str
+) -> dict[str, Any]:
+    """The row of a question whose opening held and that never came to its turn, with the reason."""
+    from malspark.providers.detonation_requests import detonations_left
+
+    held = request_tools(getattr(agent, "tools", None) or ())
+    return again_row(
+        name,
+        own_question_record(
+            asked=False,
+            questions=0,
+            tools=[str(getattr(tool, "name", "")) for tool in held],
+            left=detonations_left(container),
+            outcome=NOT_ASKED.format(why=why),
+            option_texts=len(launch.texts.texts),
+        ),
+    )

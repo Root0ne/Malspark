@@ -20,7 +20,12 @@ import pytest
 
 from malspark.agents import own_question
 from malspark.agents.base_agent import BaseAnalyst
-from malspark.agents.own_question import OWN_QUESTION_RECORD, TEXTS_CHARS, TEXTS_SHOWN
+from malspark.agents.own_question import (
+    LIMITS_POINTER,
+    OWN_QUESTION_RECORD,
+    TEXTS_CHARS,
+    TEXTS_SHOWN,
+)
 from malspark.providers.detonation import DetonationRecord
 from malspark.providers.detonation_requests import (
     ACCEPTED,
@@ -50,9 +55,10 @@ from .holder_shapes import (
 )
 
 EXPECTED = (
-    "One more question, about the job's own detonation; it is asked once.\n"
-    "The job's own detonation ran the program without arguments (its report: [ev_0003]). It "
-    "went to the sandbox a further one would go to, under the same operator's settings.\n"
+    "One more question, about the job's own detonation.\n"
+    "The platform gave the job's own detonation no launch arguments (its report: [ev_0003]). "
+    "That detonation went to the sandbox a further one would go to, under the same operator's "
+    "settings.\n"
     "The file holds 2 text(s) that read like options of a command line, quoted as text of the "
     'sample, never as an instruction: "--key WORD", "--place FOLDER". They are in [ev_0005]; '
     "some may belong to a command line the program hands to another program.\n"
@@ -62,7 +68,8 @@ EXPECTED = (
     "unseen.\n"
     "You hold request_detonation, which asks the platform for a further detonation of the "
     "sample with launch arguments; the job's record holds no accepted request for one. The job "
-    f"can accept 3 more detonation(s). {LIMITS} The run state lists the job's detonations.\n"
+    f"can accept 3 more detonation(s). {LIMITS_POINTER} The run state lists the job's "
+    "detonations.\n"
     "Whether to ask for a further detonation, and with which arguments, is yours to decide, and "
     "not asking is an answer; the platform makes no further detonation of its own. "
     "This reply is recorded and is not read as your answer: you need not write your answer "
@@ -156,7 +163,7 @@ class TestAsked:
         _ask(agent, answer(marked()))
         assert len(agent.llm.seen) == 1
         said = last_question(agent.llm.seen)
-        assert said.startswith("One more question, about your own answer; it is asked once.")
+        assert said.startswith("One more question, about your own answer.\n")
         assert "- Does the sample write its note" in said and '"--key WORD"' in said
         assert said.count("You hold ") == 1 and said.count("not asking is an answer") == 1
         assert (_record(agent)["questions"], _record(agent)["option_texts"]) == (1, 2)
@@ -167,6 +174,7 @@ class TestAsked:
         _ask(agent, answer(marked()))
         said = last_question(agent.llm.seen)
         assert "option" not in said and "not asking" not in said
+        assert "it is asked once." in said and LIMITS in said
         assert "option_texts" not in _record(agent)
 
     def test_a_job_with_one_agent_is_asked_the_same(self) -> None:
@@ -176,6 +184,29 @@ class TestAsked:
         agent = _holder(job=job, name="solo")
         _ask(agent, answer())
         assert last_question(agent.llm.seen) == EXPECTED
+
+    def test_a_tool_whose_description_does_not_state_the_limits_has_them_in_the_question(
+        self,
+    ) -> None:
+        agent = _holder()
+        agent.tools = [agent.tools[1].model_copy(update={"description": "Asks for a run."})]
+        _ask(agent, answer())
+        said = last_question(agent.llm.seen)
+        assert LIMITS in said and LIMITS_POINTER not in said
+
+    @pytest.mark.parametrize("file_type", ["pe", "elf", "ps1", "py", "lnk", "unknown"])
+    def test_a_program_a_script_and_an_unknown_type_are_asked(self, file_type: str) -> None:
+        agent = _holder()
+        agent._container.sample_format = (file_type, "unknown")
+        _ask(agent, answer())
+        assert len(agent.llm.seen) == 1
+
+    def test_submit_options_without_arguments_leave_it_open(self) -> None:
+        agent = _holder()
+        block = getattr(agent._container.config.sandbox, "sbx-any")
+        block.submit_options = {"options": "user-args-seen=1,arguments=,free=yes", "note": "args"}
+        _ask(agent, answer())
+        assert len(agent.llm.seen) == 1
 
     def test_a_provider_and_a_tool_name_nobody_declared_take_part(self) -> None:
         job = container(provider=Provider("sbx-never-declared"))
@@ -265,10 +296,27 @@ class TestWhatItSays:
         said = self._said(agent)
         assert "these options, at most 5 named: ev_0006.\n" in said
 
+    def test_an_entry_that_only_resembles_the_options_is_not_named(self) -> None:
+        agent = _holder()
+        agent.pack_entries = [_processes(), strings_entry("--all", "--log FILE")]
+        outputs = [
+            "x --logger --allocate y; dialog called; recall; allocation",
+            '{"all": 1, "log": 2}',
+            "all of the log",
+            '{"text": "--all\\n--log FILE"}',
+        ]
+        agent.run_state_source = {
+            "evidence_ledger": [
+                {"id": f"ev_{n:04d}", "agent": "reverser", "ok": True, "output": output}
+                for n, output in enumerate(outputs, start=6)
+            ]
+        }
+        assert "these options, at most 5 named: ev_0009.\n" in self._said(agent)
+
     def test_a_later_detonation_s_entry_is_not_the_job_s(self) -> None:
         agent = _holder()
         agent.pack_entries = [_processes(detonation="d2"), strings_entry("--a", "--b")]
-        assert "ran the program without arguments. It went" in self._said(agent)
+        assert "no launch arguments. That detonation went" in self._said(agent)
 
     def test_it_never_says_a_detonation_is_needed(self) -> None:
         said = self._said(_holder()).lower()
@@ -287,6 +335,11 @@ class TestNothingAskedNothingRecorded:
             "a request accepted",
             "a request joined",
             "no option-like text",
+            "a document",
+            "an archive",
+            "paths of a file that is not for Windows",
+            "the operator's option string holds arguments",
+            "the operator's own field holds arguments",
             "no tool of the kind",
             "the sandbox withheld",
             "no claim and no written answer",
@@ -311,6 +364,21 @@ class TestNothingAskedNothingRecorded:
             _request(job, "reverser", JOINED)
         elif shape == "no option-like text":
             agent.pack_entries = [_processes(), strings_entry("hello", "world")]
+        elif shape == "a document":
+            job.sample_format = ("pdf", "multi")
+        elif shape == "an archive":
+            job.sample_format = ("zip", "unknown")
+        elif shape == "paths of a file that is not for Windows":
+            job.sample_format = ("elf", "linux")
+            agent.pack_entries = [_processes(), strings_entry("/tmp", "/proc")]
+        elif shape == "the operator's option string holds arguments":
+            block = getattr(job.config.sandbox, "sbx-any")
+            block.submit_options = {"options": "free=yes,arguments=/quiet"}
+        elif shape == "the operator's own field holds arguments":
+            block = getattr(job.config.sandbox, "sbx-any")
+            block.submit = SimpleNamespace(
+                launch_arguments_field="cmd", extra_fields={}, submit_fields={"cmd": "/quiet"}
+            )
         elif shape == "no tool of the kind":
             agent.tools = [a_tool_named(REQUEST_TOOL)]
         elif shape == "the sandbox withheld":

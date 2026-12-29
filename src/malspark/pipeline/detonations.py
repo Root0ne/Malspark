@@ -55,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import dataclasses
 import functools
 import re
 import threading
@@ -699,12 +700,12 @@ def _readers_owed(container: Any, state: Any) -> dict[str, list[DetonationRecord
     return owed
 
 
-def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, tuple[str, ...]]]:
+def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, Any]]:
     """Each analyst the question about the job's launch is put to once more: its step, and
-    the entries the others' claims naming the file's options cite.
+    its opening with the entries the others' claims naming the file's options cite.
 
     An analyst whose opening holds now (``own_question.launch_opening``), with
-    an answer in force, beside at least one such claim of an agent whose
+    a claim or a written answer in force, beside at least one such claim of an agent whose
     answer was not in the state it was briefed from. ``{}`` where none.
     """
     from malspark.agents.own_question import claims_naming, launch_opening
@@ -716,14 +717,17 @@ def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, tuple[str,
         return {}
     cache = getattr(container, "_agent_cache", None)
     answers = (state or {}).get("isr_reports") or {}
-    out: dict[str, tuple[str, tuple[str, ...]]] = {}
+    out: dict[str, tuple[str, Any]] = {}
     rows = (state or {}).get("evidence_ledger") or []
     held = {str(row.get("id") or "") for row in rows if isinstance(row, dict)}
     pack: Any = None
     for step in steps_of(container):
         for name in step.agents if step.kind == "analysis" else ():
             agent = cache.get(name) if isinstance(cache, dict) else None
-            if name not in answers or not callable(getattr(agent, "ask_after_the_others", None)):
+            mine = answers.get(name)
+            if not (getattr(mine, "claims", None) or getattr(mine, "unparsed_answer", None)):
+                continue
+            if not callable(getattr(agent, "ask_after_the_others", None)):
                 continue
             briefed = (getattr(agent, "run_state_source", None) or {}).get("isr_reports") or {}
             later = [other for other in answers if other != name and other not in briefed]
@@ -735,9 +739,31 @@ def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, tuple[str,
                 container, name, getattr(agent, "tools", None) or (), pack, state
             )
             claimed = claims_naming(answers, later, opening.texts, held) if opening else ()
-            if claimed:
-                out[name] = (step.name, claimed)
+            if opening and claimed:
+                out[name] = (step.name, dataclasses.replace(opening, claimed=claimed))
     return out
+
+
+async def _put_again(
+    container: Any, state: Any, name: str, step: str, opening: Any
+) -> tuple[str, list[dict[str, Any]]]:
+    """Brief ``name`` and ask it once more: why it was not asked, and the turn's ledger rows."""
+    from malspark.agents.own_question import INPUT_ABSENT
+    from malspark.pipeline.nodes import _revision_input, brief_agent
+
+    got = await asyncio.to_thread(_revision_input, state, container, name)
+    if got.absent:
+        return INPUT_ABSENT.format(why=got.absent), []
+    agent = container.get_agent(name)
+    brief_agent(agent, state, container)
+    token = _CURRENT_STEP.set(step)
+    try:
+        await asyncio.to_thread(
+            agent.ask_after_the_others, state["isr_reports"][name], got.text, opening
+        )
+    finally:
+        _CURRENT_STEP.reset(token)
+    return "", [entry.model_dump(mode="json") for entry in agent.drain_evidence_entries()]
 
 
 async def ask_again(container: Any, state: Any) -> dict[str, Any]:
@@ -746,35 +772,34 @@ async def ask_again(container: Any, state: Any) -> dict[str, Any]:
     Each analyst of :func:`_to_ask_again` is briefed with the state as it
     stands and asked over its answer in force
     (``BaseAnalyst.ask_after_the_others``), which stays as it is; the ledger
-    entries and the spend of the turn are returned. A request is filed as of
-    the analyst's own step, so this entry carries it out. Once one is
-    accepted no other analyst is asked. A failure leaves the run as it was.
+    entries, the spend and the record of the turn are returned. A request is
+    filed as of the analyst's own step, so this entry carries it out. Once one
+    is accepted no other analyst is asked. An analyst that was not asked, for
+    whatever reason, has a row that says why (``own_question.not_put_again``);
+    a failure leaves the run otherwise as it was.
     """
-    from malspark.pipeline.nodes import _budget_update, _revision_input, brief_agent
+    from malspark.agents.own_question import OWN_QUESTION_RECORD, REQUEST_MADE, not_put_again
+    from malspark.pipeline.events import describe_exception
+    from malspark.pipeline.nodes import _budget_update
 
     update: dict[str, Any] = {}
-    for name, (step, claimed) in _to_ask_again(container, state).items():
+    for name, (step, opening) in _to_ask_again(container, state).items():
+        agent = container._agent_cache[name]
+        ledger: list[dict[str, Any]] = []
         if _pending(container):
-            break
-        try:
-            got = await asyncio.to_thread(_revision_input, state, container, name)
-            if got.absent:
-                continue
-            agent = container.get_agent(name)
-            brief_agent(agent, state, container)
-            token = _CURRENT_STEP.set(step)
+            why = REQUEST_MADE
+        else:
             try:
-                await asyncio.to_thread(
-                    agent.ask_after_the_others, state["isr_reports"][name], got.text, claimed
-                )
-            finally:
-                _CURRENT_STEP.reset(token)
-            ledger = [entry.model_dump(mode="json") for entry in agent.drain_evidence_entries()]
-            own: dict[str, Any] = {"evidence_ledger": ledger} if ledger else {}
-            own.update(_budget_update(agent, name))
-            update = _merge(update, own)
-        except Exception as exc:  # noqa: BLE001 — a question that failed costs no answer
-            logger.warning("%s was not asked again (%s).", name, type(exc).__name__)
+                why, ledger = await _put_again(container, state, name, step, opening)
+            except Exception as exc:  # noqa: BLE001 — a question that failed costs no answer
+                why = describe_exception(exc)
+                logger.warning("%s was not asked again (%s).", name, type(exc).__name__)
+        own = _merge({"evidence_ledger": ledger} if ledger else {}, _budget_update(agent, name))
+        rows = (own.get("budget_records") or {}).get(name) or []
+        if why and not any(OWN_QUESTION_RECORD in row for row in rows):
+            row = not_put_again(container, agent, name, opening, why)
+            own = _merge(own, {"budget_records": {name: [row]}})
+        update = _merge(update, own)
     return update
 
 

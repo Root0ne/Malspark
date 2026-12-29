@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 from tests.linear_cost import assert_scales_grown
 
-from malspark.analysis.option_texts import option_texts
+from malspark.analysis.option_texts import OptionNames, option_texts
 from malspark.schemas.evidence import LedgerEntry
 
 BASE = 0x140000000
@@ -64,6 +64,11 @@ class TestWhatCounts:
     def test_no_option(self, text: str) -> None:
         assert option_texts([strings_entry(text, "--other")]).texts == ()
 
+    def test_a_name_after_a_slash_counts_where_the_platform_starts_programs_so(self) -> None:
+        pack = [strings_entry("/tmp", "/proc", "-a", "--b")]
+        assert option_texts(pack).texts == ("/tmp", "/proc", "-a", "--b")
+        assert option_texts(pack, slash=False).texts == ("-a", "--b")
+
     def test_one_option_alone_may_be_anything(self) -> None:
         assert not option_texts([strings_entry("/data", "text")])
 
@@ -82,6 +87,33 @@ class TestWhatCounts:
         failed = strings_entry("--one", "--two").model_copy(update={"ok": False})
         other = strings_entry("--one", "--two", tool="read_any")
         assert not option_texts([failed, other]) and not option_texts([])
+
+
+class TestWhichTextNamesAnOption:
+    NAMES = OptionNames(["--log", "-q", "/quiet", "/?", "place"])
+
+    @pytest.mark.parametrize(
+        ("text", "named"),
+        [
+            ("it takes --log=FILE, -q and /quiet.", {"log", "q", "quiet"}),
+            ("(--log)", {"log"}),
+            ('{"text": "usage\\n--log\\t/quiet"}', {"log", "quiet"}),
+            ("prog /?", {"?"}),
+            ("""the words "log" and 'place' and `quiet`""", {"log", "place", "quiet"}),
+            ('{\\"value\\": \\"place\\"}', {"place"}),
+            ("--logger --log-file x--log ---log --LOG", set()),
+            ("https://quiet /quiet/x C:/quiet a/quiet \\\\/quiet /quieter /?x", set()),
+            ("the log of a quiet place", set()),
+            ('{"log": 1, "place" : 2}', set()),
+            ("cmp al, 'q'", set()),
+        ],
+    )
+    def test_with_its_sign_as_a_whole_token_or_quoted(self, text: str, named: set[str]) -> None:
+        assert self.NAMES.named_in(text) == named
+
+    @pytest.mark.parametrize("piece", ["--log", "/a", "/a ", '"a', '"log" ', "-", "\\n--log ", " "])
+    def test_the_cost_is_linear(self, piece: str) -> None:
+        assert_scales_grown(lambda n: piece * n, 5_000, self.NAMES.named_in, most=80_000)
 
 
 class TestTheIndex:

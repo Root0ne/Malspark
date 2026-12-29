@@ -20,12 +20,14 @@ import pytest
 from malspark.agents.base_agent import BaseAnalyst
 from malspark.agents.own_question import OWN_QUESTION_RECORD, claims_naming
 from malspark.analysis.option_texts import OptionTexts
+from malspark.analysis.run_summary import RunSummaryBuilder
 from malspark.pipeline import detonations as dt
 from malspark.pipeline import nodes
 from malspark.providers.detonation_requests import ACCEPTED, REFUSED, REQUEST_TOOL
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.unit.agents.holder_shapes import (
+    CannotBind,
     Holder,
     Provider,
     Scripted,
@@ -96,6 +98,20 @@ def _job(script: list[Any]) -> tuple[Any, Holder, dict[str, Any]]:
     return job, agent, state
 
 
+def _summed(out: dict[str, Any], *before: dict[str, Any]) -> dict[str, Any]:
+    """The run's summary of the reader's rows, ``before`` its stage's own."""
+    rows = [*before, *out["budget_records"]["dynamic"]]
+    budget = RunSummaryBuilder(start_time=0.0).set_budget({"dynamic": rows})._budget
+    assert budget is not None
+    return dict(budget["dynamic"])
+
+
+def _outcome(out: dict[str, Any]) -> tuple[bool, str]:
+    (row,) = out["budget_records"]["dynamic"]
+    assert row["loop"] is False and row[OWN_QUESTION_RECORD]["option_texts"] == 2
+    return row[OWN_QUESTION_RECORD]["asked"], row[OWN_QUESTION_RECORD]["outcome"]
+
+
 def _enter(job: Any, state: Any) -> tuple[dict[str, Any], dict[str, Any]]:
     """What the first negotiation returns, and the state its own work was given."""
     given: list[Any] = []
@@ -120,7 +136,7 @@ def test_a_request_filed_in_it_is_carried_out_on_the_same_entry() -> None:
     said = last_question(agent.llm.seen)
     assert said.startswith(
         "One more question, about the job's own detonation, now that the other agents have "
-        "answered; it is asked once.\n"
+        "answered; it is not asked again.\n"
     )
     assert "that name some of these options, at most 5 named: ev_0004.\n" in said
     (request,) = job.detonation_requests
@@ -132,6 +148,7 @@ def test_a_request_filed_in_it_is_carried_out_on_the_same_entry() -> None:
     assert len(given["evidence_ledger"]) == len(out["evidence_ledger"]) + 2
     records = [r for r in out["budget_records"]["dynamic"] if OWN_QUESTION_RECORD in r]
     assert records[0][OWN_QUESTION_RECORD]["requests"] == ["r1"]
+    assert _summed(out)["loops"] == 0 and _summed(out)["questions"]["asked"] == 1
     assert given["isr_reports"]["dynamic"] is in_force and "isr_reports" not in out
 
 
@@ -194,19 +211,77 @@ def test_a_refused_request_leaves_it_open_and_a_failure_costs_nothing() -> None:
     _request(job, 1, "dynamic", "-a", "", REFUSED)
     with patch.object(Holder, "ask_after_the_others", side_effect=RuntimeError("gone")):
         out, given = _enter(job, state)
-    assert out == {} and given["isr_reports"] == state["isr_reports"]
+    assert _outcome(out) == (False, "not asked: RuntimeError")
+    assert set(out) == {"budget_records"} and given["isr_reports"] == state["isr_reports"]
     job._further_turns_given, agent.run_state_source = False, {}
     _enter(job, state)
     assert len(agent.llm.seen) == 1
 
 
+@pytest.mark.parametrize(
+    ("shape", "asked", "said"),
+    [
+        ("ceiling", False, "not asked: the job's ceiling of 1 detonations is reached"),
+        ("time", False, "not asked: the job's time limit leaves"),
+        ("no tools bound", False, "not asked: its model could not bind its tools"),
+        ("no input", False, "not asked: its input could not be given again (nothing to read)"),
+        ("an exception before", False, "not asked: "),
+        ("the model failed", True, "asked; no answer came ("),
+        ("answered", True, "asked; it filed no request"),
+    ],
+)
+def test_every_outcome_stands_in_the_run_s_record_and_counts_as_no_loop(
+    shape: str, asked: bool, said: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job, agent, state = _job([RuntimeError("the call broke")] if "failed" in shape else ["No."])
+    if shape == "ceiling":
+        job.config.sandbox.max_detonations_per_job = 1
+    elif shape == "time":
+        monkeypatch.setattr(dt, "too_little_time", lambda *_a: "the job's time limit leaves 1s")
+    elif shape == "no tools bound":
+        agent.llm = CannotBind(script=["No."], seen=[])
+    elif shape == "no input":
+        gone = nodes.RevisionInput(absent="nothing to read")
+        monkeypatch.setattr(nodes, "_revision_input", lambda s, c, n: gone)
+    elif shape == "an exception before":
+        monkeypatch.setattr(
+            "malspark.providers.detonation_requests.limits_sentence",
+            lambda _c: (_ for _ in ()).throw(RuntimeError("unreadable")),
+        )
+    out, _given = _enter(job, state)
+    assert _outcome(out)[0] is asked and _outcome(out)[1].startswith(said)
+    assert (len(agent.llm.seen) > 0) is asked
+
+    stage = {"steps_used": 4, "max_steps": 40, "timeout_s": 60.0, "elapsed_s": 2.0, "cap": "steps"}
+    alone = _summed({"budget_records": {"dynamic": []}}, stage)
+    both = _summed(out, stage)
+    assert len(both.pop("own_question")) == 1
+    both.pop("questions", None)
+    assert both == alone
+
+
+def test_an_agent_whose_turn_came_after_an_accepted_request_is_recorded_too() -> None:
+    job, agent, state = _job([call(REQUEST_TOOL, "--key k1"), "Filed."])
+    second = Holder(Scripted(script=["No."], seen=[]), [held_tool(job)], job, name="network")
+    second._budget_records = []
+    job._agent_cache["network"] = second
+    job.get_agent = job._agent_cache.__getitem__
+    state["isr_reports"]["network"] = answer()
+    out, _given = _enter(job, state)
+    assert second.llm.seen == [] and len(agent.llm.seen) == 2
+    rows = {n: r[-1][OWN_QUESTION_RECORD] for n, r in out["budget_records"].items()}
+    assert rows["dynamic"]["requests"] == ["r1"] and rows["network"]["asked"] is False
+    assert "was accepted first" in rows["network"]["outcome"]
+
+
 def test_the_claims_that_name_the_most_options_come_first() -> None:
     texts = OptionTexts(texts=("--key WORD", "--place FOLDER", "-q", "Usage: prog"))
     reports = {
-        "a": _claims("The key is stored.", cited="[ev_0001]"),
+        "a": _claims("The key is stored.", "It clears the place.", cited="[ev_0001]"),
         "b": _claims("It takes --key and --place.", cited="[ev_0002] [ev_0003]"),
         "c": _claims("A q in a word, Usage: prog, monkeys.", cited="[ev_0004]"),
+        "d": _claims('It compares the first word with "key".', cited="[ev_0005]"),
     }
-    held = {"ev_0001", "ev_0002", "ev_0003", "ev_0004"}
-    assert claims_naming(reports, reports, texts, held) == ("ev_0002", "ev_0003", "ev_0001")
+    held = {f"ev_{n:04d}" for n in range(1, 6)}
+    assert claims_naming(reports, reports, texts, held) == ("ev_0002", "ev_0003", "ev_0005")
     assert claims_naming({"x": SimpleNamespace()}, ["x", "y"], texts, held) == ()
