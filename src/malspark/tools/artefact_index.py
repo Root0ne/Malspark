@@ -138,7 +138,14 @@ from pathlib import Path
 from typing import Any
 
 from malspark.tools import function_table, pe_image
-from malspark.tools.argument_lists import ArgumentLists, FunctionLists, Made, TextList, written_size
+from malspark.tools.argument_lists import (
+    ArgumentLists,
+    FunctionLists,
+    Made,
+    TextList,
+    certain,
+    written_size,
+)
 from malspark.tools.call_sites import (
     _LEGACY_PREFIXES,
     _ONE_BYTE_MODRM,
@@ -172,6 +179,7 @@ __all__ = [
     "SELF",
     "SHARED_BYTES",
     "TEXTS_UNREAD",
+    "LISTS_UNSURE",
     "TOOL",
     "UNDECODED_FUNCTIONS",
     "UNPLACED",
@@ -237,6 +245,8 @@ class _Function:
     # frame: only such a function hands on a list of texts (``ArgumentLists``).
     spans: list[list[int]] = field(default_factory=list)
     takes_frame: bool = False
+    # How many bytes of arguments it takes off the stack where it returns.
+    pops: int = 0
     lists: FunctionLists | None = None
     # The bytes of the instructions read in it, padding interrupts left out.
     size: int = 0
@@ -600,7 +610,12 @@ class _Reader:
 
     def _read_lists(self) -> None:
         """Read the lists of texts each function hands to a call, once every branch is known."""
-        reader = ArgumentLists(self.image, self._is_led_to, self._section, self._called)
+
+        def pops(start: int) -> int:
+            held = self.graph.functions.get(start)
+            return held.pops if held is not None else 0
+
+        reader = ArgumentLists(self.image, self._is_led_to, self._section, self._called, pops)
         for function in self.graph.functions.values():
             if function.takes_frame and function.data_refs and not function.shared:
                 spans = [(begin, end) for begin, end in function.spans]
@@ -778,6 +793,8 @@ class _Reader:
             return
         if code[at] != 0xCC:
             function.size += ins.length
+        if code[at] == 0xC2:
+            function.pops = int.from_bytes(code[at + 1 : at + 3], "little")
         if function.spans and function.spans[-1][1] == rva:
             function.spans[-1][1] = rva + ins.length
         else:
@@ -1585,6 +1602,8 @@ class _Rows:
         # The lists of texts each function hands to a call, each with whether its texts are
         # written, and the names of the slots the hash resolution fills.
         self.lists: dict[int, list[tuple[TextList, bool]]] = {}
+        # How many more there are that may be something else.
+        self.lists_unsure = 0
         self.slots: Mapping[int, tuple[str, int]] = {}
 
     def add(
@@ -1928,6 +1947,8 @@ def index_image(
     )
     if unread:
         data[TEXTS_UNREAD] = unread
+    if rows.lists_unsure:
+        data[LISTS_UNSURE] = rows.lists_unsure
     data.update(program.fields(base, rows.cells))
     if rule_sources:
         data["rule_sources"] = dict(rule_sources)
@@ -2023,14 +2044,19 @@ def _place_texts(image: Image, graph: _Graph, rows: _Rows) -> int:
             for value in table.texts:
                 rows.add(function.start, "table", value, SELF)
     room = len(image.data)
+    found_lists: dict[int, list[TextList]] = {}
     for function in functions:
-        found_lists = function.lists.lists(read) if function.lists is not None else []
-        function.lists = None
-        for one in found_lists:
+        if function.lists is not None:
+            found_lists[function.start] = function.lists.lists(read)
+            rows.lists_unsure += function.lists.unpassed + len(found_lists[function.start])
+            function.lists = None
+    for start, sure in certain(found_lists).items():
+        rows.lists_unsure -= len(sure)
+        for one in sure:
             size = written_size(one.before) + written_size(one.entries)
             kept = size <= room
             room -= size if kept else 0
-            rows.lists.setdefault(function.start, []).append((one, kept))
+            rows.lists.setdefault(start, []).append((one, kept))
     return read.unread + left_out
 
 
@@ -2612,6 +2638,9 @@ IMPORTS_CUT = "imports_cut"
 # How many counted texts and tables were not read, or not written, whole: past the
 # bound of what overlapping ones may cost. Absent where every one was.
 TEXTS_UNREAD = "texts_unread"
+# How many lists of texts a call may be handed are not stated: their entries may be parts
+# of larger ones, or the call may not be handed them. Absent where there is none.
+LISTS_UNSURE = "text_lists_unsure"
 # What a table's cell, and the row's line, says where its number of entries is a
 # reading: what ended it. Another number the code has beside the table's address
 # is under ``number_beside``.
@@ -2717,6 +2746,12 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
         said += (
             f"; {texts_unread} texts or tables of texts whose length the file states were "
             "not read or not listed whole: together they are far larger than the file"
+        )
+    if lists_unsure := _number(data, LISTS_UNSURE):
+        noun = "list of texts is" if lists_unsure == 1 else "lists of texts are"
+        said += (
+            f"; {lists_unsure} possible {noun} not stated, since the code does not show for "
+            "certain that a call is handed such a list"
         )
     if data.get(NAMED_BY):
         said += f"; {_own_code_said(data)}"
@@ -3096,6 +3131,7 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     for key in (
         SHARED_BYTES,
         TEXTS_UNREAD,
+        LISTS_UNSURE,
         IMPORTS_CUT,
         NAMED_BY,
         OWNERLESS,

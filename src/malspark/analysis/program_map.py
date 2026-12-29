@@ -30,7 +30,9 @@ give it:
   goes through), ``before`` (the texts among the call's arguments before the
   list), ``entries`` (how many it holds) and ``items``, in order: a text, or
   ``{"made_from": [...]}`` for the result of a call that was given those, or
-  ``null`` for one that was not read. ``items_left_out``, ``before_left_out``
+  ``null`` for one that was not read. In ``before`` and ``made_from`` a
+  ``null`` is one or more arguments in a row that were not read; numbers are
+  not listed there. ``items_left_out``, ``before_left_out``
   and a ``left_out`` beside ``made_from`` count what is not written, and
   ``texts_shortened`` the texts written in part.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
@@ -156,11 +158,11 @@ class TextTable:
 class MadeFrom:
     """The result of a call, by the texts and results that call was given.
 
-    What the call does with them is not said. ``left_out`` is how many of them
-    the answer does not write.
+    What the call does with them is not said. ``None`` stands for arguments that
+    were not read, and ``left_out`` is how many the answer does not write.
     """
 
-    given: tuple[str | MadeFrom, ...]
+    given: tuple[str | MadeFrom | None, ...]
     left_out: int = 0
 
 
@@ -178,7 +180,7 @@ class HandedList:
     function: int
     items: tuple[str | MadeFrom | None, ...]
     entries: int
-    before: tuple[str | MadeFrom, ...] = ()
+    before: tuple[str | MadeFrom | None, ...] = ()
     callee: int | None = None
     name: str = ""
     through: bool = False
@@ -781,8 +783,9 @@ def _given(values: Any, deep: int = 0) -> tuple[str | MadeFrom | None, ...]:
     out: list[str | MadeFrom | None] = []
     for value in values if isinstance(values, list) else ():
         if isinstance(value, Mapping) and deep < _MADE_DEEP:
-            given = tuple(v for v in _given(value.get("made_from"), deep + 1) if v is not None)
-            out.append(MadeFrom(given, _count(value.get("left_out"))) if given else None)
+            given = _given(value.get("made_from"), deep + 1)
+            known = any(v is not None for v in given)
+            out.append(MadeFrom(given, _count(value.get("left_out"))) if known else None)
         else:
             out.append(value if isinstance(value, str) else None)
     return tuple(out)
@@ -803,7 +806,7 @@ def _lists(row: Mapping[str, Any], function: int) -> Iterator[HandedList]:
             function,
             items,
             max(_count(cell.get("entries")), len(items)),
-            tuple(value for value in _given(cell.get("before")) if value is not None),
+            _given(cell.get("before")),
             address,
             name,
             slot is not None,

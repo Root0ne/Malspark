@@ -16,7 +16,7 @@ import pytest
 
 from malspark.tools import artefact_index
 from malspark.tools.pe_image import Image
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, peak_bytes
 
 from .test_the_function_index_reads_counted_texts_and_tables import (
     BASE,
@@ -329,9 +329,261 @@ class TestTextsATerminatorEnds:
             _raw(b"\x8d\x04\x24"),  # lea eax, [esp]
             *([] if closed else [_raw(b"\x6a\x02")]),
             *(_raw(b"\x50"), push(base + DATA + E_PROGRAM), _call()),
+            _raw(b"\x83\xc4\x0c"),  # add esp, 0xc: the call's arguments are taken off
         ]
         (one,) = _stated(body, ENDED, is64=False)
         assert (one["before"], one["items"]) == (["program"], ["first part", "second part"])
+
+
+def _wide(*texts: str) -> tuple[bytes, list[int]]:
+    """Texts in UTF-16LE one behind the other, and where each is."""
+    data, places = b"\0\0", []
+    for text in texts:
+        places.append(len(data))
+        data += text.encode("utf-16-le") + b"\0\0"
+    return data, places
+
+
+def _pointers_at(places: list[int], slot: int = 0x30) -> list[Emit]:
+    """Store the addresses ``places`` of the data into slots in a row, and a null behind them."""
+    out: list[Emit] = []
+    for n, place in enumerate(places):
+        out += [_lea(RAX, DATA + place), _store(RAX, slot + 8 * n)]
+    return [*out, _store_count(0, slot + 8 * len(places))]
+
+
+class TestAShortTextInUtf16:
+    """One letter and a zero is also how a text in UTF-16LE begins."""
+
+    def test_the_texts_beside_it_say_how_wide_a_character_is(self) -> None:
+        data, places = _wide("cmd", "/c", "schtasks")
+        body = [FRAME, *_pointers_at(places), _slot(RCX, 0x30), _call()]
+        assert _items(body, data) == [["cmd", "/c", "schtasks"]]
+
+    def test_the_text_before_the_list(self) -> None:
+        data, (program, *places) = _wide("sc", "stop", "/quiet")
+        body = [FRAME, *_pointers_at(places), _lea(RCX, DATA + program), _slot(RDX, 0x30), _call()]
+        (one,) = _stated(body, data)
+        assert (one["before"], one["items"]) == (["sc"], ["stop", "/quiet"])
+
+    def test_texts_of_one_letter_in_a_row(self) -> None:
+        data = b"\0y\0n\0longer\0"
+        body = [FRAME, *_pointers_at([1, 3, 5]), _slot(RCX, 0x30), _call()]
+        assert _items(body, data) == [["y", "n", "longer"]]
+
+    @pytest.mark.parametrize("last", ["\u0444\u0430\u0439\u043b", "b"])
+    def test_one_that_may_be_either_is_not_read(self, last: str) -> None:
+        data, places = _wide("a" + last, "second part")
+        alone = [FRAME, *_pointers_at(places[:1]), _lea(RCX, DATA + places[1])]
+        assert _items([*alone, _slot(RDX, 0x30), _call()], data) == []
+        both = [FRAME, *_pointers_at(places), _slot(RCX, 0x30), _call()]
+        first = "ab" if last == "b" else None
+        assert _items(both, data) == [[first, "second part"]]
+
+
+# Two slots of a value the code took from somewhere, as a pointer and a length.
+def _unknown(entry: int) -> list[Emit]:
+    return [_store(R8, 16 * entry), _store(9, 16 * entry + 8)]
+
+
+class TestARowOfStructures:
+    """``{name, value}`` twice is four pointers, of which a count of two covers half."""
+
+    ROWS = {
+        "the second name not read": [*BOTH, *_unknown(2), *_text(3, FIRST), *_hand(2)],
+        "every text read": [*BOTH, *_text(2, FIRST), *_text(3, FIRST), *_hand(2)],
+        "one row": [*_text(0, FIRST), *_unknown(1), *_hand(1)],
+    }
+
+    @pytest.mark.parametrize("name", list(ROWS))
+    def test_is_no_list_and_is_counted(self, name: str) -> None:
+        answer = artefact_index.index_image(_image([CALLEE, [FRAME, *self.ROWS[name]]], COUNTED))
+        assert [row["text_lists"] for row in answer["rows"] if "text_lists" in row] == []
+        assert answer[artefact_index.LISTS_UNSURE] == 1
+        assert "; 1 possible list of texts is not stated" in artefact_index.head_text(answer, 1)
+
+    def test_one_whose_value_was_stored_before_a_branch(self) -> None:
+        body = [FRAME, *_unknown(1), _raw(b"\x74\x00"), *_text(0, FIRST), *_hand(1)]
+        assert _items(body) == []
+
+    def test_one_another_call_was_handed_to_fill(self) -> None:
+        body = [FRAME, _slot(RAX, 0), _call(), *_text(0, FIRST), *_hand(1)]
+        assert _items(body) == []
+
+    def test_one_of_pointers(self) -> None:
+        body = [FRAME, *_pointers_at([E_FIRST, E_SECOND, E_PROGRAM, E_PROGRAM])]
+        assert _items([*body, _slot(RCX, 0x30), _count(RDX, 2), _call()], ENDED) == []
+
+    def test_one_a_null_stands_in(self) -> None:
+        behind = [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x48)]
+        body = [FRAME, *_pointers_at([E_FIRST, E_SECOND]), *behind, _slot(RCX, 0x30), _call()]
+        assert _items(body, ENDED) == []
+
+    def test_a_name_and_a_number_that_is_no_length(self) -> None:
+        pair = [_lea(RAX, DATA + E_FIRST), _store(RAX, 0x30), _store_count(7, 0x38)]
+        other = [_lea(RAX, DATA + E_SECOND), _store(RAX, 0x40), _store_count(11, 0x48)]
+        body = [FRAME, *pair, *other, _slot(RCX, 0x30), _count(RDX, 2), _call()]
+        assert _items(body, ENDED) == []
+
+    def test_a_list_with_something_behind_it_is_kept_where_the_callee_takes_lists(self) -> None:
+        """The same callee is handed a list with nothing behind it in another function."""
+        going_on = [FRAME, *BOTH, *_text(2, FIRST), *_hand(2)]
+        ends = [FRAME, *_text(0, SECOND), *_text(1, FIRST), *_hand(2)]
+        both = _lists_of(_image([CALLEE, going_on, ends], COUNTED))
+        assert [one["items"] for one in both] == [
+            ["first part", "second part"],
+            ["second part", "first part"],
+        ]
+        # Another callee says nothing of this one's argument.
+        other = [*ends[:-1], _call(MAIN)]
+        (one,) = _lists_of(_image([CALLEE, going_on, other], COUNTED))
+        assert one["items"] == ["second part", "first part"]
+
+    def test_long_lists_of_two_lengths_show_what_a_callee_takes(self) -> None:
+        def body(number: int) -> list[Emit]:
+            texts = [emit for n in range(number) for emit in _text(n, FIRST)]
+            before = [*_unknown(number), _raw(b"\x74\x00")]
+            return [FRAME, *before, *texts, *_hand(number)]
+
+        assert _lists_of(_image([CALLEE, body(3), body(3)], COUNTED)) == []
+        both = _lists_of(_image([CALLEE, body(3), body(4)], COUNTED))
+        assert [one["entries"] for one in both] == [3, 4]
+
+
+def test_the_members_of_an_object_are_no_list() -> None:
+    """An address of the image at which no text starts, as a thrown exception begins with."""
+    data = ENDED + b"\0\0\x90\x12\0\0"
+    body = [FRAME, *_pointers_at([len(ENDED) + 2, E_FIRST]), _slot(RCX, 0x30), _call()]
+    assert _items(body, data) == []
+
+
+class TestAddressesOfTheFrameThatLeaveIt:
+    @staticmethod
+    def _nested(between: list[Emit]) -> list[Emit]:
+        """x86: a text kept in a slot, ``between``, and a list that takes it from there."""
+
+        def put(slot: int, value: int) -> Emit:
+            return _raw(b"\xc7\x45" + struct.pack("<bI", slot, value))
+
+        return [
+            _raw(b"\x55\x8b\xec\x83\xec\x40"),  # push ebp; mov ebp, esp; sub esp, 0x40
+            put(-0x30, 0x400000 + DATA + E_FIRST),
+            *between,
+            _raw(b"\x8b\x45\xd0\x89\x45\xe0"),  # mov eax, [ebp-0x30]; mov [ebp-0x20], eax
+            *(put(-0x1C, 0x400000 + DATA + E_SECOND), put(-0x18, 0)),
+            *(_raw(b"\x8d\x45\xe0\x50"), _call(), _raw(b"\x83\xc4\x04")),
+        ]
+
+    @pytest.mark.parametrize("handed", [b"\x55", b"\x8b\xc5\x50", b"\x8d\x45\x00\x50"])
+    def test_a_function_handed_the_frame_pointer_may_write_every_slot(self, handed: bytes) -> None:
+        assert _items(self._nested([]), ENDED, False) == [["first part", "second part"]]
+        nested = [_raw(handed), _call(), _raw(b"\x59")]
+        assert _items(self._nested(nested), ENDED, False) == [[None, "second part"]]
+
+    @pytest.mark.parametrize(
+        "keep",
+        [
+            _raw(b"\x49\x89\x0b"),  # mov [r11], rcx
+            lambda at: b"\x48\x89\x0d" + struct.pack("<i", DATA + 0x10 - at - 7),
+            _raw(b"\x49\x87\x0b"),  # xchg [r11], rcx
+            _raw(b"\x66\x48\x0f\x6e\xc1\x66\x41\x0f\xd6\x03"),  # by way of xmm0
+        ],
+        ids=["through a register", "in the data", "exchanged", "from a vector register"],
+    )
+    def test_one_kept_outside_the_frame_may_have_led_to_an_entry(self, keep: Emit) -> None:
+        body = [FRAME, _slot(RCX, 0), keep, _count(RCX, 1), *_text(0, FIRST)]
+        assert _items([*body, _count(RAX, 1), _call(), *_text(1, SECOND), *_hand(2)]) == []
+
+
+class TestWhatACallWasGivenAndIsNotRead:
+    def _made(self, *given: Emit) -> Any:
+        body = [FRAME, *given, _call(), _store(RAX, 0), _store(RBX, 8), *_text(1, SECOND)]
+        ((made, second),) = _items([*body, *_hand(2)])
+        assert second == "second part"
+        return made
+
+    FIRST_HERE = [_lea(RAX, DATA + FIRST[0]), _count(RBX, FIRST[1])]
+
+    def test_an_argument_between_two_texts(self) -> None:
+        last = [_lea(RSI, DATA + PROGRAM[0]), _count(R8, PROGRAM[1])]
+        assert self._made(*self.FIRST_HERE, *last) == {"made_from": ["first part", None, "program"]}
+
+    def test_an_argument_behind_the_last_text(self) -> None:
+        load = [_raw(b"\x49\x8b\x0b"), _raw(b"\x49\x8b\x7b\x08")]  # rcx, rdi from [r11]
+        assert self._made(*self.FIRST_HERE, *load) == {"made_from": ["first part", None]}
+
+    def test_a_number_is_read_and_no_text(self) -> None:
+        assert self._made(*self.FIRST_HERE, _count(RCX, 5)) == {"made_from": ["first part"]}
+
+    def test_an_argument_before_the_list(self) -> None:
+        hand = [_loaded(RAX, 0x70), _loaded(RBX, 0x68), *_hand(2)[2:]]
+        (one,) = _stated([FRAME, *BOTH, *hand])
+        assert (one["before"], one["items"]) == ([None], ["first part", "second part"])
+
+
+@pytest.mark.parametrize("number", [3, 4, 5, 40])
+def test_a_number_beside_a_list_that_ends_before_it(number: int) -> None:
+    body = [FRAME, *_pointers_at([E_FIRST, E_SECOND]), _slot(RCX, 0x30)]
+    assert _items([*body, _count(RDX, number), _call()], ENDED) == []
+    assert _items([*body, _call()], ENDED) == [["first part", "second part"]]
+
+
+class TestWhatIsNoArgumentOfTheCall:
+    def test_a_register_used_to_store_an_entry(self) -> None:
+        """Its place before the list may be a number with a fraction, in another register."""
+        stores = [_lea(RDX, DATA + E_FIRST), _store(RDX, 0x30), *_pointers_at([E_SECOND], 0x38)]
+        (one,) = _stated([FRAME, *stores, _slot(R8, 0x30), _call()], ENDED)
+        assert (one["before"], one["items"]) == ([None], ["first part", "second part"])
+
+    @pytest.mark.parametrize(("taken", "stated"), [(4, 0), (8, 1)])
+    def test_a_word_pushed_for_a_later_call(self, taken: int, stated: int) -> None:
+        def push(value: int) -> Emit:
+            return _raw(b"\x68" + struct.pack("<I", value))
+
+        texts = [push(0), push(0x400000 + DATA + E_SECOND), push(0x400000 + DATA + E_FIRST)]
+        call = [_raw(b"\x8d\x04\x24\x50\x6a\x05"), _call(), _raw(bytes([0x83, 0xC4, taken]))]
+        assert len(_items([*texts, *call], ENDED, is64=False)) == stated
+
+    def test_a_call_at_the_very_end_of_its_section(self) -> None:
+        def push(value: int) -> Emit:
+            return _raw(b"\x68" + struct.pack("<I", value))
+
+        base = 0x400000 + 0x2000
+        texts = [push(0), push(base + E_SECOND), push(base + E_FIRST), _raw(b"\x8d\x04\x24\x50")]
+        image = _image([CALLEE, [*texts, _call()]], ENDED, is64=False)
+        code, data = image.sections
+        size = image.function_ends[-1] - 1 - code.rva
+        cut = replace(code, virtual_size=size, raw_size=size)
+        image = replace(image, sections=[cut, data], function_ends=[MAIN, code.rva + size])
+        answer = artefact_index.index_image(image)
+        assert not any("text_lists" in row for row in answer["rows"])
+        assert answer[artefact_index.LISTS_UNSURE] == 1
+
+    def test_a_slot_of_the_function_s_own(self) -> None:
+        """Where a fifth argument would stand, and the function loads it again."""
+        registers = [_count(RCX, 1), _count(RDX, 2), _count(R8, 3), _count(9, 4)]
+        body = [FRAME, *_pointers_at([E_FIRST, E_SECOND]), _slot(RAX, 0x30), _store(RAX, 0x20)]
+        body += [*registers, _call()]
+        assert _items(body, ENDED) == [["first part", "second part"]]
+        assert _items([*body, _loaded(RAX, 0x20)], ENDED) == []
+
+
+def test_a_store_no_operand_names_leaves_no_list() -> None:
+    store = _raw(b"\x66\x0f\xf7\xc1")  # maskmovdqu [rdi], xmm0, xmm1
+    assert _items([FRAME, *BOTH, _slot(RDI, 0), store, *_hand(2)]) == []
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        lambda at: b"\xc6\x05" + struct.pack("<iB", DATA + E_FIRST + 3 - at - 7, 0x58),
+        lambda at: b"\x48\x8d\x05" + struct.pack("<i", DATA + E_FIRST - at - 7) + b"\xc6\x00\x58",
+    ],
+    ids=["at its address", "through a register"],
+)
+def test_a_text_the_function_writes_over_is_not_read(over: Emit) -> None:
+    body = [FRAME, over, *_pointers_at([E_FIRST, E_SECOND]), _slot(RCX, 0x30), _call()]
+    assert _items(body, ENDED) == [[None, "second part"]]
 
 
 class TestHowItIsStated:
@@ -416,6 +668,54 @@ class TestTheCostStaysLinear:
         self._hold(
             300, lambda n: [*MAKE, *KEEP, _loaded(RBX, 8), _loaded(RAX, 0), _call()] * n + REST
         )
+
+    def test_one_function_of_much_code(self) -> None:
+        """Its lists are read and stated: the data stands behind all of the code."""
+
+        def build(size: int) -> Image:
+            def body(data: int) -> list[Emit]:
+                turn = [_lea(RDX, data + FIRST[0]), _store(RDX, 0), _store_count(10, 8)]
+                turn += [_lea(RAX, data + PROGRAM[0]), _count(RBX, 7), _slot(RCX, 0)]
+                turn += [_count(RDI, 1), _count(RSI, 1), _call(), _raw(b"\x74\x00")]
+                return [FRAME, *turn * size]
+
+            return _image([CALLEE, body(_data_at([CALLEE, body(0)]))], COUNTED)
+
+        assert len(_lists_of(build(300))) == 300
+        assert_scales(build, 300, artefact_index.index_image)
+        assert peak_bytes(lambda: artefact_index.index_image(build(1000))) < 25_000_000
+
+    def test_functions_that_overlap(self) -> None:
+        def build(size: int) -> Image:
+            image = _image([CALLEE, [FRAME, *[*BOTH, *_hand(2)] * size]], COUNTED)
+            turn = sum(len(emit(0)) for emit in [*BOTH, *_hand(2)])
+            starts = [MAIN + 4 + turn * n for n in range(size)]
+            end = image.function_ends[-1]
+            return replace(
+                image,
+                function_starts=[CODE, MAIN, *starts[1:]],
+                function_ends=[MAIN, *[end] * size],
+                function_owners=[CODE, MAIN, *starts[1:]],
+            )
+
+        assert_scales(build, 200, artefact_index.index_image)
+
+    def test_sections_that_lie(self) -> None:
+        image = _image([CALLEE, [FRAME, *BOTH, *_hand(2)]], COUNTED)
+        code, data = image.sections
+        for sections in (
+            [code, replace(data, virtual_size=1 << 31, raw_size=1 << 31)],
+            [code, replace(data, raw_offset=code.raw_offset, raw_size=1 << 30)],
+            [code, replace(data, raw_offset=1 << 31)],
+            [code, code, data, replace(data, rva=code.rva)],
+            [code, *[replace(data, name=str(n)) for n in range(200)]],
+        ):
+            # The parser holds a section to the bytes the file has.
+            size = len(image.data)
+            held = [
+                replace(s, raw_size=max(0, min(s.raw_size, size - s.raw_offset))) for s in sections
+            ]
+            assert len(_lists_of(replace(image, sections=held))) <= 1
 
     def test_many_places_paths_meet_at(self) -> None:
         self._hold(600, lambda n: [*BOTH, _raw(b"\x74\x00"), *_hand(2)] * n)

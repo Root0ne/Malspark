@@ -489,9 +489,68 @@ class DataTexts:
         """The text the count ``length`` cuts at ``at``, by the rules of a reference's count."""
         return self._held(at, length, counted)
 
-    def ended(self, at: int) -> str | None:
-        """The text at ``at`` to its terminator, of any length but none."""
-        return self._to_terminator(at)
+    def ended(self, at: int, width: int | None = None) -> str | None:
+        """The text at ``at`` to its terminator, of any length but none.
+
+        One character and a zero may be a text or the first character of one in
+        UTF-16LE. ``width``, how many bytes a character of the texts beside it
+        takes, decides; without one, only what :meth:`width` tells is read.
+        """
+        text = self._to_terminator(at)
+        if text is None or not self._may_be_wide(at):
+            return text
+        width = width or self.width(at)
+        return self._ended_wide(at) if width == 2 else text[:1] if width == 1 else None
+
+    def starts(self, at: int) -> bool:
+        """Whether a text of any length but none starts at ``at``, also where it is not certain."""
+        return self._to_terminator(at) is not None
+
+    def width(self, at: int) -> int | None:
+        """How many bytes a character of the terminated text at ``at`` takes, where it shows.
+
+        Three characters in UTF-16LE or more do, where the code refers to none
+        behind the first: else they are as well texts of one letter in a row.
+        """
+        text = self._to_terminator(at)
+        if text is None:
+            return None
+        if not self._may_be_wide(at):
+            data, offset = self.image.data, self.image.offset_of_rva(at)
+            # One character and its zeros read the same both ways.
+            return None if len(text) < 2 or offset is None else 2 if not data[offset + 1] else 1
+        wide = self._ended_wide(at)
+        if wide is None or len(wide) < 3:
+            return None
+        later = bisect_right(self.places, at)
+        inside = later < len(self.places) and self.places[later] < at + 2 * len(wide)
+        return None if inside else 2
+
+    def _may_be_wide(self, at: int) -> bool:
+        """Whether one character and a zero stand at ``at``, and no zero character behind them."""
+        text = self._to_terminator(at)
+        if text is None or len(text) >= TEXT_MIN_CHARS:
+            return False
+        held = self._data(at, 4)
+        if held is None:
+            return False
+        first = self.image.data[held[1] : held[1] + 4]
+        return first[1] == 0 and first[2:] != b"\0\0"
+
+    def _ended_wide(self, at: int) -> str | None:
+        """The text in UTF-16LE at ``at``, where it does not begin inside another one."""
+        held = self._data(at)
+        if held is None:
+            return None
+        section, offset = held
+        data = self.image.data
+        first = section.raw_offset
+        if offset - 2 >= first and _printable(data[offset - 2]) and data[offset - 1] == 0:
+            return None
+        # A longer one is read as wide already (:meth:`_read_to_terminator`).
+        limit = min(section.raw_offset + section.mapped_size, offset + 2 * TEXT_MIN_CHARS + 2)
+        found = _WIDE_TEXT.match(data, offset, limit)
+        return data[offset : found.end() - 2].decode("utf-16-le") if found is not None else None
 
     def table(self, at: int, counts: Counts, counted: bool) -> TextArray | None:
         """The table of texts at ``at``: behind a slice header there, or the array itself.
