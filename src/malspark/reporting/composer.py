@@ -3343,8 +3343,10 @@ class ReportComposer:
         shown: list[Violation] = []
         # What was read of the first answer, noted before the second is parsed.
         opening: list[Any] = [False, ""]
-        # Whether the question about an empty answer brought one that could not be read.
+        # Whether the question about an empty answer brought one that is not used, and what it
+        # was where it held content.
         unread_again = False
+        not_used = ""
 
         def _on_feedback(found: Sequence[Violation]) -> None:
             opening[:] = [declined, answer_read]
@@ -3357,13 +3359,16 @@ class ReportComposer:
             # or empty never replaces it. An answer asked about for being empty
             # had answered: one that is cut or broken never replaces it either,
             # on both paths, and one that is empty again is the answer.
-            nonlocal declined, cut, cut_at, cut_text, answer_read, unread_again
+            nonlocal declined, cut, cut_at, cut_text, answer_read, unread_again, not_used
             about_empty = _asked_about_empty()
             if not (parsed_kept or about_empty) or first is None or (about_empty and declined):
                 return last
             worse = declined or cut or last is None
-            if not worse:
-                worse = any(v.code not in KEPT_WITH_A_FINDING for v in _validate(last))
+            broken: list[str] = []
+            if not worse or (about_empty and not cut):
+                found = _validate(last)
+                broken = sorted({v.code for v in found if v.code not in KEPT_WITH_A_FINDING})
+                worse = worse or bool(broken)
             if not worse and not about_empty:
                 try:
                     worse = _has_content(schema.model_validate(first)) and not _has_content(
@@ -3374,6 +3379,10 @@ class ReportComposer:
             if not worse:
                 return last
             unread_again = about_empty
+            if about_empty and cut and _FIELD_WRITTEN_RE.search(cut_text):
+                not_used = "an answer came back that was cut before its end"
+            elif about_empty and broken and _FIELD_WRITTEN_RE.search(answer_read):
+                not_used = f"an answer came back that did not fit the form ({', '.join(broken)})"
             declined, answer_read = opening
             cut = False
             cut_at = 0
@@ -3382,14 +3391,19 @@ class ReportComposer:
 
         def _empty_again(left: list[Violation], asked: list[Violation]) -> list[Violation]:
             # Empty given again is one of the answers the question names. Where no
-            # answer came, or none that could be read, the row says that instead.
+            # answer came, or none that could be read or used, the row says that instead.
             if not any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in asked):
                 return left
             unread = unread_again or bool(uncorrected)
+            stands = (
+                f"(asked once; {not_used}; it is not used, so the empty answer stands)"
+                if not_used
+                else _EMPTY_STANDS_UNREAD
+            )
             return [
                 v
                 if v.code != EMPTY_BESIDE_CLAIMS_CODE
-                else replace(v, message=f"{v.message} {_EMPTY_STANDS_UNREAD}")
+                else replace(v, message=f"{v.message} {stands}")
                 if unread
                 else replace(v, answered=True)
                 for v in left
@@ -3414,6 +3428,11 @@ class ReportComposer:
         )
         if dropped_again and not unread_again:
             self._note_degradation(dropped_again)
+        if not_used:
+            self._note_degradation(
+                f"report section '{section or schema.__name__}' is left empty: asked once more "
+                f"beside the claims on its subject, {not_used}; it is not used"
+            )
         self._tally().retries += retries
         self._tally().count(violations)
         if declined:
@@ -3935,6 +3954,10 @@ def _empty_beside(payload: Any, schema: type[BaseModel], subject: Sequence[str])
         return []  # The schema's own finding is asked instead.
     return [] if filled else [empty_section_violation(subject)]
 
+
+# A field of an answer with something written in it, in a JSON text that may be cut or broken:
+# a text's first character or a number, also as the first item of a list.
+_FIELD_WRITTEN_RE = re.compile(r'"[A-Za-z_]\w*"\s*:\s*(?:\[\s*)?(?:"\s*[^"\s]|[-\d])')
 
 # Said on the row of an empty answer whose question brought nothing to read.
 _EMPTY_STANDS_UNREAD = (

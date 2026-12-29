@@ -191,25 +191,29 @@ def ruling_note(mediation_round: int, ruling: Ruling) -> str:
     reason = f": {ruling.reason}" if ruling.reason else ""
     return (
         f"at the round limit the mediator ruled blocking line L{ruling.line} of the "
-        f"round-{int(mediation_round)} mediation, which names this claim, {said}{reason} "
-        "(the mediator's ruling)"
+        f"round-{int(mediation_round)} mediation, which names this claim, {said}{reason}"
+        f"{_RULING_NOTE_END}"
     )
 
 
-# :func:`ruling_note` as far as its decision; read back by :func:`line_upheld`.
+# How :func:`ruling_note` ends, after the reason.
+_RULING_NOTE_END = " (the mediator's ruling)"
+# :func:`ruling_note` as far as its decision; read back by :func:`ruling_read`.
 _RULING_NOTE = re.compile(
     r"at the round limit the mediator ruled blocking line L([0-9]{1,6}) of the "
     r"round-([0-9]{1,6}) mediation, which names this claim, (NOT )?UPHELD\b"
 )
 
 
-def line_upheld(note: str) -> tuple[str, bool] | None:
-    """The line a :func:`ruling_note` is about, as a mark names it (``L1 (round 3)``), and
-    whether the mediator upheld it; ``None`` for a text that is no such note."""
-    found = _RULING_NOTE.match(str(note or ""))
+def ruling_read(note: str) -> tuple[str, bool, str] | None:
+    """The line a :func:`ruling_note` is about, as a mark names it (``L1 (round 3)``), whether
+    the mediator upheld it, and its reason; ``None`` for a text that is no such note."""
+    text = str(note or "")
+    found = _RULING_NOTE.match(text)
     if found is None:
         return None
-    return f"L{found.group(1)} (round {found.group(2)})", found.group(3) is None
+    reason = text[found.end() :].removesuffix(_RULING_NOTE_END).removeprefix(":").strip()
+    return f"L{found.group(1)} (round {found.group(2)})", found.group(3) is None, reason
 
 
 @dataclass

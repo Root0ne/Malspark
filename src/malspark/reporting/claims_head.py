@@ -2,8 +2,9 @@
 
 A section is shown whole the claims of its own subject, and writes for the whole run. This
 list lets it see what the others state: each claim in force by its label, its opening and
-the entries it cites, an earlier wording of a claim listed beside it left out. A claim the
-debate left in doubt says so (``claim_coverage.doubt_mark``). The list stands in the head the
+the entries it cites, an earlier wording of a claim listed beside it left out. A claim an
+objection of the debate names says so (``claim_coverage.objection_mark``), with the reason of
+the ruling where the mediator upheld the objection. The list stands in the head the
 sections share, so a provider that caches a prefix reads it once.
 
 Where the model's window is small the list gives way before the section's own claims and
@@ -21,40 +22,71 @@ from malspark.utils.marked_cut import CUT_MARK
 
 # The characters of a claim the list shows, cut at a word.
 OPENING_CHARS = 200
+# The characters of a ruling's reason the list shows, cut at a word: as many as a ruling's note
+# keeps of it (``limit_rulings.REASON_LIMIT``).
+REASON_CHARS = 300
 
 CLAIMS_LIST_HEADING = (
     "WHAT THE ANALYSTS STATE IN THIS RUN (every claim in force, whatever its section: "
     "[analyst claim number], its opening, the entries it cites; a parser's fact outranks it). "
     "Before this section says that something was not found, not read or not established, look "
     "for it here: where a claim states it, write what that claim states and cite its entries, "
-    'without the claim\'s label. State a claim marked "in doubt" only with that doubt, or not '
-    "at all."
+    "without the claim's label. An objection a claim is marked with may speak for it or against "
+    "it, and may have been settled since: compare the claim with the others and the entries, and "
+    "write what the entries show."
 )
 
 
 def claims_list_lines(isr_reports: Mapping[str, Any] | None) -> list[str]:
     """One line per claim in force, in the answers' order; empty for a run with none."""
-    from malspark.reporting.claim_coverage import claims_in_force, doubt_mark, earlier_wordings
+    from malspark.reporting.claim_coverage import (
+        claims_in_force,
+        earlier_wordings,
+        objection_mark,
+    )
 
     claims = claims_in_force(isr_reports)
     earlier = earlier_wordings(claims)
+    said: set[tuple[str, str]] = set()
+
+    def _reason(line: str, why: str) -> str:
+        # A line can name many claims: its reason is said in full at the first of them, which
+        # every shorter list holds too.
+        if not why:
+            return ""
+        if (line, why) in said:
+            return " (the reason is given above)"
+        said.add((line, why))
+        return f": {_quoted_reason(why)}"
+
     return [
         f"- [{claim.label}] {quoted_value(opening(claim.claim))}{_cited(claim)}"
-        + (f" ({mark})" if (mark := doubt_mark(claim)) else "")
+        + (f" ({mark})" if (mark := objection_mark(claim, _reason)) else "")
         for claim in claims
         if (claim.agent, claim.number) not in earlier
     ]
 
 
-def opening(text: str) -> str:
-    """The first :data:`OPENING_CHARS` characters of ``text`` on one line, cut at a word."""
+def opening(text: str, width: int = OPENING_CHARS) -> str:
+    """The first ``width`` characters of ``text`` on one line, cut at a word."""
     said = " ".join(str(text or "").split())
-    if len(said) <= OPENING_CHARS:
+    if len(said) <= width:
         return said
-    head = said[: OPENING_CHARS + 1]
+    head = said[: width + 1]
     at = head.rfind(" ")
     # A run of characters with no space in it is cut where the width ends.
-    return (head[:at] if at > 0 else head[:OPENING_CHARS]) + CUT_MARK
+    return (head[:at] if at > 0 else head[:width]) + CUT_MARK
+
+
+def _quoted_reason(text: str) -> str:
+    """A ruling's reason, the mediator's words, as one quoted value; a cut one says how much is
+    left out."""
+    whole = " ".join(text.split())
+    shown = opening(whole, REASON_CHARS)
+    if shown == whole:
+        return quoted_value(whole)
+    left = len(whole) - len(shown) + len(CUT_MARK)
+    return f"{quoted_value(shown)} ({left} more characters of the reason not shown)"
 
 
 def _cited(claim: Any) -> str:
