@@ -45,8 +45,10 @@ from malspark.schemas.answer_completeness import read_answer
 from malspark.schemas.evidence import answer_not_shown
 from malspark.tools.artefact_index import (
     IMPORTS_CUT,
+    NAMED,
     NOT_JOINED,
     NOT_READ,
+    OWN_CODE_SAID,
     SELF,
     SLOT_CALLS_SAID,
     UNDECODED_FUNCTIONS,
@@ -109,9 +111,10 @@ _WIDER_COUNTS = ("total_count", "totalCount")
 _MOST = 1 << 63
 
 _QUOTED = r'"(?:[^"\\]|\\.)*+"'
+_SAID_OF_IT = rf"(?:(?:export|{NAMED}) {_QUOTED}|entry point|{OWN_CODE_SAID})"
 _ROW_HEAD = re.compile(
     rf"- (0x[0-9a-f]{{1,16}})"
-    rf"(?: \((?:export {_QUOTED}|entry point)(?:, (?:export {_QUOTED}|entry point))*+\))?+: "
+    rf"(?: \({_SAID_OF_IT}(?:, {_SAID_OF_IT})*+\))?+: "
 )
 _NAMES = tuple(
     (key, re.compile(rf"{re.escape(verb)} ({_QUOTED}(?:, {_QUOTED})*+) \([^()]*+\); "))
