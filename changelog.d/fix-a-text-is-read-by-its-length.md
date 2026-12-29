@@ -9,5 +9,5 @@
 - **The function index reads tables of texts.** An array of texts a function
   refers to, directly or through a slice header, is listed with its address, its
   number of entries and its first 512 texts; where nothing in the file states
-  the number, the table says that its entries were read as far as they hold up.
+  the number, the table says what ended the reading of its entries.
   Every plain string now says the address it starts at.

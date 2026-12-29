@@ -304,9 +304,10 @@ Each row holds, with the entry id that states each cell:
   or of pointers to terminated texts, reached through a slice header or by its
   own address, and is stated under `text_tables` with its address, its number of
   entries and its first 512 texts (4,096 characters of each). Where neither a
-  slice header nor the code states that number, the entries are read as far as
-  they hold up and the table says so (`entries_read`, with a smaller number the
-  code has beside the address under `number_beside`). Where a terminator ends a
+  slice header nor the code states that number, the entries are read up to the
+  first entry that is no text, or up to the next address the code refers to, and
+  the table says which (`entries_read`, with another number the code has beside
+  the address under `number_beside`). Where a terminator ends a
   text, that reading stands, whatever number is beside it; the count comes first
   only in code that the file's own Go function table covers. In any other code a
   number, in the code or beside a pointer, counts a text only where the bytes up

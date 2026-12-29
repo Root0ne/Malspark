@@ -21,8 +21,9 @@ give it:
   other places the function names the same text by, each with the same three;
   and ``text_tables`` lists the tables of texts the function refers to, each
   with ``at``, ``entries`` and ``texts``, and with ``entries_read`` where
-  the file does not state the number: ``entries`` is then how many hold up, and
-  ``number_beside`` a smaller number the code has beside the address, if any.
+  the number is a reading: it says what ended it (the first entry that is no
+  text, or the next address the code refers to), and ``number_beside`` is
+  another number the code has beside the address, if any.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row;
   a row of one also says ``own_code``. How many functions of that table have an
@@ -107,8 +108,8 @@ class ProgramText:
 class TextTable:
     """A table of texts the code refers to: where it is, how many it holds, the ones read.
 
-    ``stated`` is false where the file does not state how many it holds: the
-    entries were then read as far as they hold up.
+    ``stated`` is false where its number of entries is a reading: up to the first
+    entry that is no text, or up to the next address the code refers to.
     """
 
     address: int

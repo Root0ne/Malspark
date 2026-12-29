@@ -24,8 +24,9 @@ both, for ``tools.artefact_index``.
 * **A table of texts**: an array of such headers, or of pointers to terminated
   texts, reached through a slice header (pointer, length, capacity) or by its
   own address. Its length is stated where the slice header or the code states
-  it. Else it is a reading (:attr:`TextArray.stated`): as many entries as hold
-  up, to the next place the code refers to and with no blank text at the end. A
+  it; an empty entry among those is an empty text. Else it is a reading
+  (:attr:`TextArray.stated`): up to the first entry that is no text, or up to
+  the next address the code refers to, and with no blank text at the end. A
   table is data the file ships, also where it is writable: what the program
   makes of it while it runs is not read.
 
@@ -39,7 +40,10 @@ and is not read as one. In any other code a number beside an address, or beside 
 pointer in the data, is as often a flag, a size or an identifier: whatever
 states it, it counts a text that ends where the bytes up to the next zero end,
 or that lies in a run where some counted text ends exactly where the next text
-the file names starts, and no such text starts inside it.
+the file names starts, and no such text starts inside it. Two numbers of an
+array that read as letters (``PK``) or as one character of another script, with
+their size beside the address, look like a text of that length, and nothing in
+the file tells the two apart.
 
 Everything read by a count shares one budget of :data:`READ_BUDGET` times the
 file's size, so overlapping counts and tables cost no more than that; how many
@@ -368,9 +372,12 @@ class TextArray:
     entries: int
     texts: tuple[str, ...]
     cut: int = 0
-    # Whether the file states the number; else ``entries`` is how many hold up.
+    # Whether the file states the number; else ``entries`` is how many were read.
     stated: bool = True
-    # A smaller number the code has beside the address of such a reading: it may
+    # Whether the next address the code refers to ended such a reading, and not
+    # an entry that is no text.
+    to_place: bool = False
+    # Another number the code has beside the address of such a reading: it may
     # be the table's own or a flag.
     beside: int | None = None
 
@@ -381,11 +388,16 @@ class DataTexts:
     ``references`` are the counts of every function (:class:`CountReader`),
     each with whether that function counts its texts, and ``places`` every
     data address the code refers to, both of the whole image: what one
-    reference says of an address holds for the others.
+    reference says of an address holds for the others. ``indexed`` are places
+    an operand with an index names: a table's reading ends there too.
     """
 
     def __init__(
-        self, image: Image, references: Iterable[tuple[Counts, bool]], places: Iterable[int]
+        self,
+        image: Image,
+        references: Iterable[tuple[Counts, bool]],
+        places: Iterable[int],
+        indexed: Iterable[int] = (),
     ) -> None:
         self.image = image
         self.word = 8 if image.is64 else 4
@@ -397,7 +409,9 @@ class DataTexts:
         self._solid: dict[tuple[bool, bool, int], int] = {}
         self._tables: dict[tuple[int, bool], TextArray | None] = {}
         self._arrays: dict[tuple[int, int, bool, bool], TextArray] = {}
+        self._counted_tables: dict[tuple[int, int, bool], TextArray | None] = {}
         self.places = sorted(set(places))
+        self._table_ends = sorted({*self.places, *indexed})
         held = []
         uncounted = False
         for counts, counted in references:
@@ -486,23 +500,31 @@ class DataTexts:
         for pairs in (True, False):
             stride = self._stride(pairs)
             holds = (self._run_end(pairs, at, counted) - at) // stride
+            if counted:
+                # Code that counts its texts states the number where that many
+                # entries have the shape of one.
+                for _how, n in near:
+                    if n == 1 and holds > 1:
+                        return None
+                    found = self._counted_table(at, n, holds, pairs) if n > 1 else None
+                    if found is not None:
+                        return found
             if holds < 2:
                 continue
             # Up to the next place the code refers to, and no blank text at the end.
-            later = bisect_right(self.places, at)
+            later = bisect_right(self._table_ends, at)
             end = holds
-            if later < len(self.places):
-                end = min(holds, (self.places[later] - at) // stride)
+            if later < len(self._table_ends):
+                end = min(holds, (self._table_ends[later] - at) // stride)
             read = self._read_up_to(pairs, at, end, counted)
-            # Code that counts its texts states the number where that many hold
-            # up; in other code a number is one only where it is what holds up.
-            fits = [n for _how, n in near if (n <= holds if counted else n in (holds, end, read))]
+            # In other code a number is the table's only where it is what holds up.
+            fits = [] if counted else [n for _how, n in near if n in (holds, end, read)]
             if fits:
                 return self._array(at, at, fits[0], pairs, counted) if fits[0] > 1 else None
             if read > 1:
-                beside = next((n for _how, n in near if 1 < n < read), None)
+                beside = next((n for _how, n in near if n > 1), None)
                 found = self._array(at, at, read, pairs, counted)
-                return replace(found, stated=False, beside=beside)
+                return replace(found, stated=False, to_place=read == end < holds, beside=beside)
         return None
 
     # The readings themselves.
@@ -614,8 +636,15 @@ class DataTexts:
         for at, length in sorted(cuts | headers):
             run, end = self._run_of.get(at, 0), at + length
             if end < run and end in starts and run not in self._glued_runs:
-                if self._cut(at, length) is not None:
+                # From the start of a run to a text inside it is as often a
+                # terminated text and the end of it that another one shares.
+                if not self._begins_run(at) and self._cut(at, length) is not None:
                     self._glued_runs.add(run)
+
+    def _begins_run(self, at: int) -> bool:
+        """Whether no byte but a zero stands right before ``at`` in its section."""
+        before = self._data(at - 1)
+        return before is None or self.image.data[before[1]] == 0
 
     def _headers(self) -> set[tuple[int, int]]:
         """The place and length of each header the code refers to, and of those in a row after it.
@@ -657,9 +686,11 @@ class DataTexts:
             self.left -= min(read + 1, self.left)
             return None
         self.left -= read
-        # A pointer's low bytes can read as letters.
-        if length < self.word and self._pointer(at) is not None:
-            return None
+        # A pointer's low bytes can read as letters, wherever in the image it leads.
+        if length < self.word:
+            place = self._word_leads_to(at)
+            if place is not None and self.image.section_at_rva(place) is not None:
+                return None
         try:
             text = data[offset : offset + length].decode("utf-8")
         except UnicodeDecodeError:
@@ -678,12 +709,17 @@ class DataTexts:
 
     def _pointer(self, at: int) -> int | None:
         """The place in a data section that the pointer at ``at`` leads to."""
+        place = self._word_leads_to(at)
+        return place if place is not None and self._data(place) is not None else None
+
+    def _word_leads_to(self, at: int) -> int | None:
+        """The aligned word at ``at`` as an offset past the image base, in a section or not."""
         held = self._data(at, self.word) if at % self.word == 0 else None
         if held is None:
             return None
         value = int.from_bytes(self.image.data[held[1] : held[1] + self.word], "little")
         place = value - self.image.image_base
-        return place if 0 < place and self._data(place) is not None else None
+        return place if place > 0 else None
 
     def _number(self, at: int) -> int:
         held = self._data(at, self.word)
@@ -777,6 +813,39 @@ class DataTexts:
             if 2 * len(found.texts) >= looked:
                 return found
         return None
+
+    def _counted_table(self, at: int, entries: int, holds: int, pairs: bool) -> TextArray | None:
+        """The table of the ``entries`` that code counting its texts states for the array at ``at``.
+
+        The first ``holds`` are known to be texts; each other one has the shape
+        of an entry, and half of those kept are texts, as behind a slice header.
+        """
+        if entries <= holds:
+            return self._array(at, at, entries, pairs, True)
+        key = at, entries, pairs
+        if key not in self._counted_tables:
+            self._counted_tables[key] = None
+            kept = min(entries, TABLE_TEXTS_KEPT)
+            if self._data(at, entries * self._stride(pairs)) is not None:
+                if self._all_shaped(pairs, at, range(holds, kept), entries):
+                    found = self._array(at, at, entries, pairs, True)
+                    if 2 * len(found.texts) >= kept and self._all_shaped(
+                        pairs, at, range(max(holds, kept), entries), entries
+                    ):
+                        self._counted_tables[key] = found
+        return self._counted_tables[key]
+
+    def _all_shaped(self, pairs: bool, at: int, indexes: range, entries: int) -> bool:
+        """Whether each of these of the ``entries`` of the array at ``at`` has the shape of one."""
+        stride = self._stride(pairs)
+        for index in indexes:
+            if self.left < stride:
+                self._stopped.add((at, entries))
+                return False
+            self.left -= stride
+            if not self._shaped(pairs, at + index * stride):
+                return False
+        return True
 
     def _shaped(self, pairs: bool, at: int) -> bool:
         """Whether an array's entry has the shape of one: a header or a pointer, or empty."""
