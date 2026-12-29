@@ -2058,6 +2058,7 @@ class MarkdownRenderer:
                             f"{ctx.value(engine.engine, pipes=True)}{ids}",
                             [_code_span(ctx.plain(name)) for name in engine.named],
                             engine.others,
+                            engine.unopened,
                             where=section_reference(STATIC_TITLE),
                         )
                     )

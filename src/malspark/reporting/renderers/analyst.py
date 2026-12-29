@@ -2937,6 +2937,7 @@ class _Analyst:
                 self.ctx.value(engine.engine, pipes=True),
                 [_code_span(self.ctx.plain(name)) for name in engine.named],
                 engine.others,
+                engine.unopened,
                 where="the bundle",
             )
             lines.append(_item(said + self.notes.marker(list(engine.evidence_ids))))
