@@ -1285,7 +1285,7 @@ DEV_TASK_CLOSING = (
     "Return a structured list of findings.\n\n"
     "Format each finding as:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <naming the tool result you read it from, "
+    "EVIDENCE: <entry id and its deciding line, "
     'for example [ev_0002] "MaxRetries (REG_DWORD) = 5">\n'
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"

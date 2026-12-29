@@ -176,7 +176,7 @@ def test_every_claim_format_says_how() -> None:
         (asked,) = parse_violations(unread, techniques=techniques)
         assert EVIDENCE_LINE_RULE in asked.message
     # The example it shows reads as the rule says.
-    assert stated_absences(EVIDENCE_LINE_RULE.partition("for example: ")[2]) == {"ev_0007"}
+    assert stated_absences(EVIDENCE_LINE_RULE.partition("before it: ")[2]) == {"ev_0007"}
 
 
 def test_the_label_is_read_from_a_claim_as_written() -> None:
