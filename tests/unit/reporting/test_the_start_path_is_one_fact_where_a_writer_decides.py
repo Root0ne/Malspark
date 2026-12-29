@@ -50,7 +50,7 @@ def _report(marked: bool = True) -> MalwareReport:
 class TestTheOneWriter:
     def test_the_fact_is_the_path_the_mark_s_words_and_the_t718_sentence(self) -> None:
         facts = evidence_bundles.sandbox_start_facts(_report())
-        assert facts == {STAGED: f"{STAGED_WORDS} (pid 10). {STAGED_NOTE}"}
+        assert facts == {STAGED: f"{STAGED_WORDS} (process 10). {STAGED_NOTE}"}
 
     def test_a_pid_two_tasks_share_is_two_marked_rows_each_named_with_its_task(self) -> None:
         from malspark.reporting.models import ProcessNode
@@ -64,7 +64,7 @@ class TestTheOneWriter:
         ]
         assert evidence_bundles.sandbox_start_facts(report) == {
             STAGED: (
-                f"{STAGED_WORDS} (pid 10 in task behavioral1, pid 10 in task behavioral2). "
+                f"{STAGED_WORDS} (process 10 in task behavioral1, process 10 in task behavioral2). "
                 f"{staged_note(2)}"
             )
         }
@@ -81,7 +81,7 @@ class TestTheOneWriter:
             ProcessNode(pid=10, name=STAGED, task="", staged_by_sandbox=True) for _ in range(2)
         ]
         assert evidence_bundles.sandbox_start_facts(report) == {
-            STAGED: f"{STAGED_WORDS} (pid 10). {staged_note(2)}"
+            STAGED: f"{STAGED_WORDS} (process 10). {staged_note(2)}"
         }
 
     def test_a_report_with_no_marked_row_has_none(self) -> None:

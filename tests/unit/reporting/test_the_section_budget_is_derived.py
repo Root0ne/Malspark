@@ -399,7 +399,7 @@ class TestTheFactsEnterWhole:
         command = "example.exe " + "-o value " * 60
         node = ProcessNode(pid=4, name="example.exe", command_line=command)
 
-        assert _process_lines(node, 0) == [f"pid 4 example.exe: {command}"]
+        assert _process_lines(node, 0) == [f"process 4 example.exe: {command}"]
 
     def test_a_packer_match_without_a_confidence_states_none(self) -> None:
         from malspark.reporting.evidence_bundles import _packer_line

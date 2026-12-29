@@ -1907,7 +1907,8 @@ further detonations an agent asked for take a room the size of the bound of
 their own after the job's own lines, shared evenly among those detonations,
 and each later detonation is named with its launch on at least one line even
 where that passes the bound (where its share holds none of its lines, one line
-names it, its launch and how many of its entries are not shown); an agent's
+names it, its launch and how many of its entries are not shown). The function
+index's lines have a bounded room of their own beside both. An agent's
 input is fitted to its window with the pack as it is.
 
 **An analyst's input.** `core.max_token_limit` (was 128,000 tokens) is
@@ -3656,7 +3657,9 @@ piece of the input is sized with the hand-off whole, so source text can start
 in a later piece than without the questions; no claim moves.
 The triage pack is capped by it too; the further detonations' lines take a room
 the size of the cap of their own after the job's own, and each further
-detonation is named on at least one line even where that passes the cap.
+detonation is named on at least one line even where that passes the cap. The
+function index has a room of its own beside both, bounded whatever the window is
+(see *The triage pack* in [Architecture](/docs/architecture/triage-pack/)).
 It ships at **0**, which derives the cap from the window this job's models
 serve the way a tool answer's cap is: the share one answer may take (an
 eighth) of what the window leaves after the reply room, at three characters a
@@ -3677,7 +3680,8 @@ or without a block to read.
 Two blocks every agent reads regardless of `inject_upstream`: the triage pack,
 one line per fact with its ledger id, at the head of the agent's first human
 turn under *Facts read before analysis*, cut at the same
-`core.reporting.upstream_findings_max_chars`; and the run-state block in the
+`core.reporting.upstream_findings_max_chars` (the function index's lines have
+their own room beside it); and the run-state block in the
 system turn — sample, identity, signature, reputation, stages run or skipped,
 ledger count, failed tools, remaining steps and seconds — regenerated on every
 turn. Neither is a setting of the stage: a team without a triage stage has no

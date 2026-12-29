@@ -2,9 +2,10 @@
 
 - **An analyst that reads code is told which of the program's own functions nobody
   has read.** Where the file's own function table says which functions are the
-  program's, the question about unread functions lists every one of them that no
-  analyst of the run has listed, called by a routine it read or not, those that hold
-  the most first. Functions of the runtime and of libraries are left out and counted.
+  program's, the question about unread functions names those of them that no analyst
+  of the run has listed, called by a routine it read or not: the twelve that hold the
+  most first, with what they hold, then up to a hundred more by address, the rest
+  counted. Functions of the runtime and of libraries are left out and counted.
   Where no call is known at all, the functions of the function index are listed
   instead of nothing. A function counts as listed only where the answers the run keeps show
   its code from the start to the end. One that was asked for and is not shown so (a page, a listing

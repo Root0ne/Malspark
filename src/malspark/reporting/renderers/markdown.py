@@ -37,6 +37,7 @@ import math
 import re
 import secrets
 import threading
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -106,6 +107,7 @@ from malspark.reporting.extracted_record import (
     NoteRead,
     addresses_lacking,
     addresses_past,
+    extracted_addresses,
     item_name,
     item_place,
     read_note,
@@ -639,6 +641,8 @@ class MarkdownRenderer:
             said += f", {repeats} answered from an earlier entry" if repeats else ""
             guarded = int(evidence.get("guard_answers") or 0)
             said += f", {guarded} answered by a guard with no tool run" if guarded else ""
+            not_run = int(evidence.get("not_run") or 0)
+            said += f", {not_run} recorded as not run" if not_run else ""
             lines.append(said + f" (see {section_reference(LIMITATIONS_TITLE)}).")
         profile = (report.run_summary or {}).get("profile") or {}
         # A reduced profile changes what evidence backs the verdict, so a
@@ -2394,6 +2398,7 @@ class MarkdownRenderer:
         if evidence:
             repeats = int(evidence.get("repeats") or 0)
             guarded = int(evidence.get("guard_answers") or 0)
+            unasked = int(evidence.get("not_run") or 0)
             lines.append(
                 f"**Evidence bounds:** {evidence.get('entries', 0)} ledger entries, "
                 f"{evidence.get('ok', 0)} ok, {evidence.get('failed', 0)} failed"
@@ -2401,6 +2406,7 @@ class MarkdownRenderer:
                 + ", "
                 + (f"{repeats} answered from an earlier entry without running, " if repeats else "")
                 + (f"{guarded} answered by a guard with no tool run, " if guarded else "")
+                + (f"{unasked} recorded as not run, " if unasked else "")
                 + f"{_trimmed(evidence, report.limitation_inventory)} trimmed to the budget"
                 + _guardrail_cut_clause(evidence, summary.get("truncation"))
                 + "."
@@ -3933,7 +3939,9 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
     processes, signatures, the rows of its dropped-files list (a memory region apart from a
     file) and of its mutex list, any other file-operation row and its registry rows, and the
     domains, addresses and URLs the sandbox is the source of, each value once and never called
-    rows: the rows of the sandbox's network view are others. Each is counted as held, whichever
+    rows: the rows of the sandbox's network view are others. What the sandbox extracted by
+    itself is counted beside them, by its items and the addresses the indicator table takes of
+    them (``extracted_record.extracted_addresses``). Each is counted as held, whichever
     process it names (T-780), and the rows of ``file_operations`` by what the projection recorded
     each as (``operation`` ``write``, ``memory dump`` or ``mutex``, ``ledger_projection``): a row
     of the dropped-files list is no file operation the record shows. A run that read a further
@@ -3963,7 +3971,19 @@ def _sandbox_held(report: MalwareReport) -> list[str]:
     ]
     if sourced:
         over = " over all detonations" if several else ""
-        out.append(f"the source of {_joined(sourced)}{over}")
+        sourced = [f"{_joined(sourced)}{over}"]
+    if items := len(report.extracted) + report.extracted_left_out:
+        stated = Counter(row.kind for row in extracted_addresses(report))
+        words = (
+            ("url", "URL", "URLs"),
+            ("domain", "domain", "domains"),
+            ("ip", "IP address", "IP addresses"),
+        )
+        named = [f"{n} {one if n == 1 else many}" for k, one, many in words if (n := stated[k])]
+        said = f"{items} item{'' if items == 1 else 's'} it extracted by itself"
+        sourced.append(said + (f", stating {_joined(named)}" if named else ""))
+    if sourced:
+        out.append(f"the source of {', and of '.join(sourced)}")
     return out
 
 
@@ -5814,19 +5834,24 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
     return said or "-"
 
 
+def _or_none(count: int) -> str:
+    return f"{count:,}" if count else "none"
+
+
 def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
     """The program's own functions and the tables of texts they refer to."""
     entry = ctx.value(own.entry, pipes=True) or "this run's ledger"
     by = f" (named by {ctx.value(own.named_by, pipes=True)})" if own.named_by else ""
-    asked = own.listed is not None
+    # With no function listed the head says so once, and the column has nothing to add.
+    asked = bool(own.listed or own.listed_in_part)
     head = ["Address", "Name", "Bytes", "Calls", "Texts", "The texts"]
     lines = [
         _plain_heading(OWN_FUNCTIONS_TITLE),
         "",
-        f"The platform read these functions from the file{by}; none of this was observed "
-        f"running. {own.total:,} function{'' if own.total == 1 else 's'} of the program's own "
-        "code"
-        + (f", {own.listed:,} listed by an agent" if asked else "")
+        f"The platform read these functions from the file{by}: this is the program's code, not "
+        "a record of what ran, which section 6 holds. "
+        f"{own.total:,} function{'' if own.total == 1 else 's'} of the program's own code"
+        + ("" if own.listed is None else f", {_or_none(own.listed)} listed by an agent")
         + (f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else "")
         + ". Calls counts the different functions and names a function calls, and is a dash "
         "where the index states none"
@@ -6337,6 +6362,14 @@ def _title_heading(title: str) -> str:
     return f"# {_one_line(title)}"
 
 
+# What the mark of a claim its analyst left unwritten says, where a claim listed has it.
+CARRIED_RULE = (
+    "A claim carried forward unwritten was neither written again nor withdrawn by its analyst "
+    "from that round on; where a later claim of the same analyst says otherwise, the later one "
+    "is the analyst's last word."
+)
+
+
 def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """Section 13.1: every claim in force, whole, analyst by analyst in its answer's numbering.
 
@@ -6369,8 +6402,10 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         f"What each analyst's answer in force states, claim by claim in its own numbering, with "
         f"the entries it cites. These are the analysts' statements, not this report's "
         f"conclusion. {count} claim{'s' if count != 1 else ''} "
-        f"{'are' if count != 1 else 'is'} in force, and the body does not discuss {left} of "
-        f"them. {DISCUSSED_RULE}",
+        f"{'are' if count != 1 else 'is'} in force, and the body "
+        + (f"does not discuss {left} of them" if left else "discusses each of them")
+        + f". {DISCUSSED_RULE}"
+        + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else ""),
         "",
     ]
     for agent, rows in by_agent.items():
@@ -7226,8 +7261,8 @@ def _item_said(item: ExtractedItem, ctx: _Context) -> str:
 
 EXTRACTED_TITLE = "What the sandbox extracted"
 EXTRACTED_NOTE = (
-    "As the sandbox's report states it: a family is the sandbox's own label, and no address "
-    "here is a contact it recorded."
+    "As the sandbox's report states it: a family is the sandbox's own label, and an address is "
+    "one the item states, not a connection the sandbox recorded."
 )
 
 
@@ -7405,6 +7440,7 @@ def _ransomware_block(
     read = read_note(ctx.report, note)
     written = note is not None and (note.filename or note.verbatim_content or note.sections)
     from_the_record = read.item or read.candidates or read.unrecorded
+    by_the_record = bool(from_the_record and not written and not lines)
     if written or from_the_record:
         lines.extend(["Ransom note:", ""])
         if note is None:
@@ -7423,7 +7459,9 @@ def _ransomware_block(
     # The heading names ransomware only when the verdict does; a loader's
     # cipher table under it read as a ransomware finding.
     title = "Ransomware behaviour" if ransomware else "Family-specific behaviour"
-    return "\n".join([_subheading("5.9", title, REPORT_MODEL), "", *lines]).rstrip()
+    # A note read from the record is the sandbox's text, not the writer's.
+    voice = OBSERVED if by_the_record else REPORT_MODEL
+    return "\n".join([_subheading("5.9", title, voice), "", *lines]).rstrip()
 
 
 def report_title(report: MalwareReport, write: Callable[[str], str] = str) -> str:
@@ -9187,12 +9225,15 @@ def _ran_column(row: Any) -> str:
     """Appendix A's OK cell: whether the call answered, or where its answer is.
 
     A repeat was not run: it names the entry that answered it. A guard's
-    answer names itself, and nothing answered it.
+    answer names itself, and nothing answered it. A step the run made no
+    call for did not fail either.
     """
     if is_guard_answer(row):
         return "guard's answer, not run"
     if row.repeated_of:
         return f"repeat of {row.repeated_of}"
+    if row.not_run:
+        return "not run"
     return "yes" if row.ok else "no"
 
 

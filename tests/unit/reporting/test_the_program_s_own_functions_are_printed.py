@@ -93,7 +93,10 @@ def test_the_bundle_lists_each_own_function_with_its_size_calls_and_texts() -> N
 
     assert "### The program's own functions" in text
     assert "The platform read these functions from the file" in text
-    assert "none of this was observed running. 2 functions of the program's own code." in text
+    assert (
+        "this is the program's code, not a record of what ran, which section 6 holds. "
+        "2 functions of the program's own code." in text
+    )
     assert '| 0x401000 | `main.first` | 320 | 3 | 2 | `"alpha text"`, ' in text
     assert "| 0x402000 | - | 48 | - | 0 | - |" in text
     assert '| 0x406000 | 3 | 0x401000 | `"one"`, `"two"` and 1 more |' in text
@@ -124,6 +127,14 @@ def test_a_function_not_listed_whole_is_said_to_be() -> None:
     assert "1 of them listed by an agent, 1 not listed whole; the evidence" in _printed(
         own, "analyst"
     )
+
+
+def test_where_no_function_was_listed_the_head_says_so_once_and_no_row_does() -> None:
+    text = _printed(own_functions([_entry(_index())], Listed()))
+
+    assert "2 functions of the program's own code, none listed by an agent." in text
+    assert "not listed by any agent" not in text
+    assert '| 0x401000 | `main.first` | 320 | 3 | 2 | `"alpha text"`, ' in text
 
 
 def test_a_row_the_entry_had_no_room_for_states_no_number_of_texts() -> None:

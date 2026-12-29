@@ -1352,7 +1352,7 @@ def _build_consolidated_iocs(
 
     for node in _spawned(dynamic.process_tree if dynamic else []):
         if node.command_line:
-            _add("Command line", "command", node.command_line, "sandbox", f"pid {node.pid}")
+            _add("Command line", "command", node.command_line, "sandbox", f"process {node.pid}")
     for s in strings:
         if s.kind == "command":
             _add("Command line", "command", s.value, "strings", word(s.notes) if s.notes else "")
@@ -1823,10 +1823,12 @@ def evidence_index_row(entry: Any) -> EvidenceIndexRow:
     An entry that lost a part of its answer is marked: its text, or the structure
     the budget dropped beside it (``entry_reading.structure_dropped``). A further
     detonation's read carries the detonation and its launch
-    (``ledger_projection.observed_mark``); every other entry carries none.
+    (``ledger_projection.observed_mark``); every other entry carries none. A step
+    the run made no call for says so.
     """
     from malspark.reporting.ledger_projection import later_detonation, observed_mark
     from malspark.schemas.entry_reading import structure_dropped
+    from malspark.schemas.evidence import step_not_run
 
     return EvidenceIndexRow(
         id=entry.id,
@@ -1842,6 +1844,7 @@ def evidence_index_row(entry: Any) -> EvidenceIndexRow:
         agent_role=entry.agent_role,
         agent_tab=entry.agent_tab,
         observed_in=[observed_mark(entry)] if later_detonation(entry) else [],
+        not_run=step_not_run(entry),
     )
 
 

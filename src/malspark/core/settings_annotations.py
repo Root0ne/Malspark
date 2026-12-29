@@ -1689,7 +1689,8 @@ ANNOTATIONS: dict[str, Annotation] = {
             "stage's whole context on a summary of the stages before it. In the triage "
             "pack, the lines of the further detonations agents asked for take a room "
             "the size of this of their own after the job's own lines, and each "
-            "further detonation is named on at least one line even where that passes it."
+            "further detonation is named on at least one line even where that passes it; "
+            "the function index's lines have a bounded room of their own beside both."
         ),
         "subgroup": "Report content",
     },

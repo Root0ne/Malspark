@@ -13,6 +13,9 @@ instead, as one JSON object of the same shape:
   what can be counted of them in one reading, the rows unlike the others and
   then the first of those alike, how many rows are not shown, and the calls
   that return them.
+* A long text that stands a second time in the parts kept whole (a note the
+  sandbox extracted in two of its tasks) is written once: its other places
+  name the first.
 
 What is counted knows no sandbox and no section: a field whose values repeat
 is counted by value, a field of paths by directory and by how the names end, a
@@ -88,6 +91,10 @@ _ROWS_AT_LEAST = 8
 _LEAST_CHARS = 80
 # A value is shortened inside itself down to this depth, and said by its size below.
 _DEPTH = 6
+# From how many characters on a text that stands again is written once, and how deep it is
+# looked for.
+_REPEATED_CHARS = 400
+_REPEATED_DEPTH = 40
 
 # The words a digest's field is named by, but for the one a row keeps.
 _DIGEST_FIELD = re.compile(
@@ -888,6 +895,36 @@ def _skeleton(
 _OPENED = frozenset({*(path for path in CONTAINERS if path), ("channels",), ("extracted",)})
 
 
+def _texts_once(
+    report: Mapping[str, Any],
+    node: Any,
+    seen: dict[str, tuple[tuple[Any, ...], str]],
+    path: tuple[Any, ...] = (),
+) -> Any:
+    """``node`` with each long text that already stood in it named by its first place.
+
+    The place is the one a call reads the text by (:func:`_address`).
+    """
+    if isinstance(node, str):
+        if len(node) < _REPEATED_CHARS:
+            return node
+        at, named = seen.setdefault(node, (path, ""))
+        if at == path:
+            return node
+        if not named:
+            named = _address(report, at)
+            seen[node] = (at, named)
+        return f"[the same text as at {named}: {len(node):,} characters]"
+    if len(path) < _REPEATED_DEPTH:
+        if isinstance(node, Mapping):
+            return {
+                key: _texts_once(report, held, seen, (*path, key)) for key, held in node.items()
+            }
+        if isinstance(node, list):
+            return [_texts_once(report, held, seen, (*path, at)) for at, held in enumerate(node)]
+    return node
+
+
 def short_form(
     report: Mapping[str, Any],
     normalised_by: Sequence[str] | None,
@@ -918,6 +955,7 @@ def short_form(
         {leaf.path: replaced for leaf in cut},
         frozenset(leaf.path for leaf in described),
     )
+    body = _texts_once(report, body, {})
     base = len(compact(body)) + _FRAME_CHARS
     over = 0
     text = ""

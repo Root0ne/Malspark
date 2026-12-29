@@ -6510,7 +6510,7 @@ def _sandbox_extracted(data: dict[str, Any], max_chars: int | None = None) -> st
     head = f"{_n(stated)} {'item' if stated == 1 else 'items'}"
     if len(items) + (data.get("items_left_out") or 0) < stated:
         head += f", {_n(len(items))} different"
-    head += ", as the sandbox wrote them (no address here is a contact it recorded)"
+    head += ", as the sandbox wrote them (no address here is a connection it saw)"
     tail = f"; {SECTIONS_SERVED_BY}"
     room = min(_EXTRACTED_CHARS, max_chars) if max_chars is not None else _EXTRACTED_CHARS
     if _detail().list_head == 0:

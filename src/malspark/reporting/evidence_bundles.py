@@ -1715,9 +1715,9 @@ def sandbox_start_facts(report: MalwareReport) -> dict[str, str]:
     The one writer of the fact every writer that decides is shown (a
     section's facts, the narrative's facts block, the agreement round's
     facts): the words every surface writes beside the marked row, the rows'
-    pids, and the sentence the process view states (``staged_note``, by
-    the number of marked rows the entry speaks of, as the process view
-    counts them), unchanged. A pid marked in more than one task is named
+    process numbers, and the sentence the process view states (``staged_note``,
+    by the number of marked rows the entry speaks of, as the process view
+    counts them), unchanged. A number marked in more than one task is named
     with each row's task. One entry per path in the platform's normal form
     for a path, in tree order; ``{}`` where no row is marked.
     """
@@ -1738,9 +1738,9 @@ def sandbox_start_facts(report: MalwareReport) -> dict[str, str]:
         for node in nodes:
             tasks.setdefault(node.pid, set()).add(node.task)
         said = [
-            f"pid {node.pid} in task {node.task}"
+            f"{_process_named(node)} in task {node.task}"
             if node.task and len(tasks[node.pid]) > 1
-            else f"pid {node.pid}"
+            else _process_named(node)
             for node in nodes
         ]
         return ", ".join(dict.fromkeys(said))
@@ -1900,18 +1900,34 @@ def sandbox_start_matcher(report: MalwareReport) -> Callable[[str], bool] | None
     return _started
 
 
+def _process_named(node: Any) -> str:
+    """A process by the number the sandbox's report gives it, in the words of every surface:
+    that number is the guest's pid in some reports and the sandbox's own count in others, so
+    the guest's is named apart where an answer of the run states it."""
+    guest = getattr(node, "guest_pid", "")
+    return f"process {node.pid}" + (f", pid {guest}" if guest else "")
+
+
 def _process_lines(node: Any, depth: int) -> list[str]:
-    """One line per process: pid, name and command line, children indented.
+    """One line per process: its number, name and command line, children indented.
 
     The row the sandbox started the submitted file from carries the words
-    every surface writes beside it (``sandbox_report.staged_words``).
+    every surface writes beside it (``sandbox_report.staged_words``), a process
+    outside the sample's process tree says so, and one of a report that holds
+    several tasks names its own.
     """
+    from malspark.extractors.foreign_techniques import OUTSIDE_THE_TREE
     from malspark.schemas.sandbox_report import staged_words
 
-    line = f"{'  ' * depth}pid {node.pid} {node.name}".rstrip()
-    staged = staged_words(node)
-    if staged:
-        line += f" ({staged})"
+    line = f"{'  ' * depth}{_process_named(node)} {node.name}".rstrip()
+    task = getattr(node, "task", "")
+    marks = [
+        staged_words(node),
+        OUTSIDE_THE_TREE if getattr(node, "sample_process_tree", None) is False else "",
+        f"task {task}" if task else "",
+    ]
+    if said := "; ".join(mark for mark in marks if mark):
+        line += f" ({said})"
     if node.command_line:
         line += f": {node.command_line}"
     out = [line]

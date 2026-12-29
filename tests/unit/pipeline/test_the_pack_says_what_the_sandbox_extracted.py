@@ -64,7 +64,7 @@ class TestTheLine:
         assert 'family "synthlock": the sandbox\'s label' in line
         assert f"a text of {len(NOTE):,} characters" in line
         assert "Your files were taken" in line
-        assert "no address here is a contact it recorded" in line
+        assert "no address here is a connection it saw" in line
         assert "sandbox_items" in line
 
     def test_what_the_line_leaves_out_is_counted(self) -> None:

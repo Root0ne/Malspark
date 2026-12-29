@@ -22,7 +22,7 @@ from malspark.pipeline.validation import EntryTexts
 from malspark.reporting import composer, evidence_bundles
 from malspark.reporting.ledger_projection import dynamic_from_ledger
 from malspark.reporting.ledger_report import BEHAVIOUR_CODE_SECTION, build_sections
-from malspark.reporting.models import MalwareReport
+from malspark.reporting.models import MalwareReport, ProcessNode
 from malspark.schemas.evidence import EvidenceCounter
 from malspark.schemas.sandbox_report import STAGED_KEY, STAGED_NOTE, STAGED_NOTE_KEY, STAGED_WORDS
 from tests.unit._ledger_helpers import entry
@@ -106,8 +106,26 @@ class TestTheComposerFacts:
     def test_the_execution_flow_tree_writes_the_words_beside_the_marked_row(self) -> None:
         report, _ledger = _report()
         tree = composer.section_bundle("execution_flow", report, None)["facts"]["process_tree"]
-        assert tree[0] == f'pid 10 {STAGED} ({STAGED_WORDS}): "{STAGED}"'
-        assert tree[1] == f"  pid 11 {CHILD}: cmd"
+        assert tree[0] == f'process 10 {STAGED} ({STAGED_WORDS}): "{STAGED}"'
+        assert tree[1] == f"  process 11 {CHILD}: cmd"
+
+    def test_a_process_says_its_guest_pid_its_task_and_that_it_is_outside_the_tree(self) -> None:
+        node = ProcessNode(
+            pid=12,
+            name="C:\\Windows\\explorer.exe",
+            command_line="explorer.exe",
+            guest_pid="4792",
+            task="behavioral1",
+            sample_process_tree=False,
+        )
+        assert evidence_bundles._process_lines(node, 0) == [
+            "process 12, pid 4792 C:\\Windows\\explorer.exe "
+            "(outside the sample's process tree; task behavioral1): explorer.exe"
+        ]
+        inside = node.model_copy(update={"sample_process_tree": True, "task": "", "guest_pid": ""})
+        assert evidence_bundles._process_lines(inside, 1) == [
+            "  process 12 C:\\Windows\\explorer.exe: explorer.exe"
+        ]
 
     def test_the_note_on_a_claim_quoting_the_path_carries_the_words(self) -> None:
         report, ledger = _report()

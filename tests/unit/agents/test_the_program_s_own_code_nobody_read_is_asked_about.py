@@ -1292,14 +1292,14 @@ class TestWhatTheRunSays:
         )
         assert text == (
             "Code read: 2 routines have listed code, 1 more is not listed whole; 2 of the 5 "
-            "functions of the program's own code have none, first by what they hold: offsets "
-            "0x4000, 0x5000; 1 more is not listed whole."
+            "functions of the program's own code have none, first by what they hold: "
+            "0x404000, 0x405000; 1 more is not listed whole."
         )
         line, text = said(*self._ledger(MAIN, WIDE, SMALL, PLAIN), _shown("ev_0009", BIG, BIG + 48))
         assert line.endswith("4 listed by an agent; not listed whole: 0x402000")
         assert text.endswith(
             "1 of the 5 functions of the program's own code is not listed whole, first by "
-            "what they hold: offset 0x2000."
+            "what they hold: 0x402000."
         )
 
     def test_the_bundle_s_reading_names_the_entries_of_a_part(self) -> None:
@@ -1321,7 +1321,7 @@ class TestWhatTheRunSays:
 
         assert row(MAIN, WIDE).text == (
             "Code read: 2 routines have listed code; 3 of the 5 functions of the program's own "
-            "code have none, first by what they hold: offsets 0x2000, 0x4000."
+            "code have none, first by what they hold: 0x402000, 0x404000."
         )
         assert row(MAIN, WIDE).printed
         assert not row(*OWN).printed

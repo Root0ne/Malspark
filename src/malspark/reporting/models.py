@@ -1924,7 +1924,8 @@ class TechnicalAnalysis(BaseModel):
 class InventoryCall(BaseModel):
     """A call that ran and failed, as the limitations inventory holds it
     (``reporting.limitation_inventory``): the addresses it was asked for, the later calls
-    that redid it (the run's one redo map), else each address a later call answered for."""
+    that redid it (the run's one redo map), else each address a later call answered for. A
+    step the run made no call for is held in the same shape, its reason as ``error``."""
 
     model_config = _STRICT_CONFIG
 
@@ -2035,6 +2036,10 @@ class LimitationInventory(BaseModel):
     trimmed: int = 0
     image_bases: list[int] = Field(default_factory=list)
     failed: list[InventoryCall] = Field(default_factory=list)
+    # The steps the run made no call for, each with the reason its entry gives.
+    steps_not_run: list[InventoryCall] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Routines whose code an entry lists, the routines they call that no entry lists,
     # and the first of those on the path from a start the answers state, by rank.
     listed: int = 0
@@ -2777,6 +2782,9 @@ class EvidenceIndexRow(BaseModel):
     # that are none of the sample's: its answer is about another file. Left out
     # where false.
     of_another_file: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Whether the entry records a step the run made no call for
+    # (``schemas.evidence.step_not_run``). Left out where false.
+    not_run: bool = Field(default=False, exclude_if=lambda value: not value)
     # The further detonation the entry is the platform's read of, with its
     # launch (``ledger_projection.observed_mark``), which a value resting on
     # the entry is marked with (``detonation_marks.entry_marks``). Empty, and

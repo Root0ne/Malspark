@@ -71,6 +71,21 @@ class TestDynamicParser:
         assert "CreateRemoteThread" in result
         assert "NtReadFile" not in result
 
+    def test_an_empty_table_says_what_its_input_holds_and_never_what_happened(self) -> None:
+        processes = {"behavior": {"processes": [{"pid": 4}]}, "unavailable": ["events"]}
+        behaviours, _, rest = self.parser.parse(processes).partition("#### Re-grouped API Metrics")
+        calls, _, network = rest.partition("#### Network Indicators")
+        assert "Not known: the report names this part unavailable from its sandbox." in behaviours
+        assert "None in the input this table is read from." in calls
+        assert "None in the input this table is read from." in network
+        counted = {"behavior": {"apistats": {"4": {"NtReadFile": 100}}}}
+        assert "None of the calls the report counts is of the kinds this table lists." in (
+            self.parser.parse(counted)
+        )
+        unlisted = {**processes, "unavailable": ["api_calls", "network.dns"]}
+        said = self.parser.parse(unlisted)
+        assert said.count("Not known: the report names this part unavailable") == 2
+
     def test_the_observation_is_reported_without_a_severity_of_its_own(self) -> None:
         """A keyword table in a formatter deciding what is "HIGH" was a verdict
         the analyst then read back as evidence."""
@@ -185,8 +200,9 @@ class TestNetworkParser:
         assert "Network Traffic Intelligence (Sandbox)" in result
 
     def test_empty_list_handled(self) -> None:
+        # What the input holds, never what happened in the run.
         result = self.parser.parse([])
-        assert "No significant events" in result
+        assert "None in the input this table is read from." in result
 
     # --- Sandbox dict format tests (CAPEv2 / dict shape) ---
 

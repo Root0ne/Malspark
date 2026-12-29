@@ -1031,8 +1031,8 @@ def _left_out_lines(carried: int, matched: int, several: int, what: str) -> list
         one = several == 1
         lines.append(
             f"{several} further {what}{'' if one else 's'} {'is' if one else 'are'} not printed "
-            f"here: {'its value' if one else 'the value of each'} holds, inside a longer run of "
-            f"text, a string its label or another row names; the bundle lists "
+            f"here: {'its value' if one else 'the value of each'} runs on past the string its "
+            f"label or another row names, into the text beside it in the file; the bundle lists "
             f"{'it' if one else 'each'}."
         )
     # A line of its own each, as Markdown reads one.

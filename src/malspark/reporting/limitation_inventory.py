@@ -103,6 +103,7 @@ _MARKS_NAMED = 12
 # The parts of the inventory, in the order the rows are written.
 FAILED = "failed"
 REDONE = "redone"
+NOT_RUN = "not_run"
 CODE = "code"
 RECORDED = "recorded"
 WITHHELD = "withheld"
@@ -179,6 +180,12 @@ def failed_calls_said(
     )
 
 
+def _stated(addresses: Iterable[int]) -> str:
+    """Addresses as the function index states them, so that the report's table of the program's
+    own functions, the run state and this row name a function alike."""
+    return ", ".join(hex(address) for address in addresses)
+
+
 def _hexes(addresses: Iterable[int], bases: Sequence[int]) -> str:
     """Addresses by their offsets where the one image base read makes them offsets, else as
     written, as the agreement round's facts spell them."""
@@ -243,6 +250,10 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
                 redone_by=list(call.redone_by),
             )
             for call in read.failed
+        ],
+        steps_not_run=[
+            InventoryCall(entry=step.entry, tool=step.tool, error=step.error)
+            for step in read.steps_not_run
         ],
         listed=len(listed),
         listed_in_part=len(in_part),
@@ -567,6 +578,33 @@ def _failed_rows(
     return out
 
 
+def _not_run_rows(
+    inv: LimitationInventory,
+    quote: Callable[[str], str],
+    name: Callable[[str], str],
+    entry: Callable[[str], str],
+) -> list[InventoryRow]:
+    """The steps the run made no call for, each with its reason: no failed call is one."""
+    held = inv.steps_not_run
+    if not held:
+        return []
+    named = "; ".join(
+        f"{name(step.tool)} ({entry(step.entry)}): {quote(step.error)}"
+        for step in held[:_CALLS_NAMED]
+    )
+    more = len(held) - _CALLS_NAMED
+    return [
+        InventoryRow(
+            NOT_RUN,
+            f"Steps not run, each with the reason recorded: {named}"
+            + (f"; and {more} more, listed in the bundle" if more > 0 else "")
+            + ".",
+            tuple(step.entry for step in held),
+            printed=True,
+        )
+    ]
+
+
 def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
     """The code row where the file's own table states the program's own functions: how many of
     them have no listed code and how many are not listed whole, each counted once, as the
@@ -579,12 +617,12 @@ def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
     if unread:
         text = (
             f"{_number(unread)} {of} {_plural(unread, 'has', 'have')} none, first by what they "
-            f"hold: {_hexes(inv.own_unread_first, inv.image_bases)}"
+            f"hold: {_stated(inv.own_unread_first)}"
         ) + (f"; {_number(in_part)} more {partly}" if in_part else "")
     else:
         text = (
             f"{_number(in_part)} {of} {partly}, first by what they hold: "
-            f"{_hexes(inv.own_in_part_first, inv.image_bases)}"
+            f"{_stated(inv.own_in_part_first)}"
         )
     return InventoryRow(CODE, f"{listed}; {text}.", printed=True)
 
@@ -945,6 +983,7 @@ def inventory_rows(
     """
     rows = [
         *_failed_rows(inv, name, entry),
+        *_not_run_rows(inv, quote, name, entry),
         *_code_row(inv),
         *_recorded_rows(inv, quote, name),
         *_sandbox_rows(inv, name, entry),

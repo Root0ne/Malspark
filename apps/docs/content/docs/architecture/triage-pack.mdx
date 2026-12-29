@@ -367,13 +367,14 @@ sections' sorted ranges; terminated texts are disjoint runs read in one pass; no
 recurses. Ten times the functions, calls or sections take about ten times as
 long.
 
-The pack shows the index as a compact table, after every other line and in the
-room they leave. The rest of the pack is rendered without it exactly as it
+The pack shows the index as a compact table, after every other line and in a
+room of its own (below). The rest of the pack is rendered without it exactly as it
 would be, so no line gives way to it. The head says how many functions hold
 artefacts, where the functions come from, which sources are missing and why,
 and that each address is the image base plus the offset the other lines state,
-the form a disassembler takes. One row per function follows, ranked by the
-number of its own distinct artefacts, ties by address: `- 0x401000: calls
+the form a disassembler takes. One row per function follows, the program's own
+functions first where the file states them, each group ranked by the number of a
+function's own distinct artefacts, ties by address: `- 0x401000: calls
 "CreateFileW"; 5 decoded strings (ev_0015): "…", …; capa: … (ev_0011); called
 by 1, calls 3 (1 of them holds 2 artefacts)`. What a row cites no entry for is
 the index's own, which the head says once. Every name a row takes from the sample (an import, a
@@ -737,7 +738,8 @@ item as its flow and a DNS item as its query. Every check looks a cited id up
 in the index; no list of every item id is built.
 
 **Phrases written for an AI or an analyst reader are a finding.** The pack's
-last step but the behaviour links, `find_directed_text` (`analysis.directed_text`, declared kind
+last step before the behaviour links and what a sandbox extracted,
+`find_directed_text` (`analysis.directed_text`, declared kind
 `directed_text`), looks for words a sample holds for whoever examines it
 rather than for the machine it runs on. There are six phrase families. Each one
 requires the AI or analyst context that defines it, and each match names its
@@ -1048,7 +1050,8 @@ line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Origami` — cut at
 `reporting.upstream_findings_max_chars` (derived from the served window at
-its default of 0, like a tool answer's cap) with a last line saying how many
+its default of 0, like a tool answer's cap; the function index has a room of its
+own beside it) with a last line saying how many
 entries were left out and that their full output is a tool call away. A line
 says how far its check went: a code signature is "not verified" unless the answer
 says it was, and a YARA hit carries its rule's description, cut with `…` past 160

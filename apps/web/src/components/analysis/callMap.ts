@@ -160,7 +160,8 @@ export function unreadCodeText(inventory: LimitationInventory | null | undefined
   const first = (none ? inventory?.own_unread_first : inPart ? inventory?.own_in_part_first : inventory?.unread_first) ?? [];
   const bases = inventory?.image_bases ?? [];
   if (first.length === 0) return `${said}${more}.`;
-  const offsets = bases.length === 1 && first.every((at) => at >= bases[0]);
+  // The program's own functions by the address the function index states, as the report's table has them.
+  const offsets = !own && bases.length === 1 && first.every((at) => at >= bases[0]);
   const hexes = first.map((at) => `0x${(offsets ? at - bases[0] : at).toString(16)}`).join(", ");
   const spelled = offsets ? `${first.length === 1 ? "offset" : "offsets"} ${hexes}` : hexes;
   return `${said}, ${own ? "first by what they hold" : "first on the start path"}: ${spelled}${more}.`;

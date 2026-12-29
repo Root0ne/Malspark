@@ -202,6 +202,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.publish_words import NO_PUBLISHED_NETWORK
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.section_room import claims_fitting, shared_width
 from malspark.reporting.stated_host_values import with_held_in
@@ -844,6 +845,8 @@ def _bundle_text(
     # as facts (rule 2).
     for heading, group in _facts_by_writer(facts, bundle.get(JUDGE_FACTS) or ()):
         lines.append(heading)
+        if not group:
+            lines.append(NO_FACT_RECORDED)
         for k, v in group.items():
             said = _source_note(sources[k]) if k in sources else ""
             lines.append(f"- {k}: {_fact_line(k, v)}{said}")
@@ -1039,6 +1042,10 @@ RULE_FACTS_HEADING = (
     "claim):"
 )
 RECORD_FACTS_HEADING = "FACTS OF THE RUN'S RECORD, AS THE BUNDLE HOLDS THEM:"
+
+
+# What stands under the parsers' heading where what they read holds nothing for the section.
+NO_FACT_RECORDED = "- none: no tool's answer in this run holds a fact this section is shown."
 
 
 def _facts_by_writer(
@@ -1282,6 +1289,14 @@ PUBLISHED_TECHNIQUES_HEADING = (
     "TECHNIQUES THIS REPORT PUBLISHES (its ATT&CK table; the name beside each id is the "
     "catalogue's):"
 )
+# The heading of the network indicators the report publishes, for every section's prompt, how
+# many are listed there, and what is said where it publishes none of the values it holds.
+PUBLISHED_INDICATORS_HEADING = (
+    "NETWORK INDICATORS THIS REPORT PUBLISHES (its indicator table, with the reason; a network "
+    "value named below that is not listed here was read or recorded in this run and is not "
+    "published as an indicator):"
+)
+PUBLISHED_INDICATORS_LISTED = 40
 # Said under the list when a published technique stands on a rule match alone.
 RULE_ONLY_NOTE = (
     "A technique marked 'rule match only' was matched by a rule and claimed by no "
@@ -1338,6 +1353,32 @@ def _published_techniques(report: MalwareReport) -> str:
     return "\n".join(
         [PUBLISHED_TECHNIQUES_HEADING, *rows, *([RULE_ONLY_NOTE] if rule_only else [])]
     )
+
+
+def _published_indicators(answers: Any) -> str:
+    """The network values the report publishes, one line each, for every section's prompt.
+
+    The writer of the configuration, of the channels or of the advice reads them there:
+    its own facts hold what the parsers read and the sandbox recorded, a guest's own
+    traffic with it, and not what the sandbox extracted. ``""`` where the table holds no
+    network value or could not be read.
+    """
+    if not getattr(answers, "network_values", 0):
+        return ""
+    published = answers.network_rows
+    if not published:
+        return f"{PUBLISHED_INDICATORS_HEADING}\n- none; {NO_PUBLISHED_NETWORK}."
+    rows = []
+    for row in published[:PUBLISHED_INDICATORS_LISTED]:
+        entries = [entry for entry in row.entries if entry not in row.why]
+        rows.append(
+            f"- {row.kind.replace('_', ' ')} {quoted_value(row.value)}"
+            + (f": {quoted_value(row.why)}" if row.why else "")
+            + (f" [{', '.join(entries)}]" if entries else "")
+        )
+    if left := len(published) - len(rows):
+        rows.append(f"- and {left:,} more, not listed here")
+    return "\n".join([PUBLISHED_INDICATORS_HEADING, *rows])
 
 
 # The calls one section may take: its answer and the one retry the validation
@@ -2472,6 +2513,10 @@ class ReportComposer:
         published = _published_techniques(report)
         if published:
             head.append(published)
+        # And the network indicators it publishes, with what the sandbox extracted.
+        indicators = _published_indicators(getattr(self, "_answers", None))
+        if indicators:
+            head.append(indicators)
         entries = getattr(self, "_entries", None)
         contract = section_contract(section, schema)
         started = sandbox_start_matcher(report)

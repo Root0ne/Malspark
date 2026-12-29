@@ -36,3 +36,14 @@
   write recorded for a process outside the sample's tree is told by its key
   and name, whatever command line carries it, unless the report records the
   sample making the same write.
+- **A step that was not run is no failed call.** A step the run made no call
+  for, such as a reputation lookup no server declares, is counted apart from
+  the failed calls (`run_summary.evidence.not_run`) and named with its reason
+  in the limitations, the evidence bounds and the list of calls.
+- **Every section's writer is told which network values the report publishes.**
+  Each prompt lists the published network indicators with their reason and
+  their entries, those the sandbox extracted among them. A network value of the
+  facts that is not in the list was read or recorded and is no indicator.
+- **A process is named by the platform's number and the guest's.** The process
+  lines a writer reads say which number is which, whether the process is
+  outside the sample's process tree, and the sandbox task it was recorded in.

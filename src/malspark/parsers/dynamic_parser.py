@@ -52,6 +52,17 @@ def _unavailable_parts(report: dict[str, Any]) -> list[str]:
     ]
 
 
+# What an empty table says where the report names its part unavailable from its sandbox, and
+# where the calls it counts are of other kinds than the table lists.
+NOT_KNOWN = "Not known: the report names this part unavailable from its sandbox."
+NO_LISTED_CALL = "None of the calls the report counts is of the kinds this table lists."
+
+
+def _none_said(unavailable: list[str], *parts: str) -> str:
+    """:data:`NOT_KNOWN` where one of ``parts`` is unavailable, else ``""`` for the usual word."""
+    return NOT_KNOWN if any(part in unavailable for part in parts) else ""
+
+
 def _unread_statistics(apistats: Any) -> str:
     """What of the API statistics the table does not hold, as one line; ``""`` for none.
 
@@ -131,7 +142,11 @@ class DynamicParser(BaseParser):
             desc = event.get("description", "N/A")
             threat_rows.append([category, desc])
 
-        threat_table = self._format_as_table(headers=["Category", "Observation"], rows=threat_rows)
+        threat_table = self._format_as_table(
+            headers=["Category", "Observation"],
+            rows=threat_rows,
+            none=_none_said(unavailable, "generic_events"),
+        )
 
         # 2. Key API Statistics (Aggregation)
         api_rows: list[list[str]] = []
@@ -143,7 +158,9 @@ class DynamicParser(BaseParser):
                     api_rows.append([str(pid), api, str(count)])
 
         api_table = self._format_as_table(
-            headers=["PID", "Sensitive API", "Call Count"], rows=api_rows
+            headers=["PID", "Sensitive API", "Call Count"],
+            rows=api_rows,
+            none=NO_LISTED_CALL if apistats else _none_said(unavailable, "apistats", "calls"),
         )
 
         # 3. Network Indicators (C2 / Exfiltration)
@@ -166,7 +183,11 @@ class DynamicParser(BaseParser):
         for domain in list_block(place(raw_data, "network.domains")):
             net_rows.append(["DOMAIN", str(domain), "—"])
 
-        net_table = self._format_as_table(headers=["Type", "Indicator", "Status"], rows=net_rows)
+        net_table = self._format_as_table(
+            headers=["Type", "Indicator", "Status"],
+            rows=net_rows,
+            none=_none_said(unavailable, *(p for p in _TABLED_PARTS if p.startswith("network."))),
+        )
 
         return (
             "### Sandbox Behavioral Summary\n\n"

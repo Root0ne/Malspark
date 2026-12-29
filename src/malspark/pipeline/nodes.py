@@ -2345,9 +2345,12 @@ def evidence_summary(ledger: Sequence[Any]) -> dict[str, Any]:
     # A call answered from an earlier entry or by a guard is an entry and is
     # counted apart: it neither worked nor failed, it was not run
     # (``schemas.evidence.call_state``).
-    from malspark.schemas.evidence import SERVED, call_state
+    from malspark.schemas.evidence import SERVED, call_state, step_not_run
 
-    ran = [e for e in ledger if call_state(e) != SERVED]
+    # A step the run made no call for (a lookup no server declares, a step whose
+    # condition does not hold) is an entry too, and no failed call.
+    not_run = {str(e.id) for e in ledger if step_not_run(e)}
+    ran = [e for e in ledger if call_state(e) != SERVED and str(e.id) not in not_run]
     # An answer the tool-output guardrail cut keeps what the model read and is
     # counted as cut, not as trimmed to the budget, unless the budget then
     # blanked it too.
@@ -2363,14 +2366,16 @@ def evidence_summary(ledger: Sequence[Any]) -> dict[str, Any]:
     }
     # A call a guard answered with no tool run is neither: counted on its own.
     guarded = sum(1 for e in ledger if is_guard_answer(e))
-    repeats = len(ledger) - len(ran) - guarded
+    repeats = len(ledger) - len(ran) - len(not_run) - guarded
     if repeats:
         summary["repeats"] = repeats
+    if not_run:
+        summary["not_run"] = len(not_run)
     if guarded:
         summary["guard_answers"] = guarded
     # A failed call a later call answered for every address it asked is still
     # counted as failed, and listed apart: it left no gap (T-494 D6).
-    redone = redone_failures(ledger)
+    redone = [row for row in redone_failures(ledger) if row["entry_id"] not in not_run]
     if redone:
         summary["redone"] = redone
     if cut:

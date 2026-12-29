@@ -207,6 +207,30 @@ class TestALongerDocument:
         assert set(part["digests_left_out"]) == {"md5", "sha1", "sha512", "ssdeep"}
         assert "sha256" in part["rows_shown"][1]["row"]
 
+    def test_a_long_text_that_stands_twice_is_written_once(self) -> None:
+        note = "A line of a synthetic note that two of its tasks gave.\n" * 20
+        report = _report(
+            dropped=_dropped(3000),
+            extracted=[
+                {"task": "a", "ransom_note": {"note": note, "family": "synth"}},
+                {"task": "b", "ransom_note": {"note": note, "family": "synth"}},
+            ],
+        )
+        said = json.loads(short_form(report, None, 60_000).text)
+
+        assert said["extracted"][0]["ransom_note"]["note"] == note
+        assert said["extracted"][1] == {
+            "task": "b",
+            "ransom_note": {
+                "note": f"[the same text as at extracted.0.ransom_note.note: {len(note):,} "
+                "characters]",
+                "family": "synth",
+            },
+        }
+        # The place it names is the one a call reads the text by.
+        read = sandbox_report_section(report, "extracted.0.ransom_note.note")
+        assert note[:200] in json.dumps(read, ensure_ascii=False).replace("\\n", "\n")
+
     def test_forms_of_names_past_the_tenth_are_counted(self) -> None:
         rows = [
             {**row, "path": f"C:\\Data\\report{n}.{_digest(n, 60)[: 12 + n % 20]}"}

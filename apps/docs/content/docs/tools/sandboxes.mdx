@@ -1271,7 +1271,8 @@ text is the `launched_with` of a read. Every other agent's run state is
 unchanged.
 
 **The holder's own question.** Once an agent's stage answer is validated and
-settled, it is put one more question, once per agent and job, over its own
+settled, it is put one more question, once per agent and job (the launch
+question below may be put once more when the debate begins), over its own
 loop conversation with its tools, where all of these hold: its answer holds an
 open question of its own whose reason the core relation
 (`builtin_declarations.REQUEST_KIND_BY_OPEN_QUESTION_REASON`: a question

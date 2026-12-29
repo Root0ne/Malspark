@@ -46,7 +46,11 @@ from malspark.reporting.models import (
     SampleIdentity,
 )
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
-from malspark.reporting.renderers.markdown import CLAIMS_IN_FORCE_TITLE, MarkdownRenderer
+from malspark.reporting.renderers.markdown import (
+    CARRIED_RULE,
+    CLAIMS_IN_FORCE_TITLE,
+    MarkdownRenderer,
+)
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, carried_beside_marker
 from tests.linear_cost import assert_scales
 
@@ -97,11 +101,21 @@ class TestTheBundleListsEveryClaimInForce:
         assert "**static claim 1** (confidence 0.80): ReadTable fills the list." in section
         assert "the body never names OpenTable): OpenTable is never called." in section
 
+    def test_a_body_that_discusses_each_of_them_is_said_to(self) -> None:
+        report = _report(_isrs(_claim("ReadTable fills it.")), executive_summary="ReadTable.")
+
+        section = _section(report)
+
+        assert "1 claim is in force, and the body discusses each of them." in section
+        assert CARRIED_RULE not in section
+
     def test_a_carried_claim_is_printed_with_a_short_mark(self) -> None:
         section = _section(_report(_reworded()))
 
         assert "**static claim 1** (carried forward unwritten since round 1; " in section
         assert "The start-up key is written at 0x1030." in section
+        # And the head says once what the mark means beside a later claim that differs.
+        assert section.count(CARRIED_RULE) == 1
 
     def test_an_earlier_wording_is_counted_with_where_it_stands(self) -> None:
         section = _section(_report(_reworded()))

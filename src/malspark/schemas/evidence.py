@@ -443,6 +443,21 @@ def call_was_made(entry: Any) -> bool:
     return call_state(entry) == MADE
 
 
+def step_not_run(entry: Any) -> bool:
+    """Whether the entry records a step the run made no call for and lost no answer by.
+
+    A lookup no server declares, a step whose own condition does not hold, an
+    emulator that is not installed, a step the pack's budget stopped: the entry
+    says which, and it is no failed call. One whose server was to answer and
+    gave no tool to call (``pipeline.triage_pack.lost_unmade``) is a failure.
+    """
+    if call_state(entry) != NOT_RUN:
+        return False
+    from malspark.pipeline.triage_pack import lost_unmade
+
+    return not lost_unmade(entry)
+
+
 def call_counts(entries: Any) -> dict[str, int]:
     """``{"made": n, "served": m, "not_run": k}`` over ``entries``: one per entry and event."""
     counts = {MADE: 0, SERVED: 0, NOT_RUN: 0}

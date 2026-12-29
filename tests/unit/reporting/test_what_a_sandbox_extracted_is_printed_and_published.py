@@ -19,9 +19,15 @@ from malspark.reporting.composer import _INSTRUCTIONS, ReportComposer, _note_ins
 from malspark.reporting.defang import defang
 from malspark.reporting.detection_signatures import build_detection_rules
 from malspark.reporting.evidence_bundles import sandbox_entry_ids, sandbox_item_observation
-from malspark.reporting.models import ConsolidatedIOC, MalwareReport, RansomNote
+from malspark.reporting.models import (
+    ConsolidatedIOC,
+    MalwareReport,
+    NetworkDomain,
+    NetworkIOCs,
+    RansomNote,
+)
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
-from malspark.reporting.renderers.markdown import MarkdownRenderer
+from malspark.reporting.renderers.markdown import MarkdownRenderer, _sandbox_held_sentence
 from malspark.reporting.renderers.stix_renderer import ExtendedSTIXRenderer, publishes
 from malspark.schemas.evidence import LedgerEntry
 from tests.unit._extracted_runs import (
@@ -157,6 +163,17 @@ class TestTheTable:
         assert defang(WALLET_SHOP, "url") in bundle
         assert "1 address only a text names" in printed
 
+    def test_the_sentence_on_the_sandbox_counts_what_it_extracted_too(self) -> None:
+        report = report_of(entry("ev_0003", [NOTE_ITEM]))
+        extracted = "1 item it extracted by itself, stating 3 URLs"
+        assert _sandbox_held_sentence(report) == f"The sandbox is the source of {extracted}."
+        report.network = NetworkIOCs(
+            domains=[NetworkDomain(fqdn="time.example.org", source="sandbox")]
+        )
+        held = f"the source of 1 domain, and of {extracted}"
+        assert _sandbox_held_sentence(report) == f"The sandbox is {held}."
+        assert f"- Sandbox: {held}" in _bundle(report)
+
     def test_the_report_s_table_is_short_and_counts_the_rest(self) -> None:
         items = [{"config": {f"key{at}": f"value {at}"}} for at in range(60)]
         report = report_of(entry("ev_0003", items))
@@ -216,6 +233,14 @@ class TestTheNote:
         assert "The data is published at" not in printed
         (cut,) = [one for one in printed.splitlines() if "The note is cut here" in one]
         assert defang(LEAK, "url") in cut and defang(CHAT, "url") not in cut
+
+    def test_the_heading_names_the_sandbox_where_the_note_is_all_there_is(self) -> None:
+        def heading(note: RansomNote | None) -> str:
+            text = _bundle(report_of(entry("ev_0003", [NOTE_ITEM]), note=note))
+            return next(line for line in text.splitlines() if line.startswith("### 5.9 "))
+
+        assert heading(None).endswith("· _Observed in sandbox_")
+        assert heading(RansomNote(filename="READ.txt")).endswith("· _Written by the report model_")
 
     def test_a_note_no_writer_described_is_printed(self) -> None:
         assert "Your files were taken" in _printed(report_of(entry("ev_0003", [NOTE_ITEM])))

@@ -70,7 +70,7 @@ _WORD_RE = re.compile(r"[A-Za-z]+")
 # Why a file name is in no rule, or not in a rule over the creation of files,
 # as a draft counts it.
 PLATFORM_NAMED = "named by the platform's launcher, not by the sample"
-ENDING_DIFFERS = "carrying one of several different endings, none of them common to the files"
+ENDING_DIFFERS = "carrying an ending that differs from file to file"
 RENAMED = "recorded as renamed by the sample"
 CHANGED = "recorded as opened for modification or changed by the sample"
 OPENED = "recorded only as opened by the sample"
