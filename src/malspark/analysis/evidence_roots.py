@@ -87,9 +87,11 @@ reading is done once per step that owns the run, from that run's ledger alone.
 from __future__ import annotations
 
 import bisect
+import json
 import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from malspark.analysis.launch_ordered import launch_ordered
@@ -109,6 +111,7 @@ from malspark.core.declared_reading import (
     reader_reference_facts,
     reads_as,
 )
+from malspark.core.program_reading import name_words, program_kind
 from malspark.core.undeclared_tools import (
     entry_address_arguments,
     entry_lists_any_code,
@@ -749,15 +752,148 @@ _NO_FILE_WORDS = frozenset(
         *("function", "symbol", "output", "out", "rule", "folder", "dir"),
     }
 )
-_NO_FILE = re.compile(r"(?:null|none)?|0x[0-9a-f]{1,16}|\d{1,19}", re.IGNORECASE)
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+
+
+def _argument_words(argument: Any) -> set[str]:
+    """The words of an argument's name, each also without its last letter (``files``)."""
+    split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(argument)).lower()
+    return {word for part in re.split(r"[^a-z0-9]+", split) for word in (part, part[:-1]) if word}
 
 
 def names_a_file(argument: Any) -> bool:
     """Whether an argument's name says its value is a file: ``program``, ``binary_name``."""
-    split = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", str(argument)).lower()
-    words = {word for part in re.split(r"[^a-z0-9]+", split) for word in (part, part[:-1])}
+    words = _argument_words(argument)
     return bool(words & _FILE_WORDS) and not words & _NO_FILE_WORDS
+
+
+# What :meth:`_Files.surely_the_sample` reads. The words a name says one by of
+# the things a server may hold beside the sample; the first group's are
+# numbered, so no value under them is an address.
+_NUMBERED_WORDS = frozenset(
+    {
+        *("process", "processes", "pid", "session", "database", "databases", "db", "item"),
+        *("instance", "detonation"),
+    }
+)
+_HELD_WORDS = (
+    _FILE_WORDS
+    | _NUMBERED_WORDS
+    | {"bin", "idb", "payload", "blob", "uri", "source", "input", "sha1", "md5", "digest"}
+)
+_ID_WORDS = frozenset({"id", "ids", "i", "uid", "uuid", "handle", "handl"})
+_MEASURE_WORDS = frozenset(
+    {
+        *("count", "limit", "max", "min", "length", "len", "timeout", "page", "level", "depth"),
+        *("arch", "cpu", "bits", "baddr", "language", "encoding", "option", "analysis"),
+    }
+)
+# An argument of these holds what is looked for or written, and a command's
+# holds words of which one may be a file.
+_SOUGHT_WORDS = frozenset(
+    {
+        *("search", "query", "q", "pattern", "filter", "find", "contains", "needle", "regex"),
+        *("regexp", "term", "keyword", "substring", "literal", "text", "string", "comment"),
+        *("description", "reason", "question", "prompt"),
+    }
+)
+_COMMAND_WORDS = frozenset({"command", "cmd", "script", "code", "expression"})
+# An argument of these holds a name in a program, with dots and slashes as in
+# ``os/exec.(*Cmd).Run``; one of ``_NAME_WORDS`` may also hold a file's.
+_PLACED_WORDS = frozenset(
+    {
+        *("function", "func", "symbol", "label", "routine", "method", "class", "api", "export"),
+        *("section", "segment", "variable", "type", "kind", "mode", "format", "version"),
+    }
+)
+_NAME_WORDS = frozenset(
+    {"name", "location", "where", "place", "to", "from", "at", "start", "ref", "reference"}
+)
+_LIBRARY_WORDS = frozenset({"dll", "library", "lib", "module", "import"})
+_NO_VALUES = frozenset({"", "null", "none", "true", "false"})
+_DIGEST = re.compile(r"[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}", re.IGNORECASE)
+# An item written as its kind and number (``dropped:3``), as none of the run's own.
+_NUMBERED_ITEM = re.compile(r"[a-z][a-z_]*:(?:0|[1-9]\d{0,5})", re.IGNORECASE)
+_ROOTED = re.compile(
+    r"/[^/\s]|~/|\.{1,2}[\\/]|[a-z]:[\\/]|\\\\[^\\]|[a-z][a-z0-9+.-]*://", re.IGNORECASE
+)
+_RELATIVE = re.compile(r"[\w .~@()+-]+(?:[\\/][\w .~@()+-]+)+")
+_FILE_NAME = re.compile(
+    r"[^\\/:*?\"<>|\n]*[^\\/:*?\"<>|\n.]\.(?:exe|dll|sys|ocx|drv|cpl|scr|com|bin|dat|dmp|dump|mem|raw"
+    r"|elf|so|o|ko|dylib|app|apk|dex|jar|class|msi|cab|zip|7z|rar|gz|tar|iso|img|docx?|docm|xlsx?"
+    r"|xlsm|pptx?|pdf|rtf|jse?|vb[se]|psm?1|bat|cmd|hta|wsf|lnk|pyc?|sh|html?|idb|i64|gpr|gzf|bndb"
+    r"|rzdb|pdb|pcap|pcapng|tmp|efi|wasm|swf|eml|msg|txt|json|xml)",
+    re.IGNORECASE,
+)
+_ANY_FILE_NAME = re.compile(r"[\w .~@()+-]*[\w)~-]\.[a-z][a-z0-9]{0,4}", re.IGNORECASE)
+_LONG_PATH = re.compile(r"(?:/[\w.~@+-]+){2,}|[a-z]:[\\/].+|\\\\[^\\].+", re.IGNORECASE)
+_COMMAND_PART = re.compile(r"[^\s;|,\"'()=<>@]+")
+# An address, or a label that holds one, as disassemblers write it.
+_PLACE_VALUE = re.compile(
+    r"0x[0-9a-f]{1,16}|[0-9a-f]{4,16}h|[\w.]+:(?:0x)?[0-9a-f]{8,16}"
+    r"|(?:sym\.|obj\.|thunk_)?(?:fun|fcn|func|sub|loc|lab|dat|data|unk|off|byte|word|dword|qword"
+    r"|xmmword|str|ptr|switchd|cased)[_.](?:0x)?[0-9a-f]{4,16}"
+    r"|(?:ptr|s|u|str)_\w*?_[0-9a-f]{6,16}",
+    re.IGNORECASE,
+)
+_BARE_PLACE = re.compile(r"[0-9a-f]{8}|[0-9a-f]{16}", re.IGNORECASE)
+_BETWEEN = re.compile(r"[\s,;]+")
+_LONGEST_NAME = 1_024
+# The kinds of a tool that takes up a program, the words other names say it by,
+# and the objects that make it take up something in the program instead.
+_OPENING_KINDS = frozenset(
+    {"open_sample", "select_sample", "file_import", "project_load", "project_navigation"}
+)
+_OPENING_WORDS = frozenset({"open", "reopen", "load", "reload", "switch", "attach"})
+_TAKING_WORDS = frozenset(
+    {
+        *("set", "use", "activate", "change", "choose", "start", "create", "new", "restore", "add"),
+        *("upload", "import", "goto", "select"),
+    }
+)
+_CLOSING_KIND = "sample_close"
+_INSIDE_WORDS = frozenset({"function", "address", "symbol", "range", "type", "signature", "view"})
+
+
+def _values(args: Any) -> Iterator[tuple[set[str], set[str], Any]]:
+    """Each value of a call's arguments, nested ones as well, with its name's words and the
+    words of the names it stands under. A text that is a JSON object or list is read as one."""
+    stack: list[tuple[set[str], set[str], Any, int]] = [(set(), set(), args, 0)]
+    while stack:
+        words, above, value, depth = stack.pop()
+        if isinstance(value, str) and value.lstrip()[:1] in ("{", "[") and depth < 8:
+            try:
+                value = json.loads(value)
+            except (ValueError, RecursionError):
+                pass
+        if isinstance(value, Mapping):
+            stack.extend(
+                (_argument_words(key), above | words, held, depth + 1)
+                for key, held in value.items()
+            )
+        elif isinstance(value, list | tuple | set | frozenset):
+            stack.extend((words, above, held, depth + 1) for held in value)
+        elif value is not None and not isinstance(value, bool):
+            yield words, above, value
+
+
+def _takes_up_a_program(entry: Any) -> bool:
+    """Whether a call's tool opens, loads, selects, switches to or imports a program.
+
+    By its kind, else by the words of its name.
+    """
+    name = _tool(entry)
+    if _kind(entry) in _OPENING_KINDS or reads_as(entry, _OPEN):
+        return True
+    words, said = name_words(name), _argument_words(name)
+    held = bool(said & (_HELD_WORDS | {"project"}))
+    if not words or (said & _INSIDE_WORDS and not held):
+        return False
+    if program_kind(name) in _OPENING_KINDS or words == ("import",):
+        return True
+    if not _OPENING_WORDS.isdisjoint(words):
+        return held or words[-1] in _OPENING_WORDS
+    return held and words[0] in _TAKING_WORDS
 
 
 def _basename(path: str) -> str:
@@ -780,7 +916,7 @@ class _Files:
     (``None``).
     """
 
-    def __init__(self, entries: Sequence[Any]) -> None:
+    def __init__(self, entries: Sequence[Any], known: Collection[str] | None = None) -> None:
         self._digest: dict[str, str] = {}
         for entry in entries:
             if not _usable(entry):
@@ -814,6 +950,18 @@ class _Files:
         self._sample_paths = set(pack or stated[:1])
         self._sample_names = {_basename(p) for p in self._sample_paths}
         self._sample_digests = {self._digest[p] for p in self._sample_paths if p in self._digest}
+        self._pack = [e for e in entries if str(getattr(e, "agent", "") or "") == _PIPELINE]
+        self._pack_paths = frozenset(pack)
+        self._own_digests = set(self._sample_digests)
+        for entry in self._pack:
+            data = _structured(entry)
+            if _kind(entry) == "identity" and _usable(entry) and isinstance(data, Mapping):
+                if self._path_named(entry) in self._sample_paths:
+                    self._own_digests.update(
+                        str(data[key]).strip().lower()
+                        for key in ("md5", "sha1", "sha256")
+                        if data.get(key)
+                    )
         self._file: dict[int, str | None] = {}
         # The entries placed by their server's stated program, not by a path.
         self.by_program: set[int] = set()
@@ -839,6 +987,10 @@ class _Files:
             self._file[id(entry)] = said if names else program.get(server, "")
             if not names and program.get(server):
                 self.by_program.add(id(entry))
+        # Read only for one who asks what is certain (``surely_of_the_sample``).
+        self._certain: dict[int, bool] = {}
+        if known is not None:
+            self._certain = self._certainty((entry for _index, entry in made), known)
 
     @staticmethod
     def _path_named(entry: Any) -> str:
@@ -895,36 +1047,132 @@ class _Files:
             return self._file[id(entry)]
         return self._named(entry)[1]
 
-    def surely_the_sample(self, entry: Any, names: Collection[str] = ()) -> bool:
-        """Whether ``entry`` is about the sample and no argument may name another file.
+    def surely_the_sample(self, entry: Any) -> bool:
+        """Whether ``entry`` is certainly about the sample; see :meth:`_certainty`."""
+        return self._certain.get(id(entry), False)
 
-        :meth:`of` places a call by the arguments that are paths. Here a call
-        that gives any argument named for a file (:func:`names_a_file`) a value
-        not known to be the sample's is not certain. ``names`` are more names
-        the sample goes by.
+    def _certainty(self, made: Iterable[Any], names: Collection[str]) -> dict[int, bool]:
+        """Whether each call of ``made``, in their order, is certainly about the sample.
+
+        :meth:`of` places a call by the arguments that are paths. Here every
+        value a call gives is read (:meth:`_speaks_of`), and what a source holds
+        is certain only while no call of it named another file or opened one:
+        from such a call on, until one that ran names the sample. ``names`` are
+        more names the sample goes by. An answer served again is its holder's.
         """
-        if self.of(entry) != "":
-            return False
-        args = getattr(entry, "args", None) or {}
-        for name, value in args.items():
-            if not names_a_file(name):
+        certain: dict[int, bool] = {}
+        holds: dict[str, bool] = {}
+        by_id: dict[str, bool] = {}
+        for entry in made:
+            source = str(getattr(entry, "source", None) or getattr(entry, "server", None) or "")
+            speaks = self._speaks_of(entry, names)
+            repeated = str(getattr(entry, "repeated_of", None) or "")
+            closes = _CLOSING_KIND in (_kind(entry), program_kind(_tool(entry)))
+            if speaks is False or closes:
+                holds[source] = False
+            elif speaks and getattr(entry, "ok", True) and not repeated:
+                holds[source] = True
+            sure = holds.get(source, True) if speaks is None else speaks
+            certain[id(entry)] = by_id.get(repeated, sure) if repeated else sure
+            by_id.setdefault(str(getattr(entry, "id", "") or ""), sure)
+        return certain
+
+    def _speaks_of(self, entry: Any, names: Collection[str]) -> bool | None:
+        """Whether a call names the sample, ``False`` for another file, ``None`` for none.
+
+        Another file is a digest, a path, a file's name or a sandbox item that
+        is not the sample's, under any name but one for what is looked for; any
+        value, a number too, under a name for a file, a program, a process, a
+        dump, a session, a database or an item; and any value a tool that opens
+        a program is given with no word of the sample. An address, a place and
+        a measure are no file.
+        """
+        opens = _takes_up_a_program(entry)
+        own = given = False
+        for words, above, value in _values(getattr(entry, "args", None) or {}):
+            said = _unquoted(value) if isinstance(value, str) else str(value)
+            if said.strip().lower() in _NO_VALUES:
                 continue
-            for item in value if isinstance(value, list | tuple) else (value,):
-                if isinstance(item, str) and not self._is_the_sample(_unquoted(item), names):
-                    return False
-        return True
+            about = words & (_NO_FILE_WORDS | _MEASURE_WORDS)
+            named = not about and bool(
+                (words | above) & _HELD_WORDS or (words and words <= _ID_WORDS)
+            )
+            if words & _SOUGHT_WORDS and not named and not opens:
+                continue
+            written = isinstance(value, str) and _reads_as_a_file(said, words)
+            # A sample's bare name may be a function's too (``setup``, ``main``).
+            if (named or opens or written) and self._is_the_sample(said, names):
+                own = True
+                continue
+            if not words & (_NUMBERED_WORDS | _ID_WORDS) and (
+                all(_PLACE_VALUE.fullmatch(part) for part in _BETWEEN.split(said))
+                or ("target" in words and _BARE_PLACE.fullmatch(said))
+            ):
+                continue
+            if words & _LIBRARY_WORDS and said.lower() in self._libraries:
+                continue
+            if named or written:
+                return False
+            given = given or not about
+        if reads_as(entry, _PROGRAM_STATEMENT) and _usable(entry):
+            data = _structured(entry)
+            for key in _PROGRAM_KEYS:
+                value = data.get(key) if isinstance(data, Mapping) else None
+                if isinstance(value, str) and value.strip():
+                    return self._is_the_sample(_unquoted(value), names)
+        if opens and given and not own:
+            return False
+        return own or None
+
+    @cached_property
+    def _libraries(self) -> frozenset[str]:
+        """The libraries the pack read in the sample's import table."""
+        from malspark.reporting.ledger_projection import whole_import_reads
+
+        reads = whole_import_reads(self._pack)
+        modules = {module.lower() for _id, rows in reads for module, _function in rows if module}
+        return frozenset(modules | {module.rsplit(".", 1)[0] for module in modules})
 
     def _is_the_sample(self, value: str, names: Collection[str]) -> bool:
-        """Whether ``value`` names the sample, or no file at all."""
+        """Whether ``value`` names the sample: by a path the pack read it under, one of
+        ``names``, or a digest."""
         name = _basename(value)
-        if _NO_FILE.fullmatch(value) or value in names or name in names:
+        if (name and (value in names or name in names)) or value.lower() in self._own_digests:
             return True
+        if not self._pack_paths:
+            return False
         # A server may hold the program under its digest, or without its extension.
-        stems = {_basename(path).split(".", 1)[0].lower() for path in self._sample_paths}
+        stems = {_basename(path).split(".", 1)[0].lower() for path in self._pack_paths}
         stem = name.split(".", 1)[0].lower()
         if stem in stems and (stem == name.lower() or _SHA256.fullmatch(stem)):
             return True
         return self._file_of_path(value) == ""
+
+
+def _reads_as_a_file(value: str, words: Collection[str]) -> bool:
+    """Whether a value is written as a digest, a path, a file's name or a sandbox item.
+
+    ``words`` are its argument's: a command is read word by word, and a name
+    or a place in a program may hold a dot or a slash.
+    """
+    if not _COMMAND_WORDS.isdisjoint(words):
+        return any(
+            _DIGEST.fullmatch(part) or _FILE_NAME.fullmatch(part) or _LONG_PATH.fullmatch(part)
+            for part in _COMMAND_PART.findall(value)
+        )
+    if len(value) > _LONGEST_NAME:
+        return False
+    if _DIGEST.fullmatch(value) or _ROOTED.match(value):
+        return True
+    if is_item_id(value) or _NUMBERED_ITEM.fullmatch(value):
+        return True
+    if not _PLACED_WORDS.isdisjoint(words):
+        return False
+    if _FILE_NAME.fullmatch(_basename(value)):
+        return True
+    if not _NAME_WORDS.isdisjoint(words):
+        return False
+    return bool(_RELATIVE.fullmatch(value) or _ANY_FILE_NAME.fullmatch(value))
 
 
 def surely_of_the_sample(
@@ -934,10 +1182,9 @@ def surely_of_the_sample(
 
     For a sentence that would be false of another file. What places a row or a
     root asks :func:`files_read`, which takes a call that names no path as the
-    program its server holds.
+    program its server holds. Ask it only of the entries it was built from.
     """
-    files = _Files(list(entries))
-    return lambda entry: files.surely_the_sample(entry, names)
+    return _Files(list(entries), names).surely_the_sample
 
 
 def files_read(entries: Sequence[Any]) -> Callable[[Any], str | None]:

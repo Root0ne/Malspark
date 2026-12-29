@@ -28,6 +28,7 @@ from malspark.agents.listing_notes import (
     _ImportWords,
     offered_arguments,
 )
+from malspark.agents.prompt_fragments import DECLARED_SOURCE_METADATA_KEY
 from malspark.analysis.program_map import ProgramMap, program_map
 from malspark.llm.context_window import ContextBudget
 from malspark.pipeline.validation import EntryTexts, wrong_entry_citations
@@ -192,8 +193,13 @@ def test_an_address_is_said_once_until_an_answer_is_cleared() -> None:
     assert notes.note(_listing(), "f(&DAT_0053d593);") == first
 
 
+# A listing that names one address of the index and none of what its function leads to.
+_ONE = "void f(void)\n{\n  g(&DAT_0053d593);\n}"
+
+
 def test_a_listing_of_another_file_is_told_nothing() -> None:
-    assert _note(_C, carved_path="/work/dropped.bin") == ""
+    assert _note(_ONE, address="0x401000") != ""
+    assert _note(_ONE, address="0x401000", carved_path="/work/dropped.bin") == ""
 
 
 @pytest.mark.parametrize(
@@ -754,9 +760,9 @@ def test_a_call_that_may_name_another_file_is_told_nothing(name: str) -> None:
         search = _listing("find", program="", query="concatstrings3")
         search = search.model_copy(update={"args": {**search.args, name: value}})
         fresh = ListingNotes(lambda: held, lambda: [pack], sample=lambda: {"the-sample.exe"})
-        return bool(fresh.note(listing, _C)), bool(fresh.note(search, "[]"))
+        return bool(fresh.note(listing, _ONE)), bool(fresh.note(search, "[]"))
 
-    assert told.note(_listing(), _C)
+    assert told.note(_listing(), _ONE)
     for other in ("dropped.exe", "/work/dropped.exe", "cd" * 32, ["/work/dropped.exe"]):
         assert said(other) == (False, False), other
     own = (digest, f"{digest}.exe", f"/data/{digest}.0a1b.exe", "the-sample.exe", "", "None", None)
@@ -764,9 +770,264 @@ def test_a_call_that_may_name_another_file_is_told_nothing(name: str) -> None:
         assert said(same) == (True, True), same
 
 
+_SAMPLE = "ab" * 32
+_OTHER = "cd" * 32
+_OPEN_OTHER = ("open_file", {"file_path": "/work/dropped.exe"})
+_OPEN_OWN = ("open_file", {"file_path": f"/data/{_SAMPLE}.exe"})
+_READ = ("decompile_function", {"address": "0x401000"})
+_FIND = ("search", {"query": "concatstrings3"})
+
+
+def _with(**args: Any) -> list[tuple[Any, ...]]:
+    return [("decompile_function", {"address": "0x401000", **args})]
+
+
+# The calls of a run in order, the last one asked about; whether it is told something; why.
+_CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
+    # Nothing speaks against the sample.
+    ([_READ], True, "no call named a file"),
+    ([_FIND], True, "a search of a server that reads code"),
+    ([_OPEN_OWN, _READ], True, "the sample was opened"),
+    (_with(program=_SAMPLE), True, "the sample by its digest"),
+    (_with(hash="ab" * 16), True, "the sample by the MD5 the pack read"),
+    (_with(program=""), True, "an empty value names nothing"),
+    (_with(binary=None, session="null"), True, "nor does null"),
+    (_with(target="DAT_0053b890"), True, "a label with an address is a place"),
+    (_with(target="FUN_004fee40"), True, "a function's label too"),
+    (_with(target="0x53b890"), True, "an address is a place"),
+    (_with(target="0x401000, 0x402000"), True, "several are too"),
+    (_with(limit=20, offset=5, page_size=60, depth=2), True, "counts and pages"),
+    (_with(use_cache=True, analysis_level=2), True, "a switch and a setting"),
+    (_with(name="os/exec.(*Cmd).Run"), True, "a function's name may hold a slash"),
+    (_with(name="main.main"), True, "or a dot"),
+    ([("search", {"query": "cmd.exe"}), _READ], True, "a text searched for is no file"),
+    ([("search", {"pattern": "C:\\\\Windows"}), _FIND], True, "nor is a path searched for"),
+    (_with(dll_name="KERNEL32.dll"), True, "a library the sample imports"),
+    ([("select_function", {"name": "main.run"}), _READ], True, "a function is selected"),
+    ([(*_OPEN_OTHER, "mcp:two"), _READ], True, "another source opened it"),
+    ([_OPEN_OTHER, _OPEN_OWN, _READ], True, "the sample is open again"),
+    ([_OPEN_OTHER, *_with(program=_SAMPLE)], True, "the call itself names the sample"),
+    # An earlier call opened another file (finding 10).
+    ([_OPEN_OTHER, _READ], False, "a tool without a kind opened another file"),
+    ([_OPEN_OTHER, _FIND], False, "and the search after it"),
+    ([_OPEN_OWN, _OPEN_OTHER, _READ], False, "after the sample"),
+    ([("open_binary", {"binary": "dropped"}), _READ], False, "a file without an extension"),
+    ([("load", {"target": "payload"}), _READ], False, "a bare verb opens"),
+    ([("load_by_hash", {"sha256": _OTHER}), _READ], False, "by a digest"),
+    ([("switch_program", {"name": "second"}), _READ], False, "under a name for no file"),
+    ([("select_program", {"index": 2}), _READ], False, "by a number"),
+    ([("set_current_program", {"name": "second"}), _READ], False, "set, not opened"),
+    ([("x", {"which": "second"}, "mcp:one", "open_sample"), _READ], False, "a declared kind"),
+    ([("close_program", {"name": f"{_SAMPLE}.exe"}), _READ], False, "the sample was closed"),
+    ([_OPEN_OTHER, (*_OPEN_OWN, "mcp:one", "", False), _READ], False, "it did not open again"),
+    ([_OPEN_OTHER, _READ, _READ], False, "a call that names nothing changes nothing"),
+    ([*_with(program="dropped.exe"), _READ], False, "a call named another program"),
+    # The call names another file (finding 12).
+    (_with(hash="cd" * 16), False, "an MD5"),
+    (_with(digest="cd" * 20), False, "a SHA-1"),
+    (_with(anything=_OTHER), False, "a digest under any name"),
+    (_with(item_id="dropped:3"), False, "an item of a sandbox"),
+    (_with(what="drop:3"), False, "under any name"),
+    (_with(id=7), False, "a bare id"),
+    (_with(session="s2"), False, "a session"),
+    (_with(database="second"), False, "a database"),
+    (_with(idb="dropped.i64"), False, "a database's file"),
+    (_with(payload="stage2"), False, "a payload"),
+    (_with(blob="stage2.bin"), False, "a blob"),
+    (_with(uri="file:///work/dropped"), False, "an address of a file"),
+    (_with(source="dropped.exe"), False, "a source"),
+    (_with(input="work/dropped"), False, "a path without a root"),
+    (_with(location="C:\\Temp\\a.tmp"), False, "a location that is a path"),
+    (_with(name="dropped.exe"), False, "a name that is a file's"),
+    (_with(pid=4120), False, "a process"),
+    (_with(process_id="0x1018"), False, "whose number is no address"),
+    (_with(program="2"), False, "a program by its number"),
+    (_with(binary_id=2), False, "as a number"),
+    (_with(dump_id="7"), False, "a dump"),
+    (_with(params={"file": "second"}), False, "a nested value"),
+    (_with(options=[{"target": {"name": "second"}}]), False, "nested deeper"),
+    (_with(params='{"file": "second"}'), False, "written as JSON"),
+    (_with(dll_name="payload.dll"), False, "a library the sample does not import"),
+    (_with(command="o /work/dropped.exe; pdf"), False, "a command that opens a file"),
+    (_with(programs=[_SAMPLE, "dropped.exe"]), False, "the sample beside another"),
+]
+
+
+def _run(calls: list[tuple[Any, ...]]) -> list[LedgerEntry]:
+    """The pack of a run and its calls: tool, arguments, source, declared kind, whether it ran."""
+    path = f"/work/{_SAMPLE}.exe"
+    pack: dict[str, Any] = {"agent": "pipeline", "ok": True, "args": {"path": path}}
+    hashes = {"md5": "ab" * 16, "sha256": _SAMPLE}
+    rows = [{"dll": "KERNEL32.dll", "function": "CreateFileW"}]
+    imports = {"imports": rows, "delay_imports": []}
+    out = [
+        LedgerEntry(
+            id=f"ev_000{n}",
+            tool=tool,
+            facts={"v": 1, "kind": kind},
+            structured=data,
+            output=json.dumps(data),
+            **pack,
+        )
+        for n, (tool, kind, data) in enumerate(
+            [("hashes", "identity", hashes), ("pe_info", "format_info", imports)], 1
+        )
+    ]
+    for n, call in enumerate(calls):
+        tool, args, source, kind, ok = (*call, *("mcp:one", "", True)[len(call) - 2 :])
+        entry = _listing(tool, **args)
+        entry = entry.model_copy(update={"id": f"ev_{100 + n:04d}", "seq": 100 + n, "ok": ok})
+        entry = entry.model_copy(update={"source": source})
+        out.append(entry.model_copy(update={"facts": {"v": 1, "kind": kind}}) if kind else entry)
+    return out
+
+
+@pytest.mark.parametrize(("calls", "told", "why"), _CALLS, ids=[why for _, _, why in _CALLS])
+def test_a_call_is_told_only_while_it_is_certain_which_file_it_reads(
+    calls: list[tuple[Any, ...]], told: bool, why: str
+) -> None:
+    held = program_map([_index()])
+    run = _run(calls)
+    # Other agents' calls count too, and the order is the run's.
+    run = [e.model_copy(update={"agent": "other"}) if e.id == "ev_0100" else e for e in run]
+    notes = ListingNotes(lambda: held, lambda: run)
+    answer = "[]" if run[-1].tool == "search" else _ONE
+    offered = OfferedArguments(beside_code=True)
+    assert bool(notes.note(run[-1], answer, offered=offered)) is told, why
+
+
+def test_a_listing_that_agrees_with_the_index_is_the_sample_s_whatever_its_call_names() -> None:
+    held = program_map([_index()])
+
+    def said(text: str, *calls: tuple[Any, ...]) -> str:
+        run = _run(list(calls))
+        return ListingNotes(lambda: held, lambda: run).note(run[-1], text)
+
+    # Its first address or the one asked for is a function's, and two places agree.
+    for call in (_with(session="s2")[0], ("show", {"id": 3})):
+        assert _LONG in said(_C, call)
+    asked = ("show", {"address": "0x4fee40", "id": 3})
+    two = "void f(void)\n{\n  g(&DAT_0053d593, &PTR_DAT_006be770);\n}"
+    assert _LONG in said(two, asked)
+    # What the call asked for is not said, though the listing is.
+    assert "asked for" not in said(two, asked)
+    # One place, another function and a function the index does not know prove nothing.
+    assert said(_ONE, asked) == ""
+    assert said(two, ("show", {"address": "0x4ff000", "id": 3})) == ""
+    assert said(two, ("show", {"address": "0x401000", "id": 3})) == ""
+    # An address the call gave may only be repeated by its answer.
+    given = ("show", {"functions": "0x4fee40,0x53d593,0x6be770", "id": 3})
+    assert said(two, given) == ""
+    # It proves nothing for the next call.
+    run = _run([_OPEN_OTHER, _READ, _READ])
+    notes = ListingNotes(lambda: held, lambda: run)
+    assert notes.note(run[-2], _C) != ""
+    assert notes.note(run[-1], "void f(void)\n{\n  g(&DAT_0053d700);\n}") == ""
+
+
+@pytest.mark.parametrize("header", [None, "0x6be1c0"])
+def test_one_place_proves_a_function_that_leads_to_one(header: str | None) -> None:
+    cell = {"text": _LONG, "at": "0x53d593", **({"header": header} if header else {})}
+    index = _index(rows=[{"function": "0x4fee40", "plain_strings": [cell]}])
+    named = int(header or "0x53d593", 16)
+    text = f"void FUN_004fee40(void)\n{{\n  g(&DAT_{named:08x}, FUN_0045f2a0());\n}}"
+    assert _note(text, index=index, session="s2") != ""
+    row = {"function": "0x4fee40", "callees": ["0x45f2a0", "0x410000"]}
+    assert _note(text, index=_index(rows=[row]), session="s2") == ""
+    row["takes_address_of"] = [hex(named)]
+    assert _note(text, index=_index(rows=[row]), session="s2") != ""
+
+
+@pytest.mark.parametrize("piece", ["/a", "a.", "[", "a_", "(|", "[x", "0x1,", "s_a_", " ", '{"a":'])
+def test_the_cost_of_telling_the_file_grows_with_the_arguments(piece: str) -> None:
+    held = program_map([_index()])
+
+    def _read(value: str) -> str:
+        run = _run([("search", {"x": value, "command": value, "target": value, "query": value})])
+        return ListingNotes(lambda: held, lambda: run).note(run[-1], _ONE)
+
+    assert_scales_grown(lambda n: piece * n, 20_000, _read, factor=4)
+
+
+def test_a_server_that_reads_code_is_searched_for_the_program_s_texts() -> None:
+    asked = _listing("search", query="Set-Example")
+
+    def said(entry: LedgerEntry, **offered: Any) -> bool:
+        return bool(
+            _notes(_searchable()).note(entry, "[]", offered=offered_arguments(None, **offered))
+        )
+
+    assert not said(asked) and said(asked, beside_code=True)
+    # A source whose block says it is a disassembler.
+    assert said(asked.model_copy(update={"source": "provider:r2"}))
+    assert not said(asked.model_copy(update={"source": "mcp:knowledge"}))
+
+
+def test_the_tools_offered_beside_a_search_show_what_its_server_reads() -> None:
+    def look(query: str = "") -> str:
+        """Search."""
+        return "[]"
+
+    def show(address: str = "") -> str:
+        """Show."""
+        return ""
+
+    def tools(source: str) -> list[Any]:
+        return [
+            StructuredTool.from_function(func=f, name=n, metadata={DECLARED_SOURCE_METADATA_KEY: s})
+            for f, n, s in ((look, "look_up", "mcp:one"), (show, "show_it", source))
+        ]
+
+    for source, told in (("mcp:one", True), ("mcp:two", False)):
+        recorder = EvidenceRecorder("static")
+        listings = _notes(_searchable())
+        wrapped = record_tools(tools(source), recorder, listings=listings)
+        assert ("[platform]" in wrapped[0].invoke({"query": "Set-Example"})) is told
+
+
+@pytest.mark.parametrize(
+    ("pattern", "terms"),
+    [
+        ("Create(Pipe|File)", []),
+        ("(Close|Create)Handle|LoadLibraryExW", ["LoadLibraryExW"]),
+        ("(main|os)\\.[a-z]+", []),
+        ("(CloseHandle|LoadLibraryExW)", ["CloseHandle", "LoadLibraryExW"]),
+        ("(?i)(?:CloseHandle|LoadLibraryExW)$", ["CloseHandle", "LoadLibraryExW"]),
+        ("(CloseHandle)|(LoadLibraryExW)", ["CloseHandle", "LoadLibraryExW"]),
+        ("exec(|CloseHandle", ["CloseHandle"]),
+        ("[x|CloseHandle|]", []),
+        ("x\\|CloseHandle", []),
+    ],
+)
+def test_only_a_whole_alternative_was_searched_for(pattern: str, terms: list[str]) -> None:
+    rows = [
+        {
+            "function": "0x410000",
+            "name": "main.run",
+            "imports": [{"name": n} for n in ("CloseHandle", "LoadLibraryExW", "GetFileType")],
+        }
+    ]
+    index = _index(rows=rows, own_functions={}, function_names={})
+    said = _notes(index).note(_listing("find", program="", query=pattern), "[]")
+    assert [n for n in ("CloseHandle", "LoadLibraryExW", "GetFileType") if n in said] == terms
+
+
+def test_offsets_in_the_file_are_no_offsets_from_the_image_base() -> None:
+    text = "0x000fee40  lea rax, [0x13d593]\n0x000fee47  call 0x5f2a0\n0x000fee4c  ret 0"
+    tool = "disassemble_function"
+    assert _note(text, tool, start="0xfee40") != ""
+    assert _note(text, tool, file_offset="0xfe240") == ""
+    assert _note(text, tool, file_offset="") != ""
+    says = {"properties": {"address": {"type": "string", "description": "A file offset."}}}
+    asked = _listing(tool, address="0xfee40")
+    assert _notes().note(asked, text) != ""
+    assert _notes().note(asked, text, offered=offered_arguments(says)) == ""
+
+
 def test_a_number_that_was_no_address_is_not_the_one_asked_for() -> None:
     for name in ("length", "max_length", "endOffset", "value", "mask", "pattern", "registers"):
         assert _note("", "read_memory", address="0x401000", **{name: "0x53d593"}) == "", name
+    assert _note("", "read_memory", start_count="0x53d593") == ""
     # A schema that says what an argument is counts before its name.
     rows = {"properties": {"start": {"type": "string", "description": "The first row."}}}
     asked = _listing("list_rows", start="0x53d594")
@@ -808,6 +1069,24 @@ def test_the_index_is_introduced_once_until_an_answer_is_cleared() -> None:
     assert notes.note(failed, "x").startswith('This call failed; [ev_0024] also holds: "service"')
     cleared[0] = 1
     assert notes.note(_listing(), "f(&DAT_0053d593);") == first
+
+
+def test_what_a_search_or_an_address_was_told_is_not_said_again_beside_a_listing() -> None:
+    listing = "void f(void)\n{\n  FUN_00410000(&DAT_0053d000, &DAT_0053d100);\n}"
+    search = _listing("find", program="", query="Off $true")
+    first = _notes(_searchable())
+    assert '0x53d000 "Set-Example -Off $true"' in first.note(search, "[]")
+    said = first.note(_listing(), listing)
+    assert "Set-Example" not in said and '0x53d100 "HKCU' in said
+    assert said.endswith(" 1 more stands beside an earlier answer above.")
+    # Beside the same answer it is not counted as above, and a cut text is no whole one.
+    both = _notes(_searchable()).note(_listing(address="0x53d001"), listing)
+    assert both.count("Set-Example -Off") == 1 and "above" not in both
+    cut = _notes(_searchable())
+    assert "needle" in cut.note(_listing("find", program="", query="needle"), "[]")
+    assert '0x53d200 "xxx' in cut.note(_listing(), "f(&DAT_0053d200);")
+    # A listing whose every place was said is told nothing.
+    assert first.note(_listing(), "f(&DAT_0053d000);") == ""
 
 
 def test_library_functions_are_named_a_few_the_rarest_part_first_and_counted() -> None:
@@ -885,6 +1164,7 @@ def test_a_word_beside_an_import_is_told_the_import_and_its_callers(listing: str
         ('{"hint": 1234, "name": "CreateFileW"}', "1234"),
         ("CreateFileW 0x5bad0", "0x5bad0"),
         (".text:00401000 call CreateFileW", ".text:00401000"),
+        ("ram:00401000 CreateFileW", "ram:00401000"),
     ],
 )
 def test_a_number_beside_an_import_is_no_word_for_it(row: str, asked: str) -> None:
@@ -908,6 +1188,32 @@ def test_an_address_of_an_import_listing_is_a_word_for_the_import() -> None:
     notes = ListingNotes(lambda: held, lambda: [earlier])
     said = notes.note(_listing("xrefs", address="0x004c2010"), "[]")
     assert said.startswith('[ev_0050] gives "0x004c2010" beside the import CloseHandle')
+
+
+@pytest.mark.parametrize(
+    ("calls", "told"),
+    [
+        ([("list_imports", {})], True),
+        ([("list_imports", {"program": "payload.bin"})], False),
+        ([_OPEN_OTHER, ("list_imports", {}), _OPEN_OWN], False),
+        ([_OPEN_OTHER, _OPEN_OWN, ("list_imports", {})], True),
+        ([("list_imports", {}, "mcp:two")], False),
+        ([("list_imports", {}), _OPEN_OTHER], False),
+    ],
+)
+def test_a_word_is_taken_from_the_sample_s_answers_and_for_their_source(
+    calls: list[tuple[Any, ...]], told: bool
+) -> None:
+    held = program_map([_searchable()])
+    run = _run([*calls, ("get_xrefs_to", {"address": "EXTERNAL:0000000c"})])
+    run = [
+        e.model_copy(update={"output": "CloseHandle -> EXTERNAL:0000000c"})
+        if e.tool == "list_imports"
+        else e
+        for e in run
+    ]
+    said = ListingNotes(lambda: held, lambda: run).note(run[-1], "[]")
+    assert ("beside the import CloseHandle" in said) is told
 
 
 def test_a_word_beside_two_imports_or_none_of_the_index_names_none() -> None:
@@ -1056,6 +1362,22 @@ def test_an_analyst_reads_the_note_of_its_own_pack(briefed: bool) -> None:
         analyst.analyze("read the function")
         answers = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
         assert (f'0x53d593 "{_LONG}"' in answers[-1].content) is briefed
+
+
+@pytest.mark.parametrize("opened", [True, False])
+def test_a_file_another_agent_opened_in_an_earlier_stage_counts(opened: bool) -> None:
+    calls = _run([_OPEN_OTHER] if opened else [_OPEN_OWN])
+    # The job's counter is one; this analyst has its own, which starts at 1.
+    rows = [entry.model_copy(update={"seq": 0}).model_dump(mode="json") for entry in calls]
+    model = _Model(seen=[])
+    tool = _tool(_ONE)
+    tool.metadata = {DECLARED_SOURCE_METADATA_KEY: "mcp:one"}
+    analyst = _Analyst(model, "static", tools=[tool])
+    analyst.pack_entries = [*calls[:2], _index()]
+    analyst.run_state_source = {"evidence_ledger": [*rows, {"id": 5}]}
+    analyst.analyze("read the function")
+    answers = [m for m in model.seen[-1] if isinstance(m, ToolMessage)]
+    assert (_LONG in answers[-1].content) is not opened
 
 
 # -- what cites it ----------------------------------------------------------------------

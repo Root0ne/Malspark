@@ -14,7 +14,7 @@ are read off the answer itself, for any tool, declared or not; the answer stays 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache
 from typing import Any
@@ -112,14 +112,6 @@ class RunRecord:
         holder = getattr(entry, "repeated_of", None)
         held = next((e for e in self._entries if holder and e.id == holder), entry)
         return self._file_of(held) == ""
-
-    def surely_of_the_sample(self, entry: Any, names: Collection[str] = ()) -> bool:
-        """:meth:`of_the_sample`, and no argument of the call may name another file."""
-        from malspark.analysis.evidence_roots import surely_of_the_sample
-
-        holder = getattr(entry, "repeated_of", None)
-        held = next((e for e in self._entries if holder and e.id == holder), entry)
-        return surely_of_the_sample(self._entries, names)(held)
 
 
 class ImportTableReader:

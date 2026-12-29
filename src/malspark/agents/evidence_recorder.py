@@ -2678,9 +2678,10 @@ def _record_tool(
     itself = next((o for o in offered if o.name == name), None)
     schema_says: OfferedArguments | None = None
     if listings is not None:
-        from malspark.agents.listing_notes import offered_arguments
+        from malspark.agents.listing_notes import offered_arguments, offers_code
 
-        schema_says = offered_arguments(args_schema)
+        beside_code = itself is not None and offers_code(offered, itself.source)
+        schema_says = offered_arguments(args_schema, beside_code)
 
     def _outside(kwargs: dict[str, Any], said: str) -> str:
         if not locates or image_range is None:

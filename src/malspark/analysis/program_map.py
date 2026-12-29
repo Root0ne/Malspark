@@ -20,6 +20,8 @@ give it:
   function refers to, each with ``at``, ``entries`` and ``texts``, and with
   ``entries_read`` where nothing in the file states the number: ``entries`` is
   then how many hold up.
+  A row's ``callees`` and ``takes_address_of`` are the functions it calls and
+  those whose address it takes.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row.
 * ``function_names`` — ``{address: name}`` of the functions that table names
@@ -112,6 +114,9 @@ class ProgramFunction:
     artefacts: int = 0
     texts: tuple[ProgramText, ...] = ()
     tables: tuple[TextTable, ...] = ()
+    # Each place its row states it calls, takes the address of, or reads a text or a table
+    # at, by the addresses code may name it by: a text's own and its header's.
+    leads_to: frozenset[frozenset[int]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -353,6 +358,20 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
     return tuple(found)
 
 
+def _leads_to(row: Mapping[str, Any]) -> frozenset[frozenset[int]]:
+    """The places a row states its function leads to (:attr:`ProgramFunction.leads_to`)."""
+    called = (*(row.get("callees") or ()), *(row.get("takes_address_of") or ()))
+    stated: list[tuple[Any, ...]] = [(value,) for value in called]
+    for cell in (*(row.get("plain_strings") or ()), *(row.get("text_tables") or ())):
+        if isinstance(cell, Mapping):
+            others = cell.get("also_at")
+            for place in (cell, *(others if isinstance(others, list) else ())):
+                if isinstance(place, Mapping):
+                    stated.append((place.get("at"), place.get("header")))
+    places = (frozenset(at for v in named if (at := _hex(v)) is not None) for named in stated)
+    return frozenset(place for place in places if place)
+
+
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     own: dict[int, int] = {}
     stated = data.get("own_functions")
@@ -386,6 +405,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             _count(row.get("direct")),
             held,
             listed,
+            _leads_to(row),
         )
         for cell in row.get("imports") or []:
             called = cell.get("name") if isinstance(cell, Mapping) else None

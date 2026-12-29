@@ -6220,6 +6220,23 @@ class BudgetMeter:
             rows, sizer=self._answer_sizer(), spill=getattr(self, "evidence_spill", None)
         )
 
+    def _calls_of_the_run(self) -> list[LedgerEntry]:
+        """The calls the job's ledger held when this agent was briefed, its earlier stages' ones.
+
+        Another agent may have opened a file on a server this one calls.
+        """
+        source = getattr(self, "run_state_source", None)
+        ledger = source.get("evidence_ledger") if isinstance(source, Mapping) else None
+        found = []
+        for row in ledger or ():
+            try:
+                found.append(
+                    row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+                )
+            except ValueError:
+                continue
+        return found
+
     def _read_again_over(
         self, recorder: Any
     ) -> tuple[Callable[[str], str | None], Callable[[str], Any], str]:
@@ -7553,6 +7570,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if isinstance(path, str)
                 for said in (path, path.replace("\\", "/").rsplit("/", 1)[-1])
             },
+            self._calls_of_the_run,
         )
 
         # An agent built outside a container has no counter attached, and one
