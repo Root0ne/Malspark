@@ -34,7 +34,11 @@ from typing import Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.coverage import states_a_negative
-from malspark.analysis.technique_ids import TECHNIQUE_ID_EXACT_RE, TECHNIQUE_WORD_RE
+from malspark.analysis.technique_ids import (
+    ID_BODY,
+    TECHNIQUE_ID_EXACT_RE,
+    TECHNIQUE_WORD_RE,
+)
 from malspark.reporting.claim_coverage import addresses_in, claims_in_force
 from malspark.reporting.rule_matches_said import names_in, sentences_of
 
@@ -970,7 +974,7 @@ _VERB = (
     r"(?:is|are|was|were|do|does|did|has|have|can|cannot|may|describes?|shows?|but|which|that)\b"
 )
 _UP_TO_THE_VERB = (
-    r"(?:[\s,)\]\"'`]|\band\b|\bor\b|\bT\d{4}(?:\.\d{3})?\b)*"
+    rf"(?:[\s,)\]\"'`]|\band\b|\bor\b|\b{ID_BODY}\b)*"
     r"(?:(?:items?|rows?|rules?|match(?:es)?|tags?|labels?|mappings?)\b"
     rf"(?:(?!\b{_VERB})[^,:;.!?]){{0,80}})?"
 )
