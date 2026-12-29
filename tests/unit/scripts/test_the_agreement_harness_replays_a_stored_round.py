@@ -1293,18 +1293,27 @@ def _runs_keeping_answers() -> list[Path]:
 
 # The refusal of a rewrite resting on an open question alone, in its own words.
 _ON_A_QUESTION = "an open question says what an analyst did not settle"
+# The record of a sentence kept on the entries it cites, its quote refused.
+_ON_ITS_ENTRIES = "on a quote the checks refused"
 
 
 def _newly_ended(record: dict[str, Any]) -> set[str]:
     """The passages a rule newer than the stored runs ended a sentence of: a rewrite the
-    judge's decision says otherwise of, and one resting on an open question or copying its
-    label."""
+    judge's decision or an entry's value says otherwise of, one resting on an open question or
+    copying its label, and a keep refused for its quote whose cited entries bear it out."""
     codes = section_agreement._STANDS_CODES
     label = section_agreement._OPEN_LABEL
+    said = [str(row["message"]) for row in record["records"]]
     ended = {
         row["passage"]
         for row in record["rows"]
         if codes & set(row["codes"]) or label.search(row["rewrite"])
+    }
+    ended |= {
+        row["passage"]
+        for row in record["rows"]
+        if row["decision"] == "keep"
+        and any(_ON_ITS_ENTRIES in m and row["sentence"][:60] in m for m in said)
     }
     told = [row["message"] for row in record["records"] if _ON_A_QUESTION in str(row["message"])]
     return ended | {

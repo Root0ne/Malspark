@@ -200,6 +200,10 @@ DENYING = [
     "Add-IndexSkip -SkipFolder was not seen to change anything [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder stands in the strings, and no execution of it is recorded "
     "[ev_0001] [ev_0002].",
+    "The command names add-indexskip -skipfolder, and the run shows no entry of it "
+    "[ev_0001] [ev_0002].",
+    "The sample runs Add-IndexSkip with -SkipFolder; whether an entry was added is not "
+    "established [ev_0001] [ev_0002].",
 ]
 # Each takes out a value its sentence states and ev_0001 holds, or calls it not shown.
 LOSING = [

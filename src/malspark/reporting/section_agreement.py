@@ -312,6 +312,7 @@ from malspark.reporting.entry_denials import (
     new_hedge,
     says_what,
     stated_values,
+    still_states,
 )
 from malspark.reporting.models import (
     C2Channel,
@@ -8696,12 +8697,9 @@ def _loses_a_held_value(
     only where in the file something stands, is none."""
     if held is None or passage.kind != CLAIM_LED or not new_denials(row.sentence, row.rewrite):
         return []
-    still = {value.lower() for value in stated_values(row.rewrite, acts=True)}
-    lost = [
-        value
-        for value in stated_values(row.sentence)
-        if value.lower() not in still and says_what(value) and not held.common(value)
-    ]
+    stated = stated_values(row.sentence)
+    still = still_states(row.rewrite, stated)
+    lost = [v for v in stated if v not in still and says_what(v) and not held.common(v)]
     found = _holders(lost, set(entry_ids_in(row.sentence)) | passage.cites, held, run=True)
     if not found:
         return []

@@ -23,7 +23,7 @@ from malspark.pipeline.validation import (
     joined_values,
     stated_value_violations,
 )
-from malspark.reporting.entry_denials import affirms, new_hedge, stated_values
+from malspark.reporting.entry_denials import affirms, new_hedge, stated_values, still_states
 from malspark.reporting.models import (
     ConfigItem,
     FileHashes,
@@ -350,7 +350,24 @@ def test_a_condition_a_clause_opens_on_is_no_denial_of_the_rest() -> None:
     assert not affirms("No shadow copy was deleted.", "no shadow copy was deleted")
 
 
+def test_a_value_is_still_stated_where_only_another_thing_is_called_not_shown() -> None:
+    values = ["startAlpha", "ONLOGON"]
+    for text in (
+        "The rule STARTALPHA matches [ev_0001], and the run shows no ONLOGON entry, as "
+        "ONLOGON is a name alone.",
+        "The sample runs startAlpha with ONLOGON; whether it started is not established.",
+        "The sample runs startAlpha with ONLOGON, whether it started is not established.",
+        "startAlpha with ONLOGON was never executed.",
+    ):
+        assert still_states(text, values) == set(values), text
+    assert still_states("The names (startAlpha, ONLOGON) are not confirmed.", values) == set()
+    assert still_states("startAlphaX runs with ONLOGON.", values) == {"ONLOGON"}
+
+
 def test_the_readers_are_linear() -> None:
     said = "startAlpha runs (ONLOGON, C:\\a\\b.exe) is not shown; raw_name_x at 0x40a1f0 is, "
     assert_scales_grown(lambda n: said * n, 50, stated_values)
+    assert_scales_grown(lambda n: said * n, 50, lambda text: still_states(text, ["startAlpha"]))
+    joined = "startAlpha runs, and nothing, but it is not shown, so "
+    assert_scales_grown(lambda n: joined * n, 50, lambda text: still_states(text, ["x_y"]))
     assert_scales_grown(lambda n: "alphaSvc and betaSvc, " * n, 50, joined_values)

@@ -92,7 +92,7 @@ def affirmed_values(sentence: str, *, denied: bool = False) -> dict[str, str]:
 
 # A name written in capitals or with an underscore in it.
 _MARKED = re.compile(
-    r"(?<![\w-])(?:[A-Z]{5,60}|(?=[A-Za-z0-9]{1,60}_)[A-Za-z]\w{2,120})(?![\w-]|\.\w)"
+    r"(?<![\w\\-])(?:[A-Z]{5,60}|(?=[A-Za-z0-9]{1,60}_)[A-Za-z]\w{2,120})(?![\w-]|\.\w)"
 )
 # A name a tool made of an address, which says where and not what.
 _PLACE_NAME = re.compile(r"_[0-9a-fA-F]{5,16}$")
@@ -104,6 +104,20 @@ _HEDGE = re.compile(
 )
 
 
+def stated_values(text: str) -> list[str]:
+    """The named values ``text`` writes outside what it denies: those of
+    :func:`affirmed_values`, a name in capitals and one with an underscore, each once. A
+    value it writes in a denied clause alone (:func:`denied_parts`) is none."""
+    plain = _CITED.sub(" ", _unescaped(text))
+    denied: list[str] = []
+    at = 0
+    for part in denied_parts(plain):
+        found = plain.find(part[:_PART_READ], at)
+        at = max(found, at)
+        denied.append(_subject_before(plain, found, part) + part)
+    return list(_values_in(plain) - _values_in("\n".join(denied)))
+
+
 # What denies that a thing is shown, not that it did something ("not shown", and not "not
 # shown to run").
 _SHOWN = re.compile(
@@ -111,23 +125,41 @@ _SHOWN = re.compile(
     r"|listed|identified|recovered|visible|present|known|determined|found|resolved)\b(?!\s+to\b)",
     re.IGNORECASE,
 )
+# Where a denied clause ends what it says before it denies ("A matches, and B shows no C"). A
+# citation taken out leaves two spaces for its comma.
+_BEFORE_DENIAL = re.compile(
+    r"(?:,\s|\s\s)\s*(?:and|but|so|while|though)\s|\bwhether\b", re.IGNORECASE
+)
+# The most joins of one clause read for it, from its end.
+_JOINS_READ = 8
 
 
-def stated_values(text: str, *, acts: bool = False) -> list[str]:
-    """The named values ``text`` writes outside what it denies: those of
-    :func:`affirmed_values`, a name in capitals and one with an underscore, each once. A
-    value it writes in a denied clause alone (:func:`denied_parts`) is none; with ``acts``
-    it is one where the clause denies what was done with it and not that it is shown."""
+def still_states(text: str, values: Sequence[str]) -> set[str]:
+    """Those of ``values`` that ``text`` writes, in any case, elsewhere than where it calls them
+    not shown. A denial of what was done with a value states the value."""
     plain = _CITED.sub(" ", _unescaped(text))
-    denied: list[str] = []
+    rest: list[str] = []
     at = 0
     for part in denied_parts(plain):
         found = plain.find(part[:_PART_READ], at)
-        at = max(found, at)
-        if acts and _SHOWN.search(part) is None:
+        if found < 0 or _SHOWN.search(part) is None:
             continue
-        denied.append(_subject_before(plain, found, part) + part)
-    return list(_values_in(plain) - _values_in("\n".join(denied)))
+        begin = max(
+            (
+                m.start()
+                for m in list(_BEFORE_DENIAL.finditer(part))[-_JOINS_READ:]
+                if carries_negation(part[m.end() :])
+            ),
+            default=-len(_subject_before(plain, found, part)),
+        )
+        rest.append(plain[at : max(found + begin, at)])
+        at = found + len(part)
+    said = " ".join((*rest, plain[at:]))
+    return {
+        value
+        for value in values
+        if re.search(rf"(?<!\w){re.escape(_unescaped(value))}(?!\w)", said, re.IGNORECASE)
+    }
 
 
 # How much of a denied clause finds its place, and how far back its subject is read.
