@@ -919,6 +919,22 @@ def _claim_line(
     )
 
 
+def _claims_by_label(
+    isr_reports: Mapping[str, Any] | None,
+    entries: EntryTexts | None,
+    started: Callable[[str], bool] | None,
+) -> dict[str, Callable[[], str]]:
+    """What reads each claim of the run in force by its label: the line a section shown it whole
+    has of it, written when it is asked for."""
+    from malspark.reporting.claim_coverage import claims_in_force
+
+    def _line(claim: Any) -> Callable[[], str]:
+        row = {"label": claim.label, "claim": claim.claim, "evidence_ref": claim.evidence_ref}
+        return lambda: _claim_line(row, entries, started)
+
+    return {claim.label.lower(): _line(claim) for claim in claims_in_force(isr_reports)}
+
+
 def _claim_words(claim: Mapping[str, Any]) -> str:
     return f"{claim.get('claim', '')} — {claim.get('evidence_ref', '')}"
 
@@ -1229,8 +1245,9 @@ SELECTED_NOTE = (
     "shown by their opening or by their label alone say so."
 )
 SELECTED_READS_NOTE = (
-    f" {READ_EVIDENCE_TOOL} opens an entry whole by its id. Before this section says that "
-    "something was not found or not established, open what would hold it."
+    f" {READ_EVIDENCE_TOOL} opens any of it whole: an entry by its id, a claim by its label "
+    '("static claim 3") in place of the id. Before this section says that something was not '
+    "found or not established, open what would hold it."
 )
 SELECTED_NO_READS_NOTE = (
     " What is left out cannot be opened from here: never write of it that it was not found or "
@@ -1243,6 +1260,12 @@ CLAIMS_BY_OPENING_HEADING = (
 COMPARED_IN_WHOLE_LEAD = (
     "Read by the platform from the whole of the code, rows of which stand above:"
 )
+# What opens a correction that carries material the request did not hold whole.
+ASKED_ABOUT_HEADING = (
+    "WHAT THE QUESTIONS BELOW NAME, of which the request above holds a part or the name alone:"
+)
+# The characters such material takes at most.
+ASKED_ABOUT_CHARS = 20_000
 # The least of its material a selected request shows, where the window leaves less: the prompt
 # is then stated as past the window, and the call is held to what the window leaves.
 LEAST_SELECTED_CHARS = 6_000
@@ -1350,9 +1373,56 @@ class _Request:
     text: str
     material: Material | None = None
     shown: Selection | None = None
+    room: int | None = None
+
+    def about(self, question: str, sent: int) -> str:
+        """What ``question`` names and the request did not hold whole, as far as ``room`` allows.
+
+        The claims by the labels and the answers by the ids and places the question writes,
+        the rows nearest to it where an answer is too long. ``sent`` is what the
+        conversation takes already. ``""`` where the request held the whole material.
+        """
+        if self.material is None or self.shown is None or self.room is None:
+            return ""
+        room = min(ASKED_ABOUT_CHARS, self.room - sent - len(ASKED_ABOUT_HEADING) - 100)
+        lines = []
+        for claim in self.material.claims:
+            if claim.label in self.shown.whole_claims or not claim.label:
+                continue
+            if len(claim.line) + 1 <= room and names_label(question, claim.label):
+                lines.append(claim.line)
+                room -= len(claim.line) + 1
+        ids = {name.lower() for name in ENTRY_ID_RE.findall(question)}
+        places = {place.lower() for place in _PLACE_RE.findall(question)}
+        given = [*self.shown.answers, *[("", "")] * len(self.material.answers)]
+        asked = []
+        for answer, was in zip(self.material.answers, given, strict=False):
+            own = {place.lower() for place in _PLACE_RE.findall(answer.head)}
+            if was is None or not ids & {name.lower() for name in ENTRY_ID_RE.findall(answer.head)}:
+                continue
+            if not places or not own or own & places:
+                asked.append(answer)
+        if asked and room > 0:
+            rows = select(Material(answers=asked, asked=question), room, frame=_FENCE_CHARS)
+            for answer, shown in zip(asked, rows.answers, strict=False):
+                if shown is None or shown[0]:
+                    lines.extend(_answer_lines(answer, shown))
+        return "\n".join([ASKED_ABOUT_HEADING, *lines]) if lines else ""
 
 
+# A code address as a heading and a question write it.
+_PLACE_RE = re.compile(r"\b0x[0-9a-fA-F]{3,16}\b")
 _FENCE_CHARS = len(_captured_view("")) + 1
+
+
+def names_label(text: str, label: str) -> bool:
+    """Whether ``text`` names the claim ``label`` whole: ``static claim 1`` is not ``… 12``."""
+    at = text.find(label)
+    while at >= 0:
+        if not text[at + len(label) : at + len(label) + 1].isdigit():
+            return True
+        at = text.find(label, at + 1)
+    return False
 
 
 # The headings of what the platform adds to a section's prompt beside the
@@ -1968,6 +2038,10 @@ class ReportComposer:
         # The IOC table's answer for each value, so a section naming a value
         # this run does not publish is asked to write its state beside it.
         self._answers = _published_answers(report)
+        # A request that shows a claim by its opening or its label says that the label reads it.
+        reads = getattr(self, "ledger_reads", None)
+        if isinstance(reads, LedgerReads):
+            reads.claims = _claims_by_label(isr_reports, evidence, sandbox_start_matcher(report))
         # What this run established, read once and asked of every section, so
         # a conclusion cannot be the first place "command-and-control" appears.
         self._grounding = CapabilityGrounding.from_report(report, isr_reports, ledger=evidence)
@@ -2697,7 +2771,7 @@ class ReportComposer:
             ]
             text = _selected_text(section, bundle, material, shown, marked_above=bool(scope))
             text = "\n\n".join([*head, instruction, contract, text])
-            return _Request(head, text, material, shown)
+            return _Request(head, text, material, shown, room)
 
         # What stands whatever is selected: the parts and the headings with nothing under them.
         long_facts = {at: "" for at in material.long_facts}
@@ -2821,6 +2895,7 @@ class ReportComposer:
                     validators=validators or [],
                     manual_messages=manual_messages,
                     subject=subject_claims(section, bundle),
+                    about=request.about if request.shown is not None else None,
                 ),
                 wait,
                 prompt_size,
@@ -3216,6 +3291,7 @@ class ReportComposer:
         validators: list[Validator] | None = None,
         manual_messages: list[BaseMessage] | None = None,
         subject: Sequence[str] = (),
+        about: Callable[[str, int], str] | None = None,
     ) -> BaseModel | None:
         """One section's answer: the structured path, else the manual parse.
 
@@ -3231,6 +3307,9 @@ class ReportComposer:
         shown: an answer empty beside them (``{}``, null or empty in every field, the
         section declined) is asked about once, on either path. An empty answer to that
         question stands, and so does the first where none that can be read comes.
+
+        ``about`` says what a correction's question names and a selected request did not
+        hold whole (:meth:`_Request.about`); it stands before the question.
         """
         # Skipped outright on endpoints where structured output does not work
         # — see ``structured_output_supported``. The per-section timeout below
@@ -3408,6 +3487,8 @@ class ReportComposer:
                 last[:] = [turns, given]
                 held_to[:] = [None, ""]
                 return given
+            if about is not None and len(turns) > len(messages):
+                turns = _with_what_is_asked(turns, about)
             slot = object()
             bound, why = self._call_limit(turns, slot=slot)
             if bound is not None:
@@ -4047,6 +4128,20 @@ class ReportComposer:
             record.effects.append(("flagged", list(violations), asked))
             return
         record_flagged_statements(getattr(self, "_report", None), violations, asked=asked)
+
+
+def _with_what_is_asked(
+    turns: Sequence[BaseMessage], about: Callable[[str, int], str]
+) -> list[BaseMessage]:
+    """``turns`` with what their last one, a correction's question, names in front of it."""
+    question = turns[-1]
+    if not isinstance(question.content, str):
+        return list(turns)
+    said = about(question.content, sum(len(_message_text(turn)) for turn in turns))
+    if not said:
+        return list(turns)
+    content = f"{said}\n\n{question.content}"
+    return [*turns[:-1], question.model_copy(update={"content": content})]
 
 
 def _mark_keys(violations: Sequence[Violation], *, asked: bool) -> list[tuple[str, str, str, bool]]:

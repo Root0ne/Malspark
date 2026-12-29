@@ -421,7 +421,10 @@ Two producers use it:
   The request says that it holds a part of the material. An answer, a claim or a line
   of the facts that is not shown is named or counted at its place, with the entry it
   stands in. The checks read the section's whole material, whatever the request shows of
-  it. The choice is the same for the same material and takes time linear in its length.
+  it. `read_evidence` opens an entry by its id and a claim by its label. A correction that
+  names a claim or an entry the request does not hold whole carries it, an entry by its
+  rows nearest to the question, at most 20,000 characters in all. The choice is the same
+  for the same material and takes time linear in its length.
   A section whose rules, facts and names alone exceed what
   the window leaves records a degradation naming it. A text the platform shortens
   before showing it — a claim's stored evidence,

@@ -134,7 +134,8 @@ class Elsewhere:
 
 @dataclass(frozen=True)
 class Material:
-    """What a section would be shown whole. ``standing`` is the text every request holds."""
+    """What a section would be shown whole. ``standing`` is the text every request holds, and
+    ``asked`` a question about the material: what it names counts as what a claim states."""
 
     claims: Sequence[Claim] = ()
     answers: Sequence[Answer] = ()
@@ -142,6 +143,7 @@ class Material:
     facts: Sequence[str] = ()
     elsewhere: Sequence[Elsewhere] = ()
     standing: str = ""
+    asked: str = ""
 
     @property
     def long_facts(self) -> list[int]:
@@ -643,14 +645,15 @@ def _pooled(
     }
     claimed = set(stated)
     cited: Counter[str] = Counter()
-    for claim in claims:
+    asked = [Claim("", material.asked, material.asked)] if material.asked else []
+    for claim in (*claims, *asked):
         told = _told(claim.line)
         claimed |= told
         cited.update({value for value in told if value.startswith(("ev_", "0x"))})
     shown = set(stated)
     for line in (*out.claims, *out.openings):
         shown |= _told(line)
-    quoted = _Quoted(claims)
+    quoted = _Quoted([*claims, *asked])
 
     def _weight(value: str) -> float:
         if value.startswith("p:"):
