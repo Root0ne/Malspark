@@ -208,13 +208,27 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     bases = tuple(found.image_bases)
     read = limitation_facts(report, entries, found.answered, bases, found.redone)
     unread = {one_spelling(callee.address, bases) for callee in found.unread}
-    listed = {routine.address: list(routine.listed_in) for routine in found.listed}
-    # A question about a routine is not answered by a part of its code.
-    in_part = {routine.address for routine in found.listed if routine.in_part}
-    whole = {address: ids for address, ids in listed.items() if address not in in_part}
     code = own_code_of_ledger(entries)
     own_unread = [function.address for function in code.unread()]
     own_in_part = [function.address for function in code.read_in_part()]
+    # A routine of the program's own code is listed, in part or not at all by one reading.
+    of = (
+        {routine.address: code.start_of(routine.address) for routine in found.listed}
+        if code
+        else {}
+    )
+    listed = {
+        routine.address: list(routine.listed_in)
+        for routine in found.listed
+        if of.get(routine.address) not in own_unread
+    }
+    # A question about a routine is not answered by a part of its code.
+    in_part = {
+        routine.address
+        for routine in found.listed
+        if routine.address in listed and (routine.in_part or of.get(routine.address) in own_in_part)
+    }
+    whole = {address: ids for address, ids in listed.items() if address not in in_part}
     return LimitationInventory(
         entries=len(entries),
         trimmed=_count(evidence.get("trimmed")) or 0,
