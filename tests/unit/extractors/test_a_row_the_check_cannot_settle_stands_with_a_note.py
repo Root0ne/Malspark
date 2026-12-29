@@ -508,6 +508,35 @@ class TestASmallChangeInTheCopy:
         other = _check(entry, f'{{{flag}, "name": "C:\\Windows\\c.exe"}}')
         assert other == RowCheck("", False, ROW_NOT_FOUND)
 
+    @pytest.mark.parametrize("path", ["C:\\\\Windows\\\\a.exe", "C:\\Windows\\a.exe"])
+    @pytest.mark.parametrize(
+        ("copied", "found"),
+        [
+            ('"success": false, "exit_code": 1', True),
+            ('"success": FALSE', True),
+            ('"exit_code": 1.0', True),
+            ('"unknown": true', True),
+            ('"success": true', False),
+            ('"exit_code": 0', False),
+        ],
+    )
+    def test_a_flag_the_record_states_otherwise_is_no_copy_of_it(
+        self, path: str, copied: str, found: bool
+    ) -> None:
+        row = {"name": "C:\\Windows\\a.exe", "success": False, "exit_code": 1, "pid": 1204}
+        entry = _entry(
+            {"processes": [row, {"name": "b.exe", "success": True}]}, "sandbox_processes"
+        )
+
+        checked = _check(entry, f'{{{copied}, "name": "{path}"}}')
+
+        assert checked == (STANDS if found else RowCheck("", False, ROW_NOT_FOUND))
+
+    def test_a_copy_cut_in_a_number_is_found(self) -> None:
+        entry = _entry({"processes": [{"name": "C:\\a.exe", "pid": 1204}]}, "sandbox_processes")
+
+        assert _check(entry, '{"name": "C:\\a.exe", "pid": 1') == STANDS
+
     def test_two_copies_of_one_text_fold_alike(self) -> None:
         assert folded("caf\u00e9 \U0001f600") == folded("cafe\u0301 \\ud83d\\ude00")
         assert folded("a [...] b") == folded("a ... b") == folded("ab")

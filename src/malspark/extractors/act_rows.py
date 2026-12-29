@@ -130,7 +130,8 @@ def folded(text: str) -> str:
 
 # A field of a JSON object as a quotation writes it, its text whole or cut.
 _FIELD_RE = re.compile(
-    r'"([^"\\\n]{1,80})"\s*+:\s*+(?:"((?:[^"\\]|\\.)*+)|(-?\d[\w.+-]*+|true\b|false\b))', re.DOTALL
+    r'"([^"\\\n]{1,80})"\s*+:\s*+(?:"((?:[^"\\]|\\.)*+)|(-?\d[\w.+-]*+|(?i:true|false)\b))',
+    re.DOTALL,
 )
 
 
@@ -212,6 +213,17 @@ class _Quoted:
                 if not _is_flag(m[3])
             ]
             self.fields = {keys[0]: held for keys, held in self.said}
+            # Its flags by the field each stands in: a record that states another is not
+            # the one copied.
+            self.flags = [
+                (m[1].lower(), _flag(m[3])) for m in _FIELD_RE.finditer(text) if _is_flag(m[3])
+            ]
+        else:
+            self.flags = [
+                (key, _flag(held)) for key, held in _fields_of(self.fields) if _is_flag(held)
+            ]
+        # A copy that ends in a digit may have been cut in a longer number.
+        self.last_digit = text[-1:] if text[-1:].isdigit() else ""
 
     def in_text(self, answer: str, *, pieces: bool = False) -> bool:
         """Whether the folded ``answer`` holds the row whole, or its ``pieces`` in their order."""
@@ -250,7 +262,8 @@ class _Quoted:
 
         A copy may give the fields in another order, leave some out or cut a
         long one: a short text stands as it is, a longer one also inside its
-        field. Linear in ``data``.
+        field. A record that gives a flag of the row's another value is not the
+        one copied (:meth:`_contradicted`). Linear in ``data``.
         """
         asked = self._asked
         if not asked or len(asked[0]) < LEAST_ROW_CHARS:
@@ -260,7 +273,28 @@ class _Quoted:
                 t in held or (len(t) >= LEAST_ROW_CHARS and any(t in text for text in held))
                 for t in asked
             )
-            for held in _records(data)
+            and not (self.flags and self._contradicted(fields))
+            for held, fields in _records(data)
+        )
+
+    def _contradicted(self, fields: Sequence[tuple[str, Any]]) -> bool:
+        """Whether a record's ``fields`` hold a flag's field and never with its value."""
+        stated: dict[str, list[Any]] = {}
+        for key, held in fields:
+            stated.setdefault(key, []).append(held)
+        return any(
+            key in stated
+            and not any(
+                _flag(held) == flag
+                or (
+                    flag == self.last_digit
+                    and len(text := str(held)) > 1
+                    and text.isdigit()
+                    and text.startswith(flag)
+                )
+                for held in stated[key]
+            )
+            for key, flag in self.flags
         )
 
     def states(self, events: Iterable[str]) -> bool:
@@ -312,15 +346,35 @@ class _Quoted:
         )
 
 
-def _is_flag(bare: str | None) -> bool:
-    """Whether a bare value of a copied field is a yes, a no, a nought or a one, which no
-    record is compared by (:func:`_leaves`, :func:`_records`)."""
-    if bare is None:
-        return False
+def _flag(held: Any) -> str:
+    """A yes, a no, a nought or a one as two copies of a record are compared, else ``""``."""
+    said = str(held).strip().lower()
+    if said in ("true", "false"):
+        return "1" if said == "true" else "0"
     try:
-        return float(bare) in (0, 1)
+        value = float(said)
     except ValueError:
-        return bare in ("true", "false")
+        return ""
+    return str(int(value)) if value in (0, 1) else ""
+
+
+def _is_flag(held: Any) -> bool:
+    """Whether the bare value of a field is a yes, a no, a nought or a one, which is not
+    looked for among a record's texts (:func:`_leaves`, :func:`_records`)."""
+    return bool(_flag(held))
+
+
+def _fields_of(value: Any) -> Iterator[tuple[str, Any]]:
+    """Each value ``value`` holds that is no text, with the lower-cased key it stands under."""
+    waiting: list[tuple[str, Any]] = [("", value)]
+    while waiting:
+        key, node = waiting.pop()
+        if isinstance(node, Mapping):
+            waiting.extend((str(k).lower(), held) for k, held in node.items())
+        elif isinstance(node, list | tuple):
+            waiting.extend((key, held) for held in node)
+        elif not isinstance(node, str):
+            yield key, node
 
 
 def _pieces(text: str) -> list[str]:
@@ -328,8 +382,9 @@ def _pieces(text: str) -> list[str]:
     return [p for part in _CUT_RE.split(text) if len(p := folded(part)) >= LEAST_ROW_CHARS]
 
 
-def _records(data: Any) -> Iterator[set[str]]:
-    """The texts, folded, of each record ``data`` lists, the records it holds itself aside."""
+def _records(data: Any) -> Iterator[tuple[set[str], list[tuple[str, Any]]]]:
+    """The texts, folded, of each record ``data`` lists, the records it holds itself aside,
+    and its fields: each value with the lower-cased key it stands under."""
     waiting = [data]
     while waiting:
         node = waiting.pop()
@@ -338,26 +393,29 @@ def _records(data: Any) -> Iterator[set[str]]:
             continue
         if not isinstance(node, Mapping):
             if node not in (None, "", True, False):
-                yield {folded(str(node))}
+                yield {folded(str(node))}, []
             continue
         if node and all(isinstance(held, Mapping) for held in node.values()):
             # Records listed under their ids.
             waiting.extend(node.values())
             continue
         own: set[str] = set()
-        inner = list(node.values())
+        fields: list[tuple[str, Any]] = []
+        inner = [(str(key).lower(), held) for key, held in node.items()]
         while inner:
-            held = inner.pop()
+            key, held = inner.pop()
             if isinstance(held, Mapping):
-                inner.extend(held.values())
+                inner.extend((str(k).lower(), one) for k, one in held.items())
             elif isinstance(held, list | tuple):
                 if any(isinstance(row, Mapping) for row in held):
                     waiting.append(held)
                 else:
-                    inner.extend(held)
-            elif held not in (None, "", True, False):
-                own.add(folded(str(held)))
-        yield own
+                    inner.extend((key, one) for one in held)
+            else:
+                fields.append((key, held))
+                if held not in (None, "", True, False):
+                    own.add(folded(str(held)))
+        yield own, fields
 
 
 # ---------------------------------------------------------------------------
