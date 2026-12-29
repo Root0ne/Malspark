@@ -200,9 +200,14 @@ def _strings(value: Any) -> Iterator[str]:
         yield from _strings(value.model_dump(mode="json"))
 
 
+def body_texts(report: MalwareReport) -> list[str]:
+    """What the report models wrote, field by field."""
+    return [text for name in BODY_FIELDS for text in _strings(getattr(report, name, None))]
+
+
 def body_text(report: MalwareReport) -> str:
     """What the report models wrote, as one text."""
-    return "\n".join(text for name in BODY_FIELDS for text in _strings(getattr(report, name, None)))
+    return "\n".join(body_texts(report))
 
 
 def _address(digits: str) -> int:

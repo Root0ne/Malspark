@@ -19,14 +19,18 @@ from malspark.schemas.evidence import ENTRY_ID_RE
 
 # Where one entry's part of a line begins: a quotation ends before it.
 _CITED_RE = re.compile(r"\[(?=\s{0,8}" + ENTRY_ID_RE.pattern + r")", ENTRY_ID_RE.flags)
-_MARK_RE = re.compile(r"[\"“”`]")
+# A mark, but none that is a character literal of quoted code: c == '"', '\"'.
+_NO_CHARACTER = r"(?:(?<!')(?<!'\\)|(?!.'))"
+_MARK_RE = re.compile(_NO_CHARACTER + r"[\"“”`]")
+_STRAIGHT_RE = re.compile(_NO_CHARACTER + r'"')
+_BACKTICK_RE = re.compile(_NO_CHARACTER + r"`")
 # What stands before a mark that opens, beside white space and the text's start.
 _BEFORE_AN_OPENING = frozenset("([{<=,;:|")
 # What follows a mark that closes: its sentence's punctuation and then white
 # space or the part's end, or a dash.
 _ENDS_RE = re.compile(r"[.,;:!?)\]}>*…]*+(?:\s|\Z)|[—–]")
-# The prefix of a string literal, a word of its own right before the mark: L"Load".
-_LITERAL_RE = re.compile(r"(?<![^\W_])(?<![\"\\])(?:u8|[LuU])?R?\Z")
+# The prefix of a string literal, a word of its own right before the mark: L"Load", f"{x}".
+_LITERAL_RE = re.compile(r"(?<![^\W_])(?<![\"\\])(?:(?:u8|[LuU])?R?|(?i:f|b|r|fr|rf|br|rb))\Z")
 # What stands after an argument, an element or a value of a line of code.
 _AFTER_A_LITERAL = frozenset(",;)]}")
 
@@ -46,10 +50,16 @@ def _opens(text: str, at: int, begin: int, end: int, open_marks: list[int]) -> b
         return leads or after.isalnum() or not (before.isalnum() or after.isspace())
     if len(open_marks) > 1 and after in _AFTER_A_LITERAL:
         return False
-    prefixed = before.isalnum() and _LITERAL_RE.search(text[max(begin, at - 4) : at]) is not None
+    # No literal begins inside another: in "a b"" the b is a word.
+    prefixed = (
+        len(open_marks) == 1
+        and before.isalnum()
+        and _LITERAL_RE.search(text[max(begin, at - 4) : at]) is not None
+    )
     if _ENDS_RE.match(text, at + 1, end):
-        closes = text.find('"', at + 1, end) + 1 if prefixed or before in "([{," else 0
-        return 0 < closes < end and text[closes] in _AFTER_A_LITERAL
+        closes = _STRAIGHT_RE.search(text, at + 1, end) if prefixed or before in "([{," else None
+        at_end = closes.end() if closes is not None else end
+        return at_end < end and text[at_end] in _AFTER_A_LITERAL
     if leads or prefixed or after.isalnum():
         return True
     # A quotation that begins with one of its own: ""%s" -k".
@@ -68,11 +78,11 @@ def _in_a_part(text: str, begin: int, end: int) -> list[tuple[int, int]]:
         if at < past or (straight and mark != '"'):
             continue
         if mark == "`":
-            closes = text.find("`", at + 1, end)
-            if closes < 0:
+            closes = _BACKTICK_RE.search(text, at + 1, end)
+            if closes is None:
                 # A lone backtick is no cut quotation, and none follows it.
                 continue
-            past = closes + 1
+            past = closes.end()
             pairs.append((at, past))
         elif mark == "“":
             curly.append(at)

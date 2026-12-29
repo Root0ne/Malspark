@@ -4,8 +4,8 @@ A rule match says a pattern was found, not that the program does what the rule
 is called. What is held here, for every engine whose rows a rule table holds:
 
 * a rule a kept finding or the body states without denying it, and one behind a
-  published technique, is named; every other matched rule is counted, one a
-  sentence certainly only repeats the match of among them;
+  published technique, is named; every other matched rule is counted, among them
+  one whose paragraphs, items and cells hold nothing but reports and denials of matches;
 * a rule a finding names only to deny it is counted, whatever its row asserts;
 * the words say what a match is and call nothing a capability;
 * the table of the rule hits keeps every row, and says which claims doubt or deny it.
@@ -27,7 +27,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.renderers import MarkdownRenderer
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
-from malspark.reporting.reported_matches import only_reported
+from malspark.reporting.reported_matches import MatchReader
 from malspark.reporting.rule_matches_said import WHAT_A_MATCH_IS, engine_matches
 from tests.linear_cost import assert_scales_grown
 
@@ -135,6 +135,10 @@ def test_a_rule_a_finding_only_denies_is_counted() -> None:
     assert _named(repeated)["Matcher"] == ((), 5)
 
 
+REPEATED = "Matcher reports open remote shell at 0x4760."
+SHELL = ("open remote shell",)
+
+
 @pytest.mark.parametrize(
     "said",
     [
@@ -142,15 +146,25 @@ def test_a_rule_a_finding_only_denies_is_counted() -> None:
         "The rule Open Remote Shell matched at 0x4760.",
         "Matcher labels a routine as 'open remote shell' (T1059.003) at 0x4760;",
         "The Matcher rule 'open remote shell' is recorded under T1059.003 [ev_0008].",
-        "Command shell [T1059.003]: a rule matcher reports open remote shell at 0x4760.",
-        "The file imports GetProcAddress, and Matcher matches 'open remote shell'.",
         "Matcher reports list files at 0x4010, contain loop at 0x4020, and open remote shell.",
         "T1059.003 matches are open remote shell at 0x4760 and 0x4770.",
+        "Matcher reports 5 rules. The rule open remote shell matched at 0x4760\nand 0x4770.",
+        # A denial or a doubt of the match beside it.
+        f"{REPEATED} The open remote shell match is not supported by the code.",
+        f"{REPEATED[:-1]}; the 'open remote shell' match is unsupported.",
+        "Matcher's open remote shell match is argument parsing, not a shell. " + REPEATED,
+        # What stands in another paragraph, item or cell, or under another heading.
+        f"The program is a console tool.\n\n{REPEATED}\n\nIt opens a window.",
+        f"- The program is a console tool.\n- {REPEATED}\n- It opens a window.",
+        f"| {REPEATED} | It opens a window. |",
+        "Matcher reports:\n\n- open remote shell at 0x4760\n- list files",
+        f"## Rule matches\n\n{REPEATED}\n\n## Purpose\n\nIt opens a window.",
+        f"For these reasons:\n\n- It opens a window.\n\n{REPEATED}",
     ],
 )
-def test_a_sentence_that_only_repeats_the_match_states_no_behaviour(said: str) -> None:
-    assert _named(_report([], key=said))["Matcher"] == ((), 5)
-    assert _named(_report([said]))["Matcher"] == ((), 5)
+def test_a_part_that_only_repeats_the_match_states_no_behaviour(said: str) -> None:
+    assert "open remote shell" not in _named(_report([], key=said))["Matcher"][0]
+    assert "open remote shell" not in _named(_report([said]))["Matcher"][0]
 
 
 @pytest.mark.parametrize(
@@ -160,65 +174,67 @@ def test_a_sentence_that_only_repeats_the_match_states_no_behaviour(said: str) -
         "It starts cmd.exe with its handles on a socket (open remote shell at 0x4760).",
         "The handler opens a shell to a remote host: Matcher reports open remote shell at 0x4760.",
         "Matcher's open remote shell at 0x4760 is the routine that starts cmd.exe.",
-    ],
-)
-def test_a_sentence_that_says_what_the_code_does_names_its_rule(said: str) -> None:
-    assert _named(_report([], key=said))["Matcher"] == (("open remote shell",), 4)
-
-
-@pytest.mark.parametrize(
-    "said",
-    [
-        # The writer concludes from the match, before it, after it or in the next sentence.
+        "The file imports GetProcAddress, and Matcher matches 'open remote shell'.",
+        "Command shell [T1059.003]: a rule matcher reports open remote shell at 0x4760.",
         "It is a shell program, as Matcher's open remote shell match shows.",
         "Matcher reports open remote shell at 0x4760, so the program is a backdoor.",
-        "Matcher reports open remote shell at 0x4760, which marks a backdoor.",
-        "Matcher reports open remote shell because the routine starts cmd.exe.",
-        "The rule open remote shell matched at 0x4760, where CreateProcessW starts cmd.exe.",
-        "The rule open remote shell matched at 0x4760 where CreateProcessW starts cmd.exe.",
         "Matcher reports open remote shell at 0x4760, giving the operator a console.",
-        "Matcher reports open remote shell at 0x4760, and this makes it a backdoor.",
         "Matcher reports open remote shell (the routine starts cmd.exe).",
-        "The program takes orders: Matcher reports open remote shell at 0x4760.",
-        "Matcher reports open remote shell at 0x4760. Thus the program is a backdoor.",
-        # What stands beside the match, or right before it, speaks of the same thing.
-        "Shells: the import is CreateProcessW, and the rule open remote shell matches.",
-        "The file imports the shells' calls, and Matcher reports open remote shell.",
-        "The program opens a console. Matcher reports open remote shell at 0x4760.",
         "Matcher's match open remote shell at 0x4760 is the same routine.",
+        "Matcher reports open remote shell and 'a backdoor'.",
+        "Matcher reports open remote shell; the sample has it.",
+        "Matcher reports open remote shell. Бэкдор.",
+        "Open remote shell at 0x4760.",
+        "No shell was seen in the runs. " + REPEATED,
+        *(
+            f"{REPEATED[:-1]}{joint}{more}"
+            for joint in (". ", "; ", ".\n")
+            for more in (
+                "It is the operator's console.",
+                "The match confirms a backdoor.",
+                "Such code gives the operator a console.",
+                "Both point to a backdoor.",
+                "For this reason the file is a backdoor.",
+                "The program is therefore a backdoor.",
+                "The second shows a packer.",
+                "Thus the program is a backdoor.",
+                "Export-table walking is present in the code.",
+                "The routine at 0x4760 calls GetTickCount.",
+            )
+        ),
+        f"The program opens a console. {REPEATED}",
+        # A denial that goes on to say what the code does.
+        f"{REPEATED} The open remote shell match is not supported and opens a console.",
+        f"{REPEATED} The open remote shell match is not supported (the routine is a console).",
+        # What an item, a cell or a paragraph stands under.
+        f"The file is a backdoor for these reasons:\n- {REPEATED}\n- {REPEATED}",
+        f"**For these reasons:**\n\n1. The rule list files matched.\n2. {REPEATED}",
+        f"For these reasons:\n\n{REPEATED}",
+        f"For these reasons:\n\n| {REPEATED} | 0x4760 |",
+        f"## The file is a backdoor\n\n{REPEATED}",
+        f"- It is a backdoor:\n  - {REPEATED}",
+        f"- {REPEATED}\n  - It is the operator's console.",
+        f"- {REPEATED}\n\n  It is the operator's console.",
+        f"- {REPEATED}\nIt is the operator's console.",
+        "| open remote shell | It starts cmd.exe. |",
     ],
 )
-def test_a_match_the_report_may_rest_on_is_named(said: str) -> None:
-    assert _named(_report([], key=said))["Matcher"] == (("open remote shell",), 4)
+def test_a_match_with_anything_beside_it_is_named(said: str) -> None:
+    assert "open remote shell" in _named(_report([], key=said))["Matcher"][0]
+    assert "open remote shell" in _named(_report([said]))["Matcher"][0]
 
 
-@pytest.mark.parametrize(
-    ("rule", "said"),
-    [
-        ("compiled with Go", "It is a Go binary, and Matcher matches 'compiled with Go'."),
-        ("compiled with Go", "Go wrote its symbols, and Matcher reports compiled with Go."),
-        ("registry_run_keys", "The Run key is stored, and the rule registry_run_keys matches."),
-    ],
-)
-def test_a_short_word_and_a_plural_join_a_match_to_what_is_said(rule: str, said: str) -> None:
-    assert only_reported(said, [rule], ["Matcher"]) == set()
-    beside = said.replace("Go binary", "console program").replace("Go wrote", "It wrote")
-    beside = beside.replace("The Run key is", "The path is")
-    assert only_reported(beside, [rule], ["Matcher"]) == {rule}
+def test_one_part_that_says_more_names_the_rule() -> None:
+    more = f"{REPEATED} It is the operator's console."
+    assert _named(_report([REPEATED, more], key=REPEATED))["Matcher"] == (SHELL, 4)
+    assert _named(_report([REPEATED], key=REPEATED))["Matcher"] == ((), 5)
 
 
 def test_a_name_without_its_end_is_still_a_report() -> None:
+    said = "Matcher reports list files, get system information and list files."
     rules = ["get system information on Windows", "list files"]
-    said = "Matcher reports list files, get system information and list files again."
-    assert only_reported(said, ["list files"], ["Matcher"], rules=rules) == set()
-    said = said.replace(" again", "")
-    assert only_reported(said, ["list files"], ["Matcher"], rules=rules) == {"list files"}
-    assert only_reported(said, ["list files"], ["Matcher"]) == set()
-
-
-def test_a_denial_beside_a_repeated_match_rests_nothing_on_it() -> None:
-    said = "No shell was seen in the runs. Matcher reports open remote shell at 0x4760."
-    assert _named(_report([], key=said))["Matcher"] == ((), 5)
+    assert list(MatchReader(rules, ["Matcher"]).parts(said)) == [(said, True)]
+    assert list(MatchReader(rules[1:], ["Matcher"]).parts(said)) == [(said, False)]
 
 
 def test_a_finding_titled_as_the_rule_states_it() -> None:
@@ -226,11 +242,28 @@ def test_a_finding_titled_as_the_rule_states_it() -> None:
 
 
 def test_the_reading_of_a_report_is_linear() -> None:
-    for unit in ("rule ", "Matcher reports list files, ", "and ", "  ", "[(", "a; "):
+    reader = MatchReader(["list files"], ["Matcher"])
+    units = (
+        "rule ",
+        "Matcher reports list files, ",
+        "and ",
+        "  ",
+        "[(",
+        "a; ",
+        "\n- a:",
+        "\n  ",
+        "|",
+    )
+    for unit in (
+        *units,
+        "The list files match is not supported. ",
+        "match is not ",
+        "| list files ",
+    ):
         assert_scales_grown(
             lambda n, unit=unit: unit * n + "list files",
             500,
-            lambda text: only_reported(text, ["list files"], ["Matcher"], before=text),
+            lambda text: list(reader.parts(text)),
         )
 
 

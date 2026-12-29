@@ -60,6 +60,19 @@ SHAPES = {
     '[ev_0002] ""%s" -k "a b""; not seen': "[ev_0002]  ; not seen",
     '[ev_0002]"%s not found"; not seen': "[ev_0002] ; not seen",
     '[ev_0002] "{"a": "not found", "b": ""}", not seen': "[ev_0002]  , not seen",
+    # A mark that is a character literal opens and closes nothing.
+    """[ev_0002] "if (c == '"') return;"; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] "if (c == '\\"') return;"; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] "f('"')"; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] "s+='"';"; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] "g(L'"', '`', "a")"; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] `c == '`'`; it was not seen""": "[ev_0002]  ; it was not seen",
+    """[ev_0002] '"a b"', not seen""": "[ev_0002] ' ', not seen",
+    # The prefixes of other languages' literals, one letter or two.
+    '[ev_0002] "print(f"{x} not found")"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "print(f"; not found")"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "re.match(rb"(a", b)"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "f(Rb"%s", b")")"; not seen': "[ev_0002]  ; not seen",
     # One kind of mark inside another, and a line cut at its end.
     '[ev_0002] "a`n"; not seen in `b`': "[ev_0002]  ; not seen in  ",
     '[ev_0002] `printf("%d` and not seen': "[ev_0002]   and not seen",
@@ -101,6 +114,12 @@ def test_a_label_inside_a_quotation_ends_no_field() -> None:
         "no process was observed",
         "it was not observed. Stop",
         "the event was not recorded",
+        """if (c == '"') return; // not found""",
+        """if (c == '\\"') return; // not found""",
+        """s+='"'; puts("not found");""",
+        'print(f"{x} not found")',
+        'print(rb"{x} was not found")',
+        'print(BR"%s not found", b"")',
     ],
 )
 def test_a_negation_inside_a_quotation_denies_nothing(quoted: str) -> None:
@@ -143,7 +162,7 @@ def test_the_text_of_a_failed_call_is_no_reference_beside_it() -> None:
 
 def test_a_quotation_costs_time_linear_in_its_line() -> None:
     units = ('"a ', 'a" ', '"a [ev_0002] ', '"a\n', '("', "“`", '" ')
-    for unit in (*units, '"";', '(";', 'L", ', "`", '",x'):
+    for unit in (*units, '"";', '(";', 'L", ', "`", '",x', "'\"' ", 'f"; ', "(\"'\"'; "):
         assert_scales_grown(lambda n, unit=unit: unit * n, 2_000, quotations)
 
 

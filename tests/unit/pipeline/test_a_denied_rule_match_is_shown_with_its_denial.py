@@ -381,3 +381,48 @@ def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others(
     assert _said(six.replace(places[5], f"{places[5]}, {places[6]}")) == "reverser claim 1"
     whole = '"Encode data using XOR" is not supported by the code.'
     assert _said(f"{one} {whole}") == _said(f"{whole} {one}") == "reverser claim 1"
+
+
+@pytest.mark.parametrize(
+    ("said", "places"),
+    [
+        ("is not an encoder at 0x1000.", "0x1000"),
+        ("is not an encoder at 0x1000, 0x2000 or in the loop at 0x3000.", "0x1000, 0x2000, 0x3000"),
+        ("is not an encoder at 0x1000 and not at 0x3000.", "0x1000, 0x3000"),
+        ("is not supported by the code (at 0x140002000).", "0x2000"),
+        ("is not an encoder at 0x1000, the one at 0x2000 is.", "0x1000"),
+        ("is not an encoder at 0x1000; the routine at 0x2000 adds two values.", "0x1000"),
+        ("is not an encoder at 0x1000 and is one at 0x2000.", "0x1000"),
+        # No place of the rule's, or one the denial does not stand at.
+        ("is not an encoder at 0x9000.", ""),
+        ("is not an encoder outside 0x1000.", ""),
+        ("is not an encoder, as the routine at 0x1000 shows.", ""),
+        ("is not an encoder at 0x1000, 0x2000, 0x3000 and 0x4000.", ""),
+    ],
+)
+def test_a_place_named_after_the_denial_is_the_one_it_speaks_of(
+    said: str, places: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = [
+        {"rule": "encode data using XOR", "addresses": ["0x1000", "0x2000", "0x3000", "0x4000"]},
+        {"rule": "contain loop", "addresses": ["0x9000"]},
+    ]
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
+    monkeypatch.setattr("malspark.pipeline.validation.image_bases_in", lambda entries: (BASE,))
+    denied = denials_by_rule([], _isr(f'The "encode data using XOR" match {said}'))
+    assert denied == {
+        "encode data using XOR": "reverser claim 1" + (f" (at {places})" if places else "")
+    }
+
+
+def test_a_match_denied_at_one_place_is_not_disputed_at_another() -> None:
+    denied = 'The "encrypt with RC4 stream cipher" match is not a cipher at 0xd8f0.'
+    there = "The code at {} is the RC4 stream cipher."
+    assert not _on(denied, static=there.format("0xe910"))[0].disputed_by
+    assert _on(denied, static=there.format("0xd8f0"))[0].disputed_by
+
+
+@pytest.mark.parametrize("unit", [",a", ", 0x31c00", " at", " and"])
+def test_the_places_after_a_denial_are_read_in_linear_time(unit: str) -> None:
+    denied = 'The "open remote shell" match is not a shell at 0x31c00'
+    assert_scales(lambda n: _isr(denied + unit * n), 2_000, lambda isr: statements_on(RULES, isr))

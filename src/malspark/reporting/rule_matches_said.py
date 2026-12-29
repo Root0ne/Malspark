@@ -3,10 +3,10 @@
 A rule that matched found a pattern, of code, of text or of recorded events; it
 does not say that the program does what the rule is called. The detection
 section names a matched rule only where the report itself stands on it: a kept
-finding or a sentence of the body states it without denying anything (one that
-only repeats that the rule matched states nothing, ``reported_matches``), or a
-published technique is one the rule's row asserts and no such sentence only
-denies the rule. The other matched rules are counted,
+finding or a sentence of the body states it without denying anything (a
+paragraph, an item or a cell that says only which rules matched states nothing,
+``reported_matches``), or a published technique is one the rule's row asserts
+and no such sentence only denies the rule. The other matched rules are counted,
 and the table of the rule hits keeps every row. The rules, their technique ids
 and the engine are read from the stored table of each rule kind
 (``ledger_report.RULE_TABLES``), whichever tool filled it.
@@ -21,7 +21,7 @@ from typing import Any
 
 from malspark.analysis.coverage import states_a_negative
 from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
-from malspark.reporting.claim_coverage import body_text
+from malspark.reporting.claim_coverage import body_texts
 from malspark.reporting.ledger_report import (
     RULE_TABLES,
     TOOL_COLUMN,
@@ -29,7 +29,7 @@ from malspark.reporting.ledger_report import (
     section_key_of_kind,
 )
 from malspark.reporting.models import MalwareReport
-from malspark.reporting.reported_matches import concludes, only_reported
+from malspark.reporting.reported_matches import MatchReader
 
 # Said once above the lines of a detection section that lists matched rules.
 WHAT_A_MATCH_IS = (
@@ -86,37 +86,24 @@ def _stated_and_denied(
     """The rules a kept finding or the body states, and those it names only to deny something.
 
     The first are named in a sentence that denies nothing
-    (``coverage.states_a_negative``) and does more than report the match of one
-    of ``engines`` (``reported_matches.only_reported``), or that a
-    sentence beside it may rest on.
+    (``coverage.states_a_negative``), in a part of the text that says more than
+    which rules of ``engines`` matched (``reported_matches``).
     """
-    wanted, tools = list(names), list(engines)
-    findings, body = "\n".join(_finding_texts(report)), body_text(report)
-    held = names_in(f"{findings}\n{body}", wanted)
+    wanted, texts = list(names), [*_finding_texts(report), *body_texts(report)]
+    held = names_in("\n".join(texts), wanted)
     if not held:
         return set(), set()
+    reader = MatchReader(wanted, engines)
     stated: set[str] = set()
     denied: set[str] = set()
-    for text, a_list_reports in ((findings, False), (body, True)):
-        for line in text.split("\n"):
-            said = sentences_of(line)
-            for sentence, before, after in zip(said, ["", *said], [*said[1:], ""], strict=False):
+    for text in texts:
+        for part, only_matches in reader.parts(text) if names_in(text, held) else ():
+            for sentence in sentences_of(part):
                 named = names_in(sentence, held)
-                if not named:
-                    continue
-                if states_a_negative(sentence):
+                if named and states_a_negative(sentence):
                     denied |= named
-                elif concludes(after):
+                elif not only_matches:
                     stated |= named
-                else:
-                    stated |= named - only_reported(
-                        sentence,
-                        named,
-                        tools,
-                        a_list_reports=a_list_reports,
-                        rules=wanted,
-                        before="" if states_a_negative(before) else before,
-                    )
     return stated, denied - stated
 
 

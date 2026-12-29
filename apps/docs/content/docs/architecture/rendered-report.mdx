@@ -1303,11 +1303,15 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   what the rule is called, and gives one line an engine (any tool that declares
   a rule kind): the matched rules a kept finding or the body states in a sentence
   that denies nothing, and those that assert a published technique, by name; the
-  others as a count. A sentence that certainly only repeats that the rule matched
-  states nothing (`reporting.reported_matches`); in doubt the rule is named. The table of the rule hits in the evidence
+  others as a count. Where every paragraph, list item or table cell that names a
+  rule holds nothing but which rules matched, by which tool, where and with which
+  entry, or a denial of such a match, the rule is counted too
+  (`reporting.reported_matches`). Any other sentence or clause in one of them, or
+  in the heading or the line ending in a colon it stands under, keeps the rule
+  named. The table of the rule hits in the evidence
   bundle holds every row (`reporting.rule_matches_said`), and where a claim in force
   doubts or denies a rule's match, a "Doubted or denied by" column names the claim, with
-  the places it speaks of where they are not all of the rule's
+  the places its denial names where they are not all of the rule's
   (`denied_rule_matches`).
 * **A technique only a rule match stands behind says so.** A published
   technique a deterministic rule asserted and no analyst claimed is marked in
