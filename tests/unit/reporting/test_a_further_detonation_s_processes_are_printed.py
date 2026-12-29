@@ -352,9 +352,9 @@ def test_the_tasks_without_the_arguments_are_counted_apart(kept: str) -> None:
     page, bundle = _both(report)
 
     assert (
-        f"Detonation 2, launched with `{LAUNCH} d2`: the sandbox recorded 4 processes "
-        "(4 in the sample's process tree) in 2 tasks. A task is one run of the file in the "
-        "sandbox; the counts here add up the 2." in page
+        f"Detonation 2, launched with `{LAUNCH} d2`: the sandbox recorded 4 processes in "
+        "2 tasks (4 in the sample's process tree). A task is one run of the file in the sandbox; "
+        "the counts here are sums over these 2." in page
     )
     assert "| `tool.exe` | `tool -full` | 2 |" in page
     assert "tool -bare" not in page
@@ -385,7 +385,7 @@ def test_every_task_without_the_arguments_has_no_table_on_the_page() -> None:
 @pytest.mark.parametrize(
     ("record", "tasks", "said"),
     [
-        ([_record("d2")], FOUR, "The record does not say which of these tasks ran with these"),
+        ([_record("d2")], FOUR, "The record does not say which of these tasks ran the file with"),
         ([], {"t1": ["tool -full"]}, "The record does not say whether the file ran with these"),
         ([], {"": ["tool -full"]}, "The record does not say whether the file ran with these"),
         (
@@ -431,7 +431,7 @@ def test_an_honoured_launch_of_one_task_is_a_launch(
 
     assert f"Detonation 2, launched with `{LAUNCH} d2`: the sandbox recorded 2 processes" in page
     assert f"Launched with `{LAUNCH} d2`" in bundle
-    assert "add up" not in page + bundle
+    assert "sums over" not in page + bundle
 
 
 def test_a_task_the_record_does_not_settle_is_counted_beside_the_others() -> None:

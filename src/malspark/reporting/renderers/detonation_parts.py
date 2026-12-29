@@ -116,13 +116,14 @@ def _not_settled(run: DetonationRun, group: LaunchGroup) -> str:
         return ""
     if run.honoured is False:
         return " The run's record says the sandbox did not use these arguments."
-    which = "which of these tasks ran" if len(group.tasks) > 1 else "whether the file ran"
+    which = "which of these tasks ran the file" if len(group.tasks) > 1 else "whether the file ran"
     return f" The record does not say {which} with these arguments."
 
 
-def _placed_words(group: LaunchGroup) -> str:
-    """The processes of a group, and how many stand on each side the report states."""
-    said = _n(group.processes, "process", "processes")
+def _placed_words(group: LaunchGroup, over: str = "") -> str:
+    """The processes of a group, ``over`` its tasks, and how many stand on each side the report
+    states."""
+    said = f"{_n(group.processes, 'process', 'processes')}{over}"
     sides = [
         f"{sum(image.processes for image in group.on(side)):,} {words}"
         for side, words in SIDES
@@ -253,7 +254,10 @@ def further_detonation_lines(report: MalwareReport, ctx: _Context) -> list[str]:
                     "ran it and with every different command line and how often it was "
                     f"recorded; more than {FEW_VALUES} lines that differ only in "
                     "numbers or paths are one line with two of them."
-                    + (f" {_A_TASK}; the counts add up the tasks named above them." * several)
+                    + (
+                        f" {_A_TASK}; the counts are sums over the tasks named above them."
+                        * several
+                    )
                     + f" Every process is in {_held_in(ids)}.",
                     "",
                 ]
@@ -379,9 +383,9 @@ def actions_lines(report: MalwareReport, ctx: _Context, where: str) -> list[str]
         picked = _picked(kinds, max(1, ACTIONS_SHOWN // len(runs)))
         tasks = len(group.tasks)
         over = f" in {_n(tasks, 'task', 'tasks')}" if tasks else ""
-        added = f" {_A_TASK}; the counts here add up the {tasks:,}." if tasks > 1 else ""
+        added = f" {_A_TASK}; the counts here are sums over these {tasks:,}." if tasks > 1 else ""
         lines.append(
-            f"{opened}: the sandbox recorded {_placed_words(group)}{over}.{added}"
+            f"{opened}: the sandbox recorded {_placed_words(group, over)}.{added}"
             f"{_not_settled(run, group)}"
         )
         if picked:
