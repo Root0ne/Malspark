@@ -166,12 +166,13 @@ def test_the_live_feed_marks_it_and_no_other_call() -> None:
     ]
 
 
-def test_an_agent_s_call_is_a_failed_call_whatever_its_tool_answered() -> None:
-    call = _filed("the box is off", agent="reader")
+@pytest.mark.parametrize("said", ["not run: the box is off", STOPPED_BY_BUDGET + "9 s was spent"])
+def test_an_agent_s_call_is_a_failed_call_whatever_its_tool_answered(said: str) -> None:
+    call = _filed(said, agent="reader")
     assert not step_not_run(call)
     summary = evidence_summary([HELD, call])
     assert summary["failed"] == 1
-    assert [row["error"] for row in summary["failures"]] == ["not run: the box is off"]
+    assert [row["error"] for row in summary["failures"]] == [said]
 
 
 def test_the_run_summary_counts_it_apart_and_every_entry_once() -> None:

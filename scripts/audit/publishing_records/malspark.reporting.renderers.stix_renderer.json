@@ -201,21 +201,24 @@
   },
   {
    "function": "malspark.reporting.renderers.stix_renderer:_evidence_answer",
-   "condition": "every row's publish answer and every judge value's, on every surface that prints or reads it: yes with the evidence reason, or no with each refusing test as its own part and the facts after them; an address the rule takes for no indicator (private, reserved or a value that only reads as one), and a URL whose host is one, is refused as no address this run publishes as an indicator; a listed value's answer gives the listing's test and the judge's keep for a network value, and, as facts, that the judge did not keep any other kind where the judge's indicators were read and none names it, and what the whole-value search found; a row of another source the search found is refused by its own tests with the search's entries and who lists it as facts; a value the run's records only mention, which the judge's indicator names, says as a fact why that keep publishes nothing where no answered question with that fact is recorded: it was raised by the last answer, it was not asked, or none is recorded; a registry row of another source than the file's text that the declared catalogue calls every host's is refused with the catalogue's reason, for a value with the fact that only the data written there can be the sample's; a path or a registry row of the file's text, or a judge's asked as the sweep's, that the catalogue calls every host's is refused with the catalogue's reason, the row it is from, a second source that holds it or that the publish rule's lookup found none and each cited holder, a recovery of it, and a search's finding facts after it",
+   "condition": "every row's publish answer and every judge value's, on every surface that prints or reads it: yes with the evidence reason, or no with each refusing test as its own part and the facts after them; an address the rule takes for no indicator (private, reserved or a value that only reads as one), and a URL whose host is one, is refused as no address this run publishes as an indicator; a listed value's answer gives the listing's test and the judge's keep for a network value, and, as facts, that the judge did not keep any other kind where the judge's indicators were read and none names it, and what the whole-value search found; a row of another source the search found is refused by its own tests with the search's entries and who lists it as facts; a value the run's records only mention, which the judge's indicator names, says as a fact why that keep publishes nothing where no answered question with that fact is recorded: it was raised by the last answer, it was not asked, or none is recorded; a registry row of another source than the file's text that the declared catalogue calls every host's is refused with the catalogue's reason, for a value with the fact that only the data written there can be the sample's; a path or a registry row of the file's text, or a judge's asked as the sweep's, that the catalogue calls every host's is refused with the catalogue's reason, the row it is from, a second source that holds it or that the publish rule's lookup found none and each cited holder, a recovery of it, and a search's finding facts after it; an address the sandbox extracted by itself and the rule refuses is refused with where it was extracted and the one reason after it (_extraction_refusal): the host test, an address the rule takes for no indicator, a host reserved for examples or everybody's, one only a text mentions, a place whose name gives it another role than the sample's own, or a verdict that publishes no indicator",
    "basis": [
     "the row's kind, value, source and reputation",
     "the run's second-source record, recovery and verdict",
     "the sandbox's facts, the judge's keep and who lists or mentions the value",
-    "the report's tool_sightings and tool_queries"
+    "the report's tool_sightings and tool_queries",
+    "the sandbox's own extraction of the value: where it stood, whether it stood alone and the role its place names"
    ],
    "test": [
     "tests/unit/reporting/test_a_listing_s_refusal_says_what_the_search_found.py::TestEveryReaderComposesFromTheParts::test_the_indicator_table_prints_the_composition",
     "tests/unit/reporting/test_a_stated_publish_state_is_not_marked_again.py::TestAListingStateRestatedWordForWord::test_it_states_the_value_s_publish_state",
     "tests/unit/reporting/test_a_location_every_host_has_is_refused_on_every_route.py::TestTheStringSweepRoute::test_a_swept_path_a_second_source_holds_is_refused_by_the_catalogue",
     "tests/unit/reporting/test_an_autorun_is_the_sample_s_and_named_by_its_value.py::TestAValueEveryHostHas::test_it_is_refused_with_its_reason_and_its_data",
-    "tests/unit/reporting/test_whose_traffic_a_value_is_stands_beside_it.py::test_an_address_that_is_no_indicator_is_said_so_in_one_wording"
+    "tests/unit/reporting/test_whose_traffic_a_value_is_stands_beside_it.py::test_an_address_that_is_no_indicator_is_said_so_in_one_wording",
+    "tests/unit/reporting/test_what_a_sandbox_extracted_is_printed_and_published.py::TestTheAddresses::test_none_is_published_under_a_benign_verdict",
+    "tests/unit/reporting/test_what_a_sandbox_extracted_is_printed_and_published.py::TestTheAddresses::test_one_a_text_only_mentions_is_a_row_that_is_not_published"
    ],
-   "text_digest": "8a093c62c00577cf1f89114859714f7b60156d1069060f8dbdf2669e1953ab77"
+   "text_digest": "a618f5a472c9df7fb62b5c0383f46c7f3b8677eeb29749e67453e415d6b0a142"
   },
   {
    "constant": "malspark.reporting.renderers.stix_renderer:QUERY_ANSWERS_APART",

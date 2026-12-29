@@ -71,6 +71,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
     _pack_step_of,
     _step_server_key,
 )
+from malspark.core.platform_sources import PIPELINE_AGENT
 from malspark.core.spend import SpendCeilingStop
 from malspark.llm.context_window import (
     CallAnswer,
@@ -2307,7 +2308,8 @@ def tool_failures(
         # list, which is why this reads the refusal rather than the server.
         if str(getattr(entry, "error", "") or "").startswith(REFUSAL_PREFIX):
             continue
-        if step_not_run(entry) or stopped_by_budget(entry):
+        own = getattr(entry, "agent", None) == PIPELINE_AGENT
+        if step_not_run(entry) or (own and stopped_by_budget(entry)):
             continue
         message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
         if message_chars is not None:

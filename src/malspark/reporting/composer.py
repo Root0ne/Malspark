@@ -1402,13 +1402,17 @@ def _published_indicators(answers: Any) -> str:
 def _part_written(text: str) -> str:
     """``text``, or its first :data:`PUBLISHED_INDICATOR_CHARS` characters at most.
 
-    The cut falls between two words where one ends near there, so that no entry id is cut
-    into another one's.
+    The cut falls between two words where one ends near there, and never inside an entry
+    id, whose head reads as another one's.
     """
     if len(text) <= PUBLISHED_INDICATOR_CHARS:
         return text
     end = text.rfind(" ", PUBLISHED_INDICATOR_CHARS - 40, PUBLISHED_INDICATOR_CHARS + 1)
-    return text[: end if end > 0 else PUBLISHED_INDICATOR_CHARS]
+    if end < 0:
+        cut = PUBLISHED_INDICATOR_CHARS
+        ids = (found.span() for found in ENTRY_ID_RE.finditer(text))
+        end = next((start for start, stop in ids if start < cut < stop), cut)
+    return text[:end]
 
 
 def _quoted_part(part: str, whole: str) -> str:

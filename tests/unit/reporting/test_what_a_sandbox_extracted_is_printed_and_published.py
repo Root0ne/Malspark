@@ -163,6 +163,11 @@ class TestTheTable:
         assert defang(WALLET_SHOP, "url") in bundle
         assert "1 address only a text names" in printed
 
+    def test_the_report_says_before_it_that_no_channel_was_described(self) -> None:
+        printed = _printed(report_of(entry("ev_0003", [NOTE_ITEM])))
+        section = printed[printed.index("No command-and-control channel was described") :]
+        assert 0 < section.index("6.2 Configuration") < section.index("What the sandbox extracted")
+
     def test_the_sentence_on_the_sandbox_counts_what_it_extracted_too(self) -> None:
         report = report_of(entry("ev_0003", [NOTE_ITEM]))
         extracted = "1 item it extracted by itself, stating 3 URLs"

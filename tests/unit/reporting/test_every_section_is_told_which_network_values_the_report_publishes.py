@@ -10,6 +10,8 @@ from __future__ import annotations
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
+
 from malspark.reporting import composer
 from malspark.reporting.composer import (
     NOT_IN_THE_LIST,
@@ -108,6 +110,19 @@ def test_a_reason_cut_short_names_whole_entry_ids_and_the_others_stand_beside_it
     held = ENTRY_ID_RE.findall(written)
     assert held == ids[: len(held)] and len(held) > 25
     assert beside == ", ".join(ids[len(held) :]) + "]"
+
+
+@pytest.mark.parametrize("lead", range(7))
+def test_no_entry_id_is_cut_where_no_word_ends_near_the_bound(lead: int) -> None:
+    ids = [f"ev_{n:04}" for n in range(1, 61)]
+    why = "read:" + "." * lead + "/".join(ids)
+    line = _said(_row("a.example7731.com", f"yes: {why}", "domain", evidence_ids=ids)).splitlines()
+
+    written, _, beside = line[1].partition(" characters) [")
+    held = ENTRY_ID_RE.findall(written)
+    assert "ev_" not in ENTRY_ID_RE.sub("", written)
+    assert held == ids[: len(held)] and len(held) > 30
+    assert beside.startswith(", ".join(ids[len(held) :][:PUBLISHED_INDICATOR_ENTRIES]))
 
 
 def test_past_ten_entries_the_rest_is_counted() -> None:
