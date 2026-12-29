@@ -1342,7 +1342,10 @@ turn, each once, and what the analyst answers stands.
     callee of a routine it had read. Distance alone puts small helpers
     first and leaves out routines the index ties strings and resolved calls
     to.
-- **Open looks** (`isr.open_looks`, `agents/open_looks.py`, `agents/open_looks_turn.py`).
+- **Open looks** (`isr.open_looks`, `agents/open_looks.py`, `agents/open_looks_turn.py`),
+  only with `validation.open_looks` on. It is off by default: no model's answers to the
+  question are measured yet. Off, the question about functions nobody opened is asked as
+  described above, no list is built and nothing is recorded.
   - *What is listed.* What the analyst read and no claim of any analyst
     states, read off the function index, the entries and the claims, with no
     model and no tool call. Four kinds: the texts of the program's own functions
@@ -1392,7 +1395,7 @@ turn, each once, and what the analyst answers stands.
   - *The record.* `run_summary.budget.<agent>.open_looks` keeps each question's
     items with their outcome and reason; the evidence bundle prints the counts and
     every item not closed as a whole (Appendix F), the analyst report nothing.
-- **Values a later wording leaves out** (`isr.value_dropped`).
+- **Values a later wording leaves out** (`isr.value_dropped`), with the same setting on.
   - A retry, a further turn or a revision may write a claim again without a name,
     a path, a host or a quoted text the earlier wording stated. Where the entry
     the claim cited holds the value and no claim of the answer in force states it,

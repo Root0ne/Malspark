@@ -40,10 +40,18 @@ from malspark.agents.open_looks import (
     telling,
 )
 from malspark.agents.open_looks_turn import declined_in, lost_values, quoted_claim
+from malspark.core.config import ValidationConfig, get_settings
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.credential_shapes import prefixed_key
 from tests.linear_cost import assert_scales, peak_bytes
+
+
+@pytest.fixture(autouse=True)
+def _setting_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``validation.open_looks`` is off by default; every test here but the last class has it on."""
+    monkeypatch.setattr(get_settings().validation, "open_looks", True)
+
 
 BASE = 0x400000
 MAIN = BASE + 0x1000
@@ -946,3 +954,44 @@ class TestAValueALaterWordingLeavesOut:
         unread = _block(1, "It reads a file.").replace("CONFIDENCE: 0.8\n", "")
         analyst.turn(unread, 2)
         assert VALUE_DROPPED_CODE in analyst.sent[1] and "lamp.ini" in analyst.sent[1]
+
+
+@pytest.mark.usefixtures("tools")
+class TestTheSettingOff:
+    """Off, which is the default, a turn is the one it was before there was a list."""
+
+    @pytest.fixture(autouse=True)
+    def _off(self, monkeypatch: pytest.MonkeyPatch, _setting_on: None) -> None:
+        monkeypatch.setattr(get_settings().validation, "open_looks", False)
+
+    def test_it_is_off_by_default(self) -> None:
+        assert ValidationConfig().open_looks is False
+
+    def test_the_functions_are_asked_about_alone_and_no_list_is_built(self) -> None:
+        analyst = _Analyst([_block(1, f"{MAIN:#x} reads its options.")], OWN)
+        analyst.pack_entries = [INDEX]
+        with patch("malspark.agents.base_agent.open_looks", side_effect=AssertionError("built")):
+            analyst.turn(FIRST)
+
+        (sent,) = analyst.sent
+        assert UNREAD_CALLEES_CODE in sent
+        assert OPEN_LOOKS_CODE not in sent and OPTION not in sent
+        assert "open_looks" not in analyst._budget_records[-1]
+
+    def test_an_open_text_opens_no_turn_and_a_dropped_value_is_not_asked_for(self) -> None:
+        analyst = _with_a_value_dropped()
+        unread = _block(1, "It reads a file.").replace("CONFIDENCE: 0.8\n", "")
+        analyst._replies = [_block(1, "It reads a file.")]
+        analyst.turn(unread, 2)
+
+        (sent,) = analyst.sent
+        assert VALUE_DROPPED_CODE not in sent and "lamp.ini" not in sent
+        assert all("open_looks" not in row for row in analyst._budget_records)
+
+    def test_a_line_that_declines_is_read_as_any_other_text(self) -> None:
+        analyst = _Analyst(["A: declined: help text\n", FIRST], OWN)
+        analyst.pack_entries = [INDEX]
+
+        analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 2

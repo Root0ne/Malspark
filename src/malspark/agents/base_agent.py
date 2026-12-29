@@ -11744,12 +11744,13 @@ class BaseAnalyst(BudgetMeter, ABC):
 
         # What the analyst read and no claim states, put to it as one list; the
         # question about unread functions is an item of it where it holds more.
-        # Asked in no mode that asks nothing (``agents.open_looks_turn``).
+        # Built only with ``validation.open_looks`` on (off by default), and asked in no
+        # mode that asks nothing (``agents.open_looks_turn``).
         looks = (
             BaseAnalyst._looks_turn(  # type: ignore[arg-type]
                 self, isr, _ledger().own, _code_entries, callees_to_ask, job
             )
-            if feeding and not only_cut
+            if feeding and not only_cut and getattr(cfg_validation, "open_looks", False) is True
             else None
         )
 

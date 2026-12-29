@@ -5,7 +5,9 @@ of: a text of a function it opened, the command lines of a detonation, a call
 into a function nobody read, a gap its own claim names. Each is lost in silence,
 though the entry holds it. This module reads them off what the platform holds
 already (the function index, the entries, the claims) and puts them to the
-analyst as one question with lettered items. Kinds, in the order listed:
+analyst as one question with lettered items. Built only with
+``validation.open_looks`` on, which is off by default: without it the functions
+nobody opened are asked about alone. Kinds, in the order listed:
 
 * **texts** of the program's own functions the analyst opened that no claim of
   any analyst holds, one item for each function, its longest text first. Only

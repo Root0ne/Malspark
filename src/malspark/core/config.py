@@ -4985,6 +4985,12 @@ class ValidationConfig(BaseModel):
     ``alignment_threshold`` — the paper's gate — and an in-scope candidate from
     another tactic beats that score by ``alignment_margin``.
 
+    ``open_looks`` puts to an analyst, in its validation turn, the list of what
+    it read and no claim states, and the values a later wording of its claims
+    left out. It is off: no model's answers to that question are measured yet,
+    and the list can open a turn. Off, the unread functions alone are asked
+    about, nothing is listed and nothing is recorded.
+
     ``index_retry_seconds`` is how long a failed index build is believed before
     another is attempted. A worker used to remember one network blip for its
     whole life, so every later job in it ran without the index; 0 restores that.
@@ -5009,6 +5015,9 @@ class ValidationConfig(BaseModel):
     # What a finding leads to: a correction turn, or a record alone
     # (``pipeline.feedback_mode``).
     feedback: Literal["feed_back", "record_only"] = "feed_back"
+    # Whether an analyst is put what it read and no claim states, and a value a
+    # later wording left out (``agents.open_looks``).
+    open_looks: bool = False
 
 
 # ---------------------------------------------------------------------------
