@@ -219,10 +219,13 @@ def carrying_steps(container: Any, current: str) -> list[Step]:
 def reads_the_sandbox(container: Any, agent: str) -> bool:
     """Whether ``agent`` reads the sandbox: by a tool of the sandbox source, or by its definition.
 
-    An agent already built is read by its tools (an analyst may be handed
-    the sandbox's item query by its class); one not built yet by whether its
-    definition holds the sandbox source. A profile that withholds the
-    sandbox tools reads none.
+    One answer before the agent is built and after: whether its definition
+    holds the sandbox source or its class adds the item query
+    (``composition.reads_the_report``). The tools of an agent already built
+    are read first, for a class that attaches its own. An agent that holds
+    them only for the rest of its own input reads what it was handed, as one
+    handed the whole report does (``sandbox_input.for_the_input``). A profile
+    that withholds the sandbox tools reads none.
     """
     try:
         profile = container.active_profile()
@@ -233,15 +236,27 @@ def reads_the_sandbox(container: Any, agent: str) -> bool:
     cache = getattr(container, "_agent_cache", None)
     built = cache.get(agent) if isinstance(cache, dict) else None
     if built is not None:
+        from malspark.agents.sandbox_input import only_for_the_input
         from malspark.agents.tool_pinning import declared_source_of
 
-        if any(declared_source_of(t) == "sandbox" for t in getattr(built, "tools", None) or ()):
+        if any(
+            declared_source_of(t) == "sandbox" and not only_for_the_input(t)
+            for t in getattr(built, "tools", None) or ()
+        ):
             return True
     try:
         definition = container.config.agents.definitions.get(agent)
     except Exception:  # noqa: BLE001 — no definition read reads nothing
         return False
-    return bool(definition) and any(ref.kind == "sandbox" for ref in definition.tools)
+    if not definition:
+        return False
+    from malspark.agents.composition import reads_the_report
+
+    try:
+        return reads_the_report(container, definition)
+    except Exception as exc:  # noqa: BLE001 — a report that cannot be read is read by no agent
+        logger.warning("Whether %s reads the sandbox could not be told (%s).", agent, exc)
+        return False
 
 
 def later_reading_step(container: Any, current: str) -> str:

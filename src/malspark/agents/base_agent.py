@@ -6770,7 +6770,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         return list(mcp_refs_for(container.config, self.name))
 
     def _definition_sandbox_tools(self) -> list[Any]:
-        """The job's sandbox-report tools, when this definition asks for them.
+        """The job's sandbox-report tools, when this definition asks for them or needs them.
+
+        It needs them where its input is the sandbox report in short form
+        (``composition.holds_sandbox_tools``).
 
         ``ToolRef(kind="sandbox")`` is the one in-process tool source, so there
         is nothing to open and nothing that can hang — the report is already on
@@ -6781,19 +6784,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         container = getattr(self, "_container", None)
         if container is None:
             return []
+        from malspark.agents.composition import _sandbox_tools
+
         definition = container.config.agents.definitions.get(self.name)
-        if definition is None or not any(ref.kind == "sandbox" for ref in definition.tools):
-            return []
-        from malspark.agents.composition import active_profile
-
-        if active_profile(container.config).exclude_sandbox_tools:
-            return []
-        from malspark.agents.prompt_fragments import SANDBOX_FAMILY, stamp_source
-        from malspark.providers.sandbox_tools import sandbox_tools
-
-        return stamp_source(
-            sandbox_tools(container, agent=self.name), SANDBOX_FAMILY, declared="sandbox"
-        )
+        return _sandbox_tools(container, definition, self.name)
 
     def _sandbox_items_tool(self) -> list[Any]:
         """The ``sandbox_items`` tool alone, for an analyst that reads the sandbox's evidence.

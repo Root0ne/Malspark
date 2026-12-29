@@ -260,7 +260,7 @@ class StaticAnalyst(BaseAnalyst):
         provider = self._provider()
         if not provider.capabilities.provides_tools:
             self.logger.info("Static provider '%s' exposes no tools.", provider.id)
-            self.tools = self._attach_registry_tools("static")
+            self.tools = [*self._attach_registry_tools("static"), *self._short_report_tools()]
             return
         try:
             provider.open(self._job_context())
@@ -270,9 +270,12 @@ class StaticAnalyst(BaseAnalyst):
             raise
         # Marked as the provider's, so the prompt names them as such rather
         # than inferring it from the absence of a server key.
-        pool = stamp_source(
-            provider.get_tools(), PROVIDER_FAMILY, declared=provider_source(provider)
-        )
+        pool = [
+            *stamp_source(
+                provider.get_tools(), PROVIDER_FAMILY, declared=provider_source(provider)
+            ),
+            *self._short_report_tools(),
+        ]
         # A tool the provider withholds is said where it is withheld.
         from malspark.providers.base import record_provider_withheld
 
@@ -304,6 +307,18 @@ class StaticAnalyst(BaseAnalyst):
             getattr(getattr(self, "_container", None), "config", None),
         )
         self.logger.info("Static provider '%s': %d tools attached.", provider.id, len(self.tools))
+
+    def _short_report_tools(self) -> list[Any]:
+        """The sandbox-report tools, where this analyst's input is the report in short form."""
+        from malspark.agents.sandbox_input import handed_short
+
+        container = getattr(self, "_container", None)
+        if container is None:
+            return []
+        definition = container.config.agents.definitions.get(self.name)
+        if handed_short(container, definition) is None:
+            return []
+        return self._definition_sandbox_tools()
 
     def _record_provider_degradation(self, provider: Any, exc: BaseException) -> None:
         """Say in the run summary that a degrading provider did not attach, and why.

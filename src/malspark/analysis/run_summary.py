@@ -714,6 +714,10 @@ class TruncationMetrics:
     # ``remedy``). Empty where every input was sized from a window, an
     # operator's figure, or fitted whole.
     input_split_unknown_window: list[dict[str, Any]] = field(default_factory=list)
+    # The sandbox report as each agent that reads all of it was handed it: one
+    # row per agent (``agent``, ``document_chars``, ``handed_chars``,
+    # ``shortened``, the parts given in short form). Empty where no agent was.
+    sandbox_document: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def any_bound_hit(self) -> bool:
@@ -917,6 +921,25 @@ def unknown_window_split_sentence(truncation: Any) -> str:
         f"{chars:,} characters rather than at the room a window leaves."
     )
     return f"{said} To size chunks from the window, {remedy}." if remedy else said
+
+
+def sandbox_short_form_sentence(rows: Any) -> str:
+    """The agents handed the sandbox report in short form, and how much of it; ``""`` for none."""
+    short = [
+        row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and row.get("agent") and row.get("shortened")
+    ]
+    if not short:
+        return ""
+    names = [str(row["agent"]) for row in short]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    whole = max(int(row.get("document_chars", 0) or 0) for row in short)
+    handed = max(int(row.get("handed_chars", 0) or 0) for row in short)
+    return (
+        f"The sandbox report of {whole:,} characters was handed to {listed} in a short form of "
+        f"{handed:,} characters, with the tools that read any row of it whole."
+    )
 
 
 def count_label(count: int, singular: str, plural: str = "") -> str:
@@ -1860,6 +1883,9 @@ class RunSummary:
             split = unknown_window_split_sentence(trunc)
             if split:
                 lines += [split, ""]
+            short = sandbox_short_form_sentence(trunc.sandbox_document)
+            if short:
+                lines += [short, ""]
             # Said only where the two counts could be read against each other
             # and disagree, or where something was actually cut. On a run that
             # hit no bound and counted the same calls twice it is a paragraph
@@ -2101,6 +2127,9 @@ class RunSummary:
             ):
                 if value is not None:
                     result["truncation"][key] = value
+            # Absent where no agent was handed the sandbox report as its input.
+            if t.sandbox_document:
+                result["truncation"]["sandbox_document"] = [dict(row) for row in t.sandbox_document]
 
         return result
 
@@ -2601,6 +2630,9 @@ class RunSummaryBuilder:
                 dict(row)
                 for row in snapshot.get("input_split_unknown_window") or []
                 if isinstance(row, dict)
+            ],
+            sandbox_document=[
+                dict(row) for row in snapshot.get("sandbox_document") or [] if isinstance(row, dict)
             ],
         )
         return self
