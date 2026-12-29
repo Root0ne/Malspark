@@ -319,6 +319,17 @@ def test_a_statement_left_out_takes_its_spaces_with_it() -> None:
         ("1. One. Two.", ["1."], "1. One. Two."),
         ("One \u2028- two. Three.", ["Three."], "One \u2028- two."),
         ("It has:\n- One.\n- Two.", ["- One.", "- Two."], "It has:\n"),
+        # So it does for the sentences of an item's later paragraphs.
+        ("- Zero.\n- One.\n\n  Two.", ["- One."], "- Zero.\n- Two."),
+        ("1. One.\n\n   Two. Three.\n2. Four.", ["One.", "Two."], "1. Three.\n2. Four."),
+        ("- One.\n\n  Two.\n\n\tThree.\n- Four.", ["- One.", "Two."], "- Three.\n- Four."),
+        ("- One.\n\n  Two.\n- Three.", ["- One.", "Two."], "- Three."),
+        ("- One.\n\n  Two.\n- Three.", ["Two."], "- One.\n\n\n- Three."),
+        ("- One.\n  - Two.\n\n  Three.", ["- One."], "- - Two.\n\n  Three."),
+        ("- One.\n  - Two.\n\n  Three.", ["- Two."], "- One.\n\n  Three."),
+        ("- One.\n  - Two.\n\n  Three.", ["- One.", "- Two."], "- Three."),
+        # A line that is not written further in is no part of the item.
+        ("- One.\n\nTwo.\n\n  Three.", ["- One."], "\nTwo.\n\n  Three."),
         # A table's row goes whole, line and all.
         ("| a |\n| - |\n| b. c |\n| d |", ["| b. c |"], "| a |\n| - |\n| d |"),
         ("| a |\n| b. c |\nText.", ["| b. c |"], "| a |\nText."),
@@ -386,6 +397,8 @@ def test_ten_thousand_sentences_cost_what_their_number_costs() -> None:
         "x. | ",
         "\n| a. b |",
         "\n- a. b.",
+        "\n- a.\n\n  b.",
+        "\n - a.\n  - b.\n\n  c.",
         '"',
         "`",
         "[ev_0001",

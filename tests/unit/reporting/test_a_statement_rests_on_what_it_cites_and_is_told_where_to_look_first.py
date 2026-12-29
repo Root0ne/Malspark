@@ -23,7 +23,10 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.statement_entries import (
+    FOUND_NOTHING,
+    ITS_CALL_FAILED,
     ITS_OBJECT,
+    ITS_OWN_CALL,
     ITSELF,
     NOTHING_YET,
     Grounds,
@@ -144,10 +147,32 @@ def test_an_entry_in_another_paragraph_is_no_place_to_look() -> None:
 
 
 @pytest.mark.parametrize("answer", ["", "[]", "{}", {"rows": []}])
-def test_an_answer_that_failed_or_is_empty_is_no_place_to_look(answer: Any) -> None:
-    failed = _entry(1, CALLS, ok=False, error="it failed on OpenThing and ReadThing")
-    assert _places(_rests(READ, failed, OTHER)) == []
-    assert _places(_rests(READ, _entry(1, answer), OTHER)) == []
+def test_an_answer_that_failed_or_is_empty_is_looked_in_last_and_says_why(answer: Any) -> None:
+    body = READ.replace("[ev_0001]", "[ev_0001, ev_0003, ev_0002]")
+    failed = _entry(1, CALLS, ok=False, error="it failed on OpenThing")
+    said = _rests(body, failed, OTHER, _entry(3, {"names": ["ReadThing"]}))
+    assert _places(said) == ["ev_0003", "ev_0001"]
+    assert [place.after for place in said.look_first] == ["", ITS_CALL_FAILED]
+    assert said.look_first[1].lines().startswith("ev_0001: its call failed; holds")
+    # The one that answered and holds none of it is counted.
+    assert said.hold_none == 1
+    empty = _rests(body, _entry(1, answer), OTHER, _entry(3, {"names": ["ReadThing"]}))
+    assert _places(empty) == ["ev_0003", "ev_0001"]
+    assert empty.look_first[1] == PlaceToLook("ev_0001", after=FOUND_NOTHING)
+    assert empty.look_first[1].lines() == "ev_0001: it found nothing"
+
+
+def test_a_statement_without_a_value_may_rest_on_an_empty_answer() -> None:
+    said = _rests("It ran [ev_0001, ev_0002]. It opens no store.", _entry(1, "[]"), OTHER)
+    assert (_places(said), said.hold_none) == (["ev_0001"], 1)
+
+
+def test_the_read_of_the_very_thing_it_speaks_of_is_a_place_to_look() -> None:
+    read = _entry(1, {"text": "a listing"}, args={"at": "0x4021"})
+    said = _rests("It runs [ev_0001]. The function 0x4021 waits.", read, OTHER)
+    (place,) = said.look_first
+    assert (place.after, place.holds, place.asked_for) == (ITS_OWN_CALL, (), ("0x4021",))
+    assert place.lines() == 'ev_0001: its own call names "0x4021", so it may only repeat it'
 
 
 @pytest.mark.parametrize(
@@ -159,13 +184,16 @@ def test_an_answer_that_failed_or_is_empty_is_no_place_to_look(answer: Any) -> N
         ["HKLM\\Software\\Thing\\Run", "HKCU\\Software\\Thing"],
     ],
 )
-def test_what_an_entry_s_own_call_asked_for_is_no_reason_to_look(names: list[str]) -> None:
+def test_what_an_entry_s_own_call_asked_for_is_never_said_to_be_held(names: list[str]) -> None:
     body = f"It opens the store [ev_0001]. It touches `{names[0]}` and `{names[1]}`."
     rows = [{"name": "unrelated"}]
     asked = _entry(1, {"names": names, "rows": rows}, args={"names": names})
-    assert _places(_rests(body, asked, OTHER)) == []
-    # The same answer to a call that names neither is one.
-    assert _places(_rests(body, _entry(1, {"names": names, "rows": rows}), OTHER)) == ["ev_0001"]
+    (place,) = _rests(body, asked, OTHER).look_first
+    assert (place.after, place.holds) == (ITS_OWN_CALL, ())
+    assert set(place.asked_for) == set(names)
+    # The same answer to a call that names neither holds them.
+    (place,) = _rests(body, _entry(1, {"names": names, "rows": rows}), OTHER).look_first
+    assert (place.after, set(place.holds), place.asked_for) == ("", set(names), ())
 
 
 def test_a_read_of_another_detonation_than_the_statement_names_comes_last_and_says_so() -> None:

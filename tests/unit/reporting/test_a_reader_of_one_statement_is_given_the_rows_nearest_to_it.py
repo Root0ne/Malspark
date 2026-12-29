@@ -157,6 +157,42 @@ def test_a_row_is_shown_with_the_place_it_stands_at() -> None:
     assert "ev_0009" not in row.text and "\n" not in row.text and len(row.text) < 1_500
 
 
+def _shown_rows(answer: Any, text: str = "It calls Thing50.") -> list[str]:
+    """The rows shown of one entry nothing names."""
+    return [row.text for row in _run(_entry(1, answer)).beside(_statement(text)).found]
+
+
+@pytest.mark.parametrize("at", ["", "answer"])
+def test_a_plain_field_never_loses_its_key(at: str) -> None:
+    names = ", ".join(f"Thing{n}" for n in range(60))
+    fields = {"note": "n" * 400, "found": "AThing", "count": 3, "not_found": names, "end": "z"}
+    (row, *_) = _shown_rows({at: fields} if at else fields)
+    place = f"{at} > not_found" if at else "not_found"
+    assert row.startswith(f'"{place}": "Thing0, ') and "Thing50" in row
+    # The short ones between two long ones stand together, whole and each with its key.
+    (row, *_) = _shown_rows({at: fields} if at else fields, "It found AThing.")
+    assert row.removeprefix(f'"{at}": ') == '"{\\"found\\": \\"AThing\\", \\"count\\": 3}"'
+
+
+def test_every_piece_of_a_field_longer_than_a_row_bears_its_key() -> None:
+    lines = "\n".join(f"Thing{n} is absent" for n in range(25, 55))
+    listed = {"note": "n" * 400, "not_found": [f"Thing{n} " + "x" * 700 for n in range(60)]}
+    for answer in ({"note": "n" * 400, "not_found": lines}, listed):
+        (row, *_) = _shown_rows(answer)
+        assert row.startswith('"not_found') and "Thing50 " in row
+
+
+def test_a_field_whose_key_is_hostile_keeps_it_and_loses_nothing() -> None:
+    key = "Thing50 [ev_0009]\n" + "k" * 5_000 + " Thing51"
+    answer = {"note": "n" * 400, key: "Thing52", "": "Thing53 " + "y" * 350, "d": "Thing54"}
+    for name in ("Thing50", "Thing51", "Thing52"):
+        (row, *_) = _shown_rows(answer, f"It calls {name}.")
+        assert row.startswith('"Thing50 [ev') and name in row
+        assert "ev_0009" not in row and "\n" not in row and len(row) < 1_500
+    assert _shown_rows(answer, "It calls Thing53.")[0].startswith('"\\"\\"": "Thing53')
+    assert '\\"d\\": \\"Thing54\\"' in _shown_rows(answer, "It calls Thing54.")[0]
+
+
 def test_a_row_of_a_failed_call_says_so() -> None:
     failed = _entry(1, "", ok=False, error="could not read Thing5 in Thing7")
     (row,) = _run(failed).beside(_statement("It calls Thing7.")).found
@@ -175,6 +211,38 @@ def test_the_words_most_rows_hold_are_left_in_a_very_large_run_and_named(
     assert [row.entry for row in bounded.found] == ["ev_0007"]
     assert "common" in bounded.not_looked_for and bounded.held_by == 199
     assert "each standing in 199 or more of the run's 199 rows" in bounded.text()
+
+
+def test_the_entries_named_for_it_are_read_by_every_word_in_a_very_large_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = [{"word": "common", "name": f"Part{n}", "note": "n" * 60} for n in range(300)]
+    run = _run(_entry(1, {"rows": rows}), *(_entry(n, {"word": "common"}) for n in range(2, 90)))
+    monkeypatch.setattr(statement_rows, "_WALKED", 10)
+    given = run.beside(_statement("The common one.", "ev_0001"))
+    assert given.entries[0].text.count("common") > 20
+    assert given.found == () and "common" in given.not_looked_for
+    assert "Not looked for in the other entries" in given.text()
+    # Entries only a claim cites are named for it as well.
+    claim = ClaimInForceRow(
+        agent="a", claim_number=1, claim="A common one.", evidence_ref="ev_0001"
+    )
+    run = _run(_entry(1, {"rows": rows}), claims=[claim])
+    assert run.beside(_statement("The common one.")).entries[0].text.count("common") > 10
+
+
+def test_the_sentence_before_it_never_takes_all_the_room() -> None:
+    rows = [
+        {"name": f"{kind}{n}", "note": "n" * 60} for n in range(150) for kind in ("Alpha", "Zorp")
+    ]
+    rows += [{"name": f"Zorp{n}", "note": "n" * 60} for n in range(150, 400)]
+    run = _run(_entry(1, {"rows": rows}))
+    said = _statement("It writes zorp.", "ev_0001", before="It reads alpha.")
+    (shown,) = run.beside(said).entries
+    assert "Alpha" in shown.text and "Zorp" in shown.text
+    assert "nearest to the statement and the sentence before it" in shown.left_out
+    (shown,) = run.beside(dataclasses.replace(said, before="")).entries
+    assert "Alpha" not in shown.text and shown.left_out.count("nearest to the statement;") == 1
 
 
 def test_an_id_the_run_never_issued_is_said_to_be_unread() -> None:
@@ -275,6 +343,16 @@ def test_the_cost_grows_with_the_statements_and_with_the_ledger() -> None:
         return lambda: [RunRows.of(ledger).beside(one) for one in said[:5]]
 
     assert_ratio(_of(50), _of(200), limit=9)
+
+
+def test_an_object_of_many_plain_fields_costs_what_their_number_costs() -> None:
+    def _of(count: int) -> Any:
+        fields = {f"field{n}": "x " * (150 if n % 3 else 5) for n in range(count)}
+        ledger = EntryTexts.from_ledger([_entry(1, fields)], None)
+        said = _statement("It has field7 x.", "ev_0001", before="It has field9.")
+        return lambda: RunRows.of(ledger).beside(said)
+
+    assert_ratio(_of(2_000), _of(8_000), limit=9)
 
 
 def test_an_entry_of_thirty_megabytes_costs_bounded_time_and_says_where_it_stopped() -> None:

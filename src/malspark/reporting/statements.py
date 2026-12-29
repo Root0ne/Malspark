@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -658,8 +658,9 @@ def _states(said: str, following: str) -> bool:
 def written_back(place: Place, said: Mapping[int, str]) -> str:
     """The text of ``place`` with each statement ``said`` names by its number written anew,
     every character outside them kept. One given as ``""`` is left out with the spaces
-    ``left_out_span`` takes; a list item's marker stays for the sentences left of the item, and
-    goes with the last of them, line and all, as a table's row does (:func:`_lines_left_out`)."""
+    ``left_out_span`` takes; a list item's marker stays for the sentences left of the item, in
+    whichever of its paragraphs, and goes with the last of them, line and all, as a table's row
+    does (:func:`_lines_left_out`)."""
     text = place.text
     statements = statements_in(place)
     lines, marks = _lines_left_out(text, [] if place.whole else statements, said)
@@ -687,46 +688,124 @@ def written_back(place: Place, said: Mapping[int, str]) -> str:
     return "".join(reversed(pieces))
 
 
-def _lines_left_out(
-    text: str, statements: Sequence[Statement], said: Mapping[int, str]
-) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
-    """The list items and table rows ``said`` leaves out whole: the lines to take, under the
-    number (from 0) of the first statement of each, and nothing under its others. And where the
-    marker of every other item ends, under each statement it stands in."""
-    lines: dict[int, tuple[int, int]] = {}
-    marks: dict[int, int] = {}
-    begins = [*_paragraphs(text), len(text)]
+@dataclass
+class _Block:
+    """One paragraph, list item or table row of a text, with the statements that begin in it."""
+
+    begin: int
+    # Where its text begins: after the indentation, and after a list item's marker.
+    text: int
+    body: int
+    members: list[int]
+    row: bool = False
+    # Whether every statement of it that states something is left out.
+    gone: bool = False
+    # The later paragraphs of a list item: those written further in than its marker, up to the
+    # next item beside it or a line that is not.
+    own: list[int] = field(default_factory=list)
+
+    @property
+    def item(self) -> bool:
+        return self.body > self.begin
+
+
+_INDENT = re.compile(r"[ \t]*")
+
+
+def _blocks(text: str, statements: Sequence[Statement], said: Mapping[int, str]) -> list[_Block]:
+    out: list[_Block] = []
+    # The items a line may still belong to, each with the width its marker stands in at.
+    opened: list[tuple[int, _Block]] = []
     first = 0
-    for begin, stop in pairwise(begins):
+    for begin, stop in pairwise([*_paragraphs(text), len(text)]):
         last = first
         while last < len(statements) and statements[last].start < stop:
             last += 1
         members, first = [*range(first, last)], last
-        if members and members[0] and statements[members[0] - 1].end > begin:
-            # A break only this cut knows, inside a sentence, begins no item.
-            continue
-        body = begin
-        while (marker := _LIST_ITEM.match(text, body, stop)) is not None:
-            body = marker.end()
-        if _TABLE_ROW.match(text, begin, stop):
+        indent = _INDENT.match(text, begin, stop)
+        at = indent.end() if indent else begin
+        block = _Block(begin, at, begin, members)
+        # A break only this cut knows, inside a sentence, begins no item.
+        if not (members and members[0] and statements[members[0] - 1].end > begin):
+            while (marker := _LIST_ITEM.match(text, block.body, stop)) is not None:
+                block.body = marker.end()
+            block.row = _TABLE_ROW.match(text, begin, stop) is not None
+        if block.row:
             # Text on the next line is no part of the row.
             row_ends = _line_end(text, begin)
-            members = [at for at in members if statements[at].start < row_ends]
-        elif body == begin:
-            continue
+            block.members = [n for n in members if statements[n].start < row_ends]
         # A marker cut off by itself says nothing and goes with the rest.
-        stating = [at for at in members if statements[at].end > body] or members
-        if stating and all(said.get(statements[at].number) == "" for at in stating):
-            end = statements[members[-1]].end
-            while end < len(text) and text[end] in " \t\r":
-                end += 1
-            end += text[end : end + 1] == "\n"
-            # The first takes the lines, the others nothing at their end.
-            lines.update((at, (end, end)) for at in members[1:])
-            lines[members[0]] = (begin, end)
+        stating = [n for n in block.members if statements[n].end > block.body] or block.members
+        block.gone = bool(stating) and all(_gone(statements[n], said) for n in stating)
+        width = len(text[begin:at].expandtabs(4))
+        while opened and opened[-1][0] >= width:
+            opened.pop()
+        if block.item:
+            opened.append((width, block))
+        elif opened and not block.row:
+            opened[-1][1].own.append(len(out))
+        out.append(block)
+    return out
+
+
+def _lines_left_out(
+    text: str, statements: Sequence[Statement], said: Mapping[int, str]
+) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
+    """The list items and table rows ``said`` leaves out whole: the lines to take, under the
+    number (from 0) of the first statement of each, and nothing under its others. An item of
+    several paragraphs whose first is left out loses only what stands between its marker and the
+    text that stays. And where the marker of every other item ends, under each statement it
+    stands in."""
+    lines: dict[int, tuple[int, int]] = {}
+    marks: dict[int, int] = {}
+    blocks = _blocks(text, statements, said)
+    # The first block from each on that is not left out whole.
+    standing = [len(blocks)] * (len(blocks) + 1)
+    for at in range(len(blocks) - 1, -1, -1):
+        standing[at] = standing[at + 1] if blocks[at].gone else at
+    taken = 0
+    for at, block in enumerate(blocks):
+        if block.begin < taken or not (block.item or block.row):
+            continue
+        if not block.gone:
+            marks.update((n, block.body) for n in block.members if statements[n].start < block.body)
+            continue
+        members = list(block.members)
+        start = block.begin
+        if any(not blocks[n].gone for n in block.own):
+            # The marker stays, before the next text that does.
+            following = blocks[standing[at + 1]]
+            start, taken = block.body, following.text
+            if not (following.item or following.row):
+                taken = next(
+                    (
+                        statements[n].start
+                        for n in following.members
+                        if not _gone(statements[n], said)
+                    ),
+                    taken,
+                )
+            last = members[-1] + 1
+            while last < len(statements) and statements[last].start < taken:
+                members.append(last)
+                last += 1
         else:
-            marks.update((at, body) for at in members if statements[at].start < body)
+            for n, later in enumerate(block.own, at + 1):
+                if n != later:
+                    break
+                members += blocks[later].members
+            taken = statements[members[-1]].end
+            while taken < len(text) and text[taken] in " \t\r":
+                taken += 1
+            taken += text[taken : taken + 1] == "\n"
+        # The first takes the lines, the others nothing at their end.
+        lines.update((n, (taken, taken)) for n in members[1:])
+        lines[members[0]] = (start, taken)
     return lines, marks
+
+
+def _gone(statement: Statement, said: Mapping[int, str]) -> bool:
+    return said.get(statement.number) == ""
 
 
 def by_place(statements: Iterable[Statement]) -> dict[str, list[Statement]]:
