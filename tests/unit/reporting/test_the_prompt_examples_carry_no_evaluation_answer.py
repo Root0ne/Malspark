@@ -179,6 +179,7 @@ from malspark.pipeline.debate_facts import (
     with_ledger_stated,
     with_place_facts,
 )
+from malspark.pipeline.detonation_scope import MEDIATION_SCOPE_NOTE, WRITER_SCOPE_NOTE
 from malspark.pipeline.evidence_summary import summarise
 from malspark.pipeline.exit_branches import exit_branches
 from malspark.pipeline.mediation_models import (
@@ -1775,6 +1776,7 @@ PROMPTS: dict[str, str] = {
         [MEDIATION_ENTRY_CHECK, LIMIT_RULING_QUESTION, LIMIT_RULING_QUESTION_WITHOUT_TOOLS]
     ),
     "a debate's first mediation's question": FIRST_MEDIATION_QUESTION,
+    "the notes on claims older than a detonation": f"{MEDIATION_SCOPE_NOTE} {WRITER_SCOPE_NOTE}",
     "mediator system turn, its closing line and the missing-block note": " ".join(
         [
             MEDIATOR_SYSTEM_HEAD,

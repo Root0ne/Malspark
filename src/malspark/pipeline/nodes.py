@@ -6852,16 +6852,21 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
             # written out, so the debate never shows one as the platform's
             # block. One character for one: every length read of them holds.
             from malspark.pipeline.debate_facts import ShownReport
+            from malspark.pipeline.detonation_scope import answer_mark
             from malspark.pipeline.taken_back import with_claims_taken_back, with_take_out_rule
             from malspark.utils.written_forms import markers_written_out
 
-            def _written(text: Any) -> Any:
+            def _written(peer: str, text: Any) -> Any:
                 # An excerpt keeps the claims it quotes, which head it in the
                 # prompt; a whole report is passed as a plain text, as before.
+                # Either is headed by which of the claims shown a later
+                # detonation reported after (``detonation_scope``).
                 if not isinstance(text, str):
                     return text
-                out = markers_written_out(str(text))
-                if isinstance(text, ShownReport) and text.claims:
+                quoted = text.claims if isinstance(text, ShownReport) else ()
+                mark = answer_mark(kept_isrs.get(peer), quoted or None)
+                out = (f"{mark}\n" if mark else "") + markers_written_out(str(text))
+                if isinstance(text, ShownReport) and quoted:
                     return text.written(out)
                 return out
 
@@ -6876,7 +6881,7 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 agent.safe_revise_isr,
                 data,
                 markers_written_out(own_report) if isinstance(own_report, str) else own_report,
-                {peer: _written(text) for peer, text in peer_reports.items()},
+                {peer: _written(peer, text) for peer, text in peer_reports.items()},
                 # The ledger counts of the lines that name this analyst, and how
                 # a claim in force is taken out.
                 with_take_out_rule(
