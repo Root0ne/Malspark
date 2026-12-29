@@ -299,7 +299,7 @@ def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
     [
         ('"ratio": 1.5', '"ratio": 15', '"ratio": 1.5'),
         ('"entropy": 7.8', '"entropy": 78', "entropy: 7.8"),
-        ('"version": "1.12.3"', '"version": "11.23"', "version 1.12.3"),
+        ('"version": "1.12.3"', '"version": "11.23"', "version: 1.12.3"),
         ('"ip": "192.168.1.1"', '"ip": "192.16.81.1"', '"ip": "192[.]168[.]1[.]1"'),
         ('"exit": -5000', '"exit": 5000', '"exit": -5000'),
         ('"size": ">5000"', '"size": 5000', "size: >5000"),
@@ -341,6 +341,136 @@ def test_a_copied_row_states_the_value_of_its_row(shown: str, wrong: str, right:
 )
 def test_a_rightly_copied_row_stands(row: str, shown: str) -> None:
     assert row_stands(row, shown)
+
+
+@pytest.mark.parametrize(
+    ("shown", "stands", "neighbour"),
+    [
+        # The kind of quotation mark, and a text in none; an empty text is a value.
+        ('"alpha": "beta"', "'alpha': \u201cbeta\u201d", '"alpha": ""'),
+        ('"alpha": "", "b": 1', "alpha: '', b: 1", "alpha: , b: 1"),
+        ('"signature": "", "valid": true', '"signature": "",', '"signature": "valid"'),
+        ('"said": "\\"beta\\" is it"', "said: beta is it", 'said: "" is it'),
+        # White space and line breaks, but the space between two words and before a sign.
+        ("alpha beta\\ngamma", "alpha   beta\n gamma", "alphabeta gamma"),
+        ('"evil.example" of evil org', "evil.example of  evil org", "evil.example of evilorg"),
+        ("from 10 -5 on", "from  10 -5 on", "from 10-5 on"),
+        # An escape written or undone, but one backslash and the letter of a break.
+        ('"at": "C:\\\\Temp\\\\new.exe"', '"at": "C:\\Temp\\new.exe"', "at: C:/Temp/new.exe"),
+        ('"at": "C:\\\\Temp\\\\alpha"', "at: c:\\temp\\al", "at: c:\\nemp\\alpha"),
+        ('"at": "C:\\\\Temp\\\\"', "at: C:\\Temp\\", "at: C:Temp"),
+        ('"run": "\\x5c\\"beta.exe\\x5c\\" now"', '"run": "beta.exe" now', "run: beta/exe now"),
+        ("gr\\u00fcn \\x41lpha", "gr\u00fcn Alpha", "gr\u00fcn Blpha"),
+        # Letter case.
+        ("Alpha Beta", "aLPHA bETA", "Alpha Bett"),
+        # A full stop or a comma at the end.
+        ('"alpha": 1, "b": 2', '"alpha": 1.', '"alpha": 1.5'),
+        ("alpha, beta", "alpha, beta,", "alpha beta"),
+        # A bullet, a number or the label of its entry before it.
+        ("5000 bytes", "* 5000 bytes", "-5000 bytes"),
+        ("alpha: beta", "- alpha: beta", "! alpha: beta"),
+        ("alpha: beta", "1. alpha: beta", "1.alpha: beta"),
+        ("5 bytes read", "1. 5 bytes read", "1.5 bytes read"),
+        ("alpha: beta", "[ev_0001] alpha: beta", "[error] alpha: beta"),
+        ("alpha: beta", "ev_0001: alpha: beta", "not: alpha: beta"),
+        ("alpha: beta", "ENTRY ev_0001: alpha: beta", "ev_0001 alpha: beta"),
+        # A bracket with no other half in the copy, or around it; an empty pair is a value.
+        ('{"alpha": 1, "beta": 2}', '{"beta": 2}', '"beta": {}'),
+        ('"alpha": [1, 2, 3]', '"alpha": [1, 2', '"alpha": [1, 2]'),
+        ('"alpha": ["b.dll"]}', '{"alpha": ["b.dll"]}', '"alpha": []'),
+        # A value a copy closes is the whole of it.
+        ('"alpha": "beta.", "b": 1', '"alpha": "beta"', '"alpha": "bet"'),
+        ('"alpha": "beta gamma"', '"alpha": "beta', '"alpha": "beta"'),
+        # One sign in two spellings, a defanged address, thousands.
+        ("size \u22655000 bytes", "size >= 5000 bytes", "size <= 5000 bytes"),
+        ("at \u22125 degrees", "at -5 degrees", "at 5 degrees"),
+        ("alpha[.]example[.]org", "alpha.example.org", "alphaexample.org"),
+        ('"n": "1,234,567"', '"n": 1234567', '"n": 1.234567'),
+    ],
+)
+def test_a_difference_that_changes_nothing_stands_and_its_neighbour_does_not(
+    shown: str, stands: str, neighbour: str
+) -> None:
+    assert row_stands(shown, shown) and row_stands(stands, shown)
+    assert not row_stands(neighbour, shown)
+
+
+@pytest.mark.parametrize(
+    ("shown", "wrong"),
+    [
+        ("if (x != 0) beta", "if (x == 0) beta"),
+        ("if (x != 0) beta", "if (x 0) beta"),
+        ("if (x != 0) beta", "= 0) beta"),
+        ("size <= 5000", "size >= 5000"),
+        ("<= 5000 bytes", "5000 bytes"),
+        ("\u22655000 bytes", "5000 bytes"),
+        ("x > 5000 bytes", "5000 bytes"),
+        ("+5000 bytes", "5000 bytes"),
+        ("used 50% of it", "used 50 of it"),
+        ("!isDebugged(x)", "isDebugged(x)"),
+        ("alpha & beta", "alpha | beta"),
+        ("alpha && beta", "alpha & beta"),
+        ("alpha = ~beta", "alpha = beta"),
+        ("alpha/beta", "alphabeta"),
+        ("alpha_beta", "alphabeta"),
+        ("evil.example.com", "evilexample.com"),
+        ('"version": "1.12.3"', "version 1.12.3"),
+        # The value of a key.
+        ('"imports": ["a.dll"]', '"imports": []'),
+        ('"imports": ["null.dll"]', '"imports": null'),
+        ('"imports": "null.dll"', '"imports": null'),
+        ('"signed": "true until May"', '"signed": true'),
+        ('"signed": "valid until May"', '"signed": "valid"'),
+        ('"signed": "valid, but revoked"', '"signed": "valid"'),
+        ('"signed": "valid; revoked", "b": 1', '"signed": "valid"'),
+        ('"size": "12kb"', '"size": 12'),
+        ('"error": "timeout"', '"error": ""'),
+        ('"alpha": {"b": 1}', '"alpha": {}'),
+        ('"refs": ["T1"], "ids": ["T2"]', '"refs": "ids"'),
+        ('"alpha": 1, "beta": 2, "c": 3', '"alpha": 1, "c": 3'),
+        ("alpha beta gamma != 0", "alpha ... == ..."),
+        ('"alpha": 1, "beta": [2]', '"alpha": 1 ... []'),
+    ],
+)
+def test_a_mark_of_a_row_stands_in_its_copy(shown: str, wrong: str) -> None:
+    assert row_stands(shown, shown)
+    assert not row_stands(wrong, shown)
+
+
+@pytest.mark.parametrize("label", ["[ev_0001] ", "ev_0001: ", "ENTRY ev_0001: ", "1. ", "- "])
+def test_a_copy_stands_with_a_label_or_a_number_before_it(label: str) -> None:
+    reader = _reader(_entry(1, _listing(400)))
+    said = _statement("It opens Thing7 and no Zorp_9.", "ev_0001")
+    together, (known, *_) = _all(reader, said)
+    (line,) = known.rows.entries[0].counted
+    text = known.rows.entries[0].text
+    row = next(one for one in text.split("\n") if one.startswith('"rows['))
+    for shown in (known, together):
+        assert shown.entry_of_row(label + row) == shown.entry_of_row(label + line) == "ev_0001"
+        assert shown.platform_says(label + line) and not shown.platform_says(label + row)
+    assert row_stands(label + row, text) and row_stands(label + line, text)
+    assert platform_says(label + line, text) and not platform_says(label + row, text)
+
+
+@pytest.mark.parametrize(
+    "name", [".pdata", "./a.sh", "..\\up", "...x_1", "\u2026x_1", ",abc", ";abc", ":8080", "::1"]
+)
+def test_a_platform_line_stands_whatever_mark_a_name_begins_with(name: str) -> None:
+    clause = f"{json.dumps(name)} in no row"
+    begins = "searched by the platform through the whole entry: "
+    for line in (f'{begins}{clause}; "aft" found', f'{begins}"zed" found; {clause}'):
+        for copied in (line, clause, f"{line}.", f"- {line}", f"- {clause}", f"... {clause}"):
+            assert row_stands(copied, line) and platform_says(copied, line), copied
+        assert not row_stands(f"{json.dumps(name[1:] + 'z')} in no row", line)
+    counted = f'counted by the platform over the whole entry, all 9 objects of "a": {clause[:-10]}'
+    for copied in (f'{counted}: "x" in 9', f'{clause[:-10]}: "x" in 9'):
+        assert platform_says(copied, f'{counted}: "x" in 9')
+
+
+def test_a_space_in_a_name_searched_is_part_of_it() -> None:
+    line = 'searched by the platform through the whole entry: "evil org" in no row'
+    assert platform_says('"evil org" in no row', line)
+    assert not row_stands('"evilorg" in no row', line)
 
 
 def test_lines_copied_as_one_are_whole_and_follow_each_other() -> None:
@@ -458,6 +588,13 @@ def test_the_cost_grows_with_the_pieces() -> None:
         ("...", 400_000),
         ("a...", 200_000),
         ("total 12 ", 200_000),
+        ("<=", 200_000),
+        ("!", 200_000),
+        ("[", 200_000),
+        ("abcdef", 200_000),
+        ("' ", 200_000),
+        ("\\n", 200_000),
+        ("a [1] ", 200_000),
     ],
 )
 def test_a_hostile_row_costs_what_its_length_costs(unit: str, count: int) -> None:
@@ -476,6 +613,12 @@ def test_a_hostile_row_costs_what_its_length_costs(unit: str, count: int) -> Non
         'counted by the platform over "',
         'head: "a holds 1; ',
         '\\"; ',
+        "= ",
+        "a11",
+        '"" ',
+        "\\x5c",
+        "\\tab ",
+        "\\\\",
     ],
 )
 def test_a_hostile_text_costs_what_its_length_costs(shown: str) -> None:
@@ -483,6 +626,18 @@ def test_a_hostile_text_costs_what_its_length_costs(shown: str) -> None:
     row = shown * 9 + "!x7"
 
     def _of(text: str) -> Any:
-        return lambda: [row_stands(one, text) for one in (row, '"a": 12', "a found", "1 ... 7ab1")]
+        return lambda: [
+            row_stands(one, text) for one in (row, '"a": 12', "a found", "1 ... 7ab1", "\\nab" * 99)
+        ]
 
     assert_ratio(_of(small), _of(large), limit=9)
+
+
+def test_many_parts_and_a_long_repetition_cost_what_their_length_costs() -> None:
+    def _of(count: int) -> Any:
+        plain = " ".join(f"k{n}abc: 1" for n in range(count))
+        parts = " ... ".join(f'"k{n}abc": 1' for n in range(count))
+        run = "a11" * count
+        return lambda: [row_stands(parts, plain), row_stands(run + "a1", run * 4)]
+
+    assert_ratio(_of(10_000), _of(40_000), limit=9)

@@ -372,6 +372,13 @@ def test_a_total_says_what_it_is_the_total_of() -> None:
         ("12,345,678", "345", "only inside a longer name or number|"),
         ("5.1.2.3.4", "1.2.3.4", "only inside a longer name or number"),
         ("caf\\u00e9_1 seen", "caf\u00e9_1", "found"),
+        # A capital is written out as well, and a byte; a folder's name can open like one.
+        ("\\u0054hing9 seen", "Thing9", "found"),
+        ("\\u00c9cole_1 seen", "\u00c9cole_1", "found"),
+        ("\\u041f\\u0440\\u0438 seen", "\u041f\u0440\u0438", "found"),
+        ("\\U0001d400_name seen", "\U0001d400_name", "found"),
+        ("\\x5aorp_9 seen", "Zorp_9", "found"),
+        ("C:\\x64dbg\\a_1.exe", "x64dbg", "found"),
         ("a(.)example(.)org", "a.example.org", "found"),
         ("b[dot]example[dot]org", "b.example.org", "found"),
         ("hxxps[://]c[.]example[.]org/x", "https://c.example.org/x", "found"),

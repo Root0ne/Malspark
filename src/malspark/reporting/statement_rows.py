@@ -465,7 +465,10 @@ def _named_place(path: tuple[str, ...]) -> str:
 _SPACE = re.compile(r"\s+")
 _NUMBER_IN_LIST = re.compile(r"\[\d+\]")
 # From the first backslash of a run only, or a long run is read anew from each.
-_WRITTEN_OUT = re.compile(r"(?<!\\)\\+u([0-9a-f]{4})")
+_WRITTEN_OUT = re.compile(
+    r"(?<!\\)\\+(?:u([0-9a-fA-F]{4})|U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4}))"
+)
+_WRITTEN_BYTE = re.compile(r"(?<!\\)\\+x([0-9a-fA-F]{2})")
 _QUOTE_MARK = re.compile(r"(?<!\\)\\*[\"'`]")
 _SLASHES = re.compile(r"[\\/]+")
 _DOT = re.compile(r"[\[({](?:\.|dot)[\])}]")
@@ -477,15 +480,23 @@ _SCHEME = re.compile(r"\bhxxp(?=s?:)|\bfxp(?=s?:)")
 def _told(text: str) -> str:
     """``text`` as names are looked for in it: refanged, on one line, in lower case, however its
     path separators and its quotes are written and escaped."""
-    low = _WRITTEN_OUT.sub(lambda match: chr(int(match.group(1), 16)), text.lower())
-    low = _COLON.sub(r"\1", _AT.sub("@", _DOT.sub(".", low)))
+    # Read before the text is put in lower case: a capital is written out as well.
+    low = _WRITTEN_OUT.sub(lambda match: chr(int(match.group(1) or match.group(2), 16)), text)
+    low = _COLON.sub(r"\1", _AT.sub("@", _DOT.sub(".", low.lower())))
     low = _SCHEME.sub(lambda match: "http" if match.group() == "hxxp" else "ftp", low)
     return _SPACE.sub(" ", _SLASHES.sub("/", _QUOTE_MARK.sub("'", low))).strip()
 
 
+def _text_told(text: str) -> str:
+    """:func:`_told` of a text of an entry, and beside it, where it holds bytes written out
+    ("\\\\x5a"), of the text with them read: a folder's name can open like one ("\\\\x64")."""
+    read = _WRITTEN_BYTE.sub(lambda match: chr(int(match.group(1), 16)), text)
+    return _told(text) if read == text else f"{_told(text)} | {_told(read)}"
+
+
 def _row_told(row: Row) -> str:
     """A row with the keys of its place; its number in a list is the platform's, not the entry's."""
-    return _told(f"{_NUMBER_IN_LIST.sub('', row.at)} {row.text}")
+    return _text_told(f"{_NUMBER_IN_LIST.sub('', row.at)} {row.text}")
 
 
 def _texts_of(data: Any) -> Iterator[str]:
@@ -1094,7 +1105,7 @@ class RunRows:
             data = _parsed(output) if output else _answer(entry)
             beside = (getattr(entry, name, "") or "" for name in ("error", "embedded_text"))
             texts = [*_texts_of(output if data is None else data), *map(str, beside)]
-            self._folded[key] = ("\n".join(rows), "\n".join(map(_told, texts)))
+            self._folded[key] = ("\n".join(rows), "\n".join(map(_text_told, texts)))
         return self._folded[key]
 
     def _stands(self, key: str, name: _Name) -> tuple[str, tuple[int, ...]]:
