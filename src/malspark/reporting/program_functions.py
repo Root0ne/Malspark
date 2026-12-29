@@ -109,6 +109,7 @@ def own_functions(entries: Iterable[Any], read_by: Listed | None = None) -> OwnF
             OwnTextTable(
                 address=hex(address),
                 entries=held.tables[address].entries,
+                entries_read=held.tables[address].ended,
                 functions=list(dict.fromkeys(users[address])),
                 texts=_kept_texts(held.tables[address].texts),
             )

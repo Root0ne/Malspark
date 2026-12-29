@@ -365,9 +365,7 @@ def _table_words(table: TextTable) -> str:
     texts, entries = table.texts, table.entries
     listed = ", ".join(_quoted(text) for text in texts[:_TABLE_TEXTS])
     more = entries - min(len(texts), _TABLE_TEXTS)
-    held = _counted(entries, *_COUNTED["text"])
-    if not table.stated:
-        held += " as far as entries hold up"
+    held = table.counted()
     if not listed:
         return held
     return f"{held}: {listed}" + (f" ({more} more)" if more else "")

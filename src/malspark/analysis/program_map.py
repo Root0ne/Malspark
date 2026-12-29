@@ -121,14 +121,19 @@ class ProgramText:
 class TextTable:
     """A table of texts the code refers to: where it is, how many it holds, the ones read.
 
-    ``stated`` is false where its number of entries is a reading: up to the first
-    entry that is no text, or up to the next address the code refers to.
+    ``ended`` says, where its number of entries is a reading and not stated in the
+    file, what ended it (``artefact_index.reading_ended``).
     """
 
     address: int
     texts: tuple[str, ...]
     entries: int
-    stated: bool = True
+    ended: str = ""
+
+    def counted(self) -> str:
+        """How many texts it holds, in the words every reader of the map says it in."""
+        held = f"{self.entries:,} {'text' if self.entries == 1 else 'texts'}"
+        return f"{held}, read {self.ended}" if self.ended else held
 
 
 @dataclass(frozen=True)
@@ -668,6 +673,8 @@ def _unplaced(row: Mapping[str, Any]) -> int:
 
 
 def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
+    from malspark.tools.artefact_index import reading_ended
+
     found = []
     for cell in row.get(_TABLES) or []:
         at = _hex(cell.get("at")) if isinstance(cell, Mapping) else None
@@ -675,7 +682,7 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
             continue
         texts = tuple(text for text in cell.get("texts") or [] if isinstance(text, str))
         entries = max(_count(cell.get("entries")), len(texts))
-        found.append(TextTable(at, texts, entries, not cell.get("entries_read")))
+        found.append(TextTable(at, texts, entries, reading_ended(cell)))
     return tuple(found)
 
 

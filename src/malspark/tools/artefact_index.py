@@ -2447,6 +2447,16 @@ TEXTS_UNREAD = "texts_unread"
 # is under ``number_beside``.
 ENTRIES_READ = "up to the first entry that is no text"
 ENTRIES_READ_TO_PLACE = "up to the next address the code refers to"
+
+
+def reading_ended(table: Mapping[str, Any]) -> str:
+    """What ended the reading of a table's cell; ``""`` where the file states its entries."""
+    read = table.get("entries_read")
+    if not read:
+        return ""
+    return ENTRIES_READ_TO_PLACE if read == ENTRIES_READ_TO_PLACE else ENTRIES_READ
+
+
 CALLS_UNNAMED = "calls_unnamed"
 # What the file's own function table says of the program's code: what named the
 # functions, the program's own ones with their sizes, and how many functions
@@ -2660,21 +2670,18 @@ def row_parts(
             texts.append(f"{len(cells)} {noun} ({', '.join(_ids(cells, entry_id))})")
     tables = [t for t in row.get("text_tables") or [] if isinstance(t, Mapping)]
     if tables:
-        by_end: dict[str | None, list[Mapping[str, Any]]] = {
-            None: [],
+        by_end: dict[str, list[Mapping[str, Any]]] = {
+            "": [],
             ENTRIES_READ: [],
             ENTRIES_READ_TO_PLACE: [],
         }
         for table in tables:
-            read = table.get("entries_read")
-            if read:
-                read = ENTRIES_READ_TO_PLACE if read == ENTRIES_READ_TO_PLACE else ENTRIES_READ
-            by_end[read or None].append(table)
+            by_end[reading_ended(table)].append(table)
         for ended, cells in by_end.items():
             if cells:
                 noun = "table" if len(cells) == 1 else "tables"
                 n = sum(_number(t, "entries") for t in cells)
-                how = "{n} {texts}" if ended is None else TABLES_READ
+                how = TABLES_READ if ended else "{n} {texts}"
                 said = how.format(n=n, texts="text" if n == 1 else "texts", ended=ended)
                 beside = [str(b) for t in cells if (b := _number(t, "number_beside"))]
                 if beside:

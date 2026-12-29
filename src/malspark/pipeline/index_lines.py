@@ -186,11 +186,10 @@ def _text_groups(row: Mapping[str, Any], entry_id: str, chars: int) -> list[_Gro
 def _table_groups(tables: Sequence[TextTable], chars: int = TABLE_TEXT_CHARS) -> list[_Group]:
     out = []
     for table in tables:
-        noun = "text" if table.entries == 1 else "texts"
         items = [bounded_text(text, chars) for text in table.texts]
         unread = table.entries - len(items)
         tail = f" ({unread} of them not read)" if unread > 0 and items else ""
-        lead = f"table of {table.entries} {noun} at {hex(table.address)}: "
+        lead = f"table of {table.counted()}{',' * bool(table.ended)} at {hex(table.address)}: "
         out.append(_Group(lead, items or ["none of them read"], tail, "texts"))
     return out
 

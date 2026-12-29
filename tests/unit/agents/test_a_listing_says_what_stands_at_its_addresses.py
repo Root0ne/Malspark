@@ -1046,7 +1046,7 @@ def test_a_mistyped_address_is_only_read_as_an_offset() -> None:
 def test_a_number_of_entries_the_file_does_not_state_is_said_as_one_read() -> None:
     table = {"at": "0x6be770", "entries": 2, "texts": ["one", "two"], "entries_read": "so far"}
     index = _index(rows=[{"function": "0x4fee40", "text_tables": [table]}])
-    held = '2 texts as far as entries hold up: "one", "two"'
+    held = '2 texts, read up to the first entry that is no text: "one", "two"'
     assert f"0x6be770 {held}." in _note("f(&DAT_006be770);", index=index)
     said = _note(_NOTHING, "find_references", index, address="0x6be770")
     assert f"is the start of a table of {held}; " in said

@@ -512,7 +512,7 @@ class TestATableOfTexts:
         """Whether each table's number is one the file states, as a cell and as a reader has it."""
         cells = [table for row in answer["rows"] for table in row["text_tables"]]
         read = _read("ev_0001", answer)
-        stated = [read.tables[int(cell["at"], 16)].stated for cell in cells]
+        stated = [not read.tables[int(cell["at"], 16)].ended for cell in cells]
         assert [cell.get("entries_read") for cell in cells] == [
             None if known else artefact_index.ENTRIES_READ for known in stated
         ]

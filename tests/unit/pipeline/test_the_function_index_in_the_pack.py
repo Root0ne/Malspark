@@ -352,6 +352,12 @@ class TestTheProgramsOwnFunctionsStandFirst:
             "(22 of them not read)" in line
         )
 
+    def test_a_number_of_entries_that_is_a_reading_is_said_to_be_one(self) -> None:
+        ended = "up to the next address the code refers to"
+        table = {"at": "0x500100", "entries": 2, "texts": ["one", "two"], "entries_read": ended}
+        line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
+        assert f'table of 2 texts, read {ended}, at 0x500100: "one", "two"' in line
+
     def test_a_long_line_is_bounded_and_says_what_it_leaves_out(self) -> None:
         texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))
         calls = [{"name": f"SomeImport{i:03d}"} for i in range(200)]

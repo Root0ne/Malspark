@@ -130,6 +130,18 @@ def test_a_row_the_entry_had_no_room_for_states_no_number_of_texts() -> None:
     assert "or had no room for the function's row. Source" in text
 
 
+def test_a_table_whose_number_of_entries_is_a_reading_says_what_ended_it() -> None:
+    table = {"at": hex(BASE + 0x6000), "entries": 2, "texts": ["one", "two"], "entries_read": "x"}
+    index = _index(rows=[_function(FIRST, [], text_tables=[table])])
+    own = own_functions([_entry(index)])
+
+    said = "2, read up to the first entry that is no text"
+    assert f'| 0x406000 | {said} | 0x401000 | `"one"`, `"two"` |' in _printed(own)
+    stated = own_functions([_entry(_index())])
+    assert stated is not None
+    assert "entries_read" not in stated.tables[0].model_dump()
+
+
 def test_texts_without_an_address_are_not_counted_as_none() -> None:
     cells = [{"text": "alpha text"}, {"text": "beta text"}]
     row = {"function": hex(FIRST), "direct": 2, "plain_strings": cells}

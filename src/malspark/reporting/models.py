@@ -1547,12 +1547,17 @@ class OwnFunction(BaseModel):
 
 
 class OwnTextTable(BaseModel):
-    """A table of texts the program's own functions refer to, and which of them do."""
+    """A table of texts the program's own functions refer to, and which of them do.
+
+    ``entries_read`` says what ended the reading of its entries where the file does
+    not state their number.
+    """
 
     model_config = _STRICT_CONFIG
 
     address: str
     entries: int = 0
+    entries_read: str = Field(default="", exclude_if=lambda value: not value)
     functions: list[str] = Field(default_factory=list)
     texts: list[str] = Field(default_factory=list)
 
