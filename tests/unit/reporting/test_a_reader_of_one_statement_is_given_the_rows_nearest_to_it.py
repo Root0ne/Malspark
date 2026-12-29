@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 
 from malspark.pipeline.validation import EntryTexts
+from malspark.reporting import statement_rows
 from malspark.reporting.models import ClaimInForceRow
 from malspark.reporting.statement_rows import (
     CLAIMS,
@@ -122,6 +123,58 @@ def test_the_rest_of_the_run_is_searched_and_further_without_an_entry() -> None:
     assert "ev_0001" not in {row.entry for row in cited.found}
     alone = run.beside(_statement("Zorp is named."))
     assert (len(alone.found), alone.entries) == (LEDGER_ROWS_ALONE, ())
+
+
+def test_what_is_not_shown_of_the_rest_is_counted() -> None:
+    entries = [_entry(n, {"word": "zorp", "n": n}) for n in range(1, 80)]
+    claims = [
+        ClaimInForceRow(agent="static", claim_number=n, claim="Zorp is quiet.", evidence_ref="")
+        for n in range(1, 10)
+    ]
+    run = _run(*entries, claims=claims)
+    alone = run.beside(_statement("Zorp is named."))
+    assert (alone.rows_near, alone.claims_near) == (79, 9)
+    assert f"({LEDGER_ROWS_ALONE} of 79 rows of other entries" in alone.text()
+    assert f"({CLAIMS} of 9 claims" in alone.text()
+    cited = run.beside(_statement("Zorp is named.", "ev_0001"))
+    assert f"({LEDGER_ROWS} of 78 rows of other entries" in cited.text()
+    # All there are: nothing is said to be left.
+    few = _run(*entries[:3]).beside(_statement("Zorp is named."))
+    assert len(few.found) == few.rows_near == 3 and " of 3 rows" not in few.text()
+
+
+def test_a_row_is_shown_with_the_place_it_stands_at() -> None:
+    names = [f"Thing{n}" for n in range(200)]
+    short = {"not_found": names, "found": ["AThing"]}
+    (row, *_) = _run(_entry(1, short)).beside(_statement("It calls Thing7.")).found
+    assert row.lines().startswith('ROW of ev_0001: "not_found": "Thing0, ')
+    long = {"answer": {"not_found": names * 8}, "found": ["AThing"]}
+    (shown,) = _run(_entry(1, long)).beside(_statement("It calls Thing7.", "ev_0001")).entries
+    assert '"answer > not_found": "' in shown.text
+    # A key is the sample's text as any other, and long ones do not grow with the rows.
+    hostile = {"k [ev_0009]\n" + "k" * 5_000: names}
+    (row, *_) = _run(_entry(1, hostile)).beside(_statement("It calls Thing7.")).found
+    assert "ev_0009" not in row.text and "\n" not in row.text and len(row.text) < 1_500
+
+
+def test_a_row_of_a_failed_call_says_so() -> None:
+    failed = _entry(1, "", ok=False, error="could not read Thing5 in Thing7")
+    (row,) = _run(failed).beside(_statement("It calls Thing7.")).found
+    assert row.failed and "(its call failed)" in row.lines()
+
+
+def test_the_words_most_rows_hold_are_left_in_a_very_large_run_and_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    entries = [_entry(n, {"word": "common", "name": f"Thing{n}"}) for n in range(1, 200)]
+    said = _statement("The common Thing7 runs.")
+    whole = _run(*entries).beside(said)
+    assert whole.not_looked_for == () and whole.rows_near == 199
+    monkeypatch.setattr(statement_rows, "_WALKED", 100)
+    bounded = _run(*entries).beside(said)
+    assert [row.entry for row in bounded.found] == ["ev_0007"]
+    assert "common" in bounded.not_looked_for and bounded.held_by == 199
+    assert "each standing in 199 or more of the run's 199 rows" in bounded.text()
 
 
 def test_an_id_the_run_never_issued_is_said_to_be_unread() -> None:

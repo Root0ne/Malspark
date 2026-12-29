@@ -3,7 +3,7 @@
 :class:`RunRows` reads every entry of the run once into rows and says for a statement
 (``reporting.statements``) what to put beside it, in :class:`StatementRows`:
 
-- the entries it can rest on (cited by it, listed on its record, cited in its paragraph): a
+- the entries named for it (cited by it, listed on its record, cited in its paragraph): a
   short one whole, of a longer one its head (the totals and the lengths of its lists) and the
   rows nearest to the statement, with a line saying what is left out;
 - the claims in force nearest to it with their entries: a claim shows where to look and proves
@@ -11,7 +11,10 @@
 - the nearest rows of every other entry of the run, more of them where it has no entry at all.
 
 Nearest is measured by the words two texts share, a word weighing more the fewer rows of the run
-hold it, so no list of common words and no tool's or field's name is read. In a run of more than
+hold it, so no list of common words and no tool's or field's name is read. The rarest words are
+looked for first, and in a very large run those most rows hold are not looked for
+(:data:`_WALKED`). A row is shown with the place it stands at in its answer, which may say the
+opposite of the row alone ("not_found"), and what is not shown is counted. In a run of more than
 one detonation an entry read of one says which, wherever it is shown: it is never left out for
 speaking of another than the statement. Every text of an
 entry is data: quoted and escaped as the pack writes a sample's text, with no ledger id in it
@@ -20,9 +23,11 @@ readable as a citation. Nothing here asks a model or changes a report.
 
 from __future__ import annotations
 
+import heapq
 import json
 import math
 import re
+from array import array
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Literal
@@ -61,6 +66,14 @@ _LINES_CHARS = 300
 _OVERLAP = 60
 # The characters of one entry read into rows.
 _READ_CHARS = 4_000_000
+# The rows walked for one statement's words, the rarest first: the words left, which the most
+# rows hold, are not looked for, and named. A run of ordinary size never comes to it.
+_WALKED = 60_000
+_WORDS_NAMED = 10
+# The characters of one key in a row's place, and of the place as shown.
+_KEY_CHARS = 120
+_PLACE_CHARS = 300
+_CUT = "[…]"
 # How deep an answer is read as rows; what stands deeper is read as text.
 _DEEPEST = 12
 
@@ -72,6 +85,7 @@ _GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+")
 _ADDRESS_TAIL = 5
 _PART_CHARS = 6
 _WORD_CHARS = 64
+_KNOWN = 100_000
 
 Why = Literal["the statement", "its record", "its paragraph", "a claim"]
 
@@ -100,12 +114,14 @@ def _forms(word: str) -> tuple[str, ...]:
 
 @dataclass
 class _Words:
-    """The words of texts, each word's forms worked out once."""
+    """The words of texts, each word's forms worked out once and :data:`_KNOWN` of them kept."""
 
     known: dict[str, tuple[str, ...]] = field(default_factory=dict)
 
     def of(self, text: str) -> set[str]:
         found: set[str] = set()
+        if len(self.known) > _KNOWN:
+            self.known.clear()
         for word in set(_WORD.findall(text)):
             forms = self.known.get(word)
             if forms is None:
@@ -124,9 +140,10 @@ class _Words:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Row:
-    """One row of an entry: where in the answer it stands, and its text as answered."""
+    """One row of an entry: where in the answer it stands (the keys and places down to it), and
+    its text as answered."""
 
     at: str
     text: str
@@ -174,6 +191,15 @@ def _short(node: Any) -> str | None:
     return said if said and len(said) <= _ROW_CHARS else None
 
 
+def _under(at: str, key: Any) -> str:
+    """The place of what ``key`` holds at ``at`` ("answer > not_found"), in no path's form: a
+    path is shortened where it is shown. A long key is cut: every row below bears it."""
+    said = str(key) or '""'
+    if len(said) > _KEY_CHARS:
+        said = said[:_KEY_CHARS] + _CUT
+    return f"{at} > {said}" if at else said
+
+
 def _of_text(text: str, at: str) -> Iterator[Row]:
     """A text's lines, short ones taken together, a long one in pieces."""
     held: list[str] = []
@@ -217,8 +243,8 @@ def _of_json(node: Any, head: list[str], at: str = "", depth: int = 0) -> Iterat
             yield from _of_text(said, at)
         for key, value in deep:
             if isinstance(value, list) and depth <= 1:
-                head.append(f"{at}/{key} holds {len(value)}")
-            yield from _of_json(value, head, f"{at}/{key}", depth + 1)
+                head.append(f"{_under(at, key)} holds {len(value)}")
+            yield from _of_json(value, head, _under(at, key), depth + 1)
     elif isinstance(node, list):
         if not at:
             head.append(f"a list of {len(node)}")
@@ -270,7 +296,8 @@ class ShownEntry:
 
     def lines(self) -> str:
         said = f"ENTRY {self.entry} (named by {self.why}{_of_detonation(self.detonation)})"
-        said += f", {'whole' if self.whole else 'excerpts'}:\n{self.text}"
+        shown = "whole" if self.whole else "excerpts, each after its place in the answer"
+        said += f", {shown}:\n{self.text}"
         return said + (f"\n({self.left_out})" if self.left_out else "")
 
 
@@ -279,11 +306,14 @@ class FoundRow:
     """One row of an entry nothing beside the statement names."""
 
     entry: str
+    # The row after the place it stands at, both quoted.
     text: str
     detonation: str = ""
+    failed: bool = False
 
     def lines(self) -> str:
-        return f"ROW of {self.entry}{_of_detonation(self.detonation)}: {self.text}"
+        said = f"ROW of {self.entry}{_of_detonation(self.detonation)}"
+        return f"{said}{' (its call failed)' if self.failed else ''}: {self.text}"
 
 
 @dataclass(frozen=True)
@@ -300,7 +330,9 @@ class NearClaim:
 
 @dataclass(frozen=True)
 class StatementRows:
-    """All a reader is given beside one statement, and the entries there was no room for."""
+    """All a reader is given beside one statement, and what of it is not shown: the entries
+    there was no room for, and how many claims and rows of other entries share a word with the
+    statement in all."""
 
     entries: tuple[ShownEntry, ...] = ()
     claims: tuple[NearClaim, ...] = ()
@@ -308,11 +340,35 @@ class StatementRows:
     not_shown: tuple[str, ...] = ()
     # Ids it cites that name no entry of the run and no item whose text can be read.
     not_read: tuple[str, ...] = ()
+    claims_near: int = 0
+    rows_near: int = 0
+    # Words of the statement no row was looked for by, and the rows the rarest of them has.
+    not_looked_for: tuple[str, ...] = ()
+    held_by: int = 0
+    rows_in_all: int = 0
 
     def text(self) -> str:
         said = [one.lines() for one in self.entries]
         said += [one.lines() for one in self.claims]
+        if self.claims_near > len(self.claims):
+            said.append(
+                f"({len(self.claims)} of {self.claims_near} claims sharing a word with the "
+                "statement are shown, those nearest to it)"
+            )
         said += [one.lines() for one in self.found]
+        if self.rows_near > len(self.found):
+            said.append(
+                f"({len(self.found)} of {self.rows_near} rows of other entries sharing a word "
+                "with the statement are shown, those nearest to it)"
+            )
+        if self.not_looked_for:
+            named = ", ".join(self.not_looked_for[:_WORDS_NAMED])
+            more = len(self.not_looked_for) - _WORDS_NAMED
+            said.append(
+                f"(Not looked for, each standing in {self.held_by} or more of the run's "
+                f"{self.rows_in_all} rows: {named}{f' and {more} more' if more > 0 else ''}. "
+                "A row sharing only these words with the statement is not counted here.)"
+            )
         if self.not_shown:
             said.append(f"Not shown, for want of room: {', '.join(self.not_shown)}.")
         if self.not_read:
@@ -330,6 +386,14 @@ def _quoted(text: str) -> str:
     return ids_written_out(quoted_value(safe_finding_value(text, whole=True)))
 
 
+def detonation_read(entry: Any, several: bool) -> str:
+    """The detonation an entry was read of, in words: "" for an entry of none, and for the
+    job's own where the run has not ``several``."""
+    if name := later_detonation_name(entry):
+        return f"detonation {name}"
+    return "the job's own detonation" if several and own_detonation_read(entry) else ""
+
+
 @dataclass
 class RunRows:
     """The entries of a run as rows, with what is needed to find the ones near a statement."""
@@ -342,8 +406,8 @@ class RunRows:
     _of: list[str] = field(default_factory=list, repr=False)
     _long: list[float] = field(default_factory=list, repr=False)
     _read: dict[str, _Read] = field(default_factory=dict, repr=False)
-    # The rows holding each word.
-    _holding: dict[str, list[int]] = field(default_factory=dict, repr=False)
+    # The rows holding each word (:meth:`_rows_with`): most words stand in one, kept as it is.
+    _holding: dict[str, int | array[int]] = field(default_factory=dict, repr=False)
     # Whether the run read a further detonation than the job's own.
     _later: bool = field(default=False, repr=False)
     _claim_words: list[set[str]] = field(default_factory=list, repr=False)
@@ -379,8 +443,13 @@ class RunRows:
                 break
             size += len(row.text)
             words = self._words.of(f"{row.at} {row.text}")
+            number = len(self._rows)
             for word in words:
-                self._holding.setdefault(word, []).append(len(self._rows))
+                held = self._holding.setdefault(word, number)
+                if isinstance(held, array):
+                    held.append(number)
+                elif held != number:
+                    self._holding[word] = array("I", (held, number))
             self._rows.append(row)
             self._of.append(key)
             self._long.append(1 + len(words) / 60)
@@ -390,26 +459,41 @@ class RunRows:
 
     # -- nearness ----------------------------------------------------------
 
+    def _rows_with(self, word: str) -> Sequence[int]:
+        held = self._holding.get(word, ())
+        return (held,) if isinstance(held, int) else held
+
     def _weight(self, word: str) -> float:
-        return math.log((len(self._rows) + 1) / (len(self._holding.get(word, ())) + 0.5))
+        return math.log((len(self._rows) + 1) / (len(self._rows_with(word)) + 0.5))
+
+    def _looked_for(self, words: Iterable[str]) -> tuple[list[str], list[str]]:
+        """Those of ``words`` whose rows are walked, the rarest first and :data:`_WALKED` rows
+        in all, and those left."""
+        held = sorted((len(self._rows_with(word)), word) for word in words if word in self._holding)
+        walked = 0
+        for at, (rows, _word) in enumerate(held):
+            walked += rows
+            if walked > _WALKED:
+                return [word for _, word in held[:at]], [word for _, word in held[at:]]
+        return [word for _, word in held], []
 
     def _near(self, words: Iterable[str]) -> dict[int, float]:
         """How near each row is to ``words``: the weights of those it holds, over its length."""
         shared: dict[int, float] = {}
-        for word in sorted(words):
-            held = self._holding.get(word)
-            if held and (weight := self._weight(word)) > 0:
-                for row in held:
+        for word in words:
+            if (weight := self._weight(word)) > 0:
+                for row in self._rows_with(word):
                     shared[row] = shared.get(row, 0.0) + weight
         return {row: weight / self._long[row] for row, weight in shared.items()}
 
-    def _near_claims(self, words: set[str]) -> list[ClaimInForceRow]:
+    def _near_claims(self, words: set[str]) -> tuple[list[ClaimInForceRow], int]:
+        """The claims nearest to ``words``, and how many share one of them."""
         scored = [
             (sum(self._weight(word) for word in sorted(words & held)) / (1 + len(held) / 60), -at)
             for at, held in enumerate(self._claim_words)
         ]
-        best = sorted((one for one in scored if one[0] > 0), reverse=True)[:CLAIMS]
-        return [self.claims[-at] for _score, at in best]
+        near = [one for one in scored if one[0] > 0]
+        return [self.claims[-at] for _score, at in sorted(near, reverse=True)[:CLAIMS]], len(near)
 
     # -- one statement -----------------------------------------------------
 
@@ -433,9 +517,12 @@ class RunRows:
                 elif one not in not_read:
                     not_read.append(one)
         said = self._words.asked(f"{statement.subject} {statement.text}")
-        near = self._near(said)
-        beside = self._near(said | self._words.asked(statement.before)) if own else near
-        claims = self._near_claims(said)
+        looked_for, left = self._looked_for(said)
+        near = self._near(looked_for)
+        beside = near
+        if own and statement.before:
+            beside = self._near(self._looked_for(said | self._words.asked(statement.before))[0])
+        claims, claims_near = self._near_claims(said)
         shown: dict[str, Why] = dict(own)
         for claim in claims:
             for one in cited_in(claim.evidence_ref):
@@ -473,13 +560,20 @@ class RunRows:
             found=tuple(
                 FoundRow(
                     self._of[-row],
-                    self._quote(-row, self._rows[-row].text),
+                    self._row(-row),
                     self._detonation(self._of[-row]),
+                    self._of[-row] in self.entries.failed,
                 )
-                for _score, row in sorted(rest, reverse=True)[:most]
+                for _score, row in heapq.nlargest(most, rest)
             ),
             not_shown=tuple(not_shown),
             not_read=tuple(not_read),
+            claims_near=claims_near,
+            rows_near=len(rest),
+            # A form made to find a number in another base is no word of the statement.
+            not_looked_for=tuple(word for word in left if not word.startswith("#")),
+            held_by=len(self._rows_with(left[0])) if left else 0,
+            rows_in_all=len(self._rows),
         )
 
     def _key(self, one: str) -> str | None:
@@ -494,12 +588,17 @@ class RunRows:
             self._quotes[at] = _quoted(text)
         return self._quotes[at]
 
+    def _row(self, number: int) -> str:
+        """A row as shown: the place it stands at, then its text, each quoted."""
+        row = self._rows[number]
+        if not row.at:
+            return self._quote(number, row.text)
+        # The last keys say the most of the row.
+        at = row.at if len(row.at) <= _PLACE_CHARS else _CUT + row.at[-_PLACE_CHARS:]
+        return f"{self._quote(f'at {at}', at)}: {self._quote(number, row.text)}"
+
     def _detonation(self, key: str) -> str:
-        """The detonation an entry was read of, in words, where the run has more than one."""
-        entry = self.entries.entries.get(key)
-        if name := later_detonation_name(entry):
-            return f"detonation {name}"
-        return "the job's own detonation" if self._later and own_detonation_read(entry) else ""
+        return detonation_read(self.entries.entries.get(key), self._later)
 
     def _item(self, one: str) -> dict[str, Any] | None:
         """A cited sandbox item as the run's sandbox report holds it."""
@@ -533,7 +632,7 @@ class RunRows:
                 break
             kept.append(row)
         lines = [f"head: {_quoted(read.head)}"] if read.head else []
-        lines += [self._quote(row, self._rows[row].text) for row in sorted(kept)]
+        lines += [self._row(row) for row in sorted(kept)]
         left = f"{len(kept)} of {read.last - read.first} rows shown, those nearest to the statement"
         left += f"; {key} holds {len(read.text)} characters in all"
         if not read.to_its_end:
