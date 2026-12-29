@@ -51,7 +51,7 @@ from functools import lru_cache
 from typing import Any
 
 from malspark.reporting.models import ClaimInForceRow, ClaimNotDiscussed, MalwareReport
-from malspark.schemas.isr_models import carried_beside_number
+from malspark.schemas.isr_models import carried_beside_number, objections_name
 
 # The report fields the report models write, in the order a reader meets them.
 BODY_FIELDS = (
@@ -113,7 +113,7 @@ class ClaimInForce:
     carried_since_round: int | None = None
     # The later wording it stands beside (``ClaimEvidence.carried_beside``), or ``""``.
     carried_beside: str = ""
-    # The lines that contested it and were not answered (``ClaimEvidence.carried_contested_by``).
+    # The lines of the debate that name it (``ClaimEvidence.carried_contested_by``).
     carried_contested_by: tuple[str, ...] = ()
     # The technique ids the claim's block listed, in its order, each once.
     technique_ids: tuple[str, ...] = ()
@@ -426,11 +426,8 @@ def objection_mark(claim: Any, reason: Callable[[str, str], str] | None = None) 
             + (reason(line, upheld[line]) if reason is not None else "")
             for line in dict.fromkeys(line for line, held, _why in ruled if held)
         )
-    lines = list(dict.fromkeys(claim.carried_contested_by))
-    if not lines:
-        return ""
-    said, names = ("objections", "name") if len(lines) > 1 else ("objection", "names")
-    return f"{said} {', '.join(lines)} {names} it"
+    lines = claim.carried_contested_by
+    return objections_name(lines) if lines else ""
 
 
 def named_by_an_objection(claim: Any) -> bool:

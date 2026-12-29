@@ -450,7 +450,7 @@ class TestAContestedClaimLeftUnansweredIsNamed:
         assert merge.merged is not None
         crypto = merge.merged.claims[-1]
         assert crypto.carried_contested_by == ["L5 (round 3)"]
-        assert "contested by L5 (round 3) and not answered" in claim_summary_line(3, crypto)
+        assert "; objection L5 (round 3) names it" in claim_summary_line(3, crypto)
 
     def test_a_claim_the_revision_restates_is_never_withdrawn_by_rule(self) -> None:
         answer = _block(MUTEX) + _block(FIXED_BEACON, "T1071.001")
@@ -614,7 +614,7 @@ class TestACarriedClaimSaysSoOnEverySurface:
         [row] = claims_to_payload([_carried_claim()])
 
         assert row["carried_since_round"] == 2
-        assert row["carried_note"].endswith("contested by L3 (round 2) and not answered")
+        assert row["carried_note"].endswith("; objection L3 (round 2) names it")
 
     def test_an_unmarked_claim_s_payload_is_unchanged(self) -> None:
         from malspark.pipeline.events import claims_to_payload

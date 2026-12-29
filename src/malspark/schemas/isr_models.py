@@ -74,7 +74,22 @@ def revision_name(revision_round: int) -> str:
     return f"round-{int(revision_round)} revision" if int(revision_round) > 0 else "further turn"
 
 
-def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside: str = "") -> str:
+def objections_name(lines: Sequence[str], named: str = "it") -> str:
+    """The debate's ``lines`` name ``named``, in words: "objection L2 (round 2) names it".
+
+    The one wording for a claim a line names and no ruling is read for. It says neither which
+    side of the line the claim is on nor whether the line was answered since: no field of the
+    record tells either.
+    """
+    *others, last = dict.fromkeys(lines)
+    if not others:
+        return f"objection {last} names {named}"
+    return f"objections {', '.join(others)} and {last} name {named}"
+
+
+def carried_marker(
+    revision_round: int, contested_by: Sequence[str] = (), beside: str = "", named: str = "it"
+) -> str:
     """The note on a claim in force a revision neither wrote again nor withdrew.
 
     The revision is merged into the answer in force by claim
@@ -83,7 +98,8 @@ def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside
     (``ClaimEvidence.carried_since_round``) to the judge's summary, the
     transcript and the report. A claim carried beside a later wording of it
     that lacks a value it names (``ClaimEvidence.carried_beside``,
-    :func:`carried_beside_marker`) says so instead.
+    :func:`carried_beside_marker`) says so instead. ``named`` is what the
+    lines name where the note is not the claim's own.
     """
     said = (
         f"carried forward: the analyst's later wording is {beside}"
@@ -95,8 +111,8 @@ def carried_marker(revision_round: int, contested_by: Sequence[str] = (), beside
     )
     if contested_by:
         # A line of the round's mediation that named it, not blocking: the
-        # claim stands, and the reader is told it was contested.
-        said += f"; contested by {', '.join(contested_by)} and not answered"
+        # claim stands, and the reader is told which line names it.
+        said += f"; {objections_name(contested_by, named)}"
     return said
 
 

@@ -2433,7 +2433,7 @@ class ClaimNotDiscussed(BaseModel):
     # The later wording of it that stands beside it (``ClaimEvidence.carried_beside``).
     # Left out of the serialised row when empty.
     carried_beside: str = Field(default="", exclude_if=lambda value: not value)
-    # The lines of the debate that contested the carried claim and were not answered
+    # The lines of the debate that name the carried claim
     # (``ClaimEvidence.carried_contested_by``). Left out of the serialised row when empty.
     carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Every technique id the claim names, in its order: a claim mapped to

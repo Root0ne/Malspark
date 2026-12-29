@@ -3,7 +3,7 @@
 A run with one analyst is no team, and one that held no debate negotiated nothing. A run
 that read several detonations holds a report of each, and each report's rows are counted
 for itself. How the steps of the execution flow are marked is counted from the steps. A
-claim carried forward that was contested and not answered says so.
+claim carried forward that an objection names says so.
 Every value here is made up for the test.
 """
 
@@ -179,7 +179,7 @@ class TestTheMarksOfTheStepsAreCounted:
 
 
 class TestAContestedCarriedClaimSaysSo:
-    MARK = "contested by L3 and not answered"
+    MARK = "; objection L3 names a claim it rests on"
 
     @staticmethod
     def _isrs(*contested: list[str]) -> dict[str, AgentISR]:
@@ -201,7 +201,12 @@ class TestAContestedCarriedClaimSaysSo:
         assert self.MARK in str(cells)
 
         plain, _ = build_capability_matrix(stix_output=None, isr_reports=self._isrs([]))
-        assert "contested" not in str(plain)
+        assert "objection" not in str(plain)
+
+        several, _ = build_capability_matrix(
+            stix_output=None, isr_reports=self._isrs(["L3"], ["L3", "L5"])
+        )
+        assert "; objections L3 and L5 name a claim it rests on" in str(several)
 
     def test_the_report_counts_them(self) -> None:
         report = _report()
@@ -211,7 +216,7 @@ class TestAContestedCarriedClaimSaysSo:
 
         assert (
             "2 claims carried forward unwritten by a revision (from round 1), 1 of them "
-            "contested and not answered, are not discussed"
+            "named by an objection, are not discussed"
         ) in text
 
     def test_a_claim_the_bundle_only_counts_is_not_said_to_be_printed_there(self) -> None:
@@ -258,4 +263,5 @@ class TestAContestedCarriedClaimSaysSo:
     def test_the_writer_reads_it_and_the_route_does_not(self) -> None:
         row = _claims_text(_report(), self._isrs(["L3"]))[0]
 
-        assert self.MARK in row["evidence_ref"] and self.MARK not in row[ROUTED_REF]
+        assert "; objection L3 names it" in row["evidence_ref"]
+        assert "objection" not in row[ROUTED_REF]

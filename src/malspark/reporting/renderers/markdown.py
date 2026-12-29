@@ -6507,9 +6507,7 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
             else ""
         )
         if contested[agent]:
-            beside = (
-                beside.rstrip(",") + f", {contested[agent]} of them contested and not answered,"
-            )
+            beside = beside.rstrip(",") + f", {contested[agent]} of them named by an objection,"
         lines.append(
             _item(
                 f"**{ctx.plain(agent)}**: {len(rounds)} claim{'s' if len(rounds) != 1 else ''} "

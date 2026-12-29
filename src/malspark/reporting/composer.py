@@ -3262,6 +3262,8 @@ class ReportComposer:
         # The text the latest answer was read from: an answer that gives the
         # reader nothing is told why (``schema_violations``' ``answer``).
         answer_read = ""
+        # The value that text was read as, before any of it is dropped; ``None`` where none was.
+        value_read: Any = None
         # What a correction's answer dropped, noted once that answer is the one that stands.
         dropped_again = ""
 
@@ -3269,12 +3271,12 @@ class ReportComposer:
             return any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in shown)
 
         def _parse(answer: Any) -> Any:
-            nonlocal declined, answer_read, dropped_again
+            nonlocal declined, answer_read, value_read, dropped_again
             # Here and not in the call: an empty reply to a correction is never
             # parsed, and leaves what is known of the answer before it.
             _read_cut(answer, *held_to)
             answer_read = structured_answer_text(answer)
-            payload = safe_parse_json(answer_read)
+            payload = value_read = safe_parse_json(answer_read)
             declined = bool(payload) and _section_declined(payload, schema)
             if subject and not cut and (not shown or _asked_about_empty()):
                 # Beside claims of its subject an object with nothing in it is the
@@ -3413,9 +3415,10 @@ class ReportComposer:
             if not worse:
                 return last
             unread_again = about_empty
-            if about_empty and cut and _FIELD_WRITTEN_RE.search(cut_text):
+            held = about_empty and _content_written(value_read, answer_read)
+            if held and cut:
                 not_used = "an answer came back that was cut before its end"
-            elif about_empty and broken and _FIELD_WRITTEN_RE.search(answer_read):
+            elif held and broken:
                 not_used = f"an answer came back that did not fit the form ({', '.join(broken)})"
             declined, answer_read = opening
             cut = False
@@ -3989,9 +3992,38 @@ def _empty_beside(payload: Any, schema: type[BaseModel], subject: Sequence[str])
     return [] if filled else [empty_section_violation(subject)]
 
 
-# A field of an answer with something written in it, in a JSON text that may be cut or broken:
-# a text's first character or a number, also as the first item of a list.
-_FIELD_WRITTEN_RE = re.compile(r'"[A-Za-z_]\w*"\s*:\s*(?:\[\s*)?(?:"\s*[^"\s]|[-\d])')
+# Something written in an answer that does not parse, cut or broken: a text's first character or
+# a number under any quoted key, also in lists one inside the other, or a text in a bare list.
+_LIST_OPENED = r"""\[(?:[\s\[,]|""|null|true|false)*+"""
+_VALUE_WRITTEN_RE = re.compile(
+    rf""""\s*+:\s*+(?:{_LIST_OPENED})?(?:"\s*+[^"\s]|-?\d)"""
+    rf"""|\A\s*+(?:```\w*+\s*+)?{_LIST_OPENED}"\s*+[^"\s]"""
+)
+
+
+def _content_written(value: Any, text: str) -> bool:
+    """Whether an answer holds a text or a number at any depth: read from ``value``, what
+    ``text`` parsed to, and from ``text`` itself only where it did not parse."""
+    if value is None:
+        return _VALUE_WRITTEN_RE.search(text) is not None
+    if not isinstance(value, dict | list):
+        return False
+    if isinstance(value, list) and all(isinstance(item, int | float) for item in value):
+        return False  # The number of a citation in prose ("see [1]"), no answer.
+    held: list[Any] = [value]
+    while held:
+        item = held.pop()
+        if isinstance(item, dict):
+            held.extend(item.values())
+        elif isinstance(item, list):
+            held.extend(item)
+        elif isinstance(item, str):
+            if item.strip():
+                return True
+        elif item is not None and not isinstance(item, bool):
+            return True
+    return False
+
 
 # Said on the row of an empty answer whose question brought nothing to read.
 _EMPTY_STANDS_UNREAD = (
