@@ -1,4 +1,4 @@
-"""The statements of a finished report, each with its place and the entries it can rest on.
+"""The statements of a finished report, each with its place and the entries named for it.
 
 A report states things in sentences and in cells. This module lists every one a model
 wrote, read off the report's objects and never off rendered text, so what the platform wrote
@@ -9,7 +9,8 @@ itself is known by where it stands and is not in the list:
   about (:func:`_cells`);
 - :func:`statements_of` gives their statements, a text cut by the one rule the platform cuts
   sentences with (``section_agreement._sentence_units``) and a cell taken whole;
-- :func:`written_back` puts statements back at their places, every other character kept.
+- :func:`written_back` puts statements back at their places, every other character kept; a
+  list's marker is left out with the last sentence of its item, a table's row whole.
 
 A statement carries the ids it cites itself, those of the record it stands in and those its
 paragraph cites, as written: whether the run issued one is asked of the run's entries where
@@ -21,9 +22,17 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
+from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.sandbox_sections import cited_item_ids, is_item_id, item_ids_in
+from malspark.extractors.capability_matrix import (
+    _JUDGE_DESCRIBED_IT,
+    _JUDGE_KEPT_IT,
+    BENIGN_TECHNIQUE_REASON,
+)
+from malspark.reporting.category_words import category_shown
+from malspark.reporting.judge_reasons import JUDGE_REASON_WIDTH, status_parts
 from malspark.reporting.section_agreement import (
     CLAIM_LED,
     SECTION_5,
@@ -59,7 +68,8 @@ class Statement:
     # What kind of place it stands in, and what that place is called.
     kind: str
     label: str
-    # What a cell or a row is about (a setting's key, a flag), "" for prose.
+    # What a cell or a row is about (a setting's key, a flag), "" for prose. Most are a model's
+    # words too, so a reader is asked about both at once (:attr:`asked`).
     subject: str = ""
     # The statement before it in its place, "" for the first.
     before: str = ""
@@ -76,6 +86,12 @@ class Statement:
     def address(self) -> str:
         """Its place and its number there ("discovery#3")."""
         return f"{self.place}#{self.number}"
+
+    @property
+    def asked(self) -> str:
+        """What a reader is asked about: the text, after the label it stands beside. A value may
+        be right and what its label calls it wrong, so the two are one statement."""
+        return f"{self.subject}: {self.text}" if self.subject else self.text
 
 
 @dataclass(frozen=True)
@@ -266,7 +282,9 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
                 write=lambda said: setattr(record, name, said),
             )
 
-    def _items(pid: str, label: str, held: list[str], cites: tuple[str, ...]) -> Iterator[Place]:
+    def _items(
+        pid: str, label: str, held: list[str], cites: tuple[str, ...], subject: str = ""
+    ) -> Iterator[Place]:
         for at, text in enumerate(held):
             if isinstance(text, str) and text.strip():
 
@@ -279,6 +297,7 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
                     text=text,
                     kind=RECORD,
                     cites=cites,
+                    subject=subject.strip(),
                     whole=True,
                     write=_write,
                 )
@@ -377,7 +396,11 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
             subject=channel.name,
         )
         yield from _items(
-            f"communications.{n}.endpoints", f"{label}, endpoint", channel.endpoints, _refs(channel)
+            f"communications.{n}.endpoints",
+            f"{label}, endpoint",
+            channel.endpoints,
+            _refs(channel),
+            subject=channel.name,
         )
     # A family the sandbox's classification named is no model's statement.
     family = report.attribution
@@ -389,6 +412,11 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
             "family",
             cites=_listed(family.family_evidence_ids),
         )
+    if category_shown(report.malware_category):
+        yield from _cell(
+            "malware_category", "the malware category the judge named", report, "malware_category"
+        )
+    yield from _kept_reasons(report)
     for n, answer in enumerate(report.question_answers, 1):
         yield from _cell(
             f"question_answers.{n}",
@@ -408,6 +436,39 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
                     name,
                     kind=ADVICE,
                     whole=False,
+                )
+
+
+def _kept_reasons(report: MalwareReport) -> Iterator[Place]:
+    """The judge's words on a technique only a Benign verdict withholds, as the ATT&CK table
+    prints them after the platform's reason (``capability_matrix.benign_technique_reason``): why
+    the judge kept it, and what it described. ``passages_of`` gives the other reasons. The
+    report has no way yet to print one without a sentence of it, so neither can be written."""
+    for cell in report.capability_matrix:
+        if not cell.technique_id_valid or not cell.not_published.startswith(
+            BENIGN_TECHNIQUE_REASON
+        ):
+            continue
+        pieces = status_parts(cell.not_published, JUDGE_REASON_WIDTH, lambda text: [(text, False)])
+        printed = "".join(piece for piece, platform in pieces if not platform)
+        cut = any(platform for _piece, platform in pieces)
+        rest, _, described = printed.partition(f"; {_JUDGE_DESCRIBED_IT}: ")
+        _, _, kept = rest.partition(f"; {_JUDGE_KEPT_IT} (")
+        if described or not cut:
+            # The platform's closing bracket.
+            kept = kept.removesuffix(")")
+        tid = cell.technique_id.strip().upper()
+        for name, text in (("kept", kept), ("described", described)):
+            if text.strip():
+                yield Place(
+                    id=f"attack_note.{tid}.{name}",
+                    label=f"ATT&CK table, why the judge kept {tid}"
+                    if name == "kept"
+                    else f"ATT&CK table, the judge's description of {tid}",
+                    text=text.strip(),
+                    kind=RECORD,
+                    cites=cited_in(text),
+                    subject=tid,
                 )
 
 
@@ -441,6 +502,7 @@ def _note_places(
 # ---------------------------------------------------------------------------
 
 _LIST_ITEM = re.compile(r"[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+")
+_LINE_END = re.compile(r"[\r\n]")
 _TABLE_ROW = re.compile(r"[ \t]*\|")
 _HEADING = re.compile(r"[ \t]*(?:#{1,6}[ \t]|(\*\*|__)[^*_\n]{1,200}\1:?[ \t]*$)")
 # The characters of the line under a table's heads.
@@ -533,7 +595,30 @@ def _spans(text: str) -> list[tuple[int, int]]:
             out.append((rest, end))
         else:
             out.append((start, end))
+    return _rows_whole(text, out)
+
+
+def _rows_whole(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` with those of one table row joined: a row cut inside a cell is no row."""
+    out: list[tuple[int, int]] = []
+    row_ends = -1
+    for start, end in spans:
+        if start < row_ends:
+            out[-1] = (out[-1][0], max(end, out[-1][1]))
+            continue
+        out.append((start, end))
+        if text[start] == "|":
+            line = start
+            while line and text[line - 1] in " \t":
+                line -= 1
+            if not line or text[line - 1] in "\r\n":
+                row_ends = _line_end(text, start)
     return out
+
+
+def _line_end(text: str, at: int) -> int:
+    found = _LINE_END.search(text, at)
+    return found.start() if found else len(text)
 
 
 def _paragraphs(text: str) -> list[int]:
@@ -572,19 +657,27 @@ def _states(said: str, following: str) -> bool:
 
 def written_back(place: Place, said: Mapping[int, str]) -> str:
     """The text of ``place`` with each statement ``said`` names by its number written anew,
-    every character outside them kept; one given as ``""`` is left out with the spaces
-    ``left_out_span`` takes."""
+    every character outside them kept. One given as ``""`` is left out with the spaces
+    ``left_out_span`` takes; a list item's marker stays for the sentences left of the item, and
+    goes with the last of them, line and all, as a table's row does (:func:`_lines_left_out`)."""
     text = place.text
     statements = statements_in(place)
+    lines, marks = _lines_left_out(text, [] if place.whole else statements, said)
     pieces: list[str] = []
     # What follows ``cut`` is written already, from the last statement to the first.
     cut = len(text)
     for at in range(len(statements) - 1, -1, -1):
-        new = said.get(statements[at].number)
+        new = "" if at in lines else said.get(statements[at].number)
         if new is None:
             continue
         start, end = statements[at].start, statements[at].end
-        if not new:
+        if at in lines:
+            start, end = lines[at]
+        elif not new:
+            start = max(start, marks.get(at, 0))
+            if start >= end:
+                # A marker alone, with a sentence of its item left.
+                continue
             floor = statements[at - 1].end if at else 0
             low, high = left_out_span(text[floor:cut], start - floor, end - floor)
             start, end = low + floor, high + floor
@@ -592,6 +685,48 @@ def written_back(place: Place, said: Mapping[int, str]) -> str:
         cut = start
     pieces.append(text[:cut])
     return "".join(reversed(pieces))
+
+
+def _lines_left_out(
+    text: str, statements: Sequence[Statement], said: Mapping[int, str]
+) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
+    """The list items and table rows ``said`` leaves out whole: the lines to take, under the
+    number (from 0) of the first statement of each, and nothing under its others. And where the
+    marker of every other item ends, under each statement it stands in."""
+    lines: dict[int, tuple[int, int]] = {}
+    marks: dict[int, int] = {}
+    begins = [*_paragraphs(text), len(text)]
+    first = 0
+    for begin, stop in pairwise(begins):
+        last = first
+        while last < len(statements) and statements[last].start < stop:
+            last += 1
+        members, first = [*range(first, last)], last
+        if members and members[0] and statements[members[0] - 1].end > begin:
+            # A break only this cut knows, inside a sentence, begins no item.
+            continue
+        body = begin
+        while (marker := _LIST_ITEM.match(text, body, stop)) is not None:
+            body = marker.end()
+        if _TABLE_ROW.match(text, begin, stop):
+            # Text on the next line is no part of the row.
+            row_ends = _line_end(text, begin)
+            members = [at for at in members if statements[at].start < row_ends]
+        elif body == begin:
+            continue
+        # A marker cut off by itself says nothing and goes with the rest.
+        stating = [at for at in members if statements[at].end > body] or members
+        if stating and all(said.get(statements[at].number) == "" for at in stating):
+            end = statements[members[-1]].end
+            while end < len(text) and text[end] in " \t\r":
+                end += 1
+            end += text[end : end + 1] == "\n"
+            # The first takes the lines, the others nothing at their end.
+            lines.update((at, (end, end)) for at in members[1:])
+            lines[members[0]] = (begin, end)
+        else:
+            marks.update((at, body) for at in members if statements[at].start < body)
+    return lines, marks
 
 
 def by_place(statements: Iterable[Statement]) -> dict[str, list[Statement]]:

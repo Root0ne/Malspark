@@ -13,8 +13,10 @@ from typing import Any
 
 import pytest
 
+from malspark.extractors.capability_matrix import benign_technique_reason
 from malspark.reporting.models import (
     C2Channel,
+    CapabilityCell,
     ConfigItem,
     FileHashes,
     FlowStep,
@@ -159,6 +161,63 @@ def test_a_report_of_an_older_form_is_read() -> None:
     assert [s.text for s in _of(MalwareReport.model_validate(stored))["discovery"]] == ["It runs."]
 
 
+def test_a_value_and_the_label_a_model_gave_it_are_asked_about_as_one() -> None:
+    report = _report(
+        TechnicalAnalysis(
+            configuration=[ConfigItem(key="Address it reports to", value="a.example")],
+            discovery=TechnicalSubsection(title="Discovery", body="It runs."),
+        ),
+        c2_channels=[C2Channel(name="main", endpoints=["a.example:4443"])],
+    )
+    held = _of(report)
+    (row,) = held["configuration.1"]
+    assert (row.asked, row.text) == ("Address it reports to: a.example", "a.example")
+    assert held["communications.1.endpoints.1"][0].asked == "main: a.example:4443"
+    assert held["discovery"][0].asked == "It runs."
+
+
+def test_the_category_the_judge_named_is_a_statement() -> None:
+    assert _of(_report(malware_category="a quiet tool"))["malware_category"][0].text == (
+        "a quiet tool"
+    )
+    for none in (None, "unknown"):
+        assert "malware_category" not in _of(_report(malware_category=none))
+
+
+@pytest.mark.parametrize(
+    ("kept", "described", "expected"),
+    [
+        ("It calls X (twice).", "", {"kept": "It calls X (twice)."}),
+        ("", "It reads.", {"described": "It reads."}),
+        ("It does.", "It reads.", {"kept": "It does.", "described": "It reads."}),
+    ],
+)
+def test_the_judge_s_words_on_a_technique_the_verdict_withholds_are_listed(
+    kept: str, described: str, expected: dict[str, str]
+) -> None:
+    said = benign_technique_reason(
+        f"the judge kept it when asked ({kept})" if kept else "",
+        f"the judge described it: {described}" if described else "",
+    )
+    cell = CapabilityCell(
+        tactic="TA0002",
+        tactic_name="Execution",
+        technique_id="T1134",
+        technique_name="A thing",
+        not_published=said,
+    )
+    held = {
+        pid.removeprefix("attack_note.T1134."): " ".join(s.text for s in statements)
+        for pid, statements in _of(_report(capability_matrix=[cell])).items()
+        if pid.startswith("attack_note.")
+    }
+    assert held == expected
+    # Listed as printed: a reason the table cuts is listed up to its cut.
+    cell.not_published = benign_technique_reason(f"the judge kept it when asked ({'word ' * 90})")
+    (cut,) = _of(_report(capability_matrix=[cell]))["attack_note.T1134.kept"]
+    assert set(cut.text.split()) == {"word"} and len(cut.text) < 200
+
+
 # -- the cut -------------------------------------------------------------------
 
 
@@ -183,6 +242,12 @@ def test_each_bullet_and_each_table_row_is_a_paragraph_of_its_own() -> None:
     writes = next(s for s in held if "writes" in s.text)
     assert (waits.of_paragraph, writes.of_paragraph) == (("ev_0001",), ())
     assert not any(s.states for s in held if s.text.startswith(("| a", "| ---")))
+
+
+def test_a_table_row_is_one_statement() -> None:
+    text = "| a | b |\n| --- | --- |\n| It runs. It waits. | c. d |\n| e | f |\n\nIt | ends. Now."
+    said = [s.text for s in statements_in(_text(text)) if s.states]
+    assert said == ["| It runs. It waits. | c. d |", "| e | f |", "It | ends.", "Now."]
 
 
 def test_a_citation_after_the_end_mark_is_the_sentence_s_before_it() -> None:
@@ -243,6 +308,35 @@ def test_a_statement_left_out_takes_its_spaces_with_it() -> None:
     assert written_back(place, {1: "", 3: "Last."}) == "Two. Last.\nFour."
 
 
+@pytest.mark.parametrize(
+    ("text", "out", "expected"),
+    [
+        # A marker stays for the sentences left of its item and goes with the last.
+        ("1. One.\n2. Two.\n3. Three.", ["Two."], "1. One.\n3. Three."),
+        ("- One. Two.\n- Three.", ["- One."], "- Two.\n- Three."),
+        ("- One. Two.\n- Three.", ["- One.", "Two."], "- Three."),
+        ("1. One. Two.\n2. Three.", ["One.", "Two."], "2. Three."),
+        ("1. One. Two.", ["1."], "1. One. Two."),
+        ("One \u2028- two. Three.", ["Three."], "One \u2028- two."),
+        ("It has:\n- One.\n- Two.", ["- One.", "- Two."], "It has:\n"),
+        # A table's row goes whole, line and all.
+        ("| a |\n| - |\n| b. c |\n| d |", ["| b. c |"], "| a |\n| - |\n| d |"),
+        ("| a |\n| b. c |\nText.", ["| b. c |"], "| a |\nText."),
+        ("| a |\r\n| b. c |\r\n| d |", ["| b. c |"], "| a |\r\n| d |"),
+        # Prose keeps its line breaks.
+        ("One.\nTwo.\nThree.", ["Two."], "One.\n\nThree."),
+    ],
+)
+def test_no_marker_and_no_broken_row_is_left(text: str, out: list[str], expected: str) -> None:
+    place = _text(text)
+    held = {s.text: s.number for s in statements_in(place)}
+    assert written_back(place, {held[said]: "" for said in out}) == expected
+
+
+def test_a_cell_that_opens_like_a_list_is_a_cell() -> None:
+    assert written_back(_text("- a. b", whole=True), {1: ""}) == ""
+
+
 def test_a_place_writes_into_the_report() -> None:
     report = _report(
         TechnicalAnalysis(
@@ -285,9 +379,26 @@ def test_ten_thousand_sentences_cost_what_their_number_costs() -> None:
 
 
 @pytest.mark.parametrize(
-    "unit", ["-", "|-", '"', "`", "[ev_0001", "[", "**a", "1. ", "\n", "[ev_0001] "]
+    "unit",
+    [
+        "-",
+        "|-",
+        "x. | ",
+        "\n| a. b |",
+        "\n- a. b.",
+        '"',
+        "`",
+        "[ev_0001",
+        "[",
+        "**a",
+        "1. ",
+        "\n",
+        "[ev_0001] ",
+    ],
 )
 def test_a_hostile_text_costs_what_its_length_costs(unit: str) -> None:
     small, large = (_text("| a |\n" + unit * (n // len(unit)) + "x") for n in (200_000, 800_000))
     statements_in(large)
     assert_ratio(lambda: statements_in(small), lambda: statements_in(large), limit=9)
+    left_out = [(place, {s.number: "" for s in statements_in(place)}) for place in (small, large)]
+    assert_ratio(lambda: written_back(*left_out[0]), lambda: written_back(*left_out[1]), limit=9)
