@@ -247,10 +247,6 @@ _OWN_SECTION = frozenset().union(*_SECTION_TECHNIQUES.values())
 # The key of a claim that lists technique ids (``ClaimInForce.technique_ids``), which route
 # it; a claim listing none has no such key.
 TECHNIQUES = "technique_ids"
-# The key of a claim a section is shown by its technique alone, no keyword of the section
-# standing in it: what such claims take of a section's window is bounded
-# (``section_room.claims_fitting``).
-BY_TECHNIQUE = "by_technique"
 # The key of a claim the mediator ruled on at the round limit
 # (``ClaimEvidence.limit_rulings``) that holds its evidence without the
 # rulings' notes. Their reasons name entries and functions the claim itself
@@ -483,15 +479,12 @@ def _filter_claims(
     claims: list[dict[str, Any]], keywords: tuple[str, ...], section: str = ""
 ) -> list[dict[str, Any]]:
     """The claims shown to ``section``, in the answers' order: by the technique each lists and
-    its tactic (:func:`_classified_for`), marked :data:`BY_TECHNIQUE`, and by ``keywords``
-    for one that is not."""
-    out: list[dict[str, Any]] = []
-    for claim in claims:
-        if mentions(_routed(claim), keywords):
-            out.append(claim)
-        elif section and _classified_for(claim, section):
-            out.append({**claim, BY_TECHNIQUE: True})
-    return out
+    its tactic (:func:`_classified_for`), and by ``keywords`` for one that is not."""
+    return [
+        claim
+        for claim in claims
+        if mentions(_routed(claim), keywords) or (section and _classified_for(claim, section))
+    ]
 
 
 def _section_claims(claims: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
@@ -585,8 +578,8 @@ def _filter_tool_outputs(
                         "tool": name,
                         "symbol": str(o.get("symbol") or ""),
                         **({"entry": _entry(o, index)} if index is not None else {}),
-                        # Whole: the composer shares the section's window
-                        # among the answers it shows (``composer._fitted``).
+                        # Whole: the composer selects what a request shows of it
+                        # where the section's window does not hold it.
                         "output": "" if batch else str(o.get("output") or ""),
                         **({"embedded_text": embedded} if embedded else {}),
                     }
@@ -1357,8 +1350,7 @@ def _with_functions(
     ``function_code``: the functions whose code the section shows, each
     whole, with every entry that listed it; ``function_index``: one row for
     each function another section shows, so the section can still cite it
-    (:func:`function_table`). Neither is a tool answer the section's window
-    is shared among (``composer._fitted``). A section that reads no
+    (:func:`function_table`). A section that reads no
     code, and a run with no batch, gets neither key.
     """
     if section not in _CODE_SECTIONS:

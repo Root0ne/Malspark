@@ -21,9 +21,7 @@ from malspark.reporting.composer import (
     _SYSTEM,
     CAPTURED_OUTPUT_FENCE_ID,
     CAPTURED_OUTPUT_FENCE_STATEMENT,
-    NO_ROOM_FOR_THE_ANSWER,
     _bundle_text,
-    _within_view,
 )
 from malspark.reporting.evidence_bundles import binary_facts
 from malspark.reporting.ledger_projection import static_from_ledger
@@ -193,22 +191,6 @@ class TestTheComposerSection:
         assert QUOTED_VALUE_STATEMENT in _SYSTEM
         assert CAPTURED_OUTPUT_FENCE_STATEMENT in _SYSTEM
         assert "'partial list' is not: absence from it refutes nothing" in _SYSTEM
-
-
-class TestTheItemWidth:
-    def test_the_view_with_its_escapes_fits_the_width(self) -> None:
-        text = '"' * 200
-        shown = _within_view(text, 30, excerpt_view)
-        assert len(shown) - len(excerpt_view("")) <= 30
-        assert shown.endswith('…"')
-
-    def test_a_text_that_fits_is_shown_whole(self) -> None:
-        assert _within_view("abc", 30, excerpt_view) == '"abc"'
-
-    def test_no_room_is_said_and_no_width_shows_it_whole(self) -> None:
-        assert _within_view("abc", 0, excerpt_view) == NO_ROOM_FOR_THE_ANSWER
-        assert _within_view("abc", None, excerpt_view) == '"abc"'
-        assert _within_view("abc", -1, excerpt_view) == '""'
 
 
 class TestTheNarrativePrompt:

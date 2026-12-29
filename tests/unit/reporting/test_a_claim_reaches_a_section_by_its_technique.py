@@ -12,10 +12,9 @@ from typing import Any
 
 import pytest
 
-from malspark.reporting.composer import CLAIMS_LEFT_OUT, _bundle_text, _fitted
+from malspark.reporting.composer import _bundle_text
 from malspark.reporting.evidence_bundles import TECHNIQUES, bundle_for
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
-from malspark.reporting.section_room import claims_fitting, shared_width
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 SKIP = "The sample tells the scanner to skip a folder."
@@ -94,53 +93,3 @@ def test_what_routes_a_claim_is_not_printed_to_the_writer() -> None:
     assert shown[0][TECHNIQUES] == ("T1564.012",)
     text = _bundle_text("evasion_antiforensics", {"claims": shown})
     assert SKIP in text and "T1564" not in text and TECHNIQUES not in text
-
-
-def _room_for(added: int, tools: int, room: int) -> tuple[dict[str, Any], int | None]:
-    """The evasion section's bundle with claims a word routes, ``added`` claims its technique
-    alone routes, long, and ``tools`` answers, as ``room`` characters show it."""
-    own = [("It hides by a masquerade of a system file.", None)] * 5
-    long = [(f"{SKIP} {'It goes on. ' * 40}", "T1564.012")] * added
-    outputs = [{"tool": "some_list", "output": f"{n} " + "row " * 2000} for n in range(tools)]
-    bundle = {"claims": _shown("evasion_antiforensics", *own, *long), "tool_outputs": outputs}
-    return _fitted(bundle, None, room)
-
-
-@pytest.mark.parametrize("window", [32_000, 200_000])
-def test_the_added_claims_leave_the_tool_answers_their_room(window: int) -> None:
-    room = window * 2
-    before, narrow = _room_for(0, 9, room)
-    after, width = _room_for(60, 9, room)
-    assert narrow is not None and width is not None
-
-    def _tool_text(shown: dict[str, Any], at: int) -> int:
-        return sum(min(len(t["output"]), at) for t in shown["tool_outputs"])
-
-    even = room // (len(before["claims"]) + 9)
-    assert _tool_text(after, width) >= 0.9 * _tool_text(before, even)
-    left_out = after.get(CLAIMS_LEFT_OUT, 0)
-    assert len(after["claims"]) + left_out == 65
-    # The claims its own words route are all there, and what is left out is said.
-    assert [c["claim"] for c in after["claims"][:5]] == [c["claim"] for c in before["claims"]]
-    text = _bundle_text("evasion_antiforensics", after, None, width)
-    assert (f"- {left_out} more analyst claims are not shown" in text) is bool(left_out)
-    assert len(text) - len(_bundle_text("evasion_antiforensics", after, None, -1)) <= room
-
-
-def test_claims_all_left_out_are_counted_aloud() -> None:
-    claims = _shown("evasion_antiforensics", *[(f"{SKIP} {'On. ' * 100}", "T1564.012")] * 30)
-    outputs = [{"tool": "some_list", "output": "row " * 5000}] * 10
-    shown, width = _fitted({"claims": claims, "tool_outputs": outputs}, None, 8_000)
-    assert shown["claims"] == [] and shown[CLAIMS_LEFT_OUT] == 30
-    text = _bundle_text("evasion_antiforensics", shown, None, width)
-    assert "- 30 more analyst claims are not shown" in text
-
-
-def test_a_short_text_is_charged_its_own_length() -> None:
-    assert shared_width([10, 10, 10, 1000], 130) == 100
-    assert shared_width([1000, 1000], 100) == 50
-    assert shared_width([10, 20], 100) >= 20
-    assert shared_width([], 100) == 0 == shared_width([5], 0)
-    # No tool answer to leave room to: every claim is shown.
-    assert claims_fitting([10], [500] * 9, [], 100) == 9
-    assert claims_fitting([10], [500] * 9, [5000], 1000) == 1

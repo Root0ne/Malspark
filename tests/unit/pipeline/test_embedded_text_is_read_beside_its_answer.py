@@ -438,7 +438,7 @@ class TestTheSectionWriters:
         shown = _bundle_text("commands", {"tool_outputs": picked})
 
         assert code in shown and beside in shown and shown.index(code) < shown.index(beside)
-        compared = code_compared_values({"tool_outputs": picked}, None)
+        compared = code_compared_values({"tool_outputs": picked})
         assert [found.subject for found in compared] == ["x"]
 
     def test_what_stands_beside_a_batch_is_an_item_and_its_functions_are_not(self) -> None:

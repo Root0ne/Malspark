@@ -256,7 +256,7 @@ class TestTheHeadIsCachedOnce:
             # The turn's end too: the section's validation retry sends it again.
             assert rest["cache_control"] == head["cache_control"]
             heads.add(head["text"])
-        claims, _listed = claims_list_text(claims_list_lines(_isr()))
+        claims = claims_list_text(claims_list_lines(_isr()))
         report = _report()
         published = [
             _published_techniques(report),

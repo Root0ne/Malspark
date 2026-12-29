@@ -356,12 +356,7 @@ class TestTheOtherPromptsCarryTheNote:
             report, "", "", isrs
         )
 
-    def test_a_sections_note_shares_the_claims_room(self) -> None:
+    def test_a_sections_note_stands_with_a_claim_shown_whole(self) -> None:
         bundle = {"claims": [{"claim": "Routine 0xb984 has not been read.", "evidence_ref": ""}]}
-        whole = _bundle_text("payloads", bundle, _entries())
-        tight = _bundle_text("payloads", bundle, _entries(), item_chars=40)
-        measured = _bundle_text("payloads", bundle, _entries(), item_chars=-1)
 
-        assert ABSENCE_HELD_LEAD in whole
-        assert ABSENCE_HELD_LEAD not in tight
-        assert ABSENCE_HELD_LEAD not in measured
+        assert ABSENCE_HELD_LEAD in _bundle_text("payloads", bundle, _entries())

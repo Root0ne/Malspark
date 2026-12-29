@@ -54,6 +54,7 @@ from malspark.agents.import_names import (
     names_not_imported,
 )
 from malspark.agents.ledger_reads import LedgerReads, StructuredReads, reading_model
+from malspark.agents.tool_answer_clearing import READ_EVIDENCE_TOOL
 from malspark.agents.tool_fence import (
     QUOTED_VALUE_STATEMENT,
     fenced_text,
@@ -131,7 +132,14 @@ from malspark.pipeline.validation import (
     with_calls_said,
     wrong_entry_citations,
 )
-from malspark.reporting.claims_head import claims_list_lines, claims_list_text, claims_scope_line
+from malspark.reporting.claims_head import (
+    CLAIMS_ELSEWHERE_HEADING,
+    cited,
+    claims_elsewhere,
+    claims_list_lines,
+    claims_list_text,
+    claims_scope_line,
+)
 from malspark.reporting.composer_pro import (
     ANALYST_SECTIONS,
     ConclusionOut,
@@ -159,7 +167,6 @@ from malspark.reporting.composer_pro import (
     summary_value_violations,
 )
 from malspark.reporting.evidence_bundles import (
-    BY_TECHNIQUE,
     EARLIER_LEFT_OUT,
     JUDGE_FACTS,
     LISTED_FACTS,
@@ -205,13 +212,22 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.publish_words import NO_PUBLISHED_NETWORK
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
-from malspark.reporting.section_room import claims_fitting, shared_width
+from malspark.reporting.section_selection import (
+    ELSEWHERE_CHARS,
+    LEFT_OUT,
+    SHORT_TAIL_CHARS,
+    Answer,
+    Claim,
+    Elsewhere,
+    Material,
+    Selection,
+    select,
+)
 from malspark.reporting.stated_host_values import with_held_in
 from malspark.reporting.unread_denials import denial_without_reading_violations
 from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, read_text
 from malspark.schemas.tool_evidence import CapturedToolOutput
 from malspark.utils.json_cleaner import safe_parse_json
-from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
 
 # ---------------------------------------------------------------------------
@@ -798,18 +814,12 @@ def _bundle_text(
     section: str,
     bundle: dict[str, Any],
     entries: EntryTexts | None = None,
-    item_chars: int | None = None,
     started: Callable[[str], bool] | None = None,
     marked_above: bool = False,
 ) -> str:
-    """Render an evidence bundle into a compact prompt body.
+    """Render an evidence bundle into a compact prompt body, every part of it whole.
 
-    Every analyst claim and every tool answer is shown, each within
-    ``item_chars`` characters: its share of the room the section's window
-    leaves (:func:`_fitted`), a cut marked as one; ``None`` is a
-    composer that knows no window and shows each whole; ``0`` shows the
-    sentence saying there was no room; a negative value shows each empty,
-    which is how the rest of the prompt is measured. The facts enter whole.
+    What a section is shown where that does not fit is :func:`_selected_text`.
     ``marked_above``: the prompt's head says what it means that a claim is older
     than a detonation (``claims_scope_line``), so here the claims are only named.
 
@@ -824,6 +834,36 @@ def _bundle_text(
     # skip-on-empty check keys off ``facts``, and folding an always-present
     # block into it would make every bundle look non-empty and turn "state the
     # absence" into "write something anyway" for every section.
+    lines.extend(_facts_part(bundle))
+    claims = bundle.get("claims") or []
+    if claims:
+        lines.append(ANALYST_CLAIMS_HEADING)
+        lines.extend(_older_line(bundle, above=marked_above))
+        lines.extend(_claim_line(c, entries, started) for c in claims)
+        if earlier := bundle.get(EARLIER_LEFT_OUT):
+            lines.append(_earlier_line(earlier))
+        lines.append("")
+    tools = bundle.get("tool_outputs") or []
+    if tools:
+        lines.append(TOOL_OUTPUT_HEADING)
+        for t in tools:
+            lines.append(f"{_tool_head(t)}:")
+            lines.append(_captured_view(read_text(t)))
+            lines.extend(_tool_tail(t))
+        lines.append("")
+    lines.extend(_function_lines(bundle))
+    return "\n".join(lines)
+
+
+def _older_line(bundle: Mapping[str, Any], *, above: bool) -> list[str]:
+    """Which of a section's claims were written before a detonation that reported later."""
+    older = [c.get(WRITTEN_BEFORE) or ("", 0, ()) for c in bundle.get("claims") or []]
+    return [mark] if (mark := list_mark(older, above=above)) else []
+
+
+def _facts_part(bundle: Mapping[str, Any]) -> list[str]:
+    """The lines of a bundle's facts, each under the heading saying who read it."""
+    lines: list[str] = []
     facts = bundle.get("facts") or {}
     sources = bundle.get("fact_sources") or {}
     binary = bundle.get("binary") or {}
@@ -859,46 +899,45 @@ def _bundle_text(
             decided = bundle.get(RULE_DECISIONS) or {}
             lines.extend(f"- {tid}: {quoted_value(said)}" for tid, said in decided.items())
         lines.append("")
-    claims = bundle.get("claims") or []
-    if claims or bundle.get(CLAIMS_LEFT_OUT):
-        lines.append(ANALYST_CLAIMS_HEADING)
-        # Which of them were written before a detonation that reported later.
-        older = [c.get(WRITTEN_BEFORE) or ("", 0, ()) for c in claims]
-        if mark := list_mark(older, above=marked_above):
-            lines.append(mark)
-        for c in claims:
-            claim = f"{c.get('claim', '')} — {c.get('evidence_ref', '')}"
-            label = f"[{c['label']}] " if c.get("label") else ""
-            shown = _within_view(claim, item_chars, quoted_value)
-            # What the ledger holds of anything the claim says is absent: the
-            # analyst's view is not the run's (``absence_holders_note``). It
-            # shares the claim's room: what the claim's view left of it.
-            held = absence_holders_note(claim, entries)
-            if held and item_chars is not None:
-                left = item_chars - (len(shown) - len(quoted_value(""))) if item_chars >= 0 else -1
-                held = _within_view(held, left, str) if left != 0 else ""
-            lines.append(f"- {label}{shown}" + _where_quoted(claim, entries, started) + held)
-        if left_out := bundle.get(CLAIMS_LEFT_OUT):
-            lines.append(_left_out_line(left_out))
-        if earlier := bundle.get(EARLIER_LEFT_OUT):
-            lines.append(_earlier_line(earlier))
-        lines.append("")
-    tools = bundle.get("tool_outputs") or []
-    if tools:
-        lines.append("CAPTURED TOOL OUTPUT:")
-        for t in tools:
-            sym = f" [{quoted_value(str(t.get('symbol')))}]" if t.get("symbol") else ""
-            shown = _within_view(read_text(t), item_chars, _captured_view)
-            said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
-            lines.append(f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}:")
-            lines.append(shown)
-            if t.get("note"):
-                lines.append(f"[platform] {t['note']}")
-            lines.extend(_output_facts(t, item_chars)[0])
-        lines.append("")
-    lines.extend(_function_lines(bundle, measuring=item_chars is not None and item_chars < 0))
-    return "\n".join(lines)
+    return lines
 
+
+def _claim_line(
+    claim: Mapping[str, Any],
+    entries: EntryTexts | None,
+    started: Callable[[str], bool] | None = None,
+) -> str:
+    """One claim as a section is shown it: its label, its words, what the ledger holds of them."""
+    words = _claim_words(claim)
+    label = f"[{claim['label']}] " if claim.get("label") else ""
+    # What the ledger holds of anything the claim says is absent: the
+    # analyst's view is not the run's (``absence_holders_note``).
+    return (
+        f"- {label}{quoted_value(words)}"
+        + _where_quoted(words, entries, started)
+        + absence_holders_note(words, entries)
+    )
+
+
+def _claim_words(claim: Mapping[str, Any]) -> str:
+    return f"{claim.get('claim', '')} — {claim.get('evidence_ref', '')}"
+
+
+def _tool_head(t: Mapping[str, Any]) -> str:
+    """The line naming a captured tool answer: its tool, its symbol, the entry it is cited by."""
+    sym = f" [{quoted_value(str(t.get('symbol')))}]" if t.get("symbol") else ""
+    said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
+    return f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}"
+
+
+def _tool_tail(t: Mapping[str, Any]) -> list[str]:
+    """What the platform says under a captured tool answer."""
+    note = [f"[platform] {t['note']}"] if t.get("note") else []
+    return [*note, *_compared_lines(str(t.get("output", "") or ""))]
+
+
+# The heading of a section's captured tool answers.
+TOOL_OUTPUT_HEADING = "CAPTURED TOOL OUTPUT:"
 
 # The headings of the batch functions a section is shown (``evidence_bundles.function_table``).
 FUNCTION_CODE_HEADING = (
@@ -910,34 +949,39 @@ FUNCTION_INDEX_HEADING = (
 )
 
 
-def _function_lines(bundle: dict[str, Any], *, measuring: bool = False) -> list[str]:
+def _function_lines(bundle: Mapping[str, Any]) -> list[str]:
     """The batch functions a section is shown, each whole, and the ones another section shows.
 
-    Each function's code is shown whole, never cut to a share of the window:
-    it is shown in one section of the report, and the claims and the tool
-    answers keep the share they had without it (``ReportComposer._section``
-    measures the prompt with this block out, ``measuring``, and states a
-    prompt the block takes past the window). Each function says how it is
-    cited: its entries, then the function.
+    Each function's code is shown whole: a section whose whole material does
+    not fit is given its rows instead (:func:`_selected_text`). Each function
+    says how it is cited: its entries, then the function.
     """
-    if measuring:
-        return []
     lines: list[str] = []
     shown = bundle.get("function_code") or []
     if shown:
         lines.append(FUNCTION_CODE_HEADING)
         for row in shown:
-            cites = "; ".join(quoted_value(str(c)) for c in row.get("cites") or [])
-            notes = "; ".join(str(n) for n in row.get("notes") or [])
-            lines.append(
-                f"- {quoted_value(str(row.get('tool', '')))} [{quoted_value(str(row['symbol']))}]"
-                + (f" (cite as {cites})" if cites else "")
-                + (f" ({notes})" if notes else "")
-                + ":"
-            )
+            lines.append(f"{_function_head(row)}:")
             lines.append(_captured_view(str(row.get("output", "") or "")))
             lines.extend(_compared_lines(str(row.get("output", "") or "")))
         lines.append("")
+    return [*lines, *_functions_elsewhere(bundle)]
+
+
+def _function_head(row: Mapping[str, Any]) -> str:
+    """The line naming a batch function: its tool, its place, how it is cited."""
+    cites = "; ".join(quoted_value(str(c)) for c in row.get("cites") or [])
+    notes = "; ".join(str(n) for n in row.get("notes") or [])
+    return (
+        f"- {quoted_value(str(row.get('tool', '')))} [{quoted_value(str(row['symbol']))}]"
+        + (f" (cite as {cites})" if cites else "")
+        + (f" ({notes})" if notes else "")
+    )
+
+
+def _functions_elsewhere(bundle: Mapping[str, Any]) -> list[str]:
+    """The batch functions another section is shown, a line each."""
+    lines: list[str] = []
     listed = bundle.get("function_index") or []
     if listed:
         lines.append(FUNCTION_INDEX_HEADING)
@@ -973,39 +1017,11 @@ def _lines_of(compared: list[tuple[str, tuple[int, ...]]]) -> list[str]:
     ]
 
 
-def _output_facts(
-    answer: Mapping[str, Any], chars: int | None
-) -> tuple[list[str], list[tuple[str, tuple[int, ...]]]]:
-    """The fact lines stated under a captured answer, and what they state, within ``chars``.
+def code_compared_values(bundle: Mapping[str, Any]) -> list[ComparedValues]:
+    """The values the code of a section's material compares, as its fact lines state them.
 
-    Stated only under an output :func:`_within_view` shows whole, and only
-    when the output's view and the lines together fit the output's own share
-    ``chars``: the lines are charged to that share, so a prompt measured with
-    each output empty still holds them. ``None`` is a share with no bound.
-    The code read is the answer's own; the text embedded beside it is shown
-    with it and takes its room. Linear in the length of both.
-    """
-    text = read_text(answer)
-    if chars is not None and (chars <= 0 or len(text) > chars):
-        return [], []
-    compared = compared_values(str(answer.get("output", "") or ""))
-    lines = _lines_of(compared)
-    if not lines:
-        return [], []
-    if chars is not None:
-        shown = len(_captured_view(text)) - len(_captured_view(""))
-        if shown + sum(len(line) + 1 for line in lines) > chars:
-            return [], []
-    return lines, compared
-
-
-def code_compared_values(bundle: dict[str, Any], item_chars: int | None) -> list[ComparedValues]:
-    """The values the code a section's prompt shows whole compares, as its fact lines state them.
-
-    Each function a batch decompiled (always shown whole), named by its place
-    and how it is cited, and each captured tool output whose facts its share
-    of the window holds (:func:`_output_facts`), named by its tool and symbol,
-    as the prompt names them.
+    Each function a batch decompiled, named by its place and how it is cited, and
+    each captured tool output, named by its tool and symbol, as the prompt names them.
     """
     found: list[ComparedValues] = []
     for row in bundle.get("function_code") or []:
@@ -1016,9 +1032,11 @@ def code_compared_values(bundle: dict[str, Any], item_chars: int | None) -> list
             for subject, values in compared_values(str(row.get("output", "") or ""))
         )
     for t in bundle.get("tool_outputs") or []:
-        _lines, compared = _output_facts(t, item_chars)
         where = str(t.get("tool") or "") + (f" [{t['symbol']}]" if t.get("symbol") else "")
-        found.extend(ComparedValues(where, subject, values) for subject, values in compared)
+        found.extend(
+            ComparedValues(where, subject, values)
+            for subject, values in compared_values(str(t.get("output", "") or ""))
+        )
     return found
 
 
@@ -1192,22 +1210,6 @@ def _captured_view(text: str) -> str:
 # analyst and the claim's number in its answer in force.
 ANALYST_CLAIMS_HEADING = "ANALYST CLAIMS ([analyst claim number] claim — evidence):"
 
-# What a section is shown in place of a claim or a tool answer its window has
-# no room for.
-NO_ROOM_FOR_THE_ANSWER = "(not shown: this section's context window has no room left for it)"
-
-
-# How many claims a section's bundle leaves out for want of room (:func:`_fitted`).
-CLAIMS_LEFT_OUT = "claims_left_out"
-
-
-def _left_out_line(count: int) -> str:
-    said = "claim is" if count == 1 else "claims are"
-    return (
-        f"- {count} more analyst {said} not shown, for want of room in the model's window: "
-        "listed for this section by the technique alone."
-    )
-
 
 def _earlier_line(count: int) -> str:
     said = "claim is" if count == 1 else "claims are"
@@ -1218,77 +1220,139 @@ def _earlier_line(count: int) -> str:
     )
 
 
-def _item_sizes(bundle: dict[str, Any], entries: EntryTexts | None) -> tuple[list[int], list[int]]:
-    """The characters each claim, with its holders note, and each tool answer, with its fact
-    lines, takes where it is shown whole (:func:`_bundle_text`)."""
-    quotes, fence = len(quoted_value("")), len(_captured_view(""))
-    claims = []
-    for c in bundle.get("claims") or []:
-        claim = f"{c.get('claim', '')} — {c.get('evidence_ref', '')}"
-        claims.append(len(quoted_value(claim)) - quotes + len(absence_holders_note(claim, entries)))
-    tools = [
-        len(_captured_view(read_text(t)))
-        - fence
-        + sum(len(line) + 1 for line in _output_facts(t, None)[0])
+# What a section is told where its request holds a selection of its material
+# (``section_selection``), with and without the tool that opens the rest.
+SELECTED_NOTE = (
+    "THIS REQUEST HOLDS A PART OF THE SECTION'S MATERIAL, chosen by code for its length. "
+    f"{LEFT_OUT} marks a place where text is left out. A heading that ends in (12 of 80 rows) "
+    "shows that many rows of its answer, a row being a line or a piece of a long one. Claims "
+    "shown by their opening or by their label alone say so."
+)
+SELECTED_READS_NOTE = (
+    f" {READ_EVIDENCE_TOOL} opens an entry whole by its id. Before this section says that "
+    "something was not found or not established, open what would hold it."
+)
+SELECTED_NO_READS_NOTE = (
+    " What is left out cannot be opened from here: never write of it that it was not found or "
+    "does not exist."
+)
+CLAIMS_BY_OPENING_HEADING = (
+    f"CLAIMS OF THIS SECTION BY THEIR OPENING AND WHAT THEY ADD ({LEFT_OUT} marks what is left "
+    "out):"
+)
+COMPARED_IN_WHOLE_LEAD = (
+    "Read by the platform from the whole of the code, rows of which stand above:"
+)
+# The least of its material a selected request shows, where the window leaves less: the prompt
+# is then stated as past the window, and the call is held to what the window leaves.
+LEAST_SELECTED_CHARS = 6_000
+
+
+def _material(
+    bundle: Mapping[str, Any],
+    entries: EntryTexts | None,
+    started: Callable[[str], bool] | None,
+    *,
+    pack: str = "",
+    elsewhere: Sequence[tuple[str, str]] = (),
+    standing: str = "",
+) -> Material:
+    """A section's whole material as the selection weighs it: the lines and texts it is shown."""
+    claims = [
+        Claim(str(c.get("label") or ""), _claim_line(c, entries, started), words, cited(words))
+        for c in bundle.get("claims") or []
+        for words in [_claim_words(c)]
+    ]
+    answers = [
+        Answer(_tool_head(t), _within_fence(read_text(t)), "\n".join(_tool_tail(t)))
         for t in bundle.get("tool_outputs") or []
     ]
-    return claims, tools
+    answers += [
+        Answer(_function_head(row), _within_fence(code), "\n".join(_compared_lines(code)))
+        for row in bundle.get("function_code") or []
+        for code in [str(row.get("output", "") or "")]
+    ]
+    return Material(
+        claims=claims,
+        answers=answers,
+        pack=pack,
+        facts=_facts_part(bundle),
+        elsewhere=[Elsewhere(label, line) for label, line in elsewhere],
+        standing=standing,
+    )
 
 
-def _fitted(
-    bundle: dict[str, Any], entries: EntryTexts | None, room: int | None
-) -> tuple[dict[str, Any], int | None]:
-    """``bundle`` as ``room`` characters show it, and the width each of its claims and tool
-    answers is shown within; whole and ``None`` where no window is known.
-
-    A claim the section is shown by its technique alone (``evidence_bundles.BY_TECHNIQUE``)
-    is left out where it would take the tool answers' room, the count said beside the claims.
-    """
-    if room is None or not (bundle.get("claims") or bundle.get("tool_outputs")):
-        return bundle, None
-    claims, tools = _item_sizes(bundle, entries)
-    listed = [bool(c.get(BY_TECHNIQUE)) for c in bundle.get("claims") or []]
-    own = [size for size, added in zip(claims, listed, strict=True) if not added]
-    added = [size for size, more in zip(claims, listed, strict=True) if more]
-    fitting = claims_fitting(own, added, tools, room)
-    if left_out := len(added) - fitting:
-        places = [at for at, more in enumerate(listed) if more][fitting:]
-        kept = [c for at, c in enumerate(bundle["claims"]) if at not in set(places)]
-        bundle = {**bundle, "claims": kept, CLAIMS_LEFT_OUT: left_out}
-        room = max(0, room - len(_left_out_line(left_out)) - 1)
-    return bundle, shared_width([*own, *added[:fitting], *tools], room)
+def _within_fence(text: str) -> str:
+    """What stands between the fence lines of a captured answer's view."""
+    return _captured_view(text).split("\n", 1)[1].rsplit("\n", 1)[0]
 
 
-def _within_view(text: str, chars: int | None, view: Callable[[str], str]) -> str:
-    """``text`` as ``view`` shows it, within ``chars`` characters, or the no-room sentence.
+def _answer_lines(answer: Answer, given: tuple[str, str] | None) -> list[str]:
+    """One answer as the selection shows it: whole, by its rows, or by its heading alone."""
+    if given is None:
+        return [f"{answer.head}:", _captured_view(answer.body), *answer.tail.splitlines()]
+    rows, note = given
+    lines = [f"{answer.head}{f' {note}' if note else ''}{':' if rows else ''}"]
+    if rows:
+        lines.append(_captured_view(rows))
+        if len(answer.tail) <= SHORT_TAIL_CHARS:
+            lead = COMPARED_IN_WHOLE_LEAD if note else COMPARED_VALUES_LEAD
+            lines.extend(answer.tail.replace(COMPARED_VALUES_LEAD, lead).splitlines())
+    return lines
 
-    ``chars`` counts what ``view`` shows beyond what it shows of an empty text
-    (its quotes or its fence lines, which the prompt measured with each item
-    empty already holds), so the escapes ``view`` adds are inside it: the text
-    is cut, with a mark, to the widest cut whose view fits. ``None`` shows it whole, a
-    negative value shows the view of an empty text, and ``0``, or a width no
-    view fits, shows the sentence saying there was no room.
-    """
-    if chars is None:
-        return view(text)
-    if chars < 0:
-        return view("")
-    empty = len(view(""))
 
-    def _fits(width: int) -> bool:
-        return len(view(marked_cut(text, width))) - empty <= chars
+def _selected_text(
+    section: str,
+    bundle: Mapping[str, Any],
+    material: Material,
+    shown: Selection,
+    *,
+    marked_above: bool = False,
+) -> str:
+    """:func:`_bundle_text` of what the selection shows of a bundle, under the same headings."""
+    lines = [f"The evidence for the {section} section follows.", ""]
+    lines.extend(shown.facts.get(at, fact) for at, fact in enumerate(material.facts))
+    if material.claims:
+        # Of every claim of the section, shown whole, by its opening or by its label.
+        lines.extend(_older_line(bundle, above=marked_above))
+        if shown.claims:
+            lines.extend([ANALYST_CLAIMS_HEADING, *shown.claims])
+        if shown.openings or shown.unnamed:
+            lines.extend([CLAIMS_BY_OPENING_HEADING, *shown.openings])
+        if shown.unnamed:
+            lines.append(shown.unnamed)
+        if earlier := bundle.get(EARLIER_LEFT_OUT):
+            lines.append(_earlier_line(earlier))
+        lines.append("")
+    tools = len(bundle.get("tool_outputs") or [])
+    pairs = list(zip(material.answers, shown.answers, strict=False))
+    for heading, part in (
+        (TOOL_OUTPUT_HEADING, pairs[:tools]),
+        (FUNCTION_CODE_HEADING, pairs[tools:]),
+    ):
+        if part:
+            lines.append(heading)
+            for answer, given in part:
+                lines.extend(_answer_lines(answer, given))
+            lines.append("")
+    if shown.unheaded:
+        lines.extend([shown.unheaded, ""])
+    lines.extend(_functions_elsewhere(bundle))
+    return "\n".join(lines)
 
-    if _fits(chars):
-        return view(marked_cut(text, chars))
-    # The widest cut whose view fits, by bisection: a wider cut never shows less.
-    low, high = 0, chars - 1
-    while low < high:
-        mid = (low + high + 1) // 2
-        if _fits(mid):
-            low = mid
-        else:
-            high = mid - 1
-    return view(marked_cut(text, low)) if low > 0 else NO_ROOM_FOR_THE_ANSWER
+
+@dataclass(frozen=True)
+class _Request:
+    """One section's request as it is first sent: its standing blocks, its text, and, where it
+    holds a selection of the section's material, that material and what is shown of it."""
+
+    head: list[str]
+    text: str
+    material: Material | None = None
+    shown: Selection | None = None
+
+
+_FENCE_CHARS = len(_captured_view("")) + 1
 
 
 # The headings of what the platform adds to a section's prompt beside the
@@ -1766,8 +1830,8 @@ class ReportComposer:
         # the section's wait in the run summary, so the number can be checked.
         self.budget_note = budget_note
         # The smallest context window of the reporter's models, in tokens: what
-        # a section's claims and tool answers are sized against (:func:`_fitted`). Zero is
-        # a window nobody learned, and the answers are then shown whole.
+        # a section's request is held to (:meth:`ReportComposer._request`). Zero is a
+        # window nobody learned, and the section is then given its whole material.
         self.window_tokens = int(window_tokens or 0)
         # Each model of the reporter's list, by the label its answers carry,
         # and the cap its own provider was given: what "cut" means for the
@@ -1832,8 +1896,8 @@ class ReportComposer:
         # their names, set per ``compose`` call (:meth:`_head_groups`).
         self._head_groups_found: dict[int, str] = {}
         self._noted_sections: set[str] = set()
-        # How many claims in force each section's window lists in that head, by section.
-        self._claims_listed: dict[str, int] = {}
+        # Which sections are given a selection of their material, by section.
+        self._selected: dict[str, bool] = {}
         # The sections whose manual-path requests share that head: on the
         # manual path no section sends a tool, so every section with evidence.
         self._manual_noted_sections: set[str] = set()
@@ -2231,7 +2295,7 @@ class ReportComposer:
 
         # The sections whose requests share one cacheable head, noted on the
         # request so the provider caches it once (``SHARED_HEAD``).
-        self._claims_listed = {}
+        self._selected = {}
         self._head_groups_found = self._head_groups(plan, report, isr_reports)
         self._noted_sections = {plan[index].section for index in self._head_groups_found}
         # A section whose structured answer is not read is asked again on the
@@ -2457,8 +2521,8 @@ class ReportComposer:
         A group of one shares nothing and is left out, so its request carries
         no breakpoint and pays no cache write. ``manual`` asks for the manual
         path's groups whatever path the sections are first sent on: a
-        structured answer that is not read is asked again there. Sections whose
-        window lists a different number of claims in the head share none.
+        structured answer that is not read is asked again there. A section given a
+        selection of its material (:meth:`_request`) has a head of its own.
         """
         llm = getattr(self, "llm", None)
         if llm is None or not _caches_once_answered(llm):
@@ -2470,30 +2534,27 @@ class ReportComposer:
             and self._schema_tool_offered()
         )
         members: dict[str, list[int]] = {}
-        in_force = len(claims_list_lines(isr_reports))
-        known: dict[str, int] | None = getattr(self, "_claims_listed", None)
+        known: dict[str, bool] | None = getattr(self, "_selected", None)
         if known is None:
-            known = self._claims_listed = {}
+            known = self._selected = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
             if nothing_to_say(planned.section, bundle, report, isr_reports):
                 continue
-            key = planned.schema.__name__ if structured else ""
-            listed = known.get(planned.section, in_force if self._room_chars() is None else None)
-            if listed is None:
-                _head, _chars, listed = self._head_for(
-                    planned.section,
-                    bundle,
-                    report,
-                    isr_reports,
+            if planned.section not in known:
+                known[planned.section] = self._has_a_room() and self._passes_its_room(
+                    self._whole_request(
+                        planned.section,
+                        bundle,
+                        report,
+                        isr_reports,
+                        planned.schema,
+                        planned.instruction,
+                    ).text,
                     planned.schema,
-                    planned.instruction,
                 )
-                known[planned.section] = listed
-            if listed != in_force:
-                # Its window lists fewer claims: another head than the group's.
-                key = f"{key} {listed}"
-            members.setdefault(key, []).append(index)
+            if not known[planned.section]:
+                members.setdefault(planned.schema.__name__ if structured else "", []).append(index)
         return {
             index: key for key, indexes in members.items() if len(indexes) > 1 for index in indexes
         }
@@ -2532,7 +2593,39 @@ class ReportComposer:
         record = _SECTION_RECORD.get()
         return self.validation_tally if record is None else record.tally
 
-    def _head_for(
+    def _head_for(self, report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[str]:
+        """The blocks that open every section's prompt, whole: the run state, the facts read
+        before the analysis, what the report publishes, the claims in force."""
+        return [
+            block
+            for block in (
+                self._state_block(),
+                str(getattr(self, "_facts_block", "") or ""),
+                *self._published_blocks(report),
+                # Said before the list, and kept where a selection takes its place: the
+                # section's own claims are named by the same labels.
+                claims_scope_line(isr_reports),
+                claims_list_text(claims_list_lines(isr_reports)),
+            )
+            if block
+        ]
+
+    def _state_block(self) -> str:
+        from malspark.pipeline.run_state import with_run_state
+
+        run_state = str(getattr(self, "_run_state", "") or "")
+        return with_run_state("", run_state) if run_state else ""
+
+    def _published_blocks(self, report: MalwareReport) -> list[str]:
+        """What the report already publishes, so a section cannot call a technique unsupported
+        that the report's own ATT&CK table carries, and the network indicators, with what the
+        sandbox extracted."""
+        return [
+            _published_techniques(report),
+            _published_indicators(getattr(self, "_answers", None)),
+        ]
+
+    def _whole_request(
         self,
         section: str,
         bundle: dict[str, Any],
@@ -2540,57 +2633,94 @@ class ReportComposer:
         isr_reports: dict[str, Any] | None,
         schema: type[BaseModel],
         instruction: str,
-    ) -> tuple[list[str], int, int]:
-        """The blocks that open a section's prompt, the characters of the prompt without its
-        claims and tool answers, and how many claims in force the head lists.
+    ) -> _Request:
+        """A section's request with its whole material.
 
-        The prompt is measured with each claim and tool answer empty, so only its line's own
-        lead is charged. The list of claims comes last and takes only what the section's own
-        claims, tool answers and code leave of the window (``claims_head.claims_list_text``).
+        The standing blocks lead, then the instruction, then the exact object the answer has
+        to be, then the section's own bundle. The object is in the prompt because the manual
+        parse is the primary path on a local server — ``with_structured_output`` is skipped
+        there — and on that path nothing had ever shown the model a key name.
         """
-        from malspark.pipeline.run_state import with_run_state
-
-        head: list[str] = []
-        run_state = str(getattr(self, "_run_state", "") or "")
-        if run_state:
-            head.append(with_run_state("", run_state))
-        facts = str(getattr(self, "_facts_block", "") or "")
-        if facts:
-            head.append(facts)
-        # What the report already publishes, so a section cannot call a
-        # technique unsupported that the report's own ATT&CK table carries.
-        published = _published_techniques(report)
-        if published:
-            head.append(published)
-        # And the network indicators it publishes, with what the sandbox extracted.
-        indicators = _published_indicators(getattr(self, "_answers", None))
-        if indicators:
-            head.append(indicators)
-        entries = getattr(self, "_entries", None)
+        head = self._head_for(report, isr_reports)
+        text = _bundle_text(
+            section,
+            bundle,
+            getattr(self, "_entries", None),
+            sandbox_start_matcher(report),
+            bool(claims_scope_line(isr_reports)),
+        )
         contract = section_contract(section, schema)
-        started = sandbox_start_matcher(report)
+        return _Request(head, "\n\n".join([*head, instruction, contract, text]))
+
+    def _request(
+        self,
+        section: str,
+        bundle: dict[str, Any],
+        report: MalwareReport,
+        isr_reports: dict[str, Any] | None,
+        schema: type[BaseModel],
+        instruction: str,
+    ) -> _Request:
+        """A section's request: its whole material where that fits, else a selection of it.
+
+        The selection (``section_selection``) shows the rules, the run state, what the report
+        publishes, the instruction and the section's facts whole, and shares what they leave
+        among the claims, the tool answers, the code, the facts read before the analysis and
+        the openings of the run's other claims.
+        """
+        whole = self._whole_request(section, bundle, report, isr_reports, schema, instruction)
+        if not self._passes_its_room(whole.text, schema):
+            return whole
+        room = self._selection_room(schema)
+        assert room is not None  # a request passes a room there is
+        contract = section_contract(section, schema)
+        published = [block for block in self._published_blocks(report) if block]
+        state = [block for block in [self._state_block()] if block]
         scope = claims_scope_line(isr_reports)
-        measured_bundle = _bundle_text(section, bundle, entries, -1, started, bool(scope))
-        without = "\n\n".join([*head, instruction, contract, measured_bundle])
-        prompt_chars = len(_SYSTEM) + len(without)
-        lines = claims_list_lines(isr_reports)
-        room = self._room_chars()
-        if lines and room is not None:
-            claims, tools = _item_sizes(bundle, entries)
-            code = "\n".join(_function_lines(bundle))
-            measured = "\n".join(_function_lines(bundle, measuring=True))
-            room -= prompt_chars + sum(claims) + sum(tools) + len(code) - len(measured) + 2
-        # Said before the list, and kept where the list gives way: the section's own
-        # claims are named by the same labels.
-        if scope:
-            head.append(scope)
-            prompt_chars += len(scope) + 2
-            room = None if room is None else room - len(scope) - 2
-        listing, listed = claims_list_text(lines, room)
-        if listing:
-            head.append(listing)
-            prompt_chars += len(listing) + 2
-        return head, prompt_chars, listed
+        reads = reading_model(self) is not None
+        note = SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
+        material = _material(
+            bundle,
+            getattr(self, "_entries", None),
+            sandbox_start_matcher(report),
+            pack=str(getattr(self, "_facts_block", "") or ""),
+            elsewhere=claims_elsewhere(isr_reports, ELSEWHERE_CHARS),
+            standing="\n".join([*state, *published, instruction]),
+        )
+
+        def _with(shown: Selection) -> _Request:
+            others = [CLAIMS_ELSEWHERE_HEADING, *shown.elsewhere] if shown.elsewhere else []
+            head = [
+                block
+                for block in (*state, shown.pack, *published, scope, "\n".join(others), note)
+                if block
+            ]
+            text = _selected_text(section, bundle, material, shown, marked_above=bool(scope))
+            text = "\n\n".join([*head, instruction, contract, text])
+            return _Request(head, text, material, shown)
+
+        # What stands whatever is selected: the parts and the headings with nothing under them.
+        long_facts = {at: "" for at in material.long_facts}
+        bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=[""]))
+        headings = len(ANALYST_CLAIMS_HEADING) + len(TOOL_OUTPUT_HEADING) + 120
+        left = max(LEAST_SELECTED_CHARS, room - len(_SYSTEM) - len(bare.text) - headings)
+        request = _with(select(material, left, frame=_FENCE_CHARS))
+        for _again in range(3):
+            # A few characters more than measured: chosen again for so many less.
+            over = len(_SYSTEM) + len(request.text) - room
+            if over <= 0 or left <= LEAST_SELECTED_CHARS:
+                break
+            left = max(LEAST_SELECTED_CHARS, left - over - 50)
+            request = _with(select(material, left, frame=_FENCE_CHARS))
+        logger.info(
+            "ReportComposer: section '%s' is shown %d of %d characters of its request: the "
+            "selection for the %d there is room for.",
+            section,
+            len(request.text),
+            len(whole.text),
+            room,
+        )
+        return request
 
     async def _author(
         self,
@@ -2616,70 +2746,41 @@ class ReportComposer:
         bundle = self._bundle(section, report, isr_reports)
         if nothing_to_say(section, bundle, report, isr_reports):
             return None
-        # The standing blocks lead, then the instruction, then the exact
-        # object the answer has to be, then the section's own bundle. The
-        # object is in the prompt because the manual parse is the primary path
-        # on a local server — ``with_structured_output`` is skipped there — and
-        # on that path nothing had ever shown the model a key name.
-        contract = section_contract(section, schema)
-        entries = getattr(self, "_entries", None)
-        # The path the sandbox started the submitted file from, as a claim's
-        # holders note names it (``evidence_bundles.sandbox_start_matcher``).
-        started = sandbox_start_matcher(report)
-        # The claims and the tool answers share what the model's window leaves
-        # after its reply and the rest of this prompt (:meth:`_head_for`).
-        head, prompt_chars, _listed = self._head_for(
-            section, bundle, report, isr_reports, schema, instruction
-        )
         logger.info(
             "ReportComposer: section '%s' output budget: %s.",
             section,
             str(getattr(self, "budget_note", "") or "")
             or f"{int(getattr(self, 'output_cap', 0) or 0)} tokens",
         )
-        room = self._room_chars()
-        if room is not None and prompt_chars > room:
-            # The facts enter whole: a section that cannot hold them says so.
-            self._note_degradation(
-                f"The {section} section's prompt without its claims and tool answers "
-                f"({prompt_chars} characters) exceeds the {room} its model's context "
-                "window leaves after the reply."
-            )
-        bundle, item_chars = _fitted(bundle, entries, self._items_room(prompt_chars))
-        marked = bool(claims_scope_line(isr_reports))
-        human = "\n\n".join(
-            [
-                *head,
-                instruction,
-                contract,
-                _bundle_text(section, bundle, entries, item_chars, started, marked),
-            ]
-        )
-        # The sample's own evidence the section is shown, for the style check
-        # (``composer_pro.style_violations``): its tool outputs and code only.
+        request = self._request(section, bundle, report, isr_reports, schema, instruction)
+        head, human = request.head, request.text
+        # The checks read the section's whole material, whatever its request shows of it: a
+        # value the writer was not shown is no wrong value, and a check asks about the code and
+        # the claims it is not shown whole as about any other.
+        # The sample's own evidence, for the style check (``composer_pro.style_violations``).
         shown = getattr(self, "_shown", None)
         if shown is None:
             shown = self._shown = {}
         shown[section] = evidence_text(bundle)
-        # The claims the section is shown, for the check-value question
+        # The section's claims, for the check-value question
         # (``composer_pro.check_value_violations``).
         claims_shown = getattr(self, "_claims_shown", None)
         if claims_shown is None:
             claims_shown = self._claims_shown = {}
         claims_shown[section] = shown_claim_texts(bundle)
-        # The values the code this prompt shows compares, as its fact lines state them.
+        # The values the section's code compares, as its fact lines state them.
         compared = getattr(self, "_compared", None)
         if compared is None:
             compared = self._compared = {}
-        compared[section] = code_compared_values(bundle, item_chars)
+        compared[section] = code_compared_values(bundle)
+        room = self._room_chars()
         whole = len(_SYSTEM) + len(human)
-        if room is not None and bundle.get("function_code") and whole > room:
-            # The functions' code is shown whole beside the share the rest
-            # keeps: a prompt it takes past the window is stated, never cut.
+        if room is not None and whole > room:
+            # Nothing more can be left out: a prompt past the window is stated, never cut.
             self._note_degradation(
-                f"The {section} section's prompt with the code of the functions it is shown "
-                f"({whole} characters) exceeds the {room} its model's context window leaves "
-                "after the reply."
+                f"The {section} section's prompt ({whole} characters) exceeds the {room} its "
+                "model's context window leaves after the reply: its rules, its facts and the "
+                "names of its material alone take more."
             )
         # How much of the text is the head the other sections of its group
         # repeat, noted on the request for a provider that caches a prefix
@@ -2773,18 +2874,18 @@ class ReportComposer:
         with round_clock(clock):
             return await within(call, clock)  # type: ignore[no-any-return]
 
-    def _items_room(self, prompt_chars: int) -> int | None:
-        """How many characters this section's claims and tool answers may show in all, or ``None``.
+    def _has_a_room(self) -> bool:
+        """Whether anything bounds a section's prompt: a known window."""
+        return self._room_chars() is not None
 
-        What the model's context window leaves after the section's output
-        budget and the rest of its prompt:
-        ``(window − output budget) × chars per token − prompt``,
-        the arithmetic the analysts' tool-output cap uses. ``None`` when no
-        window is known (the answers are shown whole), ``0`` when nothing is
-        left. :func:`_fitted` shares it among them.
-        """
+    def _passes_its_room(self, text: str, schema: type[BaseModel]) -> bool:
+        """Whether a section's whole request ``text`` is too long to be sent as it is."""
         room = self._room_chars()
-        return None if room is None else max(0, room - int(prompt_chars))
+        return room is not None and len(_SYSTEM) + len(text) > room
+
+    def _selection_room(self, schema: type[BaseModel]) -> int | None:
+        """The characters a selected request of a section takes at most, the system text in it."""
+        return self._room_chars()
 
     def _model_rooms(self) -> list[tuple[str, int, int]]:
         """``(label, window, output cap)`` for each model of the list whose window is known.

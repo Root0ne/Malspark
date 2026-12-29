@@ -393,22 +393,39 @@ Two producers use it:
   section shown only a claim could otherwise call it unsupported while a strings
   entry holds the claimed value word for word and the report publishes the
   technique.
-  A section's analyst claims and tool answers share what the reporter
-  model's context window leaves after the section's output budget and the rest
-  of its prompt, evenly; no count cuts a section's claims. A claim reaches a
-  section by the technique its analyst listed and that technique's tactics in the
-  vendored catalogue, or by a word of its text or evidence. In a small window the
-  claims that came by a technique alone give way first, and the tool answers keep
-  nearly all the room they had without them; a line says how many claims are not
-  shown. A full window shows
-  a sentence in place of a claim or an answer, and the run summary's budget
-  line says how they are sized. A section's facts (its techniques, network
-  values, process lines and command lines, persistence, capability profile,
-  carved and dropped files) enter whole, with no count cutting them, and are
-  measured as the rest of the prompt; a section whose facts alone exceed what
+  A section is sent its whole material wherever that fits the room the reporter
+  model's context window leaves after the section's output budget; no count cuts a
+  section's claims. A claim reaches a section by the technique its analyst listed and
+  that technique's tactics in the vendored catalogue, or by a word of its text or
+  evidence. Where the material does not fit, code chooses what the request shows
+  (`reporting.section_selection`), by what a passage states and never by the tool, the
+  sandbox or the model it came from:
+  - The rules, the run state, what the report publishes, the instruction and the
+    section's facts stand whole. A fact longer than 12,000 characters, such as a list of
+    thousands of processes, is shown by its rows.
+  - The section's claims have about two fifths of the rest, or all that the tool answers
+    leave. Whole ones are taken first, each time the claim that adds most new values
+    (names, numbers, addresses, quoted texts) for its length, a value several analysts
+    state counting more. Another claim is shown by its opening, the entries it cites and
+    its sentences that hold a value not shown yet; the ones left are named by their
+    labels.
+  - The tool answers, the code of the functions and the facts read before the analysis
+    share one pool of rows. A row is a line, a few short lines together or a piece of a
+    long line that ends where a value does. Short answers a claim names are shown whole
+    within three tenths of the room; then the row that states most new values for its
+    length is taken next, a value a claim states or quotes counting more. A heading says
+    how many rows of its answer are shown, `(12 of 80 rows)`, and `[…]` marks each place
+    where some are left out.
+  - The openings of the run's other claims take what is left.
+
+  The request says that it holds a part of the material. An answer, a claim or a line
+  of the facts that is not shown is named or counted at its place, with the entry it
+  stands in. The checks read the section's whole material, whatever the request shows of
+  it. The choice is the same for the same material and takes time linear in its length.
+  A section whose rules, facts and names alone exceed what
   the window leaves records a degradation naming it. A text the platform shortens
-  before showing it — a claim's stored evidence, a tool answer cut to its
-  share, a procedure quote in the ATT&CK table, a claim in the live transcript
+  before showing it — a claim's stored evidence,
+  a procedure quote in the ATT&CK table, a claim in the live transcript
   — ends in `…` (`utils.marked_cut`), so a cut is never read, or copied, as a
   finished sentence.
 
@@ -426,9 +443,9 @@ Two producers use it:
   the others and the entries, and to write what the entries show. §13.1 prints the same
   marks and leaves the reason to the note beside the claim's evidence. A carried claim's
   note in a section's own claims, the judge's summary, the transcript and the ATT&CK
-  table says in the same words which objections name it. The list takes only the
-  room the section's own claims, tool answers and
-  code leave; a line counts the claims it does not list. An earlier wording of a
+  table says in the same words which objections name it. A section given a selection
+  of its material is shown the openings of the claims its own list does not hold, as far
+  as there is room; a line counts the ones left out. An earlier wording of a
   claim is in neither the list nor a section's claims where its later wording is
   shown; a line beside the section's claims counts those left out.
 

@@ -142,14 +142,14 @@ def test_the_head_of_every_section_holds_what_the_sandbox_extracted() -> None:
 
     heads = {
         section: "\n\n".join(
-            writer._head_for(
+            writer._whole_request(
                 section,
                 writer._bundle(section, report, None),
                 report,
                 None,
                 TechnicalSubsection,
                 "Write it.",
-            )[0]
+            ).head
         )
         for section in ("configuration", "communications", "command_and_control", "mitigations")
     }
