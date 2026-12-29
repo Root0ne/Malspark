@@ -3024,7 +3024,7 @@ _INCONCLUSIVE = _inconclusive_reasons()
 
 # What a value cell prints where the agreement question left out all it said: a dash alone
 # would read as nothing found.
-FIELD_LEFT_OUT = "- (left out; the evidence bundle gives the reason)"
+FIELD_LEFT_OUT = "(left out; the evidence bundle gives the reason)"
 
 
 class _Context:
@@ -3260,8 +3260,8 @@ class _Context:
         )
 
     def or_left_out(self, value: str | None, subject: str) -> str:
-        """``value``, or what its cell prints where it is empty: "-", with where the reason
-        stands when the agreement question left out all the cell said (:meth:`left_out`)."""
+        """``value``, or what its cell prints where it is empty: where the reason stands when
+        the agreement question left out all the cell said (:meth:`left_out`), "-" otherwise."""
         return value or (FIELD_LEFT_OUT if self.left_out(subject) else "-")
 
     def left_out_clause(self, *subjects: str, on: str = "") -> str:
@@ -3614,7 +3614,7 @@ class _Context:
             if not _ESCAPED_WHOLE.fullmatch(span[1]):
                 return span[0]
             held = re.search(rf"(?<![^\s\"']){re.escape(once)}", lines)
-            return f"`{once}`" if held else span[0]
+            return _code_span(once) if held else span[0]
 
         return _ESCAPED_SPAN.sub(_read_once, text)
 

@@ -165,7 +165,7 @@ def test_a_cell_and_a_bullet_no_row_answers_are_left_out_and_print_so() -> None:
         ),
     ]
     bundle, analyst = _printed(report, records)
-    left = "- (left out; the evidence bundle gives the reason)"
+    left = "(left out; the evidence bundle gives the reason)"
     assert f"| HTTP channel | - | - | {left} | - | no evidence cited |" in bundle
     assert f"| HTTP channel | - | - | {left} | - |" in analyst
     assert BULLET.split(" [")[0] not in analyst
@@ -333,7 +333,7 @@ def test_a_scheme_cell_left_out_prints_a_dash_in_its_row() -> None:
         ),
     ) in records
     bundle, _analyst = _printed(report, records)
-    assert "| Cipher | - (left out; the evidence bundle gives the reason) |" in bundle
+    assert "| Cipher | (left out; the evidence bundle gives the reason) |" in bundle
 
 
 def _with_record(report: MalwareReport, subject: str) -> MalwareReport:
