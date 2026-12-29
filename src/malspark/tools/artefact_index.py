@@ -218,6 +218,10 @@ class _Function:
     counts: Counts = field(default_factory=dict)
     # Whether it counts its texts: it is a function of the file's own table.
     counted: bool = False
+    # Whether it takes the image base's address, and the places in data sections
+    # that the displacements of its indexed operands state as offsets from it.
+    takes_base: bool = False
+    indexed: set[int] = field(default_factory=set)
     undecoded: bool = False
     # The bytes of the instructions read in it, padding interrupts left out.
     size: int = 0
@@ -345,27 +349,14 @@ def _data_address(image: Image, code: Code, at: int, ins: Instruction, rva_end: 
         if image.is64 or operand16 or end - i < 5:
             return None
         return _virtual(image, int.from_bytes(code[end - 4 : end], "little"))
-    modrm_at: int | None = None
-    if op == 0x0F:
-        if i >= end:
-            return None
-        second = code[i]
-        i += 1
-        if 0x80 <= second <= 0x8F or second in _TWO_BYTE_PLAIN:
-            return None
-        if second in (0x38, 0x3A):
-            i += 1
-        modrm_at = i
-    elif op in _ONE_BYTE_MODRM and op not in (0xC4, 0xC5, 0x62):
-        modrm_at = i
-    elif not image.is64 and not operand16 and (op == 0x68 or 0xB8 <= op <= 0xBF):
-        if end - i == 4:
-            return _virtual(image, int.from_bytes(code[i:end], "little"))
-        return None
-    elif image.is64 and rex & 8 and 0xB8 <= op <= 0xBF and end - i == 8:
-        return _virtual(image, int.from_bytes(code[i:end], "little"))
-    else:
-        return None
+    modrm_at = _modrm_at(code, i - 1, end)
+    if modrm_at is None:
+        moved = 0xB8 <= op <= 0xBF
+        if image.is64:
+            whole = moved and bool(rex & 8) and end - i == 8
+        else:
+            whole = (moved or op == 0x68) and not operand16 and end - i == 4
+        return _virtual(image, int.from_bytes(code[i:end], "little")) if whole else None
     if modrm_at >= end:
         return None
     modrm = code[modrm_at]
@@ -378,6 +369,43 @@ def _data_address(image: Image, code: Code, at: int, ins: Instruction, rva_end: 
             return rva_end + displacement
         return _virtual(image, displacement)
     return None
+
+
+def _modrm_at(code: Code, i: int, end: int) -> int | None:
+    """Where the ModRM byte stands of the instruction whose opcode is at ``i``, if it has one."""
+    op = code[i]
+    if op == 0x0F and i + 1 < end:
+        second = code[i + 1]
+        if 0x80 <= second <= 0x8F or second in _TWO_BYTE_PLAIN:
+            return None
+        return i + (3 if second in (0x38, 0x3A) else 2)
+    return i + 1 if op in _ONE_BYTE_MODRM and op not in (0xC4, 0xC5, 0x62) else None
+
+
+def _takes_address(code: Code, at: int, is64: bool) -> bool:
+    """Whether the address ``_data_address`` reads is the value, and no memory operand's."""
+    found = _operand_bytes(code, at, is64)
+    return found is not None and (found[0] in (0x68, 0x8D, 0xC7) or 0xB8 <= found[0] <= 0xBF)
+
+
+def _indexed_displacement(code: Code, at: int, ins: Instruction, is64: bool) -> int | None:
+    """The 32-bit displacement of a memory operand with a base and an index (mod 10, a SIB
+    byte whose index is a register); ``None`` for any other instruction."""
+    end = at + ins.length
+    i = at
+    while i < end and code[i] in _LEGACY_PREFIXES:
+        i += 1
+    rex = 0
+    if is64 and i < end and 0x40 <= code[i] <= 0x4F:
+        rex = code[i]
+        i += 1
+    modrm_at = _modrm_at(code, i, end) if i < end else None
+    if modrm_at is None or modrm_at + 6 > end:
+        return None
+    modrm, sib = code[modrm_at], code[modrm_at + 1]
+    if modrm >> 6 != 2 or modrm & 7 != 4 or ((sib >> 3) & 7 == 4 and not rex & 2):
+        return None
+    return int.from_bytes(code[modrm_at + 2 : modrm_at + 6], "little", signed=True)
 
 
 def _virtual(image: Image, value: int) -> int | None:
@@ -707,6 +735,13 @@ class _Reader:
             data_target = _data_address(self.image, code, at, ins, rva + ins.length)
             if data_target is not None:
                 function.data_refs.add(data_target)
+                if data_target == 0 and _takes_address(code, at, self.image.is64):
+                    function.takes_base = True
+        indexed = _indexed_displacement(code, at, ins, self.image.is64)
+        if indexed is not None and indexed > 0:
+            section = self.sections.at(indexed)
+            if section is not None and not section.executable:
+                function.indexed.add(indexed)
         self.counts.read(code, at, rva, ins, function.counts)
         if ins.kind == "stop":
             # Past a conditional branch not taken, registers and slots hold what they held.
@@ -1873,6 +1908,7 @@ def _place_texts(image: Image, graph: _Graph, rows: _Rows) -> int:
         image,
         ((f.counts, f.counted) for f in functions),
         (at for f in functions for at in f.data_refs),
+        (at for f in functions if f.takes_base for at in f.indexed),
     )
     room = len(image.data)
     left_out = 0
@@ -2276,11 +2312,16 @@ def _text_place(place: DataText, base: int) -> dict[str, Any]:
     return out
 
 
+def _entries_read(table: TextArray) -> str:
+    """What ended the reading of a table whose number of entries is not stated."""
+    return ENTRIES_READ_TO_PLACE if table.to_place else ENTRIES_READ
+
+
 def _table(table: TextArray, base: int) -> dict[str, Any]:
     out: dict[str, Any] = {
         "at": hex(base + table.at),
         "entries": table.entries,
-        **({} if table.stated else {"entries_read": ENTRIES_READ}),
+        **({} if table.stated else {"entries_read": _entries_read(table)}),
         **({} if table.beside is None else {"number_beside": table.beside}),
         "texts": list(table.texts),
         "sources": [SELF],
@@ -2401,9 +2442,11 @@ IMPORTS_CUT = "imports_cut"
 # How many counted texts and tables were not read, or not written, whole: past the
 # bound of what overlapping ones may cost. Absent where every one was.
 TEXTS_UNREAD = "texts_unread"
-# What a table's cell says where nothing in the file states its number of entries.
-# A smaller number in the code beside the table's address is under ``number_beside``.
-ENTRIES_READ = "as far as entries hold up; the file does not state how many"
+# What a table's cell, and the row's line, says where its number of entries is a
+# reading: what ended it. Another number the code has beside the table's address
+# is under ``number_beside``.
+ENTRIES_READ = "up to the first entry that is no text"
+ENTRIES_READ_TO_PLACE = "up to the next address the code refers to"
 CALLS_UNNAMED = "calls_unnamed"
 # What the file's own function table says of the program's code: what named the
 # functions, the program's own ones with their sizes, and how many functions
@@ -2576,8 +2619,8 @@ def _short_name(name: str) -> str:
 # What a row calls rules whose entry ``labels`` does not name.
 RULES_UNLABELLED = "rules"
 
-# How a row's line says the size of tables whose number of entries the file does not state.
-TABLES_READ = "{n} {texts} as far as entries hold up"
+# How a row's line says the size of tables whose number of entries is a reading.
+TABLES_READ = "{n} {texts}, read {ended}"
 
 
 def _number(table: Mapping[str, Any], key: str) -> int:
@@ -2617,15 +2660,22 @@ def row_parts(
             texts.append(f"{len(cells)} {noun} ({', '.join(_ids(cells, entry_id))})")
     tables = [t for t in row.get("text_tables") or [] if isinstance(t, Mapping)]
     if tables:
-        stated = [t for t in tables if not t.get("entries_read")]
-        for cells, how in (
-            (stated, "{n} {texts}"),
-            ([t for t in tables if t.get("entries_read")], TABLES_READ),
-        ):
+        by_end: dict[str | None, list[Mapping[str, Any]]] = {
+            None: [],
+            ENTRIES_READ: [],
+            ENTRIES_READ_TO_PLACE: [],
+        }
+        for table in tables:
+            read = table.get("entries_read")
+            if read:
+                read = ENTRIES_READ_TO_PLACE if read == ENTRIES_READ_TO_PLACE else ENTRIES_READ
+            by_end[read or None].append(table)
+        for ended, cells in by_end.items():
             if cells:
                 noun = "table" if len(cells) == 1 else "tables"
                 n = sum(_number(t, "entries") for t in cells)
-                said = how.format(n=n, texts="text" if n == 1 else "texts")
+                how = "{n} {texts}" if ended is None else TABLES_READ
+                said = how.format(n=n, texts="text" if n == 1 else "texts", ended=ended)
                 beside = [str(b) for t in cells if (b := _number(t, "number_beside"))]
                 if beside:
                     said += f", the code has {', '.join(beside)} beside the address"

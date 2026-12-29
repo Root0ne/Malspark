@@ -269,6 +269,27 @@ class TestACountInTheCode:
         body = [_lea(0, DATA + len(GO)), _count(3, 2)]
         assert _texts(_rows(body, data)) == []
 
+    @pytest.mark.parametrize("is64", [True, False])
+    @pytest.mark.parametrize("through_header", [False, True])
+    def test_a_pointer_into_the_code_is_no_text_either(
+        self, is64: bool, through_header: bool
+    ) -> None:
+        # As many routines as the first one's address has letters in its low bytes.
+        base, word, count = (BASE, "Q", 2) if is64 else (0x400000, "I", 3)
+        routine = 0x4142
+        data = _pointers(*(routine + 16 * n for n in range(count)), base=base, word=word)
+        array = _data_at([[NOP] * routine])
+        data += _pointers(array, count, base=base, word=word)
+        where = array + (len(data) - 2 * struct.calcsize(word) if through_header else 0)
+        if is64:
+            body = [_lea(1, where), _count(2, count)]
+        else:
+            body = [_raw(b"\x6a\x03"), _raw(b"\x68" + struct.pack("<I", base + where)), CALL_NEXT]
+        body += [_raw(b"\xc3"), _raw(bytes([0xCC]) * routine)]
+        image = _image([body], data, is64)
+        assert image.sections[1].rva == array
+        assert artefact_index.index_image(image)["rows"] == []
+
     def test_a_count_of_one_ends_the_choice(self) -> None:
         # A value of eleven bytes, else one of one: the first length is not the second's.
         three, one = DATA + len(GO) + THREE[0], DATA + len(GO) + ONE[0]
@@ -423,6 +444,15 @@ class TestATextBehindAHeader:
         data = b"\0not supported\0".ljust(0x20, b"\0") + _pointers(DATA + 5, 3)
         assert _rows([_lea(1, DATA + 0x20)], data)["rows"] == []
 
+    @pytest.mark.parametrize("lead", [b"\0", b""])
+    def test_the_end_of_a_text_another_one_shares_shows_no_glued_run(self, lead: bytes) -> None:
+        # The number beside the whole text is where the shared end starts in it.
+        first = "Größe ".encode()
+        data = lead + first + "überschritten".encode() + b"\0"
+        start = DATA + len(lead)
+        body = [_lea(1, start), _count(2, len(first)), CALL_NEXT, _lea(1, start + len(first))]
+        assert _rows(body, data)["rows"] == []
+
     def test_a_text_that_is_not_ascii_is_read_by_its_whole_length(self) -> None:
         text = "Größe überschritten"
         size = len(text.encode())
@@ -518,6 +548,72 @@ class TestATableOfTexts:
         said = f", the code has {number} beside the address" in artefact_index.row_line(row, "ev_1")
         assert said == (beside is not None)
 
+    @pytest.mark.parametrize("empty", [0, 1, 2, 4])
+    def test_a_count_in_code_that_counts_takes_an_empty_entry_for_an_empty_text(
+        self, empty: int
+    ) -> None:
+        places = [*self.PLACES]
+        places.insert(empty, (0, 0))
+        pairs = [part for start, length in places for part in (start and DATA + start, length)]
+        data = GLUED.ljust(0x20, b"\0") + _pointers(*pairs) + GO
+        answer = _rows([_lea(0, self.ARRAY), _count(3, 5), _count(1, 5)], data)
+        assert _tables(answer) == [(self.ARRAY, 5, self.TEXTS)]
+        assert self._stated(answer) == [True]
+
+    def test_a_count_over_an_entry_of_another_shape_is_beside_the_reading(self) -> None:
+        data = self._data() + _pointers(3, 3) + bytes(0x100) + GO
+        answer = _rows([_lea(0, self.ARRAY), _count(3, 7)], data)
+        assert _tables(answer) == [(self.ARRAY, 4, self.TEXTS)]
+        assert self._stated(answer) == [False]
+        assert answer["rows"][0]["text_tables"][0]["number_beside"] == 7
+
+    def test_a_count_over_mostly_empty_entries_is_beside_the_reading(self) -> None:
+        answer = _rows([_lea(0, self.ARRAY), _count(3, 9)], self._data() + bytes(0x100) + GO)
+        assert _tables(answer) == [(self.ARRAY, 4, self.TEXTS)]
+        assert answer["rows"][0]["text_tables"][0]["number_beside"] == 9
+
+    @pytest.mark.parametrize("third", [(0, 0), (DATA + 1, 0)])
+    def test_in_other_code_a_larger_number_is_said_beside_the_reading(
+        self, third: tuple[int, int]
+    ) -> None:
+        places = (TWO, THREE, FOURTH, ONE)
+        pairs = [part for start, length in places for part in (DATA + start, length)]
+        data = GLUED.ljust(0x20, b"\0") + _pointers(*pairs[:4], *third, *pairs[4:])
+        answer = _rows([_lea(1, self.ARRAY), _count(2, 5)], data)
+        assert _tables(answer) == [(self.ARRAY, 2, self.TEXTS[1:3])]
+        assert answer["rows"][0]["text_tables"][0]["number_beside"] == 5
+        assert (
+            "1 table of 2 texts, read up to the first entry that is no text, "
+            "the code has 5 beside the address"
+        ) in artefact_index.row_line(answer["rows"][0], "ev_1")
+
+    def test_the_next_address_the_code_refers_to_is_said_to_end_a_reading(self) -> None:
+        body = [_lea(1, self.ARRAY), CALL_NEXT, _load(1, self.ARRAY + 0x20)]
+        answer = _rows(body, self._data())
+        (table,) = answer["rows"][0]["text_tables"]
+        assert (table["entries"], table["entries_read"]) == (
+            2,
+            artefact_index.ENTRIES_READ_TO_PLACE,
+        )
+        line = artefact_index.row_line(answer["rows"][0], "ev_1")
+        assert "1 table of 2 texts, read up to the next address the code refers to (ev_1)" in line
+
+    @pytest.mark.parametrize("takes_base", [True, False])
+    def test_an_indexed_operand_beside_the_image_base_ends_a_reading(
+        self, takes_base: bool
+    ) -> None:
+        # mov rdx, [r12 + rsi*8 + disp32]: the neighbouring table, from the image base.
+        neighbour = _raw(b"\x49\x8b\x94\xf4" + struct.pack("<i", self.ARRAY + 0x20))
+        body = [_lea(12, 0 if takes_base else DATA), neighbour]
+        body += [CALL_NEXT, _lea(1, self.ARRAY), _count(2, 2)]
+        answer = _rows(body, self._data())
+        assert _tables(answer) == [
+            (self.ARRAY, 2, self.TEXTS[:2]) if takes_base else (self.ARRAY, 4, self.TEXTS)
+        ]
+        assert self._stated(answer) == [takes_base]
+        # It is no reference of the function's: the neighbour's texts are not in its row.
+        assert answer["rows"][0]["plain_strings"] == []
+
     def test_open_ended_as_many_as_hold_up(self) -> None:
         answer = _rows([_lea(1, self.ARRAY)], self._data() + _pointers(3, 3))
         assert _tables(answer) == [(self.ARRAY, 4, self.TEXTS)]
@@ -574,7 +670,7 @@ class TestATableOfTexts:
 
     def test_a_long_table_keeps_its_first_texts_and_its_whole_count(self) -> None:
         entries = 100_000
-        data = GLUED.ljust(0x20, b"\0") + _pointers(DATA + 1, 3, DATA + 4, 3) * (entries // 2)
+        data = GLUED.ljust(0x20, b"\0") + _pointers(DATA + 4, 3, DATA + 7, 11) * (entries // 2)
         answer = _rows([_lea(1, self.ARRAY)], data)
         ((_at, stated, texts),) = _tables(answer)
         assert (stated, len(texts)) == (entries, data_texts.TABLE_TEXTS_KEPT)
@@ -596,12 +692,12 @@ class TestATableOfTexts:
 
     def test_the_row_line_says_where_no_number_is_stated(self) -> None:
         row = _rows([_lea(1, self.ARRAY)], self._data())["rows"][0]
-        said = "refers to 1 table of 4 texts as far as entries hold up (ev_0007);"
+        said = "refers to 1 table of 4 texts, read up to the first entry that is no text (ev_0007);"
         assert said in artefact_index.row_line(row, "ev_0007")
         stated = {"at": "0x1", "entries": 1, "texts": ["one"], "sources": [artefact_index.SELF]}
         both = row | {"text_tables": [*row["text_tables"], stated]}
         line = artefact_index.row_line(both, "ev_0007")
-        assert "refers to 1 table of 1 text (ev_0007), 1 table of 4 texts as far as" in line
+        assert "refers to 1 table of 1 text (ev_0007), 1 table of 4 texts, read up to" in line
 
     @pytest.mark.parametrize("entries", ["many", None, [3], {"n": 3}, -3, True, 2.5])
     def test_a_row_whose_entries_are_no_number_is_still_said(self, entries: Any) -> None:
@@ -695,7 +791,7 @@ class TestTheCostStaysLinear:
         def build(size: int) -> Image:
             where = _data_at([[_lea(0, 0)] * size])
             array, headers = where + 0x20, where + 0x20 + 16 * size
-            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 1, 3, where + 4, 3) * (size // 2)
+            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 4, 3, where + 7, 11) * (size // 2)
             for n in range(size):
                 data += _pointers(array + 16 * n, size - n, size - n)
             return _image([[_lea(0, headers + 24 * n) for n in range(size)]], data)
@@ -705,7 +801,7 @@ class TestTheCostStaysLinear:
     def test_a_reference_to_every_entry_of_a_long_array(self) -> None:
         def build(size: int) -> Image:
             where = _data_at([[_lea(0, 0)] * (size // 8)])
-            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 1, 3, where + 4, 3) * (size // 2)
+            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 4, 3, where + 7, 11) * (size // 2)
             return _image([[_lea(0, where + 0x20 + 128 * n) for n in range(size // 8)]], data)
 
         self._hold(build, 2000)
@@ -737,10 +833,22 @@ class TestTheCostStaysLinear:
 
         self._hold(build, 1000)
 
+    def test_many_counts_over_one_array_with_empty_entries(self) -> None:
+        def build(size: int) -> Image:
+            where = _data_at([[_lea(0, 0), _count(3, 0)] * size])
+            data = GO + GLUED.ljust(0x20, b"\0")
+            text = where + len(GO) + 1
+            data += (_pointers(text, 3) + bytes(16)) * size
+            array = where + len(GO) + 0x20
+            body = [emit for n in range(size) for emit in (_lea(0, array), _count(3, size + n))]
+            return _image([body], data)
+
+        self._hold(build, 500)
+
     def test_a_long_table_many_functions_refer_to(self) -> None:
         def build(size: int) -> Image:
             where = _data_at([[_lea(0, 0)]] * size)
-            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 1, 3, where + 4, 3) * size
+            data = GLUED.ljust(0x20, b"\0") + _pointers(where + 4, 3, where + 7, 11) * size
             return _image([[_lea(0, where + 0x20)]] * size, data)
 
         answer = artefact_index.index_image(build(1000))
