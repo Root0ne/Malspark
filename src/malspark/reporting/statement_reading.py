@@ -387,7 +387,7 @@ _THOUSANDS = re.compile(r"(?<!\w)(?<!\w,)\d{1,3}(?:,\d{3})+(?!\w|,\w)")
 # told by its "0x" or by its length and a digit, a comparison, and a "!" or "~" and its word.
 _WHOLES = (
     re.compile(
-        r"(?:(?:(?<![<>!=])[<>!=]=++ ?|(?:(?<=[\s\"'`:=(\[{,])|^)(?:[-+~]|[<>] ?)))?"
+        r"(?:(?:(?<![<>!=])[<>!=]=++ ?|(?:(?<=[\s\ue000\"'`:=(\[{,])|^)(?:[-+~]|[<>] ?)))?"
         r"\d+(?:\.\d+)*(?: ?%)?",
         re.MULTILINE,
     ),
@@ -813,7 +813,7 @@ _HEAD_COUNT = re.compile(
 
 # How a copy opens that takes a head from its first letter or from a key on.
 _HEAD_OPENS = re.compile(r"\s*(?:head: |[{\[]|[\\\"]+[^\\\"\n]{1,320}[\\\"]+\s*:)")
-_LEFT_BEFORE = re.compile(r"\s*(?:\.\.\.+|\u2026)[\s;,]*")
+_LEFT_BEFORE = re.compile(r"\A\s*(?:\.\.\.+|\u2026)[\s;,]*")
 # A clause that only says that there is more.
 _FURTHER = re.compile(
     rf"(?:and{_GAP})?\d+{_GAP}further{_GAP}(?:fields?|names?{_GAP}not{_GAP}searched)"

@@ -406,6 +406,8 @@ def test_a_difference_that_changes_nothing_stands_and_its_neighbour_does_not(
         ("\u22655000 bytes", "5000 bytes"),
         ("x > 5000 bytes", "5000 bytes"),
         ("+5000 bytes", "5000 bytes"),
+        ("delta -5000 bytes", "5000 bytes"),
+        ("delta >5000 bytes", "5000 bytes"),
         ("used 50% of it", "used 50 of it"),
         ("!isDebugged(x)", "isDebugged(x)"),
         ("alpha & beta", "alpha | beta"),
@@ -471,6 +473,12 @@ def test_a_space_in_a_name_searched_is_part_of_it() -> None:
     line = 'searched by the platform through the whole entry: "evil org" in no row'
     assert platform_says('"evil org" in no row', line)
     assert not row_stands('"evilorg" in no row', line)
+
+
+def test_what_is_left_out_inside_a_name_is_no_name_searched() -> None:
+    line = 'searched by the platform through the whole entry: "evilcorp_1" in no row'
+    assert platform_says('... "evilcorp_1" in no row', line)
+    assert not row_stands('"evil...corp_1" in no row', line)
 
 
 def test_lines_copied_as_one_are_whole_and_follow_each_other() -> None:
@@ -631,6 +639,15 @@ def test_a_hostile_text_costs_what_its_length_costs(shown: str) -> None:
         ]
 
     assert_ratio(_of(small), _of(large), limit=9)
+
+
+def test_white_space_inside_a_copy_costs_what_its_length_costs() -> None:
+    line = 'searched by the platform through the whole entry: "zorp_9" in no row'
+
+    def _of(count: int) -> Any:
+        return lambda: row_stands('"zorp_9' + " " * count + '" in no row', line)
+
+    assert_ratio(_of(20_000), _of(80_000), limit=9)
 
 
 def test_many_parts_and_a_long_repetition_cost_what_their_length_costs() -> None:

@@ -728,7 +728,7 @@ class _Block:
     begin: int
     # Where its text begins: after the indentation, and after a list item's marker.
     text: int
-    body: int
+    words_at: int
     members: list[int]
     row: bool = False
     # Whether every statement of it that states something is left out.
@@ -739,7 +739,7 @@ class _Block:
 
     @property
     def item(self) -> bool:
-        return self.body > self.begin
+        return self.words_at > self.begin
 
 
 _INDENT = re.compile(r"[ \t]*")
@@ -760,15 +760,15 @@ def _blocks(text: str, statements: Sequence[Statement], said: Mapping[int, str])
         block = _Block(begin, at, begin, members)
         # A break only this cut knows, inside a sentence, begins no item.
         if not (members and members[0] and statements[members[0] - 1].end > begin):
-            while (marker := _LIST_ITEM.match(text, block.body, stop)) is not None:
-                block.body = marker.end()
+            while (marker := _LIST_ITEM.match(text, block.words_at, stop)) is not None:
+                block.words_at = marker.end()
             block.row = _TABLE_ROW.match(text, begin, stop) is not None
         if block.row:
             # Text on the next line is no part of the row.
             row_ends = _line_end(text, begin)
             block.members = [n for n in members if statements[n].start < row_ends]
         # A marker cut off by itself says nothing and goes with the rest.
-        stating = [n for n in block.members if statements[n].end > block.body] or block.members
+        stating = [n for n in block.members if statements[n].end > block.words_at] or block.members
         block.gone = bool(stating) and all(_gone(statements[n], said) for n in stating)
         width = len(text[begin:at].expandtabs(4))
         while opened and opened[-1][0] >= width:
@@ -801,14 +801,16 @@ def _lines_left_out(
         if block.begin < taken or not (block.item or block.row):
             continue
         if not block.gone:
-            marks.update((n, block.body) for n in block.members if statements[n].start < block.body)
+            marks.update(
+                (n, block.words_at) for n in block.members if statements[n].start < block.words_at
+            )
             continue
         members = list(block.members)
         start = block.begin
         if any(not blocks[n].gone for n in block.own):
             # The marker stays, before the next text that does.
             following = blocks[standing[at + 1]]
-            start, taken = block.body, following.text
+            start, taken = block.words_at, following.text
             if not (following.item or following.row):
                 taken = next(
                     (

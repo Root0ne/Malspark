@@ -722,7 +722,8 @@ REPORT_PROSE_WRITERS: dict[str, frozenset[str]] = {
     "executive_summary": frozenset({"reporting/builder.py"}),
     "key_findings": frozenset({"reporting/builder.py"}),
     "defensive_recommendations": frozenset({"reporting/builder.py"}),
-    "capabilities_narrative": frozenset(),
+    # A statement put back at its own place, with what its writer answered of it.
+    "capabilities_narrative": frozenset({"reporting/statements.py"}),
     "intro_background": frozenset({"reporting/composer.py"}),
     "execution_flow": frozenset({"reporting/composer.py"}),
     "configuration": frozenset({"reporting/composer.py"}),
@@ -763,6 +764,10 @@ DYNAMIC_SETATTR: dict[str, str] = {
     "reporting/section_agreement.py": (
         "one sentence of a model-written passage, replaced by the rewrite the agreement "
         "question received for it"
+    ),
+    "reporting/statements.py": (
+        "the place of one model-written statement, handed to the caller that asked its writer "
+        "about it; the module writes nothing of its own accord"
     ),
     "agents/judge_postprocess.py": "a STIX object's property, not a report field",
     "agents/delegation.py": "a callee's attribute, not a report field",
