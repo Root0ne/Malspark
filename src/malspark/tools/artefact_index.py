@@ -108,7 +108,7 @@ import re
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -128,7 +128,7 @@ from malspark.tools.data_texts import (
     DataText,
     DataTexts,
     TextArray,
-    counts_its_texts,
+    counted_code,
 )
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 
@@ -194,6 +194,8 @@ class _Function:
     # The data addresses among them that an instruction takes as a value, each
     # with the constants beside it that could count a text there (``CountReader``).
     counts: Counts = field(default_factory=dict)
+    # Whether it stands in code that counts its texts (``counted_code``).
+    counted: bool = False
     undecoded: bool = False
     # The decoding stopped at a byte of the file decoded for another section.
     shared: bool = False
@@ -376,10 +378,12 @@ class _Reader:
         wanted: set[int],
         hashed: Mapping[int, tuple[str, ...]] | None = None,
         entry: int | None = None,
-        counted: bool = False,
+        counted: Sequence[tuple[int, int]] = (),
     ) -> None:
         self.image = image
-        self.counts = CountReader(image, counted)
+        self.counts = CountReader(image)
+        # The address ranges whose functions count their texts, sorted and disjoint.
+        self.counted = counted
         self.sections = _Sections(image)
         self.imports = image.imports_by_slot()
         self.wanted = wanted
@@ -488,6 +492,9 @@ class _Reader:
             start = self.queue[index]
             index += 1
             function = self.graph.functions[start]
+            near = bisect_right(self.counted, start, key=lambda covered: covered[0])
+            function.counted = near > 0 and start < self.counted[near - 1][1]
+            self.counts.begin(function.counted)
             ranges = self.ranges_of.get(start)
             if ranges:
                 for begin, end in ranges:
@@ -875,6 +882,8 @@ class _Reader:
         """End the straight-line run: kept when it holds a hashed value."""
         if counts:
             self.counts.end()
+        else:
+            self.counts.settle()
         if self.holds_hash:
             self.graph.runs.append(self.events)
         self.events = []
@@ -1289,7 +1298,7 @@ def _read_code(
     seeds: Mapping[str, Iterable[int]],
     wanted: set[int],
     hashed: Mapping[int, tuple[str, ...]] | None = None,
-    counted: bool = False,
+    counted: Sequence[tuple[int, int]] = (),
 ) -> _Graph:
     entry = next(iter(seeds.get(_ENTRY_POINT, ())), None)
     reader = _Reader(image, wanted, hashed, entry, counted)
@@ -1322,8 +1331,8 @@ class _Cell:
     slot: int | None = None
     named_at: int | None = None
     # For a plain string: where it starts, its bytes where a count ends it, and
-    # the header that leads to it.
-    place: DataText | None = None
+    # the header that leads to it; one for each address the function names it by.
+    places: list[DataText] = field(default_factory=list)
 
 
 class _Rows:
@@ -1349,13 +1358,14 @@ class _Rows:
         called, named_at = slot if slot is not None else (None, None)
         if cell is None:
             cells[(group, value)] = _Cell(
-                kind, value, [source], slot=called, named_at=named_at, place=text
+                kind, value, [source], slot=called, named_at=named_at, places=[text] if text else []
             )
             return
         # One text is one artefact: recovered, else referred to, else in a table.
         if group == "text" and _KIND_ORDER[kind] < _KIND_ORDER[cell.kind]:
             cell.kind = kind
-        cell.place = cell.place or text
+        if text is not None:
+            cell.places.append(text)
         if source not in cell.sources:
             cell.sources.append(source)
 
@@ -1563,7 +1573,7 @@ def index_image(
 
     wanted = _places_wanted(rule_hits, site_strings, hash_data, blob_data, base)
     wanted.update(offset for _, offset in addresses)
-    counted = counts_its_texts(image)
+    counted = counted_code(image, next(iter(entry_points), None))
     graph = _read_code(image, seeds, wanted, _hashed_places(hash_data), counted)
     placer = _Placer(image, graph)
     rows = _Rows()
@@ -1592,7 +1602,7 @@ def index_image(
     for start, function in graph.functions.items():
         for name in sorted(function.imports):
             rows.add(start, "import", _short_import(name), SELF)
-    unread = _place_texts(image, graph, rows, counted)
+    unread = _place_texts(image, graph, rows)
 
     for hit in hash_data.get("hits") or []:
         if not isinstance(hit, Mapping):
@@ -1692,7 +1702,7 @@ def index_image(
     return data
 
 
-def _place_texts(image: Image, graph: _Graph, rows: _Rows, counted: bool) -> int:
+def _place_texts(image: Image, graph: _Graph, rows: _Rows) -> int:
     """Give each function the texts and tables its data references lead to; how many were not read.
 
     A table's texts are written in the row of every function that refers to
@@ -1701,21 +1711,23 @@ def _place_texts(image: Image, graph: _Graph, rows: _Rows, counted: bool) -> int
     """
     functions = graph.functions.values()
     read = DataTexts(
-        image, counted, (f.counts for f in functions), (at for f in functions for at in f.data_refs)
+        image,
+        ((f.counts, f.counted) for f in functions),
+        (at for f in functions for at in f.data_refs),
     )
     room = len(image.data)
     left_out = 0
     for function in functions:
         for target in sorted(function.data_refs):
-            found = read.texts(target, function.counts)
+            found = read.texts(target, function.counts, function.counted)
             for text in found:
                 rows.add(function.start, "plain", text.text, SELF, text=text)
-            table = None if found else read.table(target, function.counts)
+            table = None if found else read.table(target, function.counts, function.counted)
             if table is None:
                 continue
             size = sum(map(len, table.texts)) + len(table.texts)
             if size > room:
-                table = TextArray(table.at, table.entries, ())
+                table = replace(table, texts=(), cut=0)
                 left_out += 1
             else:
                 room -= size
@@ -1962,12 +1974,21 @@ def _cell(cell: _Cell, base: int = 0) -> dict[str, Any]:
     if cell.slot is not None and cell.named_at is not None:
         out["slot"] = hex(base + cell.slot)
         out["named_at"] = hex(base + cell.named_at)
-    if cell.kind == "plain" and cell.place is not None:
-        out["at"] = hex(base + cell.place.at)
-        if cell.place.length is not None:
-            out["length"] = cell.place.length
-        if cell.place.header is not None:
-            out["header"] = hex(base + cell.place.header)
+    if cell.kind == "plain" and cell.places:
+        first, *others = (_text_place(place, base) for place in cell.places)
+        out.update(first)
+        if others:
+            out["also_at"] = others
+    return out
+
+
+def _text_place(place: DataText, base: int) -> dict[str, Any]:
+    """Where a text starts, its bytes where they are counted, the header that leads to it."""
+    out: dict[str, Any] = {"at": hex(base + place.at)}
+    if place.length is not None:
+        out["length"] = place.length
+    if place.header is not None:
+        out["header"] = hex(base + place.header)
     return out
 
 
@@ -1975,6 +1996,8 @@ def _table(table: TextArray, base: int) -> dict[str, Any]:
     out: dict[str, Any] = {
         "at": hex(base + table.at),
         "entries": table.entries,
+        **({} if table.stated else {"entries_read": ENTRIES_READ}),
+        **({} if table.beside is None else {"number_beside": table.beside}),
         "texts": list(table.texts),
         "sources": [SELF],
     }
@@ -2094,6 +2117,9 @@ IMPORTS_CUT = "imports_cut"
 # How many counted texts and tables were not read, or not written, whole: past the
 # bound of what overlapping ones may cost. Absent where every one was.
 TEXTS_UNREAD = "texts_unread"
+# What a table's cell says where nothing in the file states its number of entries.
+# A smaller number in the code beside the table's address is under ``number_beside``.
+ENTRIES_READ = "as far as entries hold up; the file does not state how many"
 CALLS_UNNAMED = "calls_unnamed"
 # Why no function of the image was read; such an answer has no rows at all.
 NOT_READ = "not_read"
@@ -2203,6 +2229,15 @@ def row_line(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str] | 
 # What a row calls rules whose entry ``labels`` does not name.
 RULES_UNLABELLED = "rules"
 
+# How a row's line says the size of tables whose number of entries the file does not state.
+TABLES_READ = "{n} {texts} as far as entries hold up"
+
+
+def _number(table: Mapping[str, Any], key: str) -> int:
+    """The number a table's cell states under ``key``; none where it holds no number."""
+    value = table.get(key)
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
 
 def row_parts(
     row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str] | None = None
@@ -2235,11 +2270,19 @@ def row_parts(
             texts.append(f"{len(cells)} {noun} ({', '.join(_ids(cells, entry_id))})")
     tables = [t for t in row.get("text_tables") or [] if isinstance(t, Mapping)]
     if tables:
-        noun = "table" if len(tables) == 1 else "tables"
-        entries = sum(int(t.get("entries") or 0) for t in tables)
-        texts.append(
-            f"{len(tables)} {noun} of {entries} texts ({', '.join(_ids(tables, entry_id))})"
-        )
+        stated = [t for t in tables if not t.get("entries_read")]
+        for cells, how in (
+            (stated, "{n} {texts}"),
+            ([t for t in tables if t.get("entries_read")], TABLES_READ),
+        ):
+            if cells:
+                noun = "table" if len(cells) == 1 else "tables"
+                n = sum(_number(t, "entries") for t in cells)
+                said = how.format(n=n, texts="text" if n == 1 else "texts")
+                beside = [str(b) for t in cells if (b := _number(t, "number_beside"))]
+                if beside:
+                    said += f", the code has {', '.join(beside)} beside the address"
+                texts.append(f"{len(cells)} {noun} of {said} ({', '.join(_ids(cells, entry_id))})")
     if texts:
         parts.append("refers to " + ", ".join(texts))
     named_by = dict(labels or {})

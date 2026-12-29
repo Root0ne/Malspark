@@ -273,11 +273,17 @@ Each row holds, with the entry id that states each cell:
   it must be printable UTF-8. A table is an array of such pointers and lengths,
   or of pointers to terminated texts, reached through a slice header or by its
   own address, and is stated under `text_tables` with its address, its number of
-  entries and its first 512 texts (4,096 characters of each). Where a terminator
-  ends a text, that reading stands, whatever number is beside it; only in a
-  file with a Go function table does the count come first. Each plain string says
-  where it starts (`at`), its `length` where a count ends it, and the `header`
-  that leads to it. Overlapping counts share one bound of four times the file's
+  entries and its first 512 texts (4,096 characters of each). Where neither a
+  slice header nor the code states that number, the entries are read as far as
+  they hold up and the table says so (`entries_read`, with a smaller number the
+  code has beside the address under `number_beside`). Where a terminator ends a
+  text, that reading stands, whatever number is beside it; the count comes first
+  only in code that the file's own Go function table covers. In any other code a
+  number, in the code or beside a pointer, counts a text only where the bytes up
+  to the next zero end with it, or among texts shown to be glued to one another.
+  Each plain string says where it starts (`at`), its `length` where a count ends
+  it, the `header` that leads to it, and the other places the function names it
+  by (`also_at`). Overlapping counts share one bound of four times the file's
   size, and what it left unread is counted (`texts_unread`);
 - the capa rules that matched at its start or inside it;
 - its callers and callees, and how many of its direct callees hold artefacts

@@ -11,31 +11,34 @@ both, for ``tools.artefact_index``.
   from the place that text starts at.
 * **By the count in the code** (:class:`CountReader`). The constant in the
   register after the address's register, in the argument order in force (Go's
-  internal order in a program with a Go function table, else the platform's),
-  or in the slot one pointer above the slot the address is stored to. The two
-  are read in either order within one straight-line run, which a conditional
-  branch not taken does not end, at most :data:`COUNT_REACH` instructions apart.
-  Where several constants could be the count, the one whose cut is text
-  decides; of several such, the nearest. A reference with no count of its own
-  takes the one other references to the same address agree on.
+  internal order in code that counts its texts, else the platform's), or in the
+  slot one pointer above the slot the address is stored to. The two are read in
+  either order within one straight-line run, which a conditional branch not
+  taken does not end, at most :data:`COUNT_REACH` instructions apart; a
+  register or slot overwritten before the next call or branch states no count. Where
+  several constants could be the count, the one whose cut is text decides; of
+  several such, the nearest, and at equal distance the slot's. A reference with
+  no count of its own takes the one other references to the same address agree
+  on.
 * **By a header** in a data section: a pointer and a length beside it.
 * **A table of texts**: an array of such headers, or of pointers to terminated
   texts, reached through a slice header (pointer, length, capacity) or by its
-  own address. Its length is what the slice header or the code states, else as
-  many entries as hold up, up to the next place the code refers to. A table is
-  data the file ships, also where it is writable: what the program makes of it
-  while it runs is not read.
+  own address. Its length is stated where the slice header or the code states
+  it. Else it is a reading (:attr:`TextArray.stated`): as many entries as hold
+  up, to the next place the code refers to and with no blank text at the end. A
+  table is data the file ships, also where it is writable: what the program
+  makes of it while it runs is not read.
 
 A counted text is every byte of the count, inside one data section, printable
 UTF-8 (tab, CR and LF allowed). The reading by terminator stands wherever it
-gives a text. Only in a file whose own function table shows that it counts its
-texts does the count come first, and there a run up to a terminator with a
-counted text starting inside it is several texts and is not read as one. In
-any other file a constant beside an address is as often a flag or a size: it
-counts a text there that ends where the run of text around it ends, or that
-lies in a run where some counted text ends exactly where the next text the
-file refers to starts, and no such text starts inside it. A header's length
-must agree with the terminator of a text that has one.
+gives a text. Which code counts its texts is decided for each function
+(:func:`counted_code`): only there does the count come first, and there a run
+up to a terminator with a counted text starting inside it is several texts and
+is not read as one. In any other code a number beside an address, or beside a
+pointer in the data, is as often a flag, a size or an identifier: whatever
+states it, it counts a text that ends where the bytes up to the next zero end,
+or that lies in a run where some counted text ends exactly where the next text
+the file names starts, and no such text starts inside it.
 
 Everything read by a count shares one budget of :data:`READ_BUDGET` times the
 file's size, so overlapping counts and tables cost no more than that; how many
@@ -46,9 +49,9 @@ from __future__ import annotations
 
 import re
 import struct
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from malspark.tools.call_sites import _LEGACY_PREFIXES, Instruction
 from malspark.tools.pe_image import Code, Image, Section
@@ -62,7 +65,7 @@ __all__ = [
     "DataText",
     "DataTexts",
     "TextArray",
-    "counts_its_texts",
+    "counted_code",
 ]
 
 # The shortest run of characters taken as a plain string, as the pack's strings head reads one.
@@ -91,7 +94,9 @@ _ABSOLUTE = -1
 
 # For each data address the code takes: each instruction that takes it, with
 # the constants beside it that could be its count and how near each is.
-Counts = dict[int, dict[int, dict[int, int]]]
+# The nearest comes first; of two equally near, the one in a slot.
+Near = tuple[int, bool]
+Counts = dict[int, dict[int, dict[int, Near]]]
 
 _Slot = tuple[int, int, int, int]
 
@@ -107,23 +112,47 @@ class _Value:
 
 
 class CountReader:
-    """Reads, instruction after instruction, which constants stand beside each address taken."""
+    """Reads, instruction after instruction, which constants stand beside each address taken.
 
-    def __init__(self, image: Image, go: bool) -> None:
+    A constant counts for an address once a call, a branch or the end of the
+    run finds it in place (:meth:`settle`): one whose register or slot was
+    overwritten before with something else is no count.
+    """
+
+    def __init__(self, image: Image) -> None:
         self.image = image
         self.is64 = image.is64
         self.word = 8 if image.is64 else 4
-        self.order = _GO_ORDER if go and image.is64 else _X64_ORDER if image.is64 else _X86_ORDER
-        self.position = {register: n for n, register in enumerate(self.order)}
+        self.order: tuple[int, ...] = ()
+        self.position: dict[int, int] = {}
         self.step = 0
         self.epoch = 0
         self.versions = [0] * 16
         self.registers: dict[int, _Value] = {}
         self.slots: dict[_Slot, _Value] = {}
         self.pushed = 0
+        # By the register or slot that holds the constant: the addresses it
+        # was found beside, each with where that is noted once it stands.
+        self.paired: dict[int | _Slot, list[tuple[dict[int, Near], int, Near]]] = {}
+        self.begin(False)
+
+    def begin(self, counted: bool) -> None:
+        """Begin a function; ``counted``: it counts its texts, in Go's argument order."""
+        self.end()
+        go = counted and self.is64
+        self.order = _GO_ORDER if go else _X64_ORDER if self.is64 else _X86_ORDER
+        self.position = {register: n for n, register in enumerate(self.order)}
+
+    def settle(self) -> None:
+        """Note the constants that are still in place."""
+        for pairs in self.paired.values():
+            for near, count, how in pairs:
+                near[count] = min(how, near.get(count, how))
+        self.paired.clear()
 
     def end(self) -> None:
         """End the straight-line run: nothing a register or a slot held is known any more."""
+        self.settle()
         self.registers.clear()
         self.slots.clear()
         self.pushed = 0
@@ -132,6 +161,7 @@ class CountReader:
         """What one instruction places, into ``found`` where an address and a count meet."""
         self.step += 1
         if ins.kind == "call":
+            self.settle()
             self.registers.clear()
             # A callee may write every volatile register and, on x86, pop its arguments.
             self.epoch += 1
@@ -156,20 +186,30 @@ class CountReader:
             self._forget((op & 7) | ((rex & 1) << 3))
         elif 0xB8 <= op <= 0xBF:
             value = self._immediate(code, i + 1, end, rva)
-            self._written(ins)
-            self._to_register((op & 7) | ((rex & 1) << 3), value, found)
+            register = (op & 7) | ((rex & 1) << 3)
+            self._written(ins, register if self._counts(value) else None)
+            self._to_register(register, value, found)
         elif op in (0x89, 0x8B, 0x8D, 0xC7):
             self._move(code, i, op, rex, end, rva, ins, found)
         else:
             self._written(ins)
 
-    def _written(self, ins: Instruction) -> None:
+    def _written(self, ins: Instruction, count: int | None = None) -> None:
+        """Forget what the registers written held; ``count`` is one that gets another constant."""
         for register in ins.writes:
-            self._forget(register)
+            self._forget(register, register == count)
 
-    def _forget(self, register: int) -> None:
+    def _forget(self, register: int, count: bool = False) -> None:
         self.registers.pop(register, None)
         self.versions[register] += 1
+        if not count:
+            self.paired.pop(register, None)
+
+    def _counts(self, value: _Value | None) -> bool:
+        """Whether a value is a constant that could count a text of this file."""
+        if value is None or value.taken_at is not None:
+            return False
+        return 1 <= value.value <= len(self.image.data)
 
     def _immediate(self, code: Code, at: int, end: int, rva: int) -> _Value:
         value = int.from_bytes(code[at:end], "little")
@@ -224,7 +264,7 @@ class CountReader:
             if value is not None and value.taken_at is not None and not whole:
                 value = None
         if direct or op == 0x8B:
-            self._written(ins)
+            self._written(ins, target if self._counts(value) else None)
             self._to_register(target, value, found)
         else:
             slot = self._slot(code, i + 1, rex, after)
@@ -268,34 +308,36 @@ class CountReader:
             return
         beside = place + (1 if value.taken_at is not None else -1)
         if 0 <= beside < len(self.order):
-            self._meet(value, self.registers.get(self.order[beside]), found)
+            other = self.order[beside]
+            count = register if value.taken_at is None else other
+            self._meet(value, self.registers.get(other), count, found)
 
     def _to_slot(self, slot: _Slot, value: _Value | None, found: Counts) -> None:
+        if not self._counts(value):
+            self.paired.pop(slot, None)
         if value is None:
             self.slots.pop(slot, None)
             return
         value = self.slots[slot] = _Value(value.value, value.taken_at, self.step)
         self._taken(value, found)
-        beside = slot[3] + (self.word if value.taken_at is not None else -self.word)
-        self._meet(value, self.slots.get((*slot[:3], beside)), found)
+        step = self.word if value.taken_at is not None else -self.word
+        other = (*slot[:3], slot[3] + step)
+        self._meet(value, self.slots.get(other), slot if value.taken_at is None else other, found)
 
     def _taken(self, value: _Value, found: Counts) -> None:
         if value.taken_at is not None:
             found.setdefault(value.value, {}).setdefault(value.taken_at, {})
 
-    def _meet(self, one: _Value, other: _Value | None, found: Counts) -> None:
-        """An address and the constant beside it, in either order."""
+    def _meet(self, one: _Value, other: _Value | None, place: int | _Slot, found: Counts) -> None:
+        """An address and the constant beside it, in either order; ``place`` holds the constant."""
         if other is None or (one.taken_at is None) == (other.taken_at is None):
             return
         apart = one.since - other.since
         address, count = (other, one) if one.taken_at is None else (one, other)
-        if (
-            address.taken_at is not None
-            and apart <= COUNT_REACH
-            and COUNTED_MIN_CHARS <= count.value <= len(self.image.data)
-        ):
+        if address.taken_at is not None and apart <= COUNT_REACH and self._counts(count):
             near = found[address.value][address.taken_at]
-            near[count.value] = min(apart, near.get(count.value, apart))
+            how = apart, isinstance(place, int)
+            self.paired.setdefault(place, []).append((near, count.value, how))
 
 
 # -- the texts in the data ----------------------------------------------------------
@@ -327,79 +369,99 @@ class TextArray:
     entries: int
     texts: tuple[str, ...]
     cut: int = 0
+    # Whether the file states the number; else ``entries`` is how many hold up.
+    stated: bool = True
+    # A smaller number the code has beside the address of such a reading: it may
+    # be the table's own or a flag.
+    beside: int | None = None
 
 
 class DataTexts:
     """Reads the texts and tables of an image's data sections; every reading is made once.
 
-    ``references`` are the counts of every function (:class:`CountReader`) and
-    ``places`` every data address the code refers to, both of the whole image:
-    what one reference says of an address holds for the others.
+    ``references`` are the counts of every function (:class:`CountReader`),
+    each with whether that function counts its texts, and ``places`` every
+    data address the code refers to, both of the whole image: what one
+    reference says of an address holds for the others.
     """
 
     def __init__(
-        self, image: Image, counted: bool, references: Iterable[Counts], places: Iterable[int]
+        self, image: Image, references: Iterable[tuple[Counts, bool]], places: Iterable[int]
     ) -> None:
         self.image = image
         self.word = 8 if image.is64 else 4
-        # Whether the file itself shows that it counts its texts.
-        self.counted = counted
         self.left = READ_BUDGET * len(image.data)
         self._stopped: set[tuple[int, int]] = set()
         self._ended: dict[int, str | None] = {}
         self._cuts: dict[tuple[int, int], str | None] = {}
-        self._runs: dict[tuple[bool, int], int] = {}
-        self._tables: dict[int, TextArray | None] = {}
-        self._arrays: dict[tuple[int, int, bool], TextArray] = {}
+        self._runs: dict[tuple[bool, bool, int], int] = {}
+        self._solid: dict[tuple[bool, bool, int], int] = {}
+        self._tables: dict[tuple[int, bool], TextArray | None] = {}
+        self._arrays: dict[tuple[int, int, bool, bool], TextArray] = {}
         self.places = sorted(set(places))
-        held = [
-            (at, taken)
-            for counts in references
-            for at, taken in counts.items()
-            if any(taken.values()) and (counted or self.terminated(at) is None)
-        ]
-        # In a file that does not show that it counts its texts: the end of the
-        # run of text each of these addresses is in, and the ends of the runs
-        # that hold counted texts glued to one another.
-        self._run_of: dict[int, int] = {} if counted else self._runs_of(at for at, _ in held)
+        held = []
+        uncounted = False
+        for counts, counted in references:
+            uncounted = uncounted or not counted
+            held += [
+                (at, taken, counted)
+                for at, taken in counts.items()
+                if any(taken.values()) and (counted or self.terminated(at) is None)
+            ]
+        # For the functions that do not count their texts: where the texts the
+        # file names start, the end of the run of bytes each is in, and the ends
+        # of the runs that hold texts glued to one another.
         self._known_starts: list[int] = []
-        self._glued_runs: set[int] = set() if counted else self._find_glued(held)
-        # The lengths each address's own references give it, and in a file that
-        # counts its texts where those texts start.
+        self._run_of: dict[int, int] = {}
+        self._glued_runs: set[int] = set()
+        if uncounted:
+            self._find_glued((at, taken) for at, taken, counted in held if not counted)
+        # The lengths each address's own references give it, and where the
+        # texts start whose length code that counts its texts states.
         self._lengths: dict[int, set[int]] = {}
-        for at, taken in held:
-            lengths = self._stated(at, taken)
+        starts = set()
+        for at, taken, counted in held:
+            lengths = self._stated(at, taken, counted)
             if lengths:
                 self._lengths.setdefault(at, set()).update(lengths)
-        self._starts = sorted(self._lengths) if counted else []
+                if counted:
+                    starts.add(at)
+        self._starts = sorted(starts)
 
     @property
     def unread(self) -> int:
         """How many counted texts and tables the budget left unread or read in part."""
         return len(self._stopped)
 
-    def texts(self, at: int, counts: Counts) -> list[DataText]:
-        """The texts a function's reference to ``at`` leads to: usually one, or none."""
-        if not self.counted:
+    def texts(self, at: int, counts: Counts, counted: bool) -> list[DataText]:
+        """The texts a function's reference to ``at`` leads to: usually one, or none.
+
+        ``counted`` says whether that function counts its texts.
+        """
+        if not counted:
             text = self.terminated(at)
             if text is not None:
                 return [DataText(at, text)]
-        lengths = self._stated(at, counts.get(at, {}))
+        lengths = self._stated(at, counts.get(at, {}), counted)
         if not lengths and len(self._lengths.get(at, ())) == 1:
             lengths = set(self._lengths[at])
         if lengths:
             read = [(n, self._cut(at, n)) for n in sorted(lengths)]
-            return [DataText(at, text, n) for n, text in read if text is not None]
-        if self.counted:
+            return [
+                DataText(at, text, n)
+                for n, text in read
+                if text is not None and len(text) >= COUNTED_MIN_CHARS
+            ]
+        if counted:
             text = self.terminated(at)
             if text is not None and not self._glued(at, text):
                 return [DataText(at, text)]
-        if self.table(at, counts) is not None:
+        if self.table(at, counts, counted) is not None:
             return []
         held = self._header(at)
-        if held is None:
+        if held is None or (counted and self._counts_numbers(at, *held)):
             return []
-        text = self._cut(*held)
+        text = self._held(*held, counted)
         if text is None or len(text) < COUNTED_MIN_CHARS:
             return []
         return [DataText(held[0], text, held[1], at)]
@@ -409,32 +471,39 @@ class DataTexts:
         text = self._to_terminator(at)
         return text if text is not None and len(text) >= TEXT_MIN_CHARS else None
 
-    def table(self, at: int, counts: Counts) -> TextArray | None:
+    def table(self, at: int, counts: Counts, counted: bool) -> TextArray | None:
         """The table of texts at ``at``: behind a slice header there, or the array itself.
 
         The array itself only where the code takes its address: an instruction
         that loads from it reads one entry.
         """
-        if at not in self._tables:
-            self._tables[at] = self._behind_slice(at)
-        found = self._tables[at]
+        key = at, counted
+        if key not in self._tables:
+            self._tables[key] = self._behind_slice(at, counted)
+        found = self._tables[key]
         if found is not None or at not in counts or at % self.word:
             return found
-        stated = {n: near for taken in counts[at].values() for n, near in taken.items()}
+        near = sorted((how, n) for taken in counts[at].values() for n, how in taken.items())
         for pairs in (True, False):
             stride = self._stride(pairs)
-            holds = (self._run_end(pairs, at) - at) // stride
+            holds = (self._run_end(pairs, at, counted) - at) // stride
             if holds < 2:
                 continue
-            # The nearest count that holds up; else up to the next place the code refers to.
-            fits = sorted((near, n) for n, near in stated.items() if n <= holds)
-            if fits:
-                return self._array(at, at, fits[0][1], pairs)
+            # Up to the next place the code refers to, and no blank text at the end.
             later = bisect_right(self.places, at)
+            end = holds
             if later < len(self.places):
-                holds = min(holds, (self.places[later] - at) // stride)
-            if holds >= 2:
-                return self._array(at, at, holds, pairs)
+                end = min(holds, (self.places[later] - at) // stride)
+            read = self._read_up_to(pairs, at, end, counted)
+            # Code that counts its texts states the number where that many hold
+            # up; in other code a number is one only where it is what holds up.
+            fits = [n for _how, n in near if (n <= holds if counted else n in (holds, end, read))]
+            if fits:
+                return self._array(at, at, fits[0], pairs, counted) if fits[0] > 1 else None
+            if read > 1:
+                beside = next((n for _how, n in near if 1 < n < read), None)
+                found = self._array(at, at, read, pairs, counted)
+                return replace(found, stated=False, beside=beside)
         return None
 
     # The readings themselves.
@@ -482,32 +551,45 @@ class DataTexts:
                     return wide
         return short
 
-    def _stated(self, at: int, taken: Mapping[int, Mapping[int, int]]) -> set[int]:
-        """The length each reference to ``at`` states: its nearest constant that cuts a text."""
+    def _stated(self, at: int, taken: Mapping[int, Mapping[int, Near]], counted: bool) -> set[int]:
+        """The length each reference to ``at`` states: its nearest constant that cuts a text.
+
+        A count of one ends the choice: a constant further away is not taken for it.
+        """
         lengths = set()
         for near in taken.values():
-            for _apart, n in sorted((apart, n) for n, apart in near.items()):
-                text = self._cut(at, n)
-                if text is not None and len(text) >= COUNTED_MIN_CHARS and self._ends(at, n):
+            for _how, n in sorted((how, n) for n, how in near.items()):
+                if self._held(at, n, counted) is not None:
                     lengths.add(n)
+                    break
+                if n == 1:
                     break
         return lengths
 
-    def _ends(self, at: int, length: int) -> bool:
-        """Whether a count the code states ends a text: where its run ends, or among glued texts.
+    def _held(self, at: int, length: int, counted: bool) -> str | None:
+        """The text a count cuts at ``at``, whatever states the count: the code or a header.
 
-        Among glued texts a cut that another text starts inside of is no one text.
+        For code that does not count its texts the cut must end where the bytes
+        up to the next zero end, or lie among texts glued to one another. There
+        a cut that another text starts inside of is no one text.
         """
-        if self.counted:
-            return True
-        run, end = self._run_of.get(at), at + length
-        if run not in self._glued_runs:
-            return end == run
-        later = bisect_right(self._known_starts, at)
-        return later == len(self._known_starts) or self._known_starts[later] >= end
+        if not counted:
+            run, end = self._run_of.get(at), at + length
+            if run not in self._glued_runs:
+                if end != run:
+                    return None
+            else:
+                later = bisect_right(self._known_starts, at)
+                if later < len(self._known_starts) and self._known_starts[later] < end:
+                    return None
+            # A text that a terminator ends has its own length.
+            ended = self._to_terminator(at)
+            if ended is not None and len(ended) != length:
+                return None
+        return self._cut(at, length)
 
     def _runs_of(self, places: Iterable[int]) -> dict[int, int]:
-        """The end of the run of text each place is in, every byte of the runs read once."""
+        """Where the bytes from each place up to a zero end, every byte of them read once."""
         ends: dict[int, int] = {}
         later, known = 0, None
         for at in sorted(set(places), reverse=True):
@@ -516,29 +598,44 @@ class DataTexts:
                 continue
             section, offset = held
             limit = section.raw_offset + section.mapped_size
-            stop = offset + later - at if known is not None else limit
-            found = _COUNTED_TEXT.match(self.image.data, offset, min(stop, limit))
-            end = at + (found.end() - offset if found is not None else 0)
+            stop = min(offset + later - at, limit) if known is not None else limit
+            zero = self.image.data.find(b"\0", offset, stop)
+            end = at + (zero if zero >= 0 else stop) - offset
             ends[at] = known if known is not None and end == later else end
             later, known = at, ends[at]
         return ends
 
-    def _find_glued(self, held: Iterable[tuple[int, Mapping[int, Mapping[int, int]]]]) -> set[int]:
-        """The runs in which a counted text ends where another text the file refers to starts."""
-        starts = set(self.places)
-        for at in self.places:
-            header = self._header(at)
-            if header is not None:
-                starts.add(header[0])
+    def _find_glued(self, held: Iterable[tuple[int, Mapping[int, Mapping[int, Near]]]]) -> None:
+        """Find the runs in which a counted text ends where another text the file names starts."""
+        cuts = {(at, n) for at, taken in held for near in taken.values() for n in near}
+        headers = self._headers()
+        starts = {*self.places, *(at for at, _length in headers)}
         self._known_starts = sorted(starts)
-        glued = set()
-        for at, taken in held:
-            for near in taken.values():
-                for n in near:
-                    end = at + n
-                    if end in starts and end < self._run_of.get(at, 0) and self._cut(at, n):
-                        glued.add(self._run_of[at])
-        return glued
+        self._run_of = self._runs_of(starts)
+        for at, length in sorted(cuts | headers):
+            run, end = self._run_of.get(at, 0), at + length
+            if end < run and end in starts and run not in self._glued_runs:
+                if self._cut(at, length) is not None:
+                    self._glued_runs.add(run)
+
+    def _headers(self) -> set[tuple[int, int]]:
+        """The place and length of each header the code refers to, and of those in a row after it.
+
+        Behind a slice header, those of its array. Every place is looked at once.
+        """
+        found: set[tuple[int, int]] = set()
+        looked: set[int] = set()
+        for at in self.places:
+            for start in (at, self._pointer(at)):
+                place = start
+                while place is not None and place not in looked:
+                    looked.add(place)
+                    header = self._header(place)
+                    if header is None:
+                        break
+                    found.add(header)
+                    place += 2 * self.word
+        return found
 
     def _cut(self, at: int, length: int) -> str | None:
         """The ``length`` bytes at ``at`` as a text, when every one of them is part of it."""
@@ -564,11 +661,6 @@ class DataTexts:
         # A pointer's low bytes can read as letters.
         if length < self.word and self._pointer(at) is not None:
             return None
-        if not self.counted:
-            # A text that a terminator ends has its own length, whatever number is beside it.
-            ended = self._to_terminator(at)
-            if ended is not None and len(ended) != length:
-                return None
         try:
             text = data[offset : offset + length].decode("utf-8")
         except UnicodeDecodeError:
@@ -608,34 +700,60 @@ class DataTexts:
             return None
         return place, length
 
+    def _counts_numbers(self, at: int, place: int, length: int) -> bool:
+        """Whether a header is a slice's (a capacity follows) of bytes not glued into a run."""
+        if not length <= self._number(at + 2 * self.word) <= len(self.image.data):
+            return False
+        beside = (self._data(place - 1), self._data(place + length))
+        return not all(held and _printable(self.image.data[held[1]]) for held in beside)
+
     def _stride(self, pairs: bool) -> int:
         return 2 * self.word if pairs else self.word
 
-    def _entry(self, pairs: bool, at: int) -> str | None:
+    def _entry(self, pairs: bool, at: int, counted: bool) -> str | None:
         """The text one entry of an array leads to: a header's, or a pointer's terminated one."""
         if pairs:
             held = self._header(at)
-            return self._cut(*held) if held is not None else None
+            return self._held(*held, counted) if held is not None else None
         place = self._pointer(at)
         text = self._to_terminator(place) if place is not None else None
         return text if text is not None and len(text) >= COUNTED_MIN_CHARS else None
 
-    def _run_end(self, pairs: bool, at: int) -> int:
+    def _read_up_to(self, pairs: bool, at: int, end: int, counted: bool) -> int:
+        """How many of the ``end`` entries at ``at`` stand up to the last that is not white space.
+
+        Looked for once for each array: up to the next place the code refers
+        to, no two arrays share an entry.
+        """
+        key = pairs, counted, at
+        if key not in self._solid:
+            stride = self._stride(pairs)
+            while end and not (self._entry(pairs, at + (end - 1) * stride, counted) or "").strip():
+                end -= 1
+            self._solid[key] = end
+        return self._solid[key]
+
+    def _run_end(self, pairs: bool, at: int, counted: bool) -> int:
         """Where the entries that hold up from ``at`` on end; each entry is read once."""
         stride = self._stride(pairs)
         passed = []
         place = at
-        while (end := self._runs.get((pairs, place))) is None:
-            if self._entry(pairs, place) is None:
+        while (end := self._runs.get((pairs, counted, place))) is None:
+            short = self.left < stride
+            if short:
+                self._stopped.add((at, 0))
+            else:
+                self.left -= stride
+            if short or self._entry(pairs, place, counted) is None:
                 end = place
                 break
             passed.append(place)
             place += stride
         for place in passed:
-            self._runs[(pairs, place)] = end
+            self._runs[(pairs, counted, place)] = end
         return end
 
-    def _behind_slice(self, at: int) -> TextArray | None:
+    def _behind_slice(self, at: int, counted: bool) -> TextArray | None:
         """The table a slice header at ``at`` leads to: pointer, length, capacity."""
         place = self._pointer(at)
         if place is None or place % self.word:
@@ -656,7 +774,7 @@ class DataTexts:
             # pointer: records of another shape are no table of texts.
             if not all(self._shaped(pairs, place + n * stride) for n in range(looked)):
                 continue
-            found = self._array(at, place, entries, pairs)
+            found = self._array(at, place, entries, pairs, counted)
             if 2 * len(found.texts) >= looked:
                 return found
         return None
@@ -667,9 +785,9 @@ class DataTexts:
             return self._pointer(at) is not None or self._number(at) == 0
         return self._header(at) is not None or self._number(at + self.word) == 0
 
-    def _array(self, at: int, place: int, entries: int, pairs: bool) -> TextArray:
+    def _array(self, at: int, place: int, entries: int, pairs: bool, counted: bool) -> TextArray:
         """The array of ``entries`` at ``place``, its first texts read, named as ``at``."""
-        key = (at, entries, pairs)
+        key = (at, entries, pairs, counted)
         if key in self._arrays:
             return self._arrays[key]
         stride = self._stride(pairs)
@@ -679,7 +797,7 @@ class DataTexts:
                 self._stopped.add((at, entries))
                 break
             self.left -= stride
-            text = self._entry(pairs, place + index * stride)
+            text = self._entry(pairs, place + index * stride, counted)
             if text:
                 texts.append(text[:TABLE_TEXT_CHARS])
                 cut += len(text) > TABLE_TEXT_CHARS
@@ -691,7 +809,7 @@ def _printable(byte: int) -> bool:
     return 0x20 <= byte < 0x7F or byte in (9, 10, 13)
 
 
-# -- whether the file counts its texts ------------------------------------------------
+# -- which code counts its texts ------------------------------------------------------
 
 # A Go function table's header after its magic number: two zero bytes, the
 # instruction quantum of x86 and the pointer size.
@@ -702,48 +820,82 @@ _GO_MAGIC_FIRST = b"\xfb\xff\xff\xff"
 _GO_ENTRIES_CHECKED = 16
 
 
-def counts_its_texts(image: Image) -> bool:
-    """Whether the file holds a Go function table: a Go program counts every text.
+def counted_code(image: Image, entry: int | None = None) -> tuple[tuple[int, int], ...]:
+    """The address ranges whose functions count their texts: the file's own Go function table's.
 
-    Known by its shape, whatever its magic number: counts and offsets that fit
-    the file and stand in order, and first entries that ascend. Linear in the
-    file; each candidate costs a fixed number of reads.
+    Offsets from the image base, ends exclusive, sorted and disjoint.
+    The table is known by its shape, whatever its magic number. It must stand
+    in a mapped section and its entries in this image's own code: another
+    program's table among the file's data says nothing of this one. ``entry``
+    is the program's entry point, where it is known. Linear in the file; each
+    candidate costs a bounded number of reads.
     """
     data = image.data
     word = 8 if image.is64 else 4
+    known = {*image.function_starts, entry}
+    sections = [section.rva for section in image.code_sections()[:4]]
     for match in _GO_HEADER[word].finditer(data):
         at = match.start() - 4
-        if at >= 0 and at % 8 == 0 and _go_table(data, at, word, image):
-            return True
-    return False
+        if at >= 0 and at % 8 == 0 and image.section_at_offset(at) is not None:
+            covered = _go_code(image, at, word, known, entry, sections)
+            if covered is not None:
+                return (covered,)
+    return ()
 
 
-def _go_table(data: bytes, at: int, word: int, image: Image) -> bool:
-    numbers = 8 * word
-    if at + 8 + numbers > len(data):
-        return False
+def _go_code(
+    image: Image,
+    at: int,
+    word: int,
+    known: set[int | None],
+    entry: int | None,
+    sections: list[int],
+) -> tuple[int, int] | None:
+    """The code the table at the file offset ``at`` covers, where it is one and this program's."""
+    data, base = image.data, image.image_base
+    if at + 8 + 8 * word > len(data):
+        return None
     held = struct.unpack_from("<8Q" if word == 8 else "<8I", data, at + 8)
-    functions, room = held[0], len(data) - at
-    if not 0 < functions <= room // 8:
-        return False
-    # With a text start before the offsets, then without one; both end in the table's own.
-    for offsets, stride in ((held[3:8], 8), (held[2:7], 2 * word)):
-        if offsets[0] >= 8 + 7 * word and all(
-            a < b for a, b in zip(offsets, offsets[1:], strict=False)
+    functions = held[0]
+
+    def ordered(offsets: tuple[int, ...]) -> bool:
+        after = zip(offsets, offsets[1:], strict=False)
+        return offsets[0] >= 8 + 7 * word and all(a < b for a, b in after)
+
+    # With a text start before the offsets (which may be left out: then a code
+    # section's), then without one; both end in the table's own. The oldest
+    # layout has no offsets.
+    if ordered(held[3:8]):
+        pairs, half = at + held[7], 4
+        shifts = [held[2] - base, *sections]
+    elif ordered(held[2:7]) or data[at : at + 4] == _GO_MAGIC_FIRST:
+        pairs, half = at + (held[6] if ordered(held[2:7]) else 8 + word), word
+        shifts = [-base]
+    else:
+        return None
+    # After the last pair stands where the last function ends.
+    if functions < 1 or pairs + (2 * functions + 1) * half > len(data):
+        return None
+
+    def start(number: int) -> int:
+        place = pairs + 2 * number * half
+        return int.from_bytes(data[place : place + half], "little")
+
+    first = [start(n) for n in range(min(functions, _GO_ENTRIES_CHECKED))]
+    last = start(functions)
+    if not all(a < b for a, b in zip(first, [*first[1:], last], strict=True)):
+        return None
+    for shift in shifts:
+        begin, end = first[0] + shift, last + shift
+        section = image.section_at_rva(begin) if begin > 0 else None
+        if section is None or not section.executable:
+            continue
+        if end > section.rva + max(section.virtual_size, section.mapped_size):
+            continue
+        # Its own: the entry point or the exception directory's functions start where it says.
+        at_entry = bisect_left(range(functions), (entry or 0) - shift, key=start)
+        if 2 * sum(value + shift in known for value in first) >= len(first) or (
+            at_entry < functions and start(at_entry) + shift == entry
         ):
-            if offsets[-1] + functions * stride <= room:
-                return _ascending(data, at + offsets[-1], functions, stride) is not None
-    if data[at : at + 4] != _GO_MAGIC_FIRST or functions * 2 * word > room - 8 - word:
-        return False
-    first = _ascending(data, at + 8 + word, functions, 2 * word)
-    section = image.section_at_rva(first - image.image_base) if first is not None else None
-    return section is not None and section.executable
-
-
-def _ascending(data: bytes, at: int, functions: int, stride: int) -> int | None:
-    """The first entry of a table of ``functions``, where the first ones ascend."""
-    half = stride // 2
-    looked = range(at, at + min(functions, _GO_ENTRIES_CHECKED) * stride, stride)
-    entries = [int.from_bytes(data[place : place + half], "little") for place in looked]
-    ascend = all(a < b for a, b in zip(entries, entries[1:], strict=False))
-    return entries[0] if ascend else None
+            return begin, end
+    return None
