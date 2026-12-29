@@ -2070,6 +2070,7 @@ def _stated_drafts(report: MalwareReport, events: RunEvents) -> tuple[list[_Sigm
     value was left out of holds no selection and their reasons.
     """
     from malspark.reporting.ledger_projection import marks_of
+    from malspark.reporting.stated_host_values import ends_not_marked
 
     drafts: dict[str, _SigmaDraft] = {}
     seen: set[tuple[str, str]] = set()
@@ -2112,6 +2113,7 @@ def _stated_drafts(report: MalwareReport, events: RunEvents) -> tuple[list[_Sigm
             refs=behind[(selection, value.lower())],
             source=str(row.source or ""),
             recorded=(selection, value.lower()) in recorded,
+            open_ended=bool(ends_not_marked(row.published)),
         )
         if rests.left_out:
             seen.add((selection, value.lower()))
@@ -2916,7 +2918,15 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
 
     events = RunEvents(report)
     asked_targets, registered, held, value_paths = _sigma_values(report)
-    registry_targets, keys_left_out, rests_on = _recorded_targets(report, events, asked_targets)
+    open_ended = {_as_exported(r) for r in _stated_rows(report) if ends_not_marked(r.published)}
+    registry_open = {
+        value
+        for (name, value), (shown, _) in held.items()
+        if name == "selection_registry" and shown in open_ended
+    }
+    registry_targets, keys_left_out, rests_on = _recorded_targets(
+        report, events, asked_targets, registry_open
+    )
 
     def _first(category: str) -> tuple[_SigmaDraft, list[tuple[str, str]]]:
         selections: dict[str, dict[str, Any]] = {}
@@ -2960,7 +2970,6 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     if not registry_targets or "selection_registry" not in _narrowed(first)[0]:
         first, unheld = _first("process_creation")
     stated, generic = _stated_drafts(report, events)
-    open_ended = {_as_exported(r) for r in _stated_rows(report) if ends_not_marked(r.published)}
     drafts: list[_SigmaDraft] = []
     reasons: list[str] = []
     files_left_out: list[tuple[str, str]] = []
@@ -3006,11 +3015,7 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 left_out=left_out,
                 files_left_out=draft.files_left_out,
                 registry_values=draft.registry_values,
-                registry_open={
-                    value
-                    for (name, value), (shown, _) in draft.held.items()
-                    if name == "selection_registry" and shown in open_ended
-                },
+                registry_open=registry_open,
                 events_left_out=draft.events_left_out,
                 without_event={k: v for k, v in draft.without_event.items() if k in kept},
                 values=len(kept),
@@ -3027,10 +3032,11 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
 
 
 def _recorded_targets(
-    report: MalwareReport, events: RunEvents, targets: list[str]
+    report: MalwareReport, events: RunEvents, targets: list[str], unended: Collection[str]
 ) -> tuple[list[str], list[tuple[str, str]], dict[tuple[str, str], tuple[str, Basis]]]:
     """The registry paths the record leaves in a rule, each left out with why, and what
-    each kept without an event of a run rests on."""
+    each kept without an event of a run rests on. ``unended`` are the folded ones a rule
+    matches anywhere (:func:`_registry_as_logged`)."""
     if not targets:
         return [], [], {}
     behind: dict[str, tuple[list[str], str]] = {}
@@ -3048,7 +3054,12 @@ def _recorded_targets(
     for target in targets:
         refs, source = behind.get(target.lower(), ([], "sandbox"))
         rests = events.standing(
-            "registry", target, refs=refs, source=source, recorded=target.lower() in recorded
+            "registry",
+            target,
+            refs=refs,
+            source=source,
+            recorded=target.lower() in recorded,
+            open_ended=target.lower() in unended,
         )
         if rests.left_out:
             left_out.append((target, rests.left_out))

@@ -5132,6 +5132,12 @@ def is_another_process_s(report: Any, record: Any) -> bool:
     return all(placer.outside(named, mark) for mark in placer.marks(record))
 
 
+def process_is_outside(report: Any, pid: Any, task: str, detonation: str) -> bool:
+    """Whether a listed process of ``detonation`` is outside the sample's tree there; never
+    where the listing names no process of the sample."""
+    return _placer(report).outside({"pids": [pid], "task": task}, detonation)
+
+
 def only_indicators_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
     """:func:`sandbox_host_kwargs` of a value signatures' indicators alone refuse, else empty.
 

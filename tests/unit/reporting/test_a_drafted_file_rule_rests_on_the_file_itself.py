@@ -250,6 +250,10 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "D:\\Users\\kim.lee\\work\\greywren.pdb",
             "/home/kimlee/work/greywren/main.go",
             "open C:/Users/kimlee/Desktop first",
+            "/mnt/c/Users/kimlee/work",
+            "net use as user fernhollow\\kim.lee now",
+            "FERNHOLLOW\\kim:" + "pw7",
+            "read D:\\data then log in as FERNHOLLOW\\kim first",
         ],
     )
     def test_an_account_or_a_user_s_folder(self, text: str) -> None:
@@ -262,6 +266,16 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "--passphrase " + "orchidfield",
             "tool /secret:" + "orchidfield",
             "Password: " + "orch1dfield",
+            "Server=db7;Uid=reader;" + "Pwd=" + "orchidfield;",
+            "pwd: " + "orch1dfield",
+            "tool --pwd " + "orchidfield",
+            '{"db_pwd" : "' + 'orch1dfield"}',
+            "the password is " + "orch1dfield",
+            "net use with password " + "Orch1dfield!",
+            "passwd => " + "orch1dfield",
+            "48210" + "77315:" + "Abde_" * 7,
+            "sent by 48210" + "77315:" + "Ab3c_" * 7 + " alone",
+            "id " + "QRST" + "7KLM" * 4 + " of the store",
             "/" + "q0Zr8Lk/" * 5 + "Ab4=",
             "and " + "aB3d_-Xy9Q" * 5 + " opens it",
         ],
@@ -277,6 +291,18 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "invalid password: too short to be used",
             "@echo off and wait for the end",
             "Software\\ExampleVendor7731",
+            "C:\\Program Files\\Example",
+            "%ProgramFiles%\\Example App\\Helper",
+            "C:\\PROGRAM FILES\\EXAMPLE APP\\HELPER",
+            "HKLM\\Software\\Example Vendor\\App",
+            "Mozilla\\Firefox",
+            "Control Panel\\Desktop",
+            "--password string   access password",
+            "--key file with the key",
+            "the -pw option is only for this protocol",
+            "/password:required for user",
+            "PWD=/srv/greywren is not set",
+            "GREYWREN2_MSG_SWEEP_BEGIN_REQUEST",
             "NT AUTHORITY\\SYSTEM may read it",
             "tools\\greywren.exe",
             "C:\\Users\\Public\\greywren.txt",
@@ -391,7 +417,25 @@ def test_texts_that_are_all_refused_cost_what_the_index_is_long() -> None:
 
 def test_the_guards_cost_what_a_text_is_long() -> None:
     def texts(size: int) -> list[str]:
-        parts = ("ab-", "a.", "A1B2-", "x\\", "/home/", "@a ", "--key ", "k: ", "a:b", "\t")
+        parts = (
+            "ab-",
+            "a.",
+            "A1B2-",
+            "x\\",
+            "/home/",
+            "@a ",
+            "--key ",
+            "k: ",
+            "a:b",
+            "\t",
+            "pass ",
+            "pwd=",
+            "A\\b ",
+            "AB12",
+            "SAM\\a, ",
+            " a",
+            "user ",
+        )
         return [part * size for part in parts]
 
     def _read(held: list[str]) -> None:
@@ -401,6 +445,7 @@ def test_the_guards_cost_what_a_text_is_long() -> None:
             reader._names_an_account(text)
             reader._holds_a_handle(text)
             reader._names_a_private_host(text)
+            reader._SHAPED_TOKEN_RE.search(text)
             reader._GROUPS_RE.findall(text)
 
     assert_scales(texts, 10_000, _read)

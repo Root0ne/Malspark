@@ -27,9 +27,11 @@ Two readings, one where the ledger is and one where the draft is made:
 
 What this cannot see: a name no record of the run calls a person's or a
 victim's and no form marks as one (a company in a sentence, a host's bare name,
-a folder outside the users' own), a password or an identifier written as an
-ordinary word or a short number, and a text the index does not list. Linear in
-the index's texts, of which the longest :data:`TEXTS_KEPT` are kept.
+an account behind a domain in small letters, a folder outside the users' own), a
+password or an identifier written as an ordinary word or a short number, a
+credential behind a word of another language, and a text the index does not list,
+among others. Linear in the index's texts, of which the longest
+:data:`TEXTS_KEPT` are kept.
 """
 
 from __future__ import annotations
@@ -57,7 +59,7 @@ HOLDS_AN_ADDRESS = "holding an address, a mailbox, a handle or a long identifier
 HOLDS_A_CREDENTIAL = "holding a credential or a value shaped like one"
 HOLDS_A_LAUNCH_ARGUMENT = "holding an argument the run launched the sample with"
 HOLDS_A_NAME = "holding a name the record gives an account, a victim or a signer"
-NAMES_AN_ACCOUNT = "naming an account or a user's folder"
+NAMES_AN_ACCOUNT = "written like an account or a user's folder"
 ON_EVERY_HOST = "naming a key or a path every Windows host has"
 OF_A_NOTE = "standing in a note the sandbox extracted"
 
@@ -76,19 +78,33 @@ _TOKEN_RE = re.compile(r"[^\s\"'`,;()<>\[\]{}]+")
 # (``network_extractor.host_is_private_use``).
 _DOTTED_RE = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
 _PRIVATE_ENDINGS = frozenset({"localdomain", "intra", "private"})
-# An account written behind its domain, one separator and no path: ``DOMAIN\\name``.
+# An account written behind its machine's or its domain's name: one separator (doubled where
+# the text is itself an escaped one) and no path around it. Such a name is written in
+# capitals; in small letters it is one only behind a word that names an account.
 _ACCOUNT_RE = re.compile(
-    r"(?<![\w\\/.:%$*?-])([A-Za-z0-9][\w-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/:%*?])"
+    r"(?<![\w\\/.:%$*?-])([A-Z0-9][A-Z0-9_-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])"
 )
+_NAMED_ACCOUNT_RE = re.compile(
+    r"(?<![\w-])(?:user|username|account|login|logon)(?:[ \t]*[:=][ \t]*|[ \t]+)[\"']?"
+    r"([A-Za-z0-9][\w-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])",
+    re.IGNORECASE,
+)
+# What ends a path written in a text, beside a word in small letters behind a space.
+_PATH_ENDS_RE = re.compile(r"[\"'<>|*?\n,;()=]|(?<=\s)[a-z]+(?=\s)")
 # The folder of one user, by the folder that holds them. Behind a slash it stands at a path's
 # start, written as the systems with such paths write it: ``/users/list`` is an address's part.
 _USER_FOLDER_RE = re.compile(
-    r"(?:(?<![\w.-])(?i:users|documents and settings)\\{1,4}|(?<![\w.-])/(?:Users|home)/)"
+    r"(?:(?<![\w.-])(?i:users|documents and settings)\\{1,4}"
+    r"|(?<![\w.-])/(?:mnt/[a-z]/)?(?:Users|home)/)"
     r"([^\\/\s\"'<>|:*?]+)"
 )
 # What holds the place of a value a user gives: a directive, a variable, a bracket, or a
-# word of capitals alone, as a usage text names it (``--password PASS``).
-_PLACE_HELD_RE = re.compile(r"[%$<\[{*]|[A-Z][A-Z_-]*(?![\w!@#$^&*?+=~])")
+# word a usage text names it by: one of capitals alone (``--password PASS``) or the kind of
+# value that goes there (``--password string``).
+_PLACE_HELD_RE = re.compile(
+    r"[%$<\[{*]|[A-Z][A-Z_-]*(?![\w!@#$^&*?+=~])"
+    r"|(?:string|text|value|word|file|path|name|option|switch|required|optional)(?![\w!@#$%^&*?+=~-])"
+)
 # A mark before a name, ``@name``, and what follows it on its line. At the start of a
 # line with more behind it, it is a command's own (``@echo off``).
 _HANDLE_RE = re.compile(
@@ -103,12 +119,31 @@ _GROUPS_RE = re.compile(
 # 32 bytes or more in base64, either alphabet.
 _BASE64_RE = re.compile(r"[A-Za-z0-9+/]{43,}|[A-Za-z0-9_-]{43,}")
 # A switch or a word that names a value, and the value: ``--name value``, ``/name:value``,
-# ``name: value``.
-_SWITCH_RE = re.compile(r"(?<!\S)(?:--?|/)([A-Za-z][\w-]*)(?:[ \t]+|[:=][ \t]*)([^\s\"'`,;()]+)")
-_NAMED_RE = re.compile(r"(?<![\w-])([A-Za-z][\w-]*)[ \t]*:[ \t]*([^\s\"'`,;()]+)")
+# ``name: value``, ``name => value``, ``name=value``.
+_SWITCH_RE = re.compile(
+    r"(?<![^\s\"'`(\[])(?:--?|/)([A-Za-z][\w-]*)(?:[ \t]+|[:=][ \t]*)([^\s\"'`,;()\]]+)"
+)
+_NAMED_RE = re.compile(
+    r"(?<![\w-])([A-Za-z][\w-]*)[\"']?(?:[ \t]*(:=|=>|->|[:=])[ \t]*|[ \t]+is[ \t]+)"
+    r"[\"'`]?([^\s\"'`,;()]+)"
+)
+# The short forms a password's name has beside those a setting is named by
+# (``settings_catalog.names_a_credential_value``), and one with its value behind a space.
+_SHORT_FORMS = frozenset({"pwd", "pswd", "psw", "pw", "pword", "passcode", "creds", "cred"})
+_BEHIND_A_SPACE_RE = re.compile(
+    r"(?<![\w-])(?:password|passwd|passphrase|passcode|pass|pword|pswd|psw|pwd|pw)[ \t]+"
+    r"[\"'`]?([^\s\"'`,;()]+)",
+    re.IGNORECASE,
+)
+# Tokens of a public shape no rule by length reads: a number, a colon and 35 characters, and
+# an identifier of a key in 20 capitals and digits.
+_SHAPED_TOKEN_RE = re.compile(
+    r"(?<!\d)\d{8,10}:[A-Za-z0-9_-]{35}(?![\w-])|(?<!\w)[A-Z]{4}(?=[A-Z]*\d)[A-Z0-9]{16}(?!\w)"
+)
 # A name and a value written together: ``account:secret``.
 _PAIR_RE = re.compile(r"[A-Za-z][\w.@$\\-]*:([^\s:/\\]{6,})")
 _WORD_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
+_WORD_PIECE_RE = re.compile(r"(?:[A-Z]{1,15}|[A-Z]?[a-z]{1,15})?\d?")
 # The words of a kind or a field that names one person, account, victim or signer.
 _NAMES_SOMEBODY = frozenset(
     {
@@ -414,11 +449,27 @@ def _names_an_account(text: str) -> bool:
         name = found.group(1).lower()
         if name not in _EVERY_HOST_S_USER and not _PLACE_HELD_RE.match(name):
             return True
-    return any(
-        domain.lower() not in _NO_DOMAIN
-        and "." + name.rpartition(".")[2].lower() not in IOC_FILE_EXTENSIONS
-        for domain, name in _ACCOUNT_RE.findall(text)
-    )
+    # What ends a path, read once for every account.
+    ends = [found.start() for found in _PATH_ENDS_RE.finditer(text)]
+    for pattern in (_ACCOUNT_RE, _NAMED_ACCOUNT_RE):
+        for found in pattern.finditer(text):
+            domain, name = found.groups()
+            if (
+                domain.lower() not in _NO_DOMAIN
+                and any(c.isalpha() for c in domain)
+                and "." + name.rpartition(".")[2].lower() not in IOC_FILE_EXTENSIONS
+                and not _goes_on_with_a_path(text, found.start(1), ends)
+            ):
+                return True
+    return False
+
+
+def _goes_on_with_a_path(text: str, at: int, ends: list[int]) -> bool:
+    """Whether the name at ``at`` is a further part of a path that began before it, as
+    ``Example Vendor\\App`` behind ``HKLM\\Software\\``."""
+    place = bisect_right(ends, at - 1)
+    began = ends[place - 1] if place else 0
+    return text.rfind("\\", began, at) >= 0
 
 
 def _mixed(value: str) -> bool:
@@ -431,21 +482,29 @@ def _mixed(value: str) -> bool:
     )
 
 
+def _names_a_credential(name: str) -> bool:
+    from malspark.core.settings_catalog import names_a_credential_value
+
+    return names_a_credential_value(name) or re.split(r"[_-]", name.lower())[-1] in _SHORT_FORMS
+
+
 def _states_a_credential(text: str) -> bool:
     """Whether a text gives the value of a credential behind its name, or behind an account's.
 
     A switch takes the word after it, whatever it is; a word before a colon may open a
     sentence (``invalid password: too short``), so its value has to look like one.
     """
-    from malspark.core.settings_catalog import names_a_credential_value
-
     for name, value in _SWITCH_RE.findall(text):
         held = not _PLACE_HELD_RE.match(value) and not value.startswith(("-", "/"))
-        if held and names_a_credential_value(name):
+        if held and _names_a_credential(name):
             return True
-    if any(
-        _mixed(value) and names_a_credential_value(name) for name, value in _NAMED_RE.findall(text)
-    ):
+    for name, mark, value in _NAMED_RE.findall(text):
+        if not _names_a_credential(name) or value.startswith("="):
+            continue
+        assigned = mark == "=" and not _PLACE_HELD_RE.match(value) and value[0] not in "-/\\"
+        if _mixed(value) or (assigned and _words(name) & _SHORT_FORMS):
+            return True
+    if any(_mixed(value) for value in _BEHIND_A_SPACE_RE.findall(text)):
         return True
     return any(
         (found := _PAIR_RE.fullmatch(token)) is not None and _mixed(found.group(1))
@@ -478,15 +537,23 @@ def _holds_a_credential(text: str) -> bool:
         or mask_configured_values(text) != text
         or _states_a_credential(text)
         or _holds_encoded_bytes(text)
+        or _SHAPED_TOKEN_RE.search(text) is not None
         or any(
-            reads_as_a_key(token) and not _made_of_words(token) for token in _TOKEN_RE.findall(text)
+            reads_as_a_key(part) and not _made_of_words(part)
+            for token in _TOKEN_RE.findall(text)
+            for part in dict.fromkeys((token, *re.split(r"[:=|]", token)))
         )
     )
 
 
 def _made_of_words(token: str) -> bool:
     """Whether a run of letters and hyphens is words written together (``DisableRealtimeScan``):
-    four letters to a capital or more, where a random run has a capital at every second."""
+    four letters to a capital or more, where a random run has a capital at every second. So
+    is a constant's name: three words or more in one case each, a digit behind one at most
+    (``KEX2_GROUP_REQUEST``)."""
+    pieces = re.split(r"[-_]", token)
+    if len(pieces) > 2 and all(_WORD_PIECE_RE.fullmatch(piece) for piece in pieces):
+        return True
     letters = token.replace("-", "")
     return letters.isalpha() and len(letters) >= 4 * len(_WORD_RE.findall(letters))
 

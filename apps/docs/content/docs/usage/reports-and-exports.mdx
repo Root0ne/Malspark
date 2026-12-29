@@ -430,14 +430,18 @@ verdict publishes no malicious indicator, so it gets no draft, and the report
 says so. They are drafts: review them before deploying them.
 
 Every value of a Sigma or Suricata draft is asked what a run recorded of it. An
-event of the sample's own processes (a file written, a registry value set, a task
-made, a process started, a name asked) selects it. A value the run recorded only
+event no process outside the sample's tree is named for (a file written, a registry
+value set, a task made, a process started, a name asked) selects it. A value the run recorded only
 in another act (a key opened, a file renamed) or only of a process outside the
 sample's tree is left out, and the draft counts it with the reason. A name or an
 address on the network that the file's own code is cited for stays in that case, and
 the rule says that the traffic was another process's. A value only
 the file's text or code holds stays, marked "not seen in a run" in the rule and
-in the report's Precision line; without a recorded run the draft says that. A
+in the report's Precision line; without a recorded run the draft says that. Where a
+record of the run holds the name whole and states no such event, the mark says
+"named in a run's records, which state no such event" instead. A task's own file or
+key made by the system's scheduler is such a record, since the scheduler makes both
+for any program that asks. A
 registry value is matched by its end and a key with its closing separator, so
 `\Run\r` does not match `\Run\reader`; a path whose end the run does not know is
 matched anywhere. A URL on a name only an anonymity network
@@ -452,9 +456,10 @@ those functions refer to, as a group with its own count. Texts written like an
 address, a private host's name, a handle, an identifier, a credential, an account
 or a user's folder, and texts with a launch argument or a name of a user, a host, a
 victim or a signer the run recorded, are left out and counted by reason. The forms
-are not complete. A person's or a victim's name inside a sentence, a host's bare
-name, a password written as an ordinary word and a short number can still stand in a
-draft, so read the texts before you share the rule. An index the evidence budget
+are not complete. Among others, a person's or a victim's name inside a sentence, a
+host's bare name, an account behind a domain in small letters, a password written as
+an ordinary word, a telephone number and a short number can still stand in a draft, so
+read the texts before you share the rule. An index the evidence budget
 cut gives no such group.
 
 `signatures/{kind}` serves the drafts the report prints — each compiles and,

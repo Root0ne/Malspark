@@ -12,12 +12,14 @@ Every value is synthetic.
 
 from __future__ import annotations
 
+import base64
 import json
 from typing import Any
 
 import pytest
 import yaml
 
+from malspark.providers.detonation import DetonationRecord
 from malspark.reporting.detection_signatures import (
     DetectionRule,
     build_detection_rules,
@@ -48,11 +50,14 @@ from malspark.reporting.recorded_events import (
     NO_RUN,
     NOT_SEEN,
     RunEvents,
+    RunRecords,
+    Standing,
+    _tasks_made,
     not_seen_words,
     registry_act,
 )
 from malspark.reporting.stated_host_values import ENDS_NOT_MARKED
-from malspark.schemas.evidence import build_entry
+from malspark.schemas.evidence import LedgerEntry, build_entry
 from tests.linear_cost import assert_scales
 
 CODE, RUN = "ev_0001", "ev_0002"
@@ -212,6 +217,23 @@ class TestARegistryValue:
             "condition": "1 of selection_*",
         }
 
+    @pytest.mark.parametrize(
+        ("act", "by", "left_out"),
+        [("set", "10", ""), ("set", "40", ANOTHER_PROCESS_S), ("read", "10", KEY_ONLY_LOOKED_AT)],
+    )
+    def test_one_whose_end_is_not_known_is_asked_for_as_it_is_matched(
+        self, act: str, by: str, left_out: str
+    ) -> None:
+        row = _row("registry_value", f"{VENDOR_KEY}\\Exam")
+        row.published = f"yes: stated by the analysis, found in {CODE} {ENDS_NOT_MARKED}"
+        report = _report(row, acts=(_acted(f"{VENDOR_KEY}\\Example", act, by=by),))
+        if left_out:
+            assert _drafts(report, "sigma") == []
+            (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "sigma"]
+            assert left_out in why
+        else:
+            assert _sigma(report)[1].seen_in_no_run == ""
+
     def test_one_only_code_states_stays_and_is_marked_in_the_rule_and_the_report(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, rule = _sigma(_report(_row("registry_value", value)))
@@ -307,6 +329,18 @@ class TestATask:
             "schtasks.exe -create -tn ExampleTask7731 -tr C:\\x.exe",
             'schtasks /create /tn "\\Folder\\ExampleTask7731" /tr C:\\x.exe',
             "cmd /c schtasks /create /tn Other7731 /tr a & schtasks /create /tn ExampleTask7731",
+            'schtasks /create /tr "schtasks /run /tn Foo" /tn ExampleTask7731',
+            'cmd /c "schtasks /create /ru SYSTEM /tn ExampleTask7731" /q',
+            "schtasks /create /xml C:\\x.xml /tn:ExampleTask7731",
+            "powershell Register-ScheduledTask ExampleTask7731 -Action $a",
+            "powershell Register-ScheduledTask -Force -Action (New-X -Y a) 'ExampleTask7731'",
+            "powershell Register-ScheduledTask -Xml '<URI>\\F\\ExampleTask7731</URI>' -TaskName a",
+            "powershell $f.RegisterTaskDefinition('ExampleTask7731', $d, 6)",
+            "powershell $f.RegisterTask('\\\\F\\\\ExampleTask7731', $x, 6)",
+            "powershell -NoProfile -enc "
+            + base64.b64encode(
+                "Register-ScheduledTask ExampleTask7731".encode("utf-16-le")
+            ).decode(),
         ],
     )
     def test_one_a_command_of_the_run_made_has_its_event(self, command: str) -> None:
@@ -318,15 +352,184 @@ class TestATask:
         "command",
         [
             "",
-            "schtasks /delete /tn ExampleTask7731",
             "schtasks /create /tn Another7731",
             "schtasks /create /tn AnotherExampleTask7731",
-            "schtasks /delete /tn ExampleTask7731 & schtasks /create /tn Another7731",
         ],
     )
-    def test_one_no_command_made_is_not_seen_in_a_run(self, command: str) -> None:
+    def test_one_no_command_names_is_not_seen_in_a_run(self, command: str) -> None:
         _body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
         assert NOT_SEEN in rule.seen_in_no_run
+
+    @pytest.mark.parametrize(
+        "command",
+        [
+            "schtasks /delete /tn ExampleTask7731",
+            "schtasks /delete /tn ExampleTask7731 & schtasks /create /tn Another7731",
+            "example.exe --plan ExampleTask7731 --now",
+            "powershell Unregister-ScheduledTask ExampleTask7731",
+        ],
+    )
+    def test_one_a_command_only_names_is_never_said_to_be_unseen(self, command: str) -> None:
+        _body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
+        assert NAMED_ONLY in rule.seen_in_no_run and NOT_SEEN not in rule.seen_in_no_run
+
+    @pytest.mark.parametrize(
+        ("side", "words"), [(True, ""), (None, ""), (False, f"its one value {NAMED_ONLY}")]
+    )
+    @pytest.mark.parametrize("folder", ["", "Folder\\"])
+    def test_its_own_file_in_the_task_folder_is_its_event(
+        self, folder: str, side: bool | None, words: str
+    ) -> None:
+        report = _report(_row("scheduled_task", "ExampleTask7731"))
+        assert report.dynamic is not None
+        row = {
+            "operation": "write",
+            "path": [f"C:\\Windows\\System32\\Tasks\\{folder}ExampleTask7731"],
+        }
+        report.dynamic.file_operations = [
+            row if side is None else {**row, "sample_process_tree": side}
+        ]
+        assert _sigma(report)[1].seen_in_no_run == words
+
+    @pytest.mark.parametrize(
+        ("act", "by", "words"),
+        [
+            ("set", "10", ""),
+            ("created", "77", ""),
+            ("created", "40", f"its one value {NAMED_ONLY}"),
+            ("deleted", "10", f"its one value {NAMED_ONLY}"),
+        ],
+    )
+    def test_its_key_in_the_task_store_is_its_event(self, act: str, by: str, words: str) -> None:
+        store = "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Schedule\\TaskCache\\Tree"
+        report = _report(
+            _row("scheduled_task", "ExampleTask7731"),
+            acts=(_acted(f"{store}\\ExampleTask7731\\Id", act, by=by),),
+        )
+        assert _sigma(report)[1].seen_in_no_run == words
+
+    def test_one_a_process_outside_the_tree_made_is_left_out(self) -> None:
+        report = _report(_row("scheduled_task", "ExampleTask7731"))
+        assert report.dynamic is not None
+        other = report.dynamic.process_tree[1]
+        other.command_line = "schtasks /create /tn ExampleTask7731 /tr a"
+        assert _drafts(report, "sigma") == []
+        (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "sigma"]
+        assert ANOTHER_PROCESS_S in why
+        # Without a process of the sample in the listing, nothing says whose it is.
+        report.dynamic.process_tree = [other.model_copy(update={"sample_process_tree": None})]
+        assert _sigma(report)[1].seen_in_no_run == ""
+
+
+class TestAProcessOutsideTheTree:
+    """What it did selects for no kind of rule."""
+
+    @pytest.mark.parametrize(
+        ("kind", "element"),
+        [
+            ("image", "\\example7731.exe"),
+            ("command", "C:\\Data\\example7731.dat"),
+            ("data", "C:\\Data\\example7731.exe"),
+        ],
+    )
+    @pytest.mark.parametrize("own", [True, False])
+    def test_only_the_sample_s_own_selects(self, kind: str, element: str, own: bool) -> None:
+        by = "10" if own else "40"
+        mod = RegistryMod(hive="HKCU", key=VENDOR_KEY, value_name="v", new_value=element, pids=[by])
+        report = _report(mods=(mod,))
+        assert report.dynamic is not None
+        node = report.dynamic.process_tree[0 if own else 1]
+        node.name, node.command_line = "C:\\example7731.exe", f"x.exe {element}"
+        rests = RunEvents(report).standing(kind, element, refs=[CODE])
+        assert rests == (Standing() if own else Standing(ANOTHER_PROCESS_S))
+
+
+class TestANameARecordHoldsIsNeverUnseen:
+    """Whatever the record states, and however it states the name."""
+
+    @pytest.mark.parametrize(
+        ("kind", "value", "command"),
+        [
+            ("registry", f"{VENDOR_KEY}\\Seen", "x.exe HKCU\\Software\\ExampleVendor7731\\Seen"),
+            ("registry_value", f"{VENDOR_KEY}\\Seen", f"reg add {VENDOR_KEY} /v Seen /d 1"),
+            (
+                "registry_value",
+                f"{VENDOR_KEY}\\Seen",
+                "Set-ItemProperty -Path HKCU:\\Software\\ExampleVendor7731 -Name 'Seen'",
+            ),
+            (
+                "path",
+                "C:\\ProgramData\\Example77\\note7731.txt",
+                "x C:/ProgramData/Example77/note7731.txt",
+            ),
+            ("folder", "C:\\ProgramData\\Example7731\\", 'x "C:\\ProgramData\\Example7731"'),
+            ("ads", ":example7731", "more < C:\\a.txt:example7731"),
+            ("named_pipe", "\\\\.\\pipe\\example7731", "x \\\\.\\pipe\\example7731"),
+            ("domain", "c2.example7731.net", "ping c2.example7731.net"),
+            ("ip", "203.0.113.77", "ping 203.0.113.77 -n 1"),
+            ("url", "http://c2.example7731.net/gate", "curl http://c2.example7731.net/gate"),
+        ],
+    )
+    def test_of_every_kind(self, kind: str, value: str, command: str) -> None:
+        def _said(line: str) -> str:
+            (rule,) = [
+                rule
+                for rule in build_detection_rules(_report(_row(kind, value), command=line))
+                if rule.kind != "yara"
+            ]
+            return rule.seen_in_no_run
+
+        assert _said("x.exe") == f"its one value {NOT_SEEN}"
+        assert _said(command) == f"its one value {NAMED_ONLY}"
+
+    def test_a_name_inside_another_is_not_the_name(self) -> None:
+        command = "ping c2.example7731.net.example.org & x C:\\note7731.txt.bak & y my-note7731.txt"
+        events = RunEvents(_report(command=command))
+        for kind, value in (("domain", "c2.example7731.net"), ("path", "\\note7731.txt")):
+            assert events.standing(kind, value, refs=[CODE]).basis == "text"
+
+    @pytest.mark.parametrize("whole_report", [True, False])
+    def test_in_an_answer_or_a_whole_report_the_report_has_no_row_of(
+        self, whole_report: bool
+    ) -> None:
+        call = {
+            "api": "RegSetValueExW",
+            "arguments": [
+                {"name": "FullName", "value": VENDOR_KEY},
+                {"name": "ValueName", "value": "Seen"},
+            ],
+        }
+        report = _report(_row("registry_value", f"{VENDOR_KEY}\\Seen"))
+        # A report's part on the file itself is no record of a run.
+        static = {"strings": [f"{VENDOR_KEY}\\Seen"], "static": {"a": f"{VENDOR_KEY}\\Seen"}}
+        report.run_records = RunRecords(reports=[DetonationRecord(report=static)])
+        assert NOT_SEEN in _sigma(report)[1].seen_in_no_run
+        if whole_report:
+            held: dict[str, Any] = {"processes": [{"pid": 10, "calls": [call]}]}
+            report.run_records = RunRecords(reports=[DetonationRecord(report=held)])
+        else:
+            answer = {"section": "processes", "rows": [call], "requested_by": []}
+            report.run_records = RunRecords([_answer(answer)])
+        assert _sigma(report)[1].seen_in_no_run == f"its one value {NAMED_ONLY}"
+
+    def test_what_the_platform_says_of_its_own_request_is_no_record(self) -> None:
+        answer = {
+            "detonation": "d2",
+            "launched_with": "--plan ExampleTask7731",
+            "requested_by": [{"why": "to see ExampleTask7731 made"}],
+            "processes": [],
+        }
+        report = _report(_row("scheduled_task", "ExampleTask7731"))
+        report.run_records = RunRecords([_answer(answer)])
+        assert NOT_SEEN in _sigma(report)[1].seen_in_no_run
+
+    def test_a_value_looked_at_that_a_command_of_the_sample_names_is_kept(self) -> None:
+        value = f"{VENDOR_KEY}\\Seen"
+        command = f"reg add {VENDOR_KEY} /v Seen /d 1"
+        row, act = _row("registry_value", value), _acted(value, "opened")
+        assert _drafts(_report(row, acts=(act,)), "sigma") == []
+        _body, rule = _sigma(_report(row, acts=(act,), command=command))
+        assert rule.seen_in_no_run == f"its one value {NAMED_ONLY}"
 
 
 class TestTraffic:
@@ -438,6 +641,47 @@ def test_an_element_nothing_holds_is_left_out() -> None:
     events = RunEvents(_report())
     assert events.standing("registry", "\\Software\\Example7731").left_out
     assert not events.standing("registry", "\\Software\\Example7731", refs=[CODE]).left_out
+
+
+def _answer(data: dict[str, Any]) -> LedgerEntry:
+    """A sandbox's answer the platform recorded."""
+    return build_entry(
+        entry_id="ev_0009",
+        seq=2,
+        agent="dynamic",
+        tool="sandbox_processes",
+        args={},
+        server=None,
+        output=json.dumps(data),
+        source="sandbox",
+    )
+
+
+def test_looking_a_name_up_costs_what_the_record_is_long() -> None:
+    def _built(size: int) -> RunEvents:
+        calls = [{"key": "C:\\Example7731", "name": f"seen{n} " * 5} for n in range(size)]
+        report = _report(command='schtasks /create /tn a /tr "b ' * size)
+        report.run_records = RunRecords(reports=[DetonationRecord(report={"processes": calls})])
+        return RunEvents(report)
+
+    assert_scales(
+        _built,
+        5_000,
+        lambda events: events.standing("path", "\\Example7731\\none", refs=[CODE]),
+    )
+
+
+@pytest.mark.parametrize("opened", ['"', "(", "a:", "-x ", "register-scheduledtask -a (", "\\"])
+def test_reading_a_command_is_linear(opened: str) -> None:
+    assert_scales(lambda size: f"schtasks /create {opened * size}", 100_000, _tasks_made)
+
+
+@pytest.mark.parametrize("name", ["listed_writes", "notable_apis"])
+def test_a_list_of_a_run_alone_is_a_record_of_one(name: str) -> None:
+    row: Any = "C:\\a.txt" if name == "listed_writes" else {"api": "Sleep"}
+    report = _report(ran=False)
+    report.dynamic = DynamicBehavior(**{name: [row]})
+    assert RunEvents(report).ran
 
 
 def test_reading_the_record_is_linear() -> None:

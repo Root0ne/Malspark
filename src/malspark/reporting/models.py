@@ -40,6 +40,7 @@ from pydantic.json_schema import SkipJsonSchema
 from malspark.core.reputation import ReputationRecord
 from malspark.reporting.own_texts import OwnTexts
 from malspark.reporting.publish_parts import PublishAnswer
+from malspark.reporting.recorded_events import RunRecords
 from malspark.schemas.stix_models import get_utcnow
 
 # ---------------------------------------------------------------------------
@@ -2963,6 +2964,14 @@ class MalwareReport(BaseModel):
     def own_texts(self, value: OwnTexts | None) -> None:
         self._own_texts = value
 
+    @property
+    def run_records(self) -> RunRecords | None:
+        return self._run_records
+
+    @run_records.setter
+    def run_records(self, value: RunRecords | None) -> None:
+        self._run_records = value
+
     def verdict_as_published(self) -> str:
         """The verdict's word, saying beside it that nobody gave it where nobody did."""
         from malspark.pipeline.outcome import verdict_as_published
@@ -3083,6 +3092,10 @@ class MalwareReport(BaseModel):
     # built in the same process (``reporting.own_texts``); never serialised, so
     # a report read back from storage has none and its draft no group of them.
     _own_texts: OwnTexts | None = PrivateAttr(default=None)
+
+    # What the sandbox's answers and reports hold, kept likewise: whether a value no event
+    # is recorded of is named in a run at all (``reporting.recorded_events``).
+    _run_records: RunRecords | None = PrivateAttr(default=None)
 
     # How each task of a further detonation ran the sample, by the detonation's
     # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and

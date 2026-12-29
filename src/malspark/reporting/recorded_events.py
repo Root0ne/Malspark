@@ -14,18 +14,22 @@ test for every kind of rule (:meth:`RunEvents.standing`):
 * a value the run's records name and state no act of is kept and said to be so,
   as is a key they name only as what a path lies under;
 * a value only a text or read code holds is kept and said to be not seen in a
-  run, where a run of the file was recorded; without one the draft says that;
+  run, where a run of the file was recorded and none of its records holds the
+  name whole (:class:`RunRecords`); without a run the draft says that;
 * a value nothing the run holds names is left out, with the reason.
 
-The rows read are the report's own, whichever sandbox wrote them. A file is
-judged by ``file_acts``, which holds the reasons of its own. Linear in the
-records for one element.
+The rows read are the report's own, whichever sandbox wrote them; whether a
+name stands in a record at all is asked of the sandbox's answers and whole
+reports too. A file is judged by ``file_acts``, which holds the reasons of its
+own. Linear in the records for one element.
 """
 
 from __future__ import annotations
 
+import base64
 import re
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator, Mapping
+from functools import cached_property
 from typing import Any, Literal, NamedTuple
 from urllib.parse import urlsplit
 
@@ -95,32 +99,114 @@ def registry_act(*said: Any) -> RegistryAct | None:
     return acts[0] if len(acts) == 1 else None
 
 
-# The name a command gives the scheduled task it makes: the task tool's own
-# switch, or a script's parameter, with the word that says the task is made.
-# Folded, a switch's slash is a backslash; the tool takes a hyphen too.
-_MAKES_A_TASK_RE = re.compile(r"\bschtasks(?:\.exe)?\b|\bregister-scheduledtask\b")
-_CREATES_RE = re.compile(r"(?:\\|(?<![\w-])-)create\b")
-_TASK_NAME_RE = re.compile(
-    r"(?:(?:\\|(?<![\w-])-)tn|-taskname)[\s:]+(?:\"([^\"]*)\"|'([^']*)'|([^\s\"']+))"
+# A call that makes a scheduled task, in a command line: the task tool's, a script's
+# cmdlet, or the task service's own method, whose first argument is the name.
+_MAKES_A_TASK_RE = re.compile(
+    r"\b(?:(?P<tool>schtasks)(?:\.exe)?|(?P<cmdlet>register-scheduledtask))\b"
+    r"|\bregistertask(?:definition)?\s*\(\s*\\?[\"'](?P<name>[^\"'\\]*(?:\\{1,2}[^\"'\\]+)*)",
+    re.IGNORECASE,
 )
-_TASK_FOLDER = "\\system32\\tasks"
+# One word of such a call: a quoted text, one in brackets, a mark that ends the call, or a
+# run of other characters. A quote straight behind a word closes the text the call stands in.
+_CALL_WORD_RE = re.compile(
+    r"""[^\S\n]*(?:(?P<end>[&|\n]|;|$)|(?P<text>(?:[^\s"'&|;]+[:=])?(?:"(?:[^"\\]|\\.)*"|'[^']*'))"""
+    r"""|(?P<group>\([^()]*\))|(?P<word>[^\s"'&|;]+)(?P<closed>["'])?|(?P<open>["']))"""
+)
+_NAME_IN_XML_RE = re.compile(r"<uri>\s*([^<]+?)\s*</uri>", re.IGNORECASE)
+# The cmdlet's switches that take no word after them.
+_CMDLET_ALONE = frozenset({"-force", "-asjob", "-verbose", "-confirm", "-whatif"})
+# A script's text handed over encoded: base64 of UTF-16.
+_ENCODED_RE = re.compile(r"(?<!\S)[-/]e[a-z]*\s+[\"']?([A-Za-z0-9+/]{16,}={0,2})", re.IGNORECASE)
+# Where the system keeps the file of a task, on a folded path, and the task's name behind it.
+_TASK_FILE_RE = re.compile(
+    r"\\(?:(?:system32|syswow64|sysnative)\\tasks\\(.+)|windows\\tasks\\(.+)\.job)$"
+)
+# Where the task store's registry keys name a task, and the values it writes under one.
+_TASK_STORE = "\\schedule\\taskcache\\tree\\"
+_TASK_STORE_VALUES = ("\\id", "\\index", "\\sd")
 
 
 def _folded(text: Any) -> str:
     return str(text or "").strip().replace("/", "\\").lower()
 
 
+def _with_decoded(command: str) -> str:
+    """A command line, with the script it hands over encoded behind it."""
+    found = _ENCODED_RE.search(command)
+    if found is None:
+        return command
+    held = found.group(1).rstrip("=")
+    try:
+        script = base64.b64decode(held + "=" * (-len(held) % 4)).decode("utf-16-le")
+    except ValueError:
+        return command
+    return f"{command}\n{script}"
+
+
+def _call_words(text: str, at: int) -> tuple[list[str], int]:
+    """The words of the call that goes on at ``at`` and where it ends, quotes taken off."""
+    words: list[str] = []
+    while (found := _CALL_WORD_RE.match(text, at)) is not None:
+        at = found.end()
+        if found["end"] is not None or found["open"]:
+            break
+        if found["text"]:
+            opening, held = re.split(r"[\"']", found["text"], maxsplit=1)
+            words.append(opening + held[:-1])
+        else:
+            words.append(found["group"] or found["word"])
+        if found["closed"]:
+            break
+    return words, at
+
+
+def _named_by_the_tool(words: list[str]) -> str:
+    """The name the task tool's words give the task they create, or ``""``."""
+    said = [word.replace("/", "-", 1).lower() for word in words]
+    if "-create" not in said:
+        return ""
+    for word, folded, behind in zip(words, said, [*words[1:], ""], strict=True):
+        if folded in ("-tn", "-tn:"):
+            return behind
+        if folded.startswith("-tn:"):
+            return word[4:]
+    return ""
+
+
+def _named_by_the_cmdlet(words: list[str]) -> str:
+    """The name the cmdlet's words give: behind its parameter, else the first word of none."""
+    first, at = "", 0
+    while at < len(words):
+        word = words[at]
+        at += 1
+        if not word.startswith("-"):
+            first = first or word
+            continue
+        name, mark, held = word.partition(":")
+        if name.lower() in _CMDLET_ALONE:
+            continue
+        if not held and at < len(words):
+            held, at = words[at], at + 1
+        if name.lower().startswith("-taskn"):
+            return held
+    return "" if first.startswith(("$", "@", "(")) else first
+
+
 def _tasks_made(command: str) -> list[str]:
-    """The names of the scheduled tasks a folded command line makes, one a call of the tool."""
+    """The names, folded, of the scheduled tasks a command line makes, one a call."""
     made: list[str] = []
-    calls = list(_MAKES_A_TASK_RE.finditer(command))
-    ends = [call.start() for call in calls[1:]] + [len(command)]
-    for call, end in zip(calls, ends, strict=False):
-        said = command[call.end() : end]
-        found = _TASK_NAME_RE.search(said)
-        if found and (not call.group().startswith("sch") or _CREATES_RE.search(said)):
-            made.append(next(name for name in found.groups() if name is not None).strip("\\ "))
-    return made
+    at = 0
+    while (call := _MAKES_A_TASK_RE.search(command, at)) is not None:
+        at = call.end()
+        if call["name"] is not None:
+            made.append(call["name"])
+            continue
+        words, at = _call_words(command, at)
+        made.append((_named_by_the_tool if call["tool"] else _named_by_the_cmdlet)(words))
+    if any(made):
+        made.extend(_NAME_IN_XML_RE.findall(command))
+    names = (re.sub(r"\\{2,}", r"\\", _folded(one)).strip("\\ ") for one in made)
+    return [name for name in names if name]
 
 
 def _registry_path(text: str) -> str:
@@ -129,49 +215,201 @@ def _registry_path(text: str) -> str:
     return re.sub(r"^\\software\\wow6432node(?=\\)", r"\\software", text)
 
 
-def _walk(nodes: Iterable[Any]) -> Iterator[Any]:
-    """Every process of a listing, whatever its depth."""
-    stack = list(nodes)
+def _walk(nodes: Iterable[Any]) -> Iterator[tuple[Any, str]]:
+    """Every process of a listing, whatever its depth, with the task of its root."""
+    stack = [(node, str(getattr(node, "task", "") or "")) for node in nodes]
+    while stack:
+        node, task = stack.pop()
+        yield node, task
+        stack.extend((child, task) for child in getattr(node, "children", None) or ())
+
+
+# What a further detonation's answer says of the platform's own doing: how it was asked for
+# and launched, and the files its launcher unpacked. None of it is a record of the run.
+_PLATFORM_S_KEYS = frozenset(
+    {"requested_by", "launch_by_task", "launched_with", "names_the_platform_gave",
+     "platform_files", "submitted_file_sha256", "normalised_by"}
+)  # fmt: skip
+# A number of a control set, and the node of the 32-bit view: one key's other spellings.
+_KEY_SPELLINGS_RE = re.compile(r"\\wow6432node(?=\\)|(?<=\\)controlset\d{3}(?=\\)")
+
+
+def _searched(text: str) -> str:
+    """``text`` as names are looked up in it: on one line, folded, one separator a step."""
+    folded = re.sub(r"\\{2,}", r"\\", " ".join(_folded(text).split()))
+    return _KEY_SPELLINGS_RE.sub(
+        lambda found: "" if found.group().startswith("\\") else "currentcontrolset", folded
+    )
+
+
+def _rows_of(value: Any) -> Iterator[str]:
+    """The texts of a record, each innermost row's on one line.
+
+    A row is a mapping: what a call's list of named arguments states is the row's
+    own, and every other mapping in it is a row of its own.
+    """
+    stack = [value]
     while stack:
         node = stack.pop()
-        yield node
-        stack.extend(getattr(node, "children", None) or ())
+        if isinstance(node, str):
+            yield node
+        elif isinstance(node, list | tuple):
+            stack.extend(node)
+        elif isinstance(node, Mapping):
+            said: list[str] = []
+            for name, held in node.items():
+                if name in _PLATFORM_S_KEYS:
+                    continue
+                for one in held if isinstance(held, list | tuple) else (held,):
+                    if isinstance(one, str):
+                        said.append(one)
+                    elif isinstance(one, Mapping) and isinstance(one.get("value"), str):
+                        said.append(one["value"])
+                    elif isinstance(one, Mapping | list | tuple):
+                        stack.append(one)
+            if said:
+                yield " ".join(said)
+
+
+class RunRecords:
+    """The sandbox's answers and whole reports of a run, asked whether they hold a name.
+
+    Kept for the drafts built in the same process, by reference; the text is put
+    together when a value no event is recorded of is first asked for. A report's
+    parts on the file itself, which no run is needed for, are not read.
+    """
+
+    def __init__(self, entries: Iterable[Any] = (), reports: Iterable[Any] = ()) -> None:
+        from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
+        from malspark.analysis.sandbox_sections import SECTION_PREFIXES
+        from malspark.schemas.sandbox_report import REPORT_LIST_FIELDS
+
+        of_a_run = {name.partition(".")[0] for name in REPORT_LIST_FIELDS} | {"behavior"}
+        sections = of_a_run.union(SECTION_PREFIXES, SECTION_PREFIXES.values())
+        self._parts: list[Any] = []
+        for entry in entries:
+            data = getattr(entry, "structured", None)
+            if not entry.ok or not isinstance(data, Mapping):
+                continue
+            if not (own_detonation_read(entry) or later_detonation_name(entry)):
+                continue
+            # An answer that gives one section names it, one on the file itself too.
+            section = str(data.get("section") or "").partition(".")[0]
+            if section and section not in sections:
+                continue
+            self._parts.append(data)
+        for detonation in reports:
+            held = getattr(detonation, "report", None)
+            if isinstance(held, Mapping):
+                self._parts.append({name: held[name] for name in of_a_run if name in held})
+
+    def __deepcopy__(self, _memo: Any) -> RunRecords:
+        return self
+
+    @cached_property
+    def text(self) -> str:
+        return "\n".join(_searched(row) for row in _rows_of(self._parts))
+
+
+def _stands_whole(text: str, name: str, *, open_ended: bool = False) -> bool:
+    """Whether ``name`` stands in ``text`` with no letter, digit or hyphen against it, nor an
+    ending behind it; with ``open_ended`` its end is not asked."""
+    at = text.find(name) if name else -1
+    while at >= 0:
+        end = at + len(name)
+        before, behind = text[at - 1 : at], text[end : end + 2]
+        opens = not (before.isalnum() or before in ("_", "-"))
+        goes_on = behind[:1].isalnum() or behind[:1] in ("_", "-")
+        goes_on = bool(behind) and (goes_on or (behind[0] == "." and behind[1:].isalnum()))
+        if opens and (open_ended or not goes_on):
+            return True
+        at = text.find(name, at + 1)
+    return False
+
+
+def _holds(text: str, whole: str, place: str, name: str, *, open_ended: bool = False) -> bool:
+    """Whether ``text`` holds ``whole``, or one line of it ``place`` and ``name`` apart, each
+    whole: as a record states a key and a value's name, or a host and a path."""
+    if _stands_whole(text, whole, open_ended=open_ended):
+        return True
+    at = text.find(place) if place and name else -1
+    while at >= 0:
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        row = text[text.rfind("\n", 0, at) + 1 : end]
+        rest = row.replace(place, " ")
+        if _stands_whole(row, place) and _stands_whole(rest, name, open_ended=open_ended):
+            return True
+        at = text.find(place, end)
+    return False
+
+
+class _RegistryRow(NamedTuple):
+    """A recorded path without its hive, whether a log records the act, whether the act made
+    it, and whether every process named for it is a listed one outside the sample's tree."""
+
+    path: str
+    logged: bool
+    made: bool
+    other: bool
 
 
 class RunEvents:
     """What the run's records say happened, read once for every element of the drafts."""
 
     def __init__(self, report: Any) -> None:
-        from malspark.reporting.renderers.stix_renderer import one_reading
+        from malspark.reporting.ledger_projection import FIRST_DETONATION
+        from malspark.reporting.renderers.stix_renderer import (
+            is_another_process_s,
+            one_reading,
+            process_is_outside,
+        )
 
         dynamic = getattr(report, "dynamic", None)
         self._report = report
         self.files: FileRecord = file_record(report)
         self._entries = {e.id: e for e in getattr(report, "evidence_index", None) or ()}
-        trees = [
-            getattr(dynamic, "process_tree", None) or [],
-            *(getattr(dynamic, "detonation_trees", None) or {}).values(),
-        ]
-        nodes = [node for tree in trees for node in _walk(tree)]
+        trees = {
+            FIRST_DETONATION: getattr(dynamic, "process_tree", None) or [],
+            **(getattr(dynamic, "detonation_trees", None) or {}),
+        }
+        # Each of these with whether only a process outside the sample's tree did it.
+        with one_reading(report):  # whose each record is, is asked of one process listing
+            nodes = [
+                (node, process_is_outside(report, node.pid, task, name))
+                for name, tree in trees.items()
+                for node, task in _walk(tree)
+            ]
+            self._registry = list(self._registry_acts(dynamic))
+            self._data = [
+                (_folded(row.new_value), is_another_process_s(report, row))
+                for row in getattr(dynamic, "registry_mods", None) or ()
+                if row.new_value and row.operation in ("create", "modify")
+            ]
         # Every started process, by its image and by the command it was started with.
         self._images = [
-            _folded(text) for node in nodes for text in (node.name, *_first_word(node.command_line))
+            (_folded(text), other)
+            for node, other in nodes
+            for text in (node.name, *_first_word(node.command_line))
         ]
-        self._commands = [_folded(node.command_line) for node in nodes if node.command_line]
-        with one_reading(report):  # whose each record is, is asked of one process listing
-            self._registry = list(self._registry_acts(dynamic))
-        self._data = [
-            _folded(row.new_value)
-            for row in getattr(dynamic, "registry_mods", None) or ()
-            if row.new_value and row.operation in ("create", "modify")
+        self._commands = [
+            (_folded(node.command_line), other) for node, other in nodes if node.command_line
         ]
-        self._tasks = {name for command in self._commands for name in _tasks_made(command)}
+        self._tasks = [
+            ("\\" + name, other)
+            for node, other in nodes
+            for name in _tasks_made(_with_decoded(node.command_line))
+        ]
         self._network = getattr(report, "network", None)
+        self._records: RunRecords | None = getattr(report, "run_records", None)
+        self._own_rows: str | None = None
         # Whether any record of a run of the file reached the report.
         self.ran = bool(
             nodes
             or self._registry
             or getattr(dynamic, "file_operations", None)
+            or getattr(dynamic, "listed_writes", None)
+            or getattr(dynamic, "notable_apis", None)
             or getattr(dynamic, "sandbox_signatures", None)
             or getattr(dynamic, "indicator_records", None)
             or any(self._reads_a_run(entry) for entry in self._entries.values())
@@ -186,28 +424,27 @@ class RunEvents:
             )
         )
 
-    def _registry_acts(self, dynamic: Any) -> Iterator[tuple[str, bool, bool]]:
-        """Each recorded path without its hive, whether a log records the act, and whether
-        every process named for it is a listed one outside the sample's tree."""
+    def _registry_acts(self, dynamic: Any) -> Iterator[_RegistryRow]:
         from malspark.reporting.dedupe import registry_record
         from malspark.reporting.detection_signatures import hiveless_key
         from malspark.reporting.renderers.stix_renderer import is_another_process_s
 
-        def _row(path: str, logged: bool, record: Any) -> tuple[str, bool, bool]:
+        def _row(path: str, act: str, record: Any) -> _RegistryRow:
             other = is_another_process_s(self._report, record)
             held = "\\" + _folded(hiveless_key(path, value_suffix=False))
-            return _registry_path(held), logged, other
+            made = act in ("set", "created", "create", "modify")
+            return _RegistryRow(_registry_path(held), made or act in _LOGGED_ACTS, made, other)
 
         for row in getattr(dynamic, "registry_mods", None) or ():
             path = registry_record(row.key, row.value_name)[2]
-            yield _row(path, row.operation != "query", row)
+            yield _row(path, "deleted" if row.operation == "delete" else row.operation, row)
         for mech in getattr(self._report, "persistence", None) or ():
             # A value the sandbox's calls wrote, which the mechanism was read from.
             if mech.kind == "registry_run" and mech.pids:
-                yield _row(registry_record(mech.target, mech.value_name)[2], True, mech)
+                yield _row(registry_record(mech.target, mech.value_name)[2], "set", mech)
         for record in getattr(dynamic, "indicator_records", None) or ():
             for act in record.registry_acts:
-                yield _row(record.value, act in _LOGGED_ACTS, record)
+                yield _row(record.value, act, record)
 
     def _reads_a_run(self, entry: Any) -> bool:
         from malspark.analysis.detonation_reads import own_detonation_read
@@ -255,12 +492,14 @@ class RunEvents:
         refs: Iterable[str] = (),
         source: str = "",
         recorded: bool = False,
+        open_ended: bool = False,
     ) -> Standing:
         """What the record makes of ``element``, as a rule over ``kind`` matches it.
 
         ``value`` is the whole value the element was cut from; ``refs``,
         ``source`` and ``recorded`` are its row's, which say where a value of no
-        event stands.
+        event stands. ``open_ended`` says the run does not know where the value ends:
+        a rule over a registry path then matches it anywhere, and so is it asked for.
         """
         wanted = _folded(element)
         if kind in ("path", "folder", "ads", "named_pipe"):
@@ -274,22 +513,31 @@ class RunEvents:
                 self.files, value or element, element, inside=kind == "folder"
             )
         elif kind in ("registry", "registry_value"):
-            on_it = self._registry_seen(_registry_path(wanted))
+            on_it = self._registry_seen(_registry_path(wanted), open_ended)
             if on_it in (KEY_ONLY_LOOKED_AT, ANOTHER_PROCESS_S):
                 return Standing(on_it)
             seen, recorded = on_it == "event", recorded or on_it == "named"
         elif kind == "scheduled_task":
             # As the rule matches it: a task of that name in any folder.
             name = "\\" + wanted.strip("\\")
-            seen = any(f"\\{task}".endswith(name) for task in self._tasks) or recorded_file_event(
-                self.files, _TASK_FOLDER + element, _TASK_FOLDER + element
-            )
-        elif kind == "image":
-            seen = any(("\\" + image).endswith(wanted) for image in self._images)
-        elif kind == "command":
-            seen = any(wanted in command for command in self._commands)
-        elif kind == "data":
-            seen = any(wanted in data for data in self._data)
+            by = [other for task, other in self._tasks if task.endswith(name)]
+            seen = not all(by) or self._task_is_kept(name)
+            if by and not seen:
+                return Standing(ANOTHER_PROCESS_S)
+        elif kind in ("image", "command", "data"):
+            held, whole = {
+                "image": (self._images, False),
+                "command": (self._commands, True),
+                "data": (self._data, True),
+            }[kind]
+            by = [
+                other
+                for text, other in held
+                if (wanted in text if whole else ("\\" + text).endswith(wanted))
+            ]
+            seen = not all(by)
+            if by and not seen:
+                return Standing(ANOTHER_PROCESS_S)
         else:
             whose, refs = self._traffic(kind, element), list(refs)
             if whose is False:
@@ -297,17 +545,74 @@ class RunEvents:
                     return Standing(basis="another")
                 return Standing(ANOTHER_PROCESS_S)
             seen = bool(whose)
-        return Standing() if seen else self._held(refs, source, recorded)
+        if seen:
+            return Standing()
+        return self._held(refs, source, recorded or self._named(kind, element, open_ended))
 
-    def _registry_seen(self, wanted: str) -> str:
+    def _task_is_kept(self, name: str) -> bool:
+        """Whether a record states the task's own file or its key in the task store, which no
+        process outside the sample's tree is said to have made: the scheduler's service makes
+        both for whoever asks, so one it is named for says nothing of who did."""
+        made = (one for one, act in self.files.acts if act in ("created", "written"))
+        for one in (*made, *self.files.listed):
+            found = _TASK_FILE_RE.search(one.text)
+            if found and ("\\" + (found.group(1) or found.group(2))).endswith(name):
+                return True
+        for row in self._registry:
+            _store, inside, task = row.path.partition(_TASK_STORE)
+            if row.made and not row.other and inside:
+                kept = "\\" + task
+                if kept.endswith((name, *(name + value for value in _TASK_STORE_VALUES))):
+                    return True
+        return False
+
+    def _named(self, kind: str, element: str, open_ended: bool) -> bool:
+        """Whether any record of the run holds the element's name whole, whatever it states."""
+        whole = _searched(element).strip("\\ :\"'") if kind != "user_agent" else _searched(element)
+        place, _, name = whole.rpartition("\\")
+        if kind == "url":
+            place = _searched(_host(element))
+            name = whole.partition(place)[2].strip("\\") if place else ""
+        if self._own_rows is None:
+            self._own_rows = "\n".join(_searched(row) for row in self._said())
+        return any(
+            _holds(text, whole, place, name, open_ended=open_ended)
+            for text in (self._own_rows, self._records.text if self._records else "")
+        )
+
+    def _said(self) -> Iterator[str]:
+        """The texts of the report's own rows of a run, a row's together."""
+        dynamic, network = getattr(self._report, "dynamic", None), self._network
+        for tree in (
+            getattr(dynamic, "process_tree", None) or [],
+            *(getattr(dynamic, "detonation_trees", None) or {}).values(),
+        ):
+            for node, _task in _walk(tree):
+                yield f"{node.name} {_with_decoded(node.command_line)}"
+        for row in getattr(dynamic, "registry_mods", None) or ():
+            yield f"{row.key} {row.value_name or ''} {row.new_value or ''}"
+        for record in getattr(dynamic, "indicator_records", None) or ():
+            yield record.value
+        for signature in getattr(dynamic, "sandbox_signatures", None) or ():
+            yield from (signature.description, *signature.marks)
+        for name in ("file_operations", "listed_writes", "notable_apis"):
+            yield from _rows_of(getattr(dynamic, name, None) or [])
+        for name, fields in (("domains", ("fqdn",)), ("ips", ("address",)),
+                             ("urls", ("url", "user_agent"))):  # fmt: skip
+            for row in getattr(network, name, None) or ():
+                if row.source == "sandbox":
+                    yield " ".join(str(getattr(row, field) or "") for field in fields)
+
+    def _registry_seen(self, wanted: str, open_ended: bool = False) -> str:
         """``event`` where a log would record the path of the sample; else why nothing but a
         look or another process did; ``named`` where a record names only what lies under it,
-        which says nothing done with the path itself; ``""`` without a record."""
+        which says nothing done with the path itself; ``""`` without a record. One looked at
+        that a command of the sample names too is ``named``: the command may have set it."""
         under = wanted.rstrip("\\") + "\\"
         on_it: list[bool] = []
         beneath = False
-        for path, logged, other in self._registry:
-            itself = path.endswith(wanted)
+        for path, logged, _made, other in self._registry:
+            itself = wanted in path if open_ended else path.endswith(wanted)
             if not itself and under not in path:
                 continue
             if logged and not other:
@@ -315,8 +620,14 @@ class RunEvents:
             if itself:
                 on_it.append(other)
             beneath = beneath or not itself
+        if on_it and all(on_it):
+            return ANOTHER_PROCESS_S
         if on_it:
-            return ANOTHER_PROCESS_S if all(on_it) else KEY_ONLY_LOOKED_AT
+            whole = _searched(wanted).strip("\\")
+            place, _, name = whole.rpartition("\\")
+            said = "\n".join(_searched(command) for command, other in self._commands if not other)
+            told = _holds(said, whole, place, name, open_ended=open_ended)
+            return "named" if told else KEY_ONLY_LOOKED_AT
         return "named" if beneath else ""
 
     def request_in_the_clear(self, url: str) -> bool:
