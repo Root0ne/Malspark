@@ -1,9 +1,9 @@
 """The console marks a value cell kept on its quote as the report does, from one fixture of cases.
 
-A sentence the agreement round kept as written on its quote prints with the platform's mark
+A value cell the agreement round kept as written on its quote prints with the platform's mark
 beside it, drawn from the round's own record when the report is rendered
 (``section_agreement.KEPT_ON_ITS_QUOTE_MARK``), and a cell a record names that holds none of
-its sentence prints nothing (a cell never prints the passage note). The console prints the value
+its sentence prints nothing. The console prints the value
 cells (a channel's protocol, encryption and packet layout; the encryption scheme's cipher, mode,
 library and IV), and reads the same records by the same rules in
 ``apps/web/src/lib/keptOnItsQuote.ts``: the record's label and sentence

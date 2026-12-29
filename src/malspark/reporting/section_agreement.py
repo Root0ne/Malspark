@@ -128,13 +128,10 @@ recorded (a section 5 keep a check refuses stands, as before), unless it is a ce
 values alone that the entries it cites hold (:func:`_cell_held`); but one whose
 quote the checks refused only on the words of what it denies something of, the
 whole quote standing in one sentence of a section 5 passage the round leaves as
-it is, stands as written, recorded (``KEPT_ON_ITS_QUOTE_CODE``, T-736), and every
-report printing it prints the platform's mark beside it, drawn from that record
-when the report is rendered (``KEPT_ON_ITS_QUOTE_MARK``: kept as the report
-model wrote it, the check did not agree to it, its quote, from the technical
-analysis as the check read it, holds too few of the words of what it denies, the
-bundle lists the quote; T-881), and a passage a report prints where two sentences
-answer that record ends in one note naming neither (``KEPT_IN_PASSAGE_NOTE``).
+it is, stands as written, recorded (``KEPT_ON_ITS_QUOTE_CODE``, T-736). The analyst
+report counts such sentences in one line at the end of the section that prints
+them, and a value cell carries the platform's mark (``KEPT_ON_ITS_QUOTE_MARK``)
+everywhere else, both drawn from that record when the report is rendered (T-881).
 A number of
 failed calls the ledger's count does not hold is recorded, never a reason to
 leave a sentence out. A rewrite
@@ -483,10 +480,10 @@ KEEP_UNQUOTED_CODE = "agreement.keep_unquoted"
 # sentence is not moved. A quote no one sentence of a section 5 passage it names holds
 # (one running across two, one standing only in a fact or a debate round, which the report
 # does not print), or one whose sentence the round itself leaves out or changes, leaves the
-# sentence out as before (``DROPPED_CODE``). Every report printing such a sentence prints the
-# platform's mark beside it (``KEPT_ON_ITS_QUOTE_MARK``), drawn from this record when the
-# report is rendered; a passage the report prints in which two different sentences answer this
-# record ends in one note naming neither (``KEPT_IN_PASSAGE_NOTE``).
+# sentence out as before (``DROPPED_CODE``). The analyst report counts such sentences in one
+# line at the end of the section that prints them; a value cell printed elsewhere carries the
+# platform's mark (``KEPT_ON_ITS_QUOTE_MARK``), drawn from this record when the report is
+# rendered.
 KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote"
 # A row of the answer the row schema accepts, naming a passage no list of the question
 # writes, whose copy exactly one passage a row may answer holds, each of its sentences once
@@ -9711,20 +9708,12 @@ def _holding(text: str, quote: str) -> list[str]:
     ]
 
 
-# The words of the mark beside a sentence kept as written on its quote (``KEPT_ON_ITS_QUOTE_CODE``),
-# wherever a report prints it: what the round's record holds and no more. They quote nothing and
-# never say which part of the sentence the quote does not back (T-881).
+# The words of the mark beside a value cell kept as written on its quote
+# (``KEPT_ON_ITS_QUOTE_CODE``), in the console, the run comparison and the single-file report the
+# bundle prints. The analyst report says the same once at the end of the section
+# (``analyst._stands_as_written``).
 KEPT_ON_ITS_QUOTE_MARK = (
-    "kept as the report model wrote it; the report's check did not agree to it: the quote "
-    "given for it, from the report's technical analysis as the check read it, holds too few "
-    "of the words of what the sentence denies; the bundle lists the quote"
-)
-# The words of the one note at the end of a passage the report prints where two different
-# sentences of it answer a record of a sentence kept as written on its quote: it says the
-# refusal and never which sentence. A record no printed sentence answers prints nothing (T-881).
-KEPT_IN_PASSAGE_NOTE = (
-    "a sentence of this passage was kept as the report model wrote it although the report's "
-    "check did not agree to it; the bundle lists it"
+    "as the report model wrote it, without a confirmed source; the bundle lists it with the reason"
 )
 # How the record of such a sentence opens, names its source and ends: the one writer of the
 # record (:func:`_kept_on_its_quote`) and its one reader (:func:`kept_on_its_quote_named`).
@@ -9857,7 +9846,8 @@ def kept_on_its_quote(report: MalwareReport) -> dict[str, tuple[str, ...]]:
     (``KEPT_ON_ITS_QUOTE_CODE``), each as its record writes it (one line, bounded: a long one
     ends in the cut mark), read off the run's own records (``run_summary.validation``) when
     the report is rendered: the report holds no field of them, and a stored report reads as a
-    new one. A record naming a passage the report does not hold names none (T-881)."""
+    new one. Each record names one, so two sentences cut to the same words stand twice. A record
+    naming a passage the report does not hold names none (T-881)."""
     named = kept_on_its_quote_records(report.run_summary)
     if not named:
         return {}
@@ -9867,7 +9857,7 @@ def kept_on_its_quote(report: MalwareReport) -> dict[str, tuple[str, ...]]:
         passage = next((p for p in places if _label_names(label, p.label)), None)
         if passage is not None and said.strip():
             out.setdefault(passage.id, []).append(said)
-    return {pid: tuple(dict.fromkeys(said)) for pid, said in out.items()}
+    return {pid: tuple(said) for pid, said in out.items()}
 
 
 def _bounded_from(unit: str, head: str) -> bool:
@@ -9892,40 +9882,16 @@ def _as_recorded(unit: str, words: str) -> bool:
     )
 
 
-def kept_places(pieces: Sequence[str], said: Iterable[str]) -> tuple[list[list[int]], str]:
-    """Where in each of ``pieces``, the printed parts of one passage in order, a sentence that
-    ``said`` names ends, in order, once each, and the note the passage ends in: the passage
-    note where two different printed sentences answer a name, else ``""`` (T-881).
-
-    A name is found in the one sentence (:func:`_sentence_units`) whose words, whatever the
-    white space between them, are the record's (:func:`_as_recorded`): at each place that
-    sentence stands. Where no sentence answers it, the whole passage, where it is the
-    record's, ends at the end of the last piece. Where two different sentences answer it (a
-    cut copy fits both), the kept sentence stands in the passage but no sentence is named:
-    the passage is then owed one note (``KEPT_IN_PASSAGE_NOTE``). Where none answers it, the
-    passage does not print the sentence (another rule left it out, or the text changed), and
-    nothing is owed: no mark, no note.
-    """
-    units = [
-        (index, start + len(unit), " ".join(unit.split()))
-        for index, piece in enumerate(pieces)
-        for unit, starts in _sentence_units(piece)[0].items()
-        for start in starts
-    ]
+def kept_printed(pieces: Sequence[str], words: str) -> set[str]:
+    """The different sentences of ``pieces``, a passage's printed parts in order, that a record
+    naming its sentence as ``words`` may mean (:func:`_sentence_units`, :func:`_as_recorded`):
+    more than one only for a record that was cut; the whole passage where no sentence of it is
+    one; none where another rule left the sentence out or its text changed."""
+    units = {" ".join(unit.split()) for piece in pieces for unit in _sentence_units(piece)[0]}
+    if found := {unit for unit in units if _as_recorded(unit, words)}:
+        return found
     whole = " ".join(" ".join(pieces).split())
-    ends: list[set[int]] = [set() for _piece in pieces]
-    unplaced = False
-    for words in said:
-        found = [(index, end, unit) for index, end, unit in units if _as_recorded(unit, words)]
-        if len({unit for _index, _end, unit in found}) == 1:
-            for index, end, _unit in found:
-                ends[index].add(end)
-        elif found:
-            unplaced = True
-        elif whole and _as_recorded(whole, words):
-            last = max(index for index, piece in enumerate(pieces) if piece.strip())
-            ends[last].add(len(pieces[last].rstrip()))
-    return [sorted(found) for found in ends], KEPT_IN_PASSAGE_NOTE if unplaced else ""
+    return {whole} if whole and _as_recorded(whole, words) else set()
 
 
 def holds_kept(text: str, said: Iterable[str]) -> bool:
@@ -9951,7 +9917,7 @@ def kept_cell_said(text: Any, said: Sequence[str]) -> str:
     kept as written on their quote (``said``): the mark (``KEPT_ON_ITS_QUOTE_MARK``) where the
     cell holds one (:func:`holds_kept`, or a sentence of it in the form the record stores it,
     :func:`_as_recorded`); else ``""``: a cell that does not print the sentence carries
-    nothing, never the passage note (T-881)."""
+    nothing (T-881)."""
     shown = str(text or "")
     if not said or not shown.strip():
         return ""

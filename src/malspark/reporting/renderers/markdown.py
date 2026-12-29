@@ -3036,10 +3036,14 @@ class _Context:
             row for row in (validation.get("unresolved") or []) if isinstance(row, dict)
         ]
         # The sentences the agreement round kept as written on their quote, by passage, read
-        # off its records now: each prints with the platform's mark beside it (T-881).
+        # off its records now: a value cell prints with the platform's mark beside it (T-881).
         from malspark.reporting.section_agreement import kept_on_its_quote
 
         self.kept_on_quote = kept_on_its_quote(report)
+        # Those the section being written prints, by passage and recorded words, each with the
+        # different sentences printed that the words fit, where the layout says them once at the
+        # section's end (:meth:`kept_counted`); ``None`` where each cell carries its mark.
+        self.kept_here: dict[tuple[str, str], set[str]] | None = None
         self.verdict_findings = [
             {
                 "code": str(row.get("code", "")),
@@ -3669,45 +3673,46 @@ class _Context:
         marks = [*self.kept_cell_mark(kept, raw), *self.cell_marks(raw)]
         return f"{whole} {' '.join(marks)}" if marks else whole
 
-    def kept_pieces(self, passage: str, pieces: Sequence[str]) -> list[tuple[str, str]]:
-        """Each of ``pieces``, the printed parts of the agreement round's ``passage`` in order,
-        with the platform's mark after each sentence of it the round kept as written on its
-        quote (``kept_places``), and what follows the piece's own note marker: the mark of a
-        sentence that ends the piece, and, after the last piece printing words, the one passage
-        note where two different sentences answer a record (``KEPT_IN_PASSAGE_NOTE``). The words are
-        unchanged; a passage printing none of them comes back as it is (T-881)."""
+    def note_kept(self, passage: str, pieces: Sequence[str]) -> None:
+        """Count, for the section being written (:attr:`kept_here`), the sentences of the
+        agreement round's ``passage`` kept as written on their quote that ``pieces``, its
+        printed parts, still print (``section_agreement.kept_printed``)."""
         said = self.kept_on_quote.get(passage, ())
-        if not said:
-            return [(piece, "") for piece in pieces]
-        from malspark.reporting.section_agreement import kept_places
+        if not said or self.kept_here is None:
+            return
+        from malspark.reporting.section_agreement import kept_printed
 
-        mark = f" {_kept_mark()}"
-        places, note = kept_places(pieces, said)
-        out: list[tuple[str, str]] = []
-        for piece, ends in zip(pieces, places, strict=True):
-            tail = ""
-            for end in reversed(ends):
-                if piece.startswith(mark, end):
-                    continue
-                if not piece[end:].strip():
-                    piece, tail = piece[:end], mark
-                else:
-                    piece = piece[:end] + mark + piece[end:]
-            out.append((piece, tail))
-        if note:
-            last = max(i for i, piece in enumerate(pieces) if piece.strip())
-            out[last] = (out[last][0], f"{out[last][1]} **[{note}]**")
-        return out
+        for words in dict.fromkeys(said):
+            if printed := kept_printed(pieces, words):
+                self.kept_here.setdefault((passage, words), set()).update(printed)
+
+    def kept_counted(self) -> int:
+        """How many kept sentences the section being written prints, and start over: as many as
+        there are records of the same words, but no more than different sentences printed that
+        the words fit."""
+        here, self.kept_here = self.kept_here or {}, {}
+        return sum(
+            min(self.kept_on_quote[passage].count(words), len(printed))
+            for (passage, words), printed in here.items()
+        )
 
     def kept_cell_mark(self, passages: Iterable[str], text: str) -> list[str]:
         """The platform's mark, once, where a value cell's printed ``text`` holds a sentence one
         of the agreement round's ``passages`` kept as written on its quote (``kept_cell_said``);
-        else none. A cell's marks follow its text, as a flagged sentence's do (T-881)."""
-        said = [words for passage in passages for words in self.kept_on_quote.get(passage, ())]
+        else none. A cell's marks follow its text, as a flagged sentence's do (T-881). Where the
+        section says them once at its end (:attr:`kept_here`), they are counted there instead."""
+        named = [(at, words) for at in passages for words in self.kept_on_quote.get(at, ())]
+        said = [words for _at, words in named]
         if not said:
             return []
-        from malspark.reporting.section_agreement import kept_cell_said
+        from malspark.reporting.section_agreement import kept_cell_said, kept_printed
 
+        if self.kept_here is not None:
+            for at, words in named:
+                if kept_cell_said(text, [words]):
+                    printed = kept_printed([text], words) or {text}
+                    self.kept_here.setdefault((at, words), set()).update(printed)
+            return []
         shown = kept_cell_said(text, said)
         return [f"**[{shown}]**"] if shown else []
 
@@ -6130,14 +6135,6 @@ def _flag_mark(code: str, label: str, *, asked: bool = True) -> str:
     )
     said = f"{words}: {label}" if label else words
     return f"**[{said}; not asked]**" if not asked else f"**[{said}]**"
-
-
-def _kept_mark() -> str:
-    """The mark printed beside a sentence the agreement round kept as written on its quote, in
-    the platform's voice (``section_agreement.KEPT_ON_ITS_QUOTE_MARK``, T-881)."""
-    from malspark.reporting.section_agreement import KEPT_ON_ITS_QUOTE_MARK
-
-    return f"**[{KEPT_ON_ITS_QUOTE_MARK}]**"
 
 
 def _findings_beside(rows: list[dict[str, str]], plain: Callable[[str], str]) -> list[str]:
