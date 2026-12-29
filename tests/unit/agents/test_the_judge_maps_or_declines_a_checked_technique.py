@@ -35,6 +35,8 @@ from malspark.agents.judge_agent import (
     technique_question_text,
 )
 from malspark.extractors.capability_matrix import (
+    CHECK_NOT_RUN,
+    NO_CATALOGUE_FINDING,
     build_capability_matrix,
     judge_questions,
     settle_mapped_techniques,
@@ -53,6 +55,7 @@ from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import (
     JUDGE_MAP_REFUSED_MARKER,
+    JUDGE_MAP_UNCHECKED_MARKER,
     JUDGE_ONLY_TECHNIQUE_MARKER,
     AgentISR,
     ClaimEvidence,
@@ -444,11 +447,16 @@ def _report(cells: dict[str, Any], mappings: dict[str, Any]) -> MalwareReport:
     )
 
 
-def _matrix(review: TechniqueReview) -> tuple[dict[str, Any], dict[str, Any]]:
+def _matrix(
+    review: TechniqueReview, isrs: dict[str, AgentISR] | None = None
+) -> tuple[dict[str, Any], dict[str, Any]]:
     bundle = _bundle()
     bundle.x_malspark_technique_review = review
     cells, mappings = build_capability_matrix(
-        stix_output=bundle.model_dump(), isr_reports=_isrs(), sample=WINDOWS, ledger=_ledger()
+        stix_output=bundle.model_dump(),
+        isr_reports=isrs or _isrs(),
+        sample=WINDOWS,
+        ledger=_ledger(),
     )
     return {c.technique_id: c for c in cells}, {m.technique_id: m for m in mappings}
 
@@ -542,6 +550,39 @@ class TestPublishing:
             SimpleNamespace(stored=SimpleNamespace(report=stored), name=lambda *_: None)
         )
         assert _matrix(again)[0][CHECKED].not_published == cells[CHECKED].not_published
+
+    def test_a_map_whose_checks_did_not_run_says_so(self) -> None:
+        unread = _settled(_mapped(), attck=None)
+        assert unread.declined_by_check == CHECK_NOT_RUN
+        cells, mappings = _matrix(TechniqueReview(asked=[CHECKED], checked_decisions=[unread]))
+
+        assert CHECKED not in mappings
+        assert (
+            cells[CHECKED].not_published == f"{JUDGE_MAP_UNCHECKED_MARKER} ({NO_CATALOGUE_FINDING})"
+        )
+        stored = {"capability_matrix": [cell.model_dump() for cell in cells.values()]}
+        again = _stored_review(
+            SimpleNamespace(stored=SimpleNamespace(report=stored), name=lambda *_: None)
+        )
+        assert again.decision_for(CHECKED).declined_by_check == CHECK_NOT_RUN
+        assert _matrix(again)[0][CHECKED].not_published == cells[CHECKED].not_published
+
+    def test_a_refused_map_takes_nothing_from_an_analyst_s_claim(self) -> None:
+        refused = _settled(_mapped(reason="validated earlier"))
+        review = TechniqueReview(asked=[CHECKED], checked_decisions=[refused])
+        isrs = _isrs(_claim(DESCRIBES, CHECKED, "[ev_0004]"))
+        cells, mappings = _matrix(review, isrs)
+
+        assert CHECKED in mappings and cells[CHECKED].not_published == ""
+
+    def test_a_map_of_another_platform_s_technique_is_stated_not_asked(self) -> None:
+        mobile = _mapped(reason="The sample sends text messages", tid="T1582")
+        review = TechniqueReview(asked=["T1582"], checked_decisions=[_settled(mobile)])
+        cells, _mappings = _matrix(review)
+
+        said = cells["T1582"].not_published
+        assert said.startswith(f"{JUDGE_MAP_REFUSED_MARKER} (the technique belongs to the ATT&CK ")
+        assert "drop the technique id" not in said and "Use a technique" not in said
 
     def test_the_mapped_technique_reaches_the_published_list_the_export_reads(self) -> None:
         review, _llm = _ask(_map())

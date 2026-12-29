@@ -345,12 +345,16 @@ def judge_without_a_row_reason(decision: str, finding: str) -> str:
 # How the row of a technique opens that the judge mapped to entries and a check of the
 # mapping refused (``capability_matrix.settle_mapped_techniques``), why following in brackets.
 JUDGE_MAP_REFUSED_MARKER = "the judge mapped it and the mapping did not pass its check"
+# The same where the checks could not run.
+JUDGE_MAP_UNCHECKED_MARKER = "the judge mapped it and the mapping could not be checked"
 
 
-def judge_map_refused_reason(why: str) -> str:
-    """Why a technique the judge mapped and a check refused is not published."""
+def judge_map_refused_reason(why: str, *, checked: bool = True) -> str:
+    """Why a technique the judge mapped and a check refused, or none could read, is not
+    published."""
+    marker = JUDGE_MAP_REFUSED_MARKER if checked else JUDGE_MAP_UNCHECKED_MARKER
     said = str(why or "").strip()
-    return f"{JUDGE_MAP_REFUSED_MARKER} ({said})" if said else JUDGE_MAP_REFUSED_MARKER
+    return f"{marker} ({said})" if said else marker
 
 
 def is_judge_without_a_row(not_published: str) -> bool:

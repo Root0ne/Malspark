@@ -363,9 +363,15 @@ def build_capability_matrix(
         # The fact that only processes outside the sample's tree stand behind
         # it, when it was asked with that: published only on a keep.
         foreign = (review.foreign.get(tid, "") if review is not None else "") if asked else ""
+        # A map a check refused adds nothing, and takes nothing from an analyst's claim.
+        refused_map = (
+            decided is not None
+            and decided.declined_by_check not in ("", NO_ROW_CODE)
+            and not info.get("claimed")
+        )
         if not valid:
             not_published = unknown_id_reason(tid)
-        elif out_of_scope.get(tid):
+        elif out_of_scope.get(tid) and not refused_map:
             not_published = out_of_scope[tid]
         elif decided is not None and decided.decision == "drop":
             not_published = judge_dropped_reason(decided.reason)
@@ -376,8 +382,11 @@ def build_capability_matrix(
             not_published = judge_without_a_row_reason(
                 "keep" if decided.decision == "keep" else "map", decided.check_finding
             )
-        elif decided is not None and decided.declined_by_check:
-            not_published = judge_map_refused_reason(_map_refusal(decided))
+        elif decided is not None and refused_map:
+            not_published = judge_map_refused_reason(
+                _out_of_scope([tid], sample, stated=True).get(tid) or _map_refusal(decided),
+                checked=decided.declined_by_check != CHECK_NOT_RUN,
+            )
         elif (foreign and decided is None) or (asked and left_out):
             not_published = judge_not_answered_reason(foreign, unread=unread)
         elif not info.get("claimed") and not kept:
@@ -849,7 +858,9 @@ def _no_source_of_this_run(row: dict[str, Any], read: bool) -> bool:
     return read
 
 
-def _out_of_scope(ids: list[str], sample: dict[str, Any] | None) -> dict[str, str]:
+def _out_of_scope(
+    ids: list[str], sample: dict[str, Any] | None, *, stated: bool = False
+) -> dict[str, str]:
     """Per technique the sample cannot host, why — in the check's own words.
 
     The same function the analyst loop and the judge's bundle check ask
@@ -857,7 +868,8 @@ def _out_of_scope(ids: list[str], sample: dict[str, Any] | None) -> dict[str, st
     catalogue, so the sentence the report carries is the one the producer was
     shown. It runs here rather than reading the surviving violations back
     because this is after the feedback turn by construction: a technique the
-    retry replaced is not in the matrix to be asked about.
+    retry replaced is not in the matrix to be asked about. ``stated`` gives the
+    finding alone, without what the producer was asked to write instead.
 
     Never raises, and answers nothing for a sample whose platform is unknown or
     cross-domain — the check falls open, so a question nobody can answer is not
@@ -866,7 +878,11 @@ def _out_of_scope(ids: list[str], sample: dict[str, Any] | None) -> dict[str, st
     if not sample:
         return {}
     try:
-        from malspark.pipeline.validation import expected_technique_scope, platform_mismatch_message
+        from malspark.pipeline.validation import (
+            expected_technique_scope,
+            platform_mismatch_fact,
+            platform_mismatch_message,
+        )
         from malspark.tools import knowledge
     except Exception as exc:  # noqa: BLE001 — a knowledge lookup degrades, never raises
         logger.debug("capability_matrix: the platform check is unavailable (%s)", exc)
@@ -877,7 +893,11 @@ def _out_of_scope(ids: list[str], sample: dict[str, Any] | None) -> dict[str, st
     found: dict[str, str] = {}
     for tid in ids:
         try:
-            message = platform_mismatch_message(tid, knowledge, scope)
+            if stated:
+                fact = platform_mismatch_fact(tid, knowledge, scope)
+                message = f"the technique {fact}" if fact else ""
+            else:
+                message = platform_mismatch_message(tid, knowledge, scope)
         except Exception as exc:  # noqa: BLE001 — an unanswered lookup is no mismatch
             logger.debug("capability_matrix: no platform answer for %s (%s)", tid, exc)
             continue
@@ -1963,8 +1983,8 @@ def _map_refusal(decision: Any) -> str:
     """Why a check refused the judge's map, as a reader of the matrix is told it.
 
     The absence and the describe check write their finding as a question to the
-    analyst who made the claim; here it is said of the judge's reason. Any other
-    finding is a statement already.
+    analyst who made the claim; here it is said of the judge's reason. The platform
+    check's is stated by :func:`_out_of_scope`. Any other finding is a statement already.
     """
     from malspark.pipeline.validation import ABSENCE_CLAIM_CODE, CLAIM_DOES_NOT_DESCRIBE_CODE
 
