@@ -29,22 +29,24 @@ What it states, and nothing else:
     names the functions that are no row, ``named_by`` says what named them, and
     ``functions_without_owner`` counts those whose owner the file does not state.
     A name of more than ``NAME_KEPT`` characters is kept as its first ones and
-    its length, and all of them together are no longer than twice the file;
+    its length, and all of them together, in UTF-8, are no longer than twice the file;
     ``functions_with_unread_names`` counts those that stand without the name
     the table gives them, because it cannot be read or for that bound.
   * **Starts after padding** (``tools.padded_starts``), in a file with neither
     an exception directory nor a table of its own, and only in code no function
     from another source covers. Each is walked on from as any other start is.
-    Padding only suggests a start, so it ends no other function's reading: a
-    function is read past it, and one that a branch of another function leads
-    to is that function's code and no start.
+    Padding only suggests a start, so neither it nor a call target found from
+    it alone bounds another function: a function is read past it, and one that
+    a branch of another function leads to is that function's code and no start.
 * **What a function calls.** Every function start is collected first (a walk
   that adds each direct call target it reaches), then each function is read
   from its start with all of them known. A function in the exception
   directory, or in the file's own function table, is decoded instruction after
   instruction across its stated range; any other is decoded from its start
   along both sides of every branch, up to a return, a jump it cannot follow,
-  another function's start, or the end of its section.
+  another function's start, or the end of its section. A block the first walk
+  reached, that such a start cuts off and no function has in the end, is read
+  for the first function that branches to it.
   An unconditional jump to another function's start is that function's tail
   call: a callee, not more of the function the jump is in. A byte the decoder
   does not read ends that path, and the answer counts the functions where
@@ -435,6 +437,8 @@ class _Reader:
         self.known: set[int] = set()
         # The known starts a branch of another function leads to.
         self.branched_to: set[int] = set()
+        # The blocks a branch leads to out of its function's bound, with the first such function.
+        self.out_of_bound: dict[int, _Function] = {}
         self.ranges_of: dict[int, list[tuple[int, int]]] = {}
         # Each code section's bytes as a view of the file, never a copy; where
         # two sections start at one address the later one's bytes answer for
@@ -499,12 +503,18 @@ class _Reader:
     def run(self) -> _Graph:
         # The first walk: every start, its call targets added as they are reached.
         self._walk()
+        # Only these end another function's reading: what is found from a start
+        # that padding suggests is no surer than that start.
+        firm = sorted(self.known)
         if self.after_padding:
             self._starts_after_padding()
+        # What the first walk reads must not hang on which function it came to first.
+        self._read_left_out()
+        first = self.read
         # The second walk: every start known before any function is read.
         self.attributing = True
         padded = {s for s, f in self.graph.functions.items() if f.sources == [_AFTER_PADDING]}
-        self.sorted_starts = sorted(self.known - padded)
+        self.sorted_starts = firm
         # Padding alone suggests these, and a function branches to them: its code, no starts.
         dropped = sorted(padded & self.branched_to)
         for start in dropped:
@@ -521,12 +531,27 @@ class _Reader:
             if not self._was_read(start):
                 self.add(start, _AFTER_PADDING)
                 self._read_queued(len(self.queue) - 1)
+        self._read_left_out(first)
         return self.graph
 
-    def _was_read(self, rva: int) -> bool:
-        """Whether this walk decoded an instruction at ``rva``."""
+    def _read_left_out(self, first: _Marks | None = None) -> None:
+        """Read each block out of its function's bound that no function has, for the first
+        function that branches to it; with ``first``, only what that walk read, before all
+        starts were known."""
+        while self.out_of_bound:
+            left, self.out_of_bound = self.out_of_bound, {}
+            for block, function in left.items():
+                if self._was_read(block) or not (first is None or self._was_read(block, first)):
+                    continue
+                queued = len(self.queue)
+                self._descend(function, block)
+                self._read_queued(queued)
+
+    def _was_read(self, rva: int, marks: _Marks | None = None) -> bool:
+        """Whether this walk, or the one of ``marks``, decoded an instruction at ``rva``."""
         found = self._section(rva)
-        return found is not None and bool(self.read[self.placed[found[0]] + rva - found[0]])
+        read = self.read if marks is None else marks
+        return found is not None and bool(read[self.placed[found[0]] + rva - found[0]])
 
     def _walk(self) -> None:
         self.read = _Marks(self.shared)
@@ -999,18 +1024,24 @@ class _Reader:
             at += ins.length
         self._end_run()
 
-    def _descend(self, function: _Function) -> None:
-        """Decode from the start along every branch, within the function's own bound."""
-        found = self._section(function.start)
+    def _descend(self, function: _Function, block: int | None = None) -> None:
+        """Decode from the start along every branch, within the function's own bound.
+
+        With ``block``, from that block of the function, up to the start after it.
+        """
+        begin = function.start if block is None else block
+        found = self._section(begin)
         if found is None:
             return
         base, code = found
-        later = bisect_right(self.sorted_starts, function.start)
+        later = bisect_right(self.sorted_starts, begin)
         bound = min(
             self.sorted_starts[later] if later < len(self.sorted_starts) else base + len(code),
             base + len(code),
         )
-        pending = [function.start]
+        # The start before this one that was known when the walk began.
+        before = self.sorted_starts[later - 1] if later else base
+        pending = [begin]
         while pending:
             rva = pending.pop()
             if rva != function.start and rva in self.known:
@@ -1019,7 +1050,9 @@ class _Reader:
             while base <= rva < base + len(code):
                 if rva != function.start and rva in self.known:
                     break
-                if not function.start <= rva < bound:
+                if not begin <= rva < bound:
+                    if self.attributing or before <= rva < begin:
+                        self.out_of_bound.setdefault(rva, function)
                     break
                 at = rva - base
                 if self._already_read(function, base, at):
@@ -1951,20 +1984,21 @@ def _program(image: Image, graph: _Graph, table: function_table.FunctionTable | 
 def _kept_names(table: function_table.FunctionTable, room: int) -> tuple[dict[int, str], int]:
     """Each function's name as the answer states it, and how many did not fit ``room``.
 
-    Every function's name is counted, also one it shares with others: the answer
-    writes it once for each.
+    Every function's name is counted in bytes, also one it shares with others: the
+    answer writes it once for each.
     """
     kept: dict[int, str] = {}
     past = 0
     for start, name in zip(table.starts, table.names, strict=True):
         if len(name) > NAME_KEPT:
             name = f"{name[:NAME_KEPT]}… ({len(name)} characters)"
-        room -= len(name)
+        size = len(name.encode())
+        room -= size
         if room >= 0:
             kept[start] = name
         else:
             past += 1
-            room += len(name)
+            room += size
     return kept, past
 
 

@@ -7,8 +7,9 @@ to be this program's. Every table here is built by the test.
 
 from __future__ import annotations
 
+import logging
 import struct
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
 
@@ -49,6 +50,14 @@ NAMES = [
     "main.main.func1",
     "main.(*job).run-fm",
 ]
+
+
+@pytest.fixture(autouse=True)
+def _the_reader_never_fails(caplog: pytest.LogCaptureFixture) -> Iterator[None]:
+    """The guard around the reader hides no error of its own code from a test here."""
+    yield
+    failed = [r.getMessage() for r in caplog.get_records("call") if "could not be read" in r.msg]
+    assert not failed
 
 
 def _functions(names: list[str] = NAMES) -> list[tuple[str, bytes]]:
@@ -210,6 +219,52 @@ class TestATableThatDoesNotHoldUpIsNone:
         assert function_table.table_of(pe_image.parse(data[: at + cut]))[0] is None
 
 
+class TestNoHeaderTakesTheIndexWithIt:
+    @staticmethod
+    def _reads_as_none(data: bytes) -> dict[str, Any]:
+        image = pe_image.parse(data)
+        assert function_table.table_of(image) == (None, "")
+        answer = artefact_index.index_image(image, pe_info=("ev_0001", {"entry_point": TEXT_RVA}))
+        assert answer["functions_known"] >= 1 and "named_by" not in answer
+        return answer
+
+    @pytest.mark.parametrize("module", [True, False], ids=["the record", "the code"])
+    @pytest.mark.parametrize("layout", [OLD, MIDDLE])
+    @pytest.mark.parametrize("stated", [1 << 63, (1 << 64) - 0x10000, 0])
+    def test_an_image_base_no_entry_can_be_measured_from(
+        self, stated: int, layout: str, module: bool
+    ) -> None:
+        data = bytearray(Program(_functions(), layout=layout, module=module).bytes())
+        struct.pack_into("<Q", data, 0x80 + 24 + 24, stated)
+        self._reads_as_none(bytes(data))
+
+    @pytest.mark.parametrize("text", [(1 << 64) - 8, 1 << 63, 0, 0x140000000 - 0x20])
+    def test_a_record_whose_text_start_lies_outside_the_image(self, text: int) -> None:
+        program = Program(_functions())
+        program.image.put("data", MODULE_AT + 20 * 8, struct.pack("<3Q", text, 0, text))
+        self._reads_as_none(program.bytes())
+
+    @pytest.mark.parametrize("error", [OverflowError, struct.error, IndexError, MemoryError])
+    def test_an_error_of_the_reader_is_said_and_costs_the_table_only(
+        self,
+        error: type[Exception],
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+    ) -> None:
+        def fail(*_: Any) -> None:
+            raise error("bytes of the file")
+
+        monkeypatch.setattr(function_table, "_placed", fail)
+        with caplog.at_level(logging.WARNING, logger=function_table.logger.name):
+            answer = _index(Program(_functions(), build=MODULES))
+        assert answer["functions_known"] >= 1 and "named_by" not in answer
+        said = answer["absent"]["the file's own function table"]
+        assert said == function_table.TABLE_NOT_READ
+        assert said in artefact_index.head_text(answer, 0)
+        assert error.__name__ in caplog.text and "bytes of the file" not in caplog.text
+        caplog.clear()
+
+
 class TestANameThatCannotBeReadCostsThatNameOnly:
     @pytest.mark.parametrize("module", [True, False], ids=["the record", "the code"])
     @pytest.mark.parametrize("change", UNREAD.values(), ids=UNREAD.keys())
@@ -305,6 +360,82 @@ class TestTheTableIsTheOneTheProgramUses:
         for index in range(4, 27, 4):
             program.image.put("text", 0x20 * index - 8, b"\x90" * 8)
         assert _read(program) is None
+
+
+def _table_with_record(base: int, at: int, names: list[bytes]) -> bytes:
+    """A table of ``names`` to stand at ``base + at``, and a record that points at it there."""
+    header, count = base + at, len(names)
+    entries = [0x20 * i for i in range(count + 1)]
+    table, pairs = table_bytes(NEW, 8, entries, names, text=base + TEXT_RVA)
+    words = [0] * 28
+    words[0], words[16], words[17] = header, header + pairs, count + 1
+    words[20] = words[22] = base + TEXT_RVA
+    return table + b"\0" * (-len(table) % 8) + struct.pack("<28Q", *words)
+
+
+class TestWhatStandsBeforeTheProgramsTableDoesNotHideIt:
+    """Small tables, about 5 kB in all, that use up the tables compared with the code."""
+
+    @staticmethod
+    def _small(count: int) -> bytes:
+        tables = bytearray()
+        for index in range(count):
+            names = [b"main.s%d" % index, b"main.t%d" % index]
+            table, _ = table_bytes(NEW, 8, [1, 2, 3], names)
+            tables += table + b"\0" * (-len(table) % 16)
+        return bytes(tables)
+
+    @staticmethod
+    def _read(program: Program, before: bytes) -> tuple[function_table.FunctionTable | None, str]:
+        """What is read of ``program`` with ``before`` in front of its own table and record."""
+        program.image.rdata = bytearray(before.ljust(TABLE_AT, b"\0"))
+        program.image.extra_sections = [(b".own", program.table, 0x40000040)]
+        at = pe_image.parse(program.bytes()).sections[-1].rva
+        assert len(before) < 0x1000
+        if program.module:
+            header = program.image.image_base + at
+            program.image.put("data", MODULE_AT, struct.pack("<Q", header))
+            pairs = struct.pack("<Q", header + _pairs(program))
+            program.image.put("data", MODULE_AT + 16 * 8, pairs)
+        return function_table.table_of(pe_image.parse(program.bytes()))
+
+    @pytest.mark.parametrize("count", [1, 8, 12])
+    def test_the_one_the_record_points_at_is_found(self, count: int) -> None:
+        read, said = self._read(Program(_functions()), self._small(count))
+        assert read is not None and list(read.names) == NAMES and not said
+
+    def test_tables_the_file_points_at_without_a_record_do_not_hide_it_either(self) -> None:
+        program = Program(_functions())
+        before = bytearray()
+        for _ in range(9):
+            at = RDATA_RVA + len(before)
+            before += _table_with_record(program.image.image_base, at, [b"main.a", b"main.b"])
+            struct.pack_into("<Q", before, len(before) - 8 * 8, 1)  # no lowest address
+        read, said = self._read(program, bytes(before))
+        assert read is not None and list(read.names) == NAMES and not said
+
+    def test_a_forged_table_with_a_record_does_not_win_by_being_first(self) -> None:
+        program = Program(_functions())
+        names = [b"main.fake%d" % i for i in range(9)]
+        forged = _table_with_record(program.image.image_base, RDATA_RVA, names)
+        assert self._read(program, forged + self._small(8)) == (
+            None,
+            function_table.TABLES_DISAGREE,
+        )
+
+    def test_a_table_the_code_agrees_with_is_not_given_when_the_search_was_cut(self) -> None:
+        program = Program(_functions(), module=False)
+        read, said = self._read(program, self._small(3))
+        assert read is not None and list(read.names) == NAMES and not said
+        read, said = self._read(Program(_functions(), module=False), self._small(12))
+        assert read is None and said == function_table.TABLE_NOT_SETTLED
+
+    def test_no_table_a_record_points_at_is_given_when_places_were_left_out(self) -> None:
+        head = struct.pack("<IHBB8Q", 1, 0, 1, 8, 2, 1, 0, 72, 80, 88, 96, 104)
+        program = Program(_functions())
+        program.image.extra_sections = [(b".x", head * 3000, 0x40000040)]
+        read = function_table.table_of(pe_image.parse(program.bytes()))
+        assert read == (None, function_table.TABLE_NOT_SETTLED)
 
 
 class TestTheBuildInformationIsTheProgramsOwn:
@@ -632,6 +763,42 @@ class TestTheCostStaysLinear:
         assert held["functions_with_unread_names"] == 500 - len(held["function_names"]) > 0
         assert sum(map(len, held["function_names"].values())) <= 2 * size
         assert all(n.endswith("(100000 characters)") for n in held["function_names"].values())
+
+    def test_names_are_charged_by_the_bytes_the_answer_writes(self) -> None:
+        name = "\U00010348" * 900
+        starts = tuple(range(0, 400, 4))
+        table = function_table.FunctionTable(0, starts, starts[1:] + (400,), (name,) * 100)
+        kept, past = artefact_index._kept_names(table, 10 * 3600 + 3599)
+        assert len(kept) == 10 and past == 90
+
+    def test_many_small_tables_the_file_points_at(self) -> None:
+        def scan(count: int) -> Callable[[], Any]:
+            base, at = 0x140000000, 0x3000
+            size = len(_table_with_record(base, 0, [b"main.a", b"main.b"]))
+            # Every record names a lowest address that is none, so no table is stated.
+            image = SyntheticPE(functions=[(TEXT_RVA, TEXT_RVA + 1)] * count)
+            image.extra_sections = [(b".x", bytes(size * count), 0x40000040)]
+            at = pe_image.parse(image.build()).sections[-1].rva
+            blob = bytearray()
+            for index in range(count):
+                blob += _table_with_record(base, at + size * index, [b"main.a", b"main.b"])
+                struct.pack_into("<Q", blob, len(blob) - 8 * 8, 1)
+            image.extra_sections = [(b".x", bytes(blob), 0x40000040)]
+            parsed = pe_image.parse(image.build())
+            return lambda: function_table._find(parsed)
+
+        assert scan(100)() == (None, function_table.TABLE_NOT_SETTLED)
+        assert_scales(scan, 2_000)
+
+    def test_a_file_full_of_one_header_s_address(self) -> None:
+        def scan(count: int) -> Callable[[], Any]:
+            program = Program(_functions(), module=False)
+            address = struct.pack("<Q", program.image.image_base + RDATA_RVA + TABLE_AT)
+            program.image.extra_sections = [(b".x", address * count, 0x40000040)]
+            parsed = pe_image.parse(program.bytes())
+            return lambda: function_table._find(parsed)
+
+        assert_scales(scan, 100_000)
 
     def test_no_more_places_in_code_are_kept_than_can_be_read(self) -> None:
         head = struct.pack("<IHBB8Q", 1, 0, 1, 8, 2, 1, 0, 72, 80, 88, 96, 104)

@@ -18,13 +18,14 @@ program from using it. It is found here by what it must be, never by its magic:
   among its data, and two programs of one toolchain share the starts of the
   runtime. The table the program itself uses is the one the runtime's record of
   the module points at, with its function list; every place is looked at for it
-  first. Only where no record points at one is a table taken because it agrees
+  first, and such a table wins over every other. Only where no record points at
+  one, and every place was looked at, is a table taken because it agrees
   with the code: every range of the exception directory in its span lies inside
   one of its functions, and at least half of the ranges' starts are entries (or
   half of the entries are such starts); or, where no such range is stated, the
   program's entry point is an entry and nearly every entry follows padding or
   the end of a path. Two tables that differ and hold up equally are none, and
-  ``table_of`` says so.
+  ``table_of`` says so; so it does when reading what a header states failed.
 * **Its names.** The program runs without them, so a name that lies outside the
   names' part, inside another name, does not end or is not printable costs that
   name only: the function stays, without a name, and is counted
@@ -54,10 +55,12 @@ other package is counted as not placed.
 
 from __future__ import annotations
 
+import logging
 import re
 import struct
 from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice
 from urllib.parse import unquote
 
 import numpy as np
@@ -72,6 +75,7 @@ __all__ = [
     "OTHER",
     "OWN",
     "TABLES_DISAGREE",
+    "TABLE_NOT_READ",
     "TABLE_NOT_SETTLED",
     "TABLE_WITHOUT_NAMES",
     "FunctionTable",
@@ -89,7 +93,12 @@ NAMED_BY_WITH_BUILD = "the file's own function table and its build information"
 # Said when the file holds more places that look like a table than are read.
 TABLE_NOT_SETTLED = (
     "no: more places in the file look like a function table than are read, and none of those "
-    "read is this program's"
+    "read is shown to be this program's"
+)
+# Said when the reader itself failed on what the file states.
+TABLE_NOT_READ = (
+    "no: a place in the file looks like a function table and could not be read, so no function "
+    "is named"
 )
 # Said when several tables could be the program's.
 TABLES_DISAGREE = (
@@ -102,13 +111,15 @@ TABLE_WITHOUT_NAMES = (
     "and no record of the program points at it"
 )
 
+logger = logging.getLogger(__name__)
+
 # The fewest functions a table may have: one entry has no order to hold up.
 _FEWEST = 2
 # How many 32-bit words one step of the scan covers.
 _WINDOW = 1 << 16
 # What a place costs of the scan's allowance beside its entries.
 _PLACE_COST = 256
-# How many whole tables are compared with the program before the scan ends.
+# How many whole tables no record points at are compared with the program before the scan ends.
 _WHOLE_TABLES = 8
 # How many executable sections are tried as the place the entries are measured from.
 _TEXT_SECTIONS = 4
@@ -169,7 +180,12 @@ def table_of(image: Image) -> tuple[FunctionTable | None, str]:
     """
     held = image.walks()
     if _REMEMBERED not in held:
-        held[_REMEMBERED] = _find(image)
+        try:
+            held[_REMEMBERED] = _find(image)
+        except Exception as exc:  # noqa: BLE001 - said in the answer; the index stands without it
+            # Never the message: it may quote the file.
+            logger.warning("the function table could not be read: %s", type(exc).__name__)
+            held[_REMEMBERED] = None, TABLE_NOT_READ
     found: tuple[FunctionTable | None, str] = held[_REMEMBERED]
     return found
 
@@ -179,30 +195,43 @@ def _find(image: Image) -> tuple[FunctionTable | None, str]:
         return None, ""
     allowance = len(image.data) // 8 + 16 * _PLACE_COST
     room = 2 * len(image.data)
+    most = allowance // _PLACE_COST
+    places = list(islice(_places(image, most), most + 1))
+    held = _pointers(image, places)
+    # Those whose address the file holds come first: only they can be the one it uses.
+    places.sort(key=lambda layout: _address(image, layout) not in held)
     whole = 0
     stated: list[FunctionTable] = []
     agreeing: list[FunctionTable] = []
-    nameless = cut = False
-    for layout in _places(image, allowance // _PLACE_COST):
-        allowance -= _PLACE_COST
+    nameless = uncompared = False
+    cut = len(places) > most
+    for layout in places:
+        pointers = held.get(_address(image, layout), [])
+        if stated and not pointers:
+            break
+        allowance -= _PLACE_COST + len(pointers)
         fits = _ends_fit(image, layout)
         if fits:
             allowance -= layout.count
-        if allowance < 0 or whole == _WHOLE_TABLES:
+        if allowance < 0:
             cut = True
             break
         read = _pairs(image, layout) if fits else None
         if read is None:
             continue
         entries, name_places = read
+        module = _module(image, layout, entries, pointers)
+        if module is None:
+            if whole == _WHOLE_TABLES:
+                uncompared = True
+                continue
+            whole += 1
         named = _names(image, layout, name_places, room)
         if named is None:
             cut = True
             break
         names, unread, spent = named
         room -= spent
-        whole += 1
-        module = _module(image, layout, entries)
         placed = _placed(image, layout, entries, module)
         if placed is None:
             continue
@@ -221,9 +250,12 @@ def _find(image: Image) -> tuple[FunctionTable | None, str]:
             nameless = True
         else:
             agreeing.append(table)
+    # A place that was not read may hold the one the program uses.
+    if cut:
+        return None, TABLE_NOT_SETTLED
     if stated:
         return _the_one(image, stated)
-    if cut:
+    if uncompared:
         return None, TABLE_NOT_SETTLED
     if agreeing:
         return _the_one(image, agreeing)
@@ -301,6 +333,34 @@ def _headers(image: Image) -> Iterator[_Layout]:
                 )
             if first[at]:
                 yield _Layout(head, row[0], head + 8 + pointer, pointer, head, head, size, None)
+
+
+def _address(image: Image, layout: _Layout) -> int:
+    """The header's address in the running program, or -1 where it has none."""
+    rva = image.rva_of_offset(layout.header)
+    return -1 if rva is None else image.image_base + rva
+
+
+def _pointers(image: Image, places: list[_Layout]) -> dict[int, list[int]]:
+    """Where the file holds each header's address, in order, in one reading of the file."""
+    pointer = 8 if image.is64 else 4
+    addresses = {_address(image, layout) for layout in places}
+    wanted = np.array(sorted(a for a in addresses if 0 <= a < 1 << (8 * pointer)), dtype=np.uint64)
+    found: dict[int, list[int]] = {}
+    if not len(wanted):
+        return found
+    for skip in range(0, pointer, 4):
+        count = max(len(image.data) - skip, 0) // pointer
+        words = np.frombuffer(image.data, f"<u{pointer}", count=count, offset=skip)
+        for begin in range(0, count, _WINDOW):
+            part = words[begin : begin + _WINDOW]
+            near = np.flatnonzero((part >= wanted[0]) & (part <= wanted[-1]))
+            near = near[wanted[np.searchsorted(wanted, part[near])] == part[near]]
+            for at in near.tolist():
+                found.setdefault(int(part[at]), []).append(skip + (begin + at) * pointer)
+    for held in found.values():
+        held.sort()
+    return found
 
 
 def _ordered(offsets: list[np.ndarray], header: int, room: np.ndarray) -> np.ndarray:
@@ -402,17 +462,21 @@ def _placed(
     image: Image, layout: _Layout, entries: np.ndarray, module: _Module | None
 ) -> np.ndarray | None:
     """The entries as offsets from the image base, where they are shown to be this program's."""
-    base = image.image_base
+    base, size = image.image_base, image.size_of_image
     if layout.text is None:
+        if not base <= int(entries[0]) <= int(entries[-1]) <= base + size:
+            return None
         placed = entries - base
         inside = _code_section(image, placed) is not None
         return placed if inside and (module is not None or _proved(image, placed)) else None
     if module is not None and module.text is not None:
+        if not 0 <= module.text - base < size:
+            return None
         placed = entries + (module.text - base)
         return placed if _code_section(image, placed) is not None else None
     sections = image.code_sections()[:_TEXT_SECTIONS]
     for begin in dict.fromkeys([layout.text - base, *(s.rva for s in sections)]):
-        if not 0 <= begin < image.size_of_image:
+        if not 0 <= begin < size:
             continue
         placed = entries + begin
         if _code_section(image, placed) is not None and _proved(image, placed):
@@ -431,41 +495,41 @@ def _code_section(image: Image, placed: np.ndarray) -> Section | None:
     return section if end <= section.rva + max(section.virtual_size, section.raw_size) else None
 
 
-def _module(image: Image, layout: _Layout, entries: np.ndarray) -> _Module | None:
+def _module(
+    image: Image, layout: _Layout, entries: np.ndarray, places: list[int]
+) -> _Module | None:
     """What the runtime's record of the module that points at this table states, or ``None``.
 
-    The record opens with the header's address. Then, as address, length and
-    capacity each: the table itself and the function list (up to 1.15), or its
-    five parts and the function list, one address, the lowest and the highest
-    code address and the text start. The text's end follows it, then where
-    the variables without pointers and those with them start and end.
+    The record opens with the header's address, which the file holds at each of
+    ``places``. Then, as address, length and capacity each: the table itself and
+    the function list (up to 1.15), or its five parts and the function list, one
+    address, the lowest and the highest code address and the text start. The
+    text's end follows it, then where the variables without pointers and those
+    with them start and end.
     """
     data = image.data
-    header = image.rva_of_offset(layout.header)
     pairs = image.rva_of_offset(layout.pairs)
     pointer = 8 if image.is64 else 4
-    if header is None or pairs is None or image.image_base + header >= 1 << (8 * pointer):
+    if pairs is None:
         return None
     form = "Q" if image.is64 else "I"
     old = layout.names == layout.header
     listed = 3 if old else 16
     needed = 5 if old else 23
-    wanted = (image.image_base + header).to_bytes(pointer, "little")
-    at = data.find(wanted)
-    while at >= 0:
-        if at + needed * pointer <= len(data) and at % 4 == 0:
-            words = struct.unpack_from(f"<{needed}{form}", data, at)
-            if words[listed] == image.image_base + pairs and words[listed + 1] in (
-                layout.count,
-                layout.count + 1,
-            ):
-                if old:
-                    return _Module(None, _variables(image, at + 14 * pointer))
-                lowest, text = words[20], words[22]
-                first = int(entries[0]) + (0 if layout.text is None else text)
-                if lowest == first:
-                    return _Module(text, _variables(image, at + 24 * pointer))
-        at = data.find(wanted, at + 1)
+    for at in places:
+        if at + needed * pointer > len(data):
+            break
+        words = struct.unpack_from(f"<{needed}{form}", data, at)
+        if words[listed] == image.image_base + pairs and words[listed + 1] in (
+            layout.count,
+            layout.count + 1,
+        ):
+            if old:
+                return _Module(None, _variables(image, at + 14 * pointer))
+            lowest, text = words[20], words[22]
+            first = int(entries[0]) + (0 if layout.text is None else text)
+            if lowest == first:
+                return _Module(text, _variables(image, at + 24 * pointer))
     return None
 
 
