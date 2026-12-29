@@ -4,7 +4,7 @@ The agreement round's question shows entries by id alone, so a rewrite that turn
 a denial, or a denial into an act, was judged on another section's words. Where a turn goes
 out anyway, each such rewrite is asked once more with the rows of the entries cited on either
 side; the entry decides, and the model reads it. Code refuses no denial of an act by itself,
-only one that takes out a value an entry holds or calls it not shown. A keep the
+only one that calls a value an entry holds not shown. A keep the
 question offered stands, whatever another section says; a rewrite given again is printed. The
 rows are part of an entry, so they are read and named as no source. The question is no
 finding, opens no turn and is bounded, what did not fit named. Values and ids are made up.
@@ -193,9 +193,11 @@ def test_the_question_says_what_else_is_refused_of_the_rewrite_and_what_a_refuse
     assert "rewrite it in your own words on the rows shown, or drop it." in asked.shown
 
 
-# Each a denial of what was done, true or false: code does not say which. Each still writes the
-# values its sentence states.
+# Each a denial of what was done, true or false: code does not say which.
 DENYING = [
+    "Add-IndexSkip was never executed in the run [ev_0001] [ev_0002].",
+    "No execution of a skip change appears in the records read [ev_0001] [ev_0002].",
+    "No skip entry was added [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder was never executed in the run [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder was not seen to change anything [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder stands in the strings, and no execution of it is recorded "
@@ -205,13 +207,10 @@ DENYING = [
     "The sample runs Add-IndexSkip with -SkipFolder; whether an entry was added is not "
     "established [ev_0001] [ev_0002].",
 ]
-# Each takes out a value its sentence states and ev_0001 holds, or calls it not shown.
+# Each calls a value its sentence states and ev_0001 holds, or its name, not shown.
 LOSING = [
-    "Add-IndexSkip was never executed in the run [ev_0001] [ev_0002].",
-    "No execution of a skip change appears in the records read [ev_0001] [ev_0002].",
     "The skip entry names are not shown in the rows read [ev_0001] [ev_0002].",
     "Add-IndexSkip -SkipFolder is not shown in the rows read [ev_0001] [ev_0002].",
-    "No skip entry was added [ev_0001] [ev_0002].",
 ]
 
 

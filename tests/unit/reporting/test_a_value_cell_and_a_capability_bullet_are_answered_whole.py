@@ -140,7 +140,9 @@ def test_each_cell_and_bullet_is_a_passage_answered_whole_and_told_its_ends() ->
         'truly, answer "decision": "drop" with "reason".',
         "Of these, [capability_summary.1], [communications.1.encryption] are value cells and "
         "capability bullets: for each sentence of them, if no answer for it passes the checks, "
-        "it is left out of the report; a bullet left with no sentence is not printed; a cell "
+        "it is left out of the report, unless only its quote is refused and a section 5 statement "
+        "or a fact says the same, or it is a cell of values alone the entries it cites hold; a "
+        "bullet left with no sentence is not printed; a cell "
         'left with no sentence prints "-".',
     ]
 
@@ -256,7 +258,8 @@ _WHOLE_ENDS = (
     'cites; keep it naming the source you read and found agreeing, with "quote": its words '
     'that state the same thing, copied exactly, or with "sources": [] and "reason" where no '
     'source speaks of it; or drop it with "reason". If no answer for it passes the checks, it '
-    "is left out of the report, and "
+    "is left out of the report, unless only its quote is refused and a section 5 statement or a "
+    "fact says the same, or it is a cell of values alone the entries it cites hold; "
 )
 
 
@@ -635,7 +638,9 @@ _PASSING_ENDS = (
     "citing an entry that source cites; keep it naming the source you read and found agreeing, "
     'with "quote": its words that state the same thing, copied exactly, or with "sources": [] '
     'and "reason" where no source speaks of it; or drop it with "reason". If no answer for it '
-    "passes the checks, it is left out of the report, and "
+    "passes the checks, it is left out of the report, unless only its quote is refused and a "
+    "section 5 statement or a fact says the same, or it is a cell of values alone the entries "
+    "it cites hold; "
 )
 _CELL_TOLD = (
     f"communications.1.encryption is a table cell, {_PASSING_ENDS}a cell left with no sentence "

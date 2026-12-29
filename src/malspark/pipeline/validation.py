@@ -14526,6 +14526,9 @@ def _cell_spans(cell: str) -> list[_CellSpan]:
 
 # What only joins two values of one cell: list punctuation, a word or a mark between spaces.
 _VALUE_JOIN_RE = re.compile(r" ?; |, (?:(?:and|or) )?| (?:and|or|with|plus|[/&+|]) ")
+# A few capitals with or without a size ("AES-256-CBC", "RC4", "SHA-1"): the shape of an
+# algorithm's name, which many programs share.
+_ALGORITHM_NAME_RE = re.compile(r"[A-Z]{2,5}[-_/]?\d{1,4}(?:[-_/][A-Z]{2,4})?|[A-Z]{2,4}")
 # How a path opens: a drive, a hive, a variable, a share, a home folder or the root.
 _PATH_OPENS_RE = re.compile(r"[A-Za-z]:|HK[A-Z_]+|[%$~\\/]")
 
@@ -14823,8 +14826,10 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         return []
     from malspark.agents._indicator_denylists import whole_value_starts
     from malspark.reporting.absence_answers import PREPOSITIONS, QUOTE_FLOOR, content_words
+    from malspark.reporting.entry_denials import HeldValues
 
     out: list[Violation] = []
+    common = HeldValues(entries)
     # Whether another entry holds a value, once per value however many rows state it.
     held_elsewhere: dict[str, bool] = {}
 
@@ -14900,6 +14905,16 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
             field.search(entries.text_of(ref)) for ref in among
         )
         return not named and all(_literal_held(number, among, True) for number in after)
+
+    def _tells(part: str, numbers: Sequence[str] = ()) -> bool:
+        # Whether a held part says what the row is about: no bare number, alone or behind a
+        # plain word, no name of an algorithm, and no value too common to tell.
+        return not (
+            numbers
+            or _ONLY_A_NUMBER_RE.fullmatch(part)
+            or _ALGORITHM_NAME_RE.fullmatch(part)
+            or common.common(part)
+        )
 
     def _inside(
         literal: str, among: set[str], listed: Sequence[str] = ()
@@ -15032,7 +15047,7 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         or _numbers_held(span, after_a_word.get(span, ()), among)
                         or _joined_in(entries, cited, span)
                     ):
-                        part_held = True
+                        part_held = part_held or _tells(span, after_a_word.get(span, ()))
                         continue
                     # A span joining values is read value by value where an entry holds one.
                     joined = joined_values(span)
@@ -15044,7 +15059,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         )
                     ]
                     if len(lacking) < len(joined):
-                        part_held = True
+                        part_held = part_held or any(
+                            _tells(part) for part in joined if part not in lacking
+                        )
                         missing.extend(lacking)
                     else:
                         missing.append(span)
@@ -15130,7 +15147,7 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     path=f"{list_key}.value:{','.join(refs)}",
                     statements=tuple(f"{list_key}.{row_at}.value" for row_at in unheld_at[refs]),
                     unheld=tuple(
-                        (number, tuple(safe_finding_value(part) for part in parts))
+                        (number, tuple(safe_finding_value(part, whole=True) for part in parts))
                         for number, parts in partly.get(refs, [])
                     ),
                 )
