@@ -38,6 +38,7 @@ from malspark.analysis.appended_endings import APPENDED_ENDINGS_KEY, endings_of
 from malspark.analysis.launch_facts import launch_facts
 from malspark.analysis.launch_ordered import ASKED_BY_THE_LAUNCH
 from malspark.analysis.sandbox_sections import ITEMS_TOOL
+from malspark.analysis.sandbox_short_form import part_path
 from malspark.core.logger import logger
 from malspark.pipeline.sandbox_status import NOT_RUN, sandbox_status
 from malspark.providers.call_arguments import pick_argument
@@ -434,14 +435,17 @@ def sandbox_report_section(
     A part inside a section is read by its place, the keys and list positions
     joined by dots (``behavior.processtree``, ``extracted.0.config``): the
     names the short form of the report gives (``analysis.sandbox_short_form``).
+    ``#<n>`` is the ``n``-th key of a block, for a key no call can write. A page
+    asked of a block is of its entries, one asked of a text of its characters.
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
-    key = str(section).strip()
-    if key not in report:
-        found, part = _part_at(report, key)
-        if found:
-            return _part_page(key, part, offset, limit)
+    key = str(section) if str(section) in report else str(section).strip()
+    paged = _count(offset) > 0 or _count(limit) > 0
+    if key not in report or (paged and isinstance(report[key], dict | str)):
+        path = part_path(report, key)
+        if path is not None:
+            return _part_page(_place_said(path, key), _value_at(report, path), offset, limit)
         return {
             "error": f"no section {key!r} in the report",
             "sections": sorted(str(k) for k in report),
@@ -461,39 +465,22 @@ def sandbox_report_section(
     return {"section": key, "value": _without_host_paths(value)}
 
 
-# The longest place read: a place is a few names, and a longer text is none.
-_PLACE_CHARS = 1_000
+def _place_said(path: tuple[Any, ...], asked: str) -> str:
+    """The place of a part by its names, also where it was asked for by position."""
+    name = ".".join(str(step) for step in path)
+    return name if len(name) <= _PLACE_SAID_CHARS else asked
 
 
-def _part_at(report: dict[str, Any], name: str) -> tuple[bool, Any]:
-    """``(found, value)`` of the part ``name`` names by its place in the report.
+# The longest place an answer repeats; a longer one is said as it was asked for.
+_PLACE_SAID_CHARS = 1_000
 
-    A key may itself hold dots, so the longest key that matches is taken at
-    each step. The step into a list is a position in digits.
-    """
-    if len(name) > _PLACE_CHARS or "." not in name:
-        return False, None
+
+def _value_at(report: dict[str, Any], path: tuple[Any, ...]) -> Any:
+    """The part at ``path``; a host path is written as the job's tools take it back."""
     node: Any = report
-    words = name.split(".")
-    at = 0
-    while at < len(words):
-        if isinstance(node, dict):
-            for end in range(len(words), at, -1):
-                key = ".".join(words[at:end])
-                if key in node:
-                    # A host path is written as the job's tools take it back.
-                    node, at = _without_host_paths(node)[key], end
-                    break
-            else:
-                return False, None
-        elif isinstance(node, list) and words[at].isascii() and words[at].isdigit():
-            position = int(words[at])
-            if position >= len(node):
-                return False, None
-            node, at = node[position], at + 1
-        else:
-            return False, None
-    return True, node
+    for step in path:
+        node = _without_host_paths(node)[step]
+    return node
 
 
 def _part_page(name: str, part: Any, offset: Any, limit: Any) -> dict[str, Any]:

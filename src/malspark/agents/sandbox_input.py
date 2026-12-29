@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from malspark.analysis.sandbox_short_form import ShortForm, compact, short_form
+from malspark.analysis.sandbox_short_form import ANSWER_CHARS, ShortForm, compact, short_form
 from malspark.core.config import PROMPT_ROLES
 from malspark.core.logger import logger
 
@@ -85,6 +85,30 @@ def sandbox_document_room(container: Any) -> tuple[int, int]:
     return max(pack, READING_CHARS), READING_CHARS
 
 
+def _answer_chars(container: Any) -> int:
+    """How much text a call the short form writes asks for: half of what one answer may hold.
+
+    Half, since the room for an answer shrinks as the agent reads. Read without
+    reserving any of it (``ContextBudget.cap_without_recording``).
+    """
+    from malspark.llm.context_window import UNKNOWN_WINDOW_TOOL_OUTPUT_CHARS, ContextBudget
+
+    preprocessing = getattr(container.config, "preprocessing", None)
+    limit = getattr(preprocessing, "max_tool_output_chars", 0)
+    if not isinstance(limit, int) or limit <= 0:
+        try:
+            budget = container.get_context_budget()
+        except Exception as exc:  # noqa: BLE001 — no window is the documented fallback
+            logger.debug("sandbox document: no context budget (%s)", exc)
+            budget = None
+        limit = (
+            budget.cap_without_recording()
+            if isinstance(budget, ContextBudget)
+            else UNKNOWN_WINDOW_TOOL_OUTPUT_CHARS
+        )
+    return min(ANSWER_CHARS, limit // 2)
+
+
 def _written(container: Any) -> ShortForm | None:
     """The job's report in short form, or ``None`` where it goes whole; written once a job."""
     from malspark.pipeline.sandbox_status import observed_report
@@ -105,7 +129,9 @@ def _written(container: Any) -> ShortForm | None:
         if chars > (READING_CHARS if configured is None else configured):
             whole, short = sandbox_document_room(container)
             if chars > whole:
-                written = short_form(report, normalised_by_of(container), short)
+                written = short_form(
+                    report, normalised_by_of(container), short, _answer_chars(container)
+                )
                 logger.info(
                     "The sandbox report of %d characters is handed in short form, %d characters.",
                     chars,

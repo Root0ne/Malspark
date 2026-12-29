@@ -266,7 +266,7 @@ class TestALongerDocument:
         assert mine["counted"]["zone"] == {"usual": 5999, "rare": 1}
         assert mine["rows_shown"][0]["offset"] == 4000
         assert mine["read"] == (
-            'sandbox_report_section(section="findings_of_ours", offset=0, limit=100)'
+            'sandbox_report_section(section="findings_of_ours", offset=0, limit=1000)'
         )
         assert "value" in parts["telemetry"]
         assert sandbox_report_section(report, "telemetry.deep.rows", 4000, 1)["rows"] == [own[4000]]
@@ -384,6 +384,227 @@ class TestHostileReports:
             1500,
             lambda report: short_form(report, None, READING_CHARS),
         )
+
+
+_CALL = re.compile(
+    r'sandbox_report_section\(section=("(?:[^"\\\\]|\\\\.)*")(?:, offset=0, limit=(\d+))?\)'
+)
+
+
+def _followed(report: dict[str, Any], call: re.Match[str], page: int) -> Any:
+    """What the written call returns, followed to its end; no page of several rows over ``page``."""
+    place, limit = json.loads(call[1]), int(call[2] or 0)
+    offset, out = 0, None
+    for _ in range(5_000):
+        answer = sandbox_report_section(report, place, offset, limit)
+        assert "error" not in answer, answer
+        held = answer.get("rows", answer.get("value"))
+        if limit > 1:
+            entries = held.values() if isinstance(held, dict) else held
+            sizes = [] if isinstance(held, str) else [len(compact(one)) for one in entries]
+            assert len(compact(held)) <= page or max(sizes, default=0) > page // 2
+        if out is None:
+            out = held
+        elif isinstance(held, dict):
+            out = {**out, **held}
+        else:
+            out = out + held
+        if "next_offset" not in answer:
+            return out
+        assert answer["next_offset"] == offset + limit
+        offset = answer["next_offset"]
+    raise AssertionError(f"{call[0]} takes more than 5,000 calls")
+
+
+def _at(report: Any, part: str) -> Any:
+    for key in part.split(".") if part not in report else [part]:
+        report = report[key]
+    return report
+
+
+_ODD_KEYS = ("line\nbreak\x00", "ends in a blank ", 'quo"te\\', "z" * 3000, "a.b", "#1", "")
+
+
+class TestEveryWrittenCallReturnsWhatItNames:
+    @pytest.mark.parametrize(
+        ("name", "value"),
+        [
+            ("console", "".join(f"{n:07d} " for n in range(180_000))),
+            ("console", "plain " * 60_000 + "\x01\u202e" * 60_000),
+            ("own", {f"key{n}": n for n in range(20_000)}),
+            ("own", {f"key{n}": {"text": "t" * (n % 900)} for n in range(3_000)}),
+            ("rows", [{"kind": "same", "n": n} for n in range(200_000)]),
+            ("rows", [{"n": n, "text": "x" * (n * n % 5000)} for n in range(800)]),
+        ],
+        ids=["text", "text-escaped", "block", "block-uneven", "rows-many", "rows-uneven"],
+    )
+    def test_a_part_of_the_report_is_read_to_its_last_character(
+        self, name: str, value: Any
+    ) -> None:
+        report = _report(**{name: value})
+        document = json.loads(short_form(report, None, READING_CHARS).text)
+        (part,) = document[SHORT_FORM_KEY]["parts"]
+        (call,) = _CALL.finditer(part["read"])
+        assert _followed(report, call, 50_000) == value
+        # About one answer's worth at a time, whatever the part is made of.
+        pages = len(compact(value)) / 50_000
+        assert len(value) / int(call[2]) <= 5 * pages + 1
+
+    def test_a_block_and_a_text_asked_whole_are_answered_as_before(self) -> None:
+        report = _report(console="text")
+        assert sandbox_report_section(report, "console") == {"section": "console", "value": "text"}
+        assert sandbox_report_section(report, "behavior") == {
+            "section": "behavior",
+            "value": report["behavior"],
+        }
+
+    @pytest.mark.parametrize("size", [600, 3_800, 70_000])
+    @pytest.mark.parametrize("kind", ["rows", "text", "block"])
+    def test_every_one_of_three_hundred_parts_is_read(self, size: int, kind: str) -> None:
+        made: dict[str, Any] = {
+            "rows": ["w" * 60] * (size // 63),
+            "text": "w" * size,
+            "block": {f"k{n}": "w" * 50 for n in range(size // 60)},
+        }
+        keys = [*_ODD_KEYS, *(f"block{n}" for n in range(293))]
+        report = _report(**{key: made[kind] for key in keys})
+        head = json.loads(short_form(report, None, READING_CHARS).text)
+        body, head = head, head[SHORT_FORM_KEY]
+        read = {key for key in report if key in body and not str(body[key]).startswith("[not wh")}
+        for part in head["parts"]:
+            call = next(_CALL.finditer(part["read"]))
+            assert _followed(report, call, 50_000) == made[kind]
+            read.add(sandbox_report_section(report, json.loads(call[1]), 0, 1)["section"])
+        others = head["also_not_shown"]
+        for place, limit in others["names"].items():
+            if place == "…":
+                continue
+            call = _CALL.fullmatch(
+                f"sandbox_report_section(section={json.dumps(place)}, offset=0, limit={limit})"
+            )
+            assert call and _followed(report, call, 50_000) == made[kind]
+            read.add(sandbox_report_section(report, place, 0, 1)["section"])
+        unnamed = others["not_named"]
+        assert f"; {unnamed['parts']:,} more are left out" in head["statement"]
+        (said,) = unnamed["read"]
+        written = said.partition("), <n>")[0] + ")"
+        for n in range(len(report)):
+            call = _CALL.fullmatch(written.replace("<n>", str(n)))
+            assert call
+            if list(report)[n] in keys:
+                assert _followed(report, call, 50_000) == made[kind]
+        missing = [key for key in report if key not in read and len(key) < 1000]
+        assert unnamed["parts"] - 1 <= len(missing) <= unnamed["parts"]
+
+    def test_a_key_no_call_can_write_is_read_by_its_position(self) -> None:
+        rows = [{"text": "r" * 90, "n": n} for n in range(3_000)]
+        report = _report(channels={key: [*rows, key] for key in _ODD_KEYS})
+        report["channels.a.b"] = "hides the channel of that place"
+        head = json.loads(short_form(report, None, READING_CHARS).text)[SHORT_FORM_KEY]
+        assert len(head["parts"]) == len(_ODD_KEYS)
+        found = [_followed(report, next(_CALL.finditer(p["read"])), 50_000) for p in head["parts"]]
+        assert sorted(rows_[-1] for rows_ in found) == sorted(_ODD_KEYS)
+        assert all(rows_[:-1] == rows for rows_ in found)
+
+    def test_a_row_longer_than_an_answer_is_named_by_its_place(self) -> None:
+        rows: list[Any] = [{"n": n, "text": "short"} for n in range(5_000)]
+        rows[70] = {"n": 70, "deep": {"own key": ["a", "y" * 400_000 + "end"]}}
+        report = _report(rows=rows)
+        (part,) = json.loads(short_form(report, None, READING_CHARS).text)[SHORT_FORM_KEY]["parts"]
+        whole, longest = _CALL.finditer(part["read"])
+        assert int(whole[2]) > 500
+        assert json.loads(longest[1]) == "rows.70.deep.own key.1"
+        assert _followed(report, longest, 50_000) == "y" * 400_000 + "end"
+
+    def test_a_smaller_answer_is_asked_for_where_the_window_holds_no_more(self) -> None:
+        report = _large()
+        written = short_form(report, None, READING_CHARS, 8_000)
+        (part,) = json.loads(written.text)[SHORT_FORM_KEY]["parts"]
+        call = next(_CALL.finditer(part["read"]))
+        assert _followed(report, call, 8_000) == report["dropped"]
+        assert 5 < int(call[2]) < 30
+
+    @pytest.mark.parametrize("window", [32_000, 128_000, 1_000_000])
+    def test_a_page_reaches_the_agent_whole_on_every_window(self, window: int) -> None:
+        rows = [{"kind": "same", "text": f"{n} " * 9, "n": n} for n in range(9_000)]
+        report = _report(rows=rows)
+        container = _container(report, window=window)
+        budget = container.get_context_budget()
+        held = budget.snapshot()
+        (part,) = json.loads(_handed(container)[-1])[SHORT_FORM_KEY]["parts"]
+        assert budget.snapshot() == held, "writing the call reserved room for an answer"
+        (call,) = _CALL.finditer(part["read"])
+        limit = int(call[2])
+        for offset in (0, 9_000 // limit // 2 * limit):
+            again = _container(report, window=window)
+            tools = {tool.name: tool for tool in resolve_agent("reader", again).tools}
+            answer = tools["sandbox_report_section"].invoke(
+                {"section": json.loads(call[1]), "offset": offset, "limit": limit}
+            )
+            answer = json.loads(answer) if isinstance(answer, str) else answer
+            assert answer["rows"] == rows[offset : offset + limit]
+
+    def test_calls_smaller_than_their_processes_are_never_left_out_without_a_word(self) -> None:
+        report = _report(**_processes(1000))
+        for row in report["behavior"]["processes"]:
+            row["command_line"] = row["command_line"] + " " + "p" * 300
+        text = short_form(report, None, READING_CHARS).text
+        parts = {part["part"] for part in json.loads(text)[SHORT_FORM_KEY]["parts"]}
+        assert parts == {"behavior.processes", "behavior.processes.calls"}
+
+    def test_a_field_that_is_not_counted_is_named(self) -> None:
+        rows = [
+            {"free": f"text {n}", **{f"field{k}": f"v{n % 3}" for k in range(20)}}
+            for n in range(3_000)
+        ]
+        head = json.loads(short_form(_report(rows=rows), None, READING_CHARS).text)
+        (part,) = head[SHORT_FORM_KEY]["parts"]
+        assert set(part["counted"]) == {f"field{k}" for k in range(12)}
+        assert part["fields_not_counted"] == ["free", *(f"field{k}" for k in range(12, 20))]
+
+
+class TestWhoReadsTheSandbox:
+    """One answer to whether an agent reads the job's report, before it is built and after."""
+
+    @staticmethod
+    def _asked(container: Any, tools: list[Any] | None = None) -> bool:
+        from malspark.pipeline.detonations import reads_the_sandbox
+
+        if tools is not None:
+            container._agent_cache["reader"] = SimpleNamespace(tools=tools)
+        return reads_the_sandbox(container, "reader")
+
+    @pytest.mark.parametrize("large", [True, False])
+    def test_a_generic_agent_reads_it_where_it_is_handed_the_short_form(self, large: bool) -> None:
+        container = _container(_large() if large else _report())
+        assert self._asked(container) is large
+        assert self._asked(container, resolve_agent("reader", container).tools) is large
+
+    @pytest.mark.parametrize("report", [None, _report()])
+    def test_the_network_analyst_reads_it_where_a_sandbox_made_one(self, report: Any) -> None:
+        container = _container(report, agent={"role": "network", "prompt": ""})
+        assert self._asked(container) is (report is not None)
+        agent = container.get_agent("reader")
+        assert self._asked(container, agent._sandbox_items_tool()) is (report is not None)
+
+    def test_a_static_analyst_of_the_whole_report_attaches_the_tools(self) -> None:
+        over = {"role": "static", "prompt": "", "data_sources": ["sandbox.full"]}
+        container = _container(_large(), agent=over)
+        assert self._asked(container)
+        agent = container.get_agent("reader")
+        assert "sandbox_items" in {tool.name for tool in agent._short_report_tools()}
+        small = _container(_report(), agent=over)
+        assert not self._asked(small)
+        assert small.get_agent("reader")._short_report_tools() == []
+
+    def test_a_profile_that_withholds_the_tools_leaves_no_reader(self) -> None:
+        for role in ("generic", "network"):
+            container = _container(
+                _large(),
+                agent={"role": role, "prompt": "Read." if role == "generic" else ""},
+                profile={"exclude_sandbox_tools": True},
+            )
+            assert not self._asked(container)
 
 
 def _snapshot() -> dict[str, Any]:

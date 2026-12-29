@@ -3718,15 +3718,18 @@ A short form takes at most 100,000 characters, or your number:
   directories and how the names end, and the smallest and largest size.
 - Rows unlike the others come first, then the first rows of those alike, without
   their digests other than the SHA-256. The rows not shown are counted, and each
-  part names the calls that return them.
+  part names the calls that return them, about one answer's text at a time.
+- Where very many parts do not fit, the largest are described, more are named, and
+  the rest are counted with the call that reads each by its position.
 
 The agent then holds the job's sandbox tools (`sandbox_items`,
 `sandbox_report_section` and the views), also where its definition does not ask
-for them. A profile with `exclude_sandbox_tools` hands the report whole. The run
-summary records per agent how long the report was, how much was handed and which
-parts were shortened (`truncation.sandbox_document`), and the report's
-methodology says so. For a small window the short form is split into chunks as
-any input is.
+for them. It then reads the sandbox like any analyst that holds these tools: a
+further detonation gives it a further turn. A profile with
+`exclude_sandbox_tools` hands the report whole. The run summary records per agent
+how long the report was, how much was handed and which parts were shortened
+(`truncation.sandbox_document`), and the report's methodology says so. For a
+small window the short form is split into chunks as any input is.
 
 Where a source is cut when it does not fit one chunk is declared per source in
 `agents.definitions.<key>.chunk_boundary`, a map from a source in `data_sources`

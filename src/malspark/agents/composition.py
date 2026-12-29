@@ -1116,6 +1116,26 @@ def holds_sandbox_tools(container: Any, definition: AgentDefinition | None) -> b
     return handed_short(container, definition) is not None
 
 
+def reads_the_report(container: Any, definition: AgentDefinition | None) -> bool:
+    """Whether the agent of ``definition`` holds a tool that reads the job's sandbox report.
+
+    The answer its tools give once it is built, known before: the sandbox
+    tools (:func:`holds_sandbox_tools`), or the item query the network
+    analyst's class adds where a sandbox produced a report
+    (``BaseAnalyst._sandbox_items_tool``).
+    """
+    if holds_sandbox_tools(container, definition):
+        return True
+    if definition is None or definition.role != "network":
+        return False
+    from malspark.pipeline.sandbox_status import observed_report
+    from malspark.providers.sandbox_tools import _report_of
+
+    if active_profile(container.config).exclude_sandbox_tools:
+        return False
+    return observed_report(_report_of(container)) is not None
+
+
 def _sandbox_tools(container: Any, definition: AgentDefinition, key: str = "") -> list[Any]:
     """The job's sandbox-report tools, for a definition that asked for them.
 

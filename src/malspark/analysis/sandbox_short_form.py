@@ -32,6 +32,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from itertools import islice
 from typing import Any
 
 from malspark.analysis.sandbox_sections import (
@@ -44,12 +45,26 @@ from malspark.analysis.sandbox_sections import (
 from malspark.core.safe_json import dumps
 from malspark.schemas.sandbox_document import CONTAINERS, PROCESS_ID_KEYS, place_path
 
-__all__ = ["SECTION_TOOL", "SHORT_FORM_KEY", "ShortForm", "compact", "short_form"]
+__all__ = [
+    "ANSWER_CHARS",
+    "SECTION_TOOL",
+    "SHORT_FORM_KEY",
+    "ShortForm",
+    "compact",
+    "part_path",
+    "short_form",
+]
 
 # The tool that reads any part of the report by its place, a page at a time.
 SECTION_TOOL = "sandbox_report_section"
 # The key the shortened parts are described under, first in the document.
 SHORT_FORM_KEY = "short_form"
+# The text a written call asks for at a time, where the job's answers may be that long.
+ANSWER_CHARS = 50_000
+# What an answer holds beside the text asked for.
+_ANSWER_FRAME = 400
+# How deep the longest value of a part is followed to name the call that reads it.
+_LONGEST_DEPTH = 20
 # The share of the room the parts kept whole may take; the rest is for the
 # parts that are not.
 KEPT_SHARE = 2 / 3
@@ -115,10 +130,96 @@ class _Leaf:
     # The rows the section reads of it and the number of items before them.
     rows: Sequence[Any] | None = None
     before: int = 0
+    # The value as the report holds it, and so as a call returns it.
+    held: Any = None
 
     @property
     def name(self) -> str:
         return ".".join(self.path)
+
+
+# -- places --------------------------------------------------------------
+
+# The longest place read: a place is a few names, and a longer text is none.
+_PLACE_CHARS = 1_000
+# A step into a block by the position of its key, for a key no call can write.
+_POSITION = re.compile(r"#([0-9]{1,40})", re.ASCII)
+
+
+def part_path(report: Mapping[str, Any], name: str) -> tuple[Any, ...] | None:
+    """The keys and list positions the place ``name`` leads through, or ``None`` for no part.
+
+    A name of the report itself comes first. Inside, a key may itself hold
+    dots, so the longest key that matches is taken at each step. The step into
+    a list is a position in digits; ``#<n>`` is the ``n``-th key of a block,
+    counted from 0, where no key has that name.
+    """
+    if name in report:
+        return (name,)
+    if len(name) > _PLACE_CHARS or not ("." in name or name.startswith("#")):
+        return None
+    node: Any = report
+    words = name.split(".")
+    path: list[Any] = []
+    at = 0
+    while at < len(words):
+        position = _POSITION.fullmatch(words[at])
+        if isinstance(node, Mapping):
+            for end in range(len(words), at, -1):
+                key = ".".join(words[at:end])
+                if key in node:
+                    break
+            else:
+                if position is None or int(position[1]) >= len(node):
+                    return None
+                key, end = next(islice(node, int(position[1]), None)), at + 1
+            node, at = node[key], end
+            path.append(key)
+        elif isinstance(node, list) and words[at].isascii() and words[at].isdigit():
+            row = int(words[at]) if len(words[at]) <= 40 else len(node)
+            if row >= len(node):
+                return None
+            node, at = node[row], at + 1
+            path.append(row)
+        else:
+            return None
+    return tuple(path)
+
+
+def _address(report: Mapping[str, Any], path: tuple[Any, ...]) -> str:
+    """The place a call names the part at ``path`` by, read back to be that very part.
+
+    Its keys joined by dots; a key too long or not plain text (a control
+    character, a quote, a blank at its end), or one another part's name
+    hides, by its position.
+    """
+    plain = ".".join(str(step) for step in path)
+    if _plain(plain) and part_path(report, plain) == path:
+        return plain
+    steps: list[tuple[str, int | None]] = []
+    node: Any = report
+    for step in path:
+        inside = isinstance(node, Mapping)
+        steps.append((str(step), list(node).index(step) if inside else None))
+        node = node[step]
+    for width in range(1, 40):
+        for mixed in (True, False):
+            name = ".".join(
+                key if at is None or (mixed and _plain(key)) else f"#{at:0{width}d}"
+                for key, at in steps
+            )
+            if part_path(report, name) == path:
+                return name
+    return plain
+
+
+def _plain(name: str) -> bool:
+    return (
+        0 < len(name) <= 2 * _VALUE_CHARS
+        and name.isprintable()
+        and name == name.strip()
+        and not {'"', "\\"} & set(name)
+    )
 
 
 # -- the parts -----------------------------------------------------------
@@ -157,7 +258,8 @@ def _read(report: Mapping[str, Any], sections: Sections) -> list[_Leaf]:
             path = f"channels.{part.kind}" if name == "channels" else part.path
             read[path] = (name, part.rows, section.starts[index])
     leaves: list[_Leaf] = []
-    for path, value in _leaves(report):
+    for path, held in _leaves(report):
+        value = held
         section_name, rows, before = read.get(".".join(path), ("", None, 0))
         if path == _PROCESSES and nested and isinstance(value, list):
             # A process's calls are the api_calls section's rows, a part of their own.
@@ -166,7 +268,7 @@ def _read(report: Mapping[str, Any], sections: Sections) -> list[_Leaf]:
         if rows is None and isinstance(value, list):
             rows = value
         size = len(compact(value)) + sum(len(key) for key in path[-1:]) + 4
-        leaves.append(_Leaf(path, value, size, section_name, rows, before))
+        leaves.append(_Leaf(path, value, size, section_name, rows, before, held))
     if nested:
         size = len(compact(nested))
         leaves.append(_Leaf((*_PROCESSES, "calls"), None, size, "api_calls", nested))
@@ -369,6 +471,8 @@ class _Counted:
                 if name.lower() != _KEPT_DIGEST:
                     self.fields.setdefault(name, _Field()).add(value)
         self.said: dict[str, Any] = {}
+        # The fields nothing is counted of: too many fields, or values that do not repeat.
+        self.not_counted: list[str] = []
         # Each field that tells rows apart, and the paths' roots and endings.
         self.telling: dict[str, Counter[Any]] = {}
         self.path_fields = [
@@ -376,7 +480,9 @@ class _Counted:
         ][:2]
         for name, held in self.fields.items():
             if len(self.said) >= _FIELDS_COUNTED:
-                break
+                # Named beside the counts, so no field is missing without a word.
+                self.not_counted.append(name)
+                continue
             if name in self.path_fields:
                 self._paths(name)
                 continue
@@ -389,6 +495,8 @@ class _Counted:
                     self.telling[name] = held.values
             elif measured and held.held > 1:
                 self.said[name] = f"{held.least:,} to {held.most:,}"
+            else:
+                self.not_counted.append(name)
 
     def _paths(self, name: str) -> None:
         """The field's paths by directory and by how the names end."""
@@ -493,7 +601,53 @@ def _ids_said(leaf: _Leaf, sections: Sections) -> str:
     return f"{section.prefix}:{first} to {section.prefix}:{last}"
 
 
-def _calls_said(leaf: _Leaf, sections: Sections) -> str:
+def _costs(value: Any) -> list[int]:
+    """The characters each row of a list, or each entry of a block, takes in an answer."""
+    if isinstance(value, Mapping):
+        return [len(compact(str(key))) + len(compact(held)) + 2 for key, held in value.items()]
+    return [len(compact(row)) + 1 for row in value] if isinstance(value, list) else []
+
+
+def _limit(value: Any, costs: Sequence[int], page: int) -> int:
+    """How many rows, entries or characters a call: no page of so many is longer than ``page``.
+
+    A row that alone is longer, read by its place, counts as a little over half
+    a page: no two share one, and one such row does not make every page small.
+    """
+    if isinstance(value, str):
+        count, whole = len(value), len(compact(value)) - 2
+    else:
+        costs = [cost if cost <= page else page // 2 + 1 for cost in costs]
+        count, whole = len(costs), sum(costs)
+    if whole <= page:
+        return max(1, count)
+    limit = max(1, count * page // whole)
+    for tried in range(64):
+        if limit == 1:
+            break
+        # Written with two digits that count, a number as a person gives it.
+        unit = 10 ** max(0, len(str(limit)) - 2)
+        limit = limit // unit * unit
+        starts = range(0, count, limit)
+        if isinstance(value, str):
+            longest = max(len(compact(value[at : at + limit])) - 2 for at in starts)
+        else:
+            longest = max(sum(costs[at : at + limit]) for at in starts)
+        if longest <= page:
+            break
+        # Down by what the longest page is over; by half where that does not settle it.
+        limit = max(1, limit * page // longest if tried < 4 else limit // 2)
+    return limit
+
+
+def _section_call(address: str, value: Any, costs: Sequence[int], page: int) -> str:
+    """The call that reads the part at ``address``, one answer's worth at a time."""
+    paged = isinstance(value, str | list | Mapping)
+    said = f", offset=0, limit={_limit(value, costs, page)}" if paged else ""
+    return f"{SECTION_TOOL}(section={compact(address)}{said})"
+
+
+def _calls_said(report: Mapping[str, Any], leaf: _Leaf, sections: Sections, page: int) -> str:
     """The calls that return the part's rows whole, as an agent writes them."""
     said: list[str] = []
     if leaf.section:
@@ -505,10 +659,22 @@ def _calls_said(leaf: _Leaf, sections: Sections) -> str:
         if names_processes(leaf.section):
             filters += " or pid=<pid>"
         said.append(f'{ITEMS_TOOL}(section="{leaf.section}", {filters})')
-    if leaf.path != (*_PROCESSES, "calls"):
-        name = leaf.name
-        quoted = compact(name) if len(name) <= 2 * _VALUE_CHARS else '"<the part\'s name>"'
-        said.append(f"{SECTION_TOOL}(section={quoted}, offset=0, limit=100)")
+    if leaf.path == (*_PROCESSES, "calls"):
+        return "; ".join(said)
+    path: tuple[Any, ...] = leaf.path
+    value, costs = leaf.held, _costs(leaf.held)
+    said.append(_section_call(_address(report, path), value, costs, page))
+    if costs and max(costs) > page:
+        what = "row" if isinstance(value, list) else "entry"
+        for _ in range(_LONGEST_DEPTH):
+            if not costs or max(costs) <= page:
+                break
+            at = costs.index(max(costs))
+            step = at if isinstance(value, list) else next(islice(value, at, None))
+            path, value = (*path, step), value[step]
+            costs = _costs(value)
+        longest = _section_call(_address(report, path), value, costs, page)
+        said.append(f"what is longer than one answer in a {what}, by its place: {longest}")
     return "; ".join(said)
 
 
@@ -529,7 +695,12 @@ def _shown_rows(
     rows = leaf.rows or ()
     groups = counted.groups()
     order = [index for group in groups for index in group[:_FIRST_OF_A_GROUP]]
-    order += [index for group in groups for index in group[_FIRST_OF_A_GROUP:]]
+    later = (
+        (turn, place, index)
+        for place, group in enumerate(groups)
+        for turn, index in enumerate(group[_FIRST_OF_A_GROUP:])
+    )
+    order += [index for _turn, _place, index in sorted(later)]
     # One long row never takes the place of the others.
     widest = room // max(1, min(len(rows), _ROWS_AT_LEAST))
     shown: list[dict[str, Any]] = []
@@ -552,7 +723,9 @@ def _shown_rows(
     return shown, left_out
 
 
-def _described(leaf: _Leaf, sections: Sections, room: int) -> dict[str, Any]:
+def _described(
+    report: Mapping[str, Any], leaf: _Leaf, sections: Sections, room: int, page: int
+) -> dict[str, Any]:
     """One shortened part: its size, its counts, the rows shown and the calls for the rest."""
     said: dict[str, Any] = {"part": _fitted(leaf.name, 2 * _VALUE_CHARS)}
     if leaf.section:
@@ -560,17 +733,19 @@ def _described(leaf: _Leaf, sections: Sections, room: int) -> dict[str, Any]:
     rows = leaf.rows
     if rows is None:
         said["characters"] = leaf.size
-        said["read"] = _calls_said(leaf, sections)
+        said["read"] = _calls_said(report, leaf, sections, page)
         said["value"] = _fitted(leaf.value, room - len(compact(said)) - 20)
         return said
     said["rows"] = len(rows)
     said["characters"] = leaf.size
     if leaf.section:
         said["items"] = _ids_said(leaf, sections)
-    said["read"] = _calls_said(leaf, sections)
+    said["read"] = _calls_said(report, leaf, sections, page)
     counted = _Counted(rows)
     if counted.said and len(rows) > 1:
         said["counted"] = _fitted(counted.said, max(room // 3, 2 * _LEAST_CHARS))
+    if counted.not_counted and len(rows) > 1:
+        said["fields_not_counted"] = _fitted(counted.not_counted, max(room // 12, _LEAST_CHARS))
     left = room - len(compact(said)) - 160
     shown, left_out = _shown_rows(leaf, sections, counted, left)
     said["rows_not_shown"] = len(rows) - len(shown)
@@ -584,10 +759,14 @@ def _described(leaf: _Leaf, sections: Sections, room: int) -> dict[str, Any]:
 
 _STATEMENT = (
     "The job's sandbox report is {whole:,} characters long, and this is its short form. "
-    "Every part of it stands whole below except those listed here. Of each of these, `counted` "
-    "says what its rows hold, `rows_shown` gives rows unlike the others first and then the first "
-    "of those alike, and `rows_not_shown` counts the rest. `read` names the calls that return "
-    "any row whole; a claim about a row that is not shown is made from such a call."
+    "Every part of it stands whole below except those listed here{unnamed}. Of each of these, "
+    "`counted` says what its rows hold, `rows_shown` gives rows unlike the others first and then "
+    "the first of those alike, and `rows_not_shown` counts the rest. `read` names the calls that "
+    "return any row whole; a claim about a row that is not shown is made from such a call."
+)
+_UNNAMED = (
+    "; {count:,} more are left out and only counted in `also_not_shown`, whose `not_named` says "
+    "how each is read by its position"
 )
 _REPLACED = "[not whole here: see `{key}`]"
 
@@ -601,7 +780,71 @@ def _kept(leaves: list[_Leaf], room: int) -> set[int]:
         if left < 0:
             break
         kept.add(index)
+    # The calls stand in the rows of their processes: whole only where those are.
+    at = {leaves[index].path for index in kept}
+    if _PROCESSES not in at:
+        kept -= {one for one in kept if leaves[one].path == (*_PROCESSES, "calls")}
     return kept
+
+
+def _others_said(
+    report: Mapping[str, Any], others: list[_Leaf], room: int, page: int
+) -> tuple[dict[str, Any], int]:
+    """The parts named together, each with its call's limit, and how many are only counted."""
+    limits: dict[str, int] = {}
+    for leaf in others[-_PARTS_NAMED:][::-1]:
+        address = _address(report, leaf.path)
+        limits[address] = _limit(leaf.held, _costs(leaf.held), page)
+    names = _fitted(limits, room)
+    named = sum(1 for key in names if key in limits) if isinstance(names, Mapping) else 0
+    said: dict[str, Any] = {
+        "parts": len(others),
+        "characters": sum(leaf.size for leaf in others),
+        "names": names,
+        "read": f'{SECTION_TOOL}(section="<name>", offset=0, limit=<the number beside the name>)',
+    }
+    if named == len(others):
+        return said, 0
+    shown = set(names) if isinstance(names, Mapping) else set()
+    left = [
+        leaf
+        for place, leaf in enumerate(others)
+        if place < len(others) - _PARTS_NAMED or _address(report, leaf.path) not in shown
+    ]
+    said["not_named"] = {
+        "parts": len(left),
+        "read": [
+            _by_position(report, inside, [one for one in left if one.path[:-1] == inside], page)
+            for inside in dict.fromkeys(leaf.path[:-1] for leaf in left)
+        ],
+    }
+    return said, len(left)
+
+
+def _by_position(
+    report: Mapping[str, Any], inside: tuple[str, ...], left: list[_Leaf], page: int
+) -> str:
+    """The call that reads each part of the block ``inside`` by the position of its key."""
+    node: Any = report
+    for key in inside:
+        node = node[key]
+    # More zeros than a key of that very form has, so the position is never a key.
+    forms = (re.fullmatch(r"#(0*)[0-9]+", str(key)) for key in node)
+    zeros = "0" * max((len(form[1]) + 1 for form in forms if form), default=0)
+    name = ".".join((*inside, f"#{zeros}<n>"))
+    long = [leaf.held for leaf in left if leaf.size > page]
+    rows = [_limit(held, _costs(held), page) for held in long if not isinstance(held, str)]
+    texts = [_limit(held, (), page) for held in long if isinstance(held, str)]
+    paged = ""
+    if rows:
+        paged = f", offset=0, limit={min(rows)}"
+    elif texts:
+        paged = f", offset=0, limit={min(texts)}"
+    more = f"; limit={min(texts)} for a text" if rows and texts else ""
+    return (
+        f'{SECTION_TOOL}(section="{name}"{paged}), <n> from 0 to {len(node) - 1} '
+        f"in the order of the report{more}"
+    )
 
 
 def _skeleton(
@@ -635,15 +878,24 @@ _OPENED = frozenset({*(path for path in CONTAINERS if path), ("channels",), ("ex
 
 
 def short_form(
-    report: Mapping[str, Any], normalised_by: Sequence[str] | None, room: int
+    report: Mapping[str, Any],
+    normalised_by: Sequence[str] | None,
+    room: int,
+    answer: int = ANSWER_CHARS,
 ) -> ShortForm:
-    """``report`` within ``room`` characters: the small parts whole, the others described."""
+    """``report`` within ``room`` characters: the small parts whole, the others described.
+
+    A call it writes asks for ``answer`` characters at a time at most.
+    """
+    page = max(_LEAST_CHARS, answer - _ANSWER_FRAME)
     whole = len(compact(report))
     sections = Sections(report, normalised_by)
     leaves = _read(report, sections)
     kept = _kept(leaves, room)
+    # The calls have no place of their own, so they are always described, never only named.
     cut = sorted(
-        (leaf for index, leaf in enumerate(leaves) if index not in kept), key=lambda leaf: leaf.size
+        (leaf for index, leaf in enumerate(leaves) if index not in kept),
+        key=lambda leaf: (leaf.path == (*_PROCESSES, "calls"), leaf.size),
     )
     described, others = cut[-_PARTS_DESCRIBED:], cut[:-_PARTS_DESCRIBED]
     key = SHORT_FORM_KEY
@@ -661,17 +913,16 @@ def short_form(
     for _ in range(3):
         left = max(0, room - base - over)
         parts: list[dict[str, Any]] = []
-        head: dict[str, Any] = {"statement": _STATEMENT.format(whole=whole)}
+        head: dict[str, Any] = {"statement": ""}
+        unnamed = 0
         if others:
-            head["also_not_shown"] = {
-                "parts": len(others),
-                "characters": sum(leaf.size for leaf in others),
-                "names": _fitted([leaf.name for leaf in others[-_PARTS_NAMED:]], left // 6),
-                "read": f'{SECTION_TOOL}(section="<name>", offset=0, limit=100)',
-            }
+            head["also_not_shown"], unnamed = _others_said(report, others, left // 6, page)
             left -= len(compact(head["also_not_shown"]))
+        head["statement"] = _STATEMENT.format(
+            whole=whole, unnamed=_UNNAMED.format(count=unnamed) if unnamed else ""
+        )
         for place, leaf in enumerate(described):
-            one = _described(leaf, sections, max(0, left // (len(described) - place)))
+            one = _described(report, leaf, sections, max(0, left // (len(described) - place)), page)
             left -= len(compact(one)) + 1
             parts.append(one)
         # The largest part first: it is what the reader is missing most of.
