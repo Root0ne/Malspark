@@ -96,6 +96,16 @@ _DECLINED_LINE = re.compile(
     r"[ \t.:,*_`|–—-]*(?P<reason>.*)$"
 )
 _RANGE = re.compile(r"(" + _ID + r")(?:[ \t]*(?:to|-|–)[ \t]*(" + _ID + r"))?")
+# A line that speaks of one item in other words than a decline.
+_LETTERED_LINE = re.compile(
+    r"^"
+    + LINE_PREFIX
+    + r"(?:\|[ \t*_`]{0,4})?(?:(?i:items?)[ \t]+)?(?P<item>"
+    + _ID
+    + r")"
+    + _PLACE
+    + r"[ \t*_`]{0,4}[.:)\]|–—-][ \t.:)\]*_`|–—-]{0,6}(?P<said>\S.*)$"
+)
 _LETTERED_CLAIM = re.compile(
     r"^" + LINE_PREFIX + _ID + _PLACE + r"[.:)][ \t*_]*(?=[ \t>*_#]*CLAIM\b)", re.MULTILINE
 )
@@ -266,6 +276,18 @@ def declined_in(text: str, items: Iterable[str]) -> tuple[str, dict[str, str]]:
     return _LETTERED_CLAIM.sub("", "".join(left)), reasons
 
 
+def said_of(text: str, items: Iterable[str]) -> dict[str, str]:
+    """What ``text``, the declining lines taken out, says beside the letter of each of ``items``."""
+    known = {_numbered(item): item for item in items}
+    out: dict[str, str] = {}
+    for line in text.splitlines():
+        found = _LETTERED_LINE.match(line)
+        item = known.get(_numbered(found.group("item"))) if found is not None else None
+        if found is not None and item is not None:
+            out.setdefault(item, safe_finding_value(found.group("said").rstrip(" \t|*_")))
+    return out
+
+
 class LooksTurn:
     """The list's part of one validation turn. A failure asks nothing and costs no answer."""
 
@@ -291,6 +313,8 @@ class LooksTurn:
         self._entries, self._pack = entries, pack
         self._logger, self._name = logger, name
         self._reasons: dict[str, str] = {}
+        # What an answer said beside an item's letter without a claim or a decline.
+        self._words: dict[str, str] = {}
         self._answers: list[str] = []
         self._put = False
         self._asked_values: list[Dropped] = []
@@ -410,6 +434,7 @@ class LooksTurn:
         if OPEN_LOOKS_CODE in codes:
             self._put = True
             state.asked += 1
+            state.not_run = ""
             state.known |= self.looks.seen
             state.put |= {
                 item.look.key for item in self.looks.items if item.look.kind in (TEXTS, SANDBOX)
@@ -430,8 +455,9 @@ class LooksTurn:
     def read_answer(self, text: str) -> tuple[str, bool]:
         """An answer's text without the lines that decline, and whether it answers without a claim.
 
-        It does where a line declines an item, and where the list was all the turn asked about
-        and the text begins no claim and cites no entry: nothing to add is an answer to an offer.
+        It does where a line declines an item, and where the list was all the turn asked about:
+        nothing to add is an answer to an offer. An answer that begins a claim or cites an entry
+        beside that states something, so it is read as every other answer is.
         """
         # Read for what it withdraws, whatever the turn asked about.
         self._answers.append(text)
@@ -441,8 +467,9 @@ class LooksTurn:
         items += [f"V{n}" for n in range(1, len(self._asked_values) + 1)]
         left, reasons = declined_in(text, items)
         self._reasons.update(reasons)
-        nothing = self._alone and not begins_a_claim(left) and not ENTRY_ID_RE.search(left)
-        return left, bool(reasons) or nothing
+        self._words.update(said_of(left, items))
+        states = begins_a_claim(left) or ENTRY_ID_RE.search(left) is not None
+        return left, (bool(reasons) or self._alone) and not states
 
     def settle(self, kept: Any) -> dict[str, Any]:
         """The record once the turn has settled on ``kept``; ``{}`` where there is nothing."""
@@ -472,12 +499,14 @@ class LooksTurn:
                 outcome = CLAIMED if states.value(dropped.value) else OPEN
                 if outcome == OPEN and reason:
                     outcome = DECLINED
+                words = self._words.get(f"V{number}", "") if outcome == OPEN else ""
                 state.values.append(
                     {
                         "value": quoted(dropped.written),
                         "entry": dropped.entry,
                         "outcome": outcome,
                         **({"reason": reason} if outcome == DECLINED else {}),
+                        **({"said": words} if words else {}),
                     }
                 )
             self._asked_values = []
@@ -517,7 +546,10 @@ class LooksTurn:
             row["reason"] = self._reasons[item.letter]
         if closed:
             return {**row, "outcome": how, "closed": len(closed)}
-        return {**row, "outcome": DECLINED if "reason" in row else OPEN}
+        if "reason" in row:
+            return {**row, "outcome": DECLINED}
+        words = self._words.get(item.letter)
+        return {**row, "outcome": OPEN, **({"said": words} if words else {})}
 
     def record(self) -> dict[str, Any]:
         """What the job holds of the list and of the dropped values, or ``{}`` for nothing."""

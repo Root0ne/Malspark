@@ -158,7 +158,8 @@ def _outcome(row: Mapping[str, Any]) -> str:
     if _partly(row):
         done = "stated by a claim" if row.get("kind") in ("texts", "sandbox") else "opened"
         return f": {row['closed']} of {row['count']} {done}{reason}"
-    return f": {row.get('outcome') or 'open'}{reason}"
+    said = f", said of it without a claim: {row['said']}" if row.get("said") else ""
+    return f": {row.get('outcome') or 'open'}{reason}{said}"
 
 
 def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
@@ -196,7 +197,7 @@ def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
                 )
             )
         if record.get("not_run"):
-            lines.append(_item(f"Not asked: {_inline_safe(record['not_run'])}."))
+            lines.append(_item(f"Not put at its last turn: {_inline_safe(record['not_run'])}."))
         if left := _count_of(record, "not_put"):
             lines.append(_item(f"{left} item(s) open at its last turn were not put to it."))
         lines.extend(

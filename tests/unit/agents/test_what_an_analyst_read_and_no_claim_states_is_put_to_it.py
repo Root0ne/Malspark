@@ -826,6 +826,74 @@ class TestWhatAnAnswerSays:
 
         assert len(analyst.sent) == 2
 
+    @pytest.mark.parametrize(
+        "claim",
+        [
+            f"CLAIM B: It refuses with '{OPTION}'.\nEVIDENCE: [ev_0003]\nCONFIDENCE: 0.8\n---\n",
+            f"It refuses with '{OPTION}'.\nEVIDENCE: [ev_0003]\nCONFIDENCE: 0.8\n",
+            f"B: It refuses with '{OPTION}' [ev_0003].\n",
+        ],
+    )
+    @pytest.mark.parametrize("before", [True, False])
+    def test_a_claim_the_reader_does_not_read_is_asked_for_beside_a_decline_too(
+        self, claim: str, before: bool
+    ) -> None:
+        decline = "A: declined: help text\n"
+        analyst = _Analyst([decline + claim if before else claim + decline, FIRST + CLOSING], OWN)
+
+        kept = analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 2
+        assert any(OPTION in c.claim for c in kept.claims)
+
+    def test_a_claim_that_is_read_beside_a_decline_needs_no_second_answer(self) -> None:
+        said = _block(3, f"It refuses with '{OPTION}'.")
+        analyst = _Analyst([f"{said}A: declined: help text\n"], OWN)
+
+        kept = analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 1 and len(kept.claims) == 3
+        assert analyst.outcomes() == {"A": "declined", "B": "a claim states it"}
+
+    def test_what_is_said_of_an_item_without_an_entry_is_kept_with_it(self) -> None:
+        analyst = _Analyst(["A: only its help text\nB. **It frightens.**\n"], OWN)
+
+        analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 1 and analyst.outcomes() == {"A": "open", "B": "open"}
+        rows = analyst.record["questions"][0]["items"]
+        assert [row["said"] for row in rows] == ["only its help text", "It frightens."]
+
+    def test_a_function_named_after_the_first_twelve_closes_too(self) -> None:
+        many = [BASE + 0x10000 + 0x100 * n for n in range(20)]
+        texts = {MAIN: [OPTION], NOTE: [LETTER]} | {at: [] for at in many}
+
+        def _row(opened: list[int]) -> dict[str, Any]:
+            analyst = _Analyst(["A: declined: help text\nB: declined: help text\n"], OWN)
+            analyst.pack_entries = [_index(texts, [MAIN, NOTE, *many])]
+            analyst.files_on_retry = [_listing(f"ev_01{n:02d}", at) for n, at in enumerate(opened)]
+            analyst.turn(FIRST)
+            return dict(analyst.record["questions"][0]["items"][-1])
+
+        before = _row([])
+        assert (before["kind"], before["count"], before["outcome"]) == ("functions", 20, "open")
+        not_named = [at for at in many if hex(at) not in before["what"]]
+        assert len(not_named) == 8
+
+        after = _row(not_named)
+
+        assert (after["outcome"], after["closed"]) == ("it was opened", 8)
+
+    def test_a_list_put_after_a_turn_without_tools_says_no_more_that_it_was_not(self) -> None:
+        analyst = _Analyst(["A: declined: help text\nB: declined: help text\n"], OWN)
+        with patch.object(BaseAnalyst, "_turns_carry_tools", return_value=False):
+            first = analyst.turn(FIRST)
+        assert "no tools" in analyst.record["not_run"]
+
+        analyst.turn(first, 1)
+
+        assert len(analyst.sent) == 1 and "not_run" not in analyst.record
+
     def test_a_text_a_claim_wrote_in_another_order_is_listed_and_its_reason_is_kept(self) -> None:
         first = _block(1, f"{MAIN:#x} says all your papers now are folded, of {OPTION}.")
         analyst = _Analyst(["A: declined: only a banner\n"], [OWN[0]])

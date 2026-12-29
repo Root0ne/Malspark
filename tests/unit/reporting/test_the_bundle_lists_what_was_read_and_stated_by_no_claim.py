@@ -110,3 +110,17 @@ def test_the_summary_keeps_an_analyst_s_last_record() -> None:
     budget = builder.build().to_dict()["budget"]
     assert budget["my_reader"]["open_looks"] == RECORD
     assert "open_looks" not in budget["other"]
+
+
+def test_a_turn_that_put_no_list_and_what_was_said_without_a_claim_are_told() -> None:
+    row = {"item": "A", "kind": "texts", "what": "0x401000", "count": 1, "outcome": "open"}
+    row |= {"entries": ["ev_0005"], "said": "only its help text"}
+    record = {**RECORD, "not_run": "no tools", "questions": [{"asked": 1, "items": [row]}]}
+
+    (part,) = [
+        p
+        for p in render_products(_report(record)).bundle_markdown.split("\n## ")
+        if LOOKS_TITLE in p
+    ]
+    assert "Asked 1 time(s)" in part and "Not put at its last turn: no tools." in part
+    assert ": open, said of it without a claim: only its help text" in part

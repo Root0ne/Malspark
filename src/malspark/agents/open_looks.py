@@ -648,7 +648,8 @@ def open_looks(
     for kind in KINDS:
         if kind == FUNCTIONS:
             if functions is not None:
-                shown = tuple(hex(c.address) for c in functions.ranked[:CALLEES_SHOWN])
+                # The line names the first of them; one opened of the others closes as well.
+                shown = tuple(hex(c.address) for c in functions.ranked)
                 line = functions_asked_about(functions)
                 lines.append((Look(FUNCTIONS, FUNCTIONS, shown, len(functions.ranked)), line))
             continue

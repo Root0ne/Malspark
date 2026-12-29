@@ -498,7 +498,16 @@ def _run_summary(tokens: _Tokens) -> dict[str, Any]:
                                     ],
                                     "outcome": "declined",
                                     "reason": v("budget.key.open_looks.questions[].items[].reason"),
-                                }
+                                },
+                                {
+                                    "item": "B",
+                                    "kind": "texts",
+                                    "what": "0x401000",
+                                    "count": 1,
+                                    "entries": ["ev_0001"],
+                                    "outcome": "open",
+                                    "said": v("budget.key.open_looks.questions[].items[].said"),
+                                },
                             ],
                         }
                     ],
