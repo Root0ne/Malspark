@@ -2462,6 +2462,11 @@ class ServiceContainer:
                         f"{window_tokens}-token window holds it beside the output budget, at "
                         f"{CHARS_PER_TOKEN} characters a token, else a selection of it"
                     )
+                if rc.sections_aim_at_price_step:
+                    budget_note += (
+                        ". A section whose request passes the prompt length its model is "
+                        "priced higher above is given a selection too"
+                    )
                 composer_llm = registry.build_model_for_agent(
                     REPORTER_AGENT_KEY,
                     fallback_role="judge",
@@ -2491,6 +2496,8 @@ class ServiceContainer:
                     windows_by_model={
                         label: window for label, (_tokens, _why, window) in budgets.items()
                     },
+                    aim_at_price_step=rc.sections_aim_at_price_step,
+                    input_meter=getattr(self, "input_meter", None),
                 )
                 self._report_composer_cache.event_sink = self.event_sink
             return self._report_composer_cache

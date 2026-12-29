@@ -292,6 +292,25 @@ class InputMeter:
         except Exception:  # noqa: BLE001 — recording never raises
             return
 
+    def chars_per_token(self, agent: str = "") -> float | None:
+        """The characters a prompt token of this run's requests held, ``None`` before one is known.
+
+        Read from the rows whose every request the provider reported the input
+        tokens of: ``agent``'s own where it has some, for its model and its kind
+        of text, else the whole run's.
+        """
+        with self._lock:
+            rows = [
+                (row["agent"], sum(row["parts"].values()), row["input_tokens"])
+                for row in self._rows
+                if row["reported_requests"] == row["requests"] and row["input_tokens"] > 0
+            ]
+        for own in ([row for row in rows if row[0] == agent], rows):
+            chars = sum(size for _agent, size, _tokens in own)
+            if chars:
+                return float(chars / sum(tokens for _agent, _size, tokens in own))
+        return None
+
     def peers_shown(self, stage: str, revision_round: int, record: Mapping[str, Any]) -> None:
         """One revision round's peer reports: how many were excerpts and how many whole, sized.
 

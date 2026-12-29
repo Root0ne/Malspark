@@ -667,6 +667,20 @@ def prompt_tier_tokens(price: Price | None) -> int | None:
     return int(price.tiers[0][0])
 
 
+def price_step_chars(price: Price | None, chars_per_token: float) -> int | None:
+    """The characters a request of a model priced by ``price`` should aim to stay within.
+
+    The first prompt length past which every token of a request is billed
+    higher (:func:`prompt_tier_tokens`), at ``chars_per_token``, the characters
+    a token of the job's requests held as measured
+    (``input_meter.InputMeter.chars_per_token``). It stands beside the
+    window's room and is softer: a request may pass it, and nothing is left out
+    for it that a caller had no choice about before. ``None`` for a model without a step.
+    """
+    step = prompt_tier_tokens(price)
+    return None if step is None else int(step * max(1.0, float(chars_per_token)))
+
+
 def _window_from(row: Any, parent_source: str) -> PriceWindow | None:
     read = row.model_dump() if hasattr(row, "model_dump") else row
     if not isinstance(read, Mapping):

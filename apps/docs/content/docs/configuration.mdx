@@ -1487,7 +1487,9 @@ model of the reporter's list is capped by its own provider's switch, and the
 wait is sized from the largest cap: the platform
 cannot tell a reasoning tag from its name, and sending `think: false` to a
 model that does not reason is an error on Ollama. A section's evidence room is
-what every model of the list leaves, each by its own window less its own cap;
+what every model of the list leaves, each by its own window less its own cap
+(with `core.reporting.sections_aim_at_price_step` on, and never by default, a section also
+aims below the prompt length its model is priced higher above);
 where one model's cap does not fit beside a call's prompt, that call is held
 to the least any model of the list may write, never past a model's own cap,
 and the log names the limit that held it (a model's own output cap, or what its

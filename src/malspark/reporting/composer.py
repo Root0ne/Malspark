@@ -1269,6 +1269,9 @@ ASKED_ABOUT_CHARS = 20_000
 # The least of its material a selected request shows, where the window leaves less: the prompt
 # is then stated as past the window, and the call is held to what the window leaves.
 LEAST_SELECTED_CHARS = 6_000
+# How far below a model's price step a selected request aims, for what a rate measured over
+# the whole run says of one request.
+BELOW_THE_STEP = 0.95
 
 
 def _material(
@@ -1887,6 +1890,8 @@ class ReportComposer:
         budget_note: str = "",
         window_tokens: int = 0,
         windows_by_model: dict[str, int] | None = None,
+        aim_at_price_step: bool = False,
+        input_meter: Any | None = None,
     ) -> None:
         self.llm = llm
         self.section_max_tokens = section_max_tokens
@@ -1911,6 +1916,11 @@ class ReportComposer:
         # (0 where nothing reported one): with its cap, what that model leaves
         # for a section's prompt (``_room_pairs``).
         self.windows_by_model = dict(windows_by_model or {})
+        # Whether a section's request aims at the prompt length its model is priced higher
+        # above (``reporting.sections_aim_at_price_step``), and the job's meter that says how
+        # many characters a token of its requests held.
+        self.aim_at_price_step = bool(aim_at_price_step)
+        self.input_meter = input_meter
         # The job's share of a section's clock a model of the list may take
         # before the next one is asked.
         self.turn_share = turn_share
@@ -1968,6 +1978,8 @@ class ReportComposer:
         self._noted_sections: set[str] = set()
         # Which sections are given a selection of their material, by section.
         self._selected: dict[str, bool] = {}
+        # The characters the price step stands at, read once per ``compose`` call.
+        self._step_found: tuple[int | None] | None = None
         # The sections whose manual-path requests share that head: on the
         # manual path no section sends a tool, so every section with evidence.
         self._manual_noted_sections: set[str] = set()
@@ -2370,6 +2382,7 @@ class ReportComposer:
         # The sections whose requests share one cacheable head, noted on the
         # request so the provider caches it once (``SHARED_HEAD``).
         self._selected = {}
+        self._step_found = None
         self._head_groups_found = self._head_groups(plan, report, isr_reports)
         self._noted_sections = {plan[index].section for index in self._head_groups_found}
         # A section whose structured answer is not read is asked again on the
@@ -2950,17 +2963,58 @@ class ReportComposer:
             return await within(call, clock)  # type: ignore[no-any-return]
 
     def _has_a_room(self) -> bool:
-        """Whether anything bounds a section's prompt: a known window."""
-        return self._room_chars() is not None
+        """Whether anything bounds a section's prompt: a known window, or a price step."""
+        return self._room_chars() is not None or self._step_chars() is not None
 
     def _passes_its_room(self, text: str, schema: type[BaseModel]) -> bool:
         """Whether a section's whole request ``text`` is too long to be sent as it is."""
-        room = self._room_chars()
-        return room is not None and len(_SYSTEM) + len(text) > room
+        room, step = self._room_chars(), self._step_chars()
+        whole = len(_SYSTEM) + len(text)
+        if room is not None and whole > room:
+            return True
+        return step is not None and whole + self._definition_chars(schema) > step
 
     def _selection_room(self, schema: type[BaseModel]) -> int | None:
-        """The characters a selected request of a section takes at most, the system text in it."""
-        return self._room_chars()
+        """The characters a selected request of a section takes at most, the system text in it:
+        what the window leaves, and a little less than the price step where one is aimed at."""
+        room, step = self._room_chars(), self._step_chars()
+        if step is None:
+            return room
+        aim = max(0, int(step * BELOW_THE_STEP) - self._definition_chars(schema))
+        return aim if room is None else min(room, aim)
+
+    def _step_chars(self) -> int | None:
+        """The characters past which a section's request is priced higher, or ``None``.
+
+        ``None`` where the switch is off, for a model without a price or without a step,
+        and outside a job. The rate is the one the reporter's requests held as measured, else
+        the run's, else the budget's own; it is read once a report, so the sections written at
+        once and one after another are sent the same requests.
+        """
+        if not getattr(self, "aim_at_price_step", False):
+            return None
+        found = getattr(self, "_step_found", None)
+        if found is None:
+            from malspark.core.spend import price_step_chars
+            from malspark.llm.context_window import CHARS_PER_TOKEN
+
+            spend = getattr(getattr(self, "token_ledger", None), "spend", None)
+            price_now = getattr(spend, "price_now", None)
+            label = str(getattr(self, "model_label", "") or "")
+            measured = getattr(getattr(self, "input_meter", None), "chars_per_token", None)
+            rate = measured(REPORTER_AGENT_KEY) if callable(measured) else None
+            price = price_now(label) if label and callable(price_now) else None
+            found = self._step_found = (price_step_chars(price, rate or CHARS_PER_TOKEN),)
+        return found[0]
+
+    def _definition_chars(self, schema: type[BaseModel]) -> int:
+        """The characters a section's tool definitions add to its request at most."""
+        reads = getattr(self, "ledger_reads", None)
+        tool = reads.tool if isinstance(reads, LedgerReads) else None
+        described = [json.dumps(schema.model_json_schema())]
+        if tool is not None:
+            described += [str(tool.description), json.dumps(tool.args)]
+        return sum(map(len, described))
 
     def _model_rooms(self) -> list[tuple[str, int, int]]:
         """``(label, window, output cap)`` for each model of the list whose window is known.

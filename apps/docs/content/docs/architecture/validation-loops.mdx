@@ -418,6 +418,12 @@ Two producers use it:
     where some are left out.
   - The openings of the run's other claims take what is left.
 
+  With `core.reporting.sections_aim_at_price_step` on, the same selection is made for a
+  section whose request passes the prompt length its model bills every token higher above
+  (`over_prompt_tokens` in the price table), at 95 % of that length and at the characters a
+  token the run's requests held as measured. It is off by default. A model without such a
+  step, or without a price, is asked as before.
+
   The request says that it holds a part of the material. An answer, a claim or a line
   of the facts that is not shown is named or counted at its place, with the entry it
   stands in. The checks read the section's whole material, whatever the request shows of

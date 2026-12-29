@@ -1606,6 +1606,19 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "subgroup": "Report content",
     },
+    "reporting.sections_aim_at_price_step": {
+        "title": "Report sections aim at the price step",
+        "description": (
+            "Some models bill every token of a request higher once its prompt passes a "
+            "length. On: a report section whose request would pass it is given a selection "
+            "of its material, the claims and the rows of the tool answers that state most, "
+            "chosen by code; what is left out is named and can be opened with "
+            "read_evidence. A model without such a step or without a price is asked as "
+            "before. Off: a section is given its whole material wherever the model's "
+            "window holds it."
+        ),
+        "subgroup": "Report content",
+    },
     "reporting.reference_urls": {
         "title": "Sample lookups every report links to",
         "description": (
