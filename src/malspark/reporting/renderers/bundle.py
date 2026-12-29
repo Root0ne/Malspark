@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -46,6 +46,7 @@ if TYPE_CHECKING:
 
 FORMAT = "malspark-evidence-bundle/1"
 NOTES_TITLE = "Notes cited by the analyst report"
+LOOKS_TITLE = "Read by an analyst and stated by no claim"
 
 # The analyst report's sections, by the key a note records, as its headings
 # name them.
@@ -102,7 +103,111 @@ def bundle_sections(
             "bundle_notes", lambda: _notes_section(report, shown, len(notes) - len(shown))
         )
     )
+    if looks := open_looks_records(report):
+        out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
     return out
+
+
+def open_looks_records(report: MalwareReport) -> dict[str, dict[str, Any]]:
+    """Each analyst's record of what it read and no claim states, by its name."""
+    budget = (report.run_summary or {}).get("budget")
+    held = budget.items() if isinstance(budget, Mapping) else ()
+    return {
+        str(name): dict(row["open_looks"])
+        for name, row in held
+        if isinstance(row, Mapping) and isinstance(row.get("open_looks"), Mapping)
+    }
+
+
+def _rows(record: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    held = record.get(key)
+    return [row for row in held if isinstance(row, Mapping)] if isinstance(held, list) else []
+
+
+def _count_of(record: Mapping[str, Any], key: str) -> int:
+    held = record.get(key)
+    return held if isinstance(held, int) else 0
+
+
+def _look_item(row: Mapping[str, Any]) -> str:
+    """One open or declined item: what it is, where it stands, and the reason it was declined."""
+    kinds = {
+        "texts": "texts of the function",
+        "functions": "functions nobody opened",
+        "gaps": "functions its own claim calls unread",
+    }
+    kind = kinds.get(str(row.get("kind") or ""), "")
+    quoted = row.get("quoted")
+    said = f"{kind} " if kind else ""
+    said += str(row.get("what") or "")
+    if isinstance(quoted, list) and quoted:
+        said += f", such as {', '.join(str(q) for q in quoted)}"
+    entries = row.get("entries")
+    if isinstance(entries, list) and entries:
+        said += f" [{', '.join(str(e) for e in entries)}]"
+    return said + _outcome(row)
+
+
+def _outcome(row: Mapping[str, Any]) -> str:
+    reason = f" ({row['reason']})" if row.get("reason") else ""
+    return f": {row.get('outcome') or 'open'}{reason}"
+
+
+def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
+    """What each analyst read and no claim states: the counts, then the open and declined items.
+
+    The analyst report says nothing of it: an open item is no finding and holds
+    nothing against a claim.
+    """
+    lines = [
+        _appendix_heading("F", LOOKS_TITLE, MEASURED),
+        "",
+        "_What each analyst was shown at the end of its work because no claim wrote it: a "
+        "comparison of characters, so an open item is not proof that anything is missing. An item "
+        "is closed by a claim, by an entry that opened the function, or by a reason._",
+    ]
+    for name, record in records.items():
+        lines.extend(["", f"**{_inline_safe(name)}**", ""])
+        questions = _rows(record, "questions")
+        items = [row for question in questions for row in _rows(question, "items")]
+        declined = sum(row.get("outcome") == "declined" for row in items)
+        still_open = sum(row.get("outcome") == "open" for row in items)
+        if questions:
+            most = _count_of(record, "asked_at_most")
+            lines.append(
+                _item(
+                    f"Asked {len(questions)} time(s) (at most {most}; the bound is on the "
+                    f"question, not on the analyst's calls): {len(items)} item(s), "
+                    f"{len(items) - declined - still_open} closed by a claim or an entry, "
+                    f"{declined} declined, {still_open} open."
+                )
+            )
+        if record.get("not_run"):
+            lines.append(_item(f"Not asked: {_inline_safe(record['not_run'])}."))
+        if left := _count_of(record, "not_put"):
+            lines.append(_item(f"{left} item(s) open at its last turn were not put to it."))
+        lines.extend(
+            _item(_inline_safe(_look_item(row)))
+            for row in items
+            if row.get("outcome") in ("declined", "open")
+        )
+        values = _rows(record, "dropped_values")
+        waiting = _count_of(record, "dropped_not_asked")
+        if values or waiting:
+            lines.append(
+                _item(
+                    f"Values an earlier wording stated and its entry holds: {len(values)} asked "
+                    f"about, {waiting} not asked, since no other question opened a turn."
+                )
+            )
+        lines.extend(
+            _item(
+                _inline_safe(f"{row.get('value')} [{row.get('entry')}]")
+                + _inline_safe(_outcome(row) if row in values else ": not asked")
+            )
+            for row in (*values, *_rows(record, "dropped_waiting"))
+        )
+    return "\n".join(lines)
 
 
 # What may stand between the ids one item of a note joins ("ev_0142; ev_0212", "ev_0142 and
