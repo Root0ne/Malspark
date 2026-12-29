@@ -2352,12 +2352,16 @@ class _Row:
 
 def _claims_not_discussed(run: _Run, built: _Built) -> dict[str, list[int]]:
     """Per analyst, the numbers of the claims in force the composed body leaves undiscussed."""
-    from malspark.pipeline.triage_pack import pack_block, pack_entries
+    from types import SimpleNamespace
+
+    from malspark.pipeline.nodes import whole_pack
     from malspark.reporting.claim_coverage import record_claims, record_quoted_lines
     from malspark.reporting.rule_match_standing import record_standings
 
     record_claims(built.report, run.isrs)
-    record_quoted_lines(built.report, built.entries, pack_block(pack_entries(run.ledger), 0))
+    # A stored run names no reader of its sandbox report, as a container without one does not.
+    pack = whole_pack({"evidence_ledger": run.ledger}, SimpleNamespace())
+    record_quoted_lines(built.report, built.entries, pack)
     record_standings(built.report, run.ledger, run.isrs)
     out: dict[str, list[int]] = {}
     for row in built.report.claims_not_discussed:
