@@ -3680,10 +3680,13 @@ class PackDetail:
 CHARS_PER_LEVEL = 20
 WHOLE = PackDetail()
 _DETAIL: ContextVar[PackDetail] = ContextVar("pack_detail", default=WHOLE)
-# How many addresses each capa rule shows: ``None`` all of them (the whole
-# pack), a number that many. Apart from the shared detail on purpose — see
+# How many addresses each capa rule shows: ``None`` as many as any pack shows
+# (``RULE_PLACES``), a number that many. Apart from the shared detail on purpose — see
 # ``render_pack``.
 _RULE_ADDRESSES: ContextVar[int | None] = ContextVar("pack_rule_addresses", default=None)
+# The most of them any window shows. A rule that matched in more places names the shape of the
+# program, not routines to go to; its line says how many there are, and its entry holds each.
+RULE_PLACES = 100
 
 
 def _detail() -> PackDetail:
@@ -4584,7 +4587,8 @@ def _without_rule_addresses_for(
         target = len(kept[index]) - need
         data = _shown(capa)[1] or {}
         rows = [r for r in data.get("capabilities") or [] if isinstance(r, dict)]
-        low, high = 0, max((len(r.get("addresses") or []) for r in rows), default=0)
+        most = max((len(r.get("addresses") or []) for r in rows), default=0)
+        low, high = 0, min(most, RULE_PLACES)
         best: str | None = None
         while low <= high:
             middle = (low + high) // 2
@@ -4706,7 +4710,7 @@ def _with_rule_addresses(entries: list[LedgerEntry], max_chars: int) -> list[str
         data = shaped or {}
         rows = [r for r in data.get("capabilities") or [] if isinstance(r, dict)]
         most = max((len(r.get("addresses") or []) for r in rows), default=0)
-        low, high, best = 1, most, lines[index]
+        low, high, best = 1, min(most, RULE_PLACES), lines[index]
         while low <= high:
             middle = (low + high) // 2
             candidate = _rule_line(entry, middle)
@@ -5673,7 +5677,7 @@ def _capa_item(row: dict[str, Any]) -> str:
     if not addresses:
         return rule
     head = _RULE_ADDRESSES.get()
-    shown = addresses if head is None or len(addresses) <= head else addresses[:head]
+    shown = addresses[: RULE_PLACES if head is None else min(head, RULE_PLACES)]
     if not shown:
         return f"{rule} @ {len(addresses)} places"
     return f"{rule} @ {_part_of(len(shown), len(addresses))}{' '.join(shown)}"

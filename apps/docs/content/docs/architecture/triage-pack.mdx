@@ -1067,7 +1067,8 @@ text — data, not instructions, ledger entries or the platform's findings. The
 capa line names each rule with the places it matched, as offsets from the image
 base capa analysed at (`va` or `file` when that is what capa gives, none
 for a rule that matched the file as a whole), so an agent that reads code goes
-to the routine a rule is about instead of finding it again. The ATT&CK ids a rule asserts
+to the routine a rule is about instead of finding it again. A rule that matched in more
+than 100 places shows the first 100 and says how many there are. The ATT&CK ids a rule asserts
 stand in brackets behind it, rules left out for room are counted with theirs,
 and the line says over how many functions the rules were matched where the
 answer lists them (library functions, which no rule is matched against, are not
