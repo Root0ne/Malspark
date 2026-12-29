@@ -253,7 +253,8 @@ source states there are counted (`starts_inside_functions`). The entry lists the
 functions of the program's own code with the bytes read of each
 (`own_functions`): package `main` and the packages of the main module the file's
 build information names, read where the go command reads it. A function whose owner the file does not state is
-counted (`functions_without_owner`) and never taken for the program's own.
+counted (`functions_without_owner`), its package is named (`packages_without_owner`), and it is
+never taken for the program's own.
 `function_names` names the functions that are no row, and `named_by` says what
 named them. A name that cannot be read leaves its function without one, and all
 names together are kept up to twice the file's size; the functions without
@@ -1071,7 +1072,13 @@ capa line names each rule with the places it matched, as offsets from the image
 base capa analysed at (`va` or `file` when that is what capa gives, none
 for a rule that matched the file as a whole), so an agent that reads code goes
 to the routine a rule is about instead of finding it again. A rule that matched in more
-than 100 places shows the first 100 and says how many there are. The ATT&CK ids a rule asserts
+than 100 places shows the first 100 and says how many there are. Where the function
+index names functions, the ones a rule's places lie in stand in parentheses behind the
+places, each once: `(own: "main.run" @ 0x1a20; not own: "runtime.lock" and 2 more functions)`,
+"own" meaning the program's own code by the file's own function table, and "owner not stated"
+a function the table names while the file does not state whose it is. Three of each
+are named and the rest counted; the words take only room the laid-out lines leave,
+and the rules there is no room for are counted. The ATT&CK ids a rule asserts
 stand in brackets behind it, rules left out for room are counted with theirs,
 and the line says over how many functions the rules were matched where the
 answer lists them (library functions, which no rule is matched against, are not

@@ -200,7 +200,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
-from malspark.pipeline.rule_match_statements import denials_by_rule, statements_block
+from malspark.pipeline.rule_match_statements import statements_block
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
@@ -3222,12 +3222,15 @@ def pack_text(
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
     pack, listed = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    from malspark.reporting.rule_match_standing import rule_answers
+
+    answers = rule_answers(entries)
     denied = statements_block(
-        triage_pack._rule_rows(entries),
+        answers.rows,
         state.get("isr_reports"),
         min(chars // 10, chars - (len(pack) - listed) - 1) if chars > 0 else None,
         bases=pack_image_bases(state),
-        engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
+        engines=answers.engines,
     )
     return f"{pack}\n{denied}" if denied else pack
 
@@ -9426,6 +9429,21 @@ def make_report_node(
         except Exception as exc:  # noqa: BLE001
             logger.warning("report_node: the limitations inventory was not read (%s).", exc)
 
+        # Where each matched rule stands: whose code it matched in, who opened it and
+        # what the claims in force say of it. The sections handed a rule's technique read
+        # it, and so do the rule's rows and the detection section.
+        try:
+            from malspark.reporting.rule_match_standing import record_standings
+
+            await asyncio.to_thread(
+                record_standings,
+                report,
+                state.get("evidence_ledger") or [],
+                state.get("isr_reports"),
+            )
+        except Exception as exc:  # noqa: BLE001 — a note on a row never costs the report
+            logger.warning("report_node: the matched rules' standing was not read (%s).", exc)
+
         # Section-wise Composer authors the professional
         # spine (background, execution flow, technical-analysis subsections by
         # capability, configuration, commands, C2 channels),
@@ -9529,13 +9547,6 @@ def make_report_node(
                 )
         except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report
             logger.warning("report_node: the claim coverage was not read (%s).", exc)
-        # What the claims in force say against a rule's match, beside its row.
-        try:
-            report.denied_rule_matches = denials_by_rule(
-                state.get("evidence_ledger") or [], state.get("isr_reports")
-            )
-        except Exception as exc:  # noqa: BLE001 — a note on a row never costs the report
-            logger.warning("report_node: the denied rule matches were not read (%s).", exc)
 
         # Deterministic figures (inline SVG + Ghidra
         # code listings) generated from the report's own data — real charts, no

@@ -1309,13 +1309,41 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
 * **A matched rule is named only where the report rests on it.** The detection
   section says once that a match is a pattern found, not that the program does
   what the rule is called, and gives one line an engine (any tool that declares
-  a rule kind): the matched rules a kept finding or the body names in a sentence
-  that denies nothing, and those that assert a published technique, by name; the
-  others as a count. The table of the rule hits in the evidence bundle holds
-  every row (`reporting.rule_matches_said`), and where a claim in force doubts or
-  denies a rule's match, a "Doubted or denied by" column names the claim, with
-  the places its denial names where they are not all of the rule's
-  (`denied_rule_matches`).
+  a rule kind). By name stand the rules the report rests on beyond the match: one a
+  claim in force says is right, citing the code it matched in, and one whose own
+  entry stands behind a published technique it asserts together with an entry that
+  is no rule's answer, where a statement of the technique's row names the rule or holds a
+  text of six characters or more that the rule matched. A rule a claim denies, or whose technique it denies, is never
+  named, and a rule a finding only names is not either. The others are a count, with
+  how many of them matched in code no agent opened. A report stored without
+  `rule_standings` names the rules a kept finding or the body names in a sentence that
+  denies nothing, and those that assert a published technique. The table of the rule hits in the evidence bundle holds
+  every row (`reporting.rule_matches_said`), each with where its rule stands (below).
+* **Every matched rule says where it stands in the run.** One reading
+  (`reporting.rule_match_standing`, stored as `rule_standings`) covers every rule
+  of every kind and tool, and the rule tables print it in the column "Status in this run":
+  * what the claims in force say: "doubted or denied by" a claim, with the places its
+    denial names where they are not all of the rule's (`denied_rule_matches`);
+    "its technique, not the match, denied by" one that says the technique does not
+    follow; "said to be right by" one that also cites an entry showing the code
+    of a place it speaks of, or of the function that place lies in, and that confirms the
+    match or states what the rule's name says within six words, as no guess and as nobody
+    else's word; or "spoken of by" one that names the rule, or a place of
+    it beside a word of its name, and is read as neither;
+  * who opened the code at its places: the agents whose answers show it, by the text of the
+    answer alone and whichever tool gave it (the function's whole body, or instruction lines
+    around the place); "no agent opened the code there"; or that this is not known, as where
+    a listing was asked for and its answer does not show the place, or a tool nobody
+    declared was asked for the function and answered in a form that is not read;
+    a rule with no place in the code says that instead;
+  * the functions the places lie in, and whether the file's own function table puts
+    them in the program's own code or outside it, or the file does not state whose they are.
+    A file that names no function gets
+    the addresses, and nothing is said of whose code they are.
+  A technique row that names a rule, and what a section of the prose is told of a
+  rule's technique, carry the same words without the functions. They state places and
+  acts and judge nothing. A report stored without `rule_standings` prints the
+  "Doubted or denied by" column where a claim denies a match.
 * **A technique only a rule match stands behind says so.** A published
   technique a deterministic rule asserted and no analyst claimed is marked in
   the ATT&CK table: "rule match only (yara `rule`, N string(s)), no analyst
@@ -1554,9 +1582,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`DynamicBehavior.api_capabilities`), so a sandbox-only crypto call asks the
   encryption section. A zero count is not shown and asks nothing. The technique
   ids a rule's author tagged a matched rule with stand under a heading of their
-  own (`TAGGED BY RULES`), each with what the run decided of it, and not among
+  own (`TAGGED BY RULES`), each with what the run decided of it and where the rules
+  tagged with it stand (three at most, the rest counted), and not among
   the parsers' facts; only those a claim or a finding in force names, by its own id, its parent's
-  or a part's, or the run stands by, are shown. A prose section is written only where the run has
+  or a part's, or the run stands by, are shown. A technique that every claim listing it
+  says is not shown ("the T1027 rows are not established", "these tags describe code,
+  not observed use") is handed over with those claims named beside it, and opens no
+  section unless the run publishes it. A prose section is written only where the run has
   something of its subject to say (`evidence_bundles.opens_section`): a claim
   that asserts something of it (a part its negation does not reach counts for
   itself), a

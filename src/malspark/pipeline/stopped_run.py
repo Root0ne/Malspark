@@ -564,13 +564,11 @@ def _close_kept_report(report: Any, state: dict[str, Any], said: str) -> dict[st
     except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report
         logger.debug("stopped run: the claim coverage was not read (%s).", type(exc).__name__)
     try:
-        from malspark.pipeline.rule_match_statements import denials_by_rule
+        from malspark.reporting.rule_match_standing import record_standings
 
-        report.denied_rule_matches = denials_by_rule(
-            state.get("evidence_ledger") or [], state.get("isr_reports")
-        )
+        record_standings(report, state.get("evidence_ledger"), state.get("isr_reports"))
     except Exception as exc:  # noqa: BLE001 — a note on a row never costs the report
-        logger.debug("stopped run: the denied matches were not read (%s).", type(exc).__name__)
+        logger.debug("stopped run: the rules' standing was not read (%s).", type(exc).__name__)
     try:
         from malspark.reporting.figures import build_figures
 

@@ -27,7 +27,8 @@ What it states, and nothing else:
     (``starts_inside_functions``). ``own_functions`` lists the functions of
     the program's own code with the bytes read of each, ``function_names``
     names the functions that are no row, ``named_by`` says what named them, and
-    ``functions_without_owner`` counts those whose owner the file does not state.
+    ``functions_without_owner`` counts those whose owner the file does not state,
+    and ``packages_without_owner`` names the packages they are of.
     A name of more than ``NAME_KEPT`` characters is kept as its first ones and
     its length, and all of them together, in UTF-8, are no longer than twice the file;
     ``functions_with_unread_names`` counts those that stand without the name
@@ -1980,8 +1981,9 @@ class _Program:
     names: Mapping[int, str] = field(default_factory=dict)
     own: frozenset[int] = frozenset()
     named_by: str = ""
-    # Functions of the table whose package the file states no owner for.
+    # Functions of the table whose package the file states no owner for, and those packages.
     ownerless: int = 0
+    ownerless_packages: tuple[str, ...] = ()
     # Starts another source states inside one of the table's functions.
     starts_inside: int = 0
     # Functions of the table that stand without the name it gives them.
@@ -2014,6 +2016,7 @@ class _Program:
         }
         if self.ownerless:
             out[OWNERLESS] = self.ownerless
+            out[OWNERLESS_PACKAGES] = list(self.ownerless_packages)
         if self.starts_inside:
             out[STARTS_INSIDE] = self.starts_inside
         if self.unread_names:
@@ -2043,12 +2046,14 @@ def _program(image: Image, graph: _Graph, table: function_table.FunctionTable | 
         elif owner == function_table.NOT_STATED:
             ownerless += 1
     names, past = _kept_names(table, 2 * len(image.data))
+    unowned = (name for name, owner in owners.items() if owner == function_table.NOT_STATED)
     return _Program(
         sizes,
         names,
         frozenset(own),
         function_table.NAMED_BY if modules is None else function_table.NAMED_BY_WITH_BUILD,
         ownerless,
+        tuple(sorted({function_table.package_of(n) for n in unowned} - {""})),
         graph.starts_inside,
         table.unread + past,
     )
@@ -2518,6 +2523,8 @@ CALLS_UNNAMED = "calls_unnamed"
 NAMED_BY = "named_by"
 OWN_FUNCTIONS = "own_functions"
 OWNERLESS = "functions_without_owner"
+# The packages of those functions: whose a function is follows from its package.
+OWNERLESS_PACKAGES = "packages_without_owner"
 # How many starts another source states inside a function of that table.
 STARTS_INSIDE = "starts_inside_functions"
 # How many functions of that table stand without the name it gives them.

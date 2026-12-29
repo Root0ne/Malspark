@@ -22,6 +22,7 @@ from langchain_core.messages import HumanMessage
 
 from malspark.agents.base_agent import frame_messages
 from malspark.agents.technique_facts import STANDING_FACTS_CHARS, _without_standing_facts
+from malspark.core.declared_reading import FACTS_VERSION
 from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.rule_match_statements import (
     HEADING,
@@ -30,6 +31,7 @@ from malspark.pipeline.rule_match_statements import (
     statements_block,
     statements_on,
 )
+from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.linear_cost import assert_scales
 
@@ -63,6 +65,24 @@ def _isr(*claims: str, agent: str = "reverser") -> dict[str, Any]:
             ],
         )
     }
+
+
+def _ledger(rules: list[dict[str, Any]]) -> list[LedgerEntry]:
+    """The pack's answer of a code rule matcher whose rows are ``rules``."""
+    facts = {
+        "v": FACTS_VERSION,
+        "kind": "capability_rules",
+        "rows": "/capabilities/*",
+        "places": {"addresses": "/addresses"},
+        "values": {"rule": "/rule"},
+        "display_name": "rulescan",
+    }
+    data = {"capabilities": rules}
+    return [
+        LedgerEntry(
+            id="ev_0008", seq=8, agent="pipeline", tool="scan", structured=data, facts=facts
+        )
+    ]
 
 
 def test_the_line_says_rules_matched_and_that_a_match_is_a_lead() -> None:
@@ -248,7 +268,7 @@ def test_what_is_left_out_is_counted() -> None:
 
 
 def _state(*claims: str) -> Any:
-    return {"evidence_ledger": [], "isr_reports": _isr(*claims) if claims else {}}
+    return {"evidence_ledger": _ledger(RULES), "isr_reports": _isr(*claims) if claims else {}}
 
 
 DENIAL = "The shell hit at 0x31c00 is not a shell."
@@ -269,7 +289,6 @@ def test_the_block_takes_only_room_the_pack_leaves(
 
     monkeypatch.setattr(nodes, "_pack_and_beside", beside)
     monkeypatch.setattr(nodes, "upstream_chars", lambda *_, **__: 6000)
-    monkeypatch.setattr(triage_pack, "_rule_rows", lambda _: RULES)
 
     def said(state: Any) -> str:
         return nodes.pack_text(state, None, for_reporter=for_reporter)  # type: ignore[arg-type]
@@ -346,29 +365,26 @@ def test_a_list_of_matched_places_is_read_in_linear_time(said: str) -> None:
     )
 
 
-def test_a_row_is_given_the_claims_that_deny_its_match(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: RULES)
+def test_a_row_is_given_the_claims_that_deny_its_match() -> None:
+    ledger = _ledger(RULES)
     reports = _isr(DENIAL, "It reads a file.", DENIAL.replace("hit", "match"))
-    assert denials_by_rule([], reports) == {
+    assert denials_by_rule(ledger, reports) == {
         "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
     }
     reports |= _isr("The code at 0x31c00 opens a remote shell.", agent="static")
-    assert denials_by_rule([{"no": "entry"}], reports) == {
+    assert denials_by_rule([{"no": "entry"}, *ledger], reports) == {
         "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
         " (disputed)"
     }
-    assert denials_by_rule([], {}) == {}
+    assert denials_by_rule(ledger, {}) == denials_by_rule([], reports) == {}
 
 
-def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others() -> None:
     places = [f"0x{n}000" for n in range(1, 8)]
     rules = [{"rule": "encode data using XOR", "addresses": places}]
-    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
 
     def _said(*claims: str) -> str:
-        return denials_by_rule([], _isr(*claims))["encode data using XOR"]
+        return denials_by_rule(_ledger(rules), _isr(*claims))["encode data using XOR"]
 
     one = "The XOR match at 0x1000 is not an encoder."
     assert _said(one) == "reverser claim 1 (at 0x1000)"
@@ -417,9 +433,8 @@ def test_a_place_named_after_the_denial_is_the_one_it_speaks_of(
         {"rule": "encode data using XOR", "addresses": ["0x1000", "0x2000", "0x3000", "0x4000"]},
         {"rule": "contain loop", "addresses": ["0x9000"]},
     ]
-    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
     monkeypatch.setattr("malspark.pipeline.validation.image_bases_in", lambda entries: (BASE,))
-    denied = denials_by_rule([], _isr(f'The "encode data using XOR" match {said}'))
+    denied = denials_by_rule(_ledger(rules), _isr(f'The "encode data using XOR" match {said}'))
     assert denied == {
         "encode data using XOR": "reverser claim 1" + (f" (at {places})" if places else "")
     }

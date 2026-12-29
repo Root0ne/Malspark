@@ -1242,7 +1242,7 @@ def _bundle_for(
             "binary": base,
             "facts": facts,
             "fact_sources": _fact_sources(facts, report, tech_ev),
-            RULE_DECISIONS: _rule_decisions(facts, report),
+            RULE_DECISIONS: _rule_decisions(facts, report, isr_reports),
         },
         report,
         tech_ev,
@@ -1258,7 +1258,9 @@ def _tags_a_claim_carries(
     A tag is the rule author's word for a pattern, and ordinary code matches many
     rules: a section is handed one only where a claim or a finding in force names the
     technique, its parent or a part of it, or the run stands by it. The rest stay in the table
-    of the rule hits. Without an answer in force there is nothing to hold them to.
+    of the rule hits. Without an answer in force there is nothing to hold them to. One that
+    every claim listing it says is not shown is handed over with those claims beside it
+    (:func:`_rule_decisions`), and opens no section by itself.
     """
     from malspark.reporting.claim_coverage import claims_in_force
     from malspark.reporting.judge_decision import standing_techniques
@@ -1284,13 +1286,60 @@ def _tags_a_claim_carries(
     }
 
 
-def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:
-    """What the run decided of each technique a rule's tag gives the section."""
+def _tags_not_shown(isr_reports: Mapping[str, Any] | None) -> dict[str, list[str]]:
+    """By technique without its part, the claims that list it where each says it is not shown.
+
+    A finding stands on its analyst's claims, so it carries a technique only where one of
+    these lists it without that, or none lists it (``rule_match_statements.says_not_shown``).
+    """
+    from malspark.pipeline.rule_match_statements import says_not_shown
+    from malspark.reporting.claim_coverage import claims_in_force
+
+    denied: dict[str, dict[str, None]] = {}
+    carried: set[str] = set()
+    listing: set[tuple[str, str]] = set()
+    for claim in claims_in_force(isr_reports):
+        for tid in claim.technique_ids:
+            base = tid.strip().upper().partition(".")[0]
+            listing.add((claim.agent, base))
+            if says_not_shown(claim.claim, tid):
+                denied.setdefault(base, {})[claim.label] = None
+            else:
+                carried.add(base)
+    for agent, isr in (isr_reports or {}).items():
+        for finding in getattr(isr, "findings", None) or []:
+            for tid in finding.technique_ids:
+                base = str(tid).strip().upper().partition(".")[0]
+                if (agent, base) not in listing:
+                    carried.add(base)
+    return {base: list(labels) for base, labels in denied.items() if base not in carried}
+
+
+def _said_not_shown(labels: list[str]) -> str:
+    if not labels:
+        return ""
+    says = "says" if len(labels) == 1 else "each say"
+    which = "the only claim that lists it" if len(labels) == 1 else "the claims that list it"
+    return f" | {which} {says} it is not shown: {', '.join(labels)}"
+
+
+def _rule_decisions(
+    facts: dict[str, Any],
+    report: MalwareReport,
+    isr_reports: Mapping[str, Any] | None = None,
+) -> dict[str, str]:
+    """What the run decided of each technique a rule's tag gives the section, the claims that
+    list it where every one of them says it is not shown (:func:`_tags_not_shown`), and where
+    the rules tagged with it stand (``rule_match_standing``)."""
     from malspark.reporting.judge_decision import technique_decisions
+    from malspark.reporting.rule_match_standing import rules_tagged
 
     decided = technique_decisions(report)
+    not_shown = _tags_not_shown(isr_reports)
     return {
         tid: decided.get(tid.upper(), "no row in the report's technique table")
+        + _said_not_shown(not_shown.get(tid.upper().partition(".")[0], []))
+        + rules_tagged(report, tid)
         for key in RULE_FACTS
         for tid in facts.get(key) or []
     }
@@ -2757,7 +2806,8 @@ def opens_section(
     One of three opens it: an analyst's claim that asserts something of its
     subject or names a technique of it, a technique of its subject the run
     stands by, or something found in the file or done by the sample's own
-    processes. A count, a catalogue's group of names, a rule's tag and a tool's
+    processes. One the run does not publish, and that every claim listing it says is
+    not shown, opens none. A count, a catalogue's group of names, a rule's tag and a tool's
     answer nobody drew a claim from are shown inside an opened section and open
     none. A claim's technique is read from the answers in force
     (``isr_reports``): the bundle holds the claims the section's words picked.
@@ -2765,9 +2815,15 @@ def opens_section(
     from malspark.reporting.judge_decision import is_benign, standing_techniques
 
     benign = is_benign(report)
+    published = {str(row.technique_id or "").strip().upper() for row in report.ttp_mappings}
+    not_shown = _tags_not_shown(isr_reports)
     return (
         any(_claim_opens(section, claim, report) for claim in bundle.get("claims") or [])
-        or any(_is_about(section, tid) for tid in standing_techniques(report))
+        or any(
+            _is_about(section, tid)
+            for tid in standing_techniques(report)
+            if tid in published or tid.partition(".")[0] not in not_shown
+        )
         or (not benign and _claimed_technique_opens(section, report, isr_reports))
         or any(
             _fact_opens(key, value, report, benign)
@@ -2861,6 +2917,8 @@ def _claimed_technique_opens(
     named = {
         tid.strip().upper() for claim in claims_in_force(isr_reports) for tid in claim.technique_ids
     }
+    not_shown = _tags_not_shown(isr_reports)
+    named = {tid for tid in named if tid.partition(".")[0] not in not_shown}
     dropped = judge_dropped(report)
     for tid in named - dropped:
         current = revoked_by(tid) or tid

@@ -669,8 +669,10 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
     artifact table lists a mutex (the analyst named in its row and its
     publish answer), and a technique is published, so its row prints its
     note, a sentence a check left standing stands in the prose (the label
-    of its mark), and a claim no revision carried forward is listed (the names
-    it lacks). The third: whether the processes are the sample's is not
+    of its mark), a claim no revision carried forward is listed (the names
+    it lacks), and rules of two tables have a standing (what the claims say of
+    a match, who opened the code there and where it lies; of the other, the
+    claims that only name it). The third: whether the processes are the sample's is not
     known (the processes only a mark or only a file names, and the mark's
     sandbox), only parts of a view name the processes that made the request
     (its row in the requests' table names those, the ones placed beside them and
@@ -744,6 +746,28 @@ def _states(report: MalwareReport, tokens: _Tokens) -> list[MalwareReport]:
             rows=[
                 [tokens.value("report.sections[].rows[][]"), "ev_0001", "mutex", "Global\\named"]
             ],
+        ),
+    ]
+    # Where the rules of two tables stand, beside their rows.
+    stands = second.rule_standings[0]
+    first_rule = {s.key: " ".join(s.rows[0][0].split()) for s in second.sections if s.rows}
+    second.rule_standings = [
+        stands.model_copy(
+            update={
+                "table": "yara_matches",
+                "rule": first_rule["yara_matches"],
+                "places": 2,
+                "opened": 1,
+            }
+        ),
+        stands.model_copy(
+            update={
+                "table": "sigma_matches",
+                "rule": first_rule["sigma_matches"],
+                "denied_by": "",
+                "technique_denied_by": "",
+                "supported_by": [],
+            }
         ),
     ]
     third = report.model_copy(deep=True)
@@ -1068,6 +1092,16 @@ NOT_PRINTED = frozenset(
         "row_entries[].held_by[]",
         "row_entries[].kind",
         "row_entries[].value",
+        # What a rule's standing is found by, and the entries and techniques behind it: its
+        # table's row prints the rule and the tool.
+        "rule_standings[].elsewhere[]",
+        "rule_standings[].entries[]",
+        "rule_standings[].opened_in[]",
+        "rule_standings[].rule",
+        "rule_standings[].table",
+        "rule_standings[].techniques[]",
+        "rule_standings[].texts[]",
+        "rule_standings[].tool",
         "second_source_reads[].detonation",
         "persistence[].pids[]",
         "second_source_reads[].entry",
