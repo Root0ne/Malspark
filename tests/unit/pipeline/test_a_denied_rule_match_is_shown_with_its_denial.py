@@ -393,6 +393,16 @@ def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others(
         ("is not an encoder at 0x1000, the one at 0x2000 is.", "0x1000"),
         ("is not an encoder at 0x1000; the routine at 0x2000 adds two values.", "0x1000"),
         ("is not an encoder at 0x1000 and is one at 0x2000.", "0x1000"),
+        # A place the next words speak of is not one the denial names.
+        ("is not an encoder at 0x1000 and 0x2000 is the real encoder.", "0x1000"),
+        ("is not an encoder at 0x1000, and at 0x2000 the code is an encoder.", "0x1000"),
+        ("is not an encoder at 0x1000 (0x2000 is).", "0x1000"),
+        ("is not an encoder at 0x1000 - the routine at 0x2000 is one.", "0x1000"),
+        ("is not an encoder at both 0x1000 and 0x2000.", "0x1000, 0x2000"),
+        ("is not an encoder at 0x1000 and 0x2000 - the loop adds.", "0x1000, 0x2000"),
+        ("is not an encoder in function 0x1000.", "0x1000"),
+        ("is not an encoder at the routine 0x1000.", "0x1000"),
+        ("is not an encoder at 0x1000 [ev_0040] and 0x2000 [ev_0041].", "0x1000, 0x2000"),
         # No place of the rule's, or one the denial does not stand at.
         ("is not an encoder at 0x9000.", ""),
         ("is not an encoder outside 0x1000.", ""),

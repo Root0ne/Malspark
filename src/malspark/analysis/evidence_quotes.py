@@ -19,8 +19,8 @@ from malspark.schemas.evidence import ENTRY_ID_RE
 
 # Where one entry's part of a line begins: a quotation ends before it.
 _CITED_RE = re.compile(r"\[(?=\s{0,8}" + ENTRY_ID_RE.pattern + r")", ENTRY_ID_RE.flags)
-# A mark, but none that is a character literal of quoted code: c == '"', '\"'.
-_NO_CHARACTER = r"(?:(?<!')(?<!'\\)|(?!.'))"
+# A mark, but none that is a character or a string literal of quoted code: '"', '\"', "\"".
+_NO_CHARACTER = r"(?:(?<!')(?<!'\\)|(?!.'))(?:(?<!\"\\)|(?!.\"))"
 _MARK_RE = re.compile(_NO_CHARACTER + r"[\"“”`]")
 _STRAIGHT_RE = re.compile(_NO_CHARACTER + r'"')
 _BACKTICK_RE = re.compile(_NO_CHARACTER + r"`")

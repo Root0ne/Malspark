@@ -80,6 +80,12 @@ _PLACED_BY = frozenset(
     "at on in of for from by near offset offsets address addresses va rva".split()
 )
 _STANDS_AT = _PLACED_BY - {"by", "from"}
+# What may stand between such a word and the place, and behind a place of a list.
+_BESIDE_A_PLACE = frozenset(
+    "both all the its function functions routine routines loop loops code".split()
+)
+_GOES_ON = _PLACED_BY | {"and", "or", "nor"}
+_CITED = re.compile(r"\[[^\[\]\s]{1,40}\]")
 # Where the clause that denies ends; a comma in a list of places does not end it.
 _CLAUSE_ENDS = re.compile(
     r"[;:]|,(?!\s*(?:(?:and|or|nor)\s+)?(?:(?:not\s+)?(?:at|in|on|near)\s+)?\S{0,40}\d)|"
@@ -387,19 +393,27 @@ def _places_after(said: str, matches: _Matches) -> dict[str, list[str]]:
     """The places each rule matched at that the denying clause names after its verb.
 
     "is not an encoder at 0x1000 or in the loop at 0x2000" names two; a place no
-    word such as "at" stands before, "outside 0x1000", is none.
+    word such as "at" stands before, "outside 0x1000", is none, and one the next
+    words speak of, "at 0x1000 and 0x2000 is the real encoder", ends the list.
     """
+    said = _CITED.sub(" ", said)
     ended = _CLAUSE_ENDS.search(said)
+    end = ended.start() if ended else len(said)
+    tokens = [found.group(0) for found in _TOKEN.finditer(said, 0, end)]
+    words = [token.lower().strip("'’\"*.()[]-–—") for token in tokens]
     placed = False
     named: list[str] = []
-    for found in _TOKEN.finditer(said, 0, ended.start() if ended else len(said)):
-        word = found.group(0).lower().strip("'’\"*.()[]")
+    for at, word in enumerate(words):
         if word in _STANDS_AT:
             placed = True
         elif placed and addresses_in(word):
+            behind = words[at + 1] if at + 1 < len(words) else ""
+            closed = tokens[at].endswith((")", "]", ".")) or not behind
+            if named and not (closed or behind in _GOES_ON or addresses_in(behind)):
+                break
             named.append(word)
         elif word not in {"and", "or", ""}:
-            placed = placed and word in _PLACED_BY
+            placed = placed and (word in _PLACED_BY or word in _BESIDE_A_PLACE)
     out: dict[str, list[str]] = {}
     for rule, written in matches.at(" ".join(named)):
         if written not in out.setdefault(rule, []):

@@ -29,6 +29,15 @@ LONG = "A" * 900
 SHAPES = {
     'plain [ev_0002] "MaxRetries (REG_DWORD) = 5"': "plain [ev_0002]  ",
     '[ev_0002] "a"; [ev_0003] "b"': "[ev_0002]  ; [ev_0003]  ",
+    '[ev_0002] "strcat(s, "\\"");"; it was not seen in the trace': (
+        "[ev_0002]  ; it was not seen in the trace"
+    ),
+    '[ev_0002] "x = "\\"";"; it was not seen in the trace': (
+        "[ev_0002]  ; it was not seen in the trace"
+    ),
+    '[ev_0002] "wcscat(L"\\"", x);"; it was not seen in the trace': (
+        "[ev_0002]  ; it was not seen in the trace"
+    ),
     '[ev_0002] "cmd.exe /c "del a.txt" & exit"': "[ev_0002]  ",
     '[ev_0002] ""C:\\a b\\x.exe" -k "one two""': "[ev_0002]  ",
     '[ev_0002] "Open(h, L"Load", 0, 1)"': "[ev_0002]  ",
@@ -117,6 +126,7 @@ def test_a_label_inside_a_quotation_ends_no_field() -> None:
         """if (c == '"') return; // not found""",
         """if (c == '\\"') return; // not found""",
         """s+='"'; puts("not found");""",
+        """x = "\\""; // not found""",
         'print(f"{x} not found")',
         'print(rb"{x} was not found")',
         'print(BR"%s not found", b"")',

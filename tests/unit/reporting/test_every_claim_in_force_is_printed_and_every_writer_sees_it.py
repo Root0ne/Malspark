@@ -684,6 +684,9 @@ class TestAnEmptySectionIsAskedOnce:
             ({"flags": [["--path", "x"]]}, UNFIT),
             (_Cut('{"flags": [["--path", "x'), CUT),
             (_Cut('{"flags": [["", "x'), CUT),
+            # An empty object before the begun one is not the whole answer.
+            (_Cut('{"flags": []}\n{"flags": [{"flag": "--path", "description": "The fol'), CUT),
+            (_Cut('I use {} here.\n{"flags": [{"flag": "--path", "description": "T'), CUT),
             ({"flags": {"a b": [None, {"c": [[0]]}]}}, UNFIT),
         ],
     )

@@ -3415,7 +3415,11 @@ class ReportComposer:
             if not worse:
                 return last
             unread_again = about_empty
-            held = about_empty and _content_written(value_read, answer_read)
+            # A cut answer did not parse as a whole, whatever was read from its front.
+            held = about_empty and (
+                _content_written(value_read, answer_read)
+                or (cut and _VALUE_WRITTEN_RE.search(answer_read) is not None)
+            )
             if held and cut:
                 not_used = "an answer came back that was cut before its end"
             elif held and broken:
