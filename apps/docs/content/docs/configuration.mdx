@@ -2500,7 +2500,10 @@ measured earlier in the job.
 ### The composer's shared head is cached once per shared prefix
 
 Every composer section's prompt opens with the same head: the run-state
-block, the triage pack and the techniques the report publishes. Anthropic
+block, the triage pack, the techniques the report publishes and the list of the
+claims in force. Where a small window leaves a section room for fewer claims of
+that list, its head is another one and it shares a cache entry only with sections
+that list as many. Anthropic
 caches a prefix in the order tools, system prompt, messages, so only requests
 identical up to the end of the head can share a cache entry. On the
 structured path, the default on the `anthropic` provider, each section sends

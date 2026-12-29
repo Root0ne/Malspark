@@ -196,6 +196,22 @@ def ruling_note(mediation_round: int, ruling: Ruling) -> str:
     )
 
 
+# :func:`ruling_note` as far as its decision; read back by :func:`line_upheld`.
+_RULING_NOTE = re.compile(
+    r"at the round limit the mediator ruled blocking line L([0-9]{1,6}) of the "
+    r"round-([0-9]{1,6}) mediation, which names this claim, (NOT )?UPHELD\b"
+)
+
+
+def line_upheld(note: str) -> tuple[str, bool] | None:
+    """The line a :func:`ruling_note` is about, as a mark names it (``L1 (round 3)``), and
+    whether the mediator upheld it; ``None`` for a text that is no such note."""
+    found = _RULING_NOTE.match(str(note or ""))
+    if found is None:
+        return None
+    return f"L{found.group(1)} (round {found.group(2)})", found.group(3) is None
+
+
 @dataclass
 class LimitRulings:
     """What the rulings made: the claims marked, per analyst, and every sentence said."""

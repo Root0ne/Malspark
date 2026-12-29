@@ -2321,6 +2321,35 @@ class ClaimNotDiscussed(BaseModel):
     absence_kept_technique_ids: list[str] = Field(default_factory=list)
 
 
+class ClaimInForceRow(BaseModel):
+    """One analyst claim in force, whole, as the report lists it.
+
+    Written by ``reporting.claim_coverage`` after the body is composed, one row
+    per claim of every answer in force, in its answer's numbering. What the
+    body lacks of a claim stands in ``claims_not_discussed`` under the same
+    analyst and number. Each mark a claim does not carry is left out of the
+    serialised row.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    agent: str
+    claim_number: int
+    claim: str
+    evidence_ref: str = ""
+    confidence: float | None = None
+    # The marks of ``ClaimNotDiscussed``, read the same way.
+    added_by_retry_in_round: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    carried_since_round: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    carried_beside: str = Field(default="", exclude_if=lambda v: not v)
+    carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The mediator's rulings at the round limit (``ClaimEvidence.limit_rulings``).
+    limit_rulings: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    unverified_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    absence_kept_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+
+
 class FlaggedStatement(BaseModel):
     """A sentence of the report model's that a check asked about and that survived the retry.
 
@@ -2848,6 +2877,11 @@ class MalwareReport(BaseModel):
     # after the body is composed (``reporting.claim_coverage``) and printed in
     # a section of their own; empty on a report stored before the field existed.
     claims_not_discussed: list[ClaimNotDiscussed] = Field(default_factory=list)
+    # Every analyst claim in force, whole, which the bundle lists. Left out of the
+    # dump when empty: a run with no claim, or a report stored before the field existed.
+    claims_in_force: list[ClaimInForceRow] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # What the run could not do, measured once from the ledger before the report's
     # prose is written (``reporting.limitation_inventory``). ``None``, and left out of
     # the dump, on a report stored before it existed, which renders as it did.

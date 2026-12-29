@@ -2501,7 +2501,7 @@ class MarkdownRenderer:
             "returned them. Assessed sections are the models' conclusions, reported as "
             "they wrote them; the checks above are the platform's comments on them."
         )
-        lines.extend(_claims_not_discussed_lines(report, ctx))
+        lines.extend(_claim_lines(report, ctx))
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
@@ -6176,15 +6176,151 @@ def _title_heading(title: str) -> str:
     return f"# {_one_line(title)}"
 
 
+def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
+    """Section 13.1: every claim in force, whole, analyst by analyst in its answer's numbering.
+
+    Each with its evidence, its marks and what the body lacks of it. A claim whose words
+    the ATT&CK table prints whole is listed without them, naming the row; an earlier wording
+    of a claim listed here is counted. A report stored without its claims in force prints
+    the claims its body does not discuss (:func:`_claims_not_discussed_lines`).
+    """
+    from malspark.reporting.claim_coverage import (
+        DISCUSSED_RULE,
+        carried_sentence,
+        earlier_wordings,
+    )
+
+    held = list(getattr(report, "claims_in_force", None) or [])
+    if not held:
+        return _claims_not_discussed_lines(report, ctx)
+    earlier = earlier_wordings(held)
+    lacking = {(row.agent, row.claim_number): row for row in report.claims_not_discussed}
+    in_table = _claims_in_the_table(report)
+    by_agent: dict[str, list[Any]] = {}
+    for row in held:
+        by_agent.setdefault(row.agent, []).append(row)
+    count, left = len(held), len(lacking)
+    lines = [
+        "",
+        _subheading("13.1", CLAIMS_IN_FORCE_TITLE, ASSESSED),
+        "",
+        f"What each analyst's answer in force states, claim by claim in its own numbering, with "
+        f"the entries it cites. These are the analysts' statements, not this report's "
+        f"conclusion. {count} claim{'s' if count != 1 else ''} "
+        f"{'are' if count != 1 else 'is'} in force, and the body does not discuss {left} of "
+        f"them. {DISCUSSED_RULE}",
+        "",
+    ]
+    for agent, rows in by_agent.items():
+        for row in rows:
+            key = (row.agent, row.claim_number)
+            if key in earlier:
+                continue
+            lack = lacking.get(key)
+            found = (
+                carried_sentence(lack, name=lambda name: _inline_safe(name, plain=ctx.plain))
+                if lack is not None
+                else ""
+            )
+            lines.append(_claim_item(row, ctx, found, _carried_words(row, ctx), in_table))
+        gone = [row for row in rows if (row.agent, row.claim_number) in earlier]
+        if gone:
+            one = len(gone) == 1
+            contested = sum(bool(row.carried_contested_by) for row in gone)
+            answered = f"; {contested} of them contested and not answered" if contested else ""
+            lines.append(
+                _item(
+                    f"**{ctx.plain(agent)}**: {len(gone)} claim{'' if one else 's'} not printed "
+                    f"here, {'an earlier wording' if one else 'each an earlier wording'} of a "
+                    f"claim listed above ("
+                    + ", ".join(
+                        f"{row.claim_number} of {earlier[(row.agent, row.claim_number)]}"
+                        for row in gone
+                    )
+                    + f"){answered}; the JSON report holds {'it' if one else 'each'} whole."
+                )
+            )
+    return lines
+
+
+def _claims_in_the_table(report: MalwareReport) -> dict[str, str]:
+    """The statements the ATT&CK section prints whole, each with the row's id: a technique's
+    procedure and the behaviours listed under the table."""
+    out: dict[str, str] = {}
+    for cell in getattr(report, "capability_matrix", None) or []:
+        if cell.evidence:
+            out.setdefault(str(cell.evidence[0]), cell.technique_id)
+    return out
+
+
+def _carried_words(row: Any, ctx: _Context) -> str:
+    """The short marks of a claim in force: carried forward unwritten, left in doubt."""
+    from malspark.reporting.claim_coverage import doubt_mark
+
+    since = row.carried_since_round
+    said = f"carried forward unwritten since round {since}" if since else ""
+    doubt = _inline_safe(doubt_mark(row), plain=ctx.plain)
+    return "; ".join(mark for mark in (said, doubt) if mark)
+
+
+def _claim_item(
+    row: Any,
+    ctx: _Context,
+    found: str,
+    carried: str = "",
+    in_table: Mapping[str, str] | None = None,
+) -> str:
+    """One claim as section 13.1 lists it: its label, its marks, its words and its evidence."""
+    from malspark.reporting.claim_coverage import claim_label
+    from malspark.schemas.isr_models import retry_added_marker, with_beside_note
+
+    retried = getattr(row, "added_by_retry_in_round", None)
+    # A claim mapped to several techniques is one claim: its ids together.
+    # Each id carries the note the ATT&CK table prints beside it.
+    ids = list(getattr(row, "technique_ids", None) or [])
+    unverified = set(getattr(row, "unverified_technique_ids", None) or [])
+    kept = set(getattr(row, "absence_kept_technique_ids", None) or [])
+    written = []
+    for tid in ids:
+        notes = [UNVERIFIED_TECHNIQUE_MARKER] if tid in unverified else []
+        notes += [ABSENCE_TECHNIQUE_MARKER] if tid in kept else []
+        shown = _inline_safe(tid, plain=ctx.plain)
+        written.append(f"{shown} ({'; '.join(notes)})" if notes else shown)
+    marks = [
+        retry_added_marker(retried) if isinstance(retried, int) else "",
+        carried,
+        f"technique{'s' if len(ids) > 1 else ''} {', '.join(written)}" if ids else "",
+        f"confidence {row.confidence:.2f}" if isinstance(row.confidence, int | float) else "",
+        found,
+    ]
+    said = "; ".join(mark for mark in marks if mark)
+    ref = with_beside_note(row.evidence_ref, row)
+    evidence = f" Evidence: {ref}" if ref.strip() else ""
+    # The mediator's words are quoted in the platform's sentence: written as a value is.
+    ruled = "".join(
+        f" ({_inline_safe(note, plain=ctx.plain)})"
+        for note in getattr(row, "limit_rulings", None) or []
+    )
+    at = (in_table or {}).get(row.claim)
+    words = (
+        f"printed whole in the ATT&CK section, at {_inline_safe(at, plain=ctx.plain)}."
+        if at
+        else ctx.plain(row.claim)
+    )
+    return _item(
+        f"**{claim_label(row.agent, row.claim_number)}**{f' ({said})' if said else ''}: "
+        f"{words}{ctx.plain(evidence)}{ruled}"
+    )
+
+
 def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[str]:
-    """The claims in force whose code the body does not name, each whole, with what it lacks."""
+    """The claims in force whose code the body does not name, each whole, with what it lacks:
+    section 13.1 of a report stored without its claims in force."""
     from malspark.reporting.claim_coverage import (
         COVERAGE_RULE,
         carried_sentence,
-        claim_label,
         counted_not_printed,
     )
-    from malspark.schemas.isr_models import retry_added_marker, with_beside_note
 
     rows = list(getattr(report, "claims_not_discussed", None) or [])
     if not rows:
@@ -6222,37 +6358,15 @@ def _claims_not_discussed_lines(report: MalwareReport, ctx: _Context) -> list[st
             )
         )
     for row in listed:
-        stated = (
-            f"confidence {row.confidence:.2f}; " if isinstance(row.confidence, int | float) else ""
-        )
-        ref = with_beside_note(row.evidence_ref, row)
-        evidence = f" Evidence: {ref}" if ref.strip() else ""
-        retried = getattr(row, "added_by_retry_in_round", None)
-        added = f"{retry_added_marker(retried)}; " if isinstance(retried, int) else ""
-        # A claim mapped to several techniques is one claim: its ids together.
-        # Each id carries the note the ATT&CK table prints beside it.
-        ids = list(getattr(row, "technique_ids", None) or [])
-        unverified = set(getattr(row, "unverified_technique_ids", None) or [])
-        kept = set(getattr(row, "absence_kept_technique_ids", None) or [])
-        written = []
-        for tid in ids:
-            notes = [UNVERIFIED_TECHNIQUE_MARKER] if tid in unverified else []
-            notes += [ABSENCE_TECHNIQUE_MARKER] if tid in kept else []
-            shown = _inline_safe(tid, plain=ctx.plain)
-            written.append(f"{shown} ({'; '.join(notes)})" if notes else shown)
-        mapped = f"technique{'s' if len(ids) > 1 else ''} {', '.join(written)}; " if ids else ""
         # The names the body never names are read off the claim: each is a value
         # in the platform's sentence, written as the ids beside it are.
         found = carried_sentence(row, name=lambda held: _inline_safe(held, plain=ctx.plain))
-        lines.append(
-            _item(
-                f"**{claim_label(row.agent, row.claim_number)}** ({added}{mapped}{stated}"
-                f"{found}): {ctx.plain(row.claim)}{ctx.plain(evidence)}"
-            )
-        )
+        lines.append(_claim_item(row, ctx, found))
     return lines
 
 
+# The heading of the list of every claim in force.
+CLAIMS_IN_FORCE_TITLE = "Claims in force, analyst by analyst"
 # The heading of the list of claims in force the body does not discuss.
 CLAIMS_NOT_DISCUSSED_TITLE = "Claims whose code locations or API names the body does not name"
 

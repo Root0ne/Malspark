@@ -135,6 +135,10 @@ COMPOSER_NOT_REPLAYED: dict[str, str] = {
         "was shown, and which code that was, within the share of the window each output had, "
         "is not in the stored record"
     ),
+    "empty_section_violation": (
+        "whether a section empty beside claims of its subject was asked about is not in the "
+        "stored report, and an empty answer given again stands"
+    ),
 }
 # The agreement question asked once the body is written
 # (``reporting.section_agreement``): the stored report holds the passages as
@@ -2328,12 +2332,11 @@ class _Row:
 
 def _claims_not_discussed(run: _Run, built: _Built) -> dict[str, list[int]]:
     """Per analyst, the numbers of the claims in force the composed body leaves undiscussed."""
-    from malspark.reporting.claim_coverage import claims_not_discussed
+    from malspark.reporting.claim_coverage import record_claims
 
-    rows = claims_not_discussed(built.report, run.isrs)
-    built.report.claims_not_discussed = rows
+    record_claims(built.report, run.isrs)
     out: dict[str, list[int]] = {}
-    for row in rows:
+    for row in built.report.claims_not_discussed:
         out.setdefault(str(row.agent), []).append(int(row.claim_number))
     return dict(sorted(out.items()))
 

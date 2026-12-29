@@ -258,6 +258,30 @@ BY_TECHNIQUE = "by_technique"
 # code they cite) is chosen by this; ``evidence_ref`` carries the notes whole
 # to the section's text. A claim with no ruling has no such key.
 ROUTED_REF = "routed_ref"
+# The key of a claim that is an earlier wording of one beside it: the label of the later one.
+# A claim that is none has no such key.
+LATER_LABEL = "later_label"
+# How many of a section's claims are left out because the later wording of each is shown.
+EARLIER_LEFT_OUT = "earlier_left_out"
+
+
+def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
+    """``bundle`` without the claims whose later wording it shows, their number kept beside
+    the claims (:data:`EARLIER_LEFT_OUT`); one whose later wording it does not show stays."""
+    claims = bundle.get("claims") or []
+    shown = {claim.get("label") for claim in claims}
+    kept = [c for c in claims if c.get(LATER_LABEL) not in shown or not c.get(LATER_LABEL)]
+    if len(kept) == len(claims):
+        return bundle
+    return {**bundle, "claims": kept, EARLIER_LEFT_OUT: len(claims) - len(kept)}
+
+
+def subject_claims(section: str, bundle: Mapping[str, Any]) -> list[str]:
+    """The labels of the claims ``section`` is shown because they touch its own subject; none
+    for a section shown every claim, or none."""
+    if section not in _SECTION_CLAIM_KEYWORDS:
+        return []
+    return [str(c["label"]) for c in bundle.get("claims") or [] if c.get("label")]
 
 
 def _routed(claim: Mapping[str, Any]) -> str:
@@ -272,8 +296,8 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     A claim the mediator ruled on at the round limit, one that stands beside a
     later wording of it, or one contested and not answered, also holds
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
-    ids holds them (:data:`TECHNIQUES`): both route it; the composer renders the
-    fields above alone.
+    ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
+    of its later one (:data:`LATER_LABEL`). The composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -282,8 +306,11 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """
     import dataclasses
 
-    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.claim_coverage import claim_label, claims_in_force, earlier_wordings
     from malspark.schemas.isr_models import carried_note, retry_added_marker
+
+    claims = claims_in_force(isr_reports)
+    earlier = earlier_wordings(claims)
 
     def _noted(claim: Any) -> str:
         # A claim a tool-less retry added, or one a revision carried forward
@@ -304,6 +331,8 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         }
         if claim.technique_ids:
             row[TECHNIQUES] = claim.technique_ids
+        if (claim.agent, claim.number) in earlier:
+            row[LATER_LABEL] = claim_label(claim.agent, earlier[(claim.agent, claim.number)])
         if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
             # Routed by the evidence it had before the rulings, the values of a later
             # wording it stands beside, or the lines that contested it, were noted.
@@ -314,7 +343,7 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             )
         return row
 
-    return [_row(claim) for claim in claims_in_force(isr_reports)]
+    return [_row(claim) for claim in claims]
 
 
 def _word_starts(text: str) -> Iterator[int]:

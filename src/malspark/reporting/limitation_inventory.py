@@ -890,7 +890,7 @@ def undiscussed_sentence(claims: int, counted: int = 0) -> str:
     """How many analyst claims in force the report does not discuss, and where each stands whole.
 
     ``counted`` of them the bundle counts without printing
-    (``claim_coverage.counted_not_printed``); the JSON report holds every one.
+    (``claim_coverage.undiscussed_counted``); the JSON report holds every one.
     """
     head = (
         f"{claims} analyst {_plural(claims, 'claim', 'claims')} in force "

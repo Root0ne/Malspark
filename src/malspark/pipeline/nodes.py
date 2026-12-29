@@ -9430,13 +9430,13 @@ def make_report_node(
             # The round's own reasons are the last the run records.
             _limitations_as_recorded(report)
 
-        # Every claim in force the composed body neither cites nor discusses,
-        # listed in a section of its own rather than lost with nothing saying
-        # so (``reporting.claim_coverage``). Read once the body is written.
+        # Every claim in force, and which of them the composed body neither cites
+        # nor discusses: the bundle lists each rather than losing one with nothing
+        # saying so (``reporting.claim_coverage``). Read once the body is written.
         try:
-            from malspark.reporting.claim_coverage import claims_not_discussed
+            from malspark.reporting.claim_coverage import record_claims
 
-            report.claims_not_discussed = claims_not_discussed(report, state.get("isr_reports"))
+            record_claims(report, state.get("isr_reports"))
             report.run_summary = {
                 **(report.run_summary or {}),
                 "claims_not_discussed": len(report.claims_not_discussed),
@@ -9444,7 +9444,7 @@ def make_report_node(
             if report.claims_not_discussed:
                 logger.info(
                     "report_node: %d claim(s) in force are neither cited nor discussed in "
-                    "the body; they are listed in their own section.",
+                    "the body; the bundle lists every claim in force.",
                     len(report.claims_not_discussed),
                 )
         except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report

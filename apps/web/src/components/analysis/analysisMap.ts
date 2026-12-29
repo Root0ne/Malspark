@@ -75,6 +75,7 @@ export const REPORT_FIELD_PLACES: Record<keyof MalwareReport, readonly Place[]> 
   operator_choices: ["evidence#run-quality"],
   flagged_statements: ["evidence#run-quality"],
   claims_not_discussed: ["evidence#run-quality"],
+  claims_in_force: ["export"],
   question_answers: ["overview#questions"],
 };
 
