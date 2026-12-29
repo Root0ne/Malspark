@@ -35,6 +35,7 @@ from malspark.reporting.renderers.layout import BUNDLE
 from malspark.reporting.rule_match_standing import (
     STATUS_COLUMN,
     WHOSE_FUNCTIONS,
+    WHOSE_OWNERLESS,
     record_standings,
     rule_standings,
     rules_tagged,
@@ -195,10 +196,238 @@ def test_a_rule_of_a_tool_nobody_declared_has_a_row_of_its_own() -> None:
         (SHAPE_RULE_SECTION, "somescan (other)", name) for name in ("alpha_rule", "beta_rule")
     ]
     assert rows[0].denied_by == "reader claim 1" and not rows[1].denied_by
-    assert standing_words(rows[1]) == "its answer gives no place in the code"
+    assert standing_words(rows[1]) == "no place in the code was read from its answer"
+
+
+def _index_with(
+    names: dict[int, str], *, unowned: int, packages: list[str] | None = None
+) -> LedgerEntry:
+    entry = _index(names)
+    data = {**entry.structured, "functions_without_owner": unowned}
+    if packages is not None:
+        data["packages_without_owner"] = packages
+    return entry.model_copy(update={"structured": data, "output": json.dumps(data)})
+
+
+@pytest.mark.parametrize(
+    ("packages", "stated"),
+    [
+        # An answer that only counts such functions leaves what the name alone says.
+        (None, {"runtime.lock": True, "Ab3.x": False, "fmt.Print": False}),
+        (["Ab3"], {"runtime.lock": True, "Ab3.x": False, "fmt.Print": True}),
+    ],
+)
+def test_a_function_whose_owner_the_file_does_not_state_is_not_said_to_be_outside(
+    packages: list[str] | None, stated: dict[str, bool]
+) -> None:
+    from malspark.pipeline.triage_pack import _capa
+
+    for name, outside in stated.items():
+        index = _index_with({MAIN: "main.run", STEP: name}, unowned=1, packages=packages)
+        rows = [_rule(XOR, STEP + 4)]
+        row = _one([_rules(rows), index])
+        line = _with_functions_named(
+            "[ev_0001] Matcher: " + _capa({"capabilities": rows}), [_rules(rows), index], 0, 0
+        )
+        assert ("matched only outside the program's own code" in short_words(row)) == outside
+        assert (f'(not own: "{name}")' in line) == outside
+        assert (f'(owner not stated: "{name}")' in line) == (not outside)
+        assert line.endswith(WHOSE_FUNCTIONS if outside else WHOSE_FUNCTIONS + WHOSE_OWNERLESS)
+        if not outside:
+            assert row.where == (
+                f'1 in named functions whose owner the file does not state: "{name}"'
+            )
+    # One place outside and one nobody can tell of is not "only outside".
+    index = _index_with({MAIN: "main.run", STEP: "Ab3.x", RUNTIME: "runtime.lock"}, unowned=1)
+    both = _one([_rules([_rule(XOR, STEP + 4, RUNTIME + 4)]), index])
+    assert (both.outside, both.places) == (1, 2)
+    assert "outside" not in short_words(both)
+
+
+def _far(at: int) -> LedgerEntry:
+    """An index with a function of another's at the start of the file and an own one at ``at``."""
+    data = {
+        "image_base": hex(BASE),
+        "rows": [{"function": hex(BASE + a), "offset": hex(a), "direct": 1} for a in (MAIN, at)],
+        "own_functions": {hex(BASE + at): 0x100},
+        "function_names": {hex(BASE + MAIN): "runtime.a", hex(BASE + at): "main.run"},
+    }
+    return _index().model_copy(update={"structured": data, "output": json.dumps(data)})
+
+
+def test_an_offset_above_the_image_base_is_one_where_the_answer_gives_offsets() -> None:
+    far = BASE + MAIN
+    starts = {**CODE_FACTS, "function_starts": "/function_starts"}
+    entry = _rules([_rule(XOR, far + 0x10)], facts=starts)
+    for first, name in ((MAIN, "main.run"), (far, "runtime.a")):
+        data = {**entry.structured, "function_starts": [hex(first), hex(far)]}
+        ledger = [entry.model_copy(update={"structured": data}), _far(far)]
+        assert name in _one(ledger).where
+        # The code opened is the code there, not what stands at the number as an address.
+        opened = _one([*ledger, _opened(far if name == "main.run" else MAIN)])
+        assert opened.opened == 1
+    # One place below the base says it of them all; so does the name of the place.
+    both = _one([_rules([_rule(XOR, far + 0x10, MAIN + 0x10)]), _far(far)])
+    assert (both.own, both.outside) == (1, 1)
+    facts = {**CODE_FACTS, "places": {"offset": "/addresses"}}
+    assert '"main.run"' in _one([_rules([_rule(XOR, far + 0x10)], facts=facts), _far(far)]).where
+
+
+@pytest.mark.parametrize("facts", [{**CODE_FACTS, "places": {}}, None])
+def test_a_place_an_answer_gives_undeclared_is_not_denied(facts: dict[str, Any] | None) -> None:
+    if facts is None:
+        entry = LedgerEntry(
+            id="ev_0005",
+            seq=5,
+            agent="static",
+            tool="somescan",
+            output="{}",
+            structured={"matched_rules": [{"rule": "alpha", "address": "0x401010"}]},
+            facts={"v": FACTS_VERSION, "kind": ""},
+        )
+    else:
+        entry = _rules([AT_MAIN], facts=facts)
+    assert looked([entry, _index()]) == "no place in the code was read from its answer"
 
 
 # -- who looked, and what they wrote -----------------------------------------
+
+
+def _lines(at: int, count: int, *, size: int = 2) -> str:
+    return "\n".join(
+        f"0x{BASE + at + n * size:08x}      31c0      xor eax, eax" for n in range(count)
+    )
+
+
+BODY = (
+    f"\nvoid FUN_{BASE + MAIN:x}(void)\n\n{{\n  int i;\n  for (i = 0; i < 16; i++) {{\n"
+    "    buf[i] = buf[i] ^ 0x5a;\n  }\n  return;\n}\n"
+)
+
+
+def _answer(tool: str, output: str, *, declared: bool = True, **args: Any) -> LedgerEntry:
+    return LedgerEntry(
+        id="ev_0010",
+        seq=10,
+        agent="reader",
+        tool=tool,
+        args=args,
+        output=output,
+        facts={} if declared else {"v": FACTS_VERSION, "kind": ""},
+    )
+
+
+START = hex(BASE + MAIN)
+OPENED, UNKNOWN = (
+    "code there opened by reader",
+    "whether an agent opened the code there is not known",
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "said"),
+    [
+        (_answer("decompile_function", BODY, address=START), OPENED),
+        (_answer("disassemble", _lines(MAIN, 20), address=START), OPENED),
+        # Asked for and not shown: a message, an answer still to come, a listing that ends
+        # before the place, another function's body.
+        (_answer("decompile_function", "No function found", address=START), UNKNOWN),
+        (_answer("decompile_function", '{"status": "pending"}', address=START), UNKNOWN),
+        (_answer("disassemble", '{"message": "Read 24 byte(s)"}', address=START), UNKNOWN),
+        (_answer("disassemble", _lines(MAIN, 8), address=START), UNKNOWN),
+        (
+            _answer("decompile_function", BODY.replace("401000", "402000"), address=START),
+            "no agent opened the code there",
+        ),
+        # A tool nobody declared, by the same text; what names no function is not known.
+        (_answer("run_cmd", _lines(MAIN, 20), declared=False, cmd="pdf @ 0x401000"), OPENED),
+        (_answer("show_it", BODY, declared=False, at=START), OPENED),
+        (_answer("show_it", json.dumps({"code": BODY}), declared=False, at=START), OPENED),
+        (_answer("run_cmd", _lines(MAIN, 8), declared=False), "no agent opened the code there"),
+        (
+            _answer("show_it", BODY.replace("FUN_401000", "work"), declared=False, at=START),
+            UNKNOWN,
+        ),
+        # Lines led by addresses that are no instructions.
+        (
+            _answer(
+                "list_all",
+                "\n".join(f"0x{BASE + MAIN + n * 8:08x}  open file" for n in range(9)),
+                declared=False,
+            ),
+            "no agent opened the code there",
+        ),
+    ],
+)
+def test_the_code_at_a_place_is_opened_where_an_answer_shows_it(
+    answer: LedgerEntry, said: str
+) -> None:
+    ledger = [_rules([_rule(XOR, MAIN + 0x12)]), _index(), answer]
+    confirms = CONFIRMS.replace("0x1010", "0x1012")
+    row = _one(ledger, _isr(confirms))
+    assert f"; {said}; " in f"; {standing_words(row)}; ", standing_words(row)
+    # Nor does an answer that does not show it back a claim.
+    assert bool(row.supported_by) == (said == OPENED)
+
+
+def test_the_pages_of_one_listing_show_what_they_make_together() -> None:
+    lines = BODY.splitlines()
+    pages = ["\n".join(lines[:5]), "\n".join(lines[5:])]
+    first, second = (
+        _answer("decompile_function", text, address=START, offset=start).model_copy(
+            update={"id": f"ev_001{n}", "seq": 10 + n}
+        )
+        for n, (text, start) in enumerate(zip(pages, (0, 5), strict=True))
+    )
+    rules = [_rules([_rule(XOR, MAIN + 0x12)]), _index()]
+    assert UNKNOWN in looked([*rules, first])
+    assert _one([*rules, first, second]).opened_in == ["ev_0010", "ev_0011"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The program could encode data using XOR at 0x1010.",
+        "It may encode data using XOR at 0x1010.",
+        "If the config is present, the routine at 0x1010 encodes data using XOR.",
+        "Matcher says the routine at 0x1010 encodes data using XOR.",
+        "Matcher says 0x1010 is an XOR encoder of data.",
+        "Per the tag, 0x1010 encodes data using XOR.",
+        "UPSTREAM claims that 0x1010 encodes data using XOR.",
+        "The static analyst found that 0x1010 encodes data using XOR.",
+        "It is allegedly used to encode data using XOR at 0x1010.",
+        "I was asked to confirm that 0x1010 encodes data using XOR.",
+        "The XOR match at 0x1010 remains to be confirmed.",
+        # The rule's name alone, and its words far apart.
+        "At 0x1010: encode data using XOR.",
+        "0x1010 encodes a header, then waits for the next message and hands the data on.",
+    ],
+)
+def test_a_guess_a_report_and_words_far_apart_back_no_match(text: str) -> None:
+    row = _one([_rules([AT_MAIN]), _index(), _opened(MAIN)], _isr(text))
+    assert (row.supported_by, row.denied_by) == ([], ""), text
+
+
+@pytest.mark.parametrize(
+    ("rule", "text"),
+    [
+        ("get OS version", "FUN_00401000 calls GetVersion."),
+        ("get OS version", "The routine 0x1000 calls GetVersionExW."),
+        ("resume thread", "The wrapper at 0x401010 creates a thread and calls ResumeThread."),
+        ("encrypt data using Salsa20 or ChaCha", "The cipher is ChaCha20 (FUN_00401000)."),
+        (XOR, "The loop in FUN_00401000 XORs the buffer."),
+    ],
+)
+def test_a_claim_on_the_function_of_a_place_backs_the_match_it_describes(
+    rule: str, text: str
+) -> None:
+    rows = [_rule(rule, MAIN + 0x10), _rule("delete file", MAIN + 0x20)]
+    backed, other = rule_standings([_rules(rows), _index(), _opened(MAIN)], _isr(text))
+    assert backed.supported_by == ["reader claim 1"] and not other.supported_by
+    # Every name a rule looks for has to be there.
+    keyed = _rule("encrypt data using RC4 KSA", MAIN + 0x10)
+    row = _one([_rules([keyed]), _index(), _opened(MAIN)], _isr("FUN_00401000 is the KSA site."))
+    assert not row.supported_by
 
 
 def test_the_code_at_a_match_opened_by_an_agent_is_told_from_code_nobody_opened() -> None:
@@ -275,7 +504,8 @@ def test_a_denied_technique_is_not_a_denied_match(rule: dict[str, Any], text: st
 def test_a_match_right_at_one_place_is_backed_by_the_code_of_that_place_alone() -> None:
     ledger = [_rules([_rule(XOR, MAIN + 0x10, STEP + 4)]), _index(), _opened(STEP)]
     assert not _one(ledger, _isr(CONFIRMS)).supported_by
-    assert _one([*ledger, _opened(MAIN, entry="ev_0011")], _isr(CONFIRMS, cites="ev_0011"))
+    both = [*ledger, _opened(MAIN, entry="ev_0011")]
+    assert _one(both, _isr(CONFIRMS, cites="ev_0011")).supported_by == ["reader claim 1"]
 
 
 # -- the surfaces ------------------------------------------------------------
@@ -363,7 +593,7 @@ def test_a_function_s_name_is_the_file_s_text_and_is_shown_as_such() -> None:
     assert found.replace("\\|", "").count("|") == header.count("|")
 
 
-@pytest.mark.parametrize("grows", ["rules", "places", "claims", "denials"])
+@pytest.mark.parametrize("grows", ["rules", "places", "claims", "denials", "lines"])
 def test_the_standings_are_read_in_linear_time(grows: str) -> None:
     def _run(size: int) -> tuple[list[LedgerEntry], dict[str, Any]]:
         rules = [_rule(f"rule number {n}", MAIN + n % 256) for n in range(size)]
@@ -375,6 +605,9 @@ def test_the_standings_are_read_in_linear_time(grows: str) -> None:
         if grows == "denials":
             rules = [_rule(f"rule number {n}", MAIN + n) for n in range(20)]
             said = [f'The "rule number {n % 20}" match is a false positive.' for n in range(size)]
-        return [_rules(rules), _index(), _opened(MAIN)], _isr(*said)
+        shown = _opened(MAIN)
+        if grows == "lines":
+            shown = _answer("run_cmd", _lines(MAIN, 10 * size), declared=False)
+        return [_rules(rules), _index(), shown], _isr(*said)
 
     assert_scales(_run, 300, lambda run: rule_standings(*run))

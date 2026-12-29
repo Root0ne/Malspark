@@ -28,6 +28,8 @@ on it reads one of three states here:
 * An answer the evidence budget blanked was read before, and counts by its call. The
   function is the one a first page's signature starts, else the one the address asked for
   starts or stands in, else the one of the name asked for.
+* **What an answer shows of one place** (:class:`CodeShown`) is read from its text alone, of a
+  tool nobody declared as of any other: a function's body, or instruction lines around the place.
 * **An address stands in a function** when it is within the bytes the index
   states for it; or, where the table names every function, when that function
   is the last one to start before it.
@@ -43,7 +45,7 @@ from __future__ import annotations
 import json
 import re
 from bisect import bisect_right
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import suppress
 from copy import copy
 from dataclasses import dataclass, field
@@ -54,6 +56,7 @@ from pydantic import ValidationError
 
 from malspark.agents.function_callees import (
     _NOTHING_KEPT,
+    _SIGNATURE,
     _about_the_sample,
     _shown,
     kept_listing,
@@ -62,6 +65,7 @@ from malspark.agents.function_callees import (
 from malspark.agents.function_map import _listed_at
 from malspark.agents.output_shortening import bounding_arguments, our_key_in, paging_arguments
 from malspark.analysis.program_map import ProgramFunction, ProgramMap, program_map
+from malspark.core.declared_reading import kind_of
 from malspark.core.undeclared_tools import (
     _STORAGE_CUT_MARKS,
     CODE_LISTING_KINDS,
@@ -71,6 +75,7 @@ from malspark.core.undeclared_tools import (
     code_text,
     entry_address_arguments,
     entry_code_kind,
+    holds_code,
     listed_lines,
     prose_error,
     rows_as_lines,
@@ -87,10 +92,12 @@ from malspark.schemas import entry_reading as reading
 from malspark.schemas.evidence import LedgerEntry
 
 __all__ = [
+    "CodeShown",
     "Listed",
     "OwnCode",
     "OwnFunction",
     "cited",
+    "code_shown",
     "functions_listed",
     "library_functions",
     "of_the_sample",
@@ -213,6 +220,107 @@ class Listed:
 
     whole: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
     in_part: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+
+
+@dataclass
+class CodeShown:
+    """Which entries show the code of a place, by the text each holds (:func:`code_shown`).
+
+    What was asked for proves nothing: a message, an error or a listing that ends before
+    the place shows nothing of it.
+    """
+
+    places: _Places
+    # Each instruction line shown, by its address: per entry the address its code ends before.
+    lines: dict[int, dict[str, int]] = field(default_factory=dict)
+    # The entries that hold the whole body of a function, and those that hold its beginning.
+    bodies: dict[int, dict[str, None]] = field(default_factory=dict)
+    begun: dict[int, dict[str, None]] = field(default_factory=dict)
+    # The functions an answer may show more of than its text proves.
+    untold: set[int] = field(default_factory=set)
+    # Whether an answer shows a function nobody can place.
+    unplaced: bool = False
+
+    def at(self, address: int) -> tuple[str, ...]:
+        """The entries that show the code at a virtual address."""
+        start = self.places.of(address)
+        found = dict.fromkeys(self.bodies.get(start, ()))
+        if start == address:
+            found |= dict.fromkeys(self.begun.get(start, ()))
+        for before in range(_INSTRUCTION_BYTES + 1):
+            shown = self.lines.get(address - before)
+            if shown:
+                found |= dict.fromkeys(e for e, end in shown.items() if not before or address < end)
+        return tuple(found)
+
+    def add_lines(
+        self, entry_id: str, lines: Iterable[ListedLine], *, joined: bool = False
+    ) -> None:
+        """The instruction lines of one text, ``joined`` for those next to another one alone."""
+        held = {self.places.virtual(line.address): line for line in lines}
+        shown = sorted(held)
+        follows = False
+        for number, at in enumerate(shown):
+            line = held[at]
+            after = shown[number + 1] if number + 1 < len(shown) else None
+            runs_on = after is not None and after - at <= _INSTRUCTION_BYTES
+            if not line.data and (runs_on or follows or not joined):
+                end = after if runs_on and after is not None else at + max(line.size, 1)
+                self.lines.setdefault(at, {})[entry_id] = end
+            follows = runs_on
+
+    def add_text(self, entry: Any) -> None:
+        """An answer of a tool nobody declared, as far as its text shows code and says of what."""
+        output = _without_the_map(str(getattr(entry, "output", "") or ""))
+        members = _members(output)
+        for said, less in members.values() if members else (_listing(output),):
+            text = _read_text(said)
+            if text.nothing:
+                continue
+            if _instructions(text.at):
+                self.add_lines(entry.id, text.at, joined=True)
+                continue
+            if "{" not in said or not text.starts or not holds_code(said):
+                continue
+            # A text may hold several functions: the first body is of the name it starts with.
+            named = [m["name"] for m in _SIGNATURE.finditer(_ASIDE.sub(" ", said))]
+            starts = [at for name in dict.fromkeys(named) if (at := self._start(name)) is not None]
+            first = self._start(text.starts)
+            if first is not None and text.body and not (text.cut or less) and len(starts) == 1:
+                self.bodies.setdefault(first, {})[entry.id] = None
+                continue
+            if first is not None:
+                self.begun.setdefault(first, {})[entry.id] = None
+            else:
+                from malspark.reporting.claim_coverage import addresses_in
+
+                asked = addresses_in(json.dumps(getattr(entry, "args", None) or {}, default=str))
+                starts += [self.places.of(at) for at in asked]
+                self.unplaced |= not starts
+            self.untold.update(starts)
+
+    def _start(self, name: str) -> int | None:
+        """The start of the function a printed name is of, ``None`` where the name tells none."""
+        address = _generic_address(name)
+        found = self.places.named.get(name) if address is None else address
+        return None if found is None else self.places.of(found)
+
+
+# What an operand holds and prose does not: a number, a bracket, a sign, a register's name.
+_OPERAND = re.compile(
+    r"\b0[xX][0-9A-Fa-f]|[\[\]#%$]|\b(?:[re]?(?:[abcd]x|[sd]i|[sb]p)|[abcd][lh]|r\d{1,2}[dwb]?|"
+    r"[xw]\d{1,2}|sp|lr|pc)\b"
+)
+_MNEMONIC = re.compile(r"\.?[A-Za-z][\w.]{1,11}(?:\s|$)")
+
+
+def _instructions(lines: Sequence[ListedLine]) -> bool:
+    """Whether lines led by addresses are instructions, of a tool that does not say so: each
+    but a few begins with one short word, and half of them have an operand."""
+    held = [line for line in lines if not line.data]
+    words = sum(1 for line in held if _MNEMONIC.match(line.text))
+    operands = sum(1 for line in held if _OPERAND.search(line.text))
+    return len(held) > 1 and 10 * words >= 9 * len(held) and 2 * operands >= len(held)
 
 
 @dataclass(frozen=True)
@@ -574,7 +682,9 @@ class _Shown:
     of: dict[int, dict[str, None]] = field(default_factory=dict)
     # The pages of each function's listing, by the tool that gave them: where each starts, its
     # text, whether it is as long as the call allowed, and whether it is a disassembly.
-    pages: dict[tuple[int, str], list[tuple[int, str, bool, bool]]] = field(default_factory=dict)
+    pages: dict[tuple[int, str], list[tuple[int, str, bool, bool, str]]] = field(
+        default_factory=dict
+    )
 
     def add(self, entry_id: str, asked: int | None, text: _Text | None, full: bool = False) -> None:
         """One entry's piece, ``full`` where it is as long as the call allowed; ``text`` is
@@ -641,17 +751,26 @@ class _Shown:
             if start in ends
             and start in functions
             and 0 < functions[start].size <= ends[start] - start
-        } | {start for (start, _tool), pages in self.pages.items() if self._joined(start, pages)}
+        } | {start for start, _entries in self.paged()}
 
-    def _joined(self, start: int, pages: Sequence[tuple[int, str, bool, bool]]) -> bool:
-        """Whether the pages of one listing, each on from the last, make a whole one."""
+    def paged(self) -> Iterator[tuple[int, list[str]]]:
+        """Each function whose pages make a whole listing, with the entries they are of."""
+        for (start, _tool), pages in self.pages.items():
+            if entries := self._joined(start, pages):
+                yield start, entries
+
+    def _joined(self, start: int, pages: Sequence[tuple[int, str, bool, bool, str]]) -> list[str]:
+        """The entries whose pages of one listing, each on from the last, make a whole one."""
         lines: list[str] = []
-        joined, last = 0, (0, "", True, False)
+        entries: list[str] = []
+        last = (True, False)
         for page in sorted(pages, key=lambda page: page[0]):
             if page[0] == len(lines):
                 lines += page[1].splitlines()
-                joined, last = joined + 1, page
-        return joined > 1 and self.whole(start, _read_text("\n".join(lines)), *last[2:])
+                entries.append(page[4])
+                last = page[2:4]
+        whole = len(entries) > 1 and self.whole(start, _read_text("\n".join(lines)), *last)
+        return entries if whole else []
 
     def _end(self, address: int) -> int:
         """Where the instruction at ``address`` ends at most, from what its line shows."""
@@ -691,11 +810,30 @@ def _texts_of(
     ]
 
 
-def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
+def code_shown(index: ProgramMap, entries: Iterable[Any]) -> tuple[Listed, CodeShown]:
+    """What the listings among ``entries`` hold of each function (:func:`functions_listed`), and
+    what the text of every one of ``entries`` shows of the code, whichever tool gave it.
+
+    Of a tool that declares another kind of answer than a listing nothing is read.
+    """
+    held = list(entries)
+    shows = CodeShown(_Places(index))
+    listed = functions_listed(index, held, shows)
+    for entry in held:
+        if not entry_code_kind(entry) and not kind_of(entry) and _shown(entry):
+            shows.add_text(entry)
+    shows.untold.update(listed.whole, listed.in_part)
+    return listed, shows
+
+
+def functions_listed(
+    index: ProgramMap, entries: Iterable[Any], shows: CodeShown | None = None
+) -> Listed:
     """What the listings of ``entries`` hold of each function, by its start.
 
     The one place that says of an entry whether it lists a function whole, not whole or not
-    at all. A function the index does not know is held at the address asked for.
+    at all. A function the index does not know is held at the address asked for. ``shows``
+    takes what the text of each entry shows.
     """
     places = _Places(index)
     bases = (index.image_base,) if index.image_base else ()
@@ -743,6 +881,8 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 part = cut or not there or (not output and bool(page))
             # Asked for by a name nobody knows, a text is of the functions its lines stand in.
             lines = text if in_range or disassembled or address is None else None
+            if shows is not None and lines is not None:
+                shows.add_lines(entry_id, lines.at)
             full = text is not None and page.filled(text)
             if address is None or in_range:
                 shown.add(entry_id, address, lines, full)
@@ -755,7 +895,14 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 if not part and not proved and page.start is not None:
                     tool = str(getattr(entry, "tool", "") or "")
                     held = shown.pages.setdefault((at, tool), [])
-                    held.append((page.start, said, full, disassembled))
+                    held.append((page.start, said, full, disassembled, entry_id))
+            if shows is not None and text is not None and said is not None and not disassembled:
+                # A name the index has elsewhere is of that function, whatever was asked for.
+                of = places.named.get(printed) or at
+                if proved:
+                    shows.bodies.setdefault(places.of(of), {})[entry_id] = None
+                elif printed and holds_code(said):
+                    shows.begun.setdefault(places.of(of), {})[entry_id] = None
             if proved:
                 whole.setdefault(at, {})[entry_id] = None
             if disassembled or not proved:
@@ -763,6 +910,9 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 shown.add(entry_id, address, lines, full)
     for start in shown.covered():
         whole.setdefault(start, {})
+    if shows is not None:
+        for start, paged in shown.paged():
+            shows.bodies.setdefault(start, {}).update(dict.fromkeys(paged))
     return Listed(
         {at: tuple({**ids, **shown.of.get(at, {})}) for at, ids in whole.items()},
         {at: tuple(ids) for at, ids in shown.of.items() if at not in whole},

@@ -3878,27 +3878,35 @@ def _with_functions_named(
             continue
         read = read or FunctionsRead.of(entries)
         rows = [row for row in data.get("capabilities") or [] if isinstance(row, dict)]
-        worded = _rules_with_functions(lines[at], rows, read, left)
+        worded = _rules_with_functions(lines[at], rows, read, left, entry.id)
         left = None if left is None else left - (len(worded) - len(lines[at]))
         lines[at] = worded
     return "\n".join(lines)
 
 
 def _rules_with_functions(
-    line: str, rows: list[dict[str, Any]], read: FunctionsRead, left: int | None
+    line: str, rows: list[dict[str, Any]], read: FunctionsRead, left: int | None, entry: str
 ) -> str:
-    """A rule line with the functions of each rule's places, in ``left`` characters."""
-    from malspark.reporting.rule_match_standing import WHOSE_FUNCTIONS, whose_functions
+    """The rule line of ``entry`` with the functions of each rule's places, in ``left``
+    characters."""
+    from malspark.reporting.rule_match_standing import (
+        OWNERLESS,
+        WHOSE_FUNCTIONS,
+        WHOSE_OWNERLESS,
+        whose_functions,
+    )
 
+    whose = WHOSE_FUNCTIONS + (WHOSE_OWNERLESS if read.ownerless else "")
     # What the closing words take, with the count of the rules nothing is said of.
-    room = None if left is None else left - len(WHOSE_FUNCTIONS) - 50
+    room = None if left is None else left - len(whose) - 50
+    ownerless = False
     out: list[str] = []
     at = said = unsaid = 0
     for row in rows:
         named, places = _line_safe(_rule_and_ids(row)), row.get("addresses") or []
         begins = line.find(f"{named} @ ", at) if named and places else -1
         shown = _ITEM_PLACES.match(line, begins + len(named)) if begins >= 0 else None
-        words = whose_functions(places, read) if shown is not None else ""
+        words = whose_functions(places, read, entry) if shown is not None else ""
         if shown is None or not words:
             continue
         words = _line_safe(f" ({words})")
@@ -3906,12 +3914,14 @@ def _rules_with_functions(
             unsaid += 1
             continue
         room = None if room is None else room - len(words)
+        ownerless = ownerless or OWNERLESS in words
         out += [line[at : shown.end()], words]
         at, said = shown.end(), said + 1
     if not said:
         return line
     more = f" (no room to say it of {_n(unsaid)} more)" if unsaid else ""
-    return "".join([*out, line[at:], f"; {WHOSE_FUNCTIONS}{more}"])
+    whose = WHOSE_FUNCTIONS + (WHOSE_OWNERLESS if ownerless else "")
+    return "".join([*out, line[at:], f"; {whose}{more}"])
 
 
 def _names_functions(data: Any) -> bool:

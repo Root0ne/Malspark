@@ -1075,7 +1075,8 @@ to the routine a rule is about instead of finding it again. A rule that matched 
 than 100 places shows the first 100 and says how many there are. Where the function
 index names functions, the ones a rule's places lie in stand in parentheses behind the
 places, each once: `(own: "main.run" @ 0x1a20; not own: "runtime.lock" and 2 more functions)`,
-"own" meaning the program's own code by the file's own function table. Three of each
+"own" meaning the program's own code by the file's own function table, and "owner not stated"
+a function the table names while the file does not state whose it is. Three of each
 are named and the rest counted; the words take only room the laid-out lines leave,
 and the rules there is no room for are counted. The ATT&CK ids a rule asserts
 stand in brackets behind it, rules left out for room are counted with theirs,

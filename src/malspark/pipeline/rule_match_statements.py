@@ -583,19 +583,75 @@ def _taken_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
     return out
 
 
-def supported_by(sentence: str, matches: _Matches) -> dict[str, set[str]]:
-    """The rules whose match ``sentence`` says is right, each with the places it names.
+# A sentence that leaves open whether it is so.
+_HEDGED = re.compile(
+    r"\b(?:can|could|may|might|should|possibly|perhaps|presumably|probably|likely|potentially|"
+    r"apparently|allegedly|supposedly|suspected|appears?|seems?|suggest(?:s|ed)?|resembles?|"
+    r"consistent\s+with|asked\s+to|remains?\s+to|(?:yet|still)\s+to|"
+    r"to\s+be\s+(?:confirmed|checked|verified|shown))\b",
+    re.IGNORECASE,
+)
+# One that passes on what somebody else says of it.
+_PASSED_ON = re.compile(
+    r"\b(?:says?|said|claim(?:s|ed)|alleg(?:es?|ed)|assert(?:s|ed)|argue[sd]?|believe[sd]?|"
+    r"according\s+to|(?:report|state|note|conclude|find)s?\s+that|"
+    r"(?:reported|stated|noted|concluded|found|confirmed|identified|labell?ed|flagged|tagged)\s+by|"
+    r"peer(?:-reported|\s+\w+)|"
+    r"(?:analysts?|agents?|upstream|specialists?|reviewers?|reversers?|claim\s+\d+)\s+(?:also\s+)?"
+    r"(?:report|state|note|conclude|find|found|confirm|identif|label|call|read|see|saw)\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def supported_by(
+    sentence: str, matches: _Matches, within: Mapping[int, Mapping[str, frozenset[str]]]
+) -> dict[str, set[str]]:
+    """The rules whose match ``sentence`` says is right, each with the places it speaks of.
 
     Narrower than :func:`_taken_as_true`, whose one shared word is enough to call a
-    denial disputed: here the sentence denies nothing and confirms the match, says
-    that the match or the place is what the rule looks for, or states most of what
-    the rule's name says (:func:`_states_most`) in words of its own.
+    denial disputed: here the sentence names the rule, a place of it or, by ``within``, the
+    function a place lies in; it denies nothing, leaves nothing open and passes on nobody
+    else's word; and it confirms the match, says that the match or the place is what the
+    rule looks for, or states in words of its own what the rule's name says
+    (:meth:`_Said.states_together`).
     """
-    if not matches.at(sentence) and not names_in(sentence, matches.names):
+    stood: dict[str, set[str]] = {}
+    for rule, written in matches.at(sentence):
+        stood.setdefault(rule, set()).add(written)
+    for address in addresses_in(sentence):
+        for rule, places in within.get(address, {}).items():
+            stood.setdefault(rule, set()).update(places)
+    named = names_in(sentence, matches.names)
+    if not stood and not named:
         return {}
-    if states_a_negative(sentence) and not _NOT_FALSE.search(sentence):
+    sure = bool(_NOT_FALSE.search(sentence))
+    if not sure and (
+        states_a_negative(sentence) or _LEFT_OPEN.search(sentence) or _ASKED.match(sentence)
+    ):
         return {}
-    return _stated_as_true(sentence, matches, most=True)
+    if _HEDGED.search(sentence) or _PASSED_ON.search(sentence):
+        return {}
+    masked, words = _masked(sentence), _words(sentence)
+    heads = list(_OF_A_MATCH.finditer(masked))[:8]
+    placed = [f.end() for f in _TOKEN.finditer(masked) if addresses_in(f.group(0))]
+    near = named or {rule for rule in stood if _shared(words, rule)}
+    own, told = _own_words(masked, near, matches)
+    spans = [span for head in heads if (span := _subject(sentence, masked, head, near, matches))]
+    right = sure or bool(_CONFIRMED.search(own))
+    right = right or any(_TRUE.match(masked, end) for _, end in spans)
+    said_to_be = [
+        verb.end()
+        for end in (*(end for _, end in spans), *(() if told else placed))
+        if (verb := _IS_OR_DOES.match(masked, end))
+    ]
+    said = None if told else _Said.of(sentence)
+    return {
+        rule: stood.get(rule, set())
+        for rule in {**stood, **dict.fromkeys(named)}
+        if (right and rule in near)
+        or any(_is_what_it_seeks(sentence, at, rule) for at in said_to_be)
+        or (said is not None and said.states_together(rule))
+    }
 
 
 # A part of an identifier: "Reg", "Set", "Value", "Ex" and "A" of "RegSetValueExA".
@@ -609,22 +665,62 @@ _GRAMMAR = frozenset("and for from the using via windows with".split())
 _CONFIRMED = re.compile(r"\b(?:confirmed|corroborated|verified|substantiated)\b", re.IGNORECASE)
 
 
-def _states_most(own: str, rule: str) -> bool:
-    """Whether ``own`` states a name the rule looks for, or more than half of its name's words.
+# How many words of a sentence what a rule's name says may be spread over, and how long a word
+# is at least that is read as an identifier made of several.
+_TOGETHER = 6
+_IDENTIFIER_CHARS = 6
 
-    An identifier states the words it is made of where it has two of the rule's or more.
-    """
-    stated = _words(own)
-    names = tuple(name.lower() for name in _OWN_NAME.findall(_MEANS.split(rule)[0]))
-    if names and any(word.startswith(names) for word in stated):
-        return True
-    sought = _words(rule) - _GRAMMAR
-    said = {held for held in sought if any(_alike(word, held) for word in stated)}
-    for identifier in set(re.findall(r"[A-Za-z]{6,64}", own)):
-        parts = {part.lower() for part in _NAME_PART.findall(identifier)}
-        if len(held := parts & sought) > 1:
-            said |= held
-    return 2 * len(said) > len(sought)
+
+@dataclass(frozen=True)
+class _Said:
+    """The words of one sentence in their order, each with the words an identifier is made of."""
+
+    text: str
+    words: tuple[tuple[str, frozenset[str]], ...]
+
+    @classmethod
+    def of(cls, sentence: str) -> _Said:
+        found = re.findall(r"[A-Za-z0-9]+", sentence)
+        return cls(sentence, tuple((word.lower(), _parts(word)) for word in found))
+
+    def states_together(self, rule: str) -> bool:
+        """Whether :data:`_TOGETHER` words in a row have every name the rule looks for, such as
+        a cipher's, or state more than half of what the rule's name says.
+
+        The rule's name written out is the rule's word, not the sentence's.
+        """
+        words = self.words
+        if rule.lower() in self.text.lower():
+            words = self.of(re.sub(re.escape(rule), " ", self.text, flags=re.IGNORECASE)).words
+        # "RC4 KSA" is both names, "Salsa20 or ChaCha" either.
+        either = [
+            {name.lower() for name in _OWN_NAME.findall(one)}
+            for one in re.split(r"\bor\b", _MEANS.split(rule)[0])
+        ]
+        sought = _words(rule) - _GRAMMAR
+        held = [
+            {one for one in sought if _alike(word, one)} | (parts & sought) for word, parts in words
+        ]
+        begins = [
+            {name for names in either for name in names if word.startswith(name)}
+            for word, _ in words
+        ]
+        for at in range(len(words)):
+            if not (held[at] or begins[at]):
+                continue
+            named = set().union(*begins[at : at + _TOGETHER])
+            if any(names and names <= named for names in either):
+                return True
+            if 2 * len(set().union(*held[at : at + _TOGETHER])) > len(sought):
+                return True
+        return False
+
+
+def _parts(word: str) -> frozenset[str]:
+    """The words an identifier is made of, none of a short word."""
+    if len(word) < _IDENTIFIER_CHARS:
+        return frozenset()
+    return frozenset(part.lower() for part in _NAME_PART.findall(word))
 
 
 def _is_what_it_seeks(sentence: str, at: int, rule: str) -> bool:
@@ -637,13 +733,13 @@ def _is_what_it_seeks(sentence: str, at: int, rule: str) -> bool:
     return any(word in phrase and not word.isalpha() for word in sought)
 
 
-def _stated_as_true(sentence: str, matches: _Matches, *, most: bool = False) -> dict[str, set[str]]:
+def _stated_as_true(sentence: str, matches: _Matches) -> dict[str, set[str]]:
     """The rules whose match a sentence that denies nothing takes as true.
 
     It names the rule, or a place of it, and leaves nothing open: it confirms
     the match, says that the match or the place is what the rule looks for, or
-    states in the analyst's own words what the rule's name does, with ``most``
-    more than half of it. One that only says the tool reported the match takes no side.
+    states in the analyst's own words what the rule's name does. One that only says
+    the tool reported the match takes no side.
     """
     sure = bool(_NOT_FALSE.search(sentence))
     if not sure and (_LEFT_OPEN.search(sentence) or _ASKED.match(sentence)):
@@ -670,16 +766,6 @@ def _stated_as_true(sentence: str, matches: _Matches, *, most: bool = False) -> 
         for end in (*(end for _, end in spans), *placed)
         if (verb := _IS_OR_DOES.match(masked, end))
     ]
-    if most:
-        right = any(_TRUE.match(masked, end) for _, end in spans)
-        right = right or sure or bool(_CONFIRMED.search(own))
-        return {
-            rule: {written for at, written in stood if at == rule}
-            for rule in near
-            if right
-            or any(_is_what_it_seeks(sentence, at, rule) for at in said_to_be)
-            or _states_most(own, rule)
-        }
     out: dict[str, set[str]] = {}
     for rule in near:
         sought = [w for w in _WORD.findall(rule.lower()) if w not in _COMMON_WORDS]

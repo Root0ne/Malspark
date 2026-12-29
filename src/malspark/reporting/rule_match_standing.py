@@ -8,17 +8,18 @@ gave them, and the rules an undeclared tool's answer names by its shape alone.
 
 * **Where**: the function each place lies in, with the name and the owner the
   run's function index states (``analysis.program_map``). A place is an offset
-  or an address in the code: a declared place of the rule's row, or the routine
-  a byte match's answer names beside it. A match in data has none. What the
-  index does not state is not said.
-* **Who looked**: the agents whose code listings hold something of that
-  function (``agents.own_code.functions_listed``). Where the file's functions
-  are not known, or a listing cannot be placed, a place nothing shows as opened
-  is counted as not known, never as unopened.
+  or an address in the code, which is decided once for an answer: a declared
+  place of the rule's row, or the routine a byte match's answer names beside it.
+  A match in data has none. What the index does not state is not said, and a
+  function whose owner the file does not state is counted by itself.
+* **Who looked**: the agents whose answers show the code of the place by their
+  text, whichever tool gave them (``agents.own_code.code_shown``). Where the
+  file's functions are not known, or an answer may show the place and its text
+  does not prove it, the place is counted as not known, never as unopened.
 * **What was written**, by the claims in force: that the match is wrong; that
   the technique does not follow from it, the match left as it is
   (``rule_match_statements``); that the match is right, by a claim that also
-  cites an entry holding the code of a place it speaks of; or only the rule's
+  cites an entry showing the code of a place it speaks of; or only the rule's
   name, or a place of it beside a word of that name, which is read as no word for
   or against it.
 
@@ -36,7 +37,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.reporting.models import RuleStanding
 
 if TYPE_CHECKING:
-    from malspark.agents.own_code import OwnCode
+    from malspark.agents.own_code import CodeShown, OwnCode
     from malspark.analysis.program_map import ProgramMap
     from malspark.pipeline.rule_match_statements import Statement
     from malspark.reporting.models import MalwareReport
@@ -61,9 +62,15 @@ NAME_CHARS = 60
 _CODE_PLACES = ("addresses", "address", "rva")
 _CODE_RULE_PLACES = (*_CODE_PLACES, "offset")
 _CODE_RULES = "capability_rules"
+# Those that are offsets from the image base by their name.
+_OFFSETS = ("rva", "offset")
 # Where the answer of a byte rule names the routine a match lies in, or that it lies in none.
 _ROUTINES = "/strings/*/routine"
 _NO_ROUTINE = "none: "
+# Where it keeps the bytes a match found, in hexadecimal digits, and how long a text of them is
+# at least that says which rule a sentence speaks of.
+_MATCHED_BYTES = "/strings/*/data_hex"
+TEXT_CHARS = 6
 
 
 @dataclass(frozen=True)
@@ -81,6 +88,10 @@ class RuleRow:
     in_data: bool = False
     # Whether the answer is about another file than the sample.
     elsewhere: bool = False
+    # Whether its tool declares where a row gives its places in the code.
+    placed: bool = False
+    # The texts its byte matches found, as far as the answer keeps them.
+    texts: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -161,6 +172,7 @@ def _rows_of(entry: LedgerEntry, of_the_sample: Any) -> Iterator[RuleRow]:
     column = next(column for column in table.columns if column.heading == "Rule")
     elsewhere = not of_the_sample(entry)
     facts = tool_kinds.declared_facts(entry)
+    placed = _places_field(kind, facts) != ""
     for row in rows if isinstance(rows, list) else ():
         rule = _text(_rule_cell(entry, row, column)) if isinstance(row, dict) else ""
         if not rule.strip():
@@ -175,17 +187,38 @@ def _rows_of(entry: LedgerEntry, of_the_sample: Any) -> Iterator[RuleRow]:
             tuple(_code_places(kind, facts, row)),
             _in_data(row),
             elsewhere,
+            placed,
+            tuple(_matched_texts(row)),
         )
+
+
+def _places_field(kind: str, facts: Any) -> str:
+    """The declared place of a row that is one in the code, ``""`` where there is none."""
+    declared = facts.places if facts is not None else {}
+    allowed = _CODE_RULE_PLACES if kind == _CODE_RULES else _CODE_PLACES
+    return next((name for name in allowed if name in declared), "")
+
+
+def _matched_texts(row: Mapping[str, Any]) -> Iterator[str]:
+    """The texts of :data:`TEXT_CHARS` characters or more that a row says its rule matched."""
+    from malspark.core.tool_declarations import select
+
+    for written in select(row, _MATCHED_BYTES):
+        try:
+            held = bytes.fromhex(written) if isinstance(written, str) else b""
+        except ValueError:
+            continue
+        text = held.decode("utf-16-le" if held[1:2] == b"\0" else "latin-1", "ignore")
+        if len(text) >= TEXT_CHARS and text.isprintable():
+            yield text
 
 
 def _code_places(kind: str, facts: Any, row: Mapping[str, Any]) -> list[str]:
     """The places of a row that lie in code, each once, as the row writes them."""
     from malspark.core.tool_declarations import select
 
-    declared = facts.places if facts is not None else {}
-    allowed = _CODE_RULE_PLACES if kind == _CODE_RULES else _CODE_PLACES
-    name = next((name for name in allowed if name in declared), "")
-    found = select(row, declared[name]) if name else []
+    name = _places_field(kind, facts)
+    found = select(row, facts.places[name]) if name else []
     if kind != _CODE_RULES and not found:
         found = select(row, _ROUTINES)
     flat = [
@@ -217,16 +250,20 @@ def _address(written: str) -> int | None:
 
 @dataclass
 class FunctionsRead:
-    """The file's functions, what is stated of them, and what the agents' listings hold."""
+    """The file's functions, what is stated of them, and what the agents' answers show."""
 
     code: OwnCode
+    # What the agents' answers show of a place.
+    shown: CodeShown
     own: frozenset[int] = frozenset()
+    # The functions stated to be of another's code, and those whose owner is not stated.
     library: frozenset[int] = frozenset()
-    # The agents' entries that hold something of each function, by its start.
-    opened: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
+    ownerless: frozenset[int] = frozenset()
     agents: Mapping[str, str] = field(default_factory=dict)
     # Whether some listing of the agents is of a function nobody can place.
     unplaced: bool = False
+    # The rule answers that write their places as offsets from the image base.
+    offsets: frozenset[str] = frozenset()
 
     @classmethod
     def of(cls, entries: Sequence[LedgerEntry]) -> FunctionsRead:
@@ -235,7 +272,7 @@ class FunctionsRead:
             _asked_for,
             _listing,
             _read_text,
-            functions_listed,
+            code_shown,
             library_functions,
             of_the_sample,
         )
@@ -246,11 +283,8 @@ class FunctionsRead:
         pack = [entry for entry in entries if entry.agent == PIPELINE]
         stated = program_map(pack)
         index = _with_stated_starts(stated, pack, entries)
-        listings = of_the_sample(
-            [entry for entry in entries if entry.agent != PIPELINE and entry_code_kind(entry)],
-            pack,
-        )
-        listed = functions_listed(index, listings)
+        answers = of_the_sample([entry for entry in entries if entry.agent != PIPELINE], pack)
+        listed, shown = code_shown(index, answers)
         opened = {**listed.whole, **listed.in_part}
         placed = {
             entry
@@ -258,30 +292,62 @@ class FunctionsRead:
             if start in index.functions or start in index.names
             for entry in ids
         }
-        unplaced = any(
+        unplaced = shown.unplaced or any(
             entry.id not in placed
             and _asked_for(entry)
             and not _read_text(_listing(str(entry.output or ""))[0]).nothing
-            for entry in listings
+            for entry in answers
+            if entry_code_kind(entry)
         )
+        ownerless = stated.without_owner
         return cls(
             OwnCode(index),
+            shown,
             frozenset(stated.own()),
-            library_functions(stated),
-            opened,
-            {entry.id: entry.agent for entry in listings},
+            library_functions(stated) - ownerless,
+            ownerless,
+            {entry.id: entry.agent for entry in answers},
             unplaced,
+            _with_offsets(entries, index.image_base),
         )
 
-    def start_of(self, place: int) -> int | None:
-        """The function a place lies in, ``None`` where no function is known to hold it."""
-        start = self.code.start_of(place)
+    def start_of(self, address: int) -> int | None:
+        """The function an address lies in, ``None`` where no function is known to hold it."""
+        start = self.code.start_of(address)
         index = self.code.index
         return start if start in index.functions or start in index.names else None
 
-    def virtual(self, place: int) -> int:
+    def virtual(self, place: int, entry: str) -> int:
+        """The virtual address of a place as the answer ``entry`` writes it."""
         base = self.code.index.image_base
-        return place + base if place < base else place
+        return place + base if entry in self.offsets or place < base else place
+
+
+def _with_offsets(entries: Iterable[LedgerEntry], base: int) -> frozenset[str]:
+    """The rule answers whose places are offsets from the image base ``base``.
+
+    One place or function start below the base says it of a whole answer: no address of the
+    file is there, so one above it is an offset too. So does a tool that declares them as such.
+    """
+    from malspark.pipeline.triage_pack import _starts_of, facts_of, kind_of
+
+    found: set[str] = set()
+    for entry in entries if base else ():
+        places = [at for row in _rows_of(entry, lambda _entry: True) for at in row.places]
+        facts = facts_of(entry) if places else None
+        starts = _starts_of(facts, entry.structured) if facts is not None else []
+        declared = _places_field(kind_of(entry), facts) in _OFFSETS if places else False
+        if declared or any(
+            at is not None and at < base for at in map(_written, [*places, *starts])
+        ):
+            found.add(entry.id)
+    return frozenset(found)
+
+
+def _written(value: Any) -> int | None:
+    """A place an answer writes, as a number or in hexadecimal digits."""
+    number = isinstance(value, int) and not isinstance(value, bool)
+    return _address(hex(value) if number else str(value).strip())
 
 
 def _with_stated_starts(
@@ -298,18 +364,16 @@ def _with_stated_starts(
 
     base = index.image_base or next(iter(image_bases_in(entries)), 0)
 
-    def _virtual(value: Any) -> int | None:
-        written = hex(value) if isinstance(value, int) and not isinstance(value, bool) else value
-        at = _address(str(written).strip())
-        return None if at is None else at + base if at < base else at
-
     starts: set[int] = set()
     for entry in pack:
-        found: list[Any] = list(entry.function_ranges or ())
+        ranges = list(entry.function_ranges or ())
         facts = facts_of(entry) if entry.ok and kind_of(entry) in FUNCTION_START_KINDS else None
-        if facts is not None:
-            found += _starts_of(facts, entry.structured)
-        starts.update(at for value in found if (at := _virtual(value)) is not None)
+        stated = _starts_of(facts, entry.structured) if facts is not None else []
+        for given in (ranges, stated):
+            found = [at for at in map(_written, given) if at is not None]
+            # Offsets where one is below the base (:func:`_with_offsets`).
+            above = base if min(found, default=base) < base else 0
+            starts.update(at + above for at in found)
     known = sorted(starts | set(index.functions) | set(index.names))
     more = {
         start: ProgramFunction(start, index.names.get(start, ""), size=after - start)
@@ -334,7 +398,7 @@ def rule_standings(
     rows = answers.rows
     denied = denial_labels(rows, (s for s in statements if not s.technique_only))
     technique = denial_labels(rows, (s for s in statements if s.technique_only))
-    spoken = _Spoken.of(isr_reports, matches)
+    spoken = _Spoken.of(isr_reports, matches, _by_function(answers.held, code))
     against: dict[str, set[str]] = {}
     for statement in statements:
         for name in statement.rules:
@@ -345,7 +409,7 @@ def rule_standings(
     out: list[RuleStanding] = []
     for (table, tool, rule), group in grouped.items():
         name = group[0].rule
-        places = list(dict.fromkeys(p for row in group if not row.elsewhere for p in row.places))
+        places = _virtual_places(group, code)
         read = _placed(places, code)
         supported = spoken.supporting(name, read.entries_at)
         out.append(
@@ -364,6 +428,7 @@ def rule_standings(
                 outside=read.outside,
                 where=read.where,
                 in_data=all(row.in_data for row in group),
+                no_place=not places and all(row.placed for row in group),
                 elsewhere=list(dict.fromkeys(row.entry for row in group if row.elsewhere)),
                 denied_by=denied.get(name, ""),
                 technique_denied_by=technique.get(name, ""),
@@ -389,6 +454,35 @@ def record_standings(
     report.denied_rule_matches = denials_by_rule(ledger, isr_reports)
 
 
+def _virtual_places(rows: Iterable[RuleRow], code: FunctionsRead) -> dict[str, int]:
+    """The places of ``rows`` in the sample's code as they write them, each with its address."""
+    return {
+        written: code.virtual(value, row.entry)
+        for row in rows
+        if not row.elsewhere
+        for written in row.places
+        if (value := _address(written)) is not None
+    }
+
+
+def _by_function(
+    rows: Iterable[RuleRow], code: FunctionsRead
+) -> dict[int, dict[str, frozenset[str]]]:
+    """Per function the rules that matched in it, each with its places there, by the
+    function's virtual address and by its offset from the image base."""
+    held: dict[int, dict[str, set[str]]] = {}
+    for row in rows:
+        for written, address in _virtual_places([row], code).items():
+            start = code.start_of(address)
+            if start is not None:
+                held.setdefault(start, {}).setdefault(row.rule, set()).add(written)
+    base = code.code.index.image_base
+    out: dict[int, dict[str, frozenset[str]]] = {}
+    for start, rules in held.items():
+        out[start] = out[start - base] = {rule: frozenset(at) for rule, at in rules.items()}
+    return out
+
+
 @dataclass(frozen=True)
 class _Placed:
     """What is known of a rule's places."""
@@ -399,23 +493,21 @@ class _Placed:
     outside: int = 0
     where: str = ""
     entries: tuple[str, ...] = ()
-    # The listings of the function at each place, by the place as the row writes it.
+    # The answers that show the code at each place, by the place as the row writes it.
     entries_at: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
-def _placed(places: Sequence[str], code: FunctionsRead) -> _Placed:
+def _placed(places: Mapping[str, int], code: FunctionsRead) -> _Placed:
     at: dict[str, tuple[str, ...]] = {}
     starts: dict[str, int | None] = {}
     not_known = 0
-    for written in places:
-        value = _address(written)
-        if value is None:
-            continue
-        start = starts[written] = code.start_of(value)
-        held = code.opened.get(code.virtual(value) if start is None else start, ())
+    listed = bool(code.shown.untold or code.shown.lines or code.shown.bodies or code.unplaced)
+    for written, address in places.items():
+        start = starts[written] = code.start_of(address)
+        held = code.shown.at(address)
         if held:
             at[written] = held
-        elif code.agents and (start is None or code.unplaced):
+        elif listed and (start is None or code.unplaced or start in code.shown.untold):
             not_known += 1
     entries = tuple(dict.fromkeys(entry for ids in at.values() for entry in ids))
     held_by = [start for start in starts.values() if start is not None]
@@ -424,7 +516,7 @@ def _placed(places: Sequence[str], code: FunctionsRead) -> _Placed:
         not_known,
         sum(1 for start in held_by if start in code.own),
         sum(1 for start in held_by if start in code.library),
-        _where(places, starts, code),
+        _where(list(places), starts, code),
         entries,
         at,
     )
@@ -439,8 +531,8 @@ def _where(places: Sequence[str], starts: Mapping[str, int | None], code: Functi
         head = ", ".join(places[:FUNCTIONS_NAMED])
         more = len(places) - FUNCTIONS_NAMED
         return f"at {head}" + (f" and {more} more" if more > 0 else "")
-    held: dict[str, dict[int, None]] = {"own": {}, "library": {}, "named": {}}
-    counts = {"own": 0, "library": 0, "named": 0, "": 0}
+    held: dict[str, dict[int, None]] = {"own": {}, "library": {}, "ownerless": {}, "named": {}}
+    counts = {"own": 0, "library": 0, "ownerless": 0, "named": 0, "": 0}
     for start in starts.values():
         whose = ""
         if start is not None:
@@ -448,6 +540,8 @@ def _where(places: Sequence[str], starts: Mapping[str, int | None], code: Functi
                 whose = "own"
             elif start in code.library:
                 whose = "library"
+            elif start in code.ownerless:
+                whose = "ownerless"
             elif start in names:
                 whose = "named"
         counts[whose] += 1
@@ -458,6 +552,7 @@ def _where(places: Sequence[str], starts: Mapping[str, int | None], code: Functi
         for whose, words in (
             ("own", "functions of the program's own code: "),
             ("library", "functions outside it by the file's function table: "),
+            ("ownerless", "named functions whose owner the file does not state: "),
             ("named", ""),
         )
         if counts[whose]
@@ -479,25 +574,31 @@ WHOSE_FUNCTIONS = (
     "in parentheses the functions a rule's places lie in, own: of the program's own code by "
     "the file's function table, not own: named there and outside it"
 )
+# Said behind it where a rule of the line has a place in such a function.
+WHOSE_OWNERLESS = ", owner not stated: named there, and the file does not state whose it is"
+OWNERLESS = "owner not stated: "
 
 
-def whose_functions(places: Sequence[Any], code: FunctionsRead) -> str:
+def whose_functions(places: Sequence[Any], code: FunctionsRead, entry: str) -> str:
     """The functions all of a rule's places lie in, for the rule's item on the pack's line.
+
+    ``entry`` is the answer the places are of.
 
     ``own: "main.run" @ 0x1010; not own: "runtime.step", "runtime.lock2" and 3 more``: of
     each owner :data:`FUNCTIONS_NAMED` at most, the rest counted, an own one with a place of
     it. ``""`` where the index names no function a place lies in.
     """
     names = code.code.index.names
-    held: dict[str, dict[int, str]] = {"own: ": {}, "not own: ": {}, "": {}}
+    held: dict[str, dict[int, str]] = {"own: ": {}, "not own: ": {}, OWNERLESS: {}, "": {}}
     unnamed = 0
     for written in map(str, places):
         value = _address(written)
-        start = code.start_of(value) if value is not None else None
+        start = code.start_of(code.virtual(value, entry)) if value is not None else None
         if start is None or start not in names:
             unnamed += 1
             continue
         whose = "own: " if start in code.own else "not own: " if start in code.library else ""
+        whose = OWNERLESS if start in code.ownerless else whose
         held[whose].setdefault(start, written)
     parts = []
     for whose, found in held.items():
@@ -536,7 +637,12 @@ class _Spoken:
     naming: Mapping[str, Sequence[str]]
 
     @classmethod
-    def of(cls, isr_reports: Mapping[str, Any] | None, matches: Any) -> _Spoken:
+    def of(
+        cls,
+        isr_reports: Mapping[str, Any] | None,
+        matches: Any,
+        within: Mapping[int, Mapping[str, frozenset[str]]],
+    ) -> _Spoken:
         from malspark.pipeline.rule_match_statements import _shared, _words, supported_by
         from malspark.reporting.claim_coverage import claims_in_force
         from malspark.reporting.rule_matches_said import names_in, sentences_of
@@ -548,19 +654,19 @@ class _Spoken:
             cited = entry_ids_in(f"{claim.claim}\n{claim.evidence_ref}")
             for rule in names_in(claim.claim, matches.names):
                 naming.setdefault(rule, {})[claim.label] = None
-            for sentence in sentences_of(claim.claim):
+            for sentence in (" ".join(s.split()) for s in sentences_of(claim.claim)):
                 words = _words(sentence)
                 for rule in {rule for rule, _ in matches.at(sentence)}:
                     if _shared(words, rule):
                         naming.setdefault(rule, {})[claim.label] = None
-                for rule, places in supported_by(" ".join(sentence.split()), matches).items():
+                for rule, places in supported_by(sentence, matches, within).items():
                     taken.setdefault(rule, []).append((claim.label, places, cited))
         return cls(taken, {rule: tuple(labels) for rule, labels in naming.items()})
 
     def supporting(self, rule: str, listed: Mapping[str, Collection[str]]) -> list[str]:
         """The claims that say ``rule``'s match is right and cite the code of a place of it.
 
-        ``listed`` are the listings of the function at each place. Of a claim that
+        ``listed`` are the answers that show the code at each place. Of a claim that
         names places the code is of one of those.
         """
         found: dict[str, None] = {}
@@ -603,9 +709,11 @@ def looked_at(row: RuleStanding) -> str:
     if row.elsewhere and not row.places:
         return "matched in another file than the sample"
     if not row.places:
-        return (
-            "it matched data, no code" if row.in_data else "its answer gives no place in the code"
-        )
+        if row.in_data:
+            return "it matched data, no code"
+        if row.no_place:
+            return "its answer gives no place in the code"
+        return "no place in the code was read from its answer"
     if row.opened:
         whole = row.opened == row.places
         at = "there" if whole else f"at {row.opened} of its {row.places} places"

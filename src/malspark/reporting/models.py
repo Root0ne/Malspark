@@ -2483,18 +2483,20 @@ class RuleStanding(BaseModel):
     entries: list[str] = Field(default_factory=list)
     elsewhere: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     techniques: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
-    # Its places in the sample's code; of those, how many lie in a function an agent opened,
+    # Its places in the sample's code; of those, how many an agent's answer shows the code of,
     # and of how many that is not known.
     places: int = 0
     opened: int = Field(default=0, exclude_if=lambda v: not v)
     not_known: int = Field(default=0, exclude_if=lambda v: not v)
     # Whether its answer says that it matched in sections without code alone.
     in_data: bool = Field(default=False, exclude_if=lambda v: not v)
+    # Whether its tool declares where a row gives its places, and the rule's row gives none.
+    no_place: bool = Field(default=False, exclude_if=lambda v: not v)
     # The agents that opened them, and the entries that hold the code.
     opened_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     opened_in: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Of its places, how many lie in functions the file's function table places in the
-    # program's own code, and how many in functions it names and places outside it.
+    # program's own code, and how many in functions stated to be outside it.
     own: int = Field(default=0, exclude_if=lambda v: not v)
     outside: int = Field(default=0, exclude_if=lambda v: not v)
     # The functions the places lie in, in words.
