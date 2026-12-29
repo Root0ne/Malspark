@@ -1121,27 +1121,6 @@ def asks_for_sandbox_tools(definition: AgentDefinition | None) -> bool:
     return definition is not None and any(ref.kind == "sandbox" for ref in definition.tools)
 
 
-def reads_the_report(container: Any, definition: AgentDefinition | None) -> bool:
-    """Whether the agent of ``definition`` is one that reads the job's sandbox report by tools.
-
-    The answer its tools give once it is built, known before: its definition
-    holds the sandbox source, or it is the network analyst, whose class adds
-    the item query where a sandbox produced a report
-    (``BaseAnalyst._sandbox_items_tool``). Not an agent that holds the tools
-    only for the rest of its own input (``sandbox_input.for_the_input``).
-    """
-    if asks_for_sandbox_tools(definition):
-        return True
-    if definition is None or definition.role != "network":
-        return False
-    from malspark.pipeline.sandbox_status import observed_report
-    from malspark.providers.sandbox_tools import _report_of
-
-    if active_profile(container.config).exclude_sandbox_tools:
-        return False
-    return observed_report(_report_of(container)) is not None
-
-
 def _sandbox_tools(container: Any, definition: AgentDefinition, key: str = "") -> list[Any]:
     """The job's sandbox-report tools, for a definition that asked for them.
 
