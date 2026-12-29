@@ -9972,10 +9972,27 @@ def key_finding_citation_violations(
 _DOTTED_ADDRESS_RE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)")
 
 
+# The marks and the scheme a report defangs an address with.
+_DEFANGED_MARK_RE = re.compile(r"\[(\.|:)\]|\((\.)\)")
+_DEFANGED_SCHEME_RE = re.compile(r"\bhxxp", re.IGNORECASE)
+
+
 def _refanged(text: str) -> str:
     """``text`` with the usual defanging undone: ``[.]``, ``[:]``, ``hxxp``."""
-    out = re.sub(r"\[(\.|:)\]|\((\.)\)", lambda m: m.group(1) or m.group(2), str(text or ""))
-    return re.sub(r"\bhxxp", "http", out, flags=re.IGNORECASE)
+    out = _DEFANGED_MARK_RE.sub(lambda m: m.group(1) or m.group(2), str(text or ""))
+    return _DEFANGED_SCHEME_RE.sub("http", out)
+
+
+def refanged_with_places(text: str) -> tuple[str, list[int]]:
+    """``text`` as the checks read it (:func:`_refanged`), and where each character of that
+    stands in ``text``, its end last: a place found in the reading is one in the text."""
+    places: list[int] = []
+    at = 0
+    for mark in _DEFANGED_MARK_RE.finditer(text):
+        places.extend(range(at, mark.start() + 1))
+        at = mark.end()
+    places.extend(range(at, len(text) + 1))
+    return _refanged(text), places
 
 
 def network_values_in(text: str, *, packages: bool = False) -> list[tuple[str, str]]:

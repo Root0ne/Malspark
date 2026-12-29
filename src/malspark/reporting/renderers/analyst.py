@@ -36,7 +36,11 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.agents._indicator_denylists import inside_a_longer_token
 from malspark.core.logger import logger
-from malspark.pipeline.validation import NUMERIC_CONFIDENCE_CODE, UNPUBLISHED_VALUE_CODE
+from malspark.pipeline.validation import (
+    NUMERIC_CONFIDENCE_CODE,
+    UNPUBLISHED_VALUE_CODE,
+    refanged_with_places,
+)
 from malspark.reporting.composer_pro import (
     _NUMERIC_CONFIDENCE,
     ValueReader,
@@ -1295,7 +1299,7 @@ def _token_end(sentence: str, end: int) -> int:
 
 def _with_unpublished_state(
     sentence: str, values: Iterable[str], said: frozenset[str] = frozenset()
-) -> str | None:
+) -> str:
     """``sentence`` with the platform's state written after the first place each value
     stands as a whole token (:func:`_whole_value`) that no earlier value's place
     overlaps, or else as a URL's or a path's host (:func:`_url_host`), at the end of
@@ -1303,10 +1307,13 @@ def _with_unpublished_state(
     it that speaks of publication is replaced, any other is kept with the state after
     it. A value of ``said``, whose state its paragraph has given already, gets none
     again; a bracket of the model's on publication is replaced all the same.
-    Deterministic: the words are fixed, whatever the model wrote. ``None`` where a
-    value stands nowhere: the sentence is then left out."""
+    Deterministic: the words are fixed, whatever the model wrote. The sentence is read
+    as the check read it, its defanging undone (``refanged_with_places``), and printed as
+    written. Where a value stands nowhere, the state stands at the sentence's end."""
     edits: list[tuple[int, int, str]] = []
     claimed: list[tuple[int, int]] = []
+    written, (sentence, places) = sentence, refanged_with_places(sentence)
+    at_the_end = False
     for value in dict.fromkeys(v for v in values if v):
         found = None
         # A value standing alone first; else as a URL's or a path's host, the
@@ -1320,7 +1327,8 @@ def _with_unpublished_state(
             if found is not None:
                 break
         if found is None:
-            return None
+            at_the_end = at_the_end or value not in said
+            continue
         begin, end = found
         bracket = re.match(r"\s*\(", sentence[end:])
         if bracket is not None:
@@ -1337,9 +1345,13 @@ def _with_unpublished_state(
             claimed.append((begin, end))
         if value not in said:
             edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
+    # Before the sentence's own end mark, and not beside a state that stands there already.
+    end = len(sentence.rstrip().rstrip(".!?"))
+    if at_the_end and all(stop != end for _begin, stop, _put in edits):
+        edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
     for begin, stop, put in sorted(edits, reverse=True):
-        sentence = sentence[:begin] + put + sentence[stop:]
-    return sentence
+        written = written[: places[begin]] + put + written[places[stop] :]
+    return written
 
 
 def _worded_confidence(sentence: str) -> str:
@@ -1421,9 +1433,10 @@ class _Analyst:
         such sentence with its mark (``_Context.marked``); the analyst report
         prints no mark. A sentence flagged only for a value the run does not
         publish stands with the platform's fixed state after each such value,
-        in place of any bracket of the model's on publication, and is left out
-        where such a value stands nowhere as a whole token; the state is written
-        once a value and paragraph, at the first of its sentences. One flagged
+        in place of any bracket of the model's on publication, and at the
+        sentence's end where such a value stands nowhere as a whole token; the
+        state is written once a value and paragraph, at the first of its
+        sentences. One flagged
         for a confidence written as
         a number stands with the confidence in words, and one flagged for both
         with both; any other is left out,

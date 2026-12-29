@@ -141,6 +141,46 @@ def test_a_paragraph_gives_a_value_the_state_once() -> None:
     assert c2.count(f"It reaches {a} {STATE} first.") == 2
 
 
+@pytest.mark.parametrize(
+    ("sentence", "printed"),
+    [
+        ("It posts to bad[.]example[.]net for C2.", f"bad[.]example[.]net {STATE} for C2."),
+        ("It posts to 198[.]51[.]100[.]7 for C2.", f"198[.]51[.]100[.]7 {STATE} for C2."),
+        ("It posts to bad(.)example(.)net for C2.", f"net {STATE} for C2."),
+        ("It asks hxxp://198[.]51[.]100[.]7/a/b.php first.", f"/a/b.php {STATE} first."),
+    ],
+)
+def test_a_value_written_defanged_is_given_its_state(sentence: str, printed: str) -> None:
+    report = _report(
+        command_and_control=TechnicalSubsection(title="C2", body=f"It beacons. {sentence}")
+    )
+    report.flagged_statements = [
+        FlaggedStatement(sentence=sentence, code="report.unpublished_value", label="x")
+    ]
+
+    c2 = _section(_analyst(report), "## 6. Command and control")
+
+    assert printed in c2
+    assert c2.count(STATE) == 1
+    assert "left out" not in c2
+
+
+@pytest.mark.parametrize(
+    ("sentence", "printed"),
+    [
+        ("It posts to x-bad.example.net.", f"It posts to x-bad.example.net {STATE}."),
+        ("It posts to x-bad.example.net", f"It posts to x-bad.example.net {STATE}"),
+    ],
+)
+def test_a_value_with_no_place_of_its_own_has_its_state_at_the_end(
+    sentence: str, printed: str
+) -> None:
+    assert _with_unpublished_state(sentence, ["bad.example.net"]) == printed
+    assert _with_unpublished_state(
+        sentence, ["bad.example.net"], frozenset({"bad.example.net"})
+    ) == (sentence)
+
+
 def test_a_sentence_with_a_numeric_confidence_too_is_written_with_both() -> None:
     sentence = "It reaches 192.0.2.7 with confidence 0.95."
     report = _report(
@@ -235,9 +275,18 @@ def test_the_state_is_written_after_the_whole_token(sentence: str, printed: str)
 
 def test_a_value_standing_nowhere_leaves_its_sentence_out() -> None:
     # Inside a longer address, or not in the sentence at all.
-    assert _with_unpublished_state("It contacts 18.8.8.81.", ["8.8.8.8"]) is None
-    assert _with_unpublished_state("It contacts notevil.example.com.", ["evil.example.com"]) is None
-    assert _with_unpublished_state("It contacts 192.0.2.7.", ["evil.example.com"]) is None
+    assert (
+        _with_unpublished_state("It contacts 18.8.8.81.", ["8.8.8.8"])
+        == f"It contacts 18.8.8.81 {STATE}."
+    )
+    assert (
+        _with_unpublished_state("It contacts notevil.example.com.", ["evil.example.com"])
+        == f"It contacts notevil.example.com {STATE}."
+    )
+    assert (
+        _with_unpublished_state("It contacts 192.0.2.7.", ["evil.example.com"])
+        == f"It contacts 192.0.2.7 {STATE}."
+    )
 
 
 @pytest.mark.parametrize(
