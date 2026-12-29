@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -137,13 +137,6 @@ _TURNED = re.compile(
 _NO_DENIAL = re.compile(
     r"\b(?:false|wrong|spurious|mistake\w*|errors?|coinciden\w*|refuted|disproved|disputed|"
     r"unsupported|incorrect|accident\w*|chance|free)\b",
-    re.IGNORECASE,
-)
-_VERB = re.compile(r"\b(?:is|are|was|were|does|do|did)\b", re.IGNORECASE)
-# What sets another statement behind a denial: "is not supported and opens a console".
-_MORE_SAID = re.compile(
-    r"[(—–]|\s-\s|\band\b(?!\s+(?:(?:is|are|was|were|does|do|did)\s+)?not\b)|"
-    r"\b(?:as\s+(?:the|it|its|this|that)|that|who|whose)\b",
     re.IGNORECASE,
 )
 # A sentence that leaves the match open takes no side.
@@ -412,19 +405,6 @@ def _places_after(said: str, matches: _Matches) -> dict[str, list[str]]:
         if written not in out.setdefault(rule, []):
             out[rule].append(written)
     return out
-
-
-def denial_reader(rules: Iterable[str], engines: Iterable[str]) -> Callable[[str], bool]:
-    """Tells whether a clause does nothing but deny a match of one of ``rules``, named in it."""
-    matches = _Matches.of([{"rule": rule} for rule in rules], (), engines)
-
-    def _denies_only(clause: str) -> bool:
-        if not _denied_subject(clause, matches)[0]:
-            return False
-        verb = _VERB.search(clause)
-        return _MORE_SAID.search(clause, verb.end() if verb else 0) is None
-
-    return _denies_only
 
 
 def _spoken_of(phrase: str, sentence: str, matches: _Matches) -> dict[str, list[str]]:

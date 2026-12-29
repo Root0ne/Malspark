@@ -3,10 +3,9 @@
 A rule that matched found a pattern, of code, of text or of recorded events; it
 does not say that the program does what the rule is called. The detection
 section names a matched rule only where the report itself stands on it: a kept
-finding or a sentence of the body states it without denying anything (a
-paragraph, an item or a cell that says only which rules matched states nothing,
-``reported_matches``), or a published technique is one the rule's row asserts
-and no such sentence only denies the rule. The other matched rules are counted,
+finding or a sentence of the body names it without denying anything, or a
+published technique is one the rule's row asserts and no such sentence only
+denies the rule. The other matched rules are counted,
 and the table of the rule hits keeps every row. The rules, their technique ids
 and the engine are read from the stored table of each rule kind
 (``ledger_report.RULE_TABLES``), whichever tool filled it.
@@ -21,7 +20,7 @@ from typing import Any
 
 from malspark.analysis.coverage import states_a_negative
 from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
-from malspark.reporting.claim_coverage import body_texts
+from malspark.reporting.claim_coverage import body_text
 from malspark.reporting.ledger_report import (
     RULE_TABLES,
     TOOL_COLUMN,
@@ -29,7 +28,6 @@ from malspark.reporting.ledger_report import (
     section_key_of_kind,
 )
 from malspark.reporting.models import MalwareReport
-from malspark.reporting.reported_matches import MatchReader
 
 # Said once above the lines of a detection section that lists matched rules.
 WHAT_A_MATCH_IS = (
@@ -80,31 +78,24 @@ def _finding_texts(report: MalwareReport) -> list[str]:
     return texts
 
 
-def _stated_and_denied(
-    report: MalwareReport, names: Iterable[str], engines: Iterable[str]
-) -> tuple[set[str], set[str]]:
-    """The rules a kept finding or the body states, and those it names only to deny something.
+def _stated_and_denied(report: MalwareReport, names: Iterable[str]) -> tuple[set[str], set[str]]:
+    """The rules a kept finding or the body names, and those it names only to deny something.
 
     The first are named in a sentence that denies nothing
-    (``coverage.states_a_negative``), in a part of the text that says more than
-    which rules of ``engines`` matched (``reported_matches``).
+    (``coverage.states_a_negative``).
     """
-    wanted, texts = list(names), [*_finding_texts(report), *body_texts(report)]
-    held = names_in("\n".join(texts), wanted)
+    wanted = list(names)
+    said = "\n".join([*_finding_texts(report), body_text(report)])
+    held = names_in(said, wanted)
     if not held:
         return set(), set()
-    reader = MatchReader(wanted, engines)
-    stated: set[str] = set()
-    denied: set[str] = set()
-    for text in texts:
-        for part, only_matches in reader.parts(text) if names_in(text, held) else ():
-            for sentence in sentences_of(part):
-                named = names_in(sentence, held)
-                if named and states_a_negative(sentence):
-                    denied |= named
-                elif not only_matches:
-                    stated |= named
-    return stated, denied - stated
+    stated = {
+        name
+        for sentence in sentences_of(said)
+        for name in names_in(sentence, held)
+        if not states_a_negative(sentence)
+    }
+    return stated, held - stated
 
 
 def _published(report: MalwareReport) -> set[str]:
@@ -143,9 +134,7 @@ def engine_matches(report: MalwareReport) -> list[EngineMatches]:
                 )
     if not rules:
         return []
-    stated, denied = _stated_and_denied(
-        report, (name for _, _, name in rules), {engine for _, engine, _ in rules}
-    )
+    stated, denied = _stated_and_denied(report, (name for _, _, name in rules))
     published = _published(report)
     out: list[EngineMatches] = []
     for table, engine in dict.fromkeys((table, engine) for table, engine, _ in rules):

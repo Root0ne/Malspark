@@ -11,9 +11,8 @@
 
 ### Fixed
 
-- **A repeated rule match is no finding.** The detection section no longer names a
-  rule where the paragraphs, items and cells that name it say nothing but which
-  rules matched, and the discovery and evasion sections are given a rule's technique
-  only where a claim, a finding or the run's decision carries it.
+- **A repeated rule match is no finding.** The discovery and evasion sections are
+  given a rule's technique only where a claim, a finding or the run's decision
+  carries it.
 - **A rule's row says which claims doubt or deny its match**, and at which of its
   places, in a "Doubted or denied by" column.
