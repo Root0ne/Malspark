@@ -67,12 +67,14 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # sources are placed nowhere came to say what such a citation shows is not counted, and no
 # longer that no sandbox observation, code listing or rule match stands behind it: those
 # words are the only change.
+# haiku4 re-pinned with ``HAIKU4_RENDERS`` when a technique one of whose citations is tied to no
+# row of the record came to be called a capability without the words "not observed".
 STORED_EXPORTS = {
     "run7": "3bf32fdc454f1a66",
     "run5": "4990f01c0bc073fe",
     "run4": "23b2f87656a16b6f",
     "local8": "1554981a26b527a1",
-    "haiku4": "0890c62386becfb0",
+    "haiku4": "3cda8c94ccfb738f",
 }
 # ``(markdown, html with the nonce "fixed", normalised STIX)`` for haiku4. The
 # Markdown and HTML were re-pinned when a sample's, a tool's or a finding's text
@@ -171,7 +173,11 @@ STORED_EXPORTS = {
 # Re-pinned when a sandbox command line's row came to call the platform's number of the process
 # one ("process 97", where it read "pid 97"): that cell is the only change; the STIX did not
 # change.
-HAIKU4_RENDERS = ("e291259e92fb22ed", "aad1488a98b652fc", "3d90ed8699ee10af")
+# haiku4 re-pinned when a technique one of whose citations is tied to no row of the record came to
+# be called a capability without the words "not observed", and such a citation to be described so:
+# those words, in the technique table and in the STIX
+# support notes, are the only change.
+HAIKU4_RENDERS = ("660b62feea4bdb12", "814b962db06f574d", "254b4a9a786b7d4f")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

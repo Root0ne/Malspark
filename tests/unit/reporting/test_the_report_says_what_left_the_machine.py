@@ -349,12 +349,17 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # The runs that hold a sandbox's command line were re-pinned when its row came to call the
 # platform's number of the process one ("process 97", where it read "pid 97"): that cell is the
 # only change.
+# run4 re-pinned when the table of the sandbox's command lines came to count, in one line under
+# it, the command lines it does not list and why: that line is the only change.
+# haiku4 re-pinned when a technique one of whose citations is tied to no row of the record came to
+# be called a capability without the words "not observed", and such a citation to be described so:
+# those words, in the technique table, are the only change.
 STORED_RENDERS = {
     "run7": ("374cf40a12ad7118", "e7f21e6780fad443"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
-    "run4": ("ce916ddf63a510df", "bc4c66112804b121"),
+    "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47"),
     "local8": ("37cb9787984269a7", "97ac007823cea8b1"),
-    "haiku4": ("e291259e92fb22ed", "aad1488a98b652fc"),
+    "haiku4": ("660b62feea4bdb12", "814b962db06f574d"),
 }
 
 
