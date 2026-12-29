@@ -44,13 +44,17 @@ Addresses are virtual addresses; a lookup also takes an offset from the image
 base. An answer that lists no rows (an answer for one address, a table of
 text lines, one the evidence budget dropped) is no map, and ``absent`` says
 why there is none. Nothing here is guessed: what the answer does not state is
-not there. Linear in the answer; every lookup is a dict.
+not there. Linear in the answer, its texts sorted once; a lookup is a dict, or a
+bisection for the text an address lies in. A search for a text
+(:meth:`ProgramMap.holding`) reads every text and name once.
 """
 
 from __future__ import annotations
 
 import json
 import re
+from bisect import bisect_right
+from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -66,8 +70,10 @@ __all__ = [
     "ProgramFunction",
     "ProgramMap",
     "ProgramText",
+    "Sighting",
     "TextTable",
     "answer_map",
+    "name_family",
     "program_map",
     "reached_only_through",
     "row_texts",
@@ -104,6 +110,11 @@ class ProgramText:
     length: int | None = None
     header: int | None = None
 
+    @property
+    def size(self) -> int:
+        """Its bytes: as counted, or as the text itself takes in UTF-8."""
+        return self.length or len(self.text.encode("utf-8", "surrogatepass"))
+
 
 @dataclass(frozen=True)
 class TextTable:
@@ -138,6 +149,9 @@ class ProgramFunction:
     tables: tuple[TextTable, ...] = ()
     calls: int | None = None
     unplaced: int = 0
+    # Each place its row states it calls, takes the address of, or reads a text or a table
+    # at, by the addresses code may name it by: a text's own and its header's.
+    leads_to: frozenset[frozenset[int]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -154,6 +168,49 @@ class CodeHead:
     calls: int
     alone: int
     taken_in: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
+class Sighting:
+    """One name or text of the index that holds a text searched for.
+
+    ``part`` is ``import``, ``function``, ``text`` or ``table``; ``address`` is
+    where the function, the text or the table of it starts, ``None`` for an
+    import; ``at`` is where in ``value`` the text searched for begins.
+    """
+
+    part: str
+    value: str
+    address: int | None
+    at: int
+
+
+class _Searched:
+    """Names and texts joined into one, so one text is found in all of them in one pass."""
+
+    def __init__(self, held: list[tuple[str, str, int | None]], any_case: bool) -> None:
+        self._held = held
+        self._any_case = any_case
+        values = [value.lower() if any_case else value for _part, value, _address in held]
+        self._joined = "\0".join(values)
+        self._starts: list[int] = []
+        start = 0
+        for value in values:
+            self._starts.append(start)
+            start += len(value) + 1
+
+    def holding(self, term: str) -> list[Sighting]:
+        term = term.lower() if self._any_case else term
+        found: list[Sighting] = []
+        place = self._joined.find(term) if term and "\0" not in term else -1
+        while place >= 0:
+            index = bisect_right(self._starts, place) - 1
+            part, value, address = self._held[index]
+            found.append(Sighting(part, value, address, place - self._starts[index]))
+            if index + 1 == len(self._starts):
+                break
+            place = self._joined.find(term, self._starts[index + 1])
+        return found
 
 
 @dataclass(frozen=True)
@@ -175,6 +232,8 @@ class ProgramMap:
     # function whose address code takes, with the functions that take it.
     calls: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     address_takers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    # Each import a row lists, with the functions that call it.
+    imports: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
     absent: str = ""
 
     def __bool__(self) -> bool:
@@ -238,6 +297,111 @@ class ProgramMap:
     def table_at(self, address: int) -> TextTable | None:
         """The table of texts the code refers to at ``address``."""
         return self._spelled(self.tables, address)
+
+    @cached_property
+    def families(self) -> dict[str, int]:
+        """How many names each first part of a name has (:func:`name_family`)."""
+        return dict(Counter(map(name_family, self.names.values())))
+
+    @cached_property
+    def _by_start(self) -> dict[int, ProgramText]:
+        """Each text once, under the address it starts at.
+
+        ``texts`` may also hold a text under the address of its header, the
+        pointer and length the code refers to, where no byte of the text stands.
+        """
+        found = {at: text for at, text in self.texts.items() if text.address == at}
+        for text in self.texts.values():
+            found.setdefault(text.address, text)
+        return found
+
+    @cached_property
+    def _spans(self) -> tuple[list[int], list[int | None]]:
+        """Where the text an address lies in changes, and the start of that text from there on.
+
+        Texts may overlap: of those over an address the one that starts last
+        counts. One that ends no later than a text starting after it is never
+        that one again, so the open ones end in the reverse of their order.
+        """
+        places: list[int] = []
+        starts: list[int | None] = []
+        opened: list[tuple[int, int]] = []
+
+        def close(until: int | None) -> None:
+            while opened and (until is None or opened[-1][1] <= until):
+                places.append(opened.pop()[1])
+                starts.append(opened[-1][0] if opened else None)
+
+        for start in sorted(self._by_start):
+            end = start + self._by_start[start].size
+            close(start)
+            while opened and opened[-1][1] <= end:
+                opened.pop()
+            opened.append((start, end))
+            places.append(start)
+            starts.append(start)
+        close(None)
+        return places, starts
+
+    def text_over(self, address: int) -> ProgramText | None:
+        """The text whose bytes hold ``address``, its first or a later one."""
+        places, starts = self._spans
+        for spelled in (address, address + self.image_base):
+            at = bisect_right(places, spelled) - 1
+            start = starts[at] if at >= 0 else None
+            if start is not None:
+                return self._by_start[start]
+            if not 0 <= address < self.image_base:
+                break
+        return None
+
+    @cached_property
+    def _referring(self) -> dict[int, list[int]]:
+        found: dict[int, dict[int, None]] = {}
+        for function in self.functions.values():
+            starts = [text.address for text in function.texts]
+            starts += [table.address for table in function.tables]
+            for start in starts:
+                found.setdefault(start, {})[function.address] = None
+        return {address: list(functions) for address, functions in found.items()}
+
+    def referring_to(self, address: int) -> tuple[int, ...]:
+        """The functions that refer to the text or the table that starts at ``address``."""
+        return tuple(self._spelled(self._referring, address) or ())
+
+    @cached_property
+    def _values(self) -> list[tuple[str, str, int | None]]:
+        held: list[tuple[str, str, int | None]] = [("import", n, None) for n in self.imports]
+        held += [("function", name, address) for address, name in self.names.items()]
+        held += [("text", text.text, address) for address, text in self._by_start.items()]
+        known = {text.text for text in self._by_start.values()}
+        for address, table in self.tables.items():
+            # Tables may overlap: a text is said once, of the first that lists it.
+            fresh = [text for text in dict.fromkeys(table.texts) if text not in known]
+            known.update(fresh)
+            held += [("table", text, address) for text in fresh]
+        return held
+
+    @cached_property
+    def _as_written(self) -> _Searched:
+        return _Searched(self._values, any_case=False)
+
+    @cached_property
+    def _in_any_case(self) -> _Searched:
+        return _Searched(self._values, any_case=True)
+
+    def holding(self, term: str, *, any_case: bool = False) -> list[Sighting]:
+        """Every import, function name and text that holds ``term``, each once.
+
+        What is not found is not absent from the file: the index holds what
+        its functions refer to.
+        """
+        return (self._in_any_case if any_case else self._as_written).holding(term)
+
+
+def name_family(name: str) -> str:
+    """The first part of a function's name: its package, its namespace or its class."""
+    return re.split(r"[^0-9A-Za-z_]", name, maxsplit=1)[0]
 
 
 def _sccs(nodes: Sequence[int], graph: Mapping[int, Iterable[int]]) -> list[list[int]]:
@@ -563,6 +727,19 @@ def _grouped(pairs: Iterable[tuple[int, int]]) -> dict[int, tuple[int, ...]]:
     return {key: tuple(values) for key, values in out.items()}
 
 
+def _leads_to(row: Mapping[str, Any]) -> frozenset[frozenset[int]]:
+    """The places a row states its function leads to (:attr:`ProgramFunction.leads_to`)."""
+    called = (*_addresses(row.get("callees")), *_addresses(row.get("takes_address_of")))
+    places = [frozenset({address}) for address in called]
+    for cell in (*(row.get("plain_strings") or ()), *(row.get(_TABLES) or ())):
+        if isinstance(cell, Mapping):
+            others = cell.get("also_at")
+            for place in (cell, *(others if isinstance(others, list) else ())):
+                if isinstance(place, Mapping):
+                    places.append(frozenset(_addresses([place.get("at"), place.get("header")])))
+    return frozenset(place for place in places if place)
+
+
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     own: dict[int, int] = {}
     stated = data.get("own_functions")
@@ -579,6 +756,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     functions: dict[int, ProgramFunction] = {}
     texts: dict[int, ProgramText] = {}
     tables: dict[int, TextTable] = {}
+    imports: dict[str, dict[int, None]] = {}
     for row in data["rows"]:
         address = _hex(row.get("function")) if isinstance(row, Mapping) else None
         if address is None:
@@ -597,7 +775,12 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             listed,
             sum(len(row[key]) for key in _CALLED if isinstance(row.get(key), list)),
             _unplaced(row),
+            _leads_to(row),
         )
+        for cell in row.get("imports") or []:
+            called = cell.get("name") if isinstance(cell, Mapping) else None
+            if isinstance(called, str) and called:
+                imports.setdefault(called, {})[address] = None
         for text in (*held, *_elsewhere(row)):
             texts.setdefault(text.address, text)
             if text.header is not None:
@@ -617,6 +800,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         tables=tables,
         calls=_grouped(stated_calls(data)),
         address_takers=_grouped((function, taker) for taker, function in _taken(data)),
+        imports={name: tuple(functions) for name, functions in imports.items()},
     )
 
 

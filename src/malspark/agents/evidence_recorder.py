@@ -77,6 +77,7 @@ if TYPE_CHECKING:
 
     from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
+    from malspark.agents.listing_notes import ListingNotes, OfferedArguments
 
 
 def _platforms_own_resolution(entry: Any) -> bool:
@@ -2514,6 +2515,7 @@ def record_tools(
     image_range: Callable[[], ImageRange | None] | None = None,
     earlier: Callable[[], Sequence[Any]] | None = None,
     imports: Callable[[Any, str], str] | None = None,
+    listings: ListingNotes | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2525,7 +2527,9 @@ def record_tools(
     ``tools`` that could answer it (``agents.failed_call_notes``), read against
     this loop's entries and the agent's ``earlier`` ones. ``imports`` answers what
     stands beside an entry's answer, held to the sample's import table: the names
-    in it the table does not list (``agents.import_names``).
+    in it the table does not list (``agents.import_names``). ``listings`` answers
+    what the pack's function index states at the addresses a code listing names
+    and of the address a call asks about (``agents.listing_notes``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2542,6 +2546,7 @@ def record_tools(
             offered,
             earlier,
             imports,
+            listings,
         )
         for tool in tools
     ]
@@ -2558,6 +2563,7 @@ def _record_tool(
     offered: Sequence[OfferedTool] = (),
     earlier: Callable[[], Sequence[Any]] | None = None,
     imports: Callable[[Any, str], str] | None = None,
+    listings: ListingNotes | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2689,6 +2695,12 @@ def _record_tool(
     from malspark.agents.import_names import answer_note
 
     itself = next((o for o in offered if o.name == name), None)
+    schema_says: OfferedArguments | None = None
+    if listings is not None:
+        from malspark.agents.listing_notes import offered_arguments, offers_code
+
+        beside_code = itself is not None and offers_code(offered, itself.source)
+        schema_says = offered_arguments(args_schema, beside_code)
 
     def _outside(kwargs: dict[str, Any], said: str) -> str:
         if not locates or image_range is None:
@@ -2736,6 +2748,29 @@ def _record_tool(
             note = answer_note(text, None) if imports is None else imports(entry, text)
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note beside '%s' was not read (%s).", name, exc)
+            note = ""
+        named = f"\n\n[platform] {note}" if note else ""
+        return f"{named}{_beside_listing(entry, text)}"
+
+    def _beside_listing(entry: Any, text: str) -> str:
+        """What the function index states at the addresses a listing names or a call asks about.
+
+        (``agents.listing_notes``.) A shorter note where the conversation has not the room of a whole one,
+        and none where it has no room for that either.
+        """
+        from malspark.agents.listing_notes import NOTE_SIZES
+        from malspark.llm.context_window import ContextBudget
+
+        if listings is None or entry is None:
+            return ""
+        room = context_budget if isinstance(context_budget, ContextBudget) else None
+        try:
+            limit = next(
+                (n for n in NOTE_SIZES if room is None or room.room_for(n, recorder.agent)), 0
+            )
+            note = listings.note(entry, text, limit, schema_says) if limit else ""
+        except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+            logger.debug("the note on the listing of '%s' was not read (%s).", name, exc)
             return ""
         return f"\n\n[platform] {note}" if note else ""
 
@@ -2861,7 +2896,7 @@ def _record_tool(
             repeats.new_answer()
             earlier, _text = recorded
             fresh = repeats.may_run_fresh(name, kwargs)
-            recorder.record_repeat(
+            filed = recorder.record_repeat(
                 tool=name,
                 args=kwargs,
                 server=server,
@@ -2876,7 +2911,7 @@ def _record_tool(
             )
             repeats.owe_fresh_run(name, kwargs)
             # Charged whole: this answer went through no guardrail now.
-            return earlier_chunk_answer(
+            answer = earlier_chunk_answer(
                 name,
                 *recorded,
                 narrowing,
@@ -2887,6 +2922,7 @@ def _record_tool(
                 fresh=fresh,
                 reads_only=reads_only,
             )
+            return f"{answer}{_charged(_beside_listing(filed, _text))}"
         if not repeats.first_touch_of_seed(name, kwargs):
             repeats.note_repeat(refused=True)
         notice = repeat_notice(
@@ -3018,7 +3054,7 @@ def _record_tool(
         ):
             return None
         repeated = _served_again(kwargs)
-        recorder.record_repeat(
+        filed = recorder.record_repeat(
             tool=name,
             args=kwargs,
             server=server,
@@ -3031,7 +3067,8 @@ def _record_tool(
         _note(kwargs, holder, text, mark=_mark_now())
         repeats.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        answer = _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        return f"{answer}{_charged(_beside_listing(filed, text))}"
 
     def _from_the_job(kwargs: dict[str, Any]) -> str | None:
         """The answer an identical call of the job already holds, from its entry, if one does.
@@ -3088,7 +3125,7 @@ def _record_tool(
         ):
             return None
         repeated = _served_again(kwargs)
-        recorder.record_repeat(
+        filed = recorder.record_repeat(
             tool=name,
             args=kwargs,
             server=server,
@@ -3101,7 +3138,8 @@ def _record_tool(
         _note(kwargs, holder, text, mark=_mark_now())
         fresh_runs.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        answer = _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        return f"{answer}{_charged(_beside_listing(filed, text))}"
 
     def _hold(
         kwargs: dict[str, Any],
@@ -3420,7 +3458,9 @@ def _record_tool(
                 shortened=bool(shortened),
             )
         )
-        return f"[{holder}]\n{fenced(holder, text)}{shortened}{complete}" + _steering(
+        # What stood beside a listing was cleared with it.
+        beside = "" if failed else _charged(_beside_listing(held, text))
+        return f"[{holder}]\n{fenced(holder, text)}{shortened}{complete}{beside}" + _steering(
             kwargs, repeated, times, failed=failed
         )
 
@@ -3610,7 +3650,10 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
-        named = _beside_answer(entry, text) if entry.ok and not_shown is None else ""
+        # A failed one may still have asked about an address the index knows.
+        named = ""
+        if not_shown is None:
+            named = _beside_answer(entry, text) if entry.ok else _beside_listing(entry, text)
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
@@ -3690,7 +3733,7 @@ def _record_tool(
         # is shown as a tool answer is (``agents.tool_fence``), never as a line
         # of the platform's own. A refusal the platform composed is its own
         # sentence and stays as written (``platform_refusal``).
-        outside = _charged(failure_notice(noted))
+        outside = _charged(failure_notice(noted)) + _charged(_beside_listing(entry, message))
         if platform_refusal(exc):
             return f"[{entry.id}] tool call failed: {message}{outside}{said_before}"
         said = str(exc)

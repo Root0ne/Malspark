@@ -11,11 +11,12 @@ import json
 from typing import Any
 
 import pytest
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, assert_scales_grown
 
 from malspark.analysis.program_map import (
     NO_INDEX,
     CodeHead,
+    ProgramFunction,
     ProgramMap,
     ProgramText,
     TextTable,
@@ -252,3 +253,107 @@ def test_the_heads_of_a_hostile_call_graph_cost_linear_time(shape: str) -> None:
         return read
 
     assert_scales(run, 25_000, factor=4)
+
+
+def _texts(*spans: tuple[int, str, int | None]) -> ProgramMap:
+    texts = {at: ProgramText(at, text, length) for at, text, length in spans}
+    held = ProgramFunction(0x401000, texts=tuple(texts.values()))
+    other = ProgramFunction(0x402000, texts=tuple(texts.values())[:1])
+    return ProgramMap(image_base=0x400000, functions={0x401000: held, 0x402000: other}, texts=texts)
+
+
+def test_the_text_an_address_lies_in_is_the_one_that_starts_last() -> None:
+    held = _texts(
+        (0x500000, "a" * 100, None),
+        (0x500010, "bbbb", 4),
+        (0x500050, "c" * 0x40, None),
+        (0x500200, "é", None),
+    )
+    wanted = {
+        0x4FFFFF: None,
+        0x500000: 0x500000,
+        0x500010: 0x500010,
+        0x500013: 0x500010,
+        0x500014: 0x500000,
+        0x50004F: 0x500000,
+        0x500050: 0x500050,
+        0x50008F: 0x500050,
+        0x500090: None,
+        0x500201: 0x500200,
+        0x500202: None,
+        # An offset from the image base.
+        0x100011: 0x500010,
+    }
+    for address, start in wanted.items():
+        found = held.text_over(address)
+        assert (found.address if found else None) == start, hex(address)
+    assert ProgramMap(absent="none").text_over(0x500000) is None
+
+
+def test_every_address_reads_as_a_scan_of_the_texts_does() -> None:
+    spans = [(0x500000 + (n * 37) % 211, "x" * (1 + (n * 53) % 60), None) for n in range(80)]
+    held = _texts(*spans)
+    for address in range(0x4FFFF0, 0x500140):
+        over = [t for t in held.texts.values() if t.address <= address < t.address + t.size]
+        assert held.text_over(address) == max(over, key=lambda t: t.address, default=None)
+
+
+def test_the_functions_that_refer_to_a_text_are_listed() -> None:
+    held = _texts((0x500000, "one", None), (0x500010, "two", None))
+    assert held.referring_to(0x500000) == (0x401000, 0x402000)
+    assert held.referring_to(0x100010) == (0x401000,)
+    assert held.referring_to(0x500001) == ()
+
+
+def test_an_import_is_held_with_the_functions_that_call_it() -> None:
+    data = _index()
+    data["rows"][0]["imports"] = [{"name": "CreateFileW", "sources": []}, {"name": 5}, "x"]
+    data["rows"][1]["imports"] = [{"name": "CreateFileW"}, {"name": "ReadFile"}]
+    found = program_map([_entry(data)])
+
+    assert found.imports == {
+        "CreateFileW": (BASE + 0x1000, BASE + 0x2000),
+        "ReadFile": (BASE + 0x2000,),
+    }
+
+
+def test_a_text_searched_for_is_found_in_every_name_and_text_once() -> None:
+    data = _index()
+    data["rows"][0]["imports"] = [{"name": "oneCall"}]
+    data["rows"][0]["text_tables"].append({"at": hex(BASE + 0x6010), "texts": ["one", "counted"]})
+    found = program_map([_entry(data)])
+
+    def held(term: str, **how: bool) -> list[tuple[str, str, int | None, int]]:
+        return [(s.part, s.value, s.address, s.at) for s in found.holding(term, **how)]
+
+    # A text two tables list, or a table and the code, is one text.
+    assert held("one") == [("import", "oneCall", None, 0), ("table", "one", BASE + 0x6000, 0)]
+    assert held("nte") == [("text", "counted", BASE + 0x5000, 3)]
+    assert held("main.") == [
+        ("function", "main.last", BASE + 0x3000, 0),
+        ("function", "main.first", BASE + 0x1000, 0),
+    ]
+    assert held("COUNTED") == [] and len(held("COUNTED", any_case=True)) == 1
+    assert held("") == held("counted\0terminated") == held("absent") == []
+    assert ProgramMap(absent="none").holding("one") == []
+
+
+def test_a_search_is_linear_in_the_texts() -> None:
+    def build(count: int) -> ProgramMap:
+        return ProgramMap(texts={n: ProgramText(n, "aa" * 8) for n in range(count)})
+
+    def read(held: ProgramMap) -> object:
+        return len(ProgramMap(texts=held.texts).holding("a"))
+
+    assert_scales_grown(build, 5_000, read, factor=4)
+
+
+def test_reading_which_text_holds_an_address_is_linear_to_build() -> None:
+    def build(count: int) -> ProgramMap:
+        # Every text runs to the end of the last: all of them overlap.
+        return _texts(*((0x500000 + n, "x", count - n) for n in range(count)))
+
+    def read(held: ProgramMap) -> object:
+        return ProgramMap(texts=held.texts).text_over(0x500001)
+
+    assert_scales_grown(build, 5_000, read, factor=4)
