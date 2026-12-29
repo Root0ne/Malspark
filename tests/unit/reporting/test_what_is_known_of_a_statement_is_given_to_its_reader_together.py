@@ -188,6 +188,22 @@ def test_what_is_shown_of_an_entry_is_said_for_all_statements_together() -> None
         ('"1,234,567",', False),
         ('"at": "0x401000"', True),
         ("10.20.30.40", True),
+        # A word may be cut short; a number cut short is another number.
+        ('"path": "C:\\Temp\\ne', True),
+        ('"total": 1', False),
+        ('"total": 1...', True),
+        ('"at": "0x4010', False),
+        ('"at": "0x4010...', True),
+        ('...1000", "host"', True),
+        ('1000", "host"', False),
+        ('"host": "10.20.30.4', False),
+        ('"host": "10.20.30"', False),
+        ("20.30.40", False),
+        ('"n": "1,234"', False),
+        ('"n": "1,234,567"', True),
+        ("ev_0009 and \u0444\u0430\u0439\u043b2", False),
+        # "2" stands whole further on.
+        ('"first": 2', True),
     ],
 )
 def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
@@ -200,6 +216,7 @@ def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
         "said": "to be read ... by us",
         "at": "0x401000",
         "host": "10.20.30.40",
+        "rows": [{"first": 25}, {"first": 2}],
     }
     known = _reader(_entry(1, answer)).of_statement(_statement("It runs.", "ev_0001"))
     (shown,) = known.rows.entries
@@ -273,6 +290,7 @@ def test_the_cost_grows_with_the_pieces() -> None:
         ("1,111", 200_000),
         ("...", 400_000),
         ("a...", 200_000),
+        ("total 12 ", 200_000),
     ],
 )
 def test_a_hostile_row_costs_what_its_length_costs(unit: str, count: int) -> None:

@@ -69,7 +69,7 @@ class Reading:
             shown.setdefault(entry.entry, []).append(entry.text)
         for found in self.rows.found:
             shown.setdefault(found.entry, []).append(found.text)
-        plain = {key: _plain("\n".join(texts)) for key, texts in shown.items()}
+        plain = {key: _Plain.of("\n".join(texts)) for key, texts in shown.items()}
         return _entry_of_row(row, named, plain)
 
 
@@ -157,7 +157,7 @@ class Together:
     size: int = 0
     _entries: dict[str, _Shown] = field(default_factory=dict, repr=False)
     _claims: dict[NearClaim, None] = field(default_factory=dict, repr=False)
-    _plain: dict[str, str] | None = field(default=None, repr=False)
+    _plain: dict[str, _Plain] | None = field(default=None, repr=False)
 
     def adds(self, reading: Reading) -> int:
         """How many characters more :meth:`text` has with ``reading`` added. The statement's own
@@ -269,7 +269,7 @@ class Together:
         none."""
         if self._plain is None:
             self._plain = {
-                one.entry: _plain(
+                one.entry: _Plain.of(
                     one.whole
                     if one.whole is not None
                     else "\n".join([one.head, *(one.rows[n] for n in sorted(one.rows))])
@@ -292,65 +292,136 @@ _ESCAPE = re.compile(
     r"\\+(?:x([0-9a-fA-F]{2})|u([0-9a-fA-F]{4})|U(000[0-9a-fA-F]{5}|0010[0-9a-fA-F]{4})|[nrtNRT])?"
 )
 _NO_LETTER = re.compile(r"[\W_]+")
+_WORD = re.compile(r"[^\W_]+")
 _LEFT_OUT = re.compile(r"\.\.\.+|…")
 _BARE_NUMBER = re.compile(
     r"[\W_]*(?:0x[0-9a-f]+|\d+(?:[,_ ]\d{3})*(?:\.\d+)?)[\W_]*", re.IGNORECASE
 )
+# What a number goes on with: its decimals, or its next three figures.
+_GOES_ON = re.compile(r"\.\d|,\d{3}(?!\d)")
+_DIGIT = re.compile(r"\d")
 # The letters and digits a row has at least, and each part of one with something left out.
 _ROW_LEAST = 5
 _PART_LEAST = 4
+# How far to either side of a cut a word is looked at for a digit.
+_NUMBER_LOOK = 64
 
 
-def _plain(text: str) -> str:
-    """The letters and digits of ``text`` alone, in lower case, its escapes read: what a copy
+@dataclass
+class _Plain:
+    """The letters and digits of a text alone, in lower case, its escapes read: what a copy
     keeps whatever it does to the quotes, the spaces and the backslashes."""
 
-    def _read(match: re.Match[str]) -> str:
-        code = next((group for group in match.groups() if group), "")
-        return chr(int(code, 16)) if code else " "
+    low: str
+    said: str
+    _begins: bytes | None = None
 
-    return _NO_LETTER.sub("", _ESCAPE.sub(_read, text).lower())
+    @classmethod
+    def of(cls, text: str) -> _Plain:
+        def _read(match: re.Match[str]) -> str:
+            code = next((group for group in match.groups() if group), "")
+            return chr(int(code, 16)) if code else " "
 
+        low = _ESCAPE.sub(_read, text).lower()
+        return cls(low, _NO_LETTER.sub("", low))
 
-def _ways(row: str) -> list[list[str]]:
-    """The ways a row is looked for: as one, since a text may hold "..." itself, and in the
-    parts left where the copy left something out. None for a text too short to be a row and for
-    a number alone."""
-    parts = [part for part in map(_plain, _LEFT_OUT.split(row)) if part]
-    if sum(map(len, parts)) < _ROW_LEAST or _BARE_NUMBER.fullmatch(row):
-        return []
-    ways = [["".join(parts)]]
-    if len(parts) > 1 and min(map(len, parts)) >= _PART_LEAST:
-        ways.append(parts)
-    return ways
+    @property
+    def begins(self) -> bytes:
+        """For each letter of ``said`` 1 where a word or a number begins with it, else 0."""
+        if self._begins is None:
+            marks, before = bytearray(), 0
+            for word in _WORD.finditer(self.low):
+                at = word.start()
+                same = (
+                    at == before + 1
+                    and at > 1
+                    and self.low[at - 2].isdigit()
+                    and _GOES_ON.match(self.low, at - 1) is not None
+                )
+                marks += b"\0" if same else b"\1"
+                marks += bytes(word.end() - at - 1)
+                before = word.end()
+            self._begins = bytes(marks)
+        return self._begins
 
-
-def _stands(ways: list[list[str]], plain: str) -> bool:
-    return any(_in_order(parts, plain) for parts in ways)
-
-
-def _in_order(parts: list[str], plain: str) -> bool:
-    at = 0
-    for part in parts:
-        at = plain.find(part, at)
-        if at < 0:
+    def parts_a_number(self, at: int) -> bool:
+        """Whether a copy that begins or ends at ``at`` parts a number, or a word with a digit
+        in it: "12" of "123", "0x40" of "0x4000", "12" of "12.5"."""
+        if not 0 < at < len(self.said) or self.begins[at]:
             return False
-        at += len(part)
-    return True
+        low, high = max(0, at - _NUMBER_LOOK), min(len(self.said), at + _NUMBER_LOOK)
+        start, end = self.begins.rfind(1, low, at), self.begins.find(1, at, high)
+        return _DIGIT.search(self.said, max(start, low), end if end >= 0 else high) is not None
+
+    def end_of(self, part: str, at: int, *, cut_before: bool, cut_after: bool) -> int:
+        """Where ``part`` ends in it, looked for from ``at`` on, -1 for nowhere. It parts no
+        number at a side the copy does not say it cut."""
+        while (at := self.said.find(part, at)) >= 0:
+            end = at + len(part)
+            if not cut_before and self.parts_a_number(at):
+                # Nor does it begin anywhere else in the same number.
+                at = self.begins.find(1, at + 1)
+                if at < 0:
+                    return -1
+            elif not cut_after and self.parts_a_number(end):
+                at += 1
+            else:
+                return end
+        return -1
+
+
+@dataclass(frozen=True)
+class _Copy:
+    """A row as a reader copied it: the ways it is looked for, as one, since a text may hold
+    "..." itself, and in the parts left where the copy left something out; and whether it says
+    that something stood before and after it. No way for a text too short to be a row and for a
+    number alone."""
+
+    ways: tuple[tuple[str, ...], ...] = ()
+    cut_before: bool = False
+    cut_after: bool = False
+
+    @classmethod
+    def of(cls, row: str) -> _Copy:
+        all_parts = [_Plain.of(part).said for part in _LEFT_OUT.split(row)]
+        parts = tuple(part for part in all_parts if part)
+        if sum(map(len, parts)) < _ROW_LEAST or _BARE_NUMBER.fullmatch(row):
+            return cls()
+        ways: list[tuple[str, ...]] = [("".join(parts),)]
+        if len(parts) > 1 and min(map(len, parts)) >= _PART_LEAST:
+            ways.append(parts)
+        return cls(tuple(ways), cut_before=not all_parts[0], cut_after=not all_parts[-1])
+
+    def stands_in(self, shown: _Plain) -> bool:
+        return any(self._in_order(parts, shown) for parts in self.ways)
+
+    def _in_order(self, parts: tuple[str, ...], shown: _Plain) -> bool:
+        at = 0
+        for number, part in enumerate(parts, 1):
+            at = shown.end_of(
+                part,
+                at,
+                cut_before=self.cut_before or number > 1,
+                cut_after=self.cut_after or number < len(parts),
+            )
+            if at < 0:
+                return False
+        return True
 
 
 def row_stands(row: str, shown: str) -> bool:
     """Whether ``row``, as a reader copied it, stands in the text it was ``shown``: quotes,
     spaces, escapes and letter case aside, and the parts of one with "..." in it in order. A copy
-    that ends inside a word or a number stands as well."""
-    return _stands(_ways(row), _plain(shown))
+    may end inside a word; one that ends inside a number states another number and stands only
+    where it says with "..." that it was cut there."""
+    return _Copy.of(row).stands_in(_Plain.of(shown))
 
 
-def _entry_of_row(row: str, named: str, plain: Mapping[str, str]) -> str:
-    ways = _ways(row)
+def _entry_of_row(row: str, named: str, plain: Mapping[str, _Plain]) -> str:
+    copy = _Copy.of(row)
     found = ENTRY_ID_RE.search(named)
     first = found.group().lower() if found else named.strip().lower()
     for key in (first, *plain):
-        if key in plain and _stands(ways, plain[key]):
+        if key in plain and copy.stands_in(plain[key]):
             return key
     return ""
