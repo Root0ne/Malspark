@@ -329,18 +329,25 @@ Each row holds, with the entry id that states each cell:
   call's arguments before the list (`before`) and the entries in their order
   (`items`). An entry is a text, `made_from` with the texts that the call whose
   result it is was given, up to three calls deep, or `null` where it was not
-  read. In `before` and `made_from`, `null` stands in its place for one or more
+  read. A text of a section the program may write is given as the file holds it
+  (`text`, with `section_writable`), and `ends_at_null` marks a list a stored null
+  ends where an entry that is no text may be null too: the list then ends there.
+  In `before` and `made_from`, `null` stands in its place for one or more
   arguments that were not read. What a call does with its texts is not said. The number of entries is the
   one the code hands on beside the list, or what a stored null ends. Only what
   holds on every path to the call is stated: each entry is stored in the
   straight run of code before it, and a value taken from another slot counts
   only where one store of the function sets that slot, before the load on every
   path, and no call could write it. A row of structures begins as a list of
-  texts does: where the function may have stored something right behind the last
-  entry, the list is stated only if the same argument of the same callee is
-  handed one that ends for certain elsewhere in the program. The ones left out,
-  and those the code does not show to be an argument of the call, are counted
-  (`text_lists_unsure`). A text the function itself writes over, and one that may
+  texts does, so a list is stated only where the function's frame has no room for as
+  many rows of something wider in its place. In code that counts its texts an argument
+  has one type: there one such list keeps the others handed to the same argument of the
+  same callee. The ones left out, those the code does not show to be an argument of the
+  call, and those beside which it hands on a larger number are counted
+  (`text_lists_unsure`). In x86 code that does not count its texts, a list whose slots
+  are addressed by `esp` after a call is not stated. At most 8 MiB of code are read for
+  lists; the functions past that and the bytes of their code are counted
+  (`text_lists_unread`). A text the function itself writes over, and one that may
   as well be the first letter of a UTF-16 text, are not read. A function with a jump to a computed address
   states no list, nor does one that holds nothing else the index lists. A list
   has the same bounds as a table, all lists together at most the file's size,

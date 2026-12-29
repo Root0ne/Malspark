@@ -2,7 +2,9 @@
 
 Each image is laid out in memory by the test, its code written by hand. The first function is
 the one called, the second the one that builds the list. What the code does not settle on every
-path to the call is not stated: an entry is then not read, or there is no list.
+path to the call is not stated: an entry is then not read, or there is no list. The texts
+stand in a section nothing writes, and the frames are as small as a compiler makes them, so
+that a list is one for certain, unless a test is about either.
 """
 
 from __future__ import annotations
@@ -27,7 +29,6 @@ from .test_the_function_index_reads_counted_texts_and_tables import (
     Emit,
     _count,
     _data_at,
-    _image,
     _lea,
     _load,
     _pointers,
@@ -35,6 +36,7 @@ from .test_the_function_index_reads_counted_texts_and_tables import (
     _store,
     _store_count,
 )
+from .test_the_function_index_reads_counted_texts_and_tables import _image as _writable_image
 
 RAX, RCX, RDX, RBX, RSI, RDI, R8 = 0, 1, 2, 3, 6, 7, 8
 CALLEE = [NOP]
@@ -45,6 +47,13 @@ PROGRAM, FIRST, SECOND = (len(GO) + 1, 7), (len(GO) + 8, 10), (len(GO) + 18, 11)
 # The same, each ended by a zero.
 ENDED = b"\0program\0first part\0second part\0"
 E_PROGRAM, E_FIRST, E_SECOND = 1, 9, 20
+
+
+def _image(*args: Any, **kwargs: Any) -> Image:
+    """The image with its data in a section the program does not write."""
+    image = _writable_image(*args, **kwargs)
+    code, data = image.sections
+    return replace(image, sections=[code, replace(data, characteristics=0x40000040)])
 
 
 def _call(target: int = CODE) -> Emit:
@@ -83,7 +92,8 @@ def _hand(number: int, room: int | None = None, slot: int = 0) -> list[Emit]:
     ]
 
 
-FRAME = _raw(b"\x48\x83\xec\x78")  # sub rsp, 0x78
+FRAME = _raw(b"\x48\x83\xec\x38")  # sub rsp, 0x38: room for two counted texts from slot 0 on
+WIDE = _raw(b"\x48\x83\xec\x48")  # sub rsp, 0x48: and for two of three words from 0x30 on
 BOTH = [*_text(0, FIRST), *_text(1, SECOND)]
 
 

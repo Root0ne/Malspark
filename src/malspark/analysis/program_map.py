@@ -29,10 +29,14 @@ give it:
   where the code does not say) and ``slot`` (the address of the slot a call
   goes through), ``before`` (the texts among the call's arguments before the
   list), ``entries`` (how many it holds) and ``items``, in order: a text, or
+  ``{"text": ..., "section_writable": true}`` for one the program may write,
+  as the file holds it, or
   ``{"made_from": [...]}`` for the result of a call that was given those, or
   ``null`` for one that was not read. In ``before`` and ``made_from`` a
   ``null`` is one or more arguments in a row that were not read; numbers are
-  not listed there. ``items_left_out``, ``before_left_out``
+  not listed there. ``ends_at_null`` marks a list a null ends, where an item
+  that is no text may be null too: the list then ends there.
+  ``items_left_out``, ``before_left_out``
   and a ``left_out`` beside ``made_from`` count what is not written, and
   ``texts_shortened`` the texts written in part.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
@@ -81,6 +85,7 @@ __all__ = [
     "NO_INDEX",
     "ROW_TEXT_KEYS",
     "CodeHead",
+    "FileText",
     "HandedList",
     "MadeFrom",
     "ProgramFunction",
@@ -154,6 +159,12 @@ class TextTable:
         return f"{held}, read {self.ended}" if self.ended else held
 
 
+class FileText(str):
+    """A text as the file holds it, in a section the program may write."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True)
 class MadeFrom:
     """The result of a call, by the texts and results that call was given.
@@ -174,6 +185,7 @@ class HandedList:
     the slot the call goes through, and ``name`` the import or resolved name;
     both are empty where the code does not say what is called. ``entries`` is
     how many the list holds, ``shortened`` how many texts are written in part.
+    ``to_null``: it ends at an item that is no text where that one is null.
     """
 
     call: int
@@ -186,6 +198,7 @@ class HandedList:
     through: bool = False
     shortened: int = 0
     before_left_out: int = 0
+    to_null: bool = False
 
     @cached_property
     def texts(self) -> frozenset[str]:
@@ -782,7 +795,9 @@ def _given(values: Any, deep: int = 0) -> tuple[str | MadeFrom | None, ...]:
     """The items of a list as the answer writes them; what is in no known form was not read."""
     out: list[str | MadeFrom | None] = []
     for value in values if isinstance(values, list) else ():
-        if isinstance(value, Mapping) and deep < _MADE_DEEP:
+        if isinstance(value, Mapping) and isinstance(value.get("text"), str):
+            out.append(FileText(value["text"]))
+        elif isinstance(value, Mapping) and deep < _MADE_DEEP:
             given = _given(value.get("made_from"), deep + 1)
             known = any(v is not None for v in given)
             out.append(MadeFrom(given, _count(value.get("left_out"))) if known else None)
@@ -812,6 +827,7 @@ def _lists(row: Mapping[str, Any], function: int) -> Iterator[HandedList]:
             slot is not None,
             _count(cell.get("texts_shortened")),
             _count(cell.get("before_left_out")),
+            cell.get("ends_at_null") is True,
         )
 
 

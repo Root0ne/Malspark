@@ -1524,7 +1524,11 @@ def function_index(path: str, address: str = "", carved_path: str = "") -> dict[
     ``callers`` and ``callees`` its neighbours, and ``plain_strings``,
     ``decoded_strings`` and ``text_tables`` the texts it refers to, where it
     refers to any, and ``text_lists`` the lists of texts it hands to a call,
-    each in its order, an entry not read as ``null``; an address no function
+    each in its order, an entry not read as ``null``, a text the program may
+    write with ``section_writable``, as the file holds it, and under
+    ``ends_at_null`` a list that ends at an entry that is no text where that one
+    is null. In 32-bit code that does not count its texts, a list whose slots are
+    addressed by ``esp`` after a call is not stated. An address no function
     starts at or holds is a ``no:`` sentence. Nothing is run. The triage pack builds its
     index with capa; the run-state block names that entry and says whether its
     output was kept.

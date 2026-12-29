@@ -59,6 +59,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.analysis.call_subject import argument_words, surely_of_the_sample
 from malspark.analysis.program_map import (
     INDEX_KIND,
+    FileText,
     HandedList,
     MadeFrom,
     ProgramMap,
@@ -448,18 +449,21 @@ def _list_words(one: HandedList, name: str, whole: bool) -> str:
     """What a call is handed: the texts before the list, then its entries in order.
 
     A result is said by what its call was given and never as those texts
-    joined, and an entry that was not read as that. ``name`` is what is called,
-    beside its address. ``whole``: no text is cut.
+    joined, an entry that was not read as that, a text the program may write as
+    the file's, and an entry that may be the null a list ends at as that. ``name``
+    is what is called, beside its address. ``whole``: no text is cut.
     """
 
-    def item(value: str | MadeFrom | None) -> str:
+    def item(value: str | MadeFrom | None, end: str = "") -> str:
         if value is None:
-            return "(not read here)"
+            return f"(not read here{end})"
         if isinstance(value, str):
-            return sample_text(value) if whole else _quoted(value)
+            said = sample_text(value) if whole else _quoted(value)
+            held = isinstance(value, FileText)
+            return f"{said} (as the file holds it; the section is writable)" if held else said
         given = ", ".join(map(item, value.given))
         more = f" and {value.left_out} more" if value.left_out else ""
-        return f"(the result of a call given {given}{more})"
+        return f"(the result of a call given {given}{more}{end})"
 
     if one.callee is None and not name:
         said = "makes a call"
@@ -471,7 +475,8 @@ def _list_words(one: HandedList, name: str, whole: bool) -> str:
     if one.before_left_out:
         before.append(_counted(one.before_left_out, "more text", "more texts"))
     said += f" with {', '.join(before)} and" if before else " with"
-    listed = ", ".join(map(item, one.items))
+    end = "; the list ends there if it is null" if one.to_null else ""
+    listed = ", ".join(item(value, end) for value in one.items)
     more = one.entries - len(one.items)
     if not listed:
         return f"{said} a list of {_counted(more, 'entry', 'entries')} the index does not write"

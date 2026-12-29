@@ -19,11 +19,12 @@ which call is handed which texts, in what order.
   memory, its own frame's or another's, does not write that slot. What no store
   of the run placed is no list; nor is one whose entries have another shape, one
   with an address of the image at which no text starts, or one beside which the
-  code hands on a larger number than it has entries.
-* **Its end.** Rows of structures begin as lists of texts do. A list behind whose
-  last entry the function may have stored something is stated only where the same
-  argument of the same callee is handed a list that ends for certain
-  (:func:`certain`); else it is counted.
+  code hands on a larger number than it has entries, which is counted. An entry
+  before the null that was not read may be a null itself (``TextList.to_null``).
+* **Its shape.** Rows of structures begin as lists of texts do. A list is one for
+  certain only where the frame has no room for as many rows of a wider kind
+  (:meth:`FunctionLists._is_sure`); :func:`certain` says which others are stated,
+  and the rest are counted.
 * **The call.** An argument on the stack is read as the call's only where the
   code shows that it is (:meth:`FunctionLists._passed`).
 * **An entry** is a text (an address and its length, or an address a terminated
@@ -31,7 +32,8 @@ which call is handed which texts, in what order.
   the texts that call was handed (:class:`Made`), or ``None``: a value this
   reading does not follow, a text of which it is not certain how many bytes a
   character takes, or one in a writable section that a store of this function
-  lies on.
+  lies on. Any other text of a writable section is given as the file holds it
+  (:class:`FileText`): code this reading does not see may write there.
 
 What a value is holds on every path to the call:
 
@@ -85,6 +87,7 @@ __all__ = [
     "ARGUMENTS_READ",
     "MADE_DEEP",
     "ArgumentLists",
+    "FileText",
     "FunctionLists",
     "Made",
     "TextList",
@@ -99,9 +102,6 @@ MADE_DEEP = 3
 
 # How many slots a value is followed through.
 _SLOTS_DEEP = 8
-
-# Behind how many slots of a function it is followed which code runs after a store there.
-_WORDS_KEPT = 32
 
 # With more slots than this, a call that is handed an address in the frame ends them all.
 _SLOTS_KEPT = 1024
@@ -144,6 +144,12 @@ class _Loaded:
 _Value = int | _Frame | _Result | _Loaded | None
 
 
+class FileText(str):
+    """A text of a writable section, as the file holds it: the program may write it before."""
+
+    __slots__ = ()
+
+
 @dataclass(frozen=True, slots=True)
 class Made:
     """A value a call left, given as what that call was handed: texts, and values made from texts.
@@ -176,8 +182,10 @@ class TextList:
     ``callee`` is ``(kind, value)`` as the reader of the calls names it, or
     ``None``; ``before`` are the texts among the arguments before the list, given
     as :class:`Made` gives them. ``place`` is the list's own among the arguments,
-    and ``pairs`` whether its entries are a pointer and a length. ``ends`` is how
-    surely it ends with its last entry, one of the three below (:func:`certain`).
+    and ``pairs`` whether its entries are a pointer and a length. ``to_null``: a
+    stored null ends it, and one of its entries that is no text may be a null too
+    and end it there. ``sure`` and ``counted``, whether the function counts its
+    texts, are for :func:`certain`.
     """
 
     call: int
@@ -186,44 +194,29 @@ class TextList:
     entries: tuple[str | Made | None, ...]
     place: int = 0
     pairs: bool = False
-    ends: int = 0
-
-
-# Nothing of the function writes behind the last entry before the call; only code before the
-# block that stores the entries does; or that is not known.
-_ENDS, _ENDS_IN_ITS_BLOCK, _MAY_GO_ON = 0, 1, 2
-# From how many entries on two lists that end in their block show what an argument takes.
-_LONG = 3
+    to_null: bool = False
+    sure: bool = False
+    counted: bool = False
 
 
 def certain(lists: Mapping[int, Sequence[TextList]]) -> dict[int, list[TextList]]:
     """Of the lists of every function, by its start, those that are lists of texts for certain.
 
     A row of structures begins as a list of texts does: ``{name, value}`` twice
-    is a list of four pointers, of which a count of two covers half. So a list
-    that may go on behind its last entry is kept only where the same argument of
-    the same callee is handed one that does not, somewhere in the program. What
-    only code before a list's own block writes behind it is mostly what the slot
-    held for another use. One such list proves nothing; two of different lengths
-    of :data:`_LONG` entries or more do, since the first half of a row would have
-    been stored last and alone in both.
+    is a list of four pointers, of which a count of two covers half. So a list is
+    kept where its frame has no room for such rows (``TextList.sure``). In code
+    that counts its texts an argument has one type, so there one such list, handed
+    to the same argument of the same callee, keeps the others too. In any other
+    code a callee may take rows of any kind, as one that sorts does.
     """
-    sure: set[tuple[object, int, bool]] = set()
-    long: dict[tuple[object, int, bool], int] = {}
-    for found in lists.values():
-        for one in found:
-            key, number = (one.callee, one.place, one.pairs), len(one.entries)
-            if one.callee is None:
-                continue
-            if one.ends == _ENDS:
-                sure.add(key)
-            elif one.ends == _ENDS_IN_ITS_BLOCK and number >= _LONG:
-                if long.setdefault(key, number) != number:
-                    sure.add(key)
+
+    def key(one: TextList) -> tuple[object, int, bool]:
+        return one.callee, one.place, one.pairs
+
+    every = [one for found in lists.values() for one in found if one.counted and one.callee]
+    kept = {key(one) for one in every if one.sure}
     return {
-        start: [
-            one for one in found if one.ends == _ENDS or (one.callee, one.place, one.pairs) in sure
-        ]
+        start: [one for one in found if one.sure or (one.counted and key(one) in kept)]
         for start, found in lists.items()
     }
 
@@ -235,17 +228,19 @@ class _Held:
     ``across``: its last slot, where a call lies between the store of one of them and the
     call that gets the list. ``early``: that call may have found in a register what a path
     left there before this block. ``start`` and ``behind``: its first slot and the one
-    behind it, or behind the null that ends it; ``None`` where they are not counted from
-    the entry's stack pointer. ``goes_on``: the same block writes there too.
+    behind it, or behind the null that ends it (``to_null``); ``None`` where they are not
+    counted from the entry's stack pointer. ``short``: the code hands on a larger number
+    beside it than it has entries.
     """
 
     pairs: bool
     entries: Sequence[tuple[_Value, _Value]]
     start: int | None
     behind: int
-    goes_on: bool
     across: int | None = None
     early: bool = False
+    to_null: bool = False
+    short: bool = False
 
 
 @dataclass(slots=True)
@@ -277,11 +272,8 @@ class _Block:
     # where a path leaves.
     saved: int | None = None
     left: int | None = None
-    # The lowest slot a store of no stated extent begins at, the slots loaded from, and
-    # every address of a slot the code computes.
-    swept: int | None = None
+    # The slots loaded from.
     loads: set[int] = field(default_factory=set)
-    addresses: set[int] = field(default_factory=set)
     # The stores at addresses of the image: the place and the width, where it is stated.
     written: list[tuple[int, int | None]] = field(default_factory=list)
     # Where each part between two transfers of control starts, and where paths leave to: from,
@@ -384,20 +376,11 @@ class FunctionLists:
         self._unread = False
         self._saved: int | None = None
         self._left: int | None = None
-        self._swept: int | None = None
         self._loads: set[int] = set()
-        self._addresses: list[int] = []
-        # By slot, the calls handed its address and not a list there.
-        self._reached: dict[int, set[int]] = {}
-        # By word behind a list, the parts a store there runs before, and the first store there
-        # in each part that has one; ``None`` past the bound.
-        self._behind: dict[int, tuple[bytearray, dict[int, int]] | None] = {}
-        self._parts: list[int] = []
-        self._after: list[list[int]] = []
         self._written: list[tuple[int, int]] = []
         # By data section, the lowest place a store of no stated extent begins at.
         self._written_from: dict[int, int] = {}
-        # The lists left out since it is not certain that the call is handed them.
+        # The lists left out since it is not certain that the call is handed them, or them alone.
         self.unpassed = 0
         self._before: Callable[[int, int], bool] | None = None
         self._made: dict[tuple[int, int], Made | None] = {}
@@ -416,7 +399,6 @@ class FunctionLists:
             self._unread |= block.unread
             self._saved = _lower(self._saved, block.saved)
             self._left = _lower(self._left, block.left)
-            self._swept = _lower(self._swept, block.swept)
             self._loads |= block.loads
             if block.taken is not None:
                 self._exposed(block.taken)
@@ -431,11 +413,6 @@ class FunctionLists:
                     self._exposed(off)
         self.listing = sorted(at for at, call in self.calls.items() if call.lists)
         if self.listing:
-            self._addresses = sorted(set().union(*(b.addresses for b in self.blocks.values())))
-            for at, call in self.calls.items():
-                for place, value in enumerate(call.arguments):
-                    if isinstance(value, _Frame) and not value.base and place not in call.lists:
-                        self._reached.setdefault(value.off, set()).add(at)
             self._note_written()
         return True
 
@@ -537,7 +514,7 @@ class FunctionLists:
     def _paths(self) -> Callable[[int, int], bool]:
         from malspark.analysis.program_map import _dominators
 
-        parts = self._parts = sorted({p for block in self.blocks.values() for p in block.parts})
+        parts = sorted({p for block in self.blocks.values() for p in block.parts})
         number = {part: n + 1 for n, part in enumerate(parts)}
         after: list[list[int]] = [[] for _ in range(len(parts) + 1)]
         before: list[list[int]] = [[] for _ in range(len(parts) + 1)]
@@ -562,7 +539,6 @@ class FunctionLists:
         for start in sorted(entered):
             if start in number:
                 lead(0, number[start])
-        self._after = after
         tree = _dominators(after, before)
         children: dict[int, list[int]] = {}
         for vertex, parent in tree.of.items():
@@ -619,7 +595,7 @@ class FunctionLists:
                 if not known or not any(isinstance(e, Made) or e.strip() for e in known):
                     continue
                 callee, passed = self._passed(at, call)
-                if place >= passed:
+                if place >= passed or held.short:
                     self.unpassed += 1
                     continue
                 # On x64 a number with a fraction before the list leaves its register unset.
@@ -638,61 +614,27 @@ class FunctionLists:
                         tuple(entries),
                         place,
                         held.pairs,
-                        self._ends(at, held),
+                        held.to_null and not all(isinstance(e, str) for e in entries),
+                        self._is_sure(held, entries),
+                        self.counted,
                     )
                 )
         return found
 
-    def _ends(self, at: int, held: _Held) -> int:
-        """How surely the list the call at ``at`` is handed ends with its last entry.
+    def _is_sure(self, held: _Held, entries: Sequence[str | Made | None]) -> bool:
+        """Whether the frame has no room for a row of something wider in each entry's place.
 
-        For certain where nothing of the function that may run before the call is seen to
-        write or point at what stands behind it, and no other call was handed the place to fill.
+        A row that begins as an entry does and holds more is a word wider at least. Of a
+        pointer and a length that is three words, and twice the entry where the second entry
+        was read: in rows of three words a pointer stands where its length does. An array of
+        the function's own ends below its return address; one in its caller's frame, an
+        argument handed by value, has no such bound.
         """
-        start, behind = held.start, held.behind
-        if held.goes_on or start is None or self._unread:
-            return _MAY_GO_ON
-        if self._swept is not None and self._swept <= behind:
-            return _ENDS_IN_ITS_BLOCK
-        inside = bisect_right(self._addresses, start)
-        if inside < len(self._addresses) and self._addresses[inside] <= behind:
-            return _ENDS_IN_ITS_BLOCK
-        if self._reached.get(start, set()) - {at} or self._written_before(at, behind):
-            return _ENDS_IN_ITS_BLOCK
-        return _ENDS
-
-    def _written_before(self, at: int, behind: int) -> bool:
-        """Whether a store at the slot ``behind`` may run before the instruction at ``at``."""
-        word = behind // self.word
-        if word not in self._stores:
+        if held.start is None or held.start >= 0:
             return False
-        if word not in self._behind:
-            self._behind[word] = self._run_after(word) if len(self._behind) < _WORDS_KEPT else None
-        found = self._behind[word]
-        part = bisect_right(self._parts, at)
-        return found is None or bool(found[0][part]) or found[1].get(part, at) < at
-
-    def _run_after(self, word: int) -> tuple[bytearray, dict[int, int]]:
-        """The parts of the function that may run after a store in the slot ``word``, marked.
-
-        And the first such store of each part.
-        """
-        if self._before is None:
-            self._before = self._paths()
-        first: dict[int, int] = {}
-        for block in self.blocks.values():
-            for at, off, width, _value in block.stores:
-                if off // self.word <= word <= (off + (width or self.word) - 1) // self.word:
-                    part = bisect_right(self._parts, at)
-                    first[part] = min(at, first.get(part, at))
-        found = bytearray(len(self._after))
-        queue = [after for part in first for after in self._after[part]]
-        while queue:
-            part = queue.pop()
-            if not found[part]:
-                found[part] = 1
-                queue.extend(self._after[part])
-        return found, first
+        size = held.behind - held.start
+        wider = size // 2 if held.pairs and not any(entries[1:2]) else size
+        return held.behind + wider > 0
 
     def _passed(self, at: int, call: _Call) -> tuple[tuple[str, int | str] | None, int]:
         """What the call at ``at`` names, and how many of the arguments read it is handed.
@@ -795,6 +737,9 @@ class FunctionLists:
             size = length if pairs and isinstance(length, int) else 2 * len(found) + 2
             if self._writes(place, size):
                 return None
+            section = self.image.section_at_rva(place)
+            if section is not None and section.characteristics & _WRITABLE:
+                return FileText(found)
         return found
 
     def _made_by(self, texts: DataTexts, at: int, deep: int) -> Made | None:
@@ -842,8 +787,10 @@ class FunctionLists:
                 continue
             value = self._settled(call.arguments[here])
             found: list[str | Made | None] = []
-            if deep < MADE_DEEP and here in call.lists:
+            if deep < MADE_DEEP and here in call.lists and not call.lists[here].short:
                 found = self._entries(texts, call.lists[here], deep) or []
+                if call.lists[here].to_null:
+                    found = _to_the_first_null(found)
                 place += self.counted
             elif not self.counted or here + 1 < places.stop:
                 length = self._settled(call.arguments[here + 1]) if self.counted else None
@@ -880,6 +827,15 @@ class FunctionLists:
         if not isinstance(length, int):
             return length is None
         return 0 < length < len(self.image.data) and self._place(length) is None
+
+
+def _to_the_first_null(entries: list[str | Made | None]) -> list[str | Made | None]:
+    """What a null-ended list hands on for certain: its entries behind one that is no text,
+    which may be a null, are not read."""
+    for n, entry in enumerate(entries[:-1]):
+        if not isinstance(entry, str):
+            return [*entries[: n + 1], *([] if entry is None else [None])]
+    return entries
 
 
 def _taken_off(code: Code, i: int) -> int:
@@ -922,8 +878,6 @@ class _Run:
         self.vectors: dict[int, tuple[_Value, _Value]] = {}
         # What the run's stores placed, by the stack pointer the slots are counted from.
         self.slots: dict[int, dict[int, tuple[_Value, int]]] = {}
-        # The words of the frame a store of this block touches, by the same pointer.
-        self.touched: set[tuple[int, int]] = set()
         # The calls read so far: a slot holds its value and how many there were when it got it.
         self.run = 0
         self.block = _Block(parts=[start])
@@ -1084,18 +1038,13 @@ class _Run:
             return
         off = place.off if place.base == 0 else _LOWEST
         self.block.taken = _lower(self.block.taken, off)
-        self.block.addresses.add(off)
 
     def _shares_frame(self) -> None:
         """The frame pointer goes where a call may find it: every slot can be reached by it."""
         self.block.taken = self.block.saved = _LOWEST
 
     def _sweeps(self, where: _Value, displacement: int = 0) -> None:
-        """A store of no stated extent begins at ``where``, or somewhere from there on."""
-        if isinstance(where, _Frame):
-            off = where.off + displacement if where.base == 0 else _LOWEST
-            self.block.swept = _lower(self.block.swept, off)
-            return
+        """A store of no stated extent in the data begins at ``where``, or from there on."""
         if where is None or isinstance(where, int):
             # Beside a register that is not followed, the displacement may be a table's address.
             at = self.function._place((where or 0) + displacement)
@@ -1119,12 +1068,6 @@ class _Run:
             held[place.off] = value, self.run
             if isinstance(value, _Frame) and not (self.function.counted and value == self.base):
                 self._saves(value)
-        if width is None or width > _WIDEST:
-            self._sweeps(place)
-        else:
-            last = place.off + width - 1
-            for word in range(place.off // self.word, last // self.word + 1):
-                self.touched.add((place.base, word))
         if place.base == 0:
             self.block.stores.append((self._here, place.off, width, value))
 
@@ -1199,7 +1142,6 @@ class _Run:
         place = _Frame(where.base, where.off + displacement)
         if index:
             self._takes(place)
-            self._sweeps(place)
             self.slots.clear()
             return
         words = exact // self.word
@@ -1532,12 +1474,6 @@ class _Run:
         if not slots or place.off not in slots:
             return None
 
-        def goes_on(ends: int) -> bool:
-            swept = self.block.swept
-            return (place.base, ends // word) in self.touched or (
-                swept is not None and swept <= ends
-            )
-
         beside = arguments[argument + 1 : argument + 3]
         number = beside[0] if beside and isinstance(beside[0], int) else 0
         stated = number if self.function._place(number) is None else 0
@@ -1559,30 +1495,37 @@ class _Run:
                 if self.function.counted or any(self._is_pair(*pair) for pair in pairs):
                     first = min(slots[off][1] for off in places)
                     if first == self.run:
-                        return _Held(True, pairs, start, ends, goes_on(ends))
+                        return _Held(True, pairs, start, ends)
                     across = places[-1] if not place.base else -_LOWEST
-                    return _Held(True, pairs, start, ends, goes_on(ends), across, not first)
+                    return _Held(True, pairs, start, ends, across, not first)
             places = places[:number]
             if self.function.counted or not all(off in slots for off in places):
                 return None
             ends = place.off + number * word
-        else:
+            if any(slots[off][0] == 0 for off in places):
+                # The code counts more than stands before the null.
+                number = 0
+        if not number:
             end = place.off
             while end in slots and slots[end][0] != 0:
                 end += word
             if end not in slots:
                 return None
             places = range(place.off, end, word)
-            if stated > len(places):
-                # The code counts more than stands before the null.
-                return None
             ends = end + word
         held = [slots[off][0] for off in places]
         # A number that leads nowhere is no pointer.
         lead = self.function._place
         if not held or any(isinstance(value, int) and lead(value) is None for value in held):
             return None
-        return _Held(False, [(value, None) for value in held], start, ends, goes_on(ends))
+        return _Held(
+            False,
+            [(value, None) for value in held],
+            start,
+            ends,
+            to_null=not number,
+            short=not number and stated > len(places),
+        )
 
     def _is_pair(self, value: _Value, length: _Value) -> bool:
         """Whether an address of the image has a number beside it that could count a text."""

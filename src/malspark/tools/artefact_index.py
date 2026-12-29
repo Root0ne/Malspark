@@ -140,6 +140,7 @@ from typing import Any
 from malspark.tools import function_table, pe_image
 from malspark.tools.argument_lists import (
     ArgumentLists,
+    FileText,
     FunctionLists,
     Made,
     TextList,
@@ -286,6 +287,8 @@ class _Graph:
     taken: dict[int, set[int]] = field(default_factory=dict)
     # How many stated starts lie inside a function of the file's own table.
     starts_inside: int = 0
+    # The bytes of code of each function not read for the lists of texts it hands to a call.
+    lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
 
@@ -297,6 +300,9 @@ class _Graph:
 # the memory a walk that reads a few bytes of a large section takes, never
 # what the walk reads.
 _MARK_PAGE = pe_image._WINDOW_BYTES
+
+# How many bytes of code are read once more for the lists of texts a function hands to a call.
+LISTS_CODE_READ = 8 << 20
 
 
 class _Marks:
@@ -615,11 +621,18 @@ class _Reader:
             held = self.graph.functions.get(start)
             return held.pops if held is not None else 0
 
+        # Linear in the code, but a file may hold any amount of it.
+        room = LISTS_CODE_READ
         reader = ArgumentLists(self.image, self._is_led_to, self._section, self._called, pops)
         for function in self.graph.functions.values():
             if function.takes_frame and function.data_refs and not function.shared:
                 spans = [(begin, end) for begin, end in function.spans]
-                function.lists = reader.of(function.start, spans, function.counted)
+                size = sum(end - begin for begin, end in spans)
+                if size <= room:
+                    room -= size
+                    function.lists = reader.of(function.start, spans, function.counted)
+                else:
+                    self.graph.lists_unread.append(size)
             function.spans = []
 
     def _is_led_to(self, rva: int) -> bool:
@@ -1949,6 +1962,8 @@ def index_image(
         data[TEXTS_UNREAD] = unread
     if rows.lists_unsure:
         data[LISTS_UNSURE] = rows.lists_unsure
+    if unread_code := graph.lists_unread:
+        data[LISTS_UNREAD] = {"functions": len(unread_code), "bytes": sum(unread_code)}
     data.update(program.fields(base, rows.cells))
     if rule_sources:
         data["rule_sources"] = dict(rule_sources)
@@ -2473,6 +2488,8 @@ def _list(
     ``kept``: whether its texts are written; else it is stated with its entries alone.
     """
     out: dict[str, Any] = {"at": hex(base + one.call)}
+    if one.to_null:
+        out["ends_at_null"] = True
     if one.callee is not None:
         kind, value = one.callee
         if kind == "slot" and isinstance(value, int):
@@ -2494,6 +2511,8 @@ def _list(
             else:
                 shortened += entry is not None and len(entry) > TABLE_TEXT_CHARS
                 said.append(entry if entry is None else entry[:TABLE_TEXT_CHARS])
+                if isinstance(entry, FileText):
+                    said[-1] = {"text": said[-1], "section_writable": True}
         return said
 
     out["before"] = written(one.before) if kept else []
@@ -2641,6 +2660,8 @@ TEXTS_UNREAD = "texts_unread"
 # How many lists of texts a call may be handed are not stated: their entries may be parts
 # of larger ones, or the call may not be handed them. Absent where there is none.
 LISTS_UNSURE = "text_lists_unsure"
+# The functions, and the bytes of their code, that were not read for such lists.
+LISTS_UNREAD = "text_lists_unread"
 # What a table's cell, and the row's line, says where its number of entries is a
 # reading: what ended it. Another number the code has beside the table's address
 # is under ``number_beside``.
@@ -2752,6 +2773,13 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
         said += (
             f"; {lists_unsure} possible {noun} not stated, since the code does not show for "
             "certain that a call is handed such a list"
+        )
+    if unread_code := mapped(data, LISTS_UNREAD):
+        count = _number(unread_code, "functions")
+        noun = "function was" if count == 1 else "functions were"
+        said += (
+            f"; {count} {noun} not read for lists of texts handed to calls: their "
+            f"{_number(unread_code, 'bytes')} bytes of code are past the bound of that reading"
         )
     if data.get(NAMED_BY):
         said += f"; {_own_code_said(data)}"
