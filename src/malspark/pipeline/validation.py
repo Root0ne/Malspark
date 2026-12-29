@@ -9315,7 +9315,7 @@ _UNREAD_SWITCH = (-1, "")
 
 @dataclass(frozen=True)
 class ComparedValues:
-    """The values one piece of code compares one expression with, as a section was shown it.
+    """The values one piece of code of a section's material compares one expression with.
 
     ``where`` names the code as the section's prompt names it; ``subject`` is
     the expression as the code writes it.
@@ -9685,7 +9685,7 @@ def command_value_violations(payload: Any, compared: Sequence[ComparedValues]) -
         )
     )
     said = [
-        f"The code you were shown at {where} for equality with {len(values)} values, read by "
+        f"The code of this section at {where} for equality with {len(values)} values, read by "
         f"the platform from that code: {', '.join(both_bases(v) for v in values)}. {best} of "
         f"your table's {len(ids)} numbered ids are among them, each id read as written: 0x and "
         "hex digits as hex, a leading 0 and octal digits as octal, other digits as decimal."

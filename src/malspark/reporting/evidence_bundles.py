@@ -289,6 +289,13 @@ def _routed(claim: Mapping[str, Any]) -> str:
     return f"{claim.get('claim', '')} {ref}"
 
 
+class NotedRef(str):
+    """A claim's evidence with the notes beside it. ``short`` is those notes in a few words, and
+    their kinds (``claim_coverage.short_notes``), for where the claim is not shown whole."""
+
+    short: tuple[str, tuple[str, ...]] = ("", ())
+
+
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
@@ -297,8 +304,9 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
     ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
     of its later one (:data:`LATER_LABEL`), and one a later detonation reported after says
-    which (:data:`WRITTEN_BEFORE`). The composer renders the fields above, and says the last
-    once over the claims.
+    which (:data:`WRITTEN_BEFORE`). The evidence holds its notes in short too
+    (:class:`NotedRef`). The composer renders the fields above, and says
+    :data:`WRITTEN_BEFORE` once over the claims.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -307,7 +315,12 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """
     import dataclasses
 
-    from malspark.reporting.claim_coverage import claim_label, claims_in_force, earlier_wordings
+    from malspark.reporting.claim_coverage import (
+        claim_label,
+        claims_in_force,
+        earlier_wordings,
+        short_notes,
+    )
     from malspark.schemas.isr_models import carried_note, retry_added_marker
 
     claims = claims_in_force(isr_reports)
@@ -324,9 +337,11 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         return f"{ref} ({carried})" if carried else ref
 
     def _row(claim: Any) -> dict[str, Any]:
+        ref = NotedRef(_noted(claim))
+        ref.short = short_notes(claim)
         row: dict[str, Any] = {
             "claim": claim.claim,
-            "evidence_ref": _noted(claim),
+            "evidence_ref": ref,
             "agent": claim.agent,
             "label": claim.label,
         }

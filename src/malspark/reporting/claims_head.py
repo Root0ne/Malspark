@@ -15,10 +15,13 @@ openings of the claims the section is not shown (:func:`claims_elsewhere`), as m
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.utils.marked_cut import CUT_MARK, cut_at_word
+
+if TYPE_CHECKING:
+    from malspark.reporting.section_selection import Elsewhere
 
 # The characters of a claim the list shows, cut at a word.
 OPENING_CHARS = 200
@@ -90,7 +93,7 @@ def claims_scope_line(isr_reports: Mapping[str, Any] | None) -> str:
     )
 
 
-def claims_elsewhere(isr_reports: Mapping[str, Any] | None, width: int) -> list[tuple[str, str]]:
+def claims_elsewhere(isr_reports: Mapping[str, Any] | None, width: int) -> list[Elsewhere]:
     """Each claim in force by its label, with its line at an opening of ``width`` characters.
 
     The lines of :func:`claims_list_lines` for a list only some of them are taken from: an
@@ -101,18 +104,19 @@ def claims_elsewhere(isr_reports: Mapping[str, Any] | None, width: int) -> list[
         earlier_wordings,
         objection_mark,
     )
+    from malspark.reporting.section_selection import Claim, Elsewhere
 
     claims = claims_in_force(isr_reports)
     earlier = earlier_wordings(claims)
-    return [
-        (
-            claim.label,
-            f"- [{claim.label}] {quoted_value(opening(claim.claim, width))}{_cited(claim)}"
-            + (f" ({mark})" if (mark := objection_mark(claim)) else ""),
-        )
-        for claim in claims
-        if (claim.agent, claim.number) not in earlier
-    ]
+    out = []
+    for claim in claims:
+        if (claim.agent, claim.number) in earlier:
+            continue
+        cites, mark = _cited(claim), objection_mark(claim)
+        line = f"- [{claim.label}] {quoted_value(opening(claim.claim, width))}{cites}"
+        line += f" ({mark})" if mark else ""
+        out.append(Elsewhere(claim.label, line, Claim(claim.label, line, claim.claim, cites, mark)))
+    return out
 
 
 def opening(text: str, width: int = OPENING_CHARS) -> str:

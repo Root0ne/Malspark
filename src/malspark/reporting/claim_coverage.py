@@ -465,6 +465,45 @@ def objection_mark(claim: Any, reason: Callable[[str, str], str] | None = None) 
     return objections_name(lines) if lines else ""
 
 
+# What stands on a claim, for a line that names several claims by their labels alone.
+UPHELD_KIND = "named by an objection the mediator upheld"
+NOT_UPHELD_KIND = "named by an objection the mediator did not uphold"
+OBJECTION_KIND = "named by an objection"
+CARRIED_KIND = "carried forward unwritten"
+RULED_KIND = "ruled on by the mediator"
+BESIDE_KIND = "an earlier wording of a claim written again"
+RETRY_KIND = "added by a tool-less retry"
+
+
+def short_notes(claim: Any) -> tuple[str, tuple[str, ...]]:
+    """The notes that stand beside a claim's evidence (``isr_models.retry_added_marker``,
+    ``carried_note``) in a few words, for a claim shown by its opening, and their kinds.
+
+    A ruling is said with its decision and without its reason, which the claim read whole holds.
+    """
+    from malspark.schemas.isr_models import retry_added_marker
+
+    said: dict[str, str] = {}
+    ruled = _rulings_read(claim)
+    for line, held, _why in ruled:
+        decided = "upheld" if held else "did not uphold"
+        said[f"objection {line}, which the mediator {decided}, names it"] = (
+            UPHELD_KIND if held else NOT_UPHELD_KIND
+        )
+    if len(ruled) < len(claim.limit_rulings):
+        said[RULED_KIND] = RULED_KIND
+    if lines := [line for line in claim.carried_contested_by if line not in {r[0] for r in ruled}]:
+        said[objections_name(lines)] = OBJECTION_KIND
+    if claim.carried_beside:
+        said[f"an earlier wording of {claim.carried_beside}"] = BESIDE_KIND
+    elif isinstance(claim.carried_since_round, int):
+        since = f" since round {claim.carried_since_round}" if claim.carried_since_round else ""
+        said[f"{CARRIED_KIND}{since}"] = CARRIED_KIND
+    if claim.added_by_retry_in_round is not None:
+        said[retry_added_marker(claim.added_by_retry_in_round)] = RETRY_KIND
+    return "; ".join(said), tuple(dict.fromkeys(said.values()))
+
+
 def named_by_an_objection(claim: Any) -> bool:
     """Whether a blocking line of the debate names the claim, whatever was ruled on it."""
     return bool(claim.carried_contested_by or _rulings_read(claim))

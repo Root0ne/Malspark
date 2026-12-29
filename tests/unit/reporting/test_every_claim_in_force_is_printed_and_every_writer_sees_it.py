@@ -28,6 +28,7 @@ from malspark.reporting.claims_head import (
     CLAIMS_LIST_HEADING,
     OPENING_CHARS,
     REASON_CHARS,
+    claims_elsewhere,
     claims_list_lines,
     claims_list_text,
     opening,
@@ -52,6 +53,7 @@ from malspark.reporting.renderers.markdown import (
     CLAIMS_IN_FORCE_TITLE,
     MarkdownRenderer,
 )
+from malspark.reporting.section_selection import Material, select
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, carried_beside_marker
 from tests.linear_cost import assert_scales
 
@@ -206,6 +208,21 @@ class TestTheListInTheHead:
         assert cut.endswith("word…") and len(cut) <= OPENING_CHARS + 1
         assert opening("x" * 500) == "x" * OPENING_CHARS + "…"
         assert opening("short\nclaim") == "short claim"
+
+    def test_a_small_room_lists_some_and_counts_the_rest(self) -> None:
+        isrs = _isrs(*(_claim(f"Claim {n} is made.") for n in range(50)))
+        rows = claims_elsewhere(isrs, OPENING_CHARS)
+        whole = [row.line for row in rows]
+        assert whole == claims_list_lines(isrs)
+
+        shown = select(Material(elsewhere=rows), sum(map(len, whole)))
+        assert 0 < len(shown.elsewhere) < 50 and set(shown.elsewhere) < set(whole)
+        left = 50 - len(shown.elsewhere)
+        assert shown.unlisted == f"- {left} more claims of the run are not listed here"
+
+        shown = select(Material(elsewhere=rows), 0)
+        assert shown.elsewhere == [] and shown.unlisted.startswith("- 50 more claims")
+        assert select(Material(), 0).unlisted == ""
 
     def test_a_run_with_no_claim_has_no_list(self) -> None:
         assert claims_list_text([]) == ""

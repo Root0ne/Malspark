@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import re
 import time
@@ -177,6 +178,7 @@ from malspark.reporting.evidence_bundles import (
     RULE_FACTS,
     VALUE_HOLDERS_FACT,
     WRITTEN_BEFORE,
+    _claims_text,
     bundle_for,
     is_empty,
     opens_section,
@@ -228,6 +230,7 @@ from malspark.reporting.unread_denials import denial_without_reading_violations
 from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, read_text
 from malspark.schemas.tool_evidence import CapturedToolOutput
 from malspark.utils.json_cleaner import safe_parse_json
+from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import pack_escaped
 
 # ---------------------------------------------------------------------------
@@ -855,10 +858,14 @@ def _bundle_text(
     return "\n".join(lines)
 
 
+def _older(claim: Mapping[str, Any]) -> tuple[str, int, tuple[str, ...]]:
+    return claim.get(WRITTEN_BEFORE) or ("", 0, ())
+
+
 def _older_line(bundle: Mapping[str, Any], *, above: bool) -> list[str]:
     """Which of a section's claims were written before a detonation that reported later."""
-    older = [c.get(WRITTEN_BEFORE) or ("", 0, ()) for c in bundle.get("claims") or []]
-    return [mark] if (mark := list_mark(older, above=above)) else []
+    mark = list_mark(map(_older, bundle.get("claims") or []), above=above)
+    return [mark] if mark else []
 
 
 def _facts_part(bundle: Mapping[str, Any]) -> list[str]:
@@ -920,30 +927,40 @@ def _claim_line(
 
 
 def _claims_by_label(
-    isr_reports: Mapping[str, Any] | None,
+    report: MalwareReport,
+    isr_reports: dict[str, Any] | None,
     entries: EntryTexts | None,
     started: Callable[[str], bool] | None,
 ) -> dict[str, Callable[[], str]]:
     """What reads each claim of the run in force by its label: the line a section shown it whole
-    has of it, written when it is asked for."""
-    from malspark.reporting.claim_coverage import claims_in_force
+    has of it, with every note that stands on it, written when it is asked for."""
 
-    def _line(claim: Any) -> Callable[[], str]:
-        row = {"label": claim.label, "claim": claim.claim, "evidence_ref": claim.evidence_ref}
-        return lambda: _claim_line(row, entries, started)
+    def _line(row: Mapping[str, Any]) -> Callable[[], str]:
+        def _said() -> str:
+            older = list_mark([_older(row)])
+            return _claim_line(row, entries, started) + (f"\n{older}" if older else "")
 
-    return {claim.label.lower(): _line(claim) for claim in claims_in_force(isr_reports)}
+        return _said
+
+    return {
+        " ".join(row["label"].lower().split()): _line(row)
+        for row in _claims_text(report, isr_reports)
+    }
 
 
 def _claim_words(claim: Mapping[str, Any]) -> str:
     return f"{claim.get('claim', '')} — {claim.get('evidence_ref', '')}"
 
 
-def _tool_head(t: Mapping[str, Any]) -> str:
-    """The line naming a captured tool answer: its tool, its symbol, the entry it is cited by."""
-    sym = f" [{quoted_value(str(t.get('symbol')))}]" if t.get("symbol") else ""
+def _tool_head(t: Mapping[str, Any], width: int = 0) -> str:
+    """The line naming a captured tool answer: its tool, its symbol, the entry it is cited by.
+
+    ``width`` bounds the names in it, which may be the sample's; 0 shows them whole.
+    """
+    symbol = marked_cut(str(t.get("symbol") or ""), width)
+    sym = f" [{quoted_value(symbol)}]" if symbol else ""
     said = _source_note([t["entry"]] if t["entry"] else []) if "entry" in t else ""
-    return f"- {quoted_value(str(t.get('tool', '') or ''))}{sym}{said}"
+    return f"- {quoted_value(marked_cut(str(t.get('tool', '') or ''), width))}{sym}{said}"
 
 
 def _tool_tail(t: Mapping[str, Any]) -> list[str]:
@@ -984,12 +1001,20 @@ def _function_lines(bundle: Mapping[str, Any]) -> list[str]:
     return [*lines, *_functions_elsewhere(bundle)]
 
 
-def _function_head(row: Mapping[str, Any]) -> str:
-    """The line naming a batch function: its tool, its place, how it is cited."""
-    cites = "; ".join(quoted_value(str(c)) for c in row.get("cites") or [])
+def _function_head(row: Mapping[str, Any], width: int = 0) -> str:
+    """The line naming a batch function: its tool, its place, how it is cited.
+
+    ``width`` bounds the names in it, which may be the sample's (0 shows them whole): an entry
+    whose citation names a longer one is cited by its id.
+    """
+    named = [str(c) for c in row.get("cites") or []]
+    if width:
+        named = list(dict.fromkeys(c if len(c) <= width else c.split(" ", 1)[0] for c in named))
+    cites = "; ".join(map(quoted_value, named))
     notes = "; ".join(str(n) for n in row.get("notes") or [])
     return (
-        f"- {quoted_value(str(row.get('tool', '')))} [{quoted_value(str(row['symbol']))}]"
+        f"- {quoted_value(marked_cut(str(row.get('tool', '')), width))} "
+        f"[{quoted_value(marked_cut(str(row['symbol']), width))}]"
         + (f" (cite as {cites})" if cites else "")
         + (f" ({notes})" if notes else "")
     )
@@ -1037,7 +1062,8 @@ def code_compared_values(bundle: Mapping[str, Any]) -> list[ComparedValues]:
     """The values the code of a section's material compares, as its fact lines state them.
 
     Each function a batch decompiled, named by its place and how it is cited, and
-    each captured tool output, named by its tool and symbol, as the prompt names them.
+    each captured tool output, named by its tool, its symbol and its entry, as the prompt
+    names them.
     """
     found: list[ComparedValues] = []
     for row in bundle.get("function_code") or []:
@@ -1049,6 +1075,7 @@ def code_compared_values(bundle: Mapping[str, Any]) -> list[ComparedValues]:
         )
     for t in bundle.get("tool_outputs") or []:
         where = str(t.get("tool") or "") + (f" [{t['symbol']}]" if t.get("symbol") else "")
+        where += f" (cite as {t['entry']})" if t.get("entry") else ""
         found.extend(
             ComparedValues(where, subject, values)
             for subject, values in compared_values(str(t.get("output", "") or ""))
@@ -1245,7 +1272,7 @@ SELECTED_NOTE = (
     "shown by their opening or by their label alone say so."
 )
 SELECTED_READS_NOTE = (
-    f" {READ_EVIDENCE_TOOL} opens any of it whole: an entry by its id, a claim by its label "
+    f" {READ_EVIDENCE_TOOL} opens an entry by its id, and a claim whole by its label "
     '("static claim 3") in place of the id. Before this section says that something was not '
     "found or not established, open what would hold it."
 )
@@ -1260,15 +1287,21 @@ CLAIMS_BY_OPENING_HEADING = (
 COMPARED_IN_WHOLE_LEAD = (
     "Read by the platform from the whole of the code, rows of which stand above:"
 )
+# What a claim named by its label alone carries where the ledger holds what it denies.
+HELD_KIND = "says something is absent that the run's ledger holds"
 # What opens a correction that carries material the request did not hold whole.
 ASKED_ABOUT_HEADING = (
     "WHAT THE QUESTIONS BELOW NAME, of which the request above holds a part or the name alone:"
 )
 # The characters such material takes at most.
 ASKED_ABOUT_CHARS = 20_000
-# The least of its material a selected request shows, where the window leaves less: the prompt
-# is then stated as past the window, and the call is held to what the window leaves.
+# The least of its material a selected request shows where the window does not hold even the
+# names of it: the prompt is then stated as past the window, and the call is held to what the
+# window leaves.
 LEAST_SELECTED_CHARS = 6_000
+# The characters a tool's, a symbol's or a function's name takes in the heading of an answer
+# of a selected request.
+HEAD_NAME_CHARS = 200
 # How far below a model's price step a selected request aims, for what a rate measured over
 # the whole run says of one request.
 BELOW_THE_STEP = 0.95
@@ -1280,30 +1313,44 @@ def _material(
     started: Callable[[str], bool] | None,
     *,
     pack: str = "",
-    elsewhere: Sequence[tuple[str, str]] = (),
+    elsewhere: Sequence[Elsewhere] = (),
     standing: str = "",
 ) -> Material:
     """A section's whole material as the selection weighs it: the lines and texts it is shown."""
-    claims = [
-        Claim(str(c.get("label") or ""), _claim_line(c, entries, started), words, cited(words))
-        for c in bundle.get("claims") or []
-        for words in [_claim_words(c)]
-    ]
+
+    def _noted(text: str) -> str:
+        return _where_quoted(text, entries, started) + absence_holders_note(text, entries)
+
+    def _claim(c: Mapping[str, Any]) -> Claim:
+        words = _claim_words(c)
+        mark, kinds = getattr(c.get("evidence_ref"), "short", ("", ()))
+        if absence_holders_note(words, entries):
+            kinds = (*kinds, HELD_KIND)
+        line = _claim_line(c, entries, started)
+        label = str(c.get("label") or "")
+        return Claim(label, line, words, cited(words), mark, kinds, _noted, _older(c))
+
     answers = [
-        Answer(_tool_head(t), _within_fence(read_text(t)), "\n".join(_tool_tail(t)))
+        Answer(
+            _tool_head(t, HEAD_NAME_CHARS), _within_fence(read_text(t)), "\n".join(_tool_tail(t))
+        )
         for t in bundle.get("tool_outputs") or []
     ]
     answers += [
-        Answer(_function_head(row), _within_fence(code), "\n".join(_compared_lines(code)))
+        Answer(
+            _function_head(row, HEAD_NAME_CHARS),
+            _within_fence(code),
+            "\n".join(_compared_lines(code)),
+        )
         for row in bundle.get("function_code") or []
         for code in [str(row.get("output", "") or "")]
     ]
     return Material(
-        claims=claims,
+        claims=[_claim(c) for c in bundle.get("claims") or []],
         answers=answers,
         pack=pack,
         facts=_facts_part(bundle),
-        elsewhere=[Elsewhere(label, line) for label, line in elsewhere],
+        elsewhere=elsewhere,
         standing=standing,
     )
 
@@ -1351,15 +1398,19 @@ def _selected_text(
             lines.append(_earlier_line(earlier))
         lines.append("")
     tools = len(bundle.get("tool_outputs") or [])
-    pairs = list(zip(material.answers, shown.answers, strict=False))
+    pairs = [
+        (at, answer, given)
+        for at, (answer, given) in enumerate(zip(material.answers, shown.answers, strict=False))
+    ]
     for heading, part in (
         (TOOL_OUTPUT_HEADING, pairs[:tools]),
         (FUNCTION_CODE_HEADING, pairs[tools:]),
     ):
         if part:
             lines.append(heading)
-            for answer, given in part:
-                lines.extend(_answer_lines(answer, given))
+            for at, answer, given in part:
+                if at not in shown.hidden:
+                    lines.extend(_answer_lines(answer, given))
             lines.append("")
     if shown.unheaded:
         lines.extend([shown.unheaded, ""])
@@ -1381,30 +1432,40 @@ class _Request:
     def about(self, question: str, sent: int) -> str:
         """What ``question`` names and the request did not hold whole, as far as ``room`` allows.
 
-        The claims by the labels and the answers by the ids and places the question writes,
-        the rows nearest to it where an answer is too long. ``sent`` is what the
+        The claims by the labels and the answers by the ids and places the question writes
+        (an answer whose heading holds both by both, where the question names its entry), the
+        rows nearest to it where an answer is too long. ``sent`` is what the
         conversation takes already. ``""`` where the request held the whole material.
         """
         if self.material is None or self.shown is None or self.room is None:
             return ""
         room = min(ASKED_ABOUT_CHARS, self.room - sent - len(ASKED_ABOUT_HEADING) - 100)
-        lines = []
+        lines: list[str] = []
+        brought: list[Claim] = []
         for claim in self.material.claims:
             if claim.label in self.shown.whole_claims or not claim.label:
                 continue
-            if len(claim.line) + 1 <= room and names_label(question, claim.label):
-                lines.append(claim.line)
-                room -= len(claim.line) + 1
-        ids = {name.lower() for name in ENTRY_ID_RE.findall(question)}
-        places = {place.lower() for place in _PLACE_RE.findall(question)}
-        given = [*self.shown.answers, *[("", "")] * len(self.material.answers)]
-        asked = []
-        for answer, was in zip(self.material.answers, given, strict=False):
-            own = {place.lower() for place in _PLACE_RE.findall(answer.head)}
-            if was is None or not ids & {name.lower() for name in ENTRY_ID_RE.findall(answer.head)}:
+            if not names_label(question, claim.label):
                 continue
-            if not places or not own or own & places:
-                asked.append(answer)
+            # What it says of the claims' age stands over them, as over the section's own.
+            older = list_mark((c.older for c in (*brought, claim)), above=True)
+            if sum(len(line) + 1 for line in (*lines, claim.line, older)) <= room:
+                brought.append(claim)
+                lines.append(claim.line)
+        if older := list_mark((claim.older for claim in brought), above=True):
+            lines.insert(0, older)
+        room -= sum(len(line) + 1 for line in lines)
+        ids, places = _named_in(question)
+        by_id, by_place = [], []
+        for answer, was in zip(self.material.answers, self.shown.answers, strict=True):
+            own_ids, own_places = _named_in(answer.head)
+            if was is None:
+                continue
+            if ids & own_ids and (not places or not own_places or own_places & places):
+                by_id.append(answer)
+            elif own_places & places and not ids & own_ids:
+                by_place.append(answer)
+        asked = [*by_id, *by_place]
         if asked and room > 0:
             rows = select(Material(answers=asked, asked=question), room, frame=_FENCE_CHARS)
             for answer, shown in zip(asked, rows.answers, strict=False):
@@ -1416,6 +1477,12 @@ class _Request:
 # A code address as a heading and a question write it.
 _PLACE_RE = re.compile(r"\b0x[0-9a-fA-F]{3,16}\b")
 _FENCE_CHARS = len(_captured_view("")) + 1
+
+
+def _named_in(text: str) -> tuple[set[str], set[str]]:
+    """The entries and the code addresses ``text`` writes, each in one spelling."""
+    places = {place.lower()[2:].lstrip("0") for place in _PLACE_RE.findall(text)}
+    return {name.lower() for name in ENTRY_ID_RE.findall(text)}, places
 
 
 def names_label(text: str, label: str) -> bool:
@@ -2053,7 +2120,9 @@ class ReportComposer:
         # A request that shows a claim by its opening or its label says that the label reads it.
         reads = getattr(self, "ledger_reads", None)
         if isinstance(reads, LedgerReads):
-            reads.claims = _claims_by_label(isr_reports, evidence, sandbox_start_matcher(report))
+            reads.claims = _claims_by_label(
+                report, isr_reports, evidence, sandbox_start_matcher(report)
+            )
         # What this run established, read once and asked of every section, so
         # a conclusion cannot be the first place "command-and-control" appears.
         self._grounding = CapabilityGrounding.from_report(report, isr_reports, ledger=evidence)
@@ -2777,6 +2846,7 @@ class ReportComposer:
 
         def _with(shown: Selection) -> _Request:
             others = [CLAIMS_ELSEWHERE_HEADING, *shown.elsewhere] if shown.elsewhere else []
+            others += [shown.unlisted] if shown.unlisted else []
             head = [
                 block
                 for block in (*state, shown.pack, *published, scope, "\n".join(others), note)
@@ -2786,19 +2856,45 @@ class ReportComposer:
             text = "\n\n".join([*head, instruction, contract, text])
             return _Request(head, text, material, shown, room)
 
+        def _chosen(left: int, listing: bool = True) -> _Request:
+            return _with(select(material, left, frame=_FENCE_CHARS, listing=listing))
+
         # What stands whatever is selected: the parts and the headings with nothing under them.
         long_facts = {at: "" for at in material.long_facts}
-        bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=[""]))
-        headings = len(ANALYST_CLAIMS_HEADING) + len(TOOL_OUTPUT_HEADING) + 120
-        left = max(LEAST_SELECTED_CHARS, room - len(_SYSTEM) - len(bare.text) - headings)
-        request = _with(select(material, left, frame=_FENCE_CHARS))
-        for _again in range(3):
-            # A few characters more than measured: chosen again for so many less.
-            over = len(_SYSTEM) + len(request.text) - room
-            if over <= 0 or left <= LEAST_SELECTED_CHARS:
-                break
-            left = max(LEAST_SELECTED_CHARS, left - over - 50)
-            request = _with(select(material, left, frame=_FENCE_CHARS))
+        headings = 40
+        headings += len(ANALYST_CLAIMS_HEADING) + 40 if material.claims else 0
+        headings += len(TOOL_OUTPUT_HEADING) + 40 if material.answers else 0
+
+        def _within(room: int) -> _Request | None:
+            """The request with as much of its material as ``room`` holds, ``None`` for none."""
+            for listing in (True, False):
+                listed = [""] if listing else []
+                bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=listed))
+                left = room - len(_SYSTEM) - len(bare.text) - headings
+                if listing and left < LEAST_SELECTED_CHARS:
+                    # The openings of the run's other claims, and what heads them, give way first.
+                    continue
+                left = max(0, left)
+                for again in itertools.count():
+                    request = _chosen(left, listing)
+                    # A few characters more than measured: chosen again for so many less.
+                    over = len(_SYSTEM) + len(request.text) - room
+                    if over <= 0:
+                        return request
+                    if left == 0:
+                        break
+                    left = max(0, left - over - 50) if again < 3 else left // 2
+            return None
+
+        window = self._room_chars()
+        request = _within(room)
+        if request is None and (window is None or window > room):
+            # The price step is no bound of the model's: what it does not hold, the window may.
+            least = len(_SYSTEM) + len(_chosen(0, False).text) + LEAST_SELECTED_CHARS
+            request = _within(least if window is None else min(window, least))
+        if request is None:
+            # Its rules, its facts and the names of its material alone take more.
+            request = _chosen(LEAST_SELECTED_CHARS)
         logger.info(
             "ReportComposer: section '%s' is shown %d of %d characters of its request: the "
             "selection for the %d there is room for.",
@@ -2863,7 +2959,7 @@ class ReportComposer:
         room = self._room_chars()
         whole = len(_SYSTEM) + len(human)
         if room is not None and whole > room:
-            # Nothing more can be left out: a prompt past the window is stated, never cut.
+            # No shorter request can be built: a prompt past the window is stated, never cut.
             self._note_degradation(
                 f"The {section} section's prompt ({whole} characters) exceeds the {room} its "
                 "model's context window leaves after the reply: its rules, its facts and the "
