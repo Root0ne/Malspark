@@ -127,6 +127,34 @@ def test_the_call_s_own_address_in_a_disassembly_is_enough() -> None:
     assert SAID in _notes().note(_listing(), text)
 
 
+def test_the_page_that_holds_the_call_says_where_the_list_stands_whole() -> None:
+    """The texts of the list are named on the page before."""
+    notes = _notes()
+    page = f"  401078: lea rax, [{hex(AT[USED[2]])}]\n  401080: call 0x{RUN:x}"
+    note = notes.note(_listing(), page)
+    assert (
+        "Calls handed a list with texts this answer does not show, as where the listing goes on "
+        "on another page: 0x401080 (whole in the row of 0x401000 in [ev_0024])."
+    ) in note
+    assert "Lists of texts" not in note
+    # The list itself is still told beside a listing that holds all of it.
+    lines = [f"  {BASE + 0x1050 + n:x}: lea rax, [{hex(AT[t])}]" for n, t in enumerate(USED)]
+    whole = notes.note(_listing(), "\n".join([*lines, page]))
+    assert SAID in whole and "does not show" not in whole
+    none = _notes().note(_listing(), page, lists=0)
+    assert "Not shown here: 1 list not all shown" in none
+
+
+def test_what_a_call_was_given_and_the_index_did_not_read_is_said_in_its_place() -> None:
+    items = [{"made_from": ["first part of it", None, SECOND]}, SECOND]
+    row = _row(F, [_call(before=[None, "program"], items=items, entries=2)])
+    note = _notes(_index(row)).note(_listing(), _code(*USED))
+    assert (
+        'with (not read here), "program" and the list (the result of a call given '
+        '"first part of it", (not read here), "second part of it"), "second part of it".'
+    ) in note
+
+
 def test_a_text_the_listing_shows_counts_as_named() -> None:
     shown = _code(USED[1], USED[2]).replace("}", '  puts("program", "first part of it");\n}')
     assert SAID in _notes().note(_listing(), shown)

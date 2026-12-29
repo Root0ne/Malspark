@@ -115,6 +115,8 @@ NOTE_SIZES = (MAX_NOTE_CHARS, 1_000)
 MAX_TEXT_CHARS = 200
 # How many texts of one table are spelled out; the rest are counted.
 _TABLE_TEXTS = 6
+# The parts that are written in the room of the lists.
+_LIST_PARTS = frozenset({"list", "elsewhere"})
 # How many functions outside the program's own code one listing is told by name.
 _LIBRARY_NAMES = 8
 # How many texts of a function that a listing calls are quoted, and how much of each.
@@ -348,12 +350,17 @@ class _Fact:
 # The parts of a note in its order: what each is headed with, and one and many of it.
 _PARTS = {
     "list": "Lists of texts one call is handed, in order",
+    "elsewhere": (
+        "Calls handed a list with texts this answer does not show, as where the listing goes "
+        "on on another page"
+    ),
     "text": "Texts",
     "table": "Tables of texts",
     "function": "Functions",
 }
 _COUNTED = {
     "list": ("list of texts", "lists of texts"),
+    "elsewhere": ("list not all shown", "lists not all shown"),
     "text": ("text", "texts"),
     "table": ("table of texts", "tables of texts"),
     "function": ("function", "functions"),
@@ -492,7 +499,9 @@ def _list_facts(
     that its own calls. Two kinds of text are not asked for: one the index
     places nowhere, as a very short one, and one a result was made from, since a
     decompiler may leave out an argument of a call. The texts of a list may
-    each have been said already; their order was not.
+    each have been said already; their order was not. Where the listing names
+    the call and not every text, as one page of a long one, the call is said
+    with the row that states its list whole.
     """
     if not held.lists:
         return []
@@ -518,6 +527,7 @@ def _list_facts(
     # The functions of which the listing names one they call.
     calling = {function for function, callees in called.items() if any(map(names_it, callees))}
     found: dict[int, HandedList] = {}
+    elsewhere: dict[int, int] = {}
     for one in held.lists:
         if one.call not in named and not names_it(one.function):
             continue
@@ -525,6 +535,8 @@ def _list_facts(
         there |= {text for text in one.texts - there if _opening(text) in opened}
         entries = {item for item in one.items if isinstance(item, str)}
         if not there or any(text in held.placed_texts for text in entries - there):
+            if one.call in named:
+                elsewhere[one.call] = one.function
             continue
         if (one.callee is not None or one.name) and one.call not in named:
             is_named = names_it(one.callee) or bool(one.name and shown.name(one.name))
@@ -547,6 +559,9 @@ def _list_facts(
                 short=lambda o=one, n=name: _list_words(o, n, False),  # type: ignore[misc]
             )
         )
+    for call, function in sorted(elsewhere.items()):
+        whole = f"(whole in the row of {hex(function)} in [{held.entry}])"
+        facts.append(_Fact("elsewhere", call, lambda w=whole: w))  # type: ignore[misc]
     return facts
 
 
@@ -658,7 +673,7 @@ def _written(
     for fact in facts:
         opening = 0 if fact.part in said else len(_PARTS[fact.part]) + 4
         words = ""
-        room = lists if fact.part == "list" else rest
+        room = lists if fact.part in _LIST_PARTS else rest
         if room > opening and not (fact.library and libraries >= _LIBRARY_NAMES):
             where = hex(fact.address)
             if offsets:
@@ -675,7 +690,7 @@ def _written(
                 before += plain not in beside
                 told.append(fact)
                 continue
-        if fact.part == "list":
+        if fact.part in _LIST_PARTS:
             lists -= len(words) + 2 + opening
         else:
             rest -= len(words) + 2 + opening
