@@ -9,8 +9,11 @@
   A list of them, each by its opening and its entries, stands in the part of the prompt
   the sections share, so that a section does not deny what an analyst established. In a
   small context window it gives way first, and a line says how many are not listed. A
-  claim the mediator's ruling went against, or one contested and not answered, is marked
-  in doubt there and in the evidence bundle.
+  claim that an objection of the debate names is marked with it there and in the evidence
+  bundle, and where the mediator upheld the objection the list gives the reason. The mark
+  does not say which side of the objection the claim is on.
 - **A section is shown a claim once**, not in each wording it had.
 - **A section that comes back empty beside claims of its own subject is asked once
   more** (`section.empty_beside_claims`); an empty answer given again stands.
+  An answer that was cut before its end or does not fit the form is not used, and the
+  report says so.

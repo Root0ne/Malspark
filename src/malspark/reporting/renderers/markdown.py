@@ -6329,6 +6329,7 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         DISCUSSED_RULE,
         carried_sentence,
         earlier_wordings,
+        named_by_an_objection,
     )
 
     held = list(getattr(report, "claims_in_force", None) or [])
@@ -6367,8 +6368,8 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         gone = [row for row in rows if (row.agent, row.claim_number) in earlier]
         if gone:
             one = len(gone) == 1
-            contested = sum(bool(row.carried_contested_by) for row in gone)
-            answered = f"; {contested} of them contested and not answered" if contested else ""
+            named = sum(map(named_by_an_objection, gone))
+            objected = f"; {named} of them named by an objection" if named else ""
             lines.append(
                 _item(
                     f"**{ctx.plain(agent)}**: {len(gone)} claim{'' if one else 's'} not printed "
@@ -6378,7 +6379,7 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
                         f"{row.claim_number} of {earlier[(row.agent, row.claim_number)]}"
                         for row in gone
                     )
-                    + f"){answered}; the JSON report holds {'it' if one else 'each'} whole."
+                    + f"){objected}; the JSON report holds {'it' if one else 'each'} whole."
                 )
             )
     return lines
@@ -6395,13 +6396,14 @@ def _claims_in_the_table(report: MalwareReport) -> dict[str, str]:
 
 
 def _carried_words(row: Any, ctx: _Context) -> str:
-    """The short marks of a claim in force: carried forward unwritten, left in doubt."""
-    from malspark.reporting.claim_coverage import doubt_mark
+    """The short marks of a claim in force: carried forward unwritten, named by an
+    objection. The reason of a ruling stands once, in the note beside the claim's evidence."""
+    from malspark.reporting.claim_coverage import objection_mark
 
     since = row.carried_since_round
     said = f"carried forward unwritten since round {since}" if since else ""
-    doubt = _inline_safe(doubt_mark(row), plain=ctx.plain)
-    return "; ".join(mark for mark in (said, doubt) if mark)
+    objection = _inline_safe(objection_mark(row), plain=ctx.plain)
+    return "; ".join(mark for mark in (said, objection) if mark)
 
 
 def _claim_item(

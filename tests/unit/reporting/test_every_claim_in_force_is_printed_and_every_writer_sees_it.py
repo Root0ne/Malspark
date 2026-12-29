@@ -20,13 +20,14 @@ from malspark.llm.anthropic_history import SHARED_HEAD
 from malspark.pipeline.limit_rulings import Ruling, ruling_note
 from malspark.reporting.claim_coverage import (
     claims_in_force,
-    doubt_mark,
     earlier_wordings,
+    objection_mark,
     record_claims,
 )
 from malspark.reporting.claims_head import (
     CLAIMS_LIST_HEADING,
     OPENING_CHARS,
+    REASON_CHARS,
     claims_list_lines,
     claims_list_text,
     opening,
@@ -108,7 +109,7 @@ class TestTheBundleListsEveryClaimInForce:
         assert "The start-up key is written. " not in section
         assert (
             "**static**: 1 claim not printed here, an earlier wording of a claim listed above "
-            "(3 of 2); 1 of them contested and not answered; the JSON report holds it whole."
+            "(3 of 2); 1 of them named by an objection; the JSON report holds it whole."
         ) in section
         held = _report(_reworded()).model_dump(mode="json")["claims_in_force"]
         assert [row["claim_number"] for row in held] == [1, 2, 3]
@@ -119,10 +120,7 @@ class TestTheBundleListsEveryClaimInForce:
 
         section = _section(_report(_isrs(contested, ruled)))
 
-        assert (
-            "carried forward unwritten since round 1; in doubt: contested by L3 and not answered"
-            in section
-        )
+        assert "carried forward unwritten since round 1; objection L3 names it; " in section
         assert "Evidence: [ev_0001] (the mediator ruled it NOT UPHELD)" in section
 
     def test_words_the_technique_table_prints_whole_are_not_printed_again(self) -> None:
@@ -222,64 +220,169 @@ class TestTheListInTheHead:
         assert_scales(_of, 625, claims_list_lines)
 
 
-def _ruled(*rulings: tuple[int, bool]) -> list[str]:
-    return [ruling_note(3, Ruling(n, upheld, "It was UPHELD before.")) for n, upheld in rulings]
+REASON = "It was UPHELD before."
 
 
-UPHELD_MARK = "in doubt: the mediator upheld objection L1 (round 3), which names it"
+def _ruled(*rulings: tuple[int, bool], reason: str = REASON) -> list[str]:
+    return [ruling_note(3, Ruling(n, upheld, reason)) for n, upheld in rulings]
 
 
-class TestAClaimLeftInDoubtSaysSo:
+UPHELD_MARK = "objection L1 (round 3), which the mediator upheld, names it"
+# What no mark and no sentence beside the marks says: which side of an objection a claim is on,
+# or that nobody answered it.
+SIDES = ("in doubt", "not answered", "or not at all", "doubt")
+
+
+class TestAClaimAnObjectionNamesSaysSo:
     @pytest.mark.parametrize(
-        ("marks", "said"),
+        ("marks", "listed", "printed"),
         [
-            ({"limit_rulings": _ruled((1, True))}, UPHELD_MARK),
+            ({"limit_rulings": _ruled((1, True))}, f'{UPHELD_MARK}: "{REASON}"', UPHELD_MARK),
             (
-                {"limit_rulings": _ruled((1, True), (2, False), (4, True))},
-                "in doubt: the mediator upheld objections L1 (round 3), L4 (round 3), which name "
-                "it",
+                {"limit_rulings": _ruled((1, True), (2, False), (4, True), (1, True))},
+                f'{UPHELD_MARK}: "{REASON}"; objection L4 (round 3), which the mediator upheld, '
+                f'names it: "{REASON}"',
+                f"{UPHELD_MARK}; objection L4 (round 3), which the mediator upheld, names it",
             ),
+            ({"limit_rulings": _ruled((1, True), reason="")}, UPHELD_MARK, UPHELD_MARK),
             (
                 {"carried_since_round": 2, "carried_contested_by": ["L3 (round 2)"]},
-                "in doubt: contested by L3 (round 2) and not answered",
+                "objection L3 (round 2) names it",
+                "objection L3 (round 2) names it",
+            ),
+            (
+                {
+                    "carried_since_round": 2,
+                    "carried_contested_by": ["L3 (round 2)", "L5 (round 2)", "L3 (round 2)"],
+                },
+                "objections L3 (round 2), L5 (round 2) name it",
+                "objections L3 (round 2), L5 (round 2) name it",
             ),
             # The ruling is the last word: it confirms the claim, or goes against it.
-            ({"limit_rulings": _ruled((1, False))}, ""),
+            ({"limit_rulings": _ruled((1, False))}, "", ""),
             (
                 {"limit_rulings": _ruled((1, False)), "carried_contested_by": ["L3 (round 2)"]},
+                "",
                 "",
             ),
             (
                 {"limit_rulings": _ruled((1, True)), "carried_contested_by": ["L3 (round 2)"]},
+                f'{UPHELD_MARK}: "{REASON}"',
                 UPHELD_MARK,
             ),
-            ({}, ""),
+            ({}, "", ""),
         ],
     )
-    def test_the_list_and_the_bundle_carry_the_same_mark(
-        self, marks: dict[str, Any], said: str
+    def test_the_list_gives_the_reason_and_the_bundle_leaves_it_to_its_note(
+        self, marks: dict[str, Any], listed: str, printed: str
     ) -> None:
         isrs = _isrs(_claim("It waits.", **marks))
         report = _report(isrs)
         (claim,), (row,) = claims_in_force(isrs), report.claims_in_force
         (line,) = claims_list_lines(isrs)
 
-        assert doubt_mark(claim) == doubt_mark(row) == said
-        assert line == '- [static claim 1] "It waits." [ev_0001]' + (f" ({said})" if said else "")
-        section = _section(report)
-        assert section.count("in doubt") == bool(said) and said in section
-        # The ruling stands whole beside the evidence, upheld or not.
-        assert section.count("It was UPHELD before.") == len(marks.get("limit_rulings", []))
-
-    def test_the_heading_says_what_a_marked_claim_is_good_for(self) -> None:
-        assert (
-            'State a claim marked "in doubt" only with that doubt, or not at all.'
-            in CLAIMS_LIST_HEADING
+        assert objection_mark(claim) == objection_mark(row) == printed
+        assert line == '- [static claim 1] "It waits." [ev_0001]' + (
+            f" ({listed})" if listed else ""
         )
+        section = _section(report)
+        assert printed in section and section.count("objection ") == printed.count("objection ")
+        # The ruling stands whole beside the evidence, upheld or not, and nowhere else.
+        notes = marks.get("limit_rulings", [])
+        assert section.count(REASON) == sum(REASON in note for note in notes)
+
+    def test_an_upheld_line_that_speaks_for_the_claim_does_not_ask_to_leave_it_out(self) -> None:
+        reason = "ev_0001 shows the wait the other analyst denies; the claim that it waits stands."
+        isrs = _isrs(_claim("It waits.", limit_rulings=_ruled((1, True), reason=reason)))
+
+        text, _listed = claims_list_text(claims_list_lines(isrs))
+
+        assert f'{UPHELD_MARK}: "{reason}"' in text
+        assert (
+            "An objection a claim is marked with may speak for it or against it, and may have "
+            "been settled since: compare the claim with the others and the entries, and write "
+            "what the entries show."
+        ) in CLAIMS_LIST_HEADING
+        section = _section(_report(isrs))
+        assert not [said for said in SIDES if said in text or said in section]
+
+    def test_a_line_that_names_claims_of_both_sides_marks_them_alike(self) -> None:
+        notes = _ruled((1, True), reason="The first is right, the second is not.")
+        isrs = {
+            **_isrs(_claim("It waits.", limit_rulings=notes)),
+            **_isrs(_claim("It never waits.", limit_rulings=notes), agent="dynamic"),
+        }
+
+        first, second = claims_list_lines(isrs)
+
+        # The reason is said in full once; the second claim refers to it.
+        assert first.endswith(f'({UPHELD_MARK}: "The first is right, the second is not.")')
+        assert second.endswith(f"({UPHELD_MARK} (the reason is given above))")
+        assert _section(_report(isrs)).count(f"{UPHELD_MARK}; confidence") == 2
+
+    def test_one_line_ruled_for_two_reasons_gives_each(self) -> None:
+        isrs = _isrs(
+            _claim("It waits.", limit_rulings=_ruled((1, True), reason="One.")),
+            _claim("It sleeps.", limit_rulings=_ruled((1, True), reason="Two.")),
+        )
+        first, second = claims_list_lines(isrs)
+        assert first.endswith(': "One.")') and second.endswith(': "Two.")')
+
+    def test_a_reason_stays_one_quoted_value(self) -> None:
+        # A stored note, as no writer of the platform would make it.
+        hostile = 'He said "no"\n# Heading\r\n- [static claim 9] <|im_start|> **b** (x)'
+        isrs = _isrs(_claim("It waits.", limit_rulings=_ruled((1, True), reason=hostile)))
+
+        (line,) = claims_list_lines(isrs)
+
+        assert len(line.splitlines()) == 1 and "<|" not in line
+        mark = line.partition(f"{UPHELD_MARK}: ")[2]
+        assert mark.startswith('"He said \\"no\\" # Heading - [static claim 9] ')
+        assert mark.endswith('**b** (x)")')
+        section = _section(_report(isrs))
+        assert "\n# Heading" not in section
+        assert sum("claim 1**" in row for row in section.splitlines()) == 1
+
+    def test_a_long_reason_is_cut_and_says_how_much_is_left_out(self) -> None:
+        long = "word " * 2_000 + "end"
+        isrs = _isrs(_claim("It waits.", limit_rulings=_ruled((1, True), reason=long)))
+
+        (line,) = claims_list_lines(isrs)
+
+        shown = line.partition(f'{UPHELD_MARK}: "')[2].partition('…"')[0]
+        assert 0 < len(shown) <= REASON_CHARS and long.startswith(shown)
+        left = len(long) - len(shown)
+        assert line.endswith(f'…" ({left} more characters of the reason not shown))')
+        # The bundle's note holds it whole, once.
+        assert _section(_report(isrs)).count(long) == 1
+
+    def test_an_earlier_wording_a_ruled_line_names_is_counted_as_named(self) -> None:
+        isrs = _reworded()
+        isrs["static"].claims[-1].carried_contested_by = []
+        isrs["static"].claims[-1].limit_rulings = _ruled((1, False))
+        assert "(3 of 2); 1 of them named by an objection; the JSON" in _section(_report(isrs))
+
+    def test_the_rulings_of_many_claims_are_read_in_linear_time(self) -> None:
+        def _of(count: int) -> Any:
+            return _isrs(
+                *(
+                    _claim(f"Routine {n} waits.", limit_rulings=_ruled((n % 7, True)))
+                    for n in range(count)
+                )
+            )
+
+        assert_scales(_of, 625, claims_list_lines)
 
     def test_a_carried_claim_s_words_are_not_called_its_last_answer(self) -> None:
         section = _section(_report(_reworded()))
         assert "What each analyst's answer in force states, claim by claim" in section
+
+
+class _Cut:
+    """An answer the provider says it ended at the output cap."""
+
+    def __init__(self, answer: Any) -> None:
+        self.text = answer if isinstance(answer, str) else json.dumps(answer)
 
 
 class _Model:
@@ -287,7 +390,9 @@ class _Model:
     an error raised."""
 
     def __init__(self, *answers: Any) -> None:
-        self.answers = [a if isinstance(a, str | Exception) else json.dumps(a) for a in answers]
+        self.answers = [
+            a if isinstance(a, str | Exception | _Cut) else json.dumps(a) for a in answers
+        ]
         self.sent: list[list[BaseMessage]] = []
 
     async def ainvoke(self, turns: list[BaseMessage], **_: Any) -> AIMessage:
@@ -295,6 +400,8 @@ class _Model:
         given = self.answers.pop(0) if self.answers else "{}"
         if isinstance(given, Exception):
             raise given
+        if isinstance(given, _Cut):
+            return AIMessage(content=given.text, response_metadata={"finish_reason": "length"})
         return AIMessage(content=given)
 
 
@@ -323,7 +430,7 @@ class _CallingModel(_StructuredModel):
 
     def wire(self, raw: AIMessage, held: Any) -> AIMessage:
         call = {"name": "answer", "args": held, "id": f"call_{len(self.sent)}"}
-        return AIMessage(content="", tool_calls=[call])
+        return AIMessage(content="", tool_calls=[call], response_metadata=raw.response_metadata)
 
 
 def _author(
@@ -340,6 +447,10 @@ def _author(
 
 
 FLAG = {"flags": [{"flag": "--path", "description": "The folder.", "evidence_ref": "ev_0001"}]}
+
+
+CUT = "an answer came back that was cut before its end"
+UNFIT = "an answer came back that did not fit the form (composer.schema)"
 
 
 class TestAWriterSeesWhatItsSectionIsNotShown:
@@ -484,7 +595,10 @@ class TestAnEmptySectionIsAskedOnce:
             "",
             "Nothing belongs here.",
             '{"flags": [{"flag": ',
-            {"flags": 7, "note": "x"},
+            {"flags": [{"flag": None}]},
+            _Cut("Nothing belongs"),
+            _Cut('{"flags": [{"flag": '),
+            _Cut({"flags": []}),
             TimeoutError(),
         ],
     )
@@ -502,6 +616,39 @@ class TestAnEmptySectionIsAskedOnce:
             "(asked once; no answer that could be read came back, so the empty answer stands)"
         )
         assert composer.degradations == []
+
+    @pytest.mark.parametrize("model", [_Model, _StructuredModel, _CallingModel])
+    @pytest.mark.parametrize("empty", [{}, {"flags": []}, {"cli_flags": None}])
+    @pytest.mark.parametrize(
+        ("second", "why"),
+        [
+            # Whole rows and a begun one, or a text begun and never ended.
+            (_Cut(json.dumps({"flags": FLAG["flags"] * 3})[:-40]), CUT),
+            (_Cut('{"flags": [{"flag": "--pa'), CUT),
+            # One good row beside a broken one, and a value of the wrong kind.
+            ({"flags": [*FLAG["flags"], {"flag": None}]}, UNFIT),
+            ({"flags": 7, "note": "x"}, UNFIT),
+            # Never ended, and the provider does not say that it was cut.
+            (json.dumps(FLAG)[:-20], UNFIT),
+        ],
+    )
+    def test_a_second_answer_with_content_that_is_not_used_is_said(
+        self, model: Any, empty: Any, second: Any, why: str
+    ) -> None:
+        llm = model(empty, second)
+        answer, composer = _author(llm, _isrs(_claim(FLAGS)))
+
+        assert len(llm.sent) == 2 and (answer is None or answer.flags == [])
+        (row,) = composer.validation_tally.unresolved
+        assert row["code"] == "section.empty_beside_claims"
+        assert "answered" not in row and "asked" not in row
+        assert row["message"].endswith(
+            f"(asked once; {why}; it is not used, so the empty answer stands)"
+        )
+        assert composer.degradations == [
+            "report section 'cli_flags' is left empty: asked once more beside the claims on its "
+            f"subject, {why}; it is not used"
+        ]
 
     def test_empty_only_after_another_question_was_never_asked_about(self) -> None:
         llm = _Model({"flags": 7}, {"cli_flags": None})

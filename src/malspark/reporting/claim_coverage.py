@@ -406,27 +406,42 @@ def earlier_wordings(claims: Sequence[Any]) -> dict[tuple[str, int], int]:
     return {key: number for key, number in last.items() if number is not None}
 
 
-def doubt_mark(claim: Any) -> str:
-    """The short mark of a claim the debate left in doubt, or ``""``; for claims and rows alike.
+def objection_mark(claim: Any, reason: Callable[[str, str], str] | None = None) -> str:
+    """The short mark of a claim an objection of the debate names, or ``""``; for claims and
+    rows alike.
 
-    A line that names it and that the mediator upheld at the round limit, else the lines that
-    contested it and were not answered. The mediator's ruling is the last word on a claim: one
-    that upheld no line naming it leaves no mark, whatever contested the claim before. The mark
-    says who, not why: a line can name the claims on both of its sides
-    (``limit_rulings.ruling_note``), and the note on the claim holds the reason.
+    The lines that name it and that the mediator upheld at the round limit, each once, else the
+    lines that contested it. The mediator's ruling is the last word on a claim: one that upheld
+    no line naming it leaves no mark, whatever contested the claim before. The mark says that a
+    line names the claim and never which side the claim is on: a line names the claims on both
+    of its sides (``limit_rulings.ruling_note``), and no field of the record tells them apart.
+    ``reason`` writes what follows an upheld line, given the line and the ruling's reason;
+    without it the reason is left to the note that stands beside the claim's evidence.
     """
-    from malspark.pipeline.limit_rulings import line_upheld
-
-    ruled = [read for note in claim.limit_rulings if (read := line_upheld(note)) is not None]
+    ruled = _rulings_read(claim)
     if ruled:
-        upheld = list(dict.fromkeys(line for line, held in ruled if held))
-        if not upheld:
-            return ""
-        said, names = ("objections", "name") if len(upheld) > 1 else ("objection", "names")
-        return f"in doubt: the mediator upheld {said} {', '.join(upheld)}, which {names} it"
-    if claim.carried_contested_by:
-        return f"in doubt: contested by {', '.join(claim.carried_contested_by)} and not answered"
-    return ""
+        upheld = {line: why for line, held, why in reversed(ruled) if held}
+        return "; ".join(
+            f"objection {line}, which the mediator upheld, names it"
+            + (reason(line, upheld[line]) if reason is not None else "")
+            for line in dict.fromkeys(line for line, held, _why in ruled if held)
+        )
+    lines = list(dict.fromkeys(claim.carried_contested_by))
+    if not lines:
+        return ""
+    said, names = ("objections", "name") if len(lines) > 1 else ("objection", "names")
+    return f"{said} {', '.join(lines)} {names} it"
+
+
+def named_by_an_objection(claim: Any) -> bool:
+    """Whether a blocking line of the debate names the claim, whatever was ruled on it."""
+    return bool(claim.carried_contested_by or _rulings_read(claim))
+
+
+def _rulings_read(claim: Any) -> list[tuple[str, bool, str]]:
+    from malspark.pipeline.limit_rulings import ruling_read
+
+    return [read for note in claim.limit_rulings if (read := ruling_read(note)) is not None]
 
 
 def claim_number(claim: Any) -> int:
