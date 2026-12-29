@@ -8335,7 +8335,7 @@ def _listing_text(output: str) -> str:
     known."""
     try:
         parsed = json.loads(output)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return output
     if isinstance(parsed, str):
         return parsed
@@ -8420,16 +8420,15 @@ def _batch_members(
     (``_cut_batch_items``). Any other answer is no batch. ``with_errors`` keeps
     the keys reported as errors among the members.
     """
+    items: list[tuple[str, str]] = []
     try:
         parsed = json.loads(output)
-    except (ValueError, TypeError):
+        if isinstance(parsed, dict):
+            items = [(str(key), str(value)) for key, value in parsed.items()]
+    except (ValueError, TypeError, RecursionError):
         parsed = None
-    if isinstance(parsed, dict):
-        items = [(str(key), str(value)) for key, value in parsed.items()]
-    elif parsed is None:
+    if parsed is None:
         items = _cut_batch_items(output)
-    else:
-        items = []
     members: list[tuple[int | None, str, str]] = []
     for key, text in items:
         address = _address_key(key)

@@ -8,7 +8,7 @@ from the file by the platform and were not observed running; nothing of the
 report but its printed table reads them.
 
 ``read_by`` is the one reading of which functions an agent had listed, whole
-or in part, with the entries that hold their code (``agents.own_code``).
+or not whole, with the entries to look at (``agents.own_code``).
 Without it the report says nothing of who read what. Linear in the index.
 """
 

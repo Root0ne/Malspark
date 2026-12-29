@@ -68,7 +68,6 @@ from malspark.pipeline.validation import (
     _entry_functions,
     _listing_text,
     _one_function,
-    _signature_name,
     generic_function_name,
 )
 from malspark.schemas import entry_reading as reading
@@ -204,9 +203,28 @@ def listing_is_error(entry: Any) -> bool:
     return not shown and _listing_text(output).lstrip().lower().startswith("error")
 
 
+# How a function's signature starts, on a line of its own: type words, qualifiers and a calling
+# convention, then the name; no assignment, no statement and no address before it.
+_SIGNATURE = re.compile(
+    r"^[ \t]*+(?:(?!(?:return|else|case|goto|throw|new|delete|await|and|or|not|in)\b)"
+    r"[A-Za-z_][\w:]*+(?:<[^<>;(){}=\n]{0,200}>)?[\s*&]++){1,16}(?P<name>[\w.$?@:~]++)[ \t]*+\(",
+    re.MULTILINE,
+)
+
+
+def printed_signature(head: str) -> re.Match[str] | None:
+    """The signature that ends ``head``, a listing's text up to its first body, without its
+    comments; ``None`` where a statement or an assignment stands before the body."""
+    if ";" in head or "=" in head or ")" not in head:
+        return None
+    return max(_SIGNATURE.finditer(head), key=re.Match.start, default=None)
+
+
 def _signature_start(text: str) -> int | None:
     """The function a listing's signature names by the decompiler's own name, or ``None``."""
-    named = generic_function_name().fullmatch(_signature_name(text))
+    head, opened, _body = text.partition("{")
+    signature = printed_signature(head) if opened else None
+    named = generic_function_name().fullmatch(signature["name"]) if signature is not None else None
     return int(named.group(1), 16) if named is not None else None
 
 

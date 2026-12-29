@@ -19,7 +19,7 @@ before the report's prose is written, and stored on the report
   unread-callees question uses (``callees_question.callees_to_read``), never by
   how many routines call one. Where the file's own function table states the
   program's own functions, how many of those have no listed code instead, how
-  many are listed in part only, and the first by what the index ties to them
+  many are not listed whole, and the first by what the index ties to them
   (``agents.own_code``), as the run state says it.
 * **Recorded limitations**: the tools the run could not offer with the reason
   it recorded, the tools the job's configuration withheld (the operator's
@@ -211,7 +211,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     code = own_code_of_ledger(entries)
     own_unread = [function.address for function in code.unread()]
     own_in_part = [function.address for function in code.read_in_part()]
-    # A routine of the program's own code is listed, in part or not at all by one reading.
+    # A routine of the program's own code is listed whole, not whole or not at all by one reading.
     of = (
         {routine.address: code.start_of(routine.address) for routine in found.listed}
         if code
@@ -569,13 +569,13 @@ def _failed_rows(
 
 def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
     """The code row where the file's own table states the program's own functions: how many of
-    them have no listed code and how many are listed in part only, each counted once, as the
+    them have no listed code and how many are not listed whole, each counted once, as the
     run state says it, in place of the routines called."""
     of = f"of the {_number(inv.own_stated)} functions of the program's own code"
     unread, in_part = inv.own_unread, inv.own_in_part
     if not unread and not in_part:
         return InventoryRow(CODE, f"{listed}; none {of} is without one.")
-    partly = f"{_plural(in_part, 'is', 'are')} listed in part only"
+    partly = f"{_plural(in_part, 'is', 'are')} not listed whole"
     if unread:
         text = (
             f"{_number(unread)} {of} {_plural(unread, 'has', 'have')} none, first by what they "
@@ -592,10 +592,15 @@ def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
 def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
     if not inv.listed and not inv.unread and not inv.own_unread and not inv.own_in_part:
         return []
+    # One not listed whole may have no code in its entry: it is not said to have any.
+    whole, in_part = inv.listed - inv.listed_in_part, inv.listed_in_part
     listed = (
-        f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
-        "listed code"
-        + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
+        f"Code read: {_number(whole)} {_plural(whole, 'routine has', 'routines have')} listed code"
+        + (
+            f", {_number(in_part)} more {_plural(in_part, 'is', 'are')} not listed whole"
+            if in_part
+            else ""
+        )
     )
     if inv.own_stated and (inv.own_unread or inv.own_in_part or not inv.unread):
         return [_own_code_row(inv, listed)]

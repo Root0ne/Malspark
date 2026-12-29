@@ -111,15 +111,19 @@ def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given(
     assert "1 of them listed by an agent; the evidence bundle" in _printed(own, "analyst")
 
 
-def test_a_function_listed_in_part_is_said_to_be() -> None:
+def test_a_function_not_listed_whole_is_said_to_be() -> None:
     read = Listed(whole={FIRST: ("ev_0050",)}, in_part={SECOND: ("ev_0061",)})
     own = own_functions([_entry(_index())], read)
     text = _printed(own)
 
-    assert "2 functions of the program's own code, 1 listed by an agent, 1 in part." in text
+    assert (
+        "2 functions of the program's own code, 1 listed by an agent, 1 not listed whole." in text
+    )
     assert "| ev_0050 |" in text
-    assert "| ev_0061 (in part) |" in text
-    assert "1 of them listed by an agent, 1 in part; the evidence" in _printed(own, "analyst")
+    assert "| ev_0061 (not listed whole) |" in text
+    assert "1 of them listed by an agent, 1 not listed whole; the evidence" in _printed(
+        own, "analyst"
+    )
 
 
 def test_a_row_the_entry_had_no_room_for_states_no_number_of_texts() -> None:

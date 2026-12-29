@@ -46,7 +46,7 @@ Where the function index states which functions are the program's own code
 of any analyst of the job holds whole, called by a read routine or not, since a
 routine reached through a closure or a pointer is nobody's stated callee.
 They are ranked by what the index ties to them by power of two, then by size.
-One listed in part says so and where, and is never counted as not listed.
+One not listed whole says so and where, and is never counted as not listed.
 A function around a read routine that the file's table names as not the
 program's is left out and counted. Where no call is known at all, the
 functions the index lists that no listing holds are ranked the same way. What
@@ -218,7 +218,7 @@ class CalleeToRead:
     index states as its own, ``reached`` the artefacts of the unread
     functions reached only through it. ``size`` is the bytes of its code the
     index states; ``own`` whether it is the program's own code; ``in_part``
-    the entries that list a part of it, none for one not listed. ``head`` is
+    the entries to look at for one not listed whole, none for one not listed. ``head`` is
     whether it calls others and no known call reaches it; ``leads_to`` is then
     how many functions its calls lead to, ``alone`` how many of those no
     listing holds and nothing else leads to, and ``taken_in`` the functions
@@ -290,7 +290,7 @@ class CalleeToRead:
         if self.size:
             said.append(f"{self.size} bytes")
         if self.in_part:
-            said.append(f"listed in part in {cited(self.in_part)}")
+            said.append(f"not listed whole, see {cited(self.in_part)}")
         if self.head:
             said.append(
                 f"no known call to it; calls {self.calls}; leads to {self.leads_to} function(s), "
@@ -780,7 +780,7 @@ def _not_read_whole(
     read: Mapping[int, Sequence[str]],
     bases: Sequence[int],
 ) -> tuple[dict[int, tuple[str, ...]], set[int]]:
-    """Of the routines ``read``, the ones ``entries`` list in part, with those entries, and
+    """Of the routines ``read``, the ones ``entries`` do not list whole, with those entries, and
     the ones whose entries show no code at all (``own_code.functions_listed``)."""
     listed = functions_listed(index, entries)
     in_part = {one_spelling(at, bases): ids for at, ids in listed.in_part.items()}
@@ -804,7 +804,7 @@ def _heads(
 
     Read from the calls the index states; a call any listing of ``entries``
     makes counts against one, a stated start is none, and neither is one a
-    listing holds or lists in part. The functions each leads to are walked for
+    listing holds or was asked for. The functions each leads to are walked for
     the first :data:`_HEADS_WALKED` only; the others are counted.
     """
     calling = {one_spelling(head.address, found.bases) for head in index.heads}
@@ -1125,7 +1125,7 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     around = sum(1 for c in ranked if not c.head)
     heads = around < len(ranked)
     parts = sum(1 for c in ranked if c.in_part)
-    in_part = f" whole ({parts} of them listed in part)" if parts else ""
+    in_part = f" whole ({parts} of them not listed whole, see the entries named)" if parts else ""
     # Each item is the platform's own words (addresses and counts), held to
     # the row rule all the same, item by item, so a bound cuts one reason and
     # never the list.
@@ -1175,7 +1175,7 @@ def _in_part_said(found: CalleesFound) -> str:
 
 
 def _bare(others: Sequence[CalleeToRead]) -> list[str]:
-    return [f"{hex(c.address)}{' (in part)' if c.in_part else ''}" for c in others]
+    return [f"{hex(c.address)}{' (not listed whole)' if c.in_part else ''}" for c in others]
 
 
 def _order_of(ranked: Sequence[CalleeToRead]) -> str:
@@ -1279,11 +1279,11 @@ def _code_violation(found: CalleesFound) -> Violation:
 
 
 def _not_listed_whole(found: CalleesFound) -> str:
-    """How many functions of the list are not listed and how many are listed in part."""
+    """How many functions of the list are not listed and how many are not listed whole."""
     listed_so = [c for c in found.ranked if not c.head]
     left = [c for c in listed_so if not c.in_part]
     in_part = len(listed_so) - len(left)
-    part = f"; {in_part} more {'is' if in_part == 1 else 'are'} listed in part" if in_part else ""
+    part = f"; {in_part} more {'is' if in_part == 1 else 'are'} not listed whole" if in_part else ""
     if found.source == FROM_INDEX:
         opening, listed = (
             "No call from the routines you read is known. ",
@@ -1292,7 +1292,7 @@ def _not_listed_whole(found: CalleesFound) -> str:
     else:
         opening, listed = "", "of the program's own code or around the routines you read"
     if not left:
-        return f"{opening}{in_part} function(s) {listed} are listed in part only"
+        return f"{opening}{in_part} function(s) {listed} are not listed whole"
     own = sum(1 for c in left if c.own)
     around = len(left) - own
     if not own:
@@ -1316,7 +1316,7 @@ def callees_asked_record(
 
     ``found`` is what the question was put about; ``now`` the entries after
     the analyst answered. Of the functions listed, the ones a listing in
-    ``now`` holds whole were read since; one listed in part, or read by
+    ``now`` holds whole were read since; one not listed whole, or read by
     another analyst of the job since, is said as that and not as unread.
     ``job`` is the other analysts' entries up to now: with them the record says
     how much of the program's own code the run had read before the question and
@@ -1373,18 +1373,18 @@ def callees_asked_record(
         ran = (
             f" Of the {found.own_stated} functions of the program's own code, the run had "
             f"read {found.own_read} before the question and {after} after it"
-            f"{f', and {parts} more in part' if parts else ''}."
+            f"{f', and {parts} more not listed whole' if parts else ''}."
         )
     if found.put_before:
         record["put_to_another_before"] = found.put_before
     left_unread = len(shown) - len(read) - len(by_others) - len(in_part)
     partly = any(c.in_part for c in found.ranked)
-    unread = "function(s) not listed whole" if partly else "unread function(s)"
+    unread = "function(s) not listed or not listed whole" if partly else "unread function(s)"
     besides = "".join(
         f", {said} ({', '.join(safe_finding_value(a) for a in addresses)})"
         for said, addresses in (
             (f"{len(by_others)} another analyst read since", by_others),
-            (f"{len(in_part)} are listed in part", in_part),
+            (f"{len(in_part)} are not listed whole", in_part),
         )
         if addresses
     )
