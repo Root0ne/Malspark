@@ -16,16 +16,27 @@ Every value is synthetic.
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
+
+import pytest
 
 from malspark.analysis.corroboration import (
     rule_match_only,
+    shown_words,
     sources_phrase,
     support_label,
     support_sentence,
+    support_unsettled,
     technique_label,
 )
 from malspark.reporting.renderers.markdown import support_words
+
+SUPPORT_CASES: list[dict[str, Any]] = json.loads(
+    (Path(__file__).parents[2] / "fixtures/reporting/support_label_cases.json").read_text("utf-8")
+)
 
 
 class TestTheSupportLabel:
@@ -37,16 +48,33 @@ class TestTheSupportLabel:
         assert support_label("") == ""
         assert support_label("observed") == ""
 
+    @pytest.mark.parametrize("case", SUPPORT_CASES, ids=lambda case: case["name"])
+    def test_a_row_is_worded_by_what_is_known_of_its_sources(self, case: dict[str, Any]) -> None:
+        # The console reads the same file, so the two word one row alike.
+        row, shown = case["row"], case["row"].get("shown_in", ())
+        kinds, unsettled = row["source_kinds"], support_unsettled(row)
+        assert support_label(row["support"], kinds, unsettled) == case["label"]
+        assert support_unsettled(SimpleNamespace(**row)) is unsettled
+        assert (shown_words(shown) if shown else "") == case["shown"]
+
+    def test_an_entry_that_holds_a_value_is_named_with_what_was_matched(self) -> None:
+        kinds = {"unplaced": 1}
+        assert support_words("unobserved", kinds, 1, 0, shown=["ev_0001"]) == (
+            "with its support not settled (1 source: 1 citation not tied to a row of the "
+            "record; ev_0001 records a command line with a value its claim names, not counted "
+            "as a separate source)"
+        )
+
 
 class TestTheSourcesAreCountedByKind:
     def test_each_kind_is_named_once_in_its_order_singular_or_plural(self) -> None:
         assert sources_phrase({"unplaced": 1, "report": 2, "artefact": 1}, 4) == (
             "4 sources: 1 artefact of the file (a name, string, table or index row), "
-            "2 external assessments of the whole file, 1 citation that gives no root"
+            "2 external assessments of the whole file, 1 citation not tied to a row of the record"
         )
         assert sources_phrase({"artefact": 2, "report": 1, "unplaced": 2}, 5) == (
             "5 sources: 2 artefacts of the file (names, strings, tables or index rows), "
-            "1 external assessment of the whole file, 2 citations that give no root"
+            "1 external assessment of the whole file, 2 citations not tied to a row of the record"
         )
 
     def test_the_total_alone_where_the_kinds_were_not_recorded(self) -> None:

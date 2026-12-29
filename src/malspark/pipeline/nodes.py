@@ -9451,9 +9451,10 @@ def make_report_node(
         # nor discusses: the bundle lists each rather than losing one with nothing
         # saying so (``reporting.claim_coverage``). Read once the body is written.
         try:
+            from malspark.pipeline.detonations import revised_after
             from malspark.reporting.claim_coverage import record_claims
 
-            record_claims(report, state.get("isr_reports"))
+            record_claims(report, state.get("isr_reports"), revised_after(container))
             report.run_summary = {
                 **(report.run_summary or {}),
                 "claims_not_discussed": len(report.claims_not_discussed),

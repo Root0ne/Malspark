@@ -11,11 +11,19 @@ import {
   orderedTactics,
   parseTechniques,
   retiredNote,
+  shownWords,
   sourceWords,
   supportLabel,
+  supportNote,
   tacticHeaderCount,
   tacticOrder,
+  type SupportFields,
 } from "../capabilityHeatmap";
+
+/** The cases the report's own wording is tested on. */
+const SUPPORT_CASES: { name: string; row: SupportFields; label: string; shown: string }[] = JSON.parse(
+  readFileSync(join(__dirname, "../../../../../../tests/fixtures/reporting/support_label_cases.json"), "utf-8"),
+);
 
 function row(over: Record<string, unknown> = {}) {
   return {
@@ -326,6 +334,13 @@ describe("the backend's corroboration record", () => {
 
   it("labels a technique on an external assessment alone as not observed", () => {
     expect(supportLabel(only([row({ support: "unobserved" })]))).toBe("not observed");
+  });
+
+  it.each(SUPPORT_CASES)("words the support as the report does: $name", ({ row: fields, label, shown }) => {
+    const tech = only([row({ ...fields })]);
+    expect(supportLabel(tech)).toBe(label);
+    expect(shownWords(tech.shownIn)).toBe(shown);
+    if (shown) expect(supportNote(tech)).toBe(`${shown}, not counted as a separate source`);
   });
 
   it("reads a /mitre row's sources as its layers, as before", () => {

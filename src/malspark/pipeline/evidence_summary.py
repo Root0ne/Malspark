@@ -273,7 +273,7 @@ def _source_facts(row: Any) -> str:
     (``reporting.technique_evidence.absence_words``). ``""`` for a row that
     names no source.
     """
-    from malspark.analysis.corroboration import support_sentence
+    from malspark.analysis.corroboration import support_sentence, support_unsettled
     from malspark.reporting.technique_evidence import absence_words, technique_absence_ids
 
     if not isinstance(row, dict) or not isinstance(row.get("sources"), list):
@@ -297,7 +297,12 @@ def _source_facts(row: Any) -> str:
     # The sentence counts every source of the row, as each surface states it,
     # and says right after its total how many of them are cited for an absence.
     sentence = support_sentence(
-        str(row.get("support") or ""), row.get("source_kinds"), len(held), len(absent)
+        str(row.get("support") or ""),
+        row.get("source_kinds"),
+        len(held),
+        len(absent),
+        unsettled=support_unsettled(row),
+        shown=[str(entry) for entry in row.get("shown_in") or []],
     )
     if sentence:
         said.append(sentence)

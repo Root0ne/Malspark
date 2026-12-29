@@ -13,8 +13,11 @@ Support, from the mapping's own fields (``support``, ``is_corroborated``):
 
 * 100 — behaviour (code, a run or a rule backs it) corroborated by independent sources;
 * 75  — behaviour, not corroborated;
-* 50  — ``capability``: what the file can do, not what it was seen doing;
-* 25  — ``unobserved``: no source is behaviour.
+* 50  — ``capability``: what the file can do, no source counted as behaviour;
+* 25  — ``unobserved``: no source counted as behaviour.
+
+The metadata of the last two says the support in the words of every other
+surface (``corroboration.support_label``, ``support_sentence``).
 
 A Navigator layer holds one ATT&CK domain. The layer's domain is the one most
 published techniques belong to (``domain`` picks another); the techniques of the
@@ -37,8 +40,8 @@ NAVIGATOR_VERSION = "5.1.0"
 _TIERS: tuple[tuple[int, str, str], ...] = (
     (100, "#2e7d32", "Behaviour, corroborated by independent sources"),
     (75, "#81c784", "Behaviour, not corroborated"),
-    (50, "#ffca28", "Capability: what the file can do, not seen done"),
-    (25, "#ef9a9a", "Unobserved: no source is behaviour"),
+    (50, "#ffca28", "Capability: what the file can do; no source counted as behaviour"),
+    (25, "#ef9a9a", "No source counted as behaviour"),
 )
 _BY_SCORE = {score: (colour, label) for score, colour, label in _TIERS}
 
@@ -76,6 +79,7 @@ def build_layer(
     domain: str | None = None,
 ) -> dict[str, Any]:
     """The Navigator layer for the published techniques of one stored report."""
+    from malspark.analysis.corroboration import support_label, support_sentence, support_unsettled
     from malspark.reporting.detonation_marks import signatures_listed, technique_words
     from malspark.reporting.technique_evidence import (
         technique_evidence_ids,
@@ -112,8 +116,11 @@ def build_layer(
         else:
             entry["score"] = score
             entry["color"] = _BY_SCORE[score][0]
+            support, kinds = str(mapping.get("support") or ""), mapping.get("source_kinds")
+            unsettled = support_unsettled(mapping)
+            label = support_label(support, kinds, unsettled)
             metadata = [
-                {"name": "support", "value": str(mapping.get("support") or "behaviour")},
+                {"name": "support", "value": label or support or "behaviour"},
                 {
                     "name": "corroborated",
                     "value": "yes" if mapping.get("is_corroborated") else "no",
@@ -123,6 +130,15 @@ def build_layer(
                     "value": str(mapping.get("independent_sources") or 0),
                 },
             ]
+            note = support_sentence(
+                support,
+                kinds,
+                len(mapping.get("sources") or []),
+                unsettled=unsettled,
+                shown=[str(entry) for entry in mapping.get("shown_in") or []],
+            )
+            if note:
+                metadata.insert(1, {"name": "support note", "value": note})
         if mapping.get("confidence") is not None:
             metadata.append({"name": "confidence", "value": str(mapping["confidence"])})
         # Under which detonations a further detonation's sandbox signatures

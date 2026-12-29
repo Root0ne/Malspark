@@ -413,6 +413,14 @@ describe("the overview", () => {
     expect(withRow({ support: "capability", source_kinds: { artefact: 2 } })).toBe("capability");
     expect(withRow({ support: "unobserved", source_kinds: { report: 1 } })).toBe("unobserved");
     expect(withRow({ source_kinds: { artefact: 1, unplaced: 1 } })).toBe("unstated");
+    // What a source tied to no row shows is not known here, whatever its command lines hold.
+    const open = { source_kinds: { unplaced: 1 }, sources: ["ev_0001"], unplaced_sources: ["ev_0001"] };
+    expect(withRow({ support: "unobserved", ...open })).toBe("unsettled");
+    expect(withRow({ support: "unobserved", ...open, shown_in: ["ev_0001"] })).toBe("unsettled");
+    expect(withRow({ support: "capability", ...open })).toBe("capability-open");
+    // Every such source cited for an absence settles it.
+    expect(withRow({ support: "unobserved", ...open, absence_sources: ["ev_0001"] })).toBe("unobserved");
+    expect(claimBasis(["T1", "T2"], new Map([["T1", "unsettled"], ["T2", "capability-open"]] as const))).toBeNull();
     // The matrix cell answers for a published row that records no basis.
     expect(withRow({}, { source_kinds: { run: 3 } })).toBe("observed");
     expect(withRow({})).toBe("unstated");

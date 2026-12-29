@@ -80,7 +80,7 @@ ENDING_APPENDED = (
 NOT_IN_THE_FILE = "known from a sandbox run only and found nowhere in the sample's bytes"
 
 # The digest of no bytes at all, which any two empty files share.
-_EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+EMPTY_SHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 
 
 def file_act(*said: Any) -> FileAct | None:
@@ -223,7 +223,7 @@ def file_record(report: Any) -> FileRecord:
         files = [_file(path) for path in paths]
         listed.extend(files)
         digest = str(row.get("sha256") or "").strip().lower()
-        if not digest or digest == _EMPTY_SHA256:
+        if not digest or digest == EMPTY_SHA256:
             continue
         for mark in marks_of(row):
             for one in files:

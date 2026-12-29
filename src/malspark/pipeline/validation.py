@@ -20994,6 +20994,8 @@ def corroboration(
     traced = technique_sources(backed, ledger, read)
     absent = technique_absence_sources(backed, ledger, read)
     sayers = _independent_sayers(backed)
+    # The processes of the sample's tree, read once and only where a source asks.
+    tree: frozenset[Any] | None = None
     out: dict[str, dict[str, list[str]]] = {}
     collected = collect(isrs, ledger)
     for tid in associations:
@@ -21049,12 +21051,16 @@ def corroboration(
             if summary.support:
                 row["support"] = summary.support
             if summary.support and summary.kinds.get(READING_UNPLACED):
-                unplaced = [
+                unplaced = sorted(
                     source
                     for source, (reading, _roots) in (traced.get(tid) or {}).items()
-                    if reading == READING_UNPLACED and source not in (absent.get(tid) or ())
-                ]
-                if shown := shown_not_counted(tid, unplaced, backed, by_id):
+                    if reading == READING_UNPLACED
+                )
+                row["unplaced_sources"] = unplaced
+                asserting = [s for s in unplaced if s not in (absent.get(tid) or ())]
+                if tree is None:
+                    tree = _tree_places(by_id.values())
+                if shown := shown_not_counted(tid, asserting, backed, by_id, tree):
                     row["shown_in"] = shown
         out[tid] = row
     return out
@@ -21078,23 +21084,64 @@ def _commands_stated(text: str) -> set[str]:
     return out
 
 
+# The keys a process row states its id, its parent's and its task by, the last part of each.
+_ROW_ID, _ROW_PARENT, _ROW_TASK = ("pid",), ("ppid",), ("task", "platform_task")
+
+
+def _row_place(fields: Iterable[tuple[str, str]], detonation: str, keys: Sequence[str]) -> Any:
+    """``(detonation, task, id)`` of the process a row's ``keys`` name, or ``None``.
+
+    The least deep field of the name is the report's own id; one further in is
+    the machine's.
+    """
+
+    def _first(names: Sequence[str]) -> str:
+        held = [(k.count("."), v) for k, v in fields if k.rsplit(".", 1)[-1] in names]
+        return min(held, key=lambda one: one[0])[1] if held else ""
+
+    number = _first(keys)
+    return (detonation, _first(_ROW_TASK), number) if number else None
+
+
+def _tree_places(entries: Iterable[Any]) -> frozenset[Any]:
+    """Every process of the sample's tree the run's entries list (:func:`_row_place`)."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.reporting.entry_denials import held_rows
+    from malspark.schemas.sandbox_report import COMMAND_LINE_KEY
+
+    return frozenset(
+        place
+        for entry in entries
+        for row in held_rows(entry, (str(True),))
+        if row.in_tree
+        and any(key.rsplit(".", 1)[-1] == COMMAND_LINE_KEY for key, _text in row.fields)
+        and (place := _row_place(row.fields, later_detonation_name(entry), _ROW_ID))
+    )
+
+
 def shown_not_counted(
     technique_id: str,
     unplaced: Sequence[str],
     isrs: Mapping[str, Any] | None,
     entries: Mapping[str, Any],
+    tree: Collection[Any],
 ) -> list[str]:
-    """The entries of ``unplaced`` whose process rows hold what a statement naming the
-    technique says.
+    """The entries of ``unplaced`` with a command line of a process the sample started that
+    holds a value a statement naming the technique names.
 
     A source is placed nowhere when its answer gives no one root the statement's words
     pick (a search of several processes, an item of a further detonation). That says
     nothing of what its rows record, so an entry is given here when a row the platform
-    marked as of the sample's process tree has a command line holding what the statement
-    says (:func:`_commands_stated`), other than a process's own name. ``entries`` by
-    lowered id. The count and the support stay as they are.
+    marked as of the sample's process tree has a command line holding a value the statement
+    names (:func:`_commands_stated`), other than a process's own name. That is a match of
+    text: whether the row shows the act is not read. The sample's own launch is left out: a
+    row whose parent is not of ``tree`` (:func:`_tree_places`), and a value of the launch
+    text, which the platform wrote. ``entries`` by lowered id. The count and the support stay
+    as they are.
     """
+    from malspark.analysis.detonation_reads import later_detonation_name
     from malspark.reporting.entry_denials import held_rows
+    from malspark.schemas.sandbox_document import LAUNCH_KEY
     from malspark.schemas.sandbox_report import COMMAND_LINE_KEY
 
     said: dict[str, set[str]] = {}
@@ -21125,15 +21172,24 @@ def shown_not_counted(
             _base(text) == _base(value) for _key, text in row.fields if text not in lines
         )
 
+    def _holds_one(entry: Any, values: Iterable[str]) -> bool:
+        data = getattr(entry, "structured", None)
+        launch = data.get(LAUNCH_KEY) if isinstance(data, dict) else None
+        given = str(launch or "").strip().lower()
+        return any(
+            row.in_tree
+            and _ran_with(row, value)
+            and _row_place(row.fields, later_detonation_name(entry), _ROW_PARENT) in tree
+            for value in sorted(values)
+            if not given or (value.lower() not in given and given not in value.lower())
+            for row in held_rows(entry, (value,))
+        )
+
     return [
         source
         for source in unplaced
         if (entry := entries.get(source.lower())) is not None
-        and any(
-            row.in_tree and _ran_with(row, value)
-            for value in sorted(said.get(source.lower(), ()))
-            for row in held_rows(entry, (value,))
-        )
+        and _holds_one(entry, said.get(source.lower(), ()))
     ]
 
 

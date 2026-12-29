@@ -20,6 +20,7 @@ import {
   isCorroborated,
   sourceWords,
   supportLabel,
+  supportNote,
   orderedTactics,
   parseTechniques,
   tacticHeaderCount,
@@ -333,7 +334,7 @@ function TechniqueFacts({
           {supportLabel(tech) ? (
             <span
               className="rounded bg-status-orange/10 px-1.5 py-0.5 text-[10px] text-status-orange"
-              title={`${supportLabel(tech)}: sources ${sourceWords(tech)}; none of them a sandbox observation, a code listing or a rule match`}
+              title={`${supportLabel(tech)}: sources ${sourceWords(tech)}; ${supportNote(tech)}`}
             >
               {supportLabel(tech)}
             </span>

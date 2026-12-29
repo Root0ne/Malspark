@@ -164,9 +164,13 @@ is assembled from what the run gathered rather than recomputed beside it:
   `support: capability` where its placed sources are all artefacts of the
   file, `support: unobserved` where one is an external assessment or none is
   placed. Neither is ever corroborated. Its ATT&CK row prints "published as a
-  capability, not observed (3 sources: 2 artefacts of the file (…), 1
-  citation that gives no root; what such a citation shows is not counted; …)"
-  or "published as not observed (…)", closing with
+  capability, not observed (2 sources: 2 artefacts of the file (…); …)"
+  or "published as not observed (…)". Where a source was tied to no row of the
+  record, what it shows is not known here, so the row does not say "not
+  observed": it prints "published as a capability (…)" or "published with its
+  support not settled (1 source: 1 citation not tied to a row of the record;
+  what such a citation shows is not counted; …)", unless every such source is
+  cited for an absence. The row closes with
   "no sandbox observation, code listing or rule match stands behind it" where
   every source was placed (one is not when the statement's root could not be
   read, when it is cited for an absence, or when a rule entry's rows do not name
@@ -174,10 +178,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   sentence (`analysis.corroboration.support_sentence`) that the judge's
   evidence summary, the report models' published-techniques lines and the
   export carry alike. Where an entry placed nowhere has a row of the sample's
-  own process tree whose command line holds what a statement says (a search of
-  several processes, an item of a further detonation), the report models' line
-  adds "observed in ev_…, not counted as a separate source" (`shown_in`,
-  `validation.shown_not_counted`); the count and the label stay; a row short of two independent sources adds "they cite
+  own process tree whose command line holds a value a statement names (a search
+  of several processes, an item of a further detonation), each of them says
+  "ev_… records a command line with a value its claim names, not counted as a
+  separate source" (`shown_in`, `validation.shown_not_counted`), which is no
+  word on whether the act was observed; the sample's own launch and the launch
+  text are left out, and the count, the label and `support` stay; a row short of two independent sources adds "they cite
   1 independent source, each counted once". The export keeps `uses` and marks
   this run's `uses` edge to the technique, a judge-made one included, with
   `x_malspark_support` (`capability` or `unobserved`) and
@@ -187,7 +193,9 @@ is assembled from what the run gathered rather than recomputed beside it:
   every cell (`CapabilityCell.is_corroborated`, `support`, `sources`,
   `independent_sources`), and the console's capabilities page reads it: a
   capability shows "capability, not observed" with "N cited, M independent",
-  never "corroborated". The judge's corroborated count (the verdict line,
+  a technique with a source tied to no row (`unplaced_sources`) that is not
+  itself cited for an absence "capability" or "support not settled", never
+  "corroborated". The judge's corroborated count (the verdict line,
   the degradation gate and the memory case) uses the same rule; a row stored
   before sources were read keeps the count of named sources.
   The row says how many statements were identical or near-identical

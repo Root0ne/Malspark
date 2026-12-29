@@ -178,13 +178,17 @@ class TestASourceThatWasNotPlacedIsNotSaidToShowNothing:
     @pytest.mark.parametrize(
         ("support", "kinds", "counted"),
         [
-            ("unobserved", {"unplaced": 1}, "1 source: 1 citation that gives no root"),
-            ("unobserved", {"unplaced": 5}, "5 sources: 5 citations that give no root"),
+            ("unobserved", {"unplaced": 1}, "1 source: 1 citation not tied to a row of the record"),
+            (
+                "unobserved",
+                {"unplaced": 5},
+                "5 sources: 5 citations not tied to a row of the record",
+            ),
             (
                 "capability",
                 {"artefact": 2, "unplaced": 1},
                 "3 sources: 2 artefacts of the file (names, strings, tables or index rows), "
-                "1 citation that gives no root",
+                "1 citation not tied to a row of the record",
             ),
         ],
     )

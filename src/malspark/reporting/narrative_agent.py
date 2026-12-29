@@ -421,24 +421,24 @@ def support_note(mapping: Any) -> str:
 
     ``published as capability, not observed: 3 sources: …; no sandbox
     observation, code listing or rule match stands behind it`` (or ``as not
-    observed``, or, with a source placed nowhere, ``what such a citation shows
-    is not counted``), from
+    observed``, or, with a source placed nowhere, ``with its support not settled:
+    …; what such a citation shows is not counted``), from
     ``corroboration.support_sentence``; ``""`` for any other. An entry whose rows of the
-    sample's own processes hold what a statement says is named: the act was recorded there,
-    and the count alone would tell a writer it was not.
+    processes the sample started hold a value a statement names is named with that.
     """
-    from malspark.analysis.corroboration import support_sentence
+    from malspark.analysis.corroboration import support_sentence, support_unsettled
 
     sentence = support_sentence(
         str(getattr(mapping, "support", "") or ""),
         getattr(mapping, "source_kinds", None),
         len(getattr(mapping, "sources", None) or []),
+        unsettled=support_unsettled(mapping),
+        shown=[str(entry) for entry in getattr(mapping, "shown_in", None) or []],
     )
     if not sentence:
         return ""
-    shown = [str(entry) for entry in getattr(mapping, "shown_in", None) or []]
-    said = f"; observed in {', '.join(shown)}, not counted as a separate source" if shown else ""
-    return f"published as {sentence}{said}"
+    how = "with its" if sentence.startswith("support") else "as"
+    return f"published {how} {sentence}"
 
 
 def _parse_keeping_duplicate_keys(text: str) -> dict[str, Any] | None:

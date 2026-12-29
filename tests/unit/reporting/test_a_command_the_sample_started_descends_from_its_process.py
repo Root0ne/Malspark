@@ -135,8 +135,9 @@ class TestTheTablesSayWhatTheyLeaveOut:
         assert "| 101 | `cmd.exe /c ipconfig /all` |" in markdown
         assert "| 95 |" not in markdown
         assert (
-            "_Not listed: 1 command line not attributed to the sample (pid 95); the evidence "
-            "bundle's process tree lists every process._"
+            "_Not listed: 2 command lines not attributed to the sample (pids 93, 95); 1 command "
+            "line of the sample's process tree that no process of it started (pid 84); the "
+            "evidence bundle's process tree lists every process._"
         ) in markdown
 
     def test_the_full_report_says_it_too(self) -> None:
@@ -144,7 +145,7 @@ class TestTheTablesSayWhatTheyLeaveOut:
         markdown = MarkdownRenderer(layout=FULL).render(_report(_sample(84, child), _desktop()))
         assert "commands the sample started" in markdown
         assert "| 101 | `cmd.exe /c ipconfig /all` |" in markdown
-        assert "Not listed: 1 command line not attributed to the sample (pid 95)" in markdown
+        assert "Not listed: 2 command lines not attributed to the sample (pids 93, 95)" in markdown
 
     def test_a_child_the_listing_does_not_settle_is_said_as_such(self) -> None:
         # Two processes carry the parent's id, one of them the sample's.
@@ -166,7 +167,8 @@ class TestTheTablesSayWhatTheyLeaveOut:
             _report(member, _sample(84), other, _desktop())
         )
         assert (
-            "_Not listed: 1 command line not attributed to the sample (pid 95); 1 command line "
-            "not settled, since the listing does not say whether the process is the sample's "
-            "(pid 85); the evidence bundle's process tree lists every process._"
+            "_Not listed: 3 command lines not attributed to the sample (pids 84, 93, 95); 2 "
+            "command lines of the sample's process tree that no process of it started (pids 90, "
+            "84); 1 command line not settled, since the listing does not say whether the process "
+            "is the sample's (pid 85); the evidence bundle's process tree lists every process._"
         ) in markdown
