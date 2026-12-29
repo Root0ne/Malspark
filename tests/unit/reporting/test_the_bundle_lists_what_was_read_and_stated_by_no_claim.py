@@ -68,8 +68,26 @@ def test_the_bundle_says_the_counts_and_the_open_and_declined_items() -> None:
     assert "declined (help text)" in part and "<b>" not in part
     assert "8 of 9 command line" in part and "0x402000" not in part
     assert "3 item(s) open at its last turn were not put to it" in part
-    assert "1 asked about, 1 not asked" in part and "misread" in part and "wick" in part
+    assert (
+        "1 asked about, 1 not asked (at most 8 a turn, and only beside" in part
+        and "misread" in part
+        and "wick" in part
+    )
     assert LOOKS_TITLE in products.bundle_html and LOOKS_TITLE in products.bundle_json
+
+
+def test_an_item_closed_in_part_says_how_much_of_it() -> None:
+    row = {"item": "A", "kind": "sandbox", "what": "81 command line(s) of stopper.exe"}
+    row |= {"count": 81, "closed": 1, "outcome": "a claim states it", "entries": ["ev_0005"]}
+    record = {**RECORD, "questions": [{"asked": 1, "items": [row]}]}
+
+    (part,) = [
+        p
+        for p in render_products(_report(record)).bundle_markdown.split("\n## ")
+        if LOOKS_TITLE in p
+    ]
+    assert "1 closed by a claim or an entry (1 of them in part), 0 declined, 0 open" in part
+    assert "1 of 81 stated by a claim" in part
 
 
 def test_the_analyst_report_says_nothing_of_it() -> None:

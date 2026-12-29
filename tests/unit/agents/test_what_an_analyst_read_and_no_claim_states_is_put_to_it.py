@@ -151,6 +151,29 @@ class TestWhatClaimsHold:
         assert not said.holds("port 1443")
         assert not said.holds("papers")
 
+    def test_a_text_is_held_through_the_escapes_a_claim_writes_it_with(self) -> None:
+        said = Said(
+            [r"It prints `first\tsecond part` and `caf\u00e9 du port`, then `it&apos;s on`."]
+        )
+
+        for text in ("first\tsecond part", "café du port", "it's on"):
+            assert said.holds(text)
+
+    def test_a_run_of_backslashes_costs_linear_time(self) -> None:
+        def _built(count: int) -> Any:
+            run = "\\" * count
+            pack = _processes("ev_0005", [_ran(1, "prog.exe", f"prog.exe {run} end")])
+            index = _index({MAIN: [f"path {run} end"]})
+            return lambda: open_looks(
+                _isr(f"It writes {run}."),
+                OWN,
+                [index, pack],
+                code_reader=True,
+                sandbox_reader=True,
+            )
+
+        assert_scales(_built, 8_000, factor=4)
+
     def test_a_defanged_host_is_held(self) -> None:
         assert Said(["It asks hxxps://files[.]example[.]test/a."]).holds("files.example.test")
 
@@ -322,6 +345,21 @@ class TestTheBounds:
         assert len(looks.items) + len(looks.left_out) == len(own)
         assert f"No room was left for {len(looks.left_out)} more function(s)" in question.shown
 
+    def test_groups_left_out_of_one_entry_name_it_once_and_no_more(self) -> None:
+        rows = [_ran(n, f"tool{n}.exe", f"tool{n}.exe /{'x' * 60} {n}") for n in range(30)]
+        looks = open_looks(_isr("x"), [], [_processes("ev_0005", rows)], sandbox_reader=True)
+        question = open_looks_violation(looks)
+
+        assert question is not None and len(looks.left_out) > 5
+        assert question.shown.endswith("in all ([ev_0005]).")
+
+    def test_the_question_says_what_is_open_and_which_number_a_new_claim_takes(self) -> None:
+        question = open_looks_violation(_code_list(_isr("x")))
+
+        assert question is not None
+        assert question.message.startswith("2 item(s) this run leaves open: ")
+        assert "a new claim takes a number your answer has not used" in question.message
+
     def test_an_index_of_five_thousand_functions_costs_linear_time_and_no_copy(self) -> None:
         def _built(count: int) -> Any:
             own = [BASE + 0x100 * n for n in range(1, count + 1)]
@@ -352,6 +390,32 @@ class TestTheAnswer:
             "V1": "read wrongly",
         }
         assert left.endswith("---\nZ: declined: no such item\n")
+
+    @pytest.mark.parametrize(
+        ("line", "items"),
+        [
+            ("A (0x401000): declined: help text", "A"),
+            ("A - 0x401000: declined: help text", "A"),
+            ("A [ev_0003]: declined: help text", "A"),
+            ("a: declined: help text", "A"),
+            ("| A | declined | help text |", "A"),
+            ("A,B,Q: declined: help text", "AB"),
+            ("Item B (the server's name): Declined - help text", "B"),
+        ],
+    )
+    def test_the_usual_ways_of_declining_are_read(self, line: str, items: str) -> None:
+        left, reasons = declined_in(f"{line}\n", "ABC")
+
+        assert left == "" and reasons == dict.fromkeys(items, "help text")
+
+    def test_a_long_line_costs_linear_time(self) -> None:
+        shapes = ("A" + " " * 9, "A, ", "A - ", "A (", "| ", "A: ")
+
+        def _built(count: int) -> Any:
+            text = "\n".join(shape * count for shape in shapes)
+            return lambda: declined_in(text, "ABC")
+
+        assert_scales(_built, 60_000, factor=4)
 
     def test_a_range_is_read_and_a_letter_goes_from_a_claim_s_heading(self) -> None:
         left, reasons = declined_in("B-D: declined: noise\nA: CLAIM 5: It stops.\n", "ABCDE")
@@ -400,13 +464,15 @@ class _Analyst(BaseAnalyst):
         self._record_usage(AIMessage(content=text))
         return text
 
-    def turn(self, answer: str | AgentISR, revision: int = 0) -> AgentISR:
+    def turn(self, answer: str | AgentISR, revision: int = 0, revises: bool = False) -> AgentISR:
         isr = self._text_to_isr(answer, revision) if isinstance(answer, str) else answer
         with (
             patch("malspark.agents.base_agent.validity_check_available", return_value=True),
             patch.object(BaseAnalyst, "_fits_the_window", return_value=True),
             patch.object(BaseAnalyst, "_event_sink", lambda _self: self._hold),
         ):
+            # As ``_safe_revise_isr`` checks a revision and a further turn, whose round is 0.
+            self._revises_its_answer = revises or revision > 0
             return self._validate_isr(isr, "evidence")
 
     def _hold(self, kind: str, data: dict[str, Any]) -> None:
@@ -547,6 +613,277 @@ class TestTheTurn:
 
 def _parsed(text: str) -> AgentISR:
     return _Analyst([], [])._text_to_isr(text, 0)
+
+
+HALT = "stopper.exe /halt unit1"
+WIPE = "eraser.exe /all /quiet"
+DYNAMIC = _processes(
+    "ev_0005",
+    [
+        _ran(1, "prog.exe", "prog.exe --go", ppid=0),
+        _ran(2, "stopper.exe", HALT),
+        _ran(3, "eraser.exe", WIPE),
+    ],
+)
+STATED = (
+    _block(1, f"It runs `{HALT}`.", "ev_0005")
+    + _block(2, f"It runs `{WIPE}`.", "ev_0005")
+    + _block(3, "It starts as `prog.exe --go`.", "ev_0005")
+)
+
+
+def _reader_of_runs(replies: list[str]) -> _Analyst:
+    analyst = _Analyst(replies, [DYNAMIC])
+    analyst.pack_entries = [DYNAMIC]
+    return analyst
+
+
+LAMP = _listing("ev_0003", MAIN).model_copy(
+    update={"output": f"void FUN_{MAIN:x}(void) {{ open(lamp.ini); }}"}
+)
+
+
+def _reader_of_a_file() -> _Analyst:
+    analyst = _Analyst([], [LAMP])
+    analyst.pack_entries = [_index({}, [])]
+    return analyst
+
+
+def _with_a_value_dropped() -> _Analyst:
+    """One whose revision wrote its second claim again without the file it names."""
+    analyst = _reader_of_a_file()
+    first = analyst.turn(
+        _block(1, "It starts `wick.dat`.") + _block(2, f"{MAIN:#x} opens `lamp.ini`.")
+    )
+    analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+    analyst.turn(_block(2, f"{MAIN:#x} waits."), 1)
+    return analyst
+
+
+@pytest.mark.usefixtures("tools")
+class TestTheAnswerInForce:
+    """A revision and a further turn write only what they change; the rest stands."""
+
+    @pytest.mark.parametrize("revision", [0, 1])
+    @pytest.mark.parametrize(
+        "written",
+        [_block(3, "It starts as `prog.exe --go` and waits.", "ev_0005"), "DISPUTES: NONE\n"],
+    )
+    def test_what_a_partial_answer_leaves_unwritten_is_neither_open_nor_dropped(
+        self, written: str, revision: int
+    ) -> None:
+        analyst = _reader_of_runs([])
+        first = analyst.turn(STATED)
+        assert analyst.sent == []
+        analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+
+        analyst.turn(written, revision, revises=True)
+
+        assert not any(OPEN_LOOKS_CODE in sent for sent in analyst.sent)
+        assert "dropped_not_asked" not in analyst.record
+
+    @pytest.mark.parametrize("further", [True, False])
+    def test_a_further_turn_and_a_revision_are_checked_as_such(self, further: bool) -> None:
+        analyst = _reader_of_runs([])
+        first = analyst.turn(STATED)
+        analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+        written = _block(3, "It starts as `prog.exe --go` and waits.", "ev_0005")
+        answered = (written, analyst._text_to_isr(written, 0 if further else 1))
+
+        with patch.object(_Analyst, "revise_isr", lambda *_a, **_k: answered):
+            _text, kept = analyst.safe_revise_isr(
+                "the evidence", "own", {}, "feedback", 0 if further else 1, further_turn=further
+            )
+
+        assert [c.number for c in kept.claims] == ["3"]
+        assert analyst.sent == [] and analyst.record == {}
+
+    def test_without_the_run_s_state_the_last_turn_s_answer_is_the_one_in_force(self) -> None:
+        analyst = _reader_of_runs([])
+        analyst.turn(STATED)
+
+        analyst.turn(_block(3, "It starts as `prog.exe --go` and waits.", "ev_0005"), 1)
+        analyst.turn(_block(3, "It starts as `prog.exe --go`, then waits.", "ev_0005"), 2)
+
+        assert analyst.sent == [] and analyst.record == {}
+
+    def test_a_value_the_partial_answer_replaces_is_the_one_dropped(self) -> None:
+        analyst = _with_a_value_dropped()
+
+        assert [row["value"] for row in analyst.record["dropped_waiting"]] == ['"lamp.ini"']
+
+    def test_a_claim_a_partial_answer_withdraws_with_a_reason_is_not_asked_for(self) -> None:
+        analyst = _reader_of_runs([])
+        first = analyst.turn(STATED)
+        analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+
+        analyst.turn("WITHDRAW CLAIM 2: another program did it\n" + _block(3, "It starts."), 1)
+
+        said = json.dumps(analyst.record.get("dropped_waiting") or [])
+        assert "eraser" not in said and "/all" not in said
+
+    def test_an_item_the_first_answer_stated_is_not_new_to_a_later_one(self) -> None:
+        analyst = _reader_of_runs(["A: declined: the system's own\n"])
+        first = analyst.turn(_block(1, f"It runs `{HALT}`.", "ev_0005"))
+        assert len(analyst.sent) == 1 and WIPE in analyst.sent[0]
+        analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+
+        analyst.turn("WITHDRAW CLAIM 1: misread\n" + _block(1, "It starts.", "ev_0005"), 1)
+
+        assert not any(OPEN_LOOKS_CODE in sent for sent in analyst.sent[1:])
+
+    def test_an_answer_that_revises_none_loses_nothing_of_the_one_before(self) -> None:
+        analyst = _reader_of_runs([])
+        first = analyst.turn(STATED)
+        analyst.run_state_source = {"isr_reports": {analyst.name: first}}
+
+        analyst.turn(_block(1, "It starts.", "ev_0005"))
+
+        assert analyst.sent == [] and analyst.record == {}
+
+
+@pytest.mark.usefixtures("tools")
+class TestATurnThatGaveNoAnswer:
+    """The question about functions the list held is recorded as it is without the list."""
+
+    def _analyst(self) -> _Analyst:
+        analyst = _Analyst([], OWN)
+        analyst.pack_entries = [INDEX]
+        return analyst
+
+    def test_without_time_the_functions_are_a_finding_not_asked(self) -> None:
+        analyst = self._analyst()
+        with (
+            patch.object(BaseAnalyst, "_seconds_the_last_loop_left", return_value=0.0),
+            patch.object(BaseAnalyst, "seconds_an_answer_needs", return_value=10.0),
+        ):
+            analyst.turn(FIRST)
+
+        (row,) = analyst.validation_findings
+        assert row.code == UNREAD_CALLEES_CODE and row.asked is False
+        assert "not asked" in f"{row.message} {row.sentence}".lower()
+        assert analyst.validation_not_run
+        assert "not asked" in analyst._budget_records[-1]["validation"]
+
+    def test_a_turn_that_failed_records_the_functions_as_asked_without_an_answer(self) -> None:
+        analyst = self._analyst()
+        with patch.object(_Analyst, "_invoke_llm_with_timeout", side_effect=RuntimeError("x")):
+            analyst.turn(FIRST)
+
+        (row,) = analyst.validation_findings
+        assert row.code == UNREAD_CALLEES_CODE and "Asked; no answer came" in row.message
+
+
+@pytest.mark.usefixtures("tools")
+class TestWhatAnAnswerSays:
+    def test_a_claim_withdrawn_while_only_other_questions_were_asked_is_not_asked_for(
+        self,
+    ) -> None:
+        listing = _listing("ev_0003", MAIN)
+        listing = listing.model_copy(update={"output": listing.output + "// open lamp.ini"})
+        analyst = _Analyst(
+            ["WITHDRAW CLAIM 2: read wrongly\n" + _block(1, f"{MAIN:#x} waits.")], [listing]
+        )
+        analyst.pack_entries = [_index({}, [])]
+        # The first claim cites no entry: a question of its own.
+        first = _block(1, f"{MAIN:#x} waits.").replace("[ev_0003]", "")
+
+        kept = analyst.turn(first + _block(2, f"{MAIN:#x} reads `lamp.ini`."))
+
+        assert len(analyst.sent) == 1
+        assert OPEN_LOOKS_CODE not in analyst.sent[0]
+        assert not any("lamp.ini" in c.claim for c in kept.claims)
+        assert "dropped_waiting" not in analyst.record
+
+    @pytest.mark.parametrize("answer", ["Nothing to add.", "", "Both are of no interest.\n"])
+    def test_an_answer_with_nothing_to_add_is_an_answer(self, answer: str) -> None:
+        analyst = _Analyst([answer, FIRST], OWN)
+
+        kept = analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 1
+        assert len(kept.claims) == 2 and not analyst.validation_findings
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "The options are refused [ev_0003].",
+            "The options:\nEVIDENCE: the listing\nCONFIDENCE: 0.8\n",
+        ],
+    )
+    def test_an_answer_that_states_something_unread_is_asked_for_whole(self, answer: str) -> None:
+        analyst = _Analyst([answer, FIRST], OWN)
+
+        analyst.turn(FIRST)
+
+        assert len(analyst.sent) == 2
+
+    def test_a_text_a_claim_wrote_in_another_order_is_listed_and_its_reason_is_kept(self) -> None:
+        first = _block(1, f"{MAIN:#x} says all your papers now are folded, of {OPTION}.")
+        analyst = _Analyst(["A: declined: only a banner\n"], [OWN[0]])
+        analyst.pack_entries = [_index({MAIN: ["All of your papers are now folded"]}, [MAIN])]
+
+        analyst.turn(first)
+
+        (row,) = analyst.record["questions"][0]["items"]
+        assert (row["outcome"], row["reason"]) == ("declined", "only a banner")
+
+    def test_a_claim_that_states_one_value_of_many_says_how_many(self) -> None:
+        analyst = _Analyst([_block(3, f"The text says '{LETTER}'.", "ev_0004")], [OWN[1]])
+
+        analyst.turn(FIRST)
+
+        row = analyst.record["questions"][0]["items"][0]
+        assert (row["closed"], row["count"]) == (1, 2)
+        assert row["quoted"] == [f'"{SERVICE}"']
+
+
+@pytest.mark.usefixtures("tools")
+class TestAJobTakenUpAgain:
+    def test_the_bound_and_what_was_asked_are_read_from_the_run_s_record(self) -> None:
+        begun = _reader_of_runs(["A: declined: seen\nB: declined: seen\nC: declined: seen\n"])
+        first = begun.turn(_block(1, "It starts.", "ev_0005"))
+        assert len(begun.sent) == 1
+        state = json.loads(json.dumps({"budget_records": {begun.name: begun._budget_records}}))
+
+        again = _reader_of_runs([])
+        again.run_state_source = {**state, "isr_reports": {again.name: first}}
+        again.turn(_block(1, "It starts again.", "ev_0005"), 1)
+
+        assert again.sent == []
+        assert again.record["questions"] == begun.record["questions"]
+
+    def test_another_analyst_is_not_asked_what_one_before_the_break_was(self) -> None:
+        begun = _reader_of_runs(["A: declined: seen\nB: declined: seen\nC: declined: seen\n"])
+        begun.turn(_block(1, "It starts.", "ev_0005"))
+
+        other = _reader_of_runs([])
+        other.name = "another_reader"
+        other.run_state_source = {"budget_records": {begun.name: begun._budget_records}}
+        other.turn(_block(1, "It starts.", "ev_0005"))
+
+        assert other.sent == []
+
+    def test_a_dropped_value_still_waits(self) -> None:
+        begun = _with_a_value_dropped()
+        waited = begun.record["dropped_waiting"]
+
+        again = _reader_of_a_file()
+        again.run_state_source = {"budget_records": {begun.name: begun._budget_records}}
+        again.turn(_block(1, f"{MAIN:#x} waits."))
+
+        assert again.record["dropped_waiting"] == waited
+
+    @pytest.mark.parametrize("record", [{"questions": 3}, {"resume": {"known": [[]]}}])
+    def test_a_record_of_another_shape_begins_anew(self, record: dict[str, Any]) -> None:
+        analyst = _reader_of_runs(["A: declined: seen\n"])
+        analyst.run_state_source = {
+            "budget_records": {analyst.name: [{"open_looks": record}, "no row"]}
+        }
+
+        analyst.turn(_block(1, "It starts.", "ev_0005"))
+
+        assert len(analyst.sent) == 1
 
 
 class TestATurnWithoutTools:

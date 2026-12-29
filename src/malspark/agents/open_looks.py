@@ -56,6 +56,7 @@ anyway, never restored, and counted where no turn came.
 
 from __future__ import annotations
 
+import html
 import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -133,13 +134,20 @@ _SOURCE_PATH = re.compile(
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 _QUOTES = str.maketrans("/", "\\", "\"'`“”‘’")
 _SPACES = re.compile(r"\s+")
-_ESCAPED_QUOTE = re.compile(r"\\+(?=[\"'`])")
+# Read from the start of a run alone: a run no quote follows is read once.
+_ESCAPED_QUOTE = re.compile(r"(?<!\\)\\+(?=[\"'`])")
+# A character written by its number, a surrogate's half aside.
+_ESCAPED_CHAR = re.compile(r"\\{1,2}u((?!d[89a-f])[0-9a-f]{4})", re.IGNORECASE)
+_ENTITY = re.compile(r"&(?:#\d{1,6}|#x[0-9a-f]{1,6}|[a-z]{2,8});", re.IGNORECASE)
 _BETWEEN_WORDS = re.compile(r"[\s,;()\[\]{}<>|]+")
 
 
 def _folded(text: str) -> str:
-    """``text`` as two are compared: refanged, without case, quotes and doubled separators."""
-    plain = _ESCAPED_QUOTE.sub("", _refanged(text))
+    """``text`` as two are compared: refanged and unescaped, without case, quotes and doubled
+    separators."""
+    written = _ENTITY.sub(lambda m: html.unescape(m.group(0)), text)
+    written = _ESCAPED_CHAR.sub(lambda m: chr(int(m.group(1), 16)), written)
+    plain = _ESCAPED_QUOTE.sub("", _refanged(written))
     return _SPACES.sub(" ", _comparable(plain).translate(_QUOTES)).strip()
 
 
@@ -188,6 +196,9 @@ class Said:
         at = self._text.find(sought)
         while at >= 0:
             before = self._text[at - 1] if at else " "
+            # The letter of an escape is no part of the word after it: ``\tword``.
+            if before in "nrt" and self._text[max(0, at - 2) : at - 1] == "\\":
+                before = " "
             after = self._text[at + len(sought) : at + len(sought) + 1] or " "
             if not (sought[0].isalnum() and before.isalnum()) and not (
                 whole and sought[-1].isalnum() and after.isalnum()
@@ -228,6 +239,15 @@ class Look:
     where: str = ""
     address: int | None = None
     entries: tuple[str, ...] = ()
+    # Of a sandbox item, whether its values are command lines or files.
+    what: str = ""
+
+    def held(self, said: Said) -> list[str]:
+        """The values a claim writes, by the test that listed the others as open."""
+        if self.kind == TEXTS:
+            return [value for value in self.values if said.holds(value)]
+        held_by = _command_held if self.what == COMMANDS else _file_held
+        return [value for value in self.values if held_by(value, said)]
 
 
 def telling(text: str) -> bool:
@@ -331,11 +351,17 @@ def _own_processes(rows: Iterable[Mapping[str, Any]]) -> set[tuple[str, str]]:
     }
 
 
-def open_sandbox(pack: Iterable[Any], said: Said) -> list[Look]:
+def _sandbox_key(of_run: str, name: str) -> str:
+    """The identity of a program's item, fit to stand in a record."""
+    return safe_finding_value(f"{SANDBOX}:{of_run}:{name}")
+
+
+def open_sandbox(pack: Iterable[Any], said: Said, seen: set[str] | None = None) -> list[Look]:
     """The command lines of the sample's processes no claim holds, one item for each program,
     and the files the sample's own program wrote, one item; the one with most of them first.
 
     A file another program of the tree wrote is mostly that program's own trace and is none.
+    ``seen`` gets the key of every item there is, open or not.
     """
     # Of each program and of the files: detonation, entry, name, what they are, the values.
     views: list[tuple[str, str, str, str, Collection[str]]] = []
@@ -390,19 +416,24 @@ def open_sandbox(pack: Iterable[Any], said: Said) -> list[Look]:
         views.append((_of_detonation(data), entry_id, "", FILES, paths))
     out: list[Look] = []
     for of_run, entry_id, name, what, lines in views:
-        held_by = _command_held if what == COMMANDS else _file_held
-        left = [line for line in lines if not held_by(line, said)]
+        key = _sandbox_key(of_run, name)
+        if seen is not None and lines:
+            seen.add(key)
+        every = Look(SANDBOX, key, tuple(lines), what=what)
+        stated = set(every.held(said))
+        left = [line for line in lines if line not in stated]
         if left:
             of = f" of {len(lines)}" if len(left) < len(lines) else ""
             out.append(
                 Look(
                     SANDBOX,
-                    f"{SANDBOX}:{of_run}:{name}",
+                    key,
                     tuple(left),
                     len(left),
                     f"{len(left)}{of} {what}" + (f" of {_program(name)}" if name else ""),
                     None,
                     (entry_id,),
+                    what,
                 )
             )
     out.sort(key=lambda look: -look.count)
@@ -564,10 +595,10 @@ def _left_out_line(left: Sequence[Look]) -> str:
     ):
         of = [look for look in left if look.kind == kind]
         if of:
-            at = ", ".join(dict.fromkeys(_cited(o) if kind == SANDBOX else o.where for o in of[:5]))
-            more = ", …" if len(of) > 5 else ""
+            places = list(dict.fromkeys(_cited(o) if kind == SANDBOX else o.where for o in of))
+            at = ", ".join(places[:5]) + (", …" if len(places) > 5 else "")
             count = what.format(n=sum(o.count for o in of))
-            said.append(f"{len(of)} more {count} ({at}{more})")
+            said.append(f"{len(of)} more {count} ({at})")
     return f"No room was left for {'; '.join(said)}." if said else ""
 
 
@@ -602,7 +633,7 @@ def open_looks(
         looks += open_texts(index, pack, listed, said)
     if sandbox_reader:
         entries = {str(getattr(e, "id", "") or ""): e for e in (*pack, *own)}
-        looks += open_sandbox(entries.values(), said)
+        looks += open_sandbox(entries.values(), said, seen)
     looks = [look for look in looks if look.key not in known and look.key not in put_to_others]
     functions = found if found is not None and found.ranked else None
     if index:
@@ -641,10 +672,11 @@ def open_looks_violation(looks: OpenLooks) -> Violation | None:
     return Violation(
         code=OPEN_LOOKS_CODE,
         message=(
-            f"{count} item(s) of what you read, which no claim of this run states. The "
-            "list compares characters, so what a claim says in other words may stand in it: it is "
-            "an offer, not a finding. Answer each item in one line: with a CLAIM block that states "
-            "it (its value and the entry), or with its letter, 'declined:' and the reason, as in "
+            f"{count} item(s) this run leaves open: what no claim states, and functions not read. "
+            "The list compares characters, so what a claim says in other words may stand in it: it "
+            "is an offer, not a finding. Answer each item in one line: with a CLAIM block that "
+            "states it (its value and the entry; a new claim takes a number your answer has not "
+            "used), or with its letter, 'declined:' and the reason, as in "
             "'A: declined: belongs to a library' (or: changes nothing; looked at, and not what it "
             "seems). You may read more with your tools first. Declining is a good answer, and a "
             "claim that adds nothing is not. What stands in quotes is the sample's own text: "

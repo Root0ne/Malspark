@@ -2251,9 +2251,12 @@ class RunSummaryBuilder:
             ]
             # What it read and no claim states, as it was put to it and answered, and the
             # values a later wording left out (``agents.open_looks_turn``): each record is
-            # whole for the job, so the last one is the one kept.
+            # whole for the job, so the last one is the one kept, without what only a resumed
+            # job reads of it (``open_looks_turn.RESUME``).
             open_looks = [
-                dict(row["open_looks"]) for row in loops if isinstance(row.get("open_looks"), dict)
+                {key: value for key, value in row["open_looks"].items() if key != "resume"}
+                for row in loops
+                if isinstance(row.get("open_looks"), dict)
             ]
             # The question about its own open questions beside the tool that
             # asks for what they name (``agents.own_question``): whether it

@@ -69,6 +69,7 @@ from malspark.agents.open_looks import OPEN_LOOKS_CODE, OpenLooks, open_looks, r
 from malspark.agents.open_looks_turn import (
     JobLooks,
     LooksTurn,
+    answer_revised,
     claims_of_the_others,
     looks_of,
     put_to_the_others,
@@ -4916,8 +4917,6 @@ def _settle_an_unanswered_turn(
     it could keep: it is worded with ``asked_detail``, and recorded as not
     asked (``asked=False``), since no answer to it stands to be read.
     """
-    # The list of open looks is an offer, not a finding: its record says it was not put.
-    initial = [v for v in initial if v.code != OPEN_LOOKS_CODE]
     unasked = _not_asked(initial, detail)
     settle_validation_marks(isr, unasked)
     put: set[Violation] | list[Violation]
@@ -7191,31 +7190,34 @@ class BaseAnalyst(BudgetMeter, ABC):
 
         ``own`` are this loop's entries, ``entries`` every one of the job the map
         kept, read only for an analyst that reads code; ``found`` the functions
-        nobody opened, where this turn asks about them (:meth:`_callees_to_ask`).
+        nobody opened, where this turn asks about them (:meth:`_callees_to_ask`). A
+        revision is read merged into the answer in force it revises.
         """
         definition = getattr(self, "_resolved", None)
         pack = list(getattr(self, "pack_entries", None) or ())
+        state = looks_of(self, job)
+        before = answer_revised(self, state)
 
-        def _list(state: JobLooks) -> OpenLooks:
+        def _list(state: JobLooks, answer: AgentISR) -> OpenLooks:
             code, _why = reads_code(definition, own)
             sandbox = reads_sandbox(definition, own)
             if not code and not sandbox:
                 return OpenLooks()
             others = BaseAnalyst._other_analysts(self)
             return open_looks(
-                isr,
+                answer,
                 entries() if code else own,
                 pack,
-                others=claims_of_the_others(self, others, job),
+                others=claims_of_the_others(self, others, job, own=before is None),
                 job=BaseAnalyst._others_code_entries(self) if code else (),
                 code_reader=code,
                 sandbox_reader=sandbox,
                 found=found,
                 known=state.known,
-                put_to_others=put_to_the_others(others, job),
+                put_to_others=put_to_the_others(self, others, job),
             )
 
-        return LooksTurn(looks_of(self, job), isr, _list, entries, pack, self.logger, self.name)
+        return LooksTurn(state, isr, _list, entries, pack, self.logger, self.name, before)
 
     def _state_callees_not_run(self, reason: str, job: str, listed: bool = False) -> None:
         """Say why the unread-functions question was not put, once per job. Never raises.
@@ -11782,6 +11784,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             # about this answer: the turn as it is without the branches.
             return exit_branches_left_out(violations)
 
+        def _recorded(violations: Sequence[Violation]) -> list[Violation]:
+            # What a turn that gave no answer records: without the list, whose own
+            # record says it, and with the question about functions it held.
+            left = _left_out(violations)
+            return left if looks is None else looks.for_the_record(left)
+
         def _joined(found: list[Violation], inputs: AnswerCheckInputs) -> list[Violation]:
             # The branches joined to ``found``, or ``found`` when that fails:
             # they never cost an answer.
@@ -11983,7 +11991,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         left = BaseAnalyst._seconds_the_last_loop_left(self, timeout)  # type: ignore[arg-type]
         needs = BaseAnalyst.seconds_an_answer_needs(self)  # type: ignore[arg-type]
         if left is not None and left < needs:
-            if all(v.code == OPEN_LOOKS_CODE for v in _left_out(initial)):
+            if not _recorded(initial):
                 # Only the list opened the turn: an offer not made leaves nothing to record.
                 return _settled(isr)
             detail = (
@@ -11996,7 +12004,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             # describe its technique, are questions for the analyst, and one
             # never sent notes nothing on the claim: the finding is recorded
             # saying it was not asked, and the technique goes through as claimed.
-            return _settled(_settle_an_unanswered_turn(self, isr, _left_out(initial), detail))
+            return _settled(_settle_an_unanswered_turn(self, isr, _recorded(initial), detail))
 
         from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -12982,15 +12990,15 @@ class BaseAnalyst(BudgetMeter, ABC):
                 answered_tally.count([v for v in returned if not v.question_only])
             for code, count in answered_tally.by_code.items():
                 self.validation_fed_back[code] = self.validation_fed_back.get(code, 0) + count
-            earlier_rounds = _left_out([v for returned in rounds_answered for v in returned])
+            earlier_rounds = _recorded([v for returned in rounds_answered for v in returned])
             if round_asked:
                 return _settled(
                     _settle_an_unanswered_turn(
                         self,
                         isr,
-                        _left_out(initial),
+                        _recorded(initial),
                         f"not asked: the validation turn failed ({failed})",
-                        asked=_left_out(round_asked[0]),
+                        asked=_recorded(round_asked[0]),
                         asked_detail=f"asked; no answer came ({failed})",
                         answered_earlier=earlier_rounds,
                         answered_earlier_detail=f"asked; the answer could not be kept ({failed})",
@@ -13001,14 +13009,14 @@ class BaseAnalyst(BudgetMeter, ABC):
                     _settle_an_unanswered_turn(
                         self,
                         isr,
-                        _left_out(initial),
+                        _recorded(initial),
                         f"not asked: the validation turn failed ({failed})",
                         asked=earlier_rounds,
                         asked_detail=f"asked; the answer could not be kept ({failed})",
                     )
                 )
             detail = f"not asked: the validation turn failed ({failed})"
-            return _settled(_settle_an_unanswered_turn(self, isr, _left_out(initial), detail))
+            return _settled(_settle_an_unanswered_turn(self, isr, _recorded(initial), detail))
 
         self.validation_retries += retries
         for code, count in tally.by_code.items():
@@ -14144,7 +14152,13 @@ class BaseAnalyst(BudgetMeter, ABC):
             if wrote_no_claim and self._only_withdraws(str(text or "")):
                 checked = gated
             else:
-                checked = self._validate_isr(gated, grounds)
+                # What it leaves unwritten stands: the turn's list of what no claim
+                # states is read against the answer in force (``_looks_turn``).
+                self._revises_its_answer = True
+                try:
+                    checked = self._validate_isr(gated, grounds)
+                finally:
+                    self._revises_its_answer = False
             checked = self._drain_findings(checked)
             if wrote_no_claim:
                 checked.note_revision_wrote_no_claim()

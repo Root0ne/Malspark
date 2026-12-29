@@ -1359,13 +1359,18 @@ turn, each once, and what the analyst answers stands.
     longer word or number; a command counts as stated where one claim writes every
     telling word of it. A claim in other words is not seen, so the list says it is
     an offer, not a finding.
+  - *Of a revision and a further turn* the answer in force is read, not the claims
+    it writes: those it leaves unwritten stand, merged as the revision node merges
+    them (`revision_merge.merge_revision`).
   - *Bounds.* 700 characters for texts, 500 for the sandbox, 300 for stated gaps;
     the functions keep their own. Each text is quoted with the pack's escaping and
     cut at 80 characters, and an item of texts names the listing that opened the
     function and the index entry that holds the words. What has no room is counted
     with where it stands.
   - *The question.* One item with letters. Each is answered in one line: by a
-    claim that states it, or by its letter, `declined:` and a reason. It opens a
+    claim that states it, or by its letter, `declined:` and a reason. Where the
+    list is all the turn asks about, an answer that states nothing is an answer
+    and no whole one is asked for. It opens a
     turn where a text, a command line, a file or an unopened function is open; a
     stated gap alone is asked beside another question. Where only unopened
     functions are open, the question above is put as it is; otherwise it is an
@@ -1373,16 +1378,20 @@ turn, each once, and what the analyst answers stands.
     put to another.
   - *How often.* At most twice an analyst and job: at the first turn that has
     any, and once more in a later turn (a further turn, a revision), then only
-    with what was opened or handed in since. The bound is on the question, never on
-    the analyst's calls. Under `validation.feedback: record_only`, without time
+    with what was opened or handed in since. A job taken up again by another
+    process begins from the stored record, so the bound holds for the job. It is on
+    the question, never on the analyst's calls. Under `validation.feedback: record_only`, without time
     left, and in a turn that cannot carry the analyst's tools it is not asked;
-    the last is said once in the agent's conversation.
-  - *What closes an item.* A claim that now holds one of its values, a listing
-    that holds the function whole, or a reason. What stays without an answer stays
-    open: no finding is recorded and no claim is touched.
+    the last is said once in the agent's conversation. Where the turn is not asked
+    or fails, the question about unopened functions it held is recorded as it is
+    without the list.
+  - *What closes an item.* A claim that now holds one of its values, by the
+    comparison that listed it, a listing that holds the function whole, or a
+    reason. The record says how many of an item's values a claim holds. What stays
+    without an answer stays open: no finding is recorded and no claim is touched.
   - *The record.* `run_summary.budget.<agent>.open_looks` keeps each question's
     items with their outcome and reason; the evidence bundle prints the counts and
-    the open and declined items (Appendix F), the analyst report nothing.
+    every item not closed as a whole (Appendix F), the analyst report nothing.
 - **Values a later wording leaves out** (`isr.value_dropped`).
   - A retry, a further turn or a revision may write a claim again without a name,
     a path, a host or a quoted text the earlier wording stated. Where the entry

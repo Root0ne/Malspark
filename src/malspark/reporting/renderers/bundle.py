@@ -46,7 +46,7 @@ if TYPE_CHECKING:
 
 FORMAT = "malspark-evidence-bundle/1"
 NOTES_TITLE = "Notes cited by the analyst report"
-LOOKS_TITLE = "Read by an analyst and stated by no claim"
+LOOKS_TITLE = "What an analyst's answer left open"
 
 # The analyst report's sections, by the key a note records, as its headings
 # name them.
@@ -148,23 +148,34 @@ def _look_item(row: Mapping[str, Any]) -> str:
     return said + _outcome(row)
 
 
+def _partly(row: Mapping[str, Any]) -> bool:
+    """Whether an item is closed for some of the values it stands for and not for all."""
+    return 0 < _count_of(row, "closed") < _count_of(row, "count")
+
+
 def _outcome(row: Mapping[str, Any]) -> str:
+    if _partly(row):
+        done = "stated by a claim" if row.get("kind") in ("texts", "sandbox") else "opened"
+        return f": {row['closed']} of {row['count']} {done}"
     reason = f" ({row['reason']})" if row.get("reason") else ""
     return f": {row.get('outcome') or 'open'}{reason}"
 
 
 def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
-    """What each analyst read and no claim states: the counts, then the open and declined items.
+    """What each analyst's answer left open: the counts, then every item not closed as a whole.
 
     The analyst report says nothing of it: an open item is no finding and holds
     nothing against a claim.
     """
+    from malspark.agents.open_looks import DROPPED_SHOWN
+
     lines = [
         _appendix_heading("F", LOOKS_TITLE, MEASURED),
         "",
-        "_What each analyst was shown at the end of its work because no claim wrote it: a "
-        "comparison of characters, so an open item is not proof that anything is missing. An item "
-        "is closed by a claim, by an entry that opened the function, or by a reason._",
+        "_What each analyst was shown at the end of its work: what it read and no claim wrote, "
+        "and functions not read. Claims are compared by their characters, so an open item is not "
+        "proof that anything is missing. An item is closed by a claim that writes a value of it, "
+        "by an entry that opened a function of it, or by a reason._",
     ]
     for name, record in records.items():
         lines.extend(["", f"**{_inline_safe(name)}**", ""])
@@ -172,14 +183,16 @@ def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
         items = [row for question in questions for row in _rows(question, "items")]
         declined = sum(row.get("outcome") == "declined" for row in items)
         still_open = sum(row.get("outcome") == "open" for row in items)
+        partly = sum(map(_partly, items))
         if questions:
             most = _count_of(record, "asked_at_most")
             lines.append(
                 _item(
                     f"Asked {len(questions)} time(s) (at most {most}; the bound is on the "
                     f"question, not on the analyst's calls): {len(items)} item(s), "
-                    f"{len(items) - declined - still_open} closed by a claim or an entry, "
-                    f"{declined} declined, {still_open} open."
+                    f"{len(items) - declined - still_open} closed by a claim or an entry"
+                    + (f" ({partly} of them in part), " if partly else ", ")
+                    + f"{declined} declined, {still_open} open."
                 )
             )
         if record.get("not_run"):
@@ -189,7 +202,7 @@ def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
         lines.extend(
             _item(_inline_safe(_look_item(row)))
             for row in items
-            if row.get("outcome") in ("declined", "open")
+            if row.get("outcome") in ("declined", "open") or _partly(row)
         )
         values = _rows(record, "dropped_values")
         waiting = _count_of(record, "dropped_not_asked")
@@ -197,7 +210,8 @@ def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
             lines.append(
                 _item(
                     f"Values an earlier wording stated and its entry holds: {len(values)} asked "
-                    f"about, {waiting} not asked, since no other question opened a turn."
+                    f"about, {waiting} not asked (at most {DROPPED_SHOWN} a turn, and only beside "
+                    "another question)."
                 )
             )
         lines.extend(
