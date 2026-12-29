@@ -344,12 +344,14 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # count of the sandbox's network rows came to name their kinds; and when the validator's
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table.
+# Re-pinned when the matched rules section 5 does not name came to be counted and nothing more
+# said of them: the end of each engine's line is the only change.
 STORED_RENDERS = {
-    "run7": ("0b019b07d08436e9", "d7111c01fad4dd7f"),
-    "run5": ("a3a6a0cafcfc3a09", "25d117f4e5873b5a"),
-    "run4": ("7ffd0bff2729017b", "26c279269ec9486a"),
-    "local8": ("5b33fb55b7e62bc5", "8cd927c16414df4f"),
-    "haiku4": ("94d0cc5705a1244c", "2b922c2379a18dfa"),
+    "run7": ("374cf40a12ad7118", "e7f21e6780fad443"),
+    "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
+    "run4": ("fbf4dec8d5966d62", "ec417bee66db3c79"),
+    "local8": ("0c12c440d7d0d5e1", "433f7e61b228a860"),
+    "haiku4": ("f2b7f459e3bde0a9", "2d34c583ece1522b"),
 }
 
 
