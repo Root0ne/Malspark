@@ -14,7 +14,13 @@ import pytest
 from malspark.pipeline.events import remember_secret_values
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.models import ClaimInForceRow
-from malspark.reporting.statement_reading import Reader, Reading, Together, row_stands
+from malspark.reporting.statement_reading import (
+    Reader,
+    Reading,
+    Together,
+    platform_says,
+    row_stands,
+)
 from malspark.reporting.statement_rows import WHOLE_CHARS
 from malspark.reporting.statements import RECORD, SECTION, Statement
 from malspark.schemas.evidence import LedgerEntry, build_entry
@@ -172,10 +178,46 @@ def test_what_the_platform_says_of_an_entry_is_given_once_and_can_be_copied() ->
     assert line.endswith('"Zorp_9" in no row') and together.text().count(line) == 1
     assert [p.text for p in together.pieces() if p.kind == "counted"][0] == line
     for shown in (known, together):
-        assert shown.entry_of_row('"Zorp_9" in no row') == "ev_0001"
-        assert shown.entry_of_row(line, "ev_0001") == "ev_0001"
+        for copied in ('"Zorp_9" in no row', '"Zorp_9" in no row;', line):
+            assert shown.entry_of_row(copied) == "ev_0001"
+            assert shown.platform_says(copied, "ev_0001")
+        # A name the entry does not hold is no row of it, however much of the line is copied.
+        for copied in ("Zorp_9", '"Zorp_9"', '"Zorp_9" in', "through the whole entry", line[:-3]):
+            assert shown.entry_of_row(copied, "ev_0001") == ""
+            assert not shown.platform_says(copied, "ev_0001")
     first, second, third = map(set, together.own())
     assert first == second != third
+
+
+def test_the_platform_s_words_are_told_apart_from_a_row() -> None:
+    counted = (
+        'counted by the platform over the whole entry, all 60 objects of "calls": '
+        '"kind": "a; b" in 20, "c" in 40; "port: x": 443 in 60; and 2 further fields'
+    )
+    shown = f'head: "{{\\"total\\": 60}}; calls holds 60"\n{counted}\n"calls[3]": "Sleep 443"'
+    for said in (
+        counted,
+        counted.partition(": ")[2],
+        '"kind": "a; b" in 20, "c" in 40',
+        '"kind": "c" in 40',
+        '"port: x": 443 in 60; and 2 further fields',
+        "calls holds 60",
+        '{"total": 60}; calls holds 60',
+    ):
+        assert row_stands(said, shown) and platform_says(said, shown), said
+    for wrong in (
+        '"kind": "c" in 4',
+        '"kind": "c" in 20',
+        '"kind": "a; b" in 40',
+        '"kind": "c"',
+        '"port: x": 443',
+        "and 2 further fields",
+        "calls holds 6",
+        "all 60 objects of",
+    ):
+        assert not row_stands(wrong, shown) and not platform_says(wrong, shown), wrong
+    for row in ('"total": 60', "Sleep 443", 'calls[3]: "Sleep'):
+        assert row_stands(row, shown) and not platform_says(row, shown), row
 
 
 # -- a copied row ----------------------------------------------------------------
@@ -252,6 +294,67 @@ def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
     assert known.entry_of_row(row) == ("ev_0001" if stands else "")
 
 
+@pytest.mark.parametrize(
+    ("shown", "wrong", "right"),
+    [
+        ('"ratio": 1.5', '"ratio": 15', '"ratio": 1.5'),
+        ('"entropy": 7.8', '"entropy": 78', "entropy: 7.8"),
+        ('"version": "1.12.3"', '"version": "11.23"', "version 1.12.3"),
+        ('"ip": "192.168.1.1"', '"ip": "192.16.81.1"', '"ip": "192[.]168[.]1[.]1"'),
+        ('"exit": -5000', '"exit": 5000', '"exit": -5000'),
+        ('"size": ">5000"', '"size": 5000', "size: >5000"),
+        ('"date": "2026-1-11"', '"date": "2026111"', '"date": "2026-1-11"'),
+        ('"port": 44\n"3rd": 1', '"port": 443', '"port": 44'),
+        ('"port": 44\n"3rd": 1', '44 ... "3rd": 1', '"port": 44 "3rd": 1'),
+        (
+            '{"name": "alpha", "status": "missing"}\n{"name": "beta", "status": "found"}',
+            '"alpha" ... "status": "found"',
+            '"beta" ... "status": "found"',
+        ),
+        (
+            '{"alpha": {"status": "missing"}, "beta": {"status": "found"}}',
+            '"alpha": ... "status": "found"',
+            '"alpha": ... "status": "missing"',
+        ),
+        ('{"notfound": true}', '"found": true', '"notfound": true'),
+        ('{"is found": true}', '"found": true', '"is found": true'),
+        ('"id": "401c68"', '"id": "401c', '"id": "401c68"'),
+        ('"n": "12,345,678"', '"n": "345,678"', '"n": 12345678'),
+    ],
+)
+def test_a_copied_row_states_the_value_of_its_row(shown: str, wrong: str, right: str) -> None:
+    assert row_stands(right, shown)
+    assert not row_stands(wrong, shown)
+
+
+@pytest.mark.parametrize(
+    ("row", "shown"),
+    [
+        # Items of a list with bare commas are no thousands.
+        ("443,8080", '"ports": "80,443,8080"'),
+        ("200,GET,index", '"line": "10,200,GET,index"'),
+        ('{"hits": []}', '{"hits": []}'),
+        ('{"hits": []}', '"found[2]": {"hits": []}\n"found[3]": {"hits": [1]}'),
+        # An answer over several lines, each copied whole.
+        ('{ "alpha": 1, "beta": 22,', '{\n  "alpha": 1,\n  "beta": 22,\n  "c": 3\n}'),
+    ],
+)
+def test_a_rightly_copied_row_stands(row: str, shown: str) -> None:
+    assert row_stands(row, shown)
+
+
+def test_lines_copied_as_one_are_whole_and_follow_each_other() -> None:
+    shown = "alpha.dll Open 12\nbeta.dll Close 7\ngamma.dll Read 9"
+    assert row_stands("alpha.dll Open 12 beta.dll Close 7", shown)
+    for wrong in (
+        "Open 12 beta.dll Close 7",
+        "alpha.dll Open 12 beta.dll",
+        "alpha.dll Open 12 gamma.dll Read 9",
+        "alpha.dll Open 1 2beta.dll Close 7",
+    ):
+        assert not row_stands(wrong, shown), wrong
+
+
 def test_a_row_stands_with_the_label_it_was_shown_with() -> None:
     parts = [{"offset": n, "string": f"Thing{n} " + "s" * 60} for n in range(200)]
     reader = _reader(_entry(1, {"strings": parts}), _entry(2, {"a": 1}))
@@ -312,6 +415,7 @@ def test_the_entry_a_row_stands_in_is_the_one_named_or_another_shown() -> None:
         assert shown.entry_of_row('"name": "Thing7"', "EV_0002") == "ev_0002"
         assert shown.entry_of_row('"name": "Thing7"', "entry ev_0009") == "ev_0001"
         assert shown.entry_of_row('"b": "Other8"', "ev_0001") == "ev_0002"
+        assert not shown.platform_says('"b": "Other8"', "ev_0001")
         # The question's own text, a claim, and an entry that was not shown.
         assert shown.entry_of_row(said.text, "ev_0001") == ""
         assert shown.entry_of_row(claims[0].claim, "ev_0001") == ""
@@ -359,3 +463,26 @@ def test_the_cost_grows_with_the_pieces() -> None:
 def test_a_hostile_row_costs_what_its_length_costs(unit: str, count: int) -> None:
     small, large = (unit * (n // len(unit)) + "!x" for n in (count, 4 * count))
     assert_ratio(lambda: row_stands(small, small), lambda: row_stands(large, large), limit=9)
+
+
+@pytest.mark.parametrize(
+    "shown",
+    [
+        "ab12\n",
+        '"a": 1, ',
+        "0x4",
+        "a.1.",
+        'searched by the platform through the whole entry: "a" found\n',
+        'counted by the platform over "',
+        'head: "a holds 1; ',
+        '\\"; ',
+    ],
+)
+def test_a_hostile_text_costs_what_its_length_costs(shown: str) -> None:
+    small, large = (shown * (n // len(shown)) for n in (60_000, 240_000))
+    row = shown * 9 + "!x7"
+
+    def _of(text: str) -> Any:
+        return lambda: [row_stands(one, text) for one in (row, '"a": 12', "a found", "1 ... 7ab1")]
+
+    assert_ratio(_of(small), _of(large), limit=9)

@@ -81,6 +81,9 @@ _PLACE_CHARS = 300
 _CUT = "[…]"
 # How deep an answer is read as rows; what stands deeper is read as text.
 _DEEPEST = 12
+# How a line of the platform's own on a whole entry opens: no row of the entry does.
+COUNTED_BY = "counted by the platform"
+SEARCHED_BY = "searched by the platform"
 # The rows of an entry, and the words of a statement, read for two words that share a row.
 _PAIRED = 400
 _PAIRED_WORDS = 32
@@ -335,31 +338,40 @@ def _object(node: Any) -> dict[str, Any] | None:
     return node if isinstance(node, dict) else None
 
 
-def _values_of(row: dict[str, Any]) -> Iterator[tuple[str, list[Any]]]:
-    """The plain fields of a row with their values: a list of plain values has several, and an
-    object in it gives its own plain fields."""
+def _values_of(row: dict[str, Any]) -> Iterator[tuple[str, list[Any] | None]]:
+    """The fields of a row with their plain values: a list of plain values has several, an empty
+    list or object none, and one that holds more than plain values ``None``. An object in the row
+    gives its own fields as well."""
     for key, value in row.items():
+        yield str(key), _plain_values(value)
         if isinstance(value, dict):
             for inner, held in value.items():
-                if not isinstance(held, (dict, list)):
-                    yield f"{key} > {inner}", [held]
-        elif not isinstance(value, list):
-            yield str(key), [value]
-        elif value and not any(isinstance(one, (dict, list)) for one in value):
-            yield str(key), value
+                yield f"{key} > {inner}", _plain_values(held)
+
+
+def _plain_values(value: Any) -> list[Any] | None:
+    if not isinstance(value, (dict, list)):
+        return [value]
+    if isinstance(value, dict):
+        return None if value else []
+    return None if any(isinstance(one, (dict, list)) for one in value) else value
 
 
 @dataclass
 class _Counted:
-    """The rows of one list of objects, counted whole: how many hold each value of each field
-    with few different values."""
+    """The objects of one list, counted whole: how many hold each value of each field with few
+    different values."""
 
     at: str
+    # The objects, and the items of the list, which may hold others.
     count: int = 0
-    # Each field's values, as JSON, with the rows holding them, None for a field with too many.
+    items: int = 0
+    # Each field's values, as JSON, with the objects holding them, None for a field with too many.
     fields: dict[str, Counter[str] | None] = field(default_factory=dict)
-    # The rows that hold the field at all.
+    # The objects that hold a plain value, nothing, or something else under a field.
     stated: Counter[str] = field(default_factory=Counter)
+    empty: Counter[str] = field(default_factory=Counter)
+    other: Counter[str] = field(default_factory=Counter)
 
     def add(self, row: dict[str, Any]) -> None:
         self.count += 1
@@ -369,6 +381,9 @@ class _Counted:
                     continue
                 self.fields[key] = Counter()
             if (counts := self.fields[key]) is None:
+                continue
+            if not values:
+                (self.other if values is None else self.empty)[key] += 1
                 continue
             said = {_dumped(one) for one in values}
             counts.update(said)
@@ -386,46 +401,61 @@ class _Counted:
 
 
 def _lists_of(data: Any) -> list[_Counted]:
-    """The lists of objects of an answer, each counted whole, the lists the rows of a list hold
-    as one. Objects a text writes and those under numbered keys ("rows[3]") are rows too."""
-    out: dict[str, _Counted] = {}
-    stack: list[tuple[str, Any, int]] = [("", data, 0)]
+    """The lists of objects of an answer, each counted whole, the lists the objects of a list
+    hold as one. Objects a text writes and those under numbered keys ("rows[3]") are items too."""
+    out: dict[tuple[str, ...], _Counted] = {}
+    stack: list[tuple[tuple[str, ...], Any]] = [((), data)]
     while stack:
-        at, node, depth = stack.pop()
-        if depth > _DEEPEST:
+        at, node = stack.pop()
+        if len(at) > _DEEPEST:
             continue
-        lists: dict[str, list[dict[str, Any]]] = {}
+        # Each list's objects, and how many items it has.
+        lists: dict[tuple[str, ...], tuple[list[dict[str, Any]], int]] = {}
         if isinstance(node, dict):
-            alike = len(node) > 2
-            for key, value in node.items():
-                if (row := _object(value)) is not None:
-                    base = _NUMBERED.sub("", str(key))
-                    if base != key:
-                        lists.setdefault(_under(at, base), []).append(row)
-                        continue
-                alike = alike and row is not None
-                if row is not None or isinstance(value, list):
-                    stack.append((_under(at, key), value if row is None else row, depth + 1))
-            if alike and not lists:
-                # Rows under names of their own, as a listing by address has them.
-                rows = [row for value in node.values() if (row := _object(value)) is not None]
-                lists[at] = rows
-                del stack[-len(rows) :]
+            read = {str(key): (value, _object(value)) for key, value in node.items()}
+            numbered: dict[str, list[dict[str, Any]]] = {}
+            under: list[tuple[tuple[str, ...], Any]] = []
+            for key, (value, row) in read.items():
+                base = _NUMBERED.sub("", key)
+                if row is not None and base != key:
+                    numbered.setdefault(base, []).append(row)
+                elif row is not None or isinstance(value, list):
+                    under.append(((*at, key), value if row is None else row))
+            rows = [row for _value, row in read.values() if row is not None]
+            if len(rows) == len(read) > 2 and not numbered:
+                # Objects under names of their own, as a listing by address has them.
+                lists[at] = (rows, len(rows))
+            else:
+                stack += under
+                lists = {(*at, key): (held, len(held)) for key, held in numbered.items()}
         elif isinstance(node, list):
             rows = [row for value in node if (row := _object(value)) is not None]
             if rows:
-                lists[at] = rows
-        for name, rows in lists.items():
+                lists[at] = (rows, len(node))
+        for name, (rows, items) in lists.items():
             if name not in out:
                 if len(out) >= _LISTS_MOST:
                     continue
-                out[name] = _Counted(name)
+                out[name] = _Counted(_named_place(name))
+            out[name].items += items
+            within = (*name[:-1], f"{name[-1] if name else ''}[]")
             for row in rows:
                 out[name].add(row)
-                for key, value in row.items():
-                    if isinstance(value, (dict, list)):
-                        stack.append((_under(f"{name}[]", key), value, depth + 1))
-    return [one for one in out.values() if one.count > 1]
+                stack += [
+                    ((*within, str(key)), value)
+                    for key, value in row.items()
+                    if isinstance(value, (dict, list))
+                ]
+    names = Counter(one.at for one in out.values())
+    # Of two places written alike a reader could not tell which is meant.
+    return [one for one in out.values() if one.count > 1 and names[one.at] == 1]
+
+
+def _named_place(path: tuple[str, ...]) -> str:
+    at = ""
+    for key in path:
+        at = _under(at, key)
+    return at
 
 
 # ---------------------------------------------------------------------------
@@ -434,17 +464,23 @@ def _lists_of(data: Any) -> list[_Counted]:
 
 _SPACE = re.compile(r"\s+")
 _NUMBER_IN_LIST = re.compile(r"\[\d+\]")
-_QUOTE_MARK = re.compile(r"\\*[\"'`]")
+# From the first backslash of a run only, or a long run is read anew from each.
+_WRITTEN_OUT = re.compile(r"(?<!\\)\\+u([0-9a-f]{4})")
+_QUOTE_MARK = re.compile(r"(?<!\\)\\*[\"'`]")
 _SLASHES = re.compile(r"[\\/]+")
+_DOT = re.compile(r"[\[({](?:\.|dot)[\])}]")
+_AT = re.compile(r"[\[({](?:@|at)[\])}]")
+_COLON = re.compile(r"\[(://|:/|:|/)\]")
+_SCHEME = re.compile(r"\bhxxp(?=s?:)|\bfxp(?=s?:)")
 
 
 def _told(text: str) -> str:
     """``text`` as names are looked for in it: refanged, on one line, in lower case, however its
     path separators and its quotes are written and escaped."""
-    low = text.lower()
-    for written, value in (("[.]", "."), ("[@]", "@"), ("[:]", ":"), ("hxxp", "http")):
-        low = low.replace(written, value)
-    return _SPACE.sub(" ", _SLASHES.sub("/", _QUOTE_MARK.sub("'", low)))
+    low = _WRITTEN_OUT.sub(lambda match: chr(int(match.group(1), 16)), text.lower())
+    low = _COLON.sub(r"\1", _AT.sub("@", _DOT.sub(".", low)))
+    low = _SCHEME.sub(lambda match: "http" if match.group() == "hxxp" else "ftp", low)
+    return _SPACE.sub(" ", _SLASHES.sub("/", _QUOTE_MARK.sub("'", low))).strip()
 
 
 def _row_told(row: Row) -> str:
@@ -452,39 +488,117 @@ def _row_told(row: Row) -> str:
     return _told(f"{_NUMBER_IN_LIST.sub('', row.at)} {row.text}")
 
 
+def _texts_of(data: Any) -> Iterator[str]:
+    """Every key and every value of an answer as it reads, in order, those of an object or a list
+    a text writes as well."""
+    stack = [data]
+    while stack:
+        node = stack.pop()
+        if isinstance(node, str) and (read := _parsed(node)) is not None:
+            node = read
+        if isinstance(node, dict):
+            for key, value in reversed(node.items()):
+                stack += [value, _Key(key)]
+        elif isinstance(node, list):
+            stack.extend(reversed(node))
+        else:
+            yield str(node) if isinstance(node, (str, _Key)) else _dumped(node)
+
+
+class _Key:
+    """A key of an object, whose text is never read as an object."""
+
+    def __init__(self, text: Any) -> None:
+        self.text = str(text)
+
+    def __str__(self) -> str:
+        return self.text
+
+
 # A figure with decimals or a sign, and plain words joined ("run-key").
 _NO_NAME = re.compile(r"[^\w.]*\d*(?:[.,-]\d*)?[^\w.]*|[a-z]{3,}(?:-[a-z]{3,})+")
+# A number with its unit.
+_MEASURE = re.compile(r"\d[\d,.]*-[a-z]+")
+# What a statement shortened, or wrote for a whole kind of names.
+_SHORTENED = re.compile(r"\.\.|…|[*<>]|[_.-]$")
 
 
 @dataclass(frozen=True)
 class _Name:
-    """A name or a value of a statement, as written and as it is looked for."""
+    """A name or a value of a statement as written, and the ways it is looked for: ``found`` as
+    it is written, ``other`` for a number in another base or without its mark, ``unsure`` where
+    the text can be read in two ways, ``within`` anywhere."""
 
     written: str
-    pattern: re.Pattern[str]
+    found: re.Pattern[str]
+    within: re.Pattern[str]
+    unsure: re.Pattern[str]
+    other: re.Pattern[str] | None = None
 
     @classmethod
     def of(cls, written: str) -> _Name | None:
         """``None`` for what is no name: a number in words, of one or two digits, or with
-        decimals, which an entry may round otherwise."""
+        decimals, which an entry may round otherwise; a number with its unit ("4,096-byte");
+        and a name the statement shortened."""
         number = _as_number(written)
         told = _told(written).strip(" '=")
         if number is None:
             told = told.removesuffix("'s")
             if not 2 <= len(told) <= _NAME_CHARS or _NO_NAME.fullmatch(told):
                 return None
-            begin = r"(?<!\d)" if told[0].isdigit() else ""
-            end = r"(?!\d)" if told[-1].isdigit() else ""
-            return cls(written, re.compile(f"{begin}{re.escape(told)}{end}"))
+            if _SHORTENED.search(told) or _MEASURE.fullmatch(told):
+                return None
+            text = re.escape(told)
+            # A host or a file's name goes on over a point and a hyphen.
+            dotted = "." in told or told[0].isdigit()
+            begin = r"(?<![\w.-])" if dotted else r"(?<!\w)"
+            end = r"(?!\w|[.-]\w)" if dotted else r"(?!\w)"
+            begin, end = begin if told[0].isalnum() else "", end if told[-1].isalnum() else ""
+            return cls(
+                written,
+                re.compile(f"{begin}{text}{end}"),
+                re.compile(text),
+                # "\\n" before it: a line break, or a folder that begins with the letter.
+                re.compile(rf"(?<=/[nrt]){text}{end}"),
+            )
         if not written[0].isdigit() or len(written) < 3 or number.bit_length() > 64:
             return None
-        # A number is found in either base, an address also as a name bears it ("sub_00401c68").
-        forms = [rf"(?<!\d){form}(?!\d)" for form in dict.fromkeys((str(number), f"{number:,}"))]
-        forms.append(rf"0x0*{number:x}(?![0-9a-f])")
+        plain, after = r"(?<![\w.,+<>~-])", r"(?!\w|\.\d|,\d)"
+        digits = rf"(?:{number}|{number:,})"
+        based = rf"(?<!\w)0x0*{number:x}(?![0-9a-f])"
         if told.startswith("0x"):
-            zeros = "0*" if number > 0xFFFFF else "0+"
-            forms.append(rf"(?:_0*|(?<![0-9a-f]){zeros}){number:x}(?![0-9a-f])")
-        return cls(written, re.compile("|".join(forms)))
+            # A name ends in an address ("sub_401000"), a small number after "_" is its count.
+            bare = rf"(?:(?<!\w)0*{number:x}h?{f'|_0*{number:x}' if number > 0xFFF else ''})(?!\w)"
+            found, other = based, rf"{bare}|{plain}{digits}{after}"
+        else:
+            found, other = f"{plain}{digits}{after}", based
+        return cls(
+            written,
+            re.compile(found),
+            re.compile(re.escape(told)),
+            # Beside a comma or a sign: a part of a figure, or an item of a list.
+            re.compile(rf"(?!{plain}{digits}{after})(?<![\w.]){digits}(?!\w|\.\d)"),
+            re.compile(other),
+        )
+
+    def stands(self, text: str) -> str:
+        """How the name stands in ``text`` (:func:`_told`), in words, "" where that cannot be
+        said for certain."""
+        if self.found.search(text):
+            return "found"
+        if self.unsure.search(text):
+            return ""
+        if self.other is not None and (match := self.other.search(text)) is not None:
+            begin = match.start()
+            while begin and match.end() - begin < _NAME_CHARS and _WORD_SIGN.match(text[begin - 1]):
+                begin -= 1
+            return f"only as {_quoted(text[begin : match.end()])}"
+        if self.within.search(text):
+            return "only inside a longer name or number"
+        return "in no row"
+
+
+_WORD_SIGN = re.compile(r"\w")
 
 
 @dataclass(frozen=True)
@@ -503,7 +617,7 @@ class _Asked:
         found: dict[str, _Name] = {}
         for value in values:
             if (name := _Name.of(value)) is not None:
-                found.setdefault(name.pattern.pattern, name)
+                found.setdefault(name.found.pattern, name)
         names = list(found.values())
         numbers = frozenset(n for value in values if (n := _as_number(value)) is not None)
         return cls(words, tuple(names[:_NAMES_MOST]), numbers, max(0, len(names) - _NAMES_MOST))
@@ -519,6 +633,20 @@ class _Read:
     last: int
     # Whether the entry was read to its end (:data:`_READ_CHARS`).
     to_its_end: bool
+
+
+def _lines_with(pattern: re.Pattern[str], text: str, first: int) -> tuple[int, ...]:
+    """The first :data:`_NAME_ROWS` lines of ``text`` that hold ``pattern``, counted from
+    ``first``."""
+    held: list[int] = []
+    row, end = first, 0
+    while len(held) < _NAME_ROWS and (match := pattern.search(text, end)) is not None:
+        row += text.count("\n", end, match.start())
+        held.append(row)
+        if (end := text.find("\n", match.end()) + 1) == 0:
+            break
+        row += 1
+    return tuple(held)
 
 
 def _covered(holds: dict[int, int], weights: list[float]) -> list[int]:
@@ -710,13 +838,12 @@ class RunRows:
     # The texts quoted for a reader so far, by entry and by row.
     _quotes: dict[str | int, str] = field(default_factory=dict, repr=False)
     # The lists of the entries shown in part, counted, and the entries as names are looked for
-    # in them: a line for each row, and the whole text.
+    # in them: a line for each row, and one for each key and value of the answer.
     _lists: dict[str, list[_Counted]] = field(default_factory=dict, repr=False)
     _folded: dict[str, tuple[str, str]] = field(default_factory=dict, repr=False)
     _folded_chars: int = field(default=0, repr=False)
-    # For an entry and a name how many rows hold it, -1 where only the text does, and the first
-    # :data:`_NAME_ROWS` of them.
-    _places: dict[tuple[str, str], tuple[int, tuple[int, ...]]] = field(
+    # For an entry and a name how it stands there, and the rows that hold it.
+    _places: dict[tuple[str, str], tuple[str, tuple[int, ...]]] = field(
         default_factory=dict, repr=False
     )
 
@@ -953,7 +1080,8 @@ class RunRows:
     # -- what is said of a whole entry -------------------------------------
 
     def _fold(self, key: str) -> tuple[str, str]:
-        """An entry as names are looked for in it: its rows, a line each, and its whole text."""
+        """An entry as names are looked for in it: its rows, a line each, and the keys and values
+        of all it answered, a line each, so no escape and no end of a row stands in a name."""
         if key not in self._folded:
             read = self._read[key]
             if self._folded_chars > _FOLDED_KEPT:
@@ -961,31 +1089,27 @@ class RunRows:
                 self._folded_chars = 0
             self._folded_chars += 2 * len(read.text)
             rows = map(_row_told, self._rows[read.first : read.last])
-            self._folded[key] = ("\n".join(rows), _told(read.text))
+            entry = self.entries.entries.get(key)
+            output = str(getattr(entry, "output", "") or "")
+            data = _parsed(output) if output else _answer(entry)
+            beside = (getattr(entry, name, "") or "" for name in ("error", "embedded_text"))
+            texts = [*_texts_of(output if data is None else data), *map(str, beside)]
+            self._folded[key] = ("\n".join(rows), "\n".join(map(_told, texts)))
         return self._folded[key]
 
-    def _rows_holding(self, key: str, name: _Name) -> tuple[int, tuple[int, ...]]:
-        """How many rows of an entry hold ``name``, and the first of them; -1 where its text does
-        and no row: written across the end of a row, or in a key too long for a row's place."""
-        at = (key, name.pattern.pattern)
+    def _stands(self, key: str, name: _Name) -> tuple[str, tuple[int, ...]]:
+        """How ``name`` stands in an entry (:meth:`_Name.stands`), and the first
+        :data:`_NAME_ROWS` rows that hold it, as written or else in any way."""
+        at = (key, name.found.pattern)
         if at not in self._places:
             if len(self._places) >= _PLACES_KEPT:
                 self._places.clear()
             rows, text = self._fold(key)
-            count = end = 0
-            row = self._read[key].first
-            held: list[int] = []
-            while end >= 0 and (match := name.pattern.search(rows, end)) is not None:
-                count += 1
-                if len(held) < _NAME_ROWS:
-                    row += rows.count("\n", end, match.start())
-                    held.append(row)
-                    row += 1
-                end = rows.find("\n", match.end()) + 1 or -1
-            self._places[at] = (
-                count or (-1 if name.pattern.search(text) else 0),
-                tuple(held),
-            )
+            first = self._read[key].first
+            held = _lines_with(name.found, rows, first) or _lines_with(name.within, rows, first)
+            if not held and name.other is not None:
+                held = _lines_with(name.other, rows, first)
+            self._places[at] = (name.stands(text), held)
         return self._places[at]
 
     def _naming(self, key: str, names: Iterable[_Name], covering: Sequence[int]) -> list[int]:
@@ -994,31 +1118,29 @@ class RunRows:
         place = {row: n for n, row in enumerate(covering)}
         out: list[int] = []
         for name in names:
-            _count, held = self._rows_holding(key, name)
+            _how, held = self._stands(key, name)
             if held and not set(held) & set(out):
                 out.append(min(held, key=lambda row: (place.get(row, len(place)), row)))
         return out
 
     def _part(self, key: str) -> str:
-        """How much of an entry can be read here, in words."""
-        if not self._read[key].to_its_end:
-            return "the part read of the entry"
+        """How much of an entry there is to read, in words."""
         if getattr(self.entries.entries.get(key), "truncated", False):
             return "the stored part of the entry, which was cut"
         return "the whole entry"
 
     def _searched(self, key: str, asked: _Asked) -> list[str]:
-        """The line that says which names of a statement stand in no row of an entry, and in how
-        many the others."""
+        """The line that says which names of a statement stand in an entry as written, and which
+        in no row of it. A name of which neither is certain is not in it."""
         said: list[str] = []
         for name in asked.names:
-            count, _rows = self._rows_holding(key, name)
-            where = f"in {count} row{'s' if count > 1 else ''}" if count > 0 else "in no row"
-            said.append(f"{_quoted(name.written)} {'in its text' if count < 0 else where}")
+            how, _rows = self._stands(key, name)
+            if how:
+                said.append(f"{_quoted(name.written)} {how}")
         if not said:
             return []
         more = f"; {asked.left} further names not searched" if asked.left else ""
-        return [f"searched by the platform through {self._part(key)}: {'; '.join(said)}{more}"]
+        return [f"{SEARCHED_BY} through {self._part(key)}: {'; '.join(said)}{more}"]
 
     def _totals(self, key: str, asked: _Asked) -> list[str]:
         """The totals of an entry's lists of objects, a line for each list: those of the fields
@@ -1048,11 +1170,13 @@ class RunRows:
         for number, fields in lines.items():
             one = self._lists[key][number]
             of = f" of {_quoted(one.at)}" if one.at else ""
+            all_of = f"all {one.count} objects"
+            if one.items > one.count:
+                all_of += f" among the {one.items} items"
             left = len(one.repeating()) - len(fields)
             more = f"; and {left} further field{'s' if left > 1 else ''}" if left else ""
             out.append(
-                f"counted by the platform over {self._part(key)}, all {one.count} rows{of}: "
-                f"{'; '.join(fields)}{more}"
+                f"{COUNTED_BY} over {self._part(key)}, {all_of}{of}: {'; '.join(fields)}{more}"
             )
         return out
 
@@ -1060,7 +1184,7 @@ class RunRows:
         return sum(self._weight(word) for word in sorted(self._words.of(text) & asked.words))
 
     def _field(self, one: _Counted, name: str, asked: _Asked) -> str:
-        """A field's values with their rows, those the statement speaks of first."""
+        """A field's values with the objects that hold them, those the statement speaks of first."""
         counts = one.fields[name] or Counter()
         order = sorted(counts, key=lambda v: (-self._spoken_of(v, asked), -counts[v], v))
         said: list[str] = []
@@ -1074,8 +1198,14 @@ class RunRows:
                 said.append(f"{left} further value{'s' if left > 1 else ''}")
                 break
             said.append(shown)
-        if (none := one.count - one.stated[name]) > 0:
-            said.append(f"not stated in {none}")
+        empty, other = one.empty[name], one.other[name]
+        for how, count in (
+            ("empty", empty),
+            ("other values", other),
+            ("not stated", one.count - one.stated[name] - empty - other),
+        ):
+            if count > 0:
+                said.append(f"{how} in {count}")
         return f"{_quoted(name)}: {', '.join(said)}"
 
     def _holding_names(
@@ -1085,15 +1215,20 @@ class RunRows:
         shown = list(shown)
         out: list[int] = []
         for name in asked.names:
-            if any(self._rows_holding(key, name)[0] for key in shown):
+            stands = {self._stands(key, name)[0] for key in shown}
+            if "found" in stands:
                 continue
             words = self._words.asked(name.written)
             held = min((self._rows_with(word) for word in sorted(words)), key=len, default=())
             rows = [row for row in held if row in near and self._of[row] not in shown]
-            for row in heapq.nsmallest(_NAME_ROWS, rows, key=lambda row: (-near[row], row)):
-                if name.pattern.search(_row_told(self._rows[row])):
-                    out.append(row)
-                    break
+            nearest = heapq.nsmallest(_NAME_ROWS, rows, key=lambda row: (-near[row], row))
+            texts = {row: _row_told(self._rows[row]) for row in nearest}
+            # Inside a longer name only where the entries shown do not hold it so either.
+            for pattern in (name.found, name.within)[: 1 if stands - {"in no row"} else 2]:
+                if (row := next((r for r in nearest if pattern.search(texts[r])), None)) is None:
+                    continue
+                out.append(row)
+                break
         return out
 
     def _key(self, one: str) -> str | None:

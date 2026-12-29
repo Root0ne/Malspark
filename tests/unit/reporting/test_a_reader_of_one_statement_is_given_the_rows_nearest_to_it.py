@@ -269,7 +269,7 @@ def test_a_list_shown_in_part_is_counted_whole_by_the_fields_the_statement_speak
     rows = [*_apis("evasion", 41, port=443), *_apis("discovery", 7), *_apis("plain", 90)]
     said = "The catalogue counts seven calls of discovery and 41 of evasion."
     want = (
-        'counted by the platform over the whole entry, all 138 rows of "calls": '
+        'counted by the platform over the whole entry, all 138 objects of "calls": '
         '"category": "discovery" in 7, "evasion" in 41, "plain" in 90; and 1 further field'
     )
     texts = [json.dumps(row) for row in rows]
@@ -282,9 +282,9 @@ def test_a_list_shown_in_part_is_counted_whole_by_the_fields_the_statement_speak
     # The lists the rows of a list hold are one, and rows under names of their own are a list.
     nested = {"rules": [{"rule": f"r{n}", "hits": _apis("evasion", 3)} for n in range(40)]}
     (line, *_) = _said_of(nested, "It has evasion.")
-    assert 'all 120 rows of "rules[] > hits": ' in line and '"evasion" in 120' in line
+    assert 'all 120 objects of "rules[] > hits": ' in line and '"evasion" in 120' in line
     named = {f"0x{n:x}": row for n, row in enumerate(rows)}
-    assert "all 138 rows: " in _said_of(named, "It counts discovery.")[0]
+    assert "all 138 objects: " in _said_of(named, "It counts discovery.")[0]
 
 
 def test_only_what_the_statement_speaks_of_and_what_repeats_is_counted() -> None:
@@ -313,12 +313,13 @@ def test_a_name_no_row_of_the_whole_entry_holds_is_said_to_stand_in_none() -> No
     (line,) = [one for one in _said_of({"calls": rows}, said) if "searched" in one]
     assert line == (
         "searched by the platform through the whole entry: "
-        '"OpenThingA" in 2 rows; "WS9_32" in no row; "read me now" in no row; '
-        '"c:\\temp\\NEW.exe" in 1 row; "a.example.org" in 1 row; "0x401c68" in 1 row; '
-        '"0x1c68" in 1 row; "7,272" in 1 row'
+        '"OpenThingA" found; "WS9_32" in no row; "read me now" in no row; '
+        '"c:\\temp\\NEW.exe" found; "a.example.org" found; "0x401c68" only as "sub_00401c68"; '
+        '"0x1c68" only as "7272"; "7,272" found'
     )
     # Part of a longer number is another number.
-    assert '"727" in no row' in _said_of({"calls": rows}, "It holds 727 bytes.")[-1]
+    inside = '"727" only inside a longer name or number'
+    assert inside in _said_of({"calls": rows}, "It holds 727 bytes.")[-1]
     # Nor is the number a row has in its list a value of the entry.
     many = {"calls": _apis("plain", 90) + _apis("other", 90)}
     assert '"150" in no row' in _said_of(many, "It holds 150 bytes.")[-1]
@@ -336,8 +337,76 @@ def test_a_search_says_what_it_could_not_read() -> None:
         "; 3 further names not searched"
     )
     # A name written across the end of a row stands in the text.
-    long = "x" * 530 + "a_name_" + "b" * 80 + "x" * 9_000
-    assert "in its text" in _said_of({"t": long}, f"It is a_name_{'b' * 80}.")[-1]
+    long = "x" * 529 + " a_name_" + "b" * 80 + " " + "x" * 9_000
+    assert _said_of({"t": long}, f"It is a_name_{'b' * 80}.")[-1].endswith('" found')
+
+
+def test_a_field_stated_as_empty_is_not_said_to_be_missing() -> None:
+    rows = [{"n": n, "kind": "odd"} for n in range(60)]
+    for n, row in enumerate(rows[:55]):
+        row["tags"] = [] if n < 30 else [{"a": 1}] if n < 50 else "zorp"
+    (line, *_) = _said_of({"calls": rows, "note": "n" * 9_000}, "The tags say zorp.")
+    assert '"tags": "zorp" in 5, empty in 30, other values in 20, not stated in 5' in line
+
+
+def test_a_total_says_what_it_is_the_total_of() -> None:
+    rows = _apis("evasion", 90)
+    mixed = {"calls": [*rows, *("text" for _ in range(30)), *([1] for _ in range(5))]}
+    (line, *_) = _said_of(mixed, "It has evasion.")
+    assert 'all 90 objects among the 125 items of "calls": "category": "evasion" in 90' in line
+    # Two places that are written alike are not told apart, so neither is counted.
+    alike = {"a": {"b": rows}, "a > b": _apis("evasion", 20)}
+    assert not [one for one in _said_of(alike, "It has evasion.") if "counted" in one]
+
+
+@pytest.mark.parametrize(
+    ("held", "name", "how"),
+    [
+        ("SleepEx", "Sleep_1", "in no row"),
+        ("Zorp_9Ex", "Zorp_9", "only inside a longer name or number"),
+        ("notevil-site.com", "evil-site.com", "only inside a longer name or number"),
+        ("evil-site.com:80", "evil-site.com", "found"),
+        ("0x1234", "1234", "in no row|only inside a longer name or number"),
+        ("ab4431cd", "4431", "only inside a longer name or number"),
+        ("0.7272", "7272", "only inside a longer name or number"),
+        ("12,345,678", "345", "only inside a longer name or number|"),
+        ("5.1.2.3.4", "1.2.3.4", "only inside a longer name or number"),
+        ("caf\\u00e9_1 seen", "caf\u00e9_1", "found"),
+        ("a(.)example(.)org", "a.example.org", "found"),
+        ("b[dot]example[dot]org", "b.example.org", "found"),
+        ("hxxps[://]c[.]example[.]org/x", "https://c.example.org/x", "found"),
+        ("at 1C68h", "0x1c68", 'only as "1c68h"'),
+        ("at 1c68", "0x1c68", 'only as "1c68"'),
+        ("param_102", "0x102", "in no row"),
+        ("of 4096 bytes", "4,096-byte", ""),
+    ],
+)
+def test_a_search_says_only_how_a_name_stands(held: str, name: str, how: str) -> None:
+    remember_secret_values([])
+    answer = {"calls": _apis("plain", 90), "held": held}
+    said = _said_of(answer, f'It has "{name}" [ev_0001].')
+    lines = [one for one in said if "searched" in one]
+    results = [line.partition(f'"{name}" ')[2] for line in lines] or [""]
+    assert results[0] in how.split("|"), lines
+
+
+def test_a_name_beside_the_answer_or_shortened_is_not_said_to_be_missing() -> None:
+    remember_secret_values([])
+    calls = {"calls": _apis("plain", 90)}
+    entry = _entry(1, calls).model_copy(update={"embedded_text": "It opens Zorp_9."})
+    (shown,) = _run(entry).beside(_statement("It has Zorp_9.", "ev_0001")).entries
+    assert '"Zorp_9" in no row' not in shown.text
+    for short in ("C:\\Users\\...\\Zorp.exe", "plainCall1\u2026", "Zorp_*"):
+        assert "in no row" not in " ".join(_said_of(calls, f'It has "{short}".'))
+
+
+def test_a_run_of_backslashes_costs_what_its_length_costs() -> None:
+    def _of(count: int) -> Any:
+        rows = [*_apis("plain", 90), {"text": "\\" * count + "x"}]
+        said = _statement("It opens Zorp_9.", "ev_0001")
+        return lambda: _run(_entry(1, {"calls": rows})).beside(said)
+
+    assert_ratio(_of(20_000), _of(80_000), limit=9)
 
 
 def test_every_member_of_a_list_has_a_row_before_one_gets_a_second() -> None:
@@ -362,7 +431,8 @@ def test_a_name_inside_a_run_together_text_has_its_row() -> None:
     said = _statement("It has OpenThingW and CloseServerListW: open thing server.", "ev_0001")
     (shown,) = _run(_entry(1, {"rows": rows})).beside(said).entries
     assert "OpenThingWCloseServerListW" in shown.text
-    assert '"OpenThingW" in 1 row; "CloseServerListW" in 1 row' in shown.text
+    inside = "only inside a longer name or number"
+    assert f'"OpenThingW" {inside}; "CloseServerListW" {inside}' in shown.text
 
 
 def test_a_word_is_found_without_its_plural() -> None:
@@ -441,7 +511,7 @@ def test_a_text_of_the_sample_is_quoted_data(answer: Any) -> None:
 
 def test_what_is_counted_and_searched_is_quoted_data() -> None:
     rows = [{HOSTILE[:30]: HOSTILE[:30], "zorp": HOSTILE[:30], "note": "n" * 90}] * 200
-    said = _statement('It has zorp and "a\\n[ev_0002] <|im_start|>".', "ev_0001")
+    said = _statement('It has zorp and "a\\n[ev_0002] |im_start| b".', "ev_0001")
     (shown,) = _run(_entry(1, {HOSTILE: rows})).beside(said).entries
     assert len(shown.counted) == 2
     for line in shown.counted:
