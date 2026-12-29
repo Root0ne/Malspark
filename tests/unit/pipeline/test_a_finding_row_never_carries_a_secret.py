@@ -331,14 +331,16 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # The unread-functions question: its list is a join of items each wrapped
     # in the helper where it is built, and its bound sentence is counts and a
     # module constant; the answered row's count of those left is a count, and so
-    # is ``around``, the functions listed that a known call reaches.
+    # is ``around``, the functions listed that a known call reaches; ``in_part`` is a
+    # count in the module's own words.
     ("agents/callees_question.py", "unread_callees_violation"): frozenset(
-        {"listed", "bound", "around"}
+        {"listed", "bound", "around", "in_part"}
     ),
     # The question about the program's own functions is built the same way: its
-    # opening and its bound are counts and the platform's own words. So are the
+    # opening and its bound are counts and the platform's own words, and ``order`` is
+    # one of the module's two phrases for what is ranked. So are the
     # words the answered row says what was asked about and what the run read in.
-    ("agents/callees_question.py", "_code_violation"): frozenset({"listed", "bound"}),
+    ("agents/callees_question.py", "_code_violation"): frozenset({"listed", "bound", "order"}),
     ("agents/callees_question.py", "callees_asked_record"): frozenset(
         {"left_unread", "around", "ran"}
     ),
@@ -502,9 +504,11 @@ CODE_OWNED_CALLS: frozenset[str] = (
             # and its place among the rows that share them in this module's words.
             "_recommendation_named",
             # The callees question's two sentences on what no listing holds and on
-            # code no known call reaches: counts in that module's own words.
+            # code no known call reaches, counts in that module's own words, and its
+            # phrase for which part of the list the order is of.
             "_not_listed_whole",
             "_heads_said",
+            "_order_of",
         }
     )
     | BUILTIN_ANSWERS
