@@ -116,7 +116,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.publish_parts import PublishAnswer, refused, told_whole
 from malspark.reporting.stated_host_values import ANALYSIS_SOURCE as ANALYSIS_STATED_SOURCE
-from malspark.reporting.stated_host_values import listed_only
+from malspark.reporting.stated_host_values import SETTING_REASON, listed_only
 from malspark.reporting.technique_evidence import (
     evidence_note,
     technique_evidence_ids,
@@ -2819,18 +2819,27 @@ def email_is_publishable(value: Any) -> bool:
 HOST_TEST_FOUND = "the publish rule found that {reason}"
 
 
+def is_a_mailbox(value: Any) -> bool:
+    """Whether a value is written as one mailbox, whatever its host is."""
+    text = str(value or "").strip()
+    local = text.rsplit("@", 1)[0]
+    return (
+        _EMAIL_RE.match(text) is not None
+        and not local.startswith(".")
+        and not local.endswith(".")
+        and ".." not in local
+    )
+
+
 def email_failure(value: Any) -> str:
     """Why this literal is no mailbox that could exist, ``""`` when it is one.
 
     The syntax is asked first, and only a mailbox it passes is asked the host
     test of its domain part (:func:`host_failure`).
     """
-    text = str(value or "").strip()
-    match = _EMAIL_RE.match(text)
-    local = text.rsplit("@", 1)[0]
-    if match is None or local.startswith(".") or local.endswith(".") or ".." in local:
+    if not is_a_mailbox(value):
         return "it is not a mailbox by its syntax"
-    reason = host_failure(match.group(1))
+    reason = host_failure(str(value).strip().rpartition("@")[2])
     return f"its domain part fails the host test: {reason}" if reason else ""
 
 
@@ -7400,10 +7409,9 @@ def _evidence_answer(
             f"{TENANT_NAME_IN_A_URL} ({in_published_url})", mentioned_by, listed_by
         )
     if not from_strings and kind in REGISTRY_KINDS and catalogue_registry_reason(kind, text):
-        return refused(
-            catalogue_registry_reason(kind, text),
-            facts=(DATA_ALONE_IS_THE_SAMPLE_S,) if kind == "registry_value" else (),
-        )
+        why = catalogue_registry_reason(kind, text)
+        every_host_s = kind == "registry_value" and why != SETTING_REASON
+        return refused(why, facts=(DATA_ALONE_IS_THE_SAMPLE_S,) if every_host_s else ())
     if unattributed and kind in ASKED_HOST_KINDS:
         return refused(unattributed, untold)
     if unattributed and kind in CAPTURE_KINDS:

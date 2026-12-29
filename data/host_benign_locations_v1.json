@@ -789,8 +789,6 @@
       "system\\currentcontrolset\\control",
       "system\\currentcontrolset\\control\\session manager",
       "system\\currentcontrolset\\control\\computername\\computername",
-      "system\\controlset001",
-      "system\\controlset001\\services",
       "hardware\\description\\system\\centralprocessor\\0",
       "software\\microsoft\\windows\\currentversion\\explorer\\advanced",
       "software\\microsoft\\windows\\currentversion\\policies\\system",
@@ -823,8 +821,34 @@
       "software\\microsoft\\windows\\currentversion\\internet settings\\proxyenable"
     ]
   },
+  "settings_keys": {
+    "criterion": "A key Windows keeps settings of its own in, each a value whose name Windows defines, without its hive. A value right under it is refused as an indicator by its name: the write may be the sample's, the name is Windows' own. A key whose value names the writer chooses (a Run key, a list of exclusions, a program's own key) is not one, and a key below a listed one is not refused for it.",
+    "source": "Microsoft's documentation of the settings under each key: the Control Panel settings of a user, the Explorer, Policies and Internet Settings keys, Winlogon, the Control keys of the local security authority, the session manager, the file system and the terminal server, Windows Defender's settings and policies, and the Windows Script Host settings.",
+    "entries": [
+      "control panel\\colors",
+      "control panel\\desktop",
+      "control panel\\international",
+      "control panel\\keyboard",
+      "control panel\\mouse",
+      "software\\microsoft\\windows\\currentversion\\explorer\\advanced",
+      "software\\microsoft\\windows\\currentversion\\explorer\\shell folders",
+      "software\\microsoft\\windows\\currentversion\\explorer\\user shell folders",
+      "software\\microsoft\\windows\\currentversion\\internet settings",
+      "software\\microsoft\\windows\\currentversion\\policies\\explorer",
+      "software\\microsoft\\windows\\currentversion\\policies\\system",
+      "software\\microsoft\\windows nt\\currentversion\\winlogon",
+      "software\\microsoft\\windows script host\\settings",
+      "software\\microsoft\\windows defender\\real-time protection",
+      "software\\policies\\microsoft\\windows defender",
+      "software\\policies\\microsoft\\windows defender\\real-time protection",
+      "system\\currentcontrolset\\control\\filesystem",
+      "system\\currentcontrolset\\control\\lsa",
+      "system\\currentcontrolset\\control\\session manager",
+      "system\\currentcontrolset\\control\\terminal server"
+    ]
+  },
   "service_settings_subkeys": {
-    "criterion": "The name Windows gives a subkey it keeps a service's settings in, directly under the service's own key. A key of this name exactly one level below the key of a service in 'windows_services' (under either Services key of 'registry_keys') is refused for both registry kinds; a key or value below it, a value right under the service's key, such a subkey of a service not listed and a subkey of another name are not.",
+    "criterion": "The name Windows gives a subkey it keeps a service's settings in, directly under the service's own key. A key of this name exactly one level below the key of a service in 'windows_services' (under the Services key of 'registry_keys') is refused for both registry kinds, and a value right under it as a value under 'settings_keys' is; a key below it, a value right under the service's key, such a subkey of a service not listed and a subkey of another name are not.",
     "source": "The Services registry tree of a clean installation as Microsoft documents it: the Parameters subkey a service's own settings are kept in, which 'registry_keys' already holds for the TCP/IP service.",
     "entries": [
       "Parameters"

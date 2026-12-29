@@ -343,7 +343,7 @@ class TestOneDecision:
         calls: list[dict[str, Any]] = []
 
         def _nothing(
-            selections: dict[str, Any], asked: Any = None
+            selections: dict[str, Any], asked: Any = None, values_named: Any = ()
         ) -> tuple[dict[str, Any], list[tuple[str, str]]]:
             calls.append(selections)
             return {}, []

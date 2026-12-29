@@ -36,7 +36,8 @@ one of these holds:
   ``{0}``) is a pattern the code fills in, which no log records whole.
 * **Not every host's.** Not a path made only of drives, names Windows gives
   its own folders and a profile name, a file Windows ships, a key or value
-  every installation has, a service's settings subkey, Windows' own service,
+  every installation has, a value under a key Windows keeps its own settings in,
+  a service's settings subkey, Windows' own service,
   pipe or stream, an object namespace or a word of a task definition
   (``data/host_benign_locations_v1.json``, declared data about Windows itself,
   each list with its criterion), and not the sample as the sandbox holds it (a
@@ -78,6 +79,7 @@ from malspark.reporting.dedupe import (
     registry_command_write,
     registry_operands,
     registry_record,
+    selected_control_set,
 )
 
 DEFAULT_KINDS = "data/host_identifier_kinds_v1.json"
@@ -208,6 +210,8 @@ class Catalogue:
     windows_pipes: frozenset[str]
     registry_keys: frozenset[str]
     registry_values: frozenset[str]
+    # The keys whose values are settings Windows names.
+    settings_keys: frozenset[str]
     # The names Windows gives the subkeys it keeps a service's settings in.
     service_settings_subkeys: frozenset[str]
     submission_roots: frozenset[str]
@@ -258,6 +262,7 @@ def benign_catalogue(path: str = DEFAULT_CATALOGUE) -> Catalogue:
         windows_pipes=_set("windows_pipes"),
         registry_keys=_set("registry_keys"),
         registry_values=_set("registry_values"),
+        settings_keys=_set("settings_keys"),
         service_settings_subkeys=_set("service_settings_subkeys"),
         submission_roots=_set("submission_roots"),
         task_definition_words=_set("task_definition_words"),
@@ -502,7 +507,8 @@ def _sample_name(report: Any) -> str:
 
 
 def _hiveless(value: str) -> str:
-    """A key as the catalogue writes one: no hive, lower case, no 32-bit redirection.
+    """A key as the catalogue writes one: no hive, lower case, no 32-bit redirection,
+    the selected control set.
 
     Windows keeps a 32-bit program's ``Software\\X`` in ``Software\\Wow6432Node\\X``,
     so a key below that component is the key without it.
@@ -542,6 +548,13 @@ SHIPPED_SUBKEY_REASON = {
     "contains": f"{SERVICE_SUBKEY_REASON}, holds it",
     "": f"it is {SERVICE_SUBKEY_REASON}",
 }
+# Why a value is refused that stands right under a key whose value names Windows
+# defines: the catalogue's ``settings_keys`` and a service's settings subkey. True
+# of the key alone: the catalogue does not list the names.
+SETTING_REASON = (
+    "a value under a key Windows keeps its own settings in, so its name alone says nothing "
+    "of the sample"
+)
 # Why a path is every host's whose every component the catalogue reads by its
 # name (:func:`_all_known`): a drive, a name Windows gives one of its own
 # folders (a known folder, a folder of the system chain, its environment form,
@@ -571,9 +584,10 @@ def benign_reason(
     a key or value every installation has (a key under the Services key named
     after a Windows service among them), and a key exactly one level below
     such a service's key named as the catalogue's ``service_settings_subkeys``
-    (:data:`SERVICE_SUBKEY_REASON`; a key or value below it is not one), for a
-    registry key or value; an object namespace, a word of a task definition,
-    and Windows' own stream, service or pipe for a name; a path every
+    (:data:`SERVICE_SUBKEY_REASON`; a key below it is not one), for a
+    registry key or value; for a value alone, one right under a key Windows
+    keeps its own settings in (:data:`SETTING_REASON`); an object namespace,
+    a word of a task definition, and Windows' own stream, service or pipe for a name; a path every
     component of which is a name the catalogue reads (:data:`KNOWN_NAMES_REASON`),
     or a program Windows ships written bare or in its system folders, for a
     folder, a file path or a file name, each read past what opens it and no log
@@ -588,10 +602,14 @@ def benign_reason(
         parent, _, last = key.rpartition("\\")
         if key in catalogue.registry_keys or key in catalogue.registry_values:
             return "a registry key or value every Windows installation has"
-        if parent in _SERVICES_KEYS and last in catalogue.windows_services:
+        if parent == _SERVICES_KEY and last in catalogue.windows_services:
             return SERVICE_KEY_REASON
         if _a_service_settings_subkey(key, catalogue):
             return SERVICE_SUBKEY_REASON
+        if kind.table_kind == "registry_value" and (
+            parent in catalogue.settings_keys or _a_service_settings_subkey(parent, catalogue)
+        ):
+            return SETTING_REASON
         return ""
     unknown = ""
     if kind.shape != "name":
@@ -700,16 +718,11 @@ def _shipped_paths() -> _ShippedPaths:
     catalogue = benign_catalogue()
     keys = [f"\\{key}\\" for key in _with_32_bit(catalogue.registry_keys)]
     keys += [f"\\{value}" for value in _with_32_bit(catalogue.registry_values)]
-    keys += [
-        f"\\{services}\\{service}\\"
-        for services in sorted(_SERVICES_KEYS)
-        for service in sorted(catalogue.windows_services)
-    ]
+    keys += [f"\\{_SERVICES_KEY}\\{service}\\" for service in sorted(catalogue.windows_services)]
     # A service's settings subkeys are asked after every other key, so a value
     # a key above matches is answered by that key, as before they were listed.
     subkeys = [
-        f"\\{services}\\{service}\\{subkey}\\"
-        for services in sorted(_SERVICES_KEYS)
+        f"\\{_SERVICES_KEY}\\{service}\\{subkey}\\"
         for service in sorted(catalogue.windows_services)
         for subkey in sorted(catalogue.service_settings_subkeys)
     ]
@@ -750,6 +763,7 @@ def shipped_match(shape: str, operator: str, value: str) -> str:
         return ""
     shipped = _shipped_paths()
     if shape == "key":
+        text = selected_control_set(text).lower()
         for key in shipped.keys:
             if (
                 (operator == CONTAINS and text in key)
@@ -835,9 +849,7 @@ def _a_submission_place(folders: Sequence[str], catalogue: Catalogue) -> bool:
 
 
 # The Services key, under which each service has a key of its own name.
-_SERVICES_KEYS = frozenset(
-    {"system\\currentcontrolset\\services", "system\\controlset001\\services"}
-)
+_SERVICES_KEY = "system\\currentcontrolset\\services"
 
 
 def _a_service_settings_subkey(key: str, catalogue: Catalogue) -> bool:
@@ -846,7 +858,7 @@ def _a_service_settings_subkey(key: str, catalogue: Catalogue) -> bool:
     parent, _, last = key.rpartition("\\")
     services, _, service = parent.rpartition("\\")
     return (
-        services in _SERVICES_KEYS
+        services == _SERVICES_KEY
         and service in catalogue.windows_services
         and last in catalogue.service_settings_subkeys
     )
@@ -938,6 +950,9 @@ class StatedHostValue:
     # (:func:`command_piece`), and the value the record settles it is, or ``""``.
     piece: bool = False
     recorded_as: str = ""
+    # Why the value the record writes under this name, or at this path, is every
+    # host's (:func:`_recorded_reason`), where the row does not write it whole.
+    recorded_reason: str = ""
     # Whether an indicator no answer lists names a process of the sample's tree
     # with it, and how many indicators no answer lists of a detonation whose
     # whole report was not read (``DynamicBehavior.indicators_unread``), or was
@@ -988,6 +1003,7 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         value=value,
         piece=piece is not None,
         recorded_as=piece.recorded_as if piece else "",
+        recorded_reason=_recorded_reason(kind, value, report),
         held_in=tuple(str(ref) for ref in held) if held is not None else None,
         held_inside=tuple(str(ref) for ref in getattr(item, "held_inside", None) or ()),
         beyond_rows=beyond_rows,
@@ -1138,7 +1154,10 @@ def stated_refusal(stated: StatedHostValue, verdict: Any) -> str:
         not stated.value or "\\" in stated.value or "/" in stated.value
     ):
         return "written with a folder, it is not a file name"
-    benign = benign_reason(kind, stated.value, stated.sample_digests, stated.sample_name)
+    benign = (
+        benign_reason(kind, stated.value, stated.sample_digests, stated.sample_name)
+        or stated.recorded_reason
+    )
     if benign:
         return benign
     if kind.table_kind == "service":
@@ -2385,6 +2404,30 @@ def _report_writes(report: Any) -> _ReportWrites:
         )
 
     return _memo(report, "registry_writes", _build)  # type: ignore[no-any-return]
+
+
+def _recorded_reason(kind: HostKind | None, value: str, report: Any) -> str:
+    """Why the catalogue refuses the registry values ``report`` records for a row, or ``""``.
+
+    Asked of a row that does not write a value whole: a value's name with no
+    key, read under every key a recorded write gives it, and a path typed a key
+    that a recorded write names as a value. One such value the catalogue does
+    not refuse keeps the row.
+    """
+    of_a_value = typed_kind("registry value")
+    if kind is None or of_a_value is None or kind.shape != "key" or not value:
+        return ""
+    bare = "\\" not in value and "/" not in value
+    if kind.table_kind == "registry_value" and not bare:
+        return ""
+    held = _report_writes(report)
+    if kind.table_kind == "registry_value":
+        found = held.by_name.get(value.lower(), ())
+    else:
+        at = indicator_fingerprint("registry", value)
+        found = [write for write in held.settling if write.name and write.of_path == at]
+    reasons = [benign_reason(of_a_value, write.path) for write in found]
+    return reasons[0] if reasons and all(reasons) else ""
 
 
 def _outside_alone(written: Iterable[tuple[bool | None, _Write]]) -> frozenset[tuple[str, str]]:
