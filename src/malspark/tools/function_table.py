@@ -1,0 +1,577 @@
+"""The function table a program carries of itself, read by its structure.
+
+A Go program holds a complete table of its functions: where each starts, where
+the last one ends, and every name. The runtime reads it, so it is there when
+the symbol table was stripped, and an altered magic number does not stop the
+program from using it. It is found here by what it must be, never by its magic:
+
+* **The header.** Four bytes of any value, two zero bytes, the instruction
+  quantum (1 on x86) and the pointer size, which must be the image's. Then,
+  by layout: a count and pointer pairs (Go 1.2 to 1.15); two counts, five
+  offsets and pointer pairs (1.16 and 1.17); two counts, a text start, five
+  offsets and 32-bit pairs measured from the text start (1.18 and later).
+* **The table as a whole.** Counts and offsets inside the file and in order,
+  entries strictly ascending inside one executable section, records in order,
+  and names that end and are printable. In the pointer layouts each record
+  repeats its function's address, and must agree. One entry that does not hold
+  up, and it is no table.
+* **That it is this program's.** A file may carry another program's table
+  among its data. So one of these must hold: the runtime's own record of the
+  module points at the header and at the function list; at least half of the
+  exception directory's functions in the range start where an entry does, or
+  half of the entries where one of those functions does; or
+  the program's entry point is an entry and at least half of the entries
+  follow padding.
+
+From 1.26 on the header's text start is zero, and an obfuscator may write
+anything there. The text start is taken from the module's record, else from
+the header, else from the start of an executable section, and the last two
+count only with the proof above.
+
+The scan reads the file once. Checking a place that looks like a header costs
+its entries and its names, and all of them together cost no more than a few
+readings of the file; ``table_of`` says so when that left places unread. A
+name is read once per place, and names that overlap end the check.
+
+Which functions are **the program's own** is read from the names and from the
+file's build information: package ``main``, and the packages of the module the
+build information names as the main one. With no build information only
+``main`` is known, and a function of any other package is counted as not
+placed.
+"""
+
+from __future__ import annotations
+
+import re
+import struct
+from collections.abc import Iterator
+from dataclasses import dataclass
+from urllib.parse import unquote
+
+import numpy as np
+
+from malspark.tools.pe_image import Image, Section
+
+__all__ = [
+    "NAMED_BY",
+    "NAMED_BY_WITH_BUILD",
+    "NOT_STATED",
+    "OTHER",
+    "OWN",
+    "TABLE_NOT_SETTLED",
+    "FunctionTable",
+    "Modules",
+    "build_modules",
+    "owner_of",
+    "package_of",
+    "table_of",
+]
+
+# What named the functions, as a reader sees it.
+NAMED_BY = "the file's own function table"
+NAMED_BY_WITH_BUILD = "the file's own function table and its build information"
+
+# Said when the file holds more places that look like a table than are read.
+TABLE_NOT_SETTLED = (
+    "no: more places in the file look like a function table than are read, and none of those "
+    "read is this program's"
+)
+
+# The fewest functions a table may have: one entry has no order to hold up.
+_FEWEST = 2
+# How many 32-bit words one step of the scan covers.
+_WINDOW = 1 << 16
+# What a place costs of the scan's allowance beside its entries.
+_PLACE_COST = 256
+# How many whole tables are compared with the program before the scan ends.
+_WHOLE_TABLES = 8
+# How many executable sections are tried as the place the entries are measured from.
+_TEXT_SECTIONS = 4
+# The 32-bit words of the longest header, at the larger pointer size.
+_HEADER_WORDS = 17
+# The fewest bytes of one function's record.
+_RECORD = 32
+
+_PADDING = 0xCC
+# The key the image's memory holds the answer under.
+_REMEMBERED = "function table"
+
+
+@dataclass(frozen=True)
+class FunctionTable:
+    """The table's functions, by address: offsets from the image base, ends exclusive."""
+
+    offset: int
+    starts: tuple[int, ...]
+    ends: tuple[int, ...]
+    names: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _Layout:
+    """One place that looks like a header: where its parts are, as file offsets."""
+
+    header: int
+    count: int
+    pairs: int
+    width: int  # the bytes of one number of a pair
+    records: int  # what a record's offset is measured from
+    names: int
+    names_end: int
+    text: int | None  # the header's text start; ``None`` where entries are addresses
+
+
+def table_of(image: Image) -> tuple[FunctionTable | None, str]:
+    """The function table of ``image``, or ``None``; and what was left unread, or ``""``.
+
+    The one place that says whether a file has such a table, and where
+    (``FunctionTable.offset``). Remembered for the image's bytes, so every
+    reader may ask.
+    """
+    held = image.walks()
+    if _REMEMBERED not in held:
+        held[_REMEMBERED] = _find(image)
+    found: tuple[FunctionTable | None, str] = held[_REMEMBERED]
+    return found
+
+
+def _find(image: Image) -> tuple[FunctionTable | None, str]:
+    if not image.decodes:
+        return None, ""
+    allowance = len(image.data) // 8 + 16 * _PLACE_COST
+    room = 2 * len(image.data)
+    whole = 0
+    for layout in _places(image):
+        allowance -= _PLACE_COST
+        fits = _ends_fit(image, layout)
+        if fits:
+            allowance -= layout.count
+        if allowance < 0 or room <= 0 or whole == _WHOLE_TABLES:
+            return None, TABLE_NOT_SETTLED
+        read = _pairs(image, layout) if fits else None
+        if read is None:
+            continue
+        entries, name_offsets = read
+        names, spent = _names(image, layout, name_offsets, room)
+        room -= spent
+        if names is None:
+            continue
+        whole += 1
+        placed = _placed(image, layout, entries)
+        if placed is not None:
+            starts = placed.tolist()
+            return FunctionTable(
+                layout.header, tuple(starts[:-1]), tuple(starts[1:]), tuple(names)
+            ), ""
+    return None, ""
+
+
+# -- finding it ---------------------------------------------------------------
+
+
+def _places(image: Image) -> Iterator[_Layout]:
+    """The places whose header fits a layout: those in data sections first, then the rest."""
+    later: list[_Layout] = []
+    for layout in _headers(image):
+        section = image.section_at_offset(layout.header)
+        if section is None:
+            continue
+        if section.executable:
+            later.append(layout)
+        else:
+            yield layout
+    yield from later
+
+
+def _headers(image: Image) -> Iterator[_Layout]:
+    data = image.data
+    pointer = 8 if image.is64 else 4
+    size = len(data)
+    words = np.frombuffer(data, "<u4", count=size // 4)
+    mark = 0x00010000 | pointer << 24
+    last = len(words) - _HEADER_WORDS
+    for begin in range(0, max(last, 0), _WINDOW):
+        found = np.flatnonzero(words[begin : min(begin + _WINDOW, last)] == mark) + begin
+        found = found[found > 0]
+        if not len(found):
+            continue
+        step = pointer // 4
+        held = [words[found + 1 + k * step].astype(np.uint64) for k in range(8)]
+        if step == 2:
+            held = [
+                low | words[found + 2 + k * 2].astype(np.uint64) << np.uint64(32)
+                for k, low in enumerate(held)
+            ]
+        heads = (found.astype(np.uint64) - np.uint64(1)) * np.uint64(4)
+        room = np.uint64(size) - heads
+        counted = (held[0] >= _FEWEST) & (held[0] < size)
+        relative = counted & _ordered(held[3:8], 8 + 8 * pointer, room)
+        absolute = counted & _ordered(held[2:7], 8 + 7 * pointer, room)
+        pairs = np.uint64(8 + pointer)
+        after = pairs + (np.uint64(2) * held[0] + np.uint64(1)) * np.uint64(pointer)
+        first = counted & (held[2] >= after) & (held[2] < room)
+        for at in np.flatnonzero(relative | absolute | first).tolist():
+            head = int(heads[at])
+            row = [int(column[at]) for column in held]
+            if relative[at]:
+                table = head + row[7]
+                yield _Layout(head, row[0], table, 4, table, head + row[3], head + row[4], row[2])
+            if absolute[at]:
+                table = head + row[6]
+                yield _Layout(
+                    head, row[0], table, pointer, table, head + row[2], head + row[3], None
+                )
+            if first[at]:
+                yield _Layout(head, row[0], head + 8 + pointer, pointer, head, head, size, None)
+
+
+def _ordered(offsets: list[np.ndarray], header: int, room: np.ndarray) -> np.ndarray:
+    """Whether the five offsets of a header follow it, in order and inside the file."""
+    names, units, files, lines, table = offsets
+    ordered = (names >= header) & (names < units) & (units <= files) & (files <= lines)
+    return ordered & (lines <= table) & (table < room)
+
+
+# -- holding it up --------------------------------------------------------------
+
+
+def _ends_fit(image: Image, layout: _Layout) -> bool:
+    """Whether the first and the last pair can be a table's, before the rest is read."""
+    data = image.data
+    width, count = layout.width, layout.count
+    end = layout.pairs + (2 * count + 1) * width
+    if end + count * _RECORD > len(data):
+        return False
+    form = "Q" if width == 8 else "I"
+    first, record, second = struct.unpack_from(f"<3{form}", data, layout.pairs)
+    furthest, last = struct.unpack_from(f"<2{form}", data, end - 2 * width)
+    return bool(
+        first < second <= last < 1 << 62
+        and end <= layout.records + record
+        and layout.records + furthest + width + 4 <= len(data)
+    )
+
+
+def _pairs(image: Image, layout: _Layout) -> tuple[np.ndarray, np.ndarray] | None:
+    """The entries (the last one's end after them) and where each name lies, or ``None``.
+
+    Its ends are known to fit (:func:`_ends_fit`), and what is in order lies between them.
+    """
+    data = image.data
+    width, count = layout.width, layout.count
+    numbers = np.frombuffer(data, f"<u{width}", count=2 * count + 1, offset=layout.pairs)
+    entries, offsets = numbers[0::2], numbers[1::2]
+    if not (entries[1:] > entries[:-1]).all() or not (offsets[1:] > offsets[:-1]).all():
+        return None
+    if int((offsets[1:] - offsets[:-1]).min()) < _RECORD:
+        return None
+    # A record starts with its function's address (or its offset), then the name's place.
+    at = offsets.astype(np.int64) + layout.records
+    held = np.frombuffer(data, np.uint8)
+    if layout.text is None and not (_gather(held, at, width) == entries[:-1]).all():
+        return None
+    names = _gather(held, at + width, 4).astype(np.int64) + layout.names
+    if int(names.max()) >= min(layout.names_end, len(data)):
+        return None
+    return entries.astype(np.int64), names
+
+
+def _gather(held: np.ndarray, at: np.ndarray, width: int) -> np.ndarray:
+    """The little-endian numbers of ``width`` bytes at each place of ``at``."""
+    taken = held[at[:, None] + np.arange(width)]
+    return np.ascontiguousarray(taken).view(f"<u{width}")[:, 0]
+
+
+def _names(
+    image: Image, layout: _Layout, places: np.ndarray, room: int
+) -> tuple[list[str] | None, int]:
+    """Each function's name, or ``None`` where one does not end or is not printable; and
+    how many bytes were read for them, ``room`` at most."""
+    data = image.data
+    stop = min(layout.names_end, len(data))
+    # Names lie one after another, so together they are no longer than their part.
+    most = left = min(stop - layout.names, room)
+    read: dict[int, str] = {}
+    out: list[str] = []
+    for place in places.tolist():
+        name = read.get(place)
+        if name is None:
+            end = data.find(b"\0", place, min(stop, place + left + 1))
+            if end < 0:
+                return None, most
+            left -= end - place
+            try:
+                name = data[place:end].decode("utf-8")
+            except UnicodeDecodeError:
+                return None, most - left
+            if not name.isprintable():
+                return None, most - left
+            read[place] = name
+        out.append(name)
+    return out, most - left
+
+
+# -- that it is this program's ----------------------------------------------------
+
+
+def _placed(image: Image, layout: _Layout, entries: np.ndarray) -> np.ndarray | None:
+    """The entries as offsets from the image base, where they are shown to be this program's."""
+    base = image.image_base
+    stated, text = _module(image, layout, entries)
+    if layout.text is None:
+        placed = entries - base
+        inside = _code_section(image, placed) is not None
+        return placed if inside and (stated or _proved(image, placed)) else None
+    if stated and text is not None:
+        placed = entries + (text - base)
+        if _code_section(image, placed) is not None:
+            return placed
+    sections = image.code_sections()[:_TEXT_SECTIONS]
+    for begin in dict.fromkeys([layout.text - base, *(s.rva for s in sections)]):
+        if not 0 <= begin < image.size_of_image:
+            continue
+        placed = entries + begin
+        if _code_section(image, placed) is not None and _proved(image, placed):
+            return placed
+    return None
+
+
+def _code_section(image: Image, placed: np.ndarray) -> Section | None:
+    """The executable section that holds every entry, or ``None``."""
+    first, end = int(placed[0]), int(placed[-1])
+    if first < 0:
+        return None
+    section = image.section_at_rva(first)
+    if section is None or not section.executable:
+        return None
+    return section if end <= section.rva + max(section.virtual_size, section.raw_size) else None
+
+
+def _module(image: Image, layout: _Layout, entries: np.ndarray) -> tuple[bool, int | None]:
+    """Whether the runtime's record of the module points at this table, and its text start.
+
+    The record opens with the header's address. Then, as address, length and
+    capacity each: the table itself and the function list (up to 1.15), or its
+    five parts and the function list, one address, the lowest and the highest
+    code address and the text start.
+    """
+    data = image.data
+    header = image.rva_of_offset(layout.header)
+    pairs = image.rva_of_offset(layout.pairs)
+    pointer = 8 if image.is64 else 4
+    if header is None or pairs is None or image.image_base + header >= 1 << (8 * pointer):
+        return False, None
+    form = "Q" if image.is64 else "I"
+    old = layout.names == layout.header
+    listed = 3 if old else 16
+    needed = 5 if old else 23
+    wanted = (image.image_base + header).to_bytes(pointer, "little")
+    at = data.find(wanted)
+    while at >= 0:
+        if at + needed * pointer <= len(data) and at % 4 == 0:
+            words = struct.unpack_from(f"<{needed}{form}", data, at)
+            if words[listed] == image.image_base + pairs and words[listed + 1] in (
+                layout.count,
+                layout.count + 1,
+            ):
+                if old:
+                    return True, None
+                lowest, text = words[20], words[22]
+                first = int(entries[0]) + (0 if layout.text is None else text)
+                if lowest == first:
+                    return True, text
+        at = data.find(wanted, at + 1)
+    return False, None
+
+
+def _proved(image: Image, placed: np.ndarray) -> bool:
+    """Whether what the image states of its code agrees with the entries."""
+    first, end = int(placed[0]), int(placed[-1])
+    stated = np.array(
+        [
+            begin
+            for begin, owner in zip(image.function_starts, image.function_owners, strict=False)
+            if owner == begin and first <= begin < end
+        ],
+        dtype=np.int64,
+    )
+    entries = placed[:-1]
+    if len(stated):
+        # A linker may state several ranges of one function, or leave functions out.
+        shared = int(np.isin(stated, entries).sum())
+        return 2 * shared >= min(len(stated), len(entries))
+    entry = _entry_point(image.data)
+    if entry is None or not (entries == entry).any():
+        return False
+    section = _code_section(image, placed)
+    if section is None or end > section.rva + section.mapped_size:
+        return False
+    held = np.frombuffer(image.data, np.uint8)
+    before = held[entries[1:] - section.rva + section.raw_offset - 1]
+    return 2 * int((before == _PADDING).sum()) >= len(before)
+
+
+def _entry_point(data: bytes) -> int | None:
+    """The entry point the file's header names, or ``None``."""
+    try:
+        (header,) = struct.unpack_from("<I", data, 0x3C)
+        (entry,) = struct.unpack_from("<I", data, header + 40)
+    except struct.error:
+        return None
+    return int(entry) or None
+
+
+# -- whose functions they are -------------------------------------------------------
+
+_BUILD_MARK = b"\xff Go buildinf:"
+_BUILD_HEADER = 32
+# How many places with the mark are read, and how long the module text may be.
+_BUILD_PLACES = 16
+_BUILD_TEXT = 1 << 20
+# The sixteen bytes the go command writes on each side of the module text.
+_FRAME = 16
+
+# Where a name stops being a package path: a receiver, type arguments or a type written out.
+_PATH_END = re.compile(r"[(\[{\" ]")
+# What the compiler generates for a type (``type:.eq.T``, ``type..hash.T``): no package's own.
+_GENERATED = re.compile(r"(?:go|type):|type\.\.")
+
+
+@dataclass(frozen=True)
+class Modules:
+    """What the file's build information says of its modules: the main one and the others."""
+
+    main: str
+    others: frozenset[str] = frozenset()
+
+    def owner(self, package: str) -> str:
+        """Whose ``package`` is, as far as the build information says.
+
+        A package belongs to the module with the longest path above it. The go
+        command lists every module a program is built from, and a path whose
+        first part has no dot is the standard library's unless a module has it.
+        """
+        path = package
+        while path:
+            if path == self.main:
+                return OWN
+            if path in self.others:
+                return OTHER
+            path = path.rpartition("/")[0]
+        return NOT_STATED if "." in package.partition("/")[0] else OTHER
+
+
+def package_of(name: str) -> str:
+    """The package a function's name states, or ``""`` where it states none."""
+    if _GENERATED.match(name):
+        return ""
+    cut = _PATH_END.search(name)
+    path = name[: cut.start()] if cut else name
+    slash = path.rfind("/") + 1
+    dot = path.find(".", slash)
+    package = unquote(path[:dot], errors="replace") if dot > 0 else ""
+    # The methods of a type without a name stand under ``go``, which no package is called.
+    return "" if package == "go" else package
+
+
+# Whose a function is, by its package.
+OWN = "own"
+OTHER = "other"
+NOT_STATED = "not stated"
+
+
+def owner_of(name: str, modules: Modules | None) -> str:
+    """Whose the function called ``name`` is: ``OWN``, ``OTHER`` or ``NOT_STATED``.
+
+    The runtime belongs to every Go program, and what names no package is the
+    toolchain's: an assembly routine, a type's generated method.
+    """
+    if not name:
+        return NOT_STATED
+    package = package_of(name)
+    if package == "main":
+        return OWN
+    if not package or package == "runtime" or package.startswith("runtime/"):
+        return OTHER
+    return NOT_STATED if modules is None else modules.owner(package)
+
+
+def build_modules(image: Image) -> Modules | None:
+    """The modules the file's build information states, or ``None`` where it states none."""
+    data = image.data
+    at = -1
+    for _ in range(_BUILD_PLACES):
+        at = data.find(_BUILD_MARK, at + 1)
+        if at < 0 or at + _BUILD_HEADER > len(data):
+            return None
+        text = _module_text(image, at)
+        if text is not None:
+            found = _modules(text)
+            if found is not None:
+                return found
+    return None
+
+
+def _module_text(image: Image, at: int) -> bytes | None:
+    """The module text of the record at ``at``, inside its frame, or ``None``."""
+    data = image.data
+    pointer, flags = data[at + 14], data[at + 15]
+    if flags & 2:
+        version = _counted(data, at + _BUILD_HEADER)
+        framed = None if version is None else _counted(data, version[1])
+        text = None if framed is None else framed[0]
+    elif pointer == (8 if image.is64 else 4) and not flags & 1:
+        text = _pointed(
+            image, int.from_bytes(data[at + 16 + pointer : at + 16 + 2 * pointer], "little")
+        )
+    else:
+        return None
+    if text is None or len(text) < 2 * _FRAME + 1 or text[-_FRAME - 1] != 0x0A:
+        return None
+    return text[_FRAME:-_FRAME]
+
+
+def _counted(data: bytes, at: int) -> tuple[bytes, int] | None:
+    """The bytes at ``at`` whose length a varint before them states, and where they end."""
+    length = 0
+    for shift in range(0, 28, 7):
+        if at >= len(data):
+            return None
+        byte = data[at]
+        at += 1
+        length |= (byte & 0x7F) << shift
+        if byte < 0x80:
+            break
+    else:
+        return None
+    if length > _BUILD_TEXT or at + length > len(data):
+        return None
+    return data[at : at + length], at + length
+
+
+def _pointed(image: Image, address: int) -> bytes | None:
+    """The bytes of the text whose address and length lie at ``address``."""
+    pointer = 8 if image.is64 else 4
+    at = image.offset_of_rva(address - image.image_base) if address >= image.image_base else None
+    if at is None or at + 2 * pointer > len(image.data):
+        return None
+    start, length = struct.unpack_from("<QQ" if image.is64 else "<II", image.data, at)
+    held = image.offset_of_rva(start - image.image_base) if start >= image.image_base else None
+    if held is None or length > _BUILD_TEXT or held + length > len(image.data):
+        return None
+    return image.data[held : held + length]
+
+
+def _modules(text: bytes) -> Modules | None:
+    main = ""
+    others: set[str] = set()
+    for line in text.decode("utf-8", "replace").splitlines():
+        kind, _, rest = line.partition("\t")
+        path = rest.partition("\t")[0]
+        if not path:
+            continue
+        if kind == "mod" and not main:
+            main = path
+        elif kind == "dep":
+            others.add(path)
+    return Modules(main, frozenset(others)) if main or others else None

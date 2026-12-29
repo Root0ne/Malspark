@@ -18,13 +18,26 @@ What it states, and nothing else:
   entry point, the function starts a listing answer gave, and every direct call target
   the decoder reaches in an executable section. A disassembler's function
   list is not read here: the pack runs before any analyst opens one, and the
-  answer says so.
+  answer says so. Two sources only some files have:
+
+  * **The file's own function table** (``tools.function_table``), which a Go
+    program carries. It states every function's start, end and name, so a start
+    or a call target inside one of its functions is that function's, and a
+    start another source states there is counted, not added
+    (``starts_inside_functions``). ``own_functions`` lists the functions of
+    the program's own code with the bytes read of each, ``function_names``
+    names the functions that are no row, ``named_by`` says what named them, and
+    ``functions_without_owner`` counts those whose owner the file does not state.
+  * **Starts after padding** (``tools.padded_starts``), in a file with neither
+    an exception directory nor a table of its own, and only in code no function
+    from another source covers. Each is walked on from as any other start is.
 * **What a function calls.** Every function start is collected first (a walk
   that adds each direct call target it reaches), then each function is read
   from its start with all of them known. A function in the exception
-  directory is decoded instruction after instruction across its stated range;
-  any other is decoded from its start along every branch, up to a return, a
-  jump it cannot follow, another function's start, or the end of its section.
+  directory, or in the file's own function table, is decoded instruction after
+  instruction across its stated range; any other is decoded from its start
+  along both sides of every branch, up to a return, a jump it cannot follow,
+  another function's start, or the end of its section.
   An unconditional jump to another function's start is that function's tail
   call: a callee, not more of the function the jump is in. A byte the decoder
   does not read ends that path, and the answer counts the functions where
@@ -104,11 +117,11 @@ import re
 from array import array
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from malspark.tools import pe_image
+from malspark.tools import function_table, pe_image
 from malspark.tools.call_sites import (
     _LEGACY_PREFIXES,
     _ONE_BYTE_MODRM,
@@ -118,6 +131,7 @@ from malspark.tools.call_sites import (
     _frame_store,
     decode,
 )
+from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 
 __all__ = [
@@ -152,9 +166,11 @@ TEXT_MIN_CHARS = 6
 
 # The sources of the functions, in the order the answer names them.
 _EXCEPTION_DIRECTORY = "exception directory"
+_FUNCTION_TABLE = "the file's own function table"
 _EXPORTS = "exports"
 _ENTRY_POINT = "entry point"
 _CALL_TARGETS = "call targets the decoder reached"
+_AFTER_PADDING = "starts after padding, in code no other source covers"
 # How the answer names the functions a listed source gave: by the source's name.
 LISTED_STARTS = "{label} function starts"
 
@@ -182,6 +198,8 @@ class _Function:
     imports: set[str] = field(default_factory=set)
     data_refs: set[int] = field(default_factory=set)
     undecoded: bool = False
+    # The bytes of the instructions read in it, padding interrupts left out.
+    size: int = 0
     # The decoding stopped at a byte of the file decoded for another section.
     shared: bool = False
     # Calls the decoder read whose target names neither an import nor a
@@ -216,6 +234,10 @@ class _Graph:
     # Filled once the slots' names are known (``_relations``).
     thread_starts: list[tuple[int, int, str, int]] = field(default_factory=list)
     taken: dict[int, set[int]] = field(default_factory=dict)
+    # How many stated starts lie inside a function of the file's own table.
+    starts_inside: int = 0
+    # The places after padding were not all looked at.
+    padding_cut: bool = False
 
 
 # -- reading the code -------------------------------------------------------
@@ -363,8 +385,16 @@ class _Reader:
         wanted: set[int],
         hashed: Mapping[int, tuple[str, ...]] | None = None,
         entry: int | None = None,
+        *,
+        after_padding: bool = False,
+        table: function_table.FunctionTable | None = None,
     ) -> None:
         self.image = image
+        # Whether starts are looked for after padding once the stated ones are read.
+        self.after_padding = after_padding
+        # The file's own function table: what lies inside one of its functions
+        # is no start of another.
+        self.table = table
         self.sections = _Sections(image)
         self.imports = image.imports_by_slot()
         self.wanted = wanted
@@ -440,6 +470,13 @@ class _Reader:
                 self.placed[rva], self.numbers[rva] = size + offsets[rva], sharing
         return sharing > 1
 
+    def start_of(self, rva: int) -> int:
+        """The start of the table's function around ``rva``; ``rva`` itself where none is."""
+        if self.table is None:
+            return rva
+        at = bisect_right(self.table.starts, rva) - 1
+        return self.table.starts[at] if at >= 0 and rva < self.table.ends[at] else rva
+
     def add(self, start: int, source: str) -> None:
         function = self.graph.functions.get(start)
         if function is None:
@@ -453,6 +490,8 @@ class _Reader:
     def run(self) -> _Graph:
         # The first walk: every start, its call targets added as they are reached.
         self._walk()
+        if self.after_padding:
+            self._starts_after_padding()
         # The second walk: every start known before any function is read.
         self.attributing = True
         self.sorted_starts = sorted(self.known)
@@ -468,7 +507,39 @@ class _Reader:
         self.read = _Marks(self.shared)
         if not self.attributing:
             self.sorted_starts = sorted(self.known)
-        index = 0
+        self._read_queued(0)
+
+    def _starts_after_padding(self) -> None:
+        """Add the starts after padding in code the first walk did not reach, and walk on from each.
+
+        Sections that share their marks are left out: which of them a mark is
+        for is not what the search asks.
+        """
+        sections = {
+            rva: code
+            for rva, code in self.code.items()
+            if self.placed[rva] + len(code) <= len(self.image.data)
+        }
+        search = PaddedStarts(
+            self.image.is64,
+            self.image.image_base,
+            sum(map(len, sections.values())),
+            lambda rva: self._section(rva) is not None,
+        )
+        for rva, code in sorted(sections.items(), key=lambda held: held[0]):
+            place = self.placed[rva]
+
+            def covered(at: int, place: int = place) -> bool:
+                return bool(self.read[place + at])
+
+            for start in search.of_section(code, rva, covered, self.known):
+                queued = len(self.queue)
+                self.add(start, _AFTER_PADDING)
+                self._read_queued(queued)
+        self.graph.padding_cut = search.cut
+
+    def _read_queued(self, index: int) -> None:
+        """Read the queued functions from ``index`` on, and those they add."""
         while index < len(self.queue):
             start = self.queue[index]
             index += 1
@@ -538,7 +609,7 @@ class _Reader:
         if ins.kind == "call":
             callee = self._callee(rva, ins)
             if callee is not None and callee[0] == "function":
-                target = int(callee[1])
+                target = self.start_of(int(callee[1]))
                 if self._section(target) is not None:
                     if self.attributing:
                         function.callees.add(target)
@@ -559,6 +630,8 @@ class _Reader:
                     function.unnamed_calls += 1
         if not self.attributing:
             return
+        if code[at] != 0xCC:
+            function.size += ins.length
         if ins.kind == "stop" and _indirect_jump(code, at, self.image.is64):
             slot = self._through(code, at, rva, ins, jump=True)
             if slot is not None:
@@ -870,6 +943,7 @@ class _Reader:
 
     def _tail_call(self, function: _Function, target: int) -> bool:
         """An unconditional jump to another function's start, recorded as its callee."""
+        target = self.start_of(target)
         if not self.attributing or target == function.start or target not in self.known:
             return False
         function.callees.add(target)
@@ -933,6 +1007,8 @@ class _Reader:
                     kind, value = ins.target
                     if kind == "branch":
                         pending.append(after + value)
+                        rva = after
+                        continue
                     elif kind == "jump":
                         if self._tail_call(function, after + value):
                             break
@@ -1270,9 +1346,18 @@ def _read_code(
     seeds: Mapping[str, Iterable[int]],
     wanted: set[int],
     hashed: Mapping[int, tuple[str, ...]] | None = None,
+    table: function_table.FunctionTable | None = None,
 ) -> _Graph:
     entry = next(iter(seeds.get(_ENTRY_POINT, ())), None)
-    reader = _Reader(image, wanted, hashed, entry)
+    stated = image.exception_directory is not None or bool(image.function_starts)
+    reader = _Reader(
+        image,
+        wanted,
+        hashed,
+        entry,
+        after_padding=table is None and not stated,
+        table=table,
+    )
     for begin, end, owner in zip(
         image.function_starts, image.function_ends, image.function_owners, strict=False
     ):
@@ -1280,10 +1365,18 @@ def _read_code(
         reader.ranges_of.setdefault(start, []).append((begin, end))
     for start in sorted(reader.ranges_of):
         reader.add(start, _EXCEPTION_DIRECTORY)
+    if table is not None:
+        for start, end in zip(table.starts, table.ends, strict=True):
+            reader.ranges_of.setdefault(start, [(start, end)])
+            reader.add(start, _FUNCTION_TABLE)
+    inside: set[int] = set()
     for source, starts in seeds.items():
         for start in sorted(set(starts)):
-            if reader._section(start) is not None:
+            if reader.start_of(start) != start:
+                inside.add(start)
+            elif reader._section(start) is not None:
                 reader.add(start, source)
+    reader.graph.starts_inside = len(inside)
     return reader.run()
 
 
@@ -1565,11 +1658,28 @@ def index_image(
             seeds.setdefault(key, []).extend(starts)
             if key not in listed:
                 listed.append(key)
-    order = (_EXCEPTION_DIRECTORY, _EXPORTS, _ENTRY_POINT, *listed, _CALL_TARGETS)
+    table, table_unread = function_table.table_of(image)
+    if table is not None:
+        image = _owned_ranges(image, table)
 
     wanted = _places_wanted(rule_hits, site_strings, hash_data, blob_data, base)
     wanted.update(offset for _, offset in addresses)
-    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data))
+    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data), table)
+    # The two sources only some files have are named where this one has them.
+    order = (
+        _EXCEPTION_DIRECTORY,
+        *([_FUNCTION_TABLE] if table is not None else []),
+        _EXPORTS,
+        _ENTRY_POINT,
+        *listed,
+        _CALL_TARGETS,
+        *(
+            [_AFTER_PADDING]
+            if any(_AFTER_PADDING in f.sources for f in graph.functions.values())
+            else []
+        ),
+    )
+    program = _program(image, graph, table)
     placer = _Placer(image, graph)
     rows = _Rows()
     unplaced: dict[str, int] = {}
@@ -1656,8 +1766,17 @@ def index_image(
 
     field_name = rules_under or rules_field()
     data = _answer(
-        image, graph, rows, names, unplaced, entry_points, order=order, rules_under=field_name
+        image,
+        graph,
+        rows,
+        names,
+        unplaced,
+        entry_points,
+        order=order,
+        rules_under=field_name,
+        program=program,
     )
+    data.update(program.fields(base, rows.cells))
     if rule_sources:
         data["rule_sources"] = dict(rule_sources)
     # Only the slots some code calls or jumps through are stated.
@@ -1694,11 +1813,116 @@ def index_image(
         ranges_into.update(function_ranges(image, graph.functions))
     data["function_lists"] = function_lists
     data["absent"] = dict(absent or {})
+    if table_unread:
+        data["absent"][_FUNCTION_TABLE] = table_unread
+    if graph.padding_cut:
+        data["absent"][_AFTER_PADDING] = NOT_ALL_READ
     if addresses:
         data.update(
-            _asked(image, graph, placer, rows, names, entry_points, addresses, order, field_name)
+            _asked(
+                image,
+                graph,
+                placer,
+                rows,
+                names,
+                entry_points,
+                addresses,
+                order,
+                field_name,
+                program,
+            )
         )
     return data
+
+
+@dataclass(frozen=True)
+class _Program:
+    """What the file's own function table says of the functions, and the sizes read.
+
+    Empty for a file whose functions the exception directory states and that
+    has no such table: its answer holds none of it.
+    """
+
+    sizes: Mapping[int, int] = field(default_factory=dict)
+    names: Mapping[int, str] = field(default_factory=dict)
+    own: frozenset[int] = frozenset()
+    named_by: str = ""
+    # Functions of the table whose package the file states no owner for.
+    ownerless: int = 0
+    # Starts another source states inside one of the table's functions.
+    starts_inside: int = 0
+
+    def of_row(self, start: int) -> dict[str, Any]:
+        """What a row of the function at ``start`` states beside its artefacts."""
+        out: dict[str, Any] = {}
+        if self.names.get(start):
+            out["name"] = self.names[start]
+        if start in self.own:
+            out[OWN_CODE] = True
+        if self.sizes.get(start):
+            out["size"] = self.sizes[start]
+        return out
+
+    def fields(self, base: int, listed: Iterable[int]) -> dict[str, Any]:
+        """The answer's own fields; ``listed`` are the functions that are rows."""
+        if not self.named_by:
+            return {}
+        rows = set(listed)
+        out: dict[str, Any] = {
+            NAMED_BY: self.named_by,
+            OWN_FUNCTIONS: {hex(base + s): self.sizes.get(s, 0) for s in sorted(self.own)},
+            "function_names": {
+                hex(base + s): name
+                for s, name in sorted(self.names.items())
+                if name and s not in rows
+            },
+        }
+        if self.ownerless:
+            out[OWNERLESS] = self.ownerless
+        if self.starts_inside:
+            out[STARTS_INSIDE] = self.starts_inside
+        return out
+
+
+def _program(image: Image, graph: _Graph, table: function_table.FunctionTable | None) -> _Program:
+    """Whose each function of the table is, and how much of every function was read."""
+    padded = any(_AFTER_PADDING in f.sources for f in graph.functions.values())
+    if table is None and not padded:
+        return _Program()
+    sizes = {start: function.size for start, function in graph.functions.items()}
+    if table is None:
+        return _Program(sizes)
+    modules = function_table.build_modules(image)
+    own: set[int] = set()
+    ownerless = 0
+    for start, name in zip(table.starts, table.names, strict=True):
+        owner = function_table.owner_of(name, modules)
+        if owner == function_table.OWN:
+            own.add(start)
+        elif owner == function_table.NOT_STATED:
+            ownerless += 1
+    return _Program(
+        sizes,
+        dict(zip(table.starts, table.names, strict=True)),
+        frozenset(own),
+        function_table.NAMED_BY if modules is None else function_table.NAMED_BY_WITH_BUILD,
+        ownerless,
+        graph.starts_inside,
+    )
+
+
+def _owned_ranges(image: Image, table: function_table.FunctionTable) -> Image:
+    """``image`` with each range of the exception directory given to the table's function around it.
+
+    A linker may state several ranges for one function; the table says which
+    function each is part of. A range outside the table keeps its owner.
+    """
+    owners: list[int | None] = []
+    for begin, owner in zip(image.function_starts, image.function_owners, strict=False):
+        at = bisect_right(table.starts, begin) - 1
+        held = at >= 0 and begin < table.ends[at]
+        owners.append(table.starts[at] if held else owner)
+    return image if owners == image.function_owners else replace(image, function_owners=owners)
 
 
 # The APIs that start a thread at a routine they are given, with the argument
@@ -1780,6 +2004,7 @@ def _asked(
     addresses: Sequence[tuple[str, int]],
     order: Sequence[str] = (),
     rules_under: str = "",
+    program: _Program | None = None,
 ) -> dict[str, Any]:
     """The function an asked address names, by the first reading that names one."""
     base = image.image_base
@@ -1801,6 +2026,7 @@ def _asked(
             only=start,
             order=order,
             rules_under=rules_under,
+            program=program,
         )["function"]
         asked = hex(base + offset) if how == _AS_VIRTUAL else hex(offset)
         said = f"{asked} read as {how}: {where} the function at {hex(base + start)}"
@@ -1827,6 +2053,7 @@ def _answer(
     only: int | None = None,
     order: Sequence[str] = (),
     rules_under: str = "",
+    program: _Program | None = None,
 ) -> dict[str, Any]:
     base = image.image_base
     rules_key = rules_under or rules_field()
@@ -1891,6 +2118,8 @@ def _answer(
             row["names"] = list(dict.fromkeys(names[start]))
         if start in entries:
             row["entry_point"] = True
+        if program is not None:
+            row.update(program.of_row(start))
         return row
 
     out = [] if only is not None else [row_of(start, c) for start, c in rows.cells.items()]
@@ -1924,7 +2153,7 @@ def _answer(
     } | ({"imports_cut": image.imports_note} if image.imports_note else {})
 
 
-# The sources when no answer listed function starts.
+# The sources when no answer listed function starts and the file has no table of its own.
 _SOURCE_ORDER = (_EXCEPTION_DIRECTORY, _EXPORTS, _ENTRY_POINT, _CALL_TARGETS)
 _KIND_ORDER = {"import": 0, "slot": 1, "name": 2, "decoded": 3, "plain": 4, "rule": 5}
 
@@ -2047,6 +2276,20 @@ SHARED_BYTES = "functions_in_shared_bytes"
 UNPLACED = "unplaced"
 IMPORTS_CUT = "imports_cut"
 CALLS_UNNAMED = "calls_unnamed"
+# What the file's own function table says of the program's code: what named the
+# functions, the program's own ones with their sizes, and how many functions
+# have an owner the file does not state.
+NAMED_BY = "named_by"
+OWN_FUNCTIONS = "own_functions"
+OWNERLESS = "functions_without_owner"
+# How many starts another source states inside a function of that table.
+STARTS_INSIDE = "starts_inside_functions"
+# A row's flag for a function of the program's own code, and how its line says it.
+OWN_CODE = "own_code"
+OWN_CODE_SAID = "own code"
+# What a line writes before the name the table gives a function, and how much of it.
+NAMED = "named"
+_NAME_SHOWN = 120
 # Why no function of the image was read; such an answer has no rows at all.
 NOT_READ = "not_read"
 COVERAGE_FIELDS = (
@@ -2109,6 +2352,8 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
     if unplaced:
         counted = ", ".join(f"{tool} {n}" for tool, n in unplaced.items())
         said += f"; places no function holds, not counted: {counted}"
+    if data.get(NAMED_BY):
+        said += f"; {_own_code_said(data)}"
     if data.get(IMPORTS_CUT):
         said += f"; imports: {data[IMPORTS_CUT]}"
     if not rows:
@@ -2117,6 +2362,27 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
         f"{said}; address = image base {data.get('image_base')} + offset, as a disassembler "
         "takes it; ranked by distinct artefacts of their own, then by address:"
     )
+
+
+def _own_code_said(data: Mapping[str, Any]) -> str:
+    """How many functions the program's own code has, what named them, and what is not placed."""
+    count = len(data.get(OWN_FUNCTIONS) or {})
+    noun = "function" if count == 1 else "functions"
+    said = f"the program's own code has {count} {noun}, named by {data[NAMED_BY]}"
+    ownerless = int(data.get(OWNERLESS) or 0)
+    if ownerless:
+        said += (
+            f"; {ownerless} more are in packages whose owner the file does not state, "
+            "or have no name, and are not counted as its own"
+        )
+    inside = int(data.get(STARTS_INSIDE) or 0)
+    if inside:
+        starts, lie = ("start", "lies") if inside == 1 else ("starts", "lie")
+        said += (
+            f"; {inside} {starts} another source states {lie} inside one of the table's "
+            "functions, and no function is counted there"
+        )
+    return said
 
 
 def _ids(cells: Any, entry_id: str) -> list[str]:
@@ -2138,6 +2404,10 @@ def row_line(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str] | 
     names the entries the rules come from (:func:`row_parts`).
     """
     said = [f"export {sample_text(n)}" for n in row.get("names") or []]
+    if row.get("name"):
+        said.append(f"{NAMED} {sample_text(_short_name(str(row['name'])))}")
+    if row.get(OWN_CODE):
+        said.append(OWN_CODE_SAID)
     if row.get("entry_point"):
         said.append("entry point")
     stated = str(row.get("function") or "")
@@ -2145,6 +2415,13 @@ def row_line(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str] | 
     if said:
         where += f" ({', '.join(said)})"
     return f"- {where}: {row_parts(row, entry_id, labels)}"
+
+
+def _short_name(name: str) -> str:
+    """A function's name as a line shows it: a longer one cut, with its length."""
+    if len(name) <= _NAME_SHOWN:
+        return name
+    return f"{name[:_NAME_SHOWN]}… ({len(name)} characters)"
 
 
 # What a row calls rules whose entry ``labels`` does not name.
@@ -2406,11 +2683,17 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     data["joined"] = sorted(answers)
     rows = rows_of(data)
     out = {key: data[key] for key in _SERVED_KEYS}
-    for key in (SHARED_BYTES, IMPORTS_CUT):
+    for key in (SHARED_BYTES, IMPORTS_CUT, NAMED_BY, OWNERLESS, STARTS_INSIDE):
         if data.get(key):
             out[key] = data[key]
     if not readings:
         table = [head_text(data, len(rows)), *(row_line(row, THIS_ANSWER) for row in rows)]
+        if data.get(NAMED_BY):
+            out[OWN_FUNCTIONS] = data[OWN_FUNCTIONS]
+            # The names of the program's own code, its rows' too: this answer lists no rows.
+            named = {row["function"]: row["name"] for row in rows if row.get(OWN_CODE)}
+            named |= data["function_names"]
+            out["function_names"] = {a: named[a] for a in data[OWN_FUNCTIONS] if a in named}
         return out | {"table": "\n".join(table)}
     asked = data.get("function")
     if isinstance(asked, Mapping):
