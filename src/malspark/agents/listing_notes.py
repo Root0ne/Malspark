@@ -38,14 +38,13 @@ And where the argument is a word of its tool's own making that an earlier answer
 gave beside an import's name, the import and the functions that call it are said.
 
 A sentence stands only where it is certain what the call was about; else nothing
-is said. The call was about the sample: neither it nor an earlier call of the
-same source names or opened another file (``evidence_roots.surely_of_the_sample``),
-and the tool reads no detonation's record and no reference. A listing may prove it
-itself, whatever its call names: it shows the callees, texts or tables the index
-states of the very function it lists. The argument was a text searched for, a name
-or an address by what its own schema says of it, else by its name. What is a
-reading is worded as one: an address below the image base is read as an offset
-from it.
+is said. The call was about the sample: every value it gives is understood, and
+neither it nor an earlier call of the same source names or takes up another file
+(``analysis.call_subject``), and the tool reads no detonation's record and no
+reference. Whatever is said names the sample as what it is said of. The argument
+was a text searched for, a name or an address by what its own schema says of it,
+else by its name. What is a reading is worded as one: an address below the image
+base is read as an offset from it.
 """
 
 from __future__ import annotations
@@ -57,7 +56,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-from malspark.analysis.evidence_roots import names_a_file, surely_of_the_sample
+from malspark.analysis.call_subject import argument_words, surely_of_the_sample
 from malspark.analysis.program_map import (
     INDEX_KIND,
     ProgramMap,
@@ -67,7 +66,7 @@ from malspark.analysis.program_map import (
     name_family,
     program_map,
 )
-from malspark.core.declared_reading import declarations, kind_free_facts, kind_of, reads_as
+from malspark.core.declared_reading import declarations, kind_of, reads_as
 from malspark.core.program_reading import PROGRAM_ROLES
 from malspark.core.tool_declarations import SANDBOX, SANDBOX_ROLE, ToolDeclarations
 from malspark.core.undeclared_tools import (
@@ -153,19 +152,19 @@ _JSON_ESCAPE = re.compile(r"\\([nrt\"\\/])")
 _JSON_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
 
 HEAD = (
-    "The function index [{entry}] states what stands at addresses this listing names, read from "
-    "the file; cite [{entry}] for it."
+    "The function index [{entry}], read from the sample, states what stands at addresses this "
+    "listing names; cite [{entry}] for it."
 )
 # The opening of a later listing note: the first of the conversation says what the index is.
 HEAD_AGAIN = "[{entry}] also states:"
 SEARCHED = (
-    "The function index [{entry}] holds what this search did not find, read from the file; "
+    "The function index [{entry}], read from the sample, holds what this search did not find; "
     "cite [{entry}] for it: {facts}."
 )
 SEARCHED_AGAIN = "[{entry}] also holds what this search did not find: {facts}."
 # The same of a call that failed, or that asked for a name and is no search.
 HELD = (
-    "{outcome}; the function index [{entry}] holds, read from the file; "
+    "{outcome}; the function index [{entry}], read from the sample, holds this; "
     "cite [{entry}] for it: {facts}."
 )
 HELD_AGAIN = "{outcome}; [{entry}] also holds: {facts}."
@@ -176,7 +175,10 @@ IMPORTED = (
     "[{beside}] gives {word} beside the import {name}, which the function index [{entry}] says "
     "is {callers}."
 )
-ASKED = "The function index [{entry}] states, read from the file; cite [{entry}] for it: {facts}."
+ASKED = (
+    "The function index [{entry}], read from the sample, states this; "
+    "cite [{entry}] for it: {facts}."
+)
 ASKED_AGAIN = "[{entry}] also states: {facts}."
 ASKED_MORE = " It also knows {count} more of the addresses asked for; {served}."
 OFFSETS = (
@@ -250,27 +252,6 @@ def _addresses(
         return [], False
     offsets = _found(text, (called, _PADDED_LABEL, _LINE_START, _OPERAND))
     return [base + offset for offset in offsets if offset < base], True
-
-
-def _proves_the_sample(listed: Collection[int], asked: Iterable[int], held: ProgramMap) -> bool:
-    """Whether a listing's own content agrees with what the index states of the function it lists.
-
-    ``listed`` are the addresses the listing names, in its order. The function is
-    the one asked for or the first named; the listing names two of the places the
-    index's row of it leads to, or the one there is. An address the call gave may
-    only be repeated in its answer, so it shows nothing.
-    """
-    asked = list(asked)
-    named = set(listed).difference(asked)
-    for start in dict.fromkeys([*asked, *list(listed)[:1]]):
-        function = held.function_at(start)
-        if function is None:
-            continue
-        places = [place for place in function.leads_to if function.address not in place]
-        shown = sum(not named.isdisjoint(place) for place in places)
-        if places and shown >= min(2, len(places)):
-            return True
-    return False
 
 
 def _windows(text: str) -> Iterator[str]:
@@ -900,6 +881,12 @@ def _reads_a_program(argument: str) -> bool:
     return named_as_address(argument) or bool(_argument_words(argument) & _PROGRAM_WORDS)
 
 
+def _names_a_file(argument: str) -> bool:
+    """Whether an argument's name says its value is a file: ``program``, ``binary_name``."""
+    words = set(argument_words(str(argument)))
+    return bool(words & _FILE_WORDS) and not words & _OF_A_FILE
+
+
 def _is_of_the_program(entry: Any, offered: Iterable[str] = ()) -> bool:
     facts, tool = entry_facts(entry), getattr(entry, "tool", "")
     if entry_lists_any_code(entry) or entry_is_strings_source(entry) or reads_xrefs(facts, tool):
@@ -907,12 +894,24 @@ def _is_of_the_program(entry: Any, offered: Iterable[str] = ()) -> bool:
     args = getattr(entry, "args", None)
     given = args if isinstance(args, Mapping) else {}
     return any(_reads_a_program(name) for name in (*given, *offered)) or any(
-        names_a_file(name) and isinstance(v, str) and v.strip() for name, v in given.items()
+        _names_a_file(name) and isinstance(v, str) and v.strip() for name, v in given.items()
     )
 
 
 # An argument named by one of these says its tool reads a program.
 _PROGRAM_WORDS = frozenset({"program", "binary", "sample", "executable"})
+# The words an argument's name says a file by, and those that make it a property of one, a
+# place in one or another file than the one read.
+_FILE_WORDS = _PROGRAM_WORDS | {
+    *("exe", "module", "image", "dump", "file", "filename", "filepath", "path", "target"),
+    *("carved", "artifact", "sha256"),
+}
+_OF_A_FILE = frozenset(
+    {
+        *("type", "kind", "format", "mode", "offset", "size", "base", "address", "addr"),
+        *("function", "symbol", "output", "out", "rule", "folder", "dir"),
+    }
+)
 # The kinds that read a record of behaviour, a reference or a service's word on the file.
 _ELSEWHERE = (
     "evidence_bundles.SANDBOX_TOOL_PREFIXES",
@@ -1368,28 +1367,48 @@ def offered_arguments(args_schema: Any, beside_code: bool = False) -> OfferedArg
     )
 
 
+def _said_by_schema(entry: Any, offered: OfferedArguments) -> dict[str, str]:
+    """What the schema of ``entry``'s tool says its arguments are, by a word a name would say it by."""
+    found = {}
+    for name, value in (getattr(entry, "args", None) or {}).items():
+        described = offered.described.get(str(name), "")
+        if any(map(_names_a_file, _WORD.findall(described))):
+            continue
+        if _SEARCH_SAID.search(described):
+            found[str(name)] = "query"
+        elif _PLACE_SAID.search(described):
+            found[str(name)] = "address"
+        elif isinstance(value, str) and offered.sets(str(name), value):
+            found[str(name)] = "mode"
+    return found
+
+
 def _surely_the_sample(
-    entry: Any, entries: Callable[[], Sequence[Any]], names: Collection[str]
+    entry: Any,
+    entries: Callable[[], Sequence[Any]],
+    names: Collection[str],
+    held: ProgramMap,
+    offered: OfferedArguments,
+    read: dict[Any, Any],
 ) -> Callable[[Any], bool]:
     """Whether ``entry``, or one of ``entries`` before it, is certainly the sample's.
 
-    Read once, when first asked.
+    Read once, when first asked; ``read`` keeps what each call's arguments say.
     """
-    args = getattr(entry, "args", None)
-    declared = getattr(kind_free_facts(entry), "arguments", None) or {}
-    carved = str(declared.get("carved") or "carved_path")
-    other = isinstance(args, Mapping) and bool(str(args.get(carved) or "").strip())
-    read: list[Callable[[Any], bool]] = []
+    known: tuple[Mapping[int, Any], ...] = (held.functions, held.names, held.texts, held.tables)
+    told: list[Callable[[Any], bool]] = []
 
     def sure(asked: Any) -> bool:
-        if asked is entry and other:
-            return False
-        if not read:
+        if not told:
             rows = list(entries())
             if not any(row is entry for row in rows):
                 rows.append(entry)
-            read.append(surely_of_the_sample(rows, names))
-        return read[0](asked)
+            schemas = {id(entry): _said_by_schema(entry, offered)}
+            told.append(surely_of_the_sample(rows, names, is_a_place, read, schemas))
+        return told[0](asked)
+
+    def is_a_place(address: int) -> bool:
+        return address == held.image_base or any(address in part for part in known)
 
     return sure
 
@@ -1435,6 +1454,8 @@ class ListingNotes:
         self._run = run
         self._earlier: list[Any] | None = None
         self._import_words = _ImportWords()
+        # What each call's arguments say of the file it read, by entry.
+        self._read: dict[Any, Any] = {}
         self._cleared_then = 0
         # The index entry a note still in the conversation has introduced.
         self._introduced = ""
@@ -1514,13 +1535,12 @@ class ListingNotes:
             return ""
         plain = _plain(text)
         asked = _asked_for(entry, held, offered)
-        sure = _surely_the_sample(entry, self._calls, self._sample())
-        offsets = proved = False
+        sure = _surely_the_sample(entry, self._calls, self._sample(), held, offered, self._read)
+        offsets = False
         found: list[_Fact] = []
         if getattr(entry, "ok", True) and is_a_listing(entry, plain):
             addresses, offsets = _addresses(entry, plain, held, offered)
             found = _facts(plain, addresses, held)
-            proved = bool(found) and _proves_the_sample(addresses, asked, held)
         questions = _asked_facts(
             plain, asked, {f.address for f in found if f.part == "function"}, held
         )
@@ -1531,13 +1551,8 @@ class ListingNotes:
             sought, unread, outcome, imported = self._not_found(
                 entry, text, plain, held, offered, sure
             )
-        if not (found or questions or sought or imported):
+        if not (found or questions or sought or imported) or not sure(entry):
             return ""
-        if not sure(entry):
-            if not proved:
-                return ""
-            # The listing is of the sample; what its call asked for may be meant elsewhere.
-            questions = []
         with self._lock:
             cleared = self._cleared()
             if cleared != self._cleared_then:

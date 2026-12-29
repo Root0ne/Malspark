@@ -155,9 +155,6 @@ class ProgramFunction:
     tables: tuple[TextTable, ...] = ()
     calls: int | None = None
     unplaced: int = 0
-    # Each place its row states it calls, takes the address of, or reads a text or a table
-    # at, by the addresses code may name it by: a text's own and its header's.
-    leads_to: frozenset[frozenset[int]] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -737,19 +734,6 @@ def _grouped(pairs: Iterable[tuple[int, int]]) -> dict[int, tuple[int, ...]]:
     return {key: tuple(values) for key, values in out.items()}
 
 
-def _leads_to(row: Mapping[str, Any]) -> frozenset[frozenset[int]]:
-    """The places a row states its function leads to (:attr:`ProgramFunction.leads_to`)."""
-    called = (*_addresses(row.get("callees")), *_addresses(row.get("takes_address_of")))
-    places = [frozenset({address}) for address in called]
-    for cell in (*(row.get("plain_strings") or ()), *(row.get(_TABLES) or ())):
-        if isinstance(cell, Mapping):
-            others = cell.get("also_at")
-            for place in (cell, *(others if isinstance(others, list) else ())):
-                if isinstance(place, Mapping):
-                    places.append(frozenset(_addresses([place.get("at"), place.get("header")])))
-    return frozenset(place for place in places if place)
-
-
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     from malspark.tools.index_answer import left_out_of
 
@@ -787,7 +771,6 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             listed,
             sum(len(row[key]) for key in _CALLED if isinstance(row.get(key), list)),
             _unplaced(row),
-            _leads_to(row),
         )
         for cell in row.get("imports") or []:
             called = cell.get("name") if isinstance(cell, Mapping) else None
