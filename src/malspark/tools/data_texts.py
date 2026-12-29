@@ -53,7 +53,7 @@ readings it stopped is counted (:attr:`DataTexts.unread`).
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
@@ -389,7 +389,8 @@ class DataTexts:
     each with whether that function counts its texts, and ``places`` every
     data address the code refers to, both of the whole image: what one
     reference says of an address holds for the others. ``indexed`` are places
-    an operand with an index names: a table's reading ends there too.
+    an operand with an index names: a table's reading of two entries or more
+    ends there too.
     """
 
     def __init__(
@@ -411,7 +412,7 @@ class DataTexts:
         self._arrays: dict[tuple[int, int, bool, bool], TextArray] = {}
         self._counted_tables: dict[tuple[int, int, bool], TextArray | None] = {}
         self.places = sorted(set(places))
-        self._table_ends = sorted({*self.places, *indexed})
+        self._indexed = sorted(set(indexed))
         held = []
         uncounted = False
         for counts, counted in references:
@@ -512,10 +513,13 @@ class DataTexts:
             if holds < 2:
                 continue
             # Up to the next place the code refers to, and no blank text at the end.
-            later = bisect_right(self._table_ends, at)
+            # An indexed operand right behind the start names the first entries themselves
+            # (``names[i + 1]``, or an entry's length): only one past them ends a reading.
             end = holds
-            if later < len(self._table_ends):
-                end = min(holds, (self._table_ends[later] - at) // stride)
+            for places, behind in ((self.places, at + 1), (self._indexed, at + 2 * stride)):
+                later = bisect_left(places, behind)
+                if later < len(places):
+                    end = min(end, (places[later] - at) // stride)
             read = self._read_up_to(pairs, at, end, counted)
             # In other code a number is the table's only where it is what holds up.
             fits = [] if counted else [n for _how, n in near if n in (holds, end, read)]

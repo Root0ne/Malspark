@@ -614,6 +614,17 @@ class TestATableOfTexts:
         # It is no reference of the function's: the neighbour's texts are not in its row.
         assert answer["rows"][0]["plain_strings"] == []
 
+    @pytest.mark.parametrize(
+        ("behind", "read"), [(8, 4), (0x10, 4), (0x18, 4), (0x20, 2), (0x30, 3)]
+    )
+    def test_an_indexed_operand_right_behind_the_start_names_the_table_s_own_entries(
+        self, behind: int, read: int
+    ) -> None:
+        # names[i].length and names[i + 1]: a table of fewer than two entries is none.
+        own = _raw(b"\x49\x8b\x94\xf4" + struct.pack("<i", self.ARRAY + behind))
+        body = [_lea(12, 0), own, CALL_NEXT, _lea(1, self.ARRAY)]
+        assert _tables(_rows(body, self._data())) == [(self.ARRAY, read, self.TEXTS[:read])]
+
     def test_open_ended_as_many_as_hold_up(self) -> None:
         answer = _rows([_lea(1, self.ARRAY)], self._data() + _pointers(3, 3))
         assert _tables(answer) == [(self.ARRAY, 4, self.TEXTS)]
