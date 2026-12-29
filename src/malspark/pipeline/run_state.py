@@ -446,12 +446,13 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
 
 
 def _own_said(entry_id: str, data: Mapping[str, Any]) -> str:
-    """How many functions the index places in the program's own code, and where they are shown."""
+    """How many functions the index places in the program's own code. Which of them the pack
+    shows follows its room, and the pack's own lines say it."""
     own = len(answer_map(entry_id, data).own())
     if not own:
         return ""
     verb = "is" if own == 1 else "are"
-    return f"; {own} {verb} the program's own code, which the pack lists first with their texts"
+    return f"; {own} {verb} the program's own code"
 
 
 def _index_rules(rows: list[Any]) -> str:

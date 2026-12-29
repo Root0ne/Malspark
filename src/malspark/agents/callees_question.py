@@ -89,6 +89,7 @@ from malspark.pipeline.validation import (
     Violation,
     generic_function_name,
 )
+from malspark.tools.index_answer import left_out_of
 
 __all__ = [
     "CALLEES_SHOWN",
@@ -130,6 +131,11 @@ STARTS_CLAIMED = (
     "start-up or command routine, since no answer states where the code starts"
 )
 STARTS_NONE = "no answer states where the code starts and no claim names such a routine"
+# Said after it where the function index's entry keeps a part of the index (``tools.index_answer``).
+INDEX_IN_PART = (
+    " The function index's entry keeps only a part of the index, so a function may have callers "
+    "and calls not counted here, and a start may reach one that none is said to reach."
+)
 
 
 # A claim that calls a routine one of these is the analyst's own word that it
@@ -259,6 +265,8 @@ class CalleesFound:
     ranked: tuple[CalleeToRead, ...] = ()
     starts: str = STARTS_NONE
     not_run: str = ""
+    # Whether the function index's entry keeps only a part of the index.
+    in_part: bool = False
 
     def says_why(self) -> bool:
         """Whether its reason is one the run states (:func:`states_why`)."""
@@ -757,7 +765,8 @@ def callees_to_read(
             )
         )
     out.sort(key=CalleeToRead.rank)
-    return CalleesFound(_with_nearest(out), said_starts)
+    in_part = any(_map_kind(e) == _INDEX_KIND and left_out_of(_parsed(e)) for e in found.context)
+    return CalleesFound(_with_nearest(out), said_starts, in_part=in_part)
 
 
 def _with_nearest(ranked: list[CalleeToRead]) -> tuple[CalleeToRead, ...]:
@@ -854,7 +863,7 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
             f"{len(ranked)} function(s) around the routines you read have code none of your "
             "listings holds: callees of those routines, and functions on the path from where "
             "the code starts down to them. Where the code starts: "
-            f"{safe_finding_value(found.starts)}. Ranked first by whether it lies on the path "
+            f"{safe_finding_value(found.starts)}.{INDEX_IN_PART if found.in_part else ''} Ranked first by whether it lies on the path "
             "to routines you read, then by the artefacts the function index ties to it and "
             "to the unread functions reached only through it, by power of two, then by "
             "distance from those starts (the calls between, plus one for each further function "

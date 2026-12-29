@@ -1154,15 +1154,25 @@ def _spill_before_loss(entry: Any, part: str, value: Any, spill: Any = None) -> 
     spill_into(entry, sink, part, value)
 
 
-def keep_part_of(entry: LedgerEntry, answer: dict[str, Any]) -> None:
+def keep_part_of(entry: LedgerEntry, answer: dict[str, Any], *, beside: bool = False) -> None:
     """Replace the entry's answer with ``answer``, a part of it that says what it leaves out.
 
     What the entry held is kept whole first, where the job has a store, as an
     output the budget takes is; the entry is ``truncated``, as any record
-    that is not the whole answer.
+    that is not the whole answer. ``beside``: ``answer`` is a part of the
+    structure the server returned beside a prose text, and the text stays.
+    Without it such a text goes, and the structure is the entry's answer.
     """
-    _spill_before_loss(entry, "output", entry.output)
-    entry.output = json.dumps(answer)
+    if entry.structured_from_server:
+        _spill_before_loss(entry, "structured", entry.structured)
+    if not beside:
+        _spill_before_loss(
+            entry, "output", read_text(entry) if entry.structured_from_server else entry.output
+        )
+        entry.output = json.dumps(answer)
+        if entry.structured_from_server:
+            entry.embedded_text = ""
+            entry.structured_from_server = False
     entry.structured = answer
     entry.truncated = True
 

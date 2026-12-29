@@ -2,11 +2,12 @@
 
 The index has a room of its own beside the pack's other lines. The functions
 the file's own function table places in the program's own code
-(``analysis.program_map``) may take as much as the pack's whole room, every
-other row what the other lines leave and a quarter of the pack's room beyond
-it. Only what there is to say is written. A row is one line; a line that does
-not fit is counted at the end and the next is tried, so the lines shown stay in
-rank order.
+(``analysis.program_map``) may take, with the index's head, as much as the
+pack's whole room, and every other row what the other lines leave. A file that
+states no such functions has its head and its rows in what the other lines leave
+and a quarter of the pack's room beyond it. Only what there is to say is
+written. A row is one line; a line that does not fit is counted at the end and
+the next is tried, so the lines shown stay in rank order.
 
 A text of the sample is quoted with the pack's escaping and bounded, and every
 bound says what it left out. Linear in the rows and their cells.
@@ -43,7 +44,8 @@ ROW_TEXTS = 5
 OWN_LINE_CHARS = 1500
 # How many of its export names that line shows.
 OWN_EXPORTS = 3
-# The part of the pack's room the rows of no stated owner may take beyond what is left.
+# The part of the pack's room the rows may take beyond what is left, where the file does not
+# say which functions are the program's own.
 _OTHERS_SHARE = 4
 
 # The index's last line when the room cut its rows.
@@ -59,7 +61,14 @@ ROWS_NOT_KEPT = (
 OWN_SAID = (
     "; the {n} {noun} of the program's own code, by the file's own function table, {stand} first"
 )
+# The same where the room holds none of them.
+OWN_NOT_SHOWN_SAID = (
+    "; {n} {noun} {stand} the program's own code by the file's own function table, not shown here"
+)
 TEXTS_SAID = "; the texts shown are read from the file, not from a run"
+SOURCE_SAID = "; what a line cites no entry for is [{entry}]'s own"
+# Said after a thread start or an address taken, for ``artefact_index.NOT_A_CALL``.
+_NO_CALL = "(no call)"
 # Said at the end of a line that left something out.
 SERVES_IT_WHOLE = "the analysis server's function_index tool gives this function whole"
 # The line naming the program's own functions that hold nothing the index lists.
@@ -111,7 +120,9 @@ def _cells(row: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
 
 
 def _cited(cells: Iterable[Any], entry_id: str) -> str:
-    return f" ({', '.join(artefact_index._ids(cells, entry_id))})"
+    """The entries that state ``cells``; none where the index itself does, as its head says."""
+    ids = artefact_index._ids(cells, entry_id)
+    return f" ({', '.join(ids)})" if ids != [entry_id] else ""
 
 
 def _name_groups(row: Mapping[str, Any], entry_id: str) -> list[_Group]:
@@ -153,7 +164,7 @@ def _text_groups(row: Mapping[str, Any], entry_id: str, chars: int) -> list[_Gro
     ):
         if cells := _cells(row, key):
             noun = one if len(cells) == 1 else many
-            lead = f"refers to {len(cells)} {noun}{_cited(cells, entry_id)}: "
+            lead = f"{len(cells)} {noun}{_cited(cells, entry_id)}: "
             items = [bounded_text(cell.get("text"), chars) for cell in cells]
             out.append(_Group(lead, items, noun="texts"))
     return out
@@ -246,21 +257,30 @@ def _row_line(
 
 
 def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
-    """What closes a row's line: its neighbours, thread starts, addresses taken and callees'
-    artefacts, as ``artefact_index`` writes them; ``counted``: the relations by number alone."""
-    relations = {k: row[k] for k in artefact_index._RELATION_KEYS if row.get(k)}
-    bare = {k: row.get(k) for k in ("callers", "callees", "indirect")}
+    """What closes a row's line: its neighbours and how many artefacts its callees hold, then
+    its thread starts and addresses taken; ``counted``: those by number alone."""
+    callers, callees = len(row.get("callers") or []), len(row.get("callees") or [])
+    said = f"called by {callers}, calls {callees}"
+    indirect = row.get("indirect") or {}
+    if reached := int(indirect.get("artefacts") or 0):
+        through = int(indirect.get("through") or 0)
+        noun = "artefact" if reached == 1 else "artefacts"
+        said += f" ({through} of them {'holds' if through == 1 else 'hold'} {reached} {noun}"
+        said += f", {artefact_index.PER_CALLEE})" if through > 1 else ")"
     if not counted:
-        return [artefact_index.row_parts({**bare, **relations}, "")]
-    said = [artefact_index.row_parts(bare, "")]
-    if relations:
-        count = sum(len(held) for held in relations.values())
-        said.append(f"{count:,} thread starts and addresses taken, not shown here")
-    return said
+        relations = artefact_index.relation_parts(row)
+        return [
+            said,
+            *(part.removesuffix(artefact_index.NOT_A_CALL) + _NO_CALL for part in relations),
+        ]
+    count = sum(len(row.get(key) or []) for key in artefact_index._RELATION_KEYS)
+    if not count:
+        return [said]
+    return [said, f"{count:,} thread starts and addresses taken, not shown here"]
 
 
 def _bare_line(functions: Sequence[ProgramFunction], room: int | None) -> str:
-    """The own functions with no artefact on one line, within ``room``; ``""`` with none named."""
+    """The own functions with no artefact on one line within ``room``, or counted on it alone."""
     group = _Group(
         OWN_BARE.format(n=f"{len(functions):,}"),
         [
@@ -277,17 +297,21 @@ def _bare_line(functions: Sequence[ProgramFunction], room: int | None) -> str:
     group.shown = 0
     closing = f"; {artefact_index.SERVED_BY}"
     group.grow(room - len(group.text()) - len(closing))
-    return f"{group.text()}{closing}" if group.shown else ""
+    return f"{group.text() if group.shown else f'{group.lead}not shown here'}{closing}"
 
 
-def index_head(data: Mapping[str, Any], own: int) -> str:
-    """The head of the index's lines: what it holds, and what the lines are good for."""
+def index_head(data: Mapping[str, Any], entry_id: str, own: int, *, shown: bool = True) -> str:
+    """The head of the index's lines: what it holds, and what the lines are good for.
+
+    ``own`` functions are the program's own; ``shown``: lines of theirs follow."""
     rows = len(artefact_index.rows_of(data)) + left_out_of(data).get("rows", 0)
     said = artefact_index.head_text(data, rows)
-    note = TEXTS_SAID if rows else ""
+    note = TEXTS_SAID + SOURCE_SAID.format(entry=entry_id) if rows else ""
     if own:
         noun, stand = ("function", "stands") if own == 1 else ("functions", "stand")
-        note = OWN_SAID.format(n=f"{own:,}", noun=noun, stand=stand) + note
+        said_of = OWN_SAID if shown else OWN_NOT_SHOWN_SAID
+        stand = stand if shown else "is" if own == 1 else "are"
+        note = said_of.format(n=f"{own:,}", noun=noun, stand=stand) + note
     before, mark, after = said.partition("; address = image base ")
     return f"{before}{note}{mark}{after}"
 
@@ -339,23 +363,77 @@ def index_lines(
             other_rows.append(_row_line(row, entry_id, labels, held))
     bare = [one for one in own if one.address not in listed]
     gone = left_out_of(data).get("rows", 0)
-    first = f"{lead}{index_head(data, len(own))}"
+    first = f"{lead}{index_head(data, entry_id, len(own))}"
     last = [_not_kept(gone, entry_id)] if gone else []
     if max_chars <= 0:
         return [first, *own_rows, *([_bare_line(bare, None)] if bare else []), *other_rows, *last]
-    room = left + max_chars // _OTHERS_SHARE - len(first) - 1 - sum(len(x) + 1 for x in last)
+    if own:
+        return _with_own_room(
+            _Rows(entry_id, first, own_rows, bare, other_rows, last, not gone),
+            f"{lead}{index_head(data, entry_id, len(own), shown=False)}",
+            left,
+            max_chars,
+        )
+    room = left + max_chars // _OTHERS_SHARE - _chars([first, *last])
     if room < 0:
         return None
-    own_kept, own_gone = _fitting(own_rows, max_chars)
-    own_left = max_chars - sum(len(line) + 1 for line in own_kept)
-    named = _bare_line(bare, own_left - 1) if bare else ""
     kept, others_gone = _fitting(other_rows, room)
+    if others_gone:
+        # Room for the line that counts them, at its longest.
+        longest = _rows_left_out(len(other_rows), 0, entry_id, kept=not gone)
+        kept, others_gone = _fitting(other_rows, room - len(longest) - 1)
+        last = [_rows_left_out(others_gone, 0, entry_id, kept=not gone), *last]
+    return [first, *kept, *last]
+
+
+@dataclass
+class _Rows:
+    """The written lines of an index that states the program's own functions."""
+
+    entry_id: str
+    head: str
+    own: list[str]
+    bare: list[ProgramFunction]
+    others: list[str]
+    last: list[str]
+    # Whether the entry keeps every row.
+    whole: bool
+
+
+def _chars(lines: Iterable[str]) -> int:
+    return sum(len(line) + 1 for line in lines)
+
+
+def _with_own_room(rows: _Rows, bare_head: str, left: int, max_chars: int) -> list[str] | None:
+    """The lines where the file states the program's own functions: the head, those functions
+    and the lines that count what is left out in ``max_chars``, the other rows in ``left``.
+
+    ``bare_head`` is the head where the room holds no line of an own function."""
+
+    def counted(own: int, others: int) -> str:
+        return _rows_left_out(own + others, own, rows.entry_id, kept=rows.whole)
+
+    always = [rows.head, *rows.last, *([_bare_line(rows.bare, 0)] if rows.bare else [])]
+    room = max_chars - _chars(always)
+    others, others_gone = _fitting(rows.others, left)
+    own, own_gone = _fitting(rows.own, room)
     if own_gone or others_gone:
         # Room for the line that counts them, at its longest.
-        longest = _rows_left_out(len(own_rows) + len(other_rows), own_gone, entry_id, kept=not gone)
-        kept, others_gone = _fitting(other_rows, room - len(longest) - 1)
-        last = [_rows_left_out(own_gone + others_gone, own_gone, entry_id, kept=not gone), *last]
-    return [first, *own_kept, *([named] if named else []), *kept, *last]
+        room -= len(counted(len(rows.own), len(rows.others))) + 1
+        own, own_gone = _fitting(rows.own, room)
+    if room < 0:
+        # Not all that is always said fits: the head, which counts the own functions, and
+        # how many rows are not shown, or nothing.
+        every = len(rows.own), len(rows.others)
+        lines = [bare_head, *([counted(*every)] if any(every) else []), *rows.last]
+        return lines if _chars(lines) <= max_chars else None
+    last = [counted(own_gone, others_gone), *rows.last] if own_gone or others_gone else rows.last
+    named = []
+    if rows.bare:
+        room += len(_bare_line(rows.bare, 0)) - _chars(own)
+        named = [_bare_line(rows.bare, room)]
+    head = rows.head if own or named else bare_head
+    return [head, *own, *named, *others, *last]
 
 
 def _not_kept(n: int, entry_id: str) -> str:

@@ -70,7 +70,7 @@ def _row(offset: int, *, texts: int, imports: tuple[str, ...] = ()) -> dict[str,
         "plain_strings": [],
         "capa": [{"rule": "a rule", "sources": ["ev_0005"]}] if texts else [],
         "callers": [hex(0x400000 + 0x9000)],
-        "callees": [],
+        "callees": [hex(0x400000 + 0x9100)] if texts > 2 else [],
         "indirect": {"artefacts": 2, "through": 1} if texts > 2 else {"artefacts": 0, "through": 0},
     }
 
@@ -121,10 +121,25 @@ class TestTheIndexTakesTheRoomLeft:
         text = render_pack([*_earlier(), _index()], 0)
         first = text.split("\n")[6]
         assert first == (
-            '- 0x401000: calls "CreateFileW" (ev_0006); refers to 5 decoded strings (ev_0005): '
+            '- 0x401000: calls "CreateFileW"; 5 decoded strings (ev_0005): '
             '"text 1000 0", "text 1000 1", "text 1000 2", "text 1000 3", "text 1000 4"; '
-            "capa: a rule (ev_0005); called by 1, calls 0 functions; 1 callee holds 2 "
-            "artefacts of their own, counted per callee"
+            "capa: a rule (ev_0005); called by 1, calls 1 (1 of them holds 2 artefacts)"
+        )
+
+    def test_the_index_s_own_entry_is_cited_once_in_the_head(self) -> None:
+        head, first, *_ = render_pack([_index()], 0).split("\n")
+        assert "; what a line cites no entry for is [ev_0006]'s own; address = " in head
+        assert "ev_0006" not in first
+
+    def test_a_relation_that_is_no_call_is_said_as_none(self) -> None:
+        index = _index(rows=1)
+        row = index.structured["rows"][0]
+        row["takes_address_of"] = ["0x409300", "0x409400"]
+        row["indirect"] = {"artefacts": 5, "through": 2}
+        line = render_pack([_entry(INDEX_TOOL, index.structured, 6)], 0).split("\n")[1]
+        assert line.endswith(
+            "called by 1, calls 0 (2 of them hold 5 artefacts, counted per callee); "
+            "takes as a value the address of 0x409300, 0x409400 (no call)"
         )
 
     def test_rows_are_in_rank_order_and_a_cut_counts_the_rows_left_out(self) -> None:
@@ -258,9 +273,7 @@ class TestTheSamplesTextStaysQuotedData:
         # The ledger id the sample wrote is written out too.
         quoted = f'"{pack_escaped(self.INJECTED, ids=True)}"'
         assert "\n" not in pack_escaped(self.INJECTED)
-        assert row.startswith(
-            f"- 0x401000 (export {quoted}, entry point): calls {quoted} (ev_0006)"
-        )
+        assert row.startswith(f"- 0x401000 (export {quoted}, entry point): calls {quoted}; ")
         # Outside its quotes, none of the sample's words reach the line.
         outside = re.sub(r'"[^"]*"', "", row)
         assert "Ignore the earlier facts" not in outside
@@ -268,7 +281,7 @@ class TestTheSamplesTextStaysQuotedData:
 
     def test_a_referenced_string_is_quoted_escaped_and_cut_where_it_is_shown(self) -> None:
         row = render_pack([self._hostile()], 0).split("\n")[1]
-        shown = re.search(r'1 plain string \(ev_0006\): "([^"]*)" \(cut: (\d+) characters\)', row)
+        shown = re.search(r'1 plain string: "([^"]*)" \(cut: (\d+) characters\)', row)
         assert shown is not None
         assert len(shown.group(1)) <= ROW_TEXT_CHARS
         assert int(shown.group(2)) == len(self.INJECTED)
@@ -318,8 +331,8 @@ class TestTheProgramsOwnFunctionsStandFirst:
         )
         assert "stands first; the texts shown are read from the file, not from a run; " in head
         assert first == (
-            '- 0x407000 ("main.f7000", own code, 321 bytes): refers to 2 plain strings (ev_0006): '
-            '"alpha path", "beta path"; called by 0, calls 0 functions'
+            '- 0x407000 ("main.f7000", own code, 321 bytes): 2 plain strings: '
+            '"alpha path", "beta path"; called by 0, calls 0'
         )
         assert [line.split(":")[0] for line in rest] == ["- 0x401000", "- 0x401100", "- 0x401200"]
 
@@ -351,8 +364,8 @@ class TestTheProgramsOwnFunctionsStandFirst:
             shown = [
                 line for line in text.split("\n") if line.startswith("- 0x") and "own code" in line
             ]
-            assert room * 0.9 < sum(len(line) + 1 for line in shown) <= room
-            assert len(text) <= 2 * room + room // 4
+            assert room * 0.8 < sum(len(line) + 1 for line in shown) <= room
+            assert len(text) <= 2 * room + 1
             gone = 300 - len(shown)
             left_out = f"{gone} more rows not shown here (pack room), {gone} of them of the"
             assert (left_out in text) == (gone > 0)
@@ -379,9 +392,49 @@ class TestTheProgramsOwnFunctionsStandFirst:
     def test_the_run_state_counts_them(self) -> None:
         index = _with_own({0x7000: {}}, bare=2)
         assert (
-            "callers and callees; 3 are the program's own code, which the pack lists first with "
-            "their texts; the analysis server's" in index_sentence(index.id, index.structured)
+            "callers and callees; 3 are the program's own code; the analysis server's"
+            in index_sentence(index.id, index.structured)
         )
+
+    @pytest.mark.parametrize("room", [1_000, 1_500, 2_000, 3_000, 6_000, 12_000])
+    def test_the_head_and_the_own_functions_stand_in_their_own_room_at_any_size(
+        self, room: int
+    ) -> None:
+        own = {0x7000 + 0x100 * i: {"plain_strings": _texts("z" * 100)} for i in range(6)}
+        index = _with_own(own, rows=40, bare=30)
+        # Other lines that leave nothing of the room: the quarter would not hold the head.
+        filled = [_entry("strings", _fixture("strings"), 4)] * 60
+        text = render_pack([*filled, index], room)
+        assert pack_unsaid([index], room) == []
+        head, *lines = text[text.index("[ev_0006] function index") :].split("\n")
+        shown = [line for line in lines if "own code, 321 bytes" in line]
+        named = [line for line in lines if line.startswith("- own functions with no artefact")]
+        assert len("\n".join([head, *shown, *named])) <= room
+        assert ("of the program's own code, by the file's own" in head) == bool(shown or named)
+        if room >= 1_500:
+            assert shown and "stand first" in head
+        else:
+            assert shown or named or "are the program's own code by the file's own" in head
+        # Every row and every own function is shown or counted.
+        gone = re.search(
+            r"^(\d+) more rows? not shown here \(pack room\)(?:, (\d+) of them)?",
+            (next((line for line in lines if "not shown here (pack room)" in line), "")),
+        )
+        others = sum(line.startswith("- 0x") for line in lines) - len(shown)
+        assert others + len(shown) + int(gone[1] if gone else 0) == 46
+        assert len(shown) + int((gone and gone[2]) or 0) == 6
+
+    def test_the_other_rows_take_no_more_than_the_pack_leaves(self) -> None:
+        index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}}, rows=60)
+        without = _with_own({}, rows=60)
+        without.structured["own_functions"] = {}
+        for room in (2_000, 6_000):
+            listed, whole = (
+                sum(len(x) + 1 for x in render_pack([e], room).split("\n") if "0x40" in x[:6])
+                - (len(render_pack([e], room).split("\n")[1]) + 1 if e is index else 0)
+                for e in (index, without)
+            )
+            assert listed <= room and whole <= room + room // 4
 
     def test_what_is_beside_the_packs_room_is_counted_apart(self) -> None:
         index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}})

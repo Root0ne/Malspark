@@ -19,6 +19,7 @@ from malspark.pipeline.run_state import index_sentence
 from malspark.pipeline.triage_pack import INDEX_BUDGETS, PIPELINE, hold_to_budget, render_pack
 from malspark.schemas.evidence import (
     LedgerEntry,
+    beside_bytes,
     build_entry,
     fit_structures_to_budget,
     format_entry_id,
@@ -147,6 +148,44 @@ class TestTheIndexDisplacesNothingAndIsNotBlanked:
         index = _entry(2, _answer())
         assert fit_structures_to_budget([beside, index], 1_000) == 0
         assert beside.structured is not None
+
+    def test_a_structure_beside_its_prose_shares_its_room(self) -> None:
+        answer = _answer(rows=400, own=4)
+        kept: dict[str, bytes] = {}
+        index = self._beside("prose about the program", answer, kept)
+        budget = 4_000
+        assert hold_to_budget([index], budget) == 0
+        assert stored_bytes(index) + beside_bytes(index) <= INDEX_BUDGETS * budget
+        assert index.output == "prose about the program" and index.structured_from_server
+        assert index.truncated and index.structured[LEFT_OUT]["rows"] > 0
+        assert len(program_map([index]).own()) == 4
+        assert [json.loads(blob) for blob in kept.values()] == [answer]
+
+    def test_a_prose_past_the_room_leaves_it_to_the_structure(self) -> None:
+        answer = _answer(rows=400)
+        kept: dict[str, bytes] = {}
+        index = self._beside("p" * 20_000, answer, kept)
+        assert hold_to_budget([index], 4_000) == 0
+        assert stored_bytes(index) + beside_bytes(index) <= INDEX_BUDGETS * 4_000
+        assert index.output == json.dumps(index.structured) and index.structured["rows"]
+        assert {len(blob) for blob in kept.values()} == {20_000, len(json.dumps(answer))}
+
+    @pytest.mark.parametrize("structure", [{"a": "b" * 20_000}, _answer(rows=400)])
+    def test_a_structure_that_cannot_be_cut_goes_and_its_prose_stays(self, structure: Any) -> None:
+        index = self._beside("prose " * 20, structure, {})
+        assert hold_to_budget([index], 100) == 0
+        assert index.output == "prose " * 20 and index.structured is None
+
+    @staticmethod
+    def _beside(prose: str, structure: Any, kept: dict[str, bytes]) -> LedgerEntry:
+        def put(sha256: str, blob: bytes, _type: str) -> str:
+            kept[sha256] = blob
+            return f"evidence/{sha256}"
+
+        index = _entry(1, prose, structured_content=structure)
+        assert index.structured_from_server and index.structured == structure
+        index._spill = EvidenceSpill(put)
+        return index
 
 
 class TestWhatACutIndexKeeps:

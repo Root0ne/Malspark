@@ -321,9 +321,9 @@ artefacts, where the functions come from, which sources are missing and why,
 and that each address is the image base plus the offset the other lines state,
 the form a disassembler takes. One row per function follows, ranked by the
 number of its own distinct artefacts, ties by address: `- 0x401000: calls
-"CreateFileW" (ev_0030); refers to 5 decoded strings (ev_0015); capa: …
-(ev_0011); called by 1, calls 3 functions; 1 callee holds 2 artefacts of their
-own, counted per callee`. Every name a row takes from the sample (an import, a
+"CreateFileW"; 5 decoded strings (ev_0015): "…", …; capa: … (ev_0011); called
+by 1, calls 3 (1 of them holds 2 artefacts)`. What a row cites no entry for is
+the index's own, which the head says once. Every name a row takes from the sample (an import, a
 resolved name, an export) is quoted and escaped as the pack writes every
 recovered string, so it reads as data. The same holds wherever a value the
 sample or its submitter wrote reaches a model as free text: the submitted name
@@ -373,9 +373,11 @@ much it left out; a function's line that was cut says that the analysis
 server's `function_index` tool gives the function whole.
 
 The index has a room of its own, so it takes none from the pack's other lines:
-they read as they would with no index. The program's own functions may take as
-much as the pack's whole room again, and the other rows what the pack's lines
-leave of that room plus a quarter of it. When not every row fits, each row in
+they read as they would with no index. Where the file states the program's own
+functions, the head and those functions have as much as the pack's whole room
+again, so they stand in a pack of any size that holds the head, and the other
+rows take what the pack's lines leave. Where it states none, the head and the
+rows take what the pack's lines leave plus a quarter of the room. When not every row fits, each row in
 that order that fits what is left is shown, a row that does not is counted and
 the next is tried, and a last line counts the rows left out, names the entry
 and says that the tool serves the index whole or by address. With no room for
@@ -393,11 +395,13 @@ In the ledger too the index is counted apart: it may take twice
 `reporting.evidence_budget_bytes` by itself, by its kind, whichever tool
 answered it, and takes no byte of the pack's other answers. Its rows are kept
 without their empty parts, which reads the same. An index larger than that is
-kept in part (`tools.index_answer`): its counts and sentences, the program's
+kept in part (`tools.index_answer`; a structure a server returned beside a prose
+text shares the room with that text): its counts and sentences, the program's
 own functions, then the rows in rank order, then the calls and names it states
 beside the rows. `left_out` counts what was left out by its field,
 `left_out_note` says why and where it is, and the job's store keeps the whole
-answer as it keeps any answer the budget cuts.
+answer as it keeps any answer the budget cuts. The question about unread
+functions says so too, since a cut index lacks callers and calls.
 
 An index an agent read itself counts beside the pack's. Any server whose tool
 declares the kind `function_index` may answer it as a table of text lines or

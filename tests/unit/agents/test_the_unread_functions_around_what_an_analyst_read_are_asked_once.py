@@ -45,6 +45,7 @@ from langchain_core.messages import AIMessage
 from malspark.agents.base_agent import BaseAnalyst
 from malspark.agents.callees_question import (
     CALLEES_SHOWN,
+    INDEX_IN_PART,
     NEAREST_KEPT,
     NOT_RUN_NO_LISTING,
     OTHERS_NAMED,
@@ -234,6 +235,27 @@ class TestWhatIsListed:
         assert found.starts == STARTS_NONE
         assert set(_addresses(found)) == {GATE, STEP, SIDE, HELPER}
         assert all(c.depth is None for c in found.ranked)
+
+    @pytest.mark.parametrize("starts", [STARTS_STATED, STARTS_CLAIMED])
+    def test_an_index_kept_in_part_is_said_to_be_one(self, starts: str) -> None:
+        index = _index()
+        data = json.loads(index.output)
+        # The call that leads from the start to the routine read did not fit.
+        del data["other_callees"][hex(GATE)]
+        data["left_out"] = {"other_callees": 1}
+        pack = [index.model_copy(update={"output": json.dumps(data)})]
+        claims = [_claim(f"{START:#x} calls {OUTER:#x}, the main dispatcher of commands.")]
+
+        found = callees_to_read(
+            claims, OWN, [_header(), *pack] if starts == STARTS_STATED else pack
+        )
+
+        assert found.starts == starts and found.in_part
+        question = unread_callees_violation(found)
+        # Said whole beside where the code starts, before any row counts a caller.
+        assert question is not None and f"{starts}.{INDEX_IN_PART} Ranked" in question.message
+        whole = unread_callees_violation(callees_to_read(claims, OWN, PACK))
+        assert whole is not None and INDEX_IN_PART not in whole.message
 
     def test_a_read_callee_is_not_listed(self) -> None:
         found = callees_to_read(CLAIMS, [*OWN, _decompile("ev_0005", STEP)], PACK)

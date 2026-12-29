@@ -215,6 +215,7 @@ from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     LedgerEntry,
     apply_budget,
+    beside_bytes,
     keep_part_of,
     read_text,
     stored_bytes,
@@ -2548,20 +2549,26 @@ def hold_to_budget(entries: list[LedgerEntry], budget: int) -> int:
     ``INDEX_BUDGETS`` times that for itself: one that is larger keeps the part
     that fits and says what it left out (``tools.index_answer.kept_within``),
     and loses its output only where not even its head fits, or where it is in a
-    form the platform cannot cut. ``budget`` at or below zero is no bound.
+    form the platform cannot cut. A structure the server returned beside a
+    prose text shares that room, after the text, and is cut or dropped alike.
+    ``budget`` at or below zero is no bound.
     """
     trimmed, _ = apply_budget(budgeted_entries(entries), budget)
     if budget <= 0:
         return trimmed
     room = INDEX_BUDGETS * budget
     for entry in entries:
-        if kind_of(entry) != INDEX_KIND or stored_bytes(entry) <= room:
+        cost, beside = stored_bytes(entry), beside_bytes(entry)
+        if kind_of(entry) != INDEX_KIND or cost + beside <= room:
             continue
         answer = entry.structured
-        if entry.ok and isinstance(answer, dict) and not entry.structured_from_server:
-            kept = kept_within(answer, room)
+        if entry.ok and isinstance(answer, dict):
+            # What stays whole beside the answer: a prose text that fits, else an embedded one.
+            prose = bool(beside) and cost <= room
+            stays = cost if prose else 0 if beside else len(entry.embedded_text.encode())
+            kept = kept_within(answer, room - stays)
             if kept is not None:
-                keep_part_of(entry, kept)
+                keep_part_of(entry, kept, beside=prose)
                 continue
         trimmed += apply_budget([entry], room)[0]
     return trimmed
@@ -3770,13 +3777,7 @@ def _pack_and_index_chars(
 ) -> tuple[str, int]:
     """:func:`render_pack`, and how many characters of it list the function index's functions."""
     first, later = _by_detonation(entries)
-    others = _without_index(first)
-    own = _own_lines(others, max_chars)
-    if later:
-        own = _own_counts_said(own, others, max_chars)
-    listed = 0
-    if others is not first:
-        own, listed, _unsaid = _with_index(own, first, max_chars)
+    own, listed, _unsaid = _own_and_index(first, max_chars, counts_said=bool(later))
     if later:
         # A later detonation's lines carry none of the words, at any room.
         token = _WORDS_ROOM.set(0)
@@ -3786,6 +3787,19 @@ def _pack_and_index_chars(
             _WORDS_ROOM.reset(token)
         own = "\n".join(part for part in (own, rest) if part)
     return own, listed
+
+
+def _own_and_index(
+    first: list[LedgerEntry], max_chars: int, *, counts_said: bool
+) -> tuple[str, int, list[LedgerEntry]]:
+    """The lines of the job's own entries (``first``) with the function index's, as
+    :func:`_with_index` returns them; ``counts_said``: a later detonation follows, so each
+    count of matches says whose it is."""
+    others = _without_index(first)
+    own = _own_lines(others, max_chars)
+    if counts_said:
+        own = _own_counts_said(own, others, max_chars)
+    return _with_index(own, first, max_chars) if others is not first else (own, 0, [])
 
 
 def _own_lines(entries: list[LedgerEntry], max_chars: int) -> str:
@@ -4390,9 +4404,10 @@ def pack_unsaid(entries: list[LedgerEntry], max_chars: int) -> list[LedgerEntry]
     Read in the room ``render_pack`` gives the entries (``_entries_room``).
     """
     if any(_is_index(entry) for entry in entries):
-        others = _without_index(entries)
-        text = render_pack(others, max_chars)
-        return [*pack_unsaid(others, max_chars), *_with_index(text, entries, max_chars)[2]]
+        # The index stands beside the job's own lines, never beside a later detonation's.
+        first, later = _by_detonation(entries)
+        unsaid = _own_and_index(first, max_chars, counts_said=bool(later))[2]
+        return [*pack_unsaid(_without_index(entries), max_chars), *unsaid]
     max_chars = _entries_room(entries, max_chars)
     # Read at the sizes the pack is laid out at (``render_pack``).
     with _viewing(entries), _laid_out(max_chars):
