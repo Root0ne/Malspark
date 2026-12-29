@@ -343,10 +343,15 @@ Each row holds, with the entry id that states each cell:
   many rows of something wider in its place. In code that counts its texts an argument
   has one type: there one such list keeps the others handed to the same argument of the
   same callee. The ones left out, those the code does not show to be an argument of the
-  call, those beside which it hands on a larger number, and those behind whose null it
-  stores something more are counted
-  (`text_lists_unsure`). In x86 code that does not count its texts, a list whose slots
-  are addressed by `esp` after a call is not stated. At most 8 MiB of code are read for
+  call, those beside which it hands on a larger number, and those that a member of a
+  structure may stand behind are counted (`text_lists_unsure`). The last are, in code
+  that does not count its texts, those right behind whose end the function stores
+  something anywhere (behind a stated number of entries, something other than null), and
+  those ended by a null where an earlier call was handed an address at or below the
+  list's start, unless as this list. A structure that is whole with its texts and a null
+  is stated as a list of them: nothing in the code tells the two apart. In x86 code
+  that does not count its texts, a list whose slots are addressed by `esp` after a call
+  is not stated. At most 8 MiB of code are read for
   lists; the functions past that and the bytes of their code are counted
   (`text_lists_unread`). A text the function itself writes over, and one that may
   as well be the first letter of a UTF-16 text, are not read. A function with a jump to a computed address

@@ -15,6 +15,7 @@ import pytest
 from malspark.agents.listing_notes import _list_words
 from malspark.analysis.program_map import _lists
 from malspark.tools import artefact_index
+from tests.linear_cost import assert_scales
 
 from .test_a_function_hands_a_list_of_texts_to_a_call import (
     BOTH,
@@ -244,3 +245,124 @@ def test_the_code_past_the_bound_is_not_read_and_is_counted(
     assert answer[artefact_index.LISTS_UNREAD] == {"functions": 1, "bytes": left}
     said = artefact_index.head_text(answer, 1)
     assert f"; 1 function was not read for lists of texts handed to calls: their {left}" in said
+
+
+# {"first part", "second part", null} from 0x30 on, handed on; its next member would be at 0x48.
+PAIR = [*_pointers_at([E_FIRST, E_SECOND]), _slot(RCX, 0x30), _call()]
+STATED = ["first part", "second part"]
+BRANCH = _raw(b"\x74\x00")  # je to the next instruction
+
+
+def _pair(*before: Emit, room: int = 0x58, pair: list[Emit] = PAIR) -> tuple[list[Any], int]:
+    """The entries of the lists stated of a function that does ``before`` first."""
+    stated, unsure = _read([_room(room), *before, *pair], data=ENDED)
+    return [one["items"] for one in stated], unsure
+
+
+class TestAStructureSetInParts:
+    def test_a_member_another_block_sets_is_seen(self) -> None:
+        assert _pair(_store(9, 0x48), BRANCH) == ([], 1)
+        assert _pair(BRANCH) == ([STATED], 0)
+        assert _pair(_store(9, 0x50), BRANCH) == ([STATED], 0)
+
+    def test_one_a_later_block_sets_is_seen(self) -> None:
+        assert _pair(pair=[*PAIR, BRANCH, _store(9, 0x48)]) == ([], 1)
+
+    @pytest.mark.parametrize("slot", [0x28, 0x30])
+    def test_one_an_earlier_call_may_have_set_is_seen(self, slot: int) -> None:
+        assert _pair(_slot(RCX, slot), _call()) == ([], 1)
+        assert _pair(_slot(RCX, slot), _call(), BRANCH) == ([], 1)
+
+    def test_a_call_handed_what_stands_above_the_list_or_no_address_sets_none(self) -> None:
+        assert _pair(_slot(RCX, 0x50), _call()) == ([STATED], 0)
+        assert _pair(_count(RCX, 1), _call()) == ([STATED], 0)
+
+    def test_a_later_call_sets_none_unless_a_path_leads_back(self) -> None:
+        later = [*PAIR, _slot(RCX, 0x28), _call()]
+        assert _pair(pair=later) == ([STATED], 0)
+        size = sum(len(emit(0)) for emit in later) + 2
+        assert _pair(pair=[*later, _raw(bytes([0x75, 256 - size]))]) == ([], 1)
+
+    def test_the_same_list_handed_on_twice_is_stated_twice(self) -> None:
+        assert _pair(*PAIR) == ([STATED, STATED], 0)
+
+    def test_a_result_is_not_said_to_be_made_from_a_structure(self) -> None:
+        texts = [*_pointers_at([E_FIRST, E_SECOND], 0x28), _slot(RCX, 0x28), _call()]
+        name = [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x50), _slot(RCX, 0x48)]
+        body = [*texts, _store(RAX, 0x48), *name, _count(RDX, 2), _call()]
+        assert _pair(pair=body) == ([[{"made_from": STATED}, "program"]], 1)
+        assert _pair(_store(9, 0x40), BRANCH, pair=body) == ([[None, "program"]], 1)
+
+
+class TestARegisterPushedBehindTheNull:
+    """x86: the texts pushed one by one, and before them what stands behind the null."""
+
+    @staticmethod
+    def _pushed(*before: bytes) -> tuple[list[Any], int]:
+        push = [_raw(b"\x68" + struct.pack("<I", 0x400000 + DATA + at)) for at in (20, 9)]
+        # lea eax, [esp]; push eax; call; add esp, 4
+        hand = [_raw(b"\x8d\x04\x24\x50"), _call(), _raw(b"\x83\xc4\x04")]
+        body = [_raw(b"".join(before)), _raw(b"\x6a\x00"), *push, *hand]
+        stated, unsure = _read(body, data=ENDED, is64=False)
+        return [one["items"] for one in stated], unsure
+
+    @pytest.mark.parametrize("push", [b"\x53", b"\x55", b"\x56", b"\x57"])
+    def test_one_the_callee_has_to_save_is_no_member(self, push: bytes) -> None:
+        assert self._pushed(push) == ([STATED], 0)
+
+    @pytest.mark.parametrize("push", [b"\x50", b"\x51", b"\x52"])
+    def test_any_other_may_be_one(self, push: bytes) -> None:
+        assert self._pushed(push) == ([], 1)
+
+    def test_one_the_function_has_written_is_one(self) -> None:
+        assert self._pushed(b"\x8b\x1b", b"\x53") == ([], 1)  # mov ebx, [ebx]; push ebx
+
+    def test_a_word_of_memory_is_one(self) -> None:
+        assert self._pushed(b"\xff\x33") == ([], 1)  # push dword [ebx]
+
+
+@pytest.mark.parametrize(
+    ("guard", "stated"),
+    [
+        (b"\x65\x48\x8b\x04\x25\x28\x00\x00\x00", True),  # mov rax, gs:[0x28]
+        (b"\x64\x48\x8b\x04\x25\x28\x00\x00\x00", True),  # mov rax, fs:[0x28]
+        (b"\x48\x8b\x03\x48\x33\xc4", True),  # mov rax, [rbx]; xor rax, rsp
+        (b"\x48\x8b\x03\x48\x33\xc1", False),  # mov rax, [rbx]; xor rax, rcx
+        (b"\x48\x8b\x03", False),
+        # The guard's register, written again.
+        (b"\x65\x48\x8b\x04\x25\x28\x00\x00\x00\x48\x8b\x03", False),
+    ],
+    ids=["gs", "fs", "mixed with rsp", "mixed with another", "a word", "written again"],
+)
+def test_the_guard_of_the_stack_is_no_member(guard: bytes, stated: bool) -> None:
+    kept = [_raw(guard), _store(RAX, 0x48)]
+    assert _pair(*kept) == (([STATED], 0) if stated else ([], 1))
+
+
+class TestANumberThatIsNoCount:
+    """``{a, b, flag}`` whose flag is the number of its texts, handed on beside it."""
+
+    HAND = [_slot(RCX, 0x30), _count(RDX, 2), _call()]
+    TEXTS = _pointers_at([E_FIRST, E_SECOND])[:-1]
+
+    def _numbered(self, *before: Emit) -> tuple[list[Any], int]:
+        return _pair(*before, room=0x48, pair=[*self.TEXTS, *self.HAND])
+
+    def test_a_list_with_nothing_or_a_null_behind_it_is_stated(self) -> None:
+        assert self._numbered() == ([STATED], 0)
+        assert self._numbered(_store_count(0, 0x40)) == ([STATED], 0)
+
+    def test_one_with_something_else_behind_it_is_counted(self) -> None:
+        assert self._numbered(_store_count(2, 0x40)) == ([], 1)
+        assert self._numbered(_store(9, 0x40)) == ([], 1)
+        assert self._numbered(_store(9, 0x40), BRANCH) == ([], 1)
+        # A null on one path only.
+        assert self._numbered(_store(9, 0x40), _store_count(0, 0x40)) == ([], 1)
+
+
+def test_many_lists_and_blocks_cost_what_their_code_does() -> None:
+    def image(count: int) -> Any:
+        turn = [_slot(RCX, 0x28), _call(), BRANCH, *PAIR, BRANCH]
+        return _image([CALLEE, [_room(0x58), *turn * count]], ENDED)
+
+    assert_scales(image, 300, artefact_index.index_image)
