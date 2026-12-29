@@ -13,11 +13,12 @@ entries it cites and the entries cited against it uphold it. No round is
 held and no analyst is called.
 
 Each ruling is written onto the claims the line names, read as the revision
-merge reads them (``debate_facts.claims_named_by_lines``), and only where the
-claim shares a ledger id or an address with the line (with the reference's own
-clause, for a claim a range reaches, as ``revision_merge`` withdraws by rule),
-as a note the claim carries to the
-judge's summary, the transcript and the report
+merge reads them (``debate_facts.claims_named_by_lines``), and only onto a
+claim the line speaks to by the merge's own test
+(``revision_merge.anchored_lines``: a shared ledger id or value, or four
+consecutive words of the claim quoted) or by a shared ledger id or address
+(with the reference's own clause, for a claim a range reaches), as a note the
+claim carries to the judge's summary, the transcript and the report
 (``ClaimEvidence.limit_rulings``, ``isr_models.carried_note``). The claim
 itself stands as its analyst wrote it: a ruling never removes a value, and a
 line that names no claim, or a reference that names none, is stated with the
@@ -37,8 +38,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.pipeline.claim_drops import defanged
-from malspark.pipeline.debate_facts import claims_named_by_lines, line_tokens, read_marks
-from malspark.pipeline.revision_merge import _blocks, claim_tokens_by_number
+from malspark.pipeline.debate_facts import line_tokens, read_marks
+from malspark.pipeline.revision_merge import _blocks, claims_named_in_force
 from malspark.pipeline.routing import debate_rounds, route_within_limit, with_debate_start
 from malspark.utils.marked_cut import CUT_MARK, cut_at_word
 
@@ -292,14 +293,14 @@ def mark_claims(
     ``lines`` are the mediation's lines, as ``(number, line)`` or numbered
     from 1 as the block listed them; only the blocking ones are read
     (:func:`numbered_blocking`), each by its own number. A claim is marked
-    only when it shares a ledger id or an address with what names it: the
-    line, or, for a claim the line reaches
-    only through a range or a list, that reference's own clause (as
-    ``revision_merge`` withdraws by rule). A claim number the mediator gave
-    from another numbering than the answer in force (haiku10's last line
-    named claims of a loop by numbers whose claims in force are about other
-    things) is so never marked with a ruling about something else; it is
-    stated. A reference that names no claim marks none and is stated.
+    only when it anchors the line as the merge reads it
+    (``revision_merge.anchored_lines``: a line may contest what a claim says
+    by an entry the claim never cites), or shares a ledger id or an address
+    with what names it: the line, or, for a claim the line reaches only
+    through a range or a list, that reference's own clause. A claim number
+    the mediator gave from another numbering than the answer in force, whose
+    claim is about something else, is so not marked; it is stated. A
+    reference that names no claim marks none and is stated.
     ``isr_reports`` is not changed: the marked answers are copies.
     """
     r = int(mediation_round)
@@ -349,11 +350,11 @@ def mark_claims(
     if not rulings:
         out.sentences = list(dict.fromkeys(out.sentences))
         return out
-    owners = {name: claim_tokens_by_number(isr_reports.get(name)) for name in participants}
+    in_force = {name: isr_reports.get(name) for name in participants}
     # Read in place, each line at its own number: a line left out stands as
     # an empty one, which names nothing.
     placed = [by_number.get(n, "") for n in range(1, max(by_number) + 1)]
-    named = claims_named_by_lines(placed, list(participants), owners)
+    named = claims_named_in_force(placed, list(participants), in_force)
     # The lines whose ruling was written onto a claim, and those a sentence
     # already says why it was not.
     marked_lines: set[int] = set()
@@ -369,6 +370,7 @@ def mark_claims(
             continue
         claims = list(getattr(isr, "claims", None) or [])
         expanded = dict(getattr(rows, "expanded", {}) or {})
+        anchored = dict(getattr(rows, "anchored", {}) or {})
         notes: dict[int, list[tuple[int, str]]] = {}
         for block in _blocks(claims):
             reaching = {e.line: e for e in expanded.get(block.number, ())}
@@ -379,7 +381,7 @@ def mark_claims(
                 # The tokens the reference speaks with: its own clause for a
                 # range or a list, the whole line for a number it names.
                 spoken = reaching[line].tokens if line in reaching else line_tokens(by_number[line])
-                if not spoken & _block_tokens(block):
+                if block.number not in anchored.get(line, ()) and not spoken & _block_tokens(block):
                     quoted = _quoted_line(block.sentence)
                     reference = (
                         reaching[line].reference if line in reaching else f"claim {block.number}"

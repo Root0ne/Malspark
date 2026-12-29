@@ -192,6 +192,63 @@ class TestTheRulingsAreWrittenOntoTheClaims:
         )
         assert not any("names no claim the platform reads" in s for s in out.sentences)
 
+    @pytest.mark.parametrize(
+        ("claim", "evidence", "said"),
+        [
+            pytest.param(
+                "The sandbox run shows no child process of the sample.",
+                "[ev_0003]",
+                "Claim 1 says the run shows no child process, while ev_0031 lists one.",
+                id="four of its words",
+            ),
+            pytest.param(
+                "The archive holds 1482 files.",
+                "[ev_0003]",
+                "Claim 1 gives 1482, while ev_0031 lists fewer.",
+                id="a value it states",
+            ),
+            pytest.param(
+                "The helper decodes the table.",
+                "[ev_0003] FUN at 0x40a1c0",
+                "Claim 1 takes 0x40a1c0 for a decoder, while ev_0031 shows a copy.",
+                id="an address of its evidence",
+            ),
+        ],
+    )
+    def test_a_line_that_cites_a_newer_entry_reaches_the_claim_it_contests(
+        self, claim: str, evidence: str, said: str
+    ) -> None:
+        # A claim that denies what a later entry shows cites the entry it read then, and the
+        # line cites the later one.
+        isrs = {
+            "triage": AgentISR(
+                agent_id="triage",
+                domain="triage",
+                claims=[
+                    ClaimEvidence(claim=claim, evidence_ref=evidence, confidence=0.8),
+                    ClaimEvidence(claim="It is packed.", evidence_ref="ev_0004", confidence=0.8),
+                ],
+            )
+        }
+        line = (
+            f"[analysts: TRIAGE ANALYST] {said} TRIAGE claim 2 is another matter. "
+            "[blocking: stale.]"
+        )
+
+        out = mark_claims([line], {1: Ruling(1, True, "ev_0031 shows it")}, isrs, NAMES, 5)
+
+        first, second = out.isrs["triage"].claims
+        assert first.claim == claim and first.evidence_ref == evidence
+        assert first.limit_rulings == [
+            "at the round limit the mediator ruled blocking line L1 of the round-5 mediation, "
+            "which names this claim, UPHELD: ev_0031 shows it (the mediator's ruling)"
+        ]
+        assert not second.limit_rulings
+        assert any(
+            "names claim 2 of the triage analyst" in s and "shares no ledger id or address" in s
+            for s in out.sentences
+        )
+
     def test_both_sides_of_a_line_carry_the_same_neutral_note(self) -> None:
         # The review's probe: a two-sided line names the claim it supports
         # too; the note never says the ruling is against it.

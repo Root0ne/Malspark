@@ -1,0 +1,9 @@
+### Fixed
+
+- **The mediator's ruling at the round limit reaches the claim it is about.**
+  A blocking line that contests an old statement by a newer ledger entry shared
+  no entry with the claim, so its ruling was not noted there. The ruling is now
+  written onto each claim the line names and speaks to, by the test a revision's
+  merge already uses: a shared entry or value, or the claim's words quoted. The
+  claim stays as its analyst wrote it, and one named by a wrong number still
+  carries no ruling.
