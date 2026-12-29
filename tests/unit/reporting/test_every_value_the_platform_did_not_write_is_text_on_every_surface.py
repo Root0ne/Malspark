@@ -993,6 +993,7 @@ NOT_PRINTED = frozenset(
         "consolidated_iocs[].type",
         "consolidated_iocs[].value",
         "detection_signatures[].sample_strings[].identifier",
+        "detection_signatures[].seen_in_no_run",
         "detection_signatures[].standing",
         "detection_signatures[].values_left_out[].value",
         "detection_signatures[].values_left_out[].why",

@@ -93,7 +93,7 @@ def _selected(report: MalwareReport) -> list[str]:
     return [
         path
         for body in bodies
-        for path in body["detection"].get("selection_registry", {}).get("TargetObject|contains", [])
+        for path in body["detection"].get("selection_registry", {}).get("TargetObject|endswith", [])
     ]
 
 

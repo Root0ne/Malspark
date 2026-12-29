@@ -604,7 +604,9 @@ class IndicatorRecord(BaseModel):
     the task both are of. ``file_acts`` is what the sandbox's words beside a
     path say was done with the file (``reporting.file_acts``), empty where they
     say no such act; ``sample_process_tree`` is then whether they place the
-    process in the sample's tree.
+    process in the sample's tree. ``registry_acts`` is what they say of a registry
+    path (``reporting.recorded_events``), read by the rule drafts alone and in no
+    dump.
     """
 
     model_config = _STRICT_CONFIG
@@ -616,6 +618,9 @@ class IndicatorRecord(BaseModel):
     task: str = Field(default="", exclude_if=lambda value: not value)
     file_acts: list[Literal["created", "written", "changed", "renamed", "opened"]] = Field(
         default_factory=list, exclude_if=lambda value: not value
+    )
+    registry_acts: list[Literal["set", "created", "deleted", "opened", "read"]] = Field(
+        default_factory=list, exclude=True
     )
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Whether it was read from a detonation's whole report and no answer of the
@@ -1527,6 +1532,10 @@ class DetectionRule(BaseModel):
     values_left_out: list[ValueLeftOut] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # What the report says of the values a behaviour or traffic draft matches on
+    # that no event of a run is recorded of (``reporting.recorded_events``).
+    # Left out of the stored row when every one has an event.
+    seen_in_no_run: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class OwnFunction(BaseModel):

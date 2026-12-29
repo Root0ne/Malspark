@@ -64,7 +64,6 @@ from malspark.reporting.file_acts import (
     NOT_IN_THE_FILE,
     counted_reasons,
     file_record,
-    left_out_of_file_events,
     never_matched_on,
     seen_only_in_a_detonation,
 )
@@ -84,6 +83,14 @@ from malspark.reporting.models import (
     ValueLeftOut,
 )
 from malspark.reporting.own_texts import OwnText, usable_texts
+from malspark.reporting.recorded_events import (
+    NO_RUN,
+    WITHOUT_EVENT,
+    Basis,
+    RunEvents,
+    Standing,
+    not_seen_words,
+)
 from malspark.utils.marked_cut import marked_cut
 
 # yara-python is an optional dependency (C extension). When absent we still
@@ -109,6 +116,9 @@ LEFT_OUT_COMMENT = (
 )
 # Each file name a draft does not match on, counted by why (``file_acts``).
 FILES_LEFT_OUT = "File names left out: {counted}."
+# Each other value a Sigma or Suricata draft does not match on, counted by why
+# (``recorded_events``).
+EVENTS_LEFT_OUT = "Values left out: {counted}."
 # The YARA draft's closing comment on the addresses only the sandbox's own
 # extraction states that the file does not hold.
 EXTRACTED_LEFT_OUT = (
@@ -470,12 +480,14 @@ def precision_line(rule: DetectionRule) -> str:
         )
     if rule.kind == "sigma":
         return (
-            "Precision: it selects on values this run publishes or a sandbox recorded; "
+            "Precision: it selects on values this run publishes or a sandbox recorded"
+            + (f" ({rule.seen_in_no_run}); " if rule.seen_in_no_run else "; ")
             + _NOT_RETRO_HUNTED.format(what="log")
             + "."
         )
     return (
-        "Precision: it matches only the network indicators this run publishes; "
+        "Precision: it matches only the network indicators this run publishes"
+        + (f" ({rule.seen_in_no_run}); " if rule.seen_in_no_run else "; ")
         + _NOT_RETRO_HUNTED.format(what="traffic")
         + "."
     )
@@ -1718,6 +1730,11 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
             open_ended=draft.open_ended,
             left_out=draft.left_out,
             files_left_out=draft.files_left_out,
+            events_left_out=draft.events_left_out,
+            registry_values=draft.registry_values,
+            without_event=list(draft.without_event.values()),
+            values=draft.values,
+            a_run_is_recorded=draft.a_run_is_recorded,
         )
         for draft in _sigma_drafts(report)[0]
     ]
@@ -1735,6 +1752,11 @@ def _sigma_rule(
     open_ended: list[str] | None = None,
     left_out: list[tuple[str, str]] | None = None,
     files_left_out: list[tuple[str, str]] | None = None,
+    events_left_out: list[tuple[str, str]] | None = None,
+    registry_values: Collection[str] = (),
+    without_event: list[tuple[str, Basis]] | None = None,
+    values: int = 0,
+    a_run_is_recorded: bool = True,
 ) -> DetectionRule:
     """One Sigma draft over one log source; ``suffix`` names a draft after the first.
 
@@ -1746,7 +1768,10 @@ def _sigma_rule(
     ``left_out`` is each value narrowing took out of the draft, with why: kept
     on the record and not printed. ``files_left_out`` is each file
     no rule over the creation of files selects, with why (``file_acts``): kept
-    likewise, and counted by why at the end of the description.
+    likewise, and counted by why at the end of the description, as
+    ``events_left_out``, every other value the record gives a reason against, is.
+    ``without_event`` is each selected value no event of a run is recorded of,
+    with what it rests on, which the description and the report say.
     """
     sha256 = report.identity.hashes.sha256
     family = _rule_name_seed(report)
@@ -1756,6 +1781,7 @@ def _sigma_rule(
 
     # The techniques that name a value selected, read before it is escaped.
     tags = _sigma_tags(report, _selected_values(selections))
+    selections = _registry_as_logged(selections, registry_values)
     # Every value is matched as the literal it is: Sigma's wildcards escaped.
     selections = {
         name: {
@@ -1785,7 +1811,9 @@ def _sigma_rule(
         + _signatures_named(signatures or [])
         + _open_ended_named(open_ended or [])
         + _observed_named(observed or [])
-        + _files_named(files_left_out or []),
+        + _without_event_named(without_event or [], a_run_is_recorded)
+        + _files_named(files_left_out or [])
+        + _events_named(events_left_out or []),
         "author": "Malspark Auto-Generator",
         # Written as the Sigma specification writes a date: 2026-01-31.
         "date": report.generated_at.date(),
@@ -1808,9 +1836,41 @@ def _sigma_rule(
         compile_error=compile_error,
         values_left_out=[
             ValueLeftOut(value=value, why=why)
-            for value, why in [*(left_out or []), *(files_left_out or [])]
+            for value, why in [
+                *(left_out or []),
+                *(files_left_out or []),
+                *(events_left_out or []),
+            ]
         ],
+        seen_in_no_run=not_seen_words(
+            [basis for _, basis in without_event or []], values, a_run_is_recorded
+        ),
     )
+
+
+def _registry_as_logged(
+    selections: dict[str, dict[str, Any]], values_named: Collection[str]
+) -> dict[str, dict[str, Any]]:
+    """``selections`` with each registry path matched as a log ends it.
+
+    An event of a value ends in the value's name and one of a key in the key's, so
+    ``\\Run\\r`` is no part of ``\\Run\\reader``; what lies under a selected key follows
+    it behind a separator. ``values_named`` are the folded paths that name a value,
+    under which nothing lies.
+    """
+    paths = selections.get("selection_registry", {}).get("TargetObject|contains")
+    if not paths:
+        return selections
+    out: dict[str, dict[str, Any]] = {}
+    for name, selection in selections.items():
+        if name != "selection_registry":
+            out[name] = selection
+            continue
+        out[name] = {"TargetObject|endswith": list(paths)}
+        keys = [f"{path}\\" for path in paths if path.lower() not in values_named]
+        if keys:
+            out["selection_registry_key"] = {"TargetObject|contains": keys}
+    return out
 
 
 def sigma_literal(value: str) -> str:
@@ -1864,6 +1924,14 @@ class _SigmaDraft:
     stated: dict[tuple[str, str], str] = field(default_factory=dict)
     # The selected registry paths that name a value, folded.
     registry_values: set[str] = field(default_factory=set)
+    # Each value but a file's name that the record gives a reason against, with why
+    # (``recorded_events``), and what each value kept without an event of a run rests on, by
+    # its selection and folded value, with the value as shown.
+    events_left_out: list[tuple[str, str]] = field(default_factory=list)
+    without_event: dict[tuple[str, str], tuple[str, Basis]] = field(default_factory=dict)
+    # How many values the draft selects on, and whether a run of the file is recorded.
+    values: int = 0
+    a_run_is_recorded: bool = True
 
 
 # Each draft's name suffix, the words its title carries, and its log source.
@@ -1976,15 +2044,16 @@ def _printed_path(text: str, shortened: str) -> str:
     return "\\" + "\\".join(parts) if parts else shortened
 
 
-def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
+def _stated_drafts(report: MalwareReport, events: RunEvents) -> tuple[list[_SigmaDraft], int]:
     """The drafts over the stated values, and how many generic names were left out of them.
 
     Each draft holds, for each selected value, every row that reduces to it
     (``held``), which the value's further detonations are read over once the
-    draft is narrowed (:func:`_sigma_drafts`). ``file_event`` selects the
-    creation of a file, so a file the record gives a reason against is not
-    selected on (``file_acts.left_out_of_file_events``); a draft every value was
-    left out of holds no selection and their reasons.
+    draft is narrowed (:func:`_sigma_drafts`). A value the record gives a reason
+    against is not selected on (``recorded_events.RunEvents.standing``; of a file,
+    ``file_acts.left_out_of_file_events``, since ``file_event`` selects its
+    creation), and one kept without an event of a run is noted; a draft every
+    value was left out of holds no selection and their reasons.
     """
     from malspark.reporting.ledger_projection import marks_of
 
@@ -1992,7 +2061,15 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
     seen: set[tuple[str, str]] = set()
     generic = 0
     rows = _stated_rows(report)
-    files = file_record(report) if any(row.kind == "path" for row in rows) else None
+    # Every entry behind a value, over each row that reduces to it.
+    behind: dict[tuple[str, str], list[str]] = {}
+    recorded: set[tuple[str, str]] = set()
+    for row in rows:
+        if row.kind in _STATED_FIELDS:
+            key = (_STATED_FIELDS[row.kind][1], _stated_value(row.kind, row.value).lower())
+            behind.setdefault(key, []).extend(row.evidence_ids)
+            if row.observed_in:
+                recorded.add(key)
     for row in rows:
         kind = str(row.kind or "")
         placed = _STATED_FIELDS.get(kind)
@@ -2014,12 +2091,19 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
         if draft is None:
             draft = _SigmaDraft(suffix, dict(_STATED_LOGSOURCES[suffix]), {}, [])
             drafts[suffix] = draft
-        if files is not None and kind == "path":
-            why = left_out_of_file_events(report, files, row.value, value)
-            if why:
-                seen.add((selection, value.lower()))
-                draft.files_left_out.append((_as_exported(row), why))
-                continue
+        rests = events.standing(
+            kind,
+            value,
+            value=row.value,
+            refs=behind[(selection, value.lower())],
+            source=str(row.source or ""),
+            recorded=(selection, value.lower()) in recorded,
+        )
+        if rests.left_out:
+            seen.add((selection, value.lower()))
+            left_out = draft.files_left_out if kind == "path" else draft.events_left_out
+            left_out.append((_as_exported(row), rests.left_out))
+            continue
         event = _STATED_EVENT_IDS.get(suffix)
         values = draft.selections.setdefault(
             selection, {"EventID": event} if event is not None else {}
@@ -2030,6 +2114,8 @@ def _stated_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int]:
         values.append(value)
         draft.sources.append(f"{kind}:{_as_exported(row)}")
         draft.picked[(selection, value.lower())] = draft.sources[-1]
+        if rests.basis != "event":
+            draft.without_event[(selection, value.lower())] = (_as_exported(row), rests.basis)
         draft.held[(selection, value.lower())] = (_as_exported(row), marks_of(row))
     return [drafts[s] for s in _STATED_TITLES if s in drafts], generic
 
@@ -2814,7 +2900,9 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     """
     from malspark.reporting.stated_host_values import ends_not_marked
 
-    registry_targets, registered, held, value_paths = _sigma_values(report)
+    events = RunEvents(report)
+    asked_targets, registered, held, value_paths = _sigma_values(report)
+    registry_targets, keys_left_out, rests_on = _recorded_targets(report, events, asked_targets)
 
     def _first(category: str) -> tuple[_SigmaDraft, list[tuple[str, str]]]:
         selections: dict[str, dict[str, Any]] = {}
@@ -2826,6 +2914,17 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
         for name, selection in persistence.items():
             for values in selection.values():
                 picked.update({(name, p.lower()): f"persistence:{p}" for p in values})
+        without_event = dict(rests_on)
+        left_out = list(keys_left_out)
+        for name, selection in list(persistence.items()):
+            for field_name, values in selection.items():
+                for value in list(values):
+                    rests = _registered_standing(report, events, field_name, value)
+                    if rests.left_out:
+                        values.remove(value)
+                        left_out.append((value, rests.left_out))
+                    elif rests.basis != "event":
+                        without_event[(name, value.lower())] = (value, rests.basis)
         logsource = {"product": "windows", "category": category}
         draft = _SigmaDraft(
             "",
@@ -2836,6 +2935,8 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
             held=held,
             stated=named,
             registry_values=value_paths,
+            events_left_out=left_out,
+            without_event=without_event,
         )
         return draft, unheld
 
@@ -2844,18 +2945,21 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
     first, unheld = _first("registry_event")
     if not registry_targets or "selection_registry" not in _narrowed(first)[0]:
         first, unheld = _first("process_creation")
-    stated, generic = _stated_drafts(report)
+    stated, generic = _stated_drafts(report, events)
     open_ended = {_as_exported(r) for r in _stated_rows(report) if ends_not_marked(r.published)}
     drafts: list[_SigmaDraft] = []
     reasons: list[str] = []
     files_left_out: list[tuple[str, str]] = []
-    for draft in [first, *stated] if first.selections else stated:
+    events_left_out: list[tuple[str, str]] = []
+    for draft in [first, *stated] if first.selections or first.events_left_out else stated:
         selections, left_out = _narrowed(draft)
         if not draft.suffix:
             left_out = [*left_out, *unheld]
-        reasons.extend(why for _, why in [*left_out, *draft.files_left_out])
+        without = [*left_out, *draft.files_left_out, *draft.events_left_out]
+        reasons.extend(why for _, why in without)
         if not selections:
             files_left_out.extend(draft.files_left_out)
+            events_left_out.extend(draft.events_left_out)
             continue
         kept = {
             (name, value.lower())
@@ -2887,11 +2991,81 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 ],
                 left_out=left_out,
                 files_left_out=draft.files_left_out,
+                registry_values=draft.registry_values,
+                events_left_out=draft.events_left_out,
+                without_event={k: v for k, v in draft.without_event.items() if k in kept},
+                values=len(kept),
+                a_run_is_recorded=events.ran,
             )
         )
-    if files_left_out and drafts:
-        drafts[0] = replace(drafts[0], files_left_out=files_left_out)
+    if drafts:
+        drafts[0] = replace(
+            drafts[0],
+            files_left_out=drafts[0].files_left_out or files_left_out,
+            events_left_out=[*drafts[0].events_left_out, *events_left_out],
+        )
     return drafts, generic, reasons
+
+
+def _recorded_targets(
+    report: MalwareReport, events: RunEvents, targets: list[str]
+) -> tuple[list[str], list[tuple[str, str]], dict[tuple[str, str], tuple[str, Basis]]]:
+    """The registry paths the record leaves in a rule, each left out with why, and what
+    each kept without an event of a run rests on."""
+    if not targets:
+        return [], [], {}
+    behind: dict[str, tuple[list[str], str]] = {}
+    recorded: set[str] = set()
+    for row in _table_rows(report):
+        if row.kind in _STATED_REGISTRY_KINDS:
+            form = "\\" + _hiveless_key(row.value, value_suffix=False).lower()
+            refs, source = behind.get(form, ([], ""))
+            behind[form] = ([*refs, *row.evidence_ids], source or str(row.source or ""))
+            if row.observed_in:
+                recorded.add(form)
+    kept: list[str] = []
+    left_out: list[tuple[str, str]] = []
+    without_event: dict[tuple[str, str], tuple[str, Basis]] = {}
+    for target in targets:
+        refs, source = behind.get(target.lower(), ([], "sandbox"))
+        rests = events.standing(
+            "registry", target, refs=refs, source=source, recorded=target.lower() in recorded
+        )
+        if rests.left_out:
+            left_out.append((target, rests.left_out))
+            continue
+        kept.append(target)
+        if rests.basis != "event":
+            without_event[("selection_registry", target.lower())] = (target, rests.basis)
+    return kept, left_out, without_event
+
+
+# What an event records of each field of the first draft persistence's data is selected in.
+_REGISTERED_AS = {
+    "Image|endswith": "image",
+    "CommandLine|contains": "command",
+    "Details|contains": "data",
+}
+
+
+def _registered_standing(
+    report: MalwareReport, events: RunEvents, field_name: str, value: str
+) -> Standing:
+    """What the record makes of a program or a path persistence registers, as a field holds it."""
+    wanted = value.replace("/", "\\").strip("\\").lower()
+    refs: list[str] = []
+    source = ""
+    for mech in report.persistence:
+        if wanted in f"{mech.payload}\n{mech.target}".replace("/", "\\").lower():
+            refs.append(mech.evidence_ref)
+            source = source or ("sandbox" if mech.pids else "persistence")
+    return events.standing(
+        _REGISTERED_AS[field_name],
+        value,
+        refs=[ref for ref in refs if ref],
+        # What no mechanism names was read from the data of a value a sandbox recorded.
+        source=source or "sandbox",
+    )
 
 
 def _narrowed(draft: _SigmaDraft) -> tuple[dict[str, dict[str, Any]], list[tuple[str, str]]]:
@@ -3075,6 +3249,27 @@ def _files_named(left_out: list[tuple[str, str]]) -> str:
     return ". " + FILES_LEFT_OUT.format(counted=counted_reasons(why for _, why in left_out))
 
 
+def _events_named(left_out: list[tuple[str, str]]) -> str:
+    """The clause that counts by why every other value the record gives a reason against."""
+    if not left_out:
+        return ""
+    return ". " + EVENTS_LEFT_OUT.format(counted=counted_reasons(why for _, why in left_out))
+
+
+def _without_event_named(kept: list[tuple[str, Basis]], a_run_is_recorded: bool) -> str:
+    """The clause a Sigma draft names its values of no recorded event in, or ``""``."""
+    if not kept:
+        return ""
+    if not a_run_is_recorded:
+        return f". {NO_RUN[0].upper()}{NO_RUN[1:]}, so no selected value was seen in one"
+    out = ""
+    for basis, words in WITHOUT_EVENT.items():
+        named = [_one_line(value) for value, rests in kept if rests == basis]
+        if named:
+            out += f". Selected values {words}: " + "; ".join(named)
+    return out
+
+
 def _collect_signature_names(report: MalwareReport) -> list[str]:
     """Each sandbox signature's description, else its name, whole, most severe first."""
     if report.dynamic is None:
@@ -3218,20 +3413,39 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         for row in _matchable_rows(report)
         if row.kind in _DRAFT_NETWORK_KINDS or row.kind == _USER_AGENT_KIND
     ]
+    events = RunEvents(report)
+    published, rests, left_out = _recorded_traffic(events, published)
     why = {(row.kind, row.value): _why_published(row) for row in published}
     domains = [NetworkDomain(fqdn=row.value) for row in published if row.kind == "domain"]
     ips = [NetworkIP(address=row.value) for row in published if row.kind == "ip"]
-    urls = [NetworkURL(url=row.value) for row in published if row.kind == "url"]
+    urls = []
+    # A request to a name of an anonymity network reaches no sensor in the clear:
+    # what one can see is the look-up of the name.
+    names = {domain.fqdn.strip(". ").lower() for domain in domains}
+    for row in published:
+        if row.kind != "url":
+            continue
+        host = _anonymity_host(row.value)
+        if not host:
+            urls.append(NetworkURL(url=row.value))
+        elif host not in names:
+            names.add(host)
+            domains.append(NetworkDomain(fqdn=host))
+            why[("domain", host)] = _why_published(row)
+            rests[("domain", host)] = rests[("url", row.value)]
     # A sensor's ``http.user_agent`` buffer holds the header trimmed, so a
     # user agent is drafted, deduplicated and explained by its trimmed text.
     agent_why: dict[str, str] = {}
     for row in published:
         if row.kind == _USER_AGENT_KIND and _draftable_agent(str(row.value or "")):
-            agent_why.setdefault(str(row.value).strip(), _why_published(row))
+            trimmed = str(row.value).strip()
+            if trimmed not in agent_why:
+                agent_why[trimmed] = why[(row.kind, trimmed)] = _why_published(row)
+                rests[(row.kind, trimmed)] = rests[(row.kind, row.value)]
     agents = list(agent_why)
 
     if not (domains or ips or urls or agents):
-        return None, ""
+        return None, _suricata_nothing_left([], 0, 0, cut=False, left_out=left_out)
 
     seed = _rule_name_seed(report)
     # "unattributed" rather than "unknown": the comment is read by whoever
@@ -3250,13 +3464,28 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         ),
         "# Review and renumber SIDs before deploying to production.",
     ]
+    header = len(lines)
+    # What each rule written matches rests on, one entry a value.
+    drafted: list[Basis] = []
+
+    def _says(kind: str, value: str) -> list[str]:
+        """The comments above a rule for a value: why it is published, and what no run showed."""
+        basis = rests[(kind, value)]
+        drafted.append(basis)
+        said = [_comment(why.get((kind, value), value))]
+        if events.ran and basis != "event":
+            words = WITHOUT_EVENT[basis]
+            said.append(_comment(f"{words[0].upper()}{words[1:]}."))
+        return said
 
     sid = _first_sid(sha256)
 
     for domain in domains[:_MAX_SURICATA_RULES]:
         rule = _suricata_dns_rule(domain, sid, sha256, family)
         if rule is not None:
-            lines.append(_comment(why.get(("domain", domain.fqdn), domain.fqdn)))
+            lines.extend(_says("domain", domain.fqdn))
+            if domain.fqdn.strip(". ").lower().endswith(_ANONYMITY_ENDINGS):
+                lines.append(_comment(_LOOK_UP_RULE))
             lines.append(rule)
             sources.append(f"domain:{domain.fqdn}")
             sid += 1
@@ -3270,10 +3499,8 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         )
         rule = _suricata_ip_rule(ips[:_MAX_SURICATA_RULES], sid, sha256, family, what)
         if rule is not None:
-            lines.extend(
-                _comment(why.get(("ip", ip.address), ip.address))
-                for ip in ips[:_MAX_SURICATA_RULES]
-            )
+            for ip in ips[:_MAX_SURICATA_RULES]:
+                lines.extend(_says("ip", ip.address))
             lines.append(rule)
             sources.append("ips:" + ",".join(ip.address for ip in ips[:_MAX_SURICATA_RULES]))
             sid += 1
@@ -3288,7 +3515,7 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             continue
         rule = _suricata_http_rule(url, sid, sha256, family)
         if rule is not None:
-            lines.append(_comment(why.get(("url", url.url), url.url)))
+            lines.extend(_says("url", url.url))
             if rule.startswith("alert tls"):
                 named = rule.startswith("alert tls any any -> any any ")
                 lines.append(_comment(_WHOLE_HOST_RULE if named else _WHOLE_ADDRESS_RULE))
@@ -3299,13 +3526,18 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     for agent in agents[:_MAX_SURICATA_RULES]:
         rule = _suricata_user_agent_rule(agent, sid, sha256, family)
         if rule is not None:
-            lines.append(_comment(agent_why[agent]))
+            lines.extend(_says(_USER_AGENT_KIND, agent))
             lines.append(rule)
             sources.append(f"{_USER_AGENT_KIND}:{agent}")
             sid += 1
 
+    if drafted and not events.ran:
+        lines.insert(header, f"# {NO_RUN[0].upper()}{NO_RUN[1:]}.")
+        header += 1
     # After every rule: a comment never takes the room of a rule.
     lines.extend(without_rule)
+    if left_out:
+        lines.append("# " + EVENTS_LEFT_OUT.format(counted=counted_reasons(left_out)))
     counted: tuple[tuple[str, list[Any]], ...] = (
         ("domains", domains),
         ("addresses", ips),
@@ -3319,11 +3551,15 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             )
 
     capped = sum(max(0, len(rows) - _MAX_SURICATA_RULES) for _what, rows in counted)
-    body = _suricata_body_within(lines, header=3, capped=capped)
+    body = _suricata_body_within(lines, header=header, capped=capped)
     if not any(line.startswith("alert") for line in body.splitlines()):
         tried = sum(min(len(rows), _MAX_SURICATA_RULES) for _what, rows in counted)
         why_none = _suricata_nothing_left(
-            refusals, tried - len(refusals), capped, cut=any(x.startswith("alert") for x in lines)
+            refusals,
+            tried - len(refusals),
+            capped,
+            cut=any(x.startswith("alert") for x in lines),
+            left_out=left_out,
         )
         return None, why_none
 
@@ -3334,6 +3570,9 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         body=body,
         source_evidence=sources,
         compile_error=compile_error,
+        seen_in_no_run=not_seen_words(
+            [basis for basis in drafted if basis != "event"], len(drafted), events.ran
+        ),
     )
     return draft, ""
 
@@ -3351,20 +3590,92 @@ def _first_sid(sha256: str) -> int:
     return _LOCAL_SIDS[place]
 
 
-def _suricata_nothing_left(refusals: list[str], unmatched: int, capped: int, *, cut: bool) -> str:
+# What a rule matches of a published value, as the record of a run's traffic is asked of it.
+_TRAFFIC_ASKED = {"domain": "domain", "ip": "ip", _USER_AGENT_KIND: "user_agent"}
+
+
+def _recorded_traffic(
+    events: RunEvents, published: list[Any]
+) -> tuple[list[Any], dict[tuple[str, str], Basis], list[str]]:
+    """The published rows the record leaves in a rule, what each rests on, and why each
+    other is left out."""
+    kept: list[Any] = []
+    rests: dict[tuple[str, str], Basis] = {}
+    left_out: list[str] = []
+    for row in published:
+        kind, element = _TRAFFIC_ASKED.get(row.kind, "url"), str(row.value or "")
+        if kind == "url":
+            try:
+                parts = urlsplit(element.strip())
+                host = (parts.hostname or "").lower()
+            except ValueError:
+                host = ""
+            if host and _anonymity_host(element):
+                kind, element = "domain", host
+            elif host and parts.scheme.lower() in _TLS_SCHEMES:
+                kind, element = "host", host
+        standing = events.standing(
+            kind,
+            element,
+            refs=row.evidence_ids,
+            source=str(row.source or ""),
+            recorded=bool(row.observed_in),
+        )
+        if standing.left_out:
+            left_out.append(standing.left_out)
+            continue
+        kept.append(row)
+        rests[(row.kind, row.value)] = standing.basis
+    return kept, rests, left_out
+
+
+# The endings of the names an anonymity network resolves itself: a request to one
+# travels inside the network's own encrypted connections.
+_ANONYMITY_ENDINGS = (".onion", ".i2p")
+# What stands above a look-up rule on such a name.
+_LOOK_UP_RULE = (
+    "The rule matches a look-up of the name: a request to it travels encrypted inside its "
+    "anonymity network, where no sensor reads the host or the path."
+)
+
+
+def _anonymity_host(url: str) -> str:
+    """The host of ``url`` where only an anonymity network resolves it, else ``""``."""
+    try:
+        host = (urlsplit(str(url or "").strip()).hostname or "").lower().rstrip(".")
+    except ValueError:
+        return ""
+    return host if host.endswith(_ANONYMITY_ENDINGS) else ""
+
+
+def _suricata_nothing_left(
+    refusals: list[str],
+    unmatched: int,
+    capped: int,
+    *,
+    cut: bool,
+    left_out: Sequence[str] = (),
+) -> str:
     """Why a run that publishes network values has no Suricata rule, as a clause.
 
     ``refusals`` is the reason of each URL refused (:func:`_whole_host_refusal`),
     ``unmatched`` how many values no rule could be written for, ``capped`` how
     many the per-kind cap left untried; ``cut`` that a rule was written and
-    passed the draft's size. Counts and reasons only: the IOC table has the values.
+    passed the draft's size; ``left_out`` why the record of a run leaves each
+    other out (``recorded_events``). Counts and reasons only: the IOC table has
+    the values. ``""`` where the run publishes none.
     """
+    if not (refusals or unmatched or capped or cut or left_out):
+        return ""
     if cut:
         return "its first rule does not fit the draft's size, and a rule is never cut short"
     why = "no published network value is left to match on"
     for reason, count in Counter(refusals).items():
         whose = "a published URL" if count == 1 else f"each of {count} published URLs"
         why += f"; for {whose}, {reason}"
+    for reason, count in Counter(left_out).items():
+        what = "a published value" if count == 1 else f"each of {count} published values"
+        why += f"; for {what}, it is {reason}"
     if unmatched:
         what = "a published value" if unmatched == 1 else f"each of {unmatched} published values"
         why += f"; for {what}, this draft has no rule form for it"

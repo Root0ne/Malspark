@@ -424,7 +424,7 @@ class TestAKeyEveryHostHas:
         ] == [(f"{RUN}\\Updater", "Persistence mechanism")]
         detection = yaml.safe_load(_body(report, "sigma"))["detection"]
         assert detection["selection_registry"] == {
-            "TargetObject|contains": [
+            "TargetObject|endswith": [
                 "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater"
             ]
         }
@@ -557,7 +557,7 @@ class TestARecordSaysWhereTheNameBegins:
 
         detection = yaml.safe_load(_body(report, "sigma"))["detection"]
         assert detection["selection_registry"] == {
-            "TargetObject|contains": [
+            "TargetObject|endswith": [
                 "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\Updater"
             ]
         }

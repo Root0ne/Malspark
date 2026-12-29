@@ -197,6 +197,7 @@ class TestAKeyEveryInstallationHas:
         rule = _sigma(_report([], keys=[RUN_KEY, WATCHED_KEY], value_name=None))
 
         assert yaml.safe_load(rule.body)["detection"] == {
-            "selection_registry": {"TargetObject|contains": ["\\" + WATCHED_KEY]},
-            "condition": "selection_registry",
+            "selection_registry": {"TargetObject|endswith": ["\\" + WATCHED_KEY]},
+            "selection_registry_key": {"TargetObject|contains": ["\\" + WATCHED_KEY + "\\"]},
+            "condition": "1 of selection_*",
         }

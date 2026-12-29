@@ -367,7 +367,7 @@ class TestAStatedPieceOfARegistryWrite:
             yaml.safe_load(r.body) for r in report.detection_signatures if r.kind == "sigma"
         ]
         assert sigma["detection"]["selection_registry"] == {
-            "TargetObject|contains": [f"\\Software\\Vendor7731\\{NAME}"]
+            "TargetObject|endswith": [f"\\Software\\Vendor7731\\{NAME}"]
         }
         written = [*misp, *(rule.body for rule in report.detection_signatures)]
         assert not [text for text in written if "/v" in text or "\\v" in text]

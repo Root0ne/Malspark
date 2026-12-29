@@ -1256,10 +1256,27 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`HKCU`, `HKEY_CURRENT_USER`, `HKU\<SID>`, `\REGISTRY\USER\<SID>`,
   stripped until the text stops changing) and without the table's trailing
   value name — admission is asked of every value before anything is
-  collected, and no count cuts a selection. The selection names the key
-  without its hive (`TargetObject|contains: '\Software\...'`), since Sysmon
-  logs a user hive as `HKU\<SID>\...` and a `HKCU` selection would match no
-  event. A
+  collected, and no count cuts a selection. The selection names the path
+  without its hive, since Sysmon logs a user hive as `HKU\<SID>\...` and a
+  `HKCU` selection would match no event: a value by its end
+  (`TargetObject|endswith: '\Run\r'`, which `\Run\reader` does not match), a key
+  by its end and, for what lies under it, with its closing separator
+  (`TargetObject|contains: '\Software\Example\'`).
+  **Every element of a Sigma or Suricata draft is asked what a run recorded of
+  it** (`reporting.recorded_events`), by what the rule matches: a file written, a
+  value set, a key or a task made, a process started, a name asked, a connection
+  made. An event of the sample's own processes selects it. A record of another
+  act only (a key opened, a file renamed), or of a process outside the sample's
+  tree only, leaves it out, counted with the reason. A value only a text or read
+  code holds stays, and the rule and the report's Precision line say it was not
+  seen in a run; one a run's records name without such an act says that. Where
+  no run of the file is recorded, the draft says so instead. What a sandbox's
+  words say was done with a registry path is read from the signature's indicator
+  when the report is built and is in no stored field. A name of an anonymity
+  network (`.onion`, `.i2p`) is drafted as its look-up, never as a host of an
+  HTTP or TLS rule: such a request travels encrypted inside that network. A YARA
+  rule's name ends in the first eight digits of the sample's SHA-256, so the
+  drafts of two samples of one family load together. A
   Benign verdict publishes no malicious indicator, so it gets no draft, and
   §10.2 says so.
 * **A drafted YARA rule is checked against the sample it was drafted from.**
