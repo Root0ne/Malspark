@@ -273,7 +273,7 @@ def test_the_state_is_written_after_the_whole_token(sentence: str, printed: str)
     assert line == f"It beacons. {printed}"
 
 
-def test_a_value_standing_nowhere_leaves_its_sentence_out() -> None:
+def test_a_value_inside_a_longer_address_has_its_state_at_the_end() -> None:
     # Inside a longer address, or not in the sentence at all.
     assert (
         _with_unpublished_state("It contacts 18.8.8.81.", ["8.8.8.8"])
