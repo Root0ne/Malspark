@@ -54,6 +54,13 @@ ROW_TEXTS = 5
 OWN_LINE_CHARS = 1500
 # How many of its export names that line shows.
 OWN_EXPORTS = 3
+# What the index takes of a pack at most, however large the window is: every request of a run
+# carries the pack, so what stands here is reading matter, and any other row is one call away.
+# The head and the program's own functions have the first; the other functions the second where
+# the file does not say which are the program's own, for each may be, and the third where it does.
+OWN_ROOM_CHARS = 40_000
+OTHERS_ROOM_CHARS = 20_000
+BESIDE_OWN_CHARS = 5_000
 # The part of the pack's room the rows may take beyond what is left, where the file does not
 # say which functions are the program's own.
 _OTHERS_SHARE = 4
@@ -461,7 +468,8 @@ def index_lines(
     """The lines of a readable index in the pack, or ``None`` where not even its head fits.
 
     ``left`` is what the pack's other lines leave of ``max_chars``, the pack's
-    room; ``max_chars`` at or below zero is no bound. ``lead`` is the entry's
+    room; ``max_chars`` at or below zero is no bound, and in any other room the
+    lines take no more than the bounds above. ``lead`` is the entry's
     id and label, before the words of the head. ``starts`` are where the run's
     answers say the code starts: that no call reaches one says nothing.
     """
@@ -494,8 +502,11 @@ def index_lines(
         quiet = [_bare_line(bare, None, gone)] if bare else []
         own_rows = _own_lines(held_own, entry_id, labels, None)
         return [first, *own_rows, *quiet, *led, *other_rows, *last]
-    # The line on them, in its share of the room at most, and in what the head leaves of it.
-    free = (max_chars if own else left + max_chars // _OTHERS_SHARE) - _chars([first, *last])
+    # What the lines have of this pack's room, and the line on ``heads`` in its share of it.
+    most = OWN_ROOM_CHARS if own else OTHERS_ROOM_CHARS
+    room_of_all = max_chars if own else left + max_chars // _OTHERS_SHARE
+    free = min(room_of_all, most) - _chars([first, *last])
+    max_chars = min(max_chars, most)
     share = min(free - 1, max_chars // _HEADS_SHARE)
     led = [_heads_line(heads, read, share, own=bool(own))] if heads else []
     if own:
@@ -513,7 +524,7 @@ def index_lines(
         return _with_own_room(
             _Rows(entry_id, first, own_rows, bare, led, other_rows, last, gone),
             f"{lead}{index_head(data, entry_id, len(own), shown=False)}",
-            left,
+            min(left, BESIDE_OWN_CHARS),
             max_chars,
         )
     room = free - _chars(led)

@@ -436,14 +436,17 @@ much it left out; a function's line that was cut says that the analysis
 server's `function_index` tool gives the function whole.
 
 The index has a room of its own, so it takes none from the pack's other lines:
-they read as they would with no index. Where the file states the program's own
-functions, the head and those functions have as much as the pack's whole room
-again, so they stand in a pack of any size that holds the head, and the other
-rows take what the pack's lines leave. Where it states none, the head and the
-rows take what the pack's lines leave plus a quarter of the room. When not every row fits, each row in
-that order that fits what is left is shown, a row that does not is counted and
-the next is tried, and a last line counts the rows left out, names the entry
-and says that the tool serves the index whole or by address. With no room for
+they read as they would with no index. Every request of a run carries the pack,
+so that room is bounded whatever the model's window is. Where the file states
+the program's own functions, the head and those functions have as much as the
+pack's whole room again, 40,000 characters at most, so they stand in a pack of
+any size that holds the head, and the other rows take what the pack's lines
+leave, 5,000 characters at most. Where it states none, any row may be the
+program's own: the head and the rows take what the pack's lines leave plus a
+quarter of the room, 20,000 characters at most. When not every row fits, each
+row in that order that fits what is left is shown, a row that does not is
+counted and the next is tried, and a last line counts the rows left out, names
+the entry and says that the tool serves the index whole or by address. With no room for
 even the head, the index is not shown and the run
 summary's pack record names it with "no pack room"; it is not counted in the
 "N more pack entries" line, whose growth would be room the other lines did not

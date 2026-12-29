@@ -505,6 +505,29 @@ class TestTheProgramsOwnFunctionsStandFirst:
             )
             assert listed <= room and whole <= room + room // 4
 
+    @pytest.mark.parametrize("own", [0, 30, 300])
+    def test_a_large_window_gives_the_index_no_more_to_put_into_every_request(
+        self, own: int
+    ) -> None:
+        texts = {0x700000 + 0x100 * i: {"plain_strings": _texts("z" * 100)} for i in range(own)}
+        data = dict(_with_own(texts).structured)
+        data["rows"] = [*data["rows"][3:], *(_row(0x1000 + 16 * i, texts=2) for i in range(2_000))]
+        if not own:
+            data["own_functions"] = {}
+        index = _entry(INDEX_TOOL, data, 6)
+        shown = {room: render_pack([index], room) for room in (60_000, 281_250, 2_000_000)}
+        assert len(set(shown.values())) == 1
+        lines = shown[281_250].split("\n")
+        mine = [x for x in lines if x.startswith("- 0x") and "own code" in x]
+        others = [x for x in lines if x.startswith("- 0x") and "own code" not in x]
+        others_most = index_lines.BESIDE_OWN_CHARS if own else index_lines.OTHERS_ROOM_CHARS
+        assert others_most * 0.8 < sum(len(x) + 1 for x in others) <= others_most
+        assert len(mine) == own or sum(map(len, mine)) > index_lines.OWN_ROOM_CHARS * 0.8
+        most = index_lines.OWN_ROOM_CHARS + index_lines.BESIDE_OWN_CHARS
+        assert len(shown[281_250]) <= (most if own else index_lines.OTHERS_ROOM_CHARS)
+        gone = f"{2_000 + own - len(mine) - len(others)} more rows not shown here (pack room)"
+        assert lines[-1].startswith(gone)
+
     def test_what_is_beside_the_packs_room_is_counted_apart(self) -> None:
         index = _with_own({0x7000: {"plain_strings": _texts("alpha path")}})
         block, listed = pack_block_and_index_chars([*_earlier(), index], 8_000)
