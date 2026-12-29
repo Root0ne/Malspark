@@ -2305,8 +2305,8 @@ class CodeConstant(BaseModel):
 class ExtractedAddress(BaseModel):
     """One address of an extracted item; ``alone`` where a field states it and nothing else.
 
-    ``role`` is what its fields say it is where that is no address of the
-    sample's (``analysis.extracted_items.OTHER_ROLES``).
+    ``role`` is what the names it stands under say it is where none says it is
+    the sample's own (``analysis.extracted_items.role_of``).
     """
 
     model_config = _STRICT_CONFIG
@@ -2316,7 +2316,7 @@ class ExtractedAddress(BaseModel):
     alone: bool = False
     port: int | None = None
     fields: list[str] = Field(default_factory=list)
-    role: Literal["", "thing", "victim", "link", "unnamed"] = Field(
+    role: Literal["", "thing", "victim", "link", "note", "unnamed"] = Field(
         default="", exclude_if=lambda value: not value
     )
 

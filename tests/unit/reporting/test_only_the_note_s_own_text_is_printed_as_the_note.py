@@ -14,10 +14,11 @@ import pytest
 
 from malspark.analysis.extracted_items import MAX_TEXT_CHARS, read_extracted
 from malspark.reporting.defang import defang
-from malspark.reporting.extracted_record import read_note
+from malspark.reporting.extracted_record import _uncited, read_note
 from malspark.reporting.models import MalwareReport, RansomNote, TTPMapping
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
+from tests.linear_cost import assert_scales_grown
 from tests.unit._extracted_runs import CHAT, LEAK, NOTE, NOTE_ITEM, entry, onion, report_of
 
 FIRST = "Your files have been encrypted by us!"
@@ -206,9 +207,57 @@ class TestAPlaceholder:
         text = "\u6587" * 290
         other = {"ransom_note": "Another text of some words.\n" * 9}
         said = _the_note(_printed(_of(NOTE_ITEM, other, copy=text)))
-        assert text in said and "extracted 2 notes" not in said
+        # Nothing says which of the record's two is meant: they are named beneath it.
+        assert text in said and said.index(text) < said.index("extracted 2 notes")
 
     def test_a_copy_in_a_script_without_spaces_finds_its_record(self) -> None:
         text = "".join(chr(0x4E00 + at) for at in range(400))
         read = read_note(_of({"note": text}), RansomNote(verbatim_content=text[:200]))
         assert read.item is not None and read.text == text
+
+
+class TestTheWritersOwnText:
+    OWN = (
+        "All your documents belong to the other synthetic group now. "
+        "Write to us before the end of the week and keep this file."
+    )
+
+    @pytest.mark.parametrize(
+        "copy",
+        [OWN, f"{OWN} [ev_0001]", f"{OWN * 4} [ev_0001, ext:1]", f"{OWN * 4}\nev_0003"],
+        ids=["short", "cited", "long and cited", "cited on a line"],
+    )
+    @pytest.mark.parametrize("layout", [BUNDLE, ANALYST], ids=["bundle", "report"])
+    def test_both_are_printed_and_the_writer_s_stands_first(self, copy: str, layout: Any) -> None:
+        report = _of(NOTE_ITEM, copy=copy, filename="OTHER.txt")
+        said = _the_note(_printed(report, layout))
+        own = said.index("All your documents belong")
+        beneath = said.index("A note of another text, as the sandbox extracted it: ext:1")
+        assert said.index("OTHER.txt") < own < beneath < said.index("Your files were taken")
+        note = report.technical_analysis.ransom_note
+        assert note.verbatim_content == copy
+
+    def test_the_note_beneath_is_printed_once_in_the_bundle(self) -> None:
+        bundle = _printed(_of(NOTE_ITEM, copy=self.OWN))
+        assert bundle.count("Your files were taken") == 1
+        assert bundle.count("printed under 5.9 as the note") == 1
+
+    def test_a_remark_that_names_nothing_is_not_lost(self) -> None:
+        said = _the_note(_printed(_of(NOTE_ITEM, copy="The whole text stands in the entry there.")))
+        assert "The whole text stands in the entry there." in said
+        assert "Your files were taken" in said
+
+    def test_citations_alone_are_a_placeholder(self) -> None:
+        copy = "[ev_0003] [ext:1]\n[ev_0001, ev_0002, ev_0004]"
+        read = read_note(_of(NOTE_ITEM), RansomNote(verbatim_content=copy))
+        assert read.item is not None and read.beside is None
+
+    def test_the_composer_keeps_the_writer_s_text(self) -> None:
+        read = read_note(_of(NOTE_ITEM), RansomNote(verbatim_content=self.OWN))
+        # The composer writes the record's text over a note only where ``item`` is set.
+        assert read.item is None and read.text == self.OWN
+        assert read.beside is not None and read.beside.text == NOTE.strip()
+
+    def test_the_citations_are_read_in_linear_time(self) -> None:
+        for unit in ("[ev_0001, ", "ev_0001 ", "\n ", "[ext:1]"):
+            assert_scales_grown(lambda size, unit=unit: unit * size, 2_000, _uncited, factor=8)

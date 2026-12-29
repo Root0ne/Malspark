@@ -7283,7 +7283,7 @@ def _extracted_tables(report: MalwareReport, ctx: _Context) -> list[str]:
     for item in report.extracted:
         for text in item.texts:
             named = f"{_recorded_span(ctx.plain(text.field), ctx)} of {_item_said(item, ctx)}"
-            if note.source is text:
+            if text is note.source or (note.beside and text is note.beside.source):
                 lines.extend([f"{named}: printed under 5.9 as the note.", ""])
                 continue
             whole = text.characters or len(text.value)
@@ -7293,8 +7293,13 @@ def _extracted_tables(report: MalwareReport, ctx: _Context) -> list[str]:
     return lines
 
 
-def _note_lines(note: NoteRead, ctx: _Context, limit: int | None) -> list[str]:
-    """A note's text, whole or up to ``limit`` characters, and what the cut leaves out."""
+def _note_lines(
+    note: NoteRead, ctx: _Context, limit: int | None, *, beside: bool = False
+) -> list[str]:
+    """A note's text, whole or up to ``limit`` characters, and what the cut leaves out.
+
+    A text of the writer's own is followed by what the record holds (``beside``).
+    """
     if note.candidates:
         named = "; ".join(_item_said(item, ctx) for item in note.candidates[:_NOTES_NAMED])
         more = len(note.candidates) - _NOTES_NAMED
@@ -7314,7 +7319,8 @@ def _note_lines(note: NoteRead, ctx: _Context, limit: int | None) -> list[str]:
     shown = note.text if limit is None else note.text[:limit]
     lines: list[str] = []
     if note.item is not None:
-        lines.extend([f"The text as the sandbox extracted it: {_item_said(note.item, ctx)}.", ""])
+        said = "A note of another text, as the sandbox extracted it" if beside else _AS_EXTRACTED
+        lines.extend([f"{said}: {_item_said(note.item, ctx)}.", ""])
         lines.extend([*_fenced_record(shown, ctx), ""])
     else:
         # Fenced, not inlined: note text routinely contains markdown
@@ -7333,11 +7339,14 @@ def _note_lines(note: NoteRead, ctx: _Context, limit: int | None) -> list[str]:
                 f"The first {note.recorded:,} of its {note.characters:,} characters are recorded."
             )
         lost = addresses_lacking(note, len(shown))
-        named = f" Addresses of the item the part shown lacks: {_named_addresses(lost, ctx)}."
-        lines.extend([f"_{said}_{named if lost else ''}", ""])
+        lacks = _named_addresses(lost, ctx, note.item)
+        named = f" Addresses of the item the part shown lacks: {lacks}." if lost else ""
+        lines.extend([f"_{said}_{named}", ""])
     elif len(shown) < len(note.text):
         lost = addresses_past(note.text, len(shown))
-        named = f" The part cut here holds {_named_addresses(lost, ctx)}." if lost else ""
+        named = (
+            f" The part cut here holds {_named_addresses(lost, ctx, note.item)}." if lost else ""
+        )
         lines.extend(
             [
                 f"_The note is cut here at {len(shown):,} of its {note.characters:,} characters; "
@@ -7345,15 +7354,23 @@ def _note_lines(note: NoteRead, ctx: _Context, limit: int | None) -> list[str]:
                 "",
             ]
         )
+    if note.beside is not None:
+        lines.extend(_note_lines(note.beside, ctx, limit, beside=True))
     return lines
 
 
-def _named_addresses(found: Sequence[tuple[str, str]], ctx: _Context) -> str:
+_AS_EXTRACTED = "The text as the sandbox extracted it"
+
+
+def _named_addresses(
+    found: Sequence[tuple[str, str]], ctx: _Context, item: ExtractedItem | None = None
+) -> str:
+    # The table holds no address the reading of the item left out.
+    lacking = item is not None and item.left_out.get("addresses")
+    table = "evidence bundle's table" + (" as far as recorded" if lacking else "")
     named = [_recorded_span(defang(v, kind), ctx) for kind, v in found[:_ADDRESSES_NAMED]]
     more = len(found) - _ADDRESSES_NAMED
-    return ", ".join(named) + (
-        f" and {more:,} more, in the evidence bundle's table" if more > 0 else ""
-    )
+    return ", ".join(named) + (f" and {more:,} more, in the {table}" if more > 0 else "")
 
 
 def _ransomware_block(

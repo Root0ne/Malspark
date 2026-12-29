@@ -1,8 +1,9 @@
-"""An address a sandbox extracted is published only where its field says it is one.
+"""An address a sandbox extracted is published only where a name says it is the sample's own.
 
 A configuration holds names that have an address's form (a mutex, a log file, a
-library), the sites of a victim and the sandbox's own links beside the servers of
-the sample. The field's general words say which is which.
+library), the sites of a victim, decoys and the sandbox's own links beside the
+servers of the sample. The general words of the names above a value say which is
+which, and a word nobody listed publishes nothing.
 """
 
 from __future__ import annotations
@@ -24,19 +25,23 @@ from malspark.reporting.renderers.stix_renderer import (
     judge_value_answer,
     publishes,
 )
-from tests.unit._extracted_runs import CHAT, NOTE, entry, onion, report_of
+from tests.unit._extracted_runs import CHAT, LEAK, NOTE, entry, onion, report_of
 
 THING = "names a file, a key, a user or another thing"
-VICTIM = "names a victim, a target or an allowed or excluded site"
+VICTIM = "a name it stands under says it is somebody else's"
 LINK = "names the sandbox's or a rule's own link"
-UNNAMED = "a bare name of two labels"
+UNNAMED = "no field that holds it says it is the sample's own address"
+ON_A_NOTE = "it stands under a note, which may name anybody's address"
 
 HOST = "relay.example7731.com"
 URL = f"https://{HOST}/gate"
+MAILBOX = "drop@example7731.com"
 
 
-def _answers(item: dict[str, Any], verdict: str = "Malware") -> dict[str, str]:
-    report = report_of(entry("ev_0003", [item]), verdict=verdict)
+def _answers(item: Any, verdict: str = "Malware") -> dict[str, str]:
+    """What is said of each address of one item, or of a whole ``extracted`` with its lists."""
+    whole = isinstance(item, list) or "configs" in item
+    report = report_of(entry("ev_0003", item if whole else [item]), verdict=verdict)
     return {str(r.value): str(r.published) for r in report.consolidated_iocs if r.kind != "hash"}
 
 
@@ -77,6 +82,20 @@ def _everywhere(report: MalwareReport) -> str:
         ({"rule": {"reference": URL}}, URL, LINK),
         ({"config": {"build": "app.run"}}, "app.run", UNNAMED),
         ({"strings": ["setup.app"]}, "setup.app", UNNAMED),
+        # A form that can only be an address says nothing of whose it is.
+        ({"config": {"a": "example7731.com:8443"}}, "example7731.com", UNNAMED),
+        ({"config": {"a": f"tcp://{HOST}"}}, HOST, UNNAMED),
+        ({"config": {"a": URL}}, URL, UNNAMED),
+        ({"config": {"a": "45.77.12.9:443"}}, "45.77.12.9", UNNAMED),
+        ({"a": onion("chat")}, onion("chat"), UNNAMED),
+        ({"ransom_note": {"urls": [URL]}}, URL, ON_A_NOTE),
+        ({"ransom_note": {"c2": HOST}}, HOST, ON_A_NOTE),
+        ({"ransom_note": {"victim_mail": MAILBOX}}, MAILBOX, VICTIM),
+        ({"config": {"username": MAILBOX}}, MAILBOX, UNNAMED),
+        ({"victims": [{"host": HOST, "username": MAILBOX}]}, MAILBOX, VICTIM),
+        ({"servers": [{"host": HOST, "type": "decoy"}]}, HOST, VICTIM),
+        ({"hosts": [{"name": "the victim's", "value": HOST}]}, HOST, VICTIM),
+        ({"config": {"c2_mutex": "svc.host"}}, "svc.host", THING),
     ],
 )
 def test_one_its_field_says_is_something_else_is_a_row_that_is_not_published(
@@ -108,22 +127,17 @@ def test_one_its_field_says_is_something_else_is_a_row_that_is_not_published(
         ({"config": {"gate1": "example7731.com"}}, "example7731.com"),
         ({"config": {"contacts": ["example7731.com"]}}, "example7731.com"),
         ({"config": [{"type": "domain", "value": "example7731.com"}]}, "example7731.com"),
-        ({"config": {"a": "example7731.com:8443"}}, "example7731.com"),
-        ({"config": {"a": "tcp://example7731.com"}}, "example7731.com"),
-        ({"config": {"a": HOST}}, HOST),
         # The name beside a block is the block's, not what the values in it are.
         ({"name": "Log Reader", "data": {"c2": HOST}}, HOST),
-        ({"config": {"a": URL}}, URL),
-        ({"config": {"a": "45.77.12.9:443"}}, "45.77.12.9"),
-        ({"a": onion("chat")}, onion("chat")),
         ({"ransom_note": {"urls": [CHAT]}}, CHAT),
+        ({"ransom_note": {"emails": [MAILBOX]}}, MAILBOX),
         # One field that names a server beside one that names a thing.
         ({"config": {"name": HOST, "c2": HOST}}, HOST),
         # A hidden service a note names is no victim's site.
         ({"note": NOTE, "victim_portal": CHAT}, CHAT),
     ],
 )
-def test_one_its_field_says_nothing_against_is_published(item: dict[str, Any], value: str) -> None:
+def test_one_a_name_says_is_the_sample_s_is_published(item: dict[str, Any], value: str) -> None:
     assert publishes(_answers(item)[value])
 
 
@@ -158,17 +172,200 @@ def test_a_refused_value_gives_the_judge_s_indicator_nothing() -> None:
 @pytest.mark.parametrize(
     ("field", "role"),
     [
-        ("config.keylogger_host", ""),
-        ("config.catalog.url", ""),
-        ("libraries", "thing"),
-        ("resource", ""),
+        # Names that only the sample's contact has: nothing above is asked.
+        ("campaign.c2", ""),
+        ("campaigns.c2", ""),
+        ("files.c2", ""),
+        ("analysis.config.c2", ""),
+        ("report.malware_config.c2", ""),
+        ("rule.config.c2", ""),
+        ("TargetCompany.C2", ""),
+        ("404 KeyLogger.C2", ""),
+        ("DLL Loader.c2", ""),
+        ("FileCoder.c2", ""),
+        ("C2s", ""),
+        ("CNCs", ""),
+        ("CnC", ""),
+        ("C&C Server", ""),
+        ("commandAndControl", ""),
+        ("c2_url", ""),
+        ("C2Server", ""),
+        ("gate1", ""),
+        ("config.panel_url", ""),
+        # Right under such a block the other words need not be known.
+        ("c2.report_url", ""),
+        ("c2.region_url", ""),
+        ("c2.primary", ""),
+        ("c2.list.0.value", ""),
+        ("c2.registrar", "unnamed"),
+        ("c2.reference_url", "link"),
+        ("c2.legit_url", "victim"),
+        ("c2.region.host", "unnamed"),
+        # A general word for a host among words that say nothing.
+        ("config.Host:Port:Password", ""),
+        ("config.log_server", ""),
+        ("config.key_server", ""),
+        ("config.dll_urls", ""),
+        ("config.file_url", ""),
+        ("config.smtp.server", ""),
+        ("dropper.urls.url", ""),
+        ("config.network.http.servers.value", ""),
+        ("config.keylogger_host", "unnamed"),
+        ("config.catalog.url", "unnamed"),
+        ("config.dns_server", "unnamed"),
+        ("config.proxy.host", "unnamed"),
+        ("config.\u0436\u0435\u0440\u0442\u0432\u0430_url", "unnamed"),
+        # Somebody else's, at whatever height.
+        ("decoy_c2", "victim"),
+        ("config.decoy", "victim"),
+        ("Decoys", "victim"),
+        ("legit_url", "victim"),
+        ("benign_hosts", "victim"),
+        ("trusted", "victim"),
+        ("safelist", "victim"),
+        ("spoofed_domain", "victim"),
+        ("phished_brand", "victim"),
+        ("bank_urls", "victim"),
+        ("customer_domain", "victim"),
+        ("blocked_hosts", "victim"),
+        ("connectivity_check", "victim"),
+        ("ip_check_url", "victim"),
+        ("host_header", "victim"),
+        ("referer", "victim"),
+        ("signer", "victim"),
+        ("certificate.issuer_url", "victim"),
+        ("victims.config.network.host", "victim"),
+        ("victims.unknown.host", "victim"),
+        # The sandbox's or a rule's.
+        ("href", "link"),
+        ("screenshot_url", "link"),
+        ("task_url", "link"),
+        ("submission_url", "link"),
+        ("wiki", "link"),
+        ("vendor_url", "link"),
+        ("payload_source_url", "link"),
         ("Analyses.URLs", "link"),
-        ("", ""),
-        ("....", ""),
+        ("links", "unnamed"),
+        ("libraries", "thing"),
+        ("c2_key", "thing"),
+        ("resource", "unnamed"),
+        ("ransom_note.urls", "note"),
+        ("", "unnamed"),
+        ("....", "unnamed"),
     ],
 )
-def test_a_word_is_read_whole(field: str, role: str) -> None:
+def test_the_names_above_a_value_say_whose_it_is(field: str, role: str) -> None:
     assert role_of(field) == role
+
+
+SMTP = {"protocol": "smtp", "host": HOST, "port": 587, "username": MAILBOX, "password": "x"}
+
+
+@pytest.mark.parametrize(
+    ("extracted", "published"),
+    [
+        # An item with its configuration under general names.
+        ([{"config": {"family": "synth", "c2": [HOST], "botnet": "a.run"}}], {HOST}),
+        ([{"config": {"c2": [URL], "decoy": ["www.example8842.net"]}}], {URL, HOST}),
+        ([{"config": {"c2": [HOST], "dns": ["45.77.12.9"]}}], {HOST}),
+        ([{"config": {"attr": {"url": URL}}}], {URL, HOST}),
+        ([{"ransom_note": {"note": NOTE, "urls": [CHAT, URL]}}], {CHAT, LEAK}),
+        ([{"ransom_note": {"emails": [MAILBOX], "contact": [URL]}}], {MAILBOX}),
+        ([{"dropper": {"urls": [{"type": "exe.dropper", "url": URL}]}}], {URL, HOST}),
+        ([{"dropper": {"source": URL}}], set()),
+        ([{"config": {"credentials": [SMTP]}}], {HOST, MAILBOX}),
+        (
+            [{"credentials": {**SMTP, "email_to": "to@example7731.com"}}],
+            {HOST, MAILBOX, "to@example7731.com"},
+        ),
+        ([{"credentials": {"username": MAILBOX}}], set()),
+        ([{"credentials": {"username": MAILBOX, "host": "none"}}], set()),
+        # A list of configurations, each under its family's name.
+        ({"configs": [{"KeyLogger": {"Host": [HOST]}}]}, {HOST}),
+        ({"configs": [{"404 KeyLogger": {"Host": HOST}, "_hashes": ["a"]}]}, {HOST}),
+        ({"configs": [{"DLL Loader": {"address": [f"{HOST}:443"]}}]}, {HOST}),
+        ({"configs": [{"FileCoder": {"C2": [HOST], "mutex": ["a.host"]}}]}, {HOST}),
+        ({"configs": [{"TargetCompany": {"C2": [HOST]}}]}, {HOST}),
+        ({"configs": [{"synth": {"C2Server": [f"{HOST},/path"]}}]}, {HOST}),
+        ({"configs": [{"synth": {"Decoys": ["www.example8842.net"], "C2": HOST}}]}, {HOST}),
+        ({"configs": [{"synth": {"Username": MAILBOX, "Host": HOST}}]}, {HOST, MAILBOX}),
+        ({"configs": [{"synth": {"Host:Port:Password": [f"{HOST}:443:x"]}}]}, {HOST}),
+        # One key that says what the block holds is no family.
+        ({"configs": [{"victims": {"host": HOST}}]}, set()),
+        ({"configs": [{"web_injects": {"url": URL}}]}, set()),
+        ({"configs": [{"proxy": {"host": HOST}, "c2": "example8842.net"}]}, {"example8842.net"}),
+        # The stated family gives no word, whatever its name.
+        (
+            [{"family": "TargetCompany", "config": {"TargetCompany": {"Host": HOST}, "n": 1}}],
+            {HOST},
+        ),
+        # Connections that say what each is for.
+        ([{"tcp": [{"server_domain": HOST, "usage": "c2"}]}], {HOST}),
+        ([{"tcp": [{"server_domain": HOST, "usage": "download"}]}], {HOST}),
+        ([{"tcp": [{"server_domain": HOST, "usage": "decoy"}]}], set()),
+        ([{"tcp": [{"server_domain": HOST, "usage": "propagate"}]}], set()),
+        ([{"network": {"purpose": "the victim's", "http": {"hostname": HOST}}}], set()),
+        ([{"connection": {"role": {"a": 1}, "host": HOST}}], set()),
+    ],
+)
+def test_a_block_as_sandboxes_write_it_publishes_the_sample_s_own(
+    extracted: Any, published: set[str]
+) -> None:
+    answers = _answers(extracted)
+    assert {
+        value
+        for value, said in answers.items()
+        # The host of a published hidden service is a row of its own.
+        if publishes(said) and not (value.endswith(".onion") and "/" not in value)
+    } == published
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "example.com",
+        "c2.example.org",
+        "http://a.example.net/x",
+        "a.test",
+        "a.invalid",
+        "a@example.com",
+    ],
+)
+def test_a_name_reserved_for_examples_is_never_published(value: str) -> None:
+    assert not [one for one in _answers({"c2": value}).values() if publishes(one)]
+
+
+@pytest.mark.parametrize(
+    ("value", "addresses", "kept"),
+    [
+        (f"{HOST},/path", {(HOST, None)}, True),
+        (f"45.77.12.9,/ca,{HOST},/ca", {("45.77.12.9", None), (HOST, None)}, True),
+        (f"{HOST}:587:Pass", {(HOST, 587)}, True),
+        (f"{HOST}|443", {(HOST, 443)}, False),
+        (f"{HOST},443,/a", {(HOST, 443)}, True),
+        (f"{HOST}:443", {(HOST, 443)}, False),
+        (f"{HOST}:443/", {(HOST, 443)}, False),
+    ],
+)
+def test_what_stands_behind_an_address_belongs_to_it(
+    value: str, addresses: set[Any], kept: bool
+) -> None:
+    read = read_extracted({"extracted": [{"config": {"C2Server": value}}]})
+    assert read is not None
+    (item,) = read["items"]
+    assert {
+        (row["value"], row.get("port")) for row in item["addresses"] if row["alone"]
+    } == addresses
+    # A path or a password behind it stays a value of the record.
+    assert [row["value"] for row in item["values"]] == ([value] if kept else [])
+    assert all(publishes(one) for one in _answers({"config": {"C2Server": value}}).values())
+
+
+@pytest.mark.parametrize(
+    "value", [f"/path,{HOST}", f"Visit {HOST} /now", f"{HOST},99999", f"{HOST},0655359999"]
+)
+def test_a_text_with_another_word_states_no_address(value: str) -> None:
+    assert not [one for one in _answers({"c2": value}).values() if publishes(one)]
 
 
 class TestTheDraftedRule:
@@ -202,6 +399,13 @@ class TestTheDraftedRule:
         assert "2 of them" in with_them.body and "2 of them" in without.body
         assert all(one in with_them.body for one in self.GATES)
         assert "left out" not in with_them.body
+
+    def test_one_of_several_strings_is_never_enough(self, tmp_path: Any) -> None:
+        self.OWN = self.OWN[:1]
+        for count in (1, 6, 9):
+            rule = self._draft(tmp_path, [], self.GATES[:count], scanned=False)
+            assert "2 of them" in rule.body and "any of them" not in rule.body
+        assert "any of them" in self._draft(tmp_path, [], [], scanned=False).body
 
     def test_one_the_file_does_not_hold_is_left_out_and_counted(self, tmp_path: Any) -> None:
         pytest.importorskip("yara")
