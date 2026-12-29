@@ -281,6 +281,11 @@ def _image(name: str) -> str:
     return re.split(r"[\\/]", name.strip().strip('"'))[-1].lower()
 
 
+def _program(name: str) -> str:
+    """A program's name as an item writes it: quoted where it is more than one plain word."""
+    return name if re.fullmatch(r"[\w.+-]{1,60}", name) else quoted(name)
+
+
 def _command_held(command: str, said: Said) -> bool:
     """Whether a claim writes the command line, or its arguments behind any spelling of the program."""
     found = _ARGUMENTS.match(command)
@@ -393,7 +398,7 @@ def open_sandbox(pack: Iterable[Any], said: Said) -> list[Look]:
                     f"{SANDBOX}:{of_run}:{name}",
                     tuple(left),
                     len(left),
-                    f"{len(left)}{of} {what}" + (f" of {name}" if name else ""),
+                    f"{len(left)}{of} {what}" + (f" of {_program(name)}" if name else ""),
                     None,
                     (entry_id,),
                 )
@@ -496,8 +501,16 @@ def _letter(number: int) -> str:
 
 def quoted(text: str) -> str:
     """A text of the sample as the question writes it: escaped, bounded, on one line."""
-    cut = text if len(text) <= TEXT_CHARS else f"{text[: TEXT_CHARS - 1]}…"
-    return safe_finding_value(sample_text(cut))
+    return safe_finding_value(sample_text(masked_and_cut(text, TEXT_CHARS)))
+
+
+def masked_and_cut(text: str, most: int) -> str:
+    """``text`` in at most ``most`` characters, masked whole first: a cut never leaves a part
+    of a credential the masking would no longer know."""
+    kept = safe_finding_value(text, whole=True)
+    if kept == " ".join(text.split()):
+        kept = text
+    return kept if len(kept) <= most else f"{kept[: most - 1]}…"
 
 
 def _cited(look: Look) -> str:

@@ -307,6 +307,8 @@ WALKED: tuple[str, ...] = (
     "agents/delegation.py",
     "agents/judge_agent.py",
     "agents/judge_postprocess.py",
+    "agents/open_looks.py",
+    "agents/open_looks_turn.py",
     "reporting/question_round.py",
     "reporting/section_agreement.py",
     "reporting/unread_denials.py",

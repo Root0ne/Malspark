@@ -41,6 +41,7 @@ from malspark.agents.open_looks import (
     OpenLooks,
     Said,
     _folded,
+    masked_and_cut,
     open_looks_violation,
     quoted,
     said_by,
@@ -64,8 +65,7 @@ OPENED = "it was opened"
 DECLINED = "declined"
 OPEN = "open"
 
-# A reason, and an earlier claim's wording, are kept and shown up to here.
-_SAID_CHARS = 200
+# An earlier claim's wording is shown up to here.
 _CLAIM_CHARS = 120
 
 _ID = r"(?:V\d{1,2}|[A-Z]{1,2})"
@@ -197,9 +197,7 @@ def value_dropped_violation(asked: Sequence[Dropped]) -> Violation | None:
 
 def quoted_claim(text: str) -> str:
     """The analyst's own earlier wording, bounded and on one line."""
-    said = " ".join(text.split())
-    cut = said if len(said) <= _CLAIM_CHARS else f"{said[: _CLAIM_CHARS - 1]}…"
-    return safe_finding_value(cut)
+    return safe_finding_value(masked_and_cut(" ".join(text.split()), _CLAIM_CHARS))
 
 
 def _numbered(item: str) -> tuple[str, int]:
@@ -231,7 +229,7 @@ def declined_in(text: str, items: Iterable[str]) -> tuple[str, dict[str, str]]:
         if found is None or not named or not all(named):
             left.append(line)
             continue
-        reason = " ".join(found.group("reason").split())[:_SAID_CHARS]
+        reason = found.group("reason")
         for item in named:
             reasons.setdefault(item, safe_finding_value(reason) or "no reason given")
     return _LETTERED_CLAIM.sub("", "".join(left)), reasons
