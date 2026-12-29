@@ -5413,6 +5413,9 @@ def _signature(data: dict[str, Any]) -> str:
     auth = data.get("authenticode") or {}
     if isinstance(auth, dict) and auth.get("present"):
         who = ", ".join(f"{k} {_sample(auth[k])}" for k in ("subject", "issuer") if auth.get(k))
+        if auth.get("not_before") and auth.get("not_after"):
+            dates = f"{_sample(auth['not_before'])} to {_sample(auth['not_after'])}"
+            who += f"{', ' if who else ''}certificate dates as stated {dates}"
         held = f"authenticode present, {_verified_words(auth)}"
         present.append(f"{held}{f' ({who})' if who else ''}")
     apk = data.get("apk") or {}

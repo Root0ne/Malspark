@@ -22,8 +22,10 @@ declared kind, never by the tool that gave it. The shipped list is the same
 code the `analysis` sidecar serves, called in-process, in a fixed order so the
 ids a sample produces are the same from one run to the next: `identify_file`
 and `hashes`; `signing_info` for the routed format alone
-(Authenticode for a PE, with the signer's subject, issuer and thumbprint read
-out of the certificate table and no chain verdict claimed; the APK signing
+(Authenticode for a PE, with the signer's subject, issuer and thumbprint and the
+two dates its certificate states, in UTC (`not_before`, `not_after`), read out
+of the certificate table, with no chain verdict claimed and the dates checked
+against nothing; the APK signing
 block for an APK; `LC_CODE_SIGNATURE` for a Mach-O; and for anything else the
 fact that it has no signing scheme; a file it could not read for one answers
 `present: None` with the reason, which no reader takes for "unsigned");

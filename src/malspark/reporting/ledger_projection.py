@@ -968,6 +968,8 @@ def _signing_from_ledger(ledger: list[LedgerEntry]) -> SignatureInfo:
             signer_subject=_opt(auth.get("subject")) or _opt(apk.get("subject")),
             signer_issuer=_opt(auth.get("issuer")) or _opt(apk.get("issuer")),
             signer_thumbprint=_opt(auth.get("thumbprint")) or _opt(apk.get("thumbprint")),
+            signer_not_before=_opt(auth.get("not_before")),
+            signer_not_after=_opt(auth.get("not_after")),
             signature_valid=valid if isinstance(valid, bool) else None,
             evidence_id=entry.id,
         )

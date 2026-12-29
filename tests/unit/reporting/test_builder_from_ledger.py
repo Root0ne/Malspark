@@ -358,6 +358,27 @@ class TestSigningFromThePack:
         assert "| Signer | Simon Tatham |" in md
         assert "| Signer issuer | Sectigo Public Code Signing |" in md
 
+    def test_the_certificate_s_dates_stand_beside_the_signer_as_it_states_them(self) -> None:
+        from malspark.pipeline.triage_pack import _signature
+        from malspark.reporting.renderers.markdown import MarkdownRenderer
+
+        stated = {"not_before": "2026-01-01T00:00:00Z", "not_after": "2027-01-01T00:00:00Z"}
+        block = {"present": True, "subject": "Acme Ltd", "issuer": "Acme Root", **stated}
+        report = _build([self._signing_entry(EvidenceCounter(), block)])
+        signing = report.identity.signing
+        assert (signing.signer_not_before, signing.signer_not_after) == tuple(stated.values())
+        assert signing.signature_valid is None
+        md = MarkdownRenderer().render(report)
+        said = "2026-01-01T00:00:00Z to 2027-01-01T00:00:00Z"
+        assert f"| Signer certificate dates | {said} (as it states them) |" in md
+        assert "certificate dates as stated " in _signature({"authenticode": block})
+        # A signature without them, and an unsigned file, read as before.
+        for bare in ({"present": True, "subject": "Acme Ltd"}, {"present": False}):
+            report = _build([self._signing_entry(EvidenceCounter(), bare)])
+            assert "certificate dates" not in MarkdownRenderer().render(report)
+            assert "certificate dates" not in _signature({"authenticode": bare})
+            assert "signer_not" not in report.identity.model_dump_json()
+
     def test_an_unsigned_sample_reads_unsigned_and_still_cites_the_entry(self) -> None:
         from malspark.reporting.renderers.markdown import MarkdownRenderer
 

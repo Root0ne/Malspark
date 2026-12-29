@@ -1014,7 +1014,7 @@ def _extract_signing(blob: bytes | None) -> SignatureInfo:
 
 
 def _name_the_signer(info: SignatureInfo, blob: bytes, at: int, size: int) -> None:
-    """Fill subject, issuer and thumbprint from the certificate table.
+    """Fill subject, issuer, thumbprint and dates from the certificate table.
 
     A signed binary used to reach the report as bare "authenticode present" —
     the subject and issuer were left to "an enrichment step", and no such step
@@ -1068,6 +1068,12 @@ def _name_the_signer(info: SignatureInfo, blob: bytes, at: int, size: int) -> No
         info.signer_subject = None
         info.signer_issuer = None
         info.signer_thumbprint = None
+        return
+    try:
+        dates = (signer.not_valid_before_utc, signer.not_valid_after_utc)
+        info.signer_not_before, info.signer_not_after = (f"{d:%Y-%m-%dT%H:%M:%SZ}" for d in dates)
+    except Exception:  # noqa: BLE001 — dates that cannot be read are not stated
+        return
 
 
 def _safe_imphash(blob: bytes) -> str | None:
