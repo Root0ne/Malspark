@@ -22,6 +22,13 @@ give it:
   function table places in the program's own code, whether or not it is a row.
 * ``function_names`` — ``{address: name}`` of the functions that table names
   and no row lists; ``named_by`` says what named them.
+* The calls between functions: each row's ``callees`` and ``callers``, and
+  ``other_callees`` — ``{address: [callee, ...]}`` of the functions no row
+  lists. ``stated_calls`` reads them for every reader, and ``calls`` holds them
+  by caller; ``heads`` are the functions no call reaches.
+* ``addresses_taken`` — ``{address: [function, ...]}``: the functions whose
+  address the code at ``address`` takes without calling them, beside each
+  row's ``takes_address_of``.
 
 Addresses are virtual addresses; a lookup also takes an offset from the image
 base. An answer that lists no rows (an answer for one address, a table of
@@ -34,8 +41,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any
 
 from malspark.core.declared_reading import kind_of
@@ -43,11 +51,14 @@ from malspark.core.declared_reading import kind_of
 __all__ = [
     "INDEX_KIND",
     "NO_INDEX",
+    "CodeHead",
     "ProgramFunction",
     "ProgramMap",
     "ProgramText",
     "TextTable",
     "program_map",
+    "reached_only_through",
+    "stated_calls",
 ]
 
 INDEX_KIND = "function_index"
@@ -96,6 +107,22 @@ class ProgramFunction:
 
 
 @dataclass(frozen=True)
+class CodeHead:
+    """One function that calls others and that no call the index states reaches.
+
+    It may be called through a register, a table or a pointer, start the code,
+    or not run at all. ``calls`` is how many functions it calls, ``alone`` how
+    many its calls lead to and nothing else in the index does, and
+    ``taken_in`` the functions whose code takes its address.
+    """
+
+    address: int
+    calls: int
+    alone: int
+    taken_in: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class ProgramMap:
     """The functions, names and texts of one index answer, by virtual address.
 
@@ -110,6 +137,10 @@ class ProgramMap:
     names: Mapping[int, str] = field(default_factory=dict)
     texts: Mapping[int, ProgramText] = field(default_factory=dict)
     tables: Mapping[int, TextTable] = field(default_factory=dict)
+    # Each function that calls others, with the functions it calls; and each
+    # function whose address code takes, with the functions that take it.
+    calls: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
+    address_takers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     absent: str = ""
 
     def __bool__(self) -> bool:
@@ -118,6 +149,38 @@ class ProgramMap:
     def own(self) -> tuple[int, ...]:
         """The functions of the program's own code, by address; none where nothing states them."""
         return tuple(sorted(a for a, function in self.functions.items() if function.own))
+
+    @cached_property
+    def heads(self) -> tuple[CodeHead, ...]:
+        """The functions that call others and that no other function of the index calls.
+
+        First the ones the most functions are reached through alone, then the
+        ones that call more, then the larger, then the lower address. A stated
+        start of the program (its entry point, an export, a thread's routine)
+        is among them, and so is one a run has listed: the caller knows which
+        those are. A group of functions that only call each other has no head.
+        """
+        callers: dict[int, set[int]] = {}
+        graph: dict[int, tuple[int, ...]] = {}
+        for caller, callees in self.calls.items():
+            graph[caller] = tuple(callee for callee in callees if callee != caller)
+            for callee in graph[caller]:
+                callers.setdefault(callee, set()).add(caller)
+        calling = [at for at, callees in graph.items() if callees and at not in callers]
+        if not calling:
+            return ()
+        alone = reached_only_through(graph, callers, {}, dict.fromkeys({*graph, *callers}, 1))
+
+        def order(head: CodeHead) -> tuple[int, int, int, int]:
+            function = self.functions.get(head.address)
+            size = function.size if function is not None else 0
+            return (-head.alone, -head.calls, -size, head.address)
+
+        found = (
+            CodeHead(at, len(graph[at]), alone.get(at, 0), self.address_takers.get(at, ()))
+            for at in calling
+        )
+        return tuple(sorted(found, key=order))
 
     def _spelled[T](self, held: Mapping[int, T], address: int) -> T | None:
         """What ``held`` has at a virtual address, or at an offset from the image base."""
@@ -141,6 +204,193 @@ class ProgramMap:
     def table_at(self, address: int) -> TextTable | None:
         """The table of texts the code refers to at ``address``."""
         return self._spelled(self.tables, address)
+
+
+def _sccs(nodes: Sequence[int], graph: Mapping[int, Iterable[int]]) -> list[list[int]]:
+    """The strongly connected components, callees' before callers' (Tarjan, without recursion)."""
+    index: dict[int, int] = {}
+    low: dict[int, int] = {}
+    on_stack: set[int] = set()
+    stack: list[int] = []
+    out: list[list[int]] = []
+    for root in nodes:
+        if root in index:
+            continue
+        index[root] = low[root] = len(index)
+        stack.append(root)
+        on_stack.add(root)
+        work = [(root, iter(sorted(graph.get(root, ()))))]
+        while work:
+            at, callees = work[-1]
+            pushed = False
+            for callee in callees:
+                if callee not in index:
+                    index[callee] = low[callee] = len(index)
+                    stack.append(callee)
+                    on_stack.add(callee)
+                    work.append((callee, iter(sorted(graph.get(callee, ())))))
+                    pushed = True
+                    break
+                if callee in on_stack:
+                    low[at] = min(low[at], index[callee])
+            if pushed:
+                continue
+            work.pop()
+            if work:
+                low[work[-1][0]] = min(low[work[-1][0]], low[at])
+            if low[at] == index[at]:
+                component: list[int] = []
+                while True:
+                    member = stack.pop()
+                    on_stack.discard(member)
+                    component.append(member)
+                    if member == at:
+                        break
+                out.append(component)
+    return out
+
+
+def reached_only_through(
+    graph: Mapping[int, Iterable[int]],
+    callers_of: Mapping[int, Iterable[int]],
+    read: Mapping[int, Any],
+    held: Mapping[int, int],
+    starts: Iterable[int] = (),
+) -> dict[int, int]:
+    """Per function, the artefacts of the functions reached only through it.
+
+    A function is reached only through ``f`` when every chain of calls into
+    it, from where code can start, passes through ``f``: ``f`` dominates it.
+    Code can start at a stated start, at each routine read (what a routine
+    read reaches is the reader's own, so a read cuts what only it reaches),
+    and in each group of functions no other calls (a component of the call
+    graph with no caller outside it) at its stated start, else at its lowest
+    address. A virtual root calls each of those. The dominator tree is built
+    once (Lengauer and Tarjan, with path compression, no recursion: the calls
+    times the bits of the function count) and the counts are summed once up
+    the tree, deepest first, so a loop through ``f`` and a loop under ``f``
+    both count for ``f``.
+    """
+    nodes = sorted(
+        {
+            *graph,
+            *callers_of,
+            *(c for cs in graph.values() for c in cs),
+            *(c for cs in callers_of.values() for c in cs),
+        }
+    )
+    if not nodes:
+        return {}
+    known = set(nodes)
+    begun = set(starts) | set(read)
+    entries = sorted(n for n in begun if n in known)
+    component_of: dict[int, int] = {}
+    components = _sccs(nodes, graph)
+    for number, component in enumerate(components):
+        for member in component:
+            component_of[member] = number
+    called_from_outside = {
+        component_of[callee]
+        for caller in nodes
+        for callee in graph.get(caller, ())
+        if component_of[callee] != component_of[caller]
+    }
+    for number, component in enumerate(components):
+        if number in called_from_outside or any(m in begun for m in component):
+            continue
+        entries.append(min(component))
+    # Index 0 is the virtual root; function ``nodes[k]`` is index ``k + 1``.
+    at = {node: k + 1 for k, node in enumerate(nodes)}
+    successors: list[list[int]] = [sorted(at[e] for e in set(entries))]
+    successors += [sorted(at[c] for c in graph.get(node, ())) for node in nodes]
+    predecessors: list[list[int]] = [[] for _ in range(len(nodes) + 1)]
+    for v, outs in enumerate(successors):
+        for w in outs:
+            predecessors[w].append(v)
+    idom = _dominators(successors, predecessors)
+    below = [0] * (len(nodes) + 1)
+    for v in idom.order[::-1]:
+        parent = idom.of[v]
+        if parent > 0:
+            below[parent] += held.get(nodes[v - 1], 0) + below[v]
+    return {nodes[v - 1]: below[v] for v in idom.order if below[v]}
+
+
+@dataclass
+class _Dominated:
+    """The immediate dominator of each vertex reached from the root, and the walk's order."""
+
+    of: dict[int, int]
+    order: list[int]
+
+
+def _dominators(
+    successors: Sequence[Sequence[int]], predecessors: Sequence[Sequence[int]]
+) -> _Dominated:
+    """Lengauer and Tarjan's dominators from vertex 0, without recursion.
+
+    Each vertex is numbered in a depth-first walk; its semidominator is found
+    from its predecessors through a forest whose paths are compressed, so the
+    whole is bounded by the edges times the bits of the vertex count.
+    """
+    count = len(successors)
+    number = [-1] * count
+    vertex: list[int] = []
+    parent = [0] * count
+    stack: list[tuple[int, int]] = [(0, 0)]
+    while stack:
+        v, from_ = stack.pop()
+        if number[v] != -1:
+            continue
+        number[v] = len(vertex)
+        vertex.append(v)
+        parent[v] = from_
+        for w in reversed(successors[v]):
+            if number[w] == -1:
+                stack.append((w, v))
+    semi = list(range(count))
+    for v in vertex:
+        semi[v] = number[v]
+    ancestor = [-1] * count
+    label = list(range(count))
+    idom = [0] * count
+    bucket: list[list[int]] = [[] for _ in range(count)]
+
+    def evaluate(v: int) -> int:
+        if ancestor[v] == -1:
+            return v
+        path = []
+        x = v
+        while ancestor[ancestor[x]] != -1:
+            path.append(x)
+            x = ancestor[x]
+        for y in reversed(path):
+            a = ancestor[y]
+            if semi[label[a]] < semi[label[y]]:
+                label[y] = label[a]
+            ancestor[y] = ancestor[a]
+        return label[v]
+
+    for k in range(len(vertex) - 1, 0, -1):
+        w = vertex[k]
+        for v in predecessors[w]:
+            if number[v] == -1:
+                continue
+            u = evaluate(v)
+            if semi[u] < semi[w]:
+                semi[w] = semi[u]
+        bucket[vertex[semi[w]]].append(w)
+        p = parent[w]
+        ancestor[w] = p
+        for v in bucket[p]:
+            u = evaluate(v)
+            idom[v] = u if semi[u] < semi[v] else p
+        bucket[p] = []
+    for k in range(1, len(vertex)):
+        w = vertex[k]
+        if idom[w] != vertex[semi[w]]:
+            idom[w] = idom[idom[w]]
+    return _Dominated({v: idom[v] for v in vertex[1:]}, vertex[1:])
 
 
 def _hex(value: Any) -> int | None:
@@ -181,6 +431,57 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
         texts = tuple(text for text in cell.get("texts") or [] if isinstance(text, str))
         found.append(TextTable(at, texts, max(_count(cell.get("entries")), len(texts))))
     return tuple(found)
+
+
+def _addresses(values: Any) -> list[int]:
+    found = [_hex(value) for value in values] if isinstance(values, list) else []
+    return [address for address in found if address is not None]
+
+
+def stated_calls(data: Mapping[str, Any]) -> Iterator[tuple[int, int]]:
+    """Each call an index answer states, as ``(caller, callee)``: the rows', then the rest."""
+    rows = data.get("rows")
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, Mapping):
+            continue
+        function = _hex(row.get("function"))
+        if function is None:
+            function = _hex(row.get("offset"))
+        if function is None:
+            continue
+        for callee in _addresses(row.get("callees")):
+            yield function, callee
+        for caller in _addresses(row.get("callers")):
+            yield caller, function
+    others = data.get("other_callees")
+    for key, callees in others.items() if isinstance(others, Mapping) else ():
+        calling = _hex(key)
+        if calling is not None:
+            for callee in _addresses(callees):
+                yield calling, callee
+
+
+def _taken(data: Mapping[str, Any]) -> Iterator[tuple[int, int]]:
+    """Each address of a function the answer says code takes, as ``(taker, function)``."""
+    for row in data["rows"]:
+        taker = _hex(row.get("function")) if isinstance(row, Mapping) else None
+        if taker is not None:
+            for function in _addresses(row.get("takes_address_of")):
+                yield taker, function
+    stated = data.get("addresses_taken")
+    for key, functions in stated.items() if isinstance(stated, Mapping) else ():
+        taker = _hex(key)
+        if taker is not None:
+            for function in _addresses(functions):
+                yield taker, function
+
+
+def _grouped(pairs: Iterable[tuple[int, int]]) -> dict[int, tuple[int, ...]]:
+    """The second of each pair by the first, each once, in the order given."""
+    out: dict[int, dict[int, None]] = {}
+    for key, value in pairs:
+        out.setdefault(key, {})[value] = None
+    return {key: tuple(values) for key, values in out.items()}
 
 
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
@@ -231,6 +532,8 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         names=names,
         texts=texts,
         tables=tables,
+        calls=_grouped(stated_calls(data)),
+        address_takers=_grouped((function, taker) for taker, function in _taken(data)),
     )
 
 
