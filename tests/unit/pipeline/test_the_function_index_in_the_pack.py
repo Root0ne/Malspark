@@ -84,6 +84,8 @@ def _index(seq: int = 6, rows: int = 5) -> Any:
         "function_lists": FUNCTION_LISTS_ABSENT,
         "undecoded_functions": 0,
         "unplaced": {},
+        # The rows' caller is itself called, so no line on code nothing reaches is due.
+        "other_callees": {"0x409000": ["0x409100"], "0x409100": ["0x409000"]},
         "rows": [
             _row(0x1000 + 0x100 * i, texts=rows - i, imports=("CreateFileW",) if i == 0 else ())
             for i in range(rows)
@@ -261,6 +263,7 @@ class TestTheSamplesTextStaysQuotedData:
         row["plain_strings"] = [{"text": self.INJECTED, "sources": [SELF]}]
         row["direct"] = 3
         data = {"tool": INDEX_TOOL, "image_base": "0x400000", "functions_known": 1, "rows": [row]}
+        data["other_callees"] = {"0x409000": ["0x409100"], "0x409100": ["0x409000"]}
         return _entry(INDEX_TOOL, data, 6)
 
     def test_a_name_carrying_an_instruction_a_heading_and_a_line_break_is_one_quoted_cell(
@@ -442,3 +445,65 @@ class TestTheProgramsOwnFunctionsStandFirst:
         bare, none = pack_block_and_index_chars(_earlier(), 8_000)
         assert none == 0
         assert len(block) - listed == len(bare)
+
+
+def _calling(calls: dict[int, list[int]], taken: dict[int, list[int]] | None = None) -> Any:
+    """An index with functions no row lists that call others; ``taken``: who takes an address."""
+    data = dict(_index(rows=1).structured)
+    listed = {hex(BASE + at): [hex(BASE + c) for c in to] for at, to in calls.items()}
+    data["other_callees"] = {**data["other_callees"], **listed}
+    data["addresses_taken"] = {
+        hex(BASE + by): [hex(BASE + at) for at in held] for by, held in (taken or {}).items()
+    }
+    return data
+
+
+class TestTheCodeNoCallReachesIsNamed:
+    CALLS = {
+        0x20000: [0x21000, 0x22000],
+        0x21000: [0x23000],
+        0x30000: [0x23000],
+        **{0x40000 + 0x100 * n: [0x23000] for n in range(6)},
+    }
+
+    def test_the_ones_most_code_is_reached_through_come_first_and_the_rest_are_counted(
+        self,
+    ) -> None:
+        data = _calling(self.CALLS, {0x21000: [0x30000]})
+        lines = render_pack([_entry(INDEX_TOOL, data, 6)], 0).split("\n")
+        assert lines[1] == (
+            "- functions with no artefact that no call the index knows reaches (8): "
+            "0x420000 (calls 2, 2 reached only through it), "
+            "0x430000 (calls 1, its address is taken in 0x421000), "
+            "0x440000 (calls 1), 0x440100 (calls 1), 0x440200 (calls 1) and 3 more"
+        )
+
+    def test_where_the_file_states_its_own_functions_only_those_are_named(self) -> None:
+        data = _calling(self.CALLS)
+        data["own_functions"] = {hex(BASE + 0x30000): 40}
+        data["function_names"] = {hex(BASE + 0x30000): "main.late"}
+        text = render_pack([_entry(INDEX_TOOL, data, 6)], 0)
+        assert (
+            "\n- own functions with no artefact that no call the index knows reaches (1): "
+            '0x430000 "main.late" (calls 1)\n' in text
+        )
+        assert "0x420000" not in text
+
+    def test_a_start_the_pack_states_and_a_row_are_not_among_them(self) -> None:
+        header = _entry("pe_info", {"image_base": hex(BASE), "entry_point": "0x20000"}, 3)
+        data = _calling({0x20000: [0x21000], 0x1000: [0x21000]})
+        text = render_pack([header, _entry(INDEX_TOOL, data, 6)], 0)
+        assert "function index" in text and "no call the index knows" not in text
+
+    def test_a_part_of_an_index_names_none_since_it_lacks_calls(self) -> None:
+        data = {**_calling(self.CALLS), "left_out": {"other_callees": 3}}
+        text = render_pack([_entry(INDEX_TOOL, data, 6)], 0)
+        assert "no call the index knows" not in text
+
+    @pytest.mark.parametrize("room", [2_600, 3_000, 4_000, 8_000])
+    def test_a_small_pack_names_fewer_and_still_counts_them_all(self, room: int) -> None:
+        lines = render_pack([*_earlier(), _entry(INDEX_TOOL, _calling(self.CALLS), 6)], room)
+        (line,) = [x for x in lines.split("\n") if "no call the index knows reaches (8)" in x]
+        assert len(line) <= max(room // 8, 90)
+        named = line.count("(calls ")
+        assert line.endswith(f" and {8 - named} more" if named else "not shown here")

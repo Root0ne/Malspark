@@ -5,3 +5,4 @@
 - **A text a function reaches through a table of texts is that function's.** The check of a denied name, the evidence roots and the links from behaviour to code read the tables too, so a function with a table alone is no longer said to have no text.
 - **The analysis server's `function_index` tool gives a function's texts.** Asked for an address, it answers the texts that function refers to beside its row, which only counted them.
 - **An index of thousands of functions stays out of the report.** The evidence bundle says how many functions, calls and addresses the index lists and which entry holds them, and the call map draws the calls of the listed functions, not of the whole program.
+- **The pack names code that no known call reaches.** One line lists the functions that call others, hold no artefact and are called by none the index knows, with how much code only they lead to, so an analyst is told of a routine that is entered through a register or a pointer.

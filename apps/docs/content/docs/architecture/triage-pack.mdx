@@ -366,7 +366,14 @@ the texts it refers to (quoted and escaped, at most 160 characters each, and a
 table of texts as how many it holds, where, and its texts at most 60 characters
 each), the rules matched in it and its callers and callees counted, in at most
 about 1,500 characters. The program's own functions with no artefact follow on
-one line, by address and size. Every other function's row comes after them,
+one line, by address and size. One more line names functions that hold no
+artefact, call others and that no call the index knows reaches
+(`program_map.heads`), the ones most code is reached through first: how many each
+calls, how many functions are reached only through it and where its address is
+taken. It names five at most and counts the rest, leaves out where the pack says
+the code starts, and stands for every file; where the file states the program's
+own functions it names only those. An index kept in part has no such line, since
+it lacks calls. Every other function's row comes after them,
 with at most five of its texts, 80 characters each. A text the code refers to
 is read from the file, not from a run, and the head says so. Every cut says how
 much it left out; a function's line that was cut says that the analysis

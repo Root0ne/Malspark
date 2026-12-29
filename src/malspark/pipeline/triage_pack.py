@@ -4364,7 +4364,8 @@ def _with_index(
     with _viewing(entries):
         for entry in (e for e in entries if _is_index(e)):
             used = _joined_len([*lines, *closing]) - listed
-            block = _index_block(entry, max_chars - used - (1 if used else 0), max_chars)
+            left = max_chars - used - (1 if used else 0)
+            block = _index_block(entry, left, max_chars, _code_starts(entries, entry))
             if block is None:
                 unsaid.append(entry)
                 continue
@@ -4373,7 +4374,18 @@ def _with_index(
     return "\n".join([*lines, *closing]), listed, unsaid
 
 
-def _index_block(entry: LedgerEntry, left: int, max_chars: int) -> str | None:
+def _code_starts(entries: Sequence[LedgerEntry], index: LedgerEntry) -> frozenset[int]:
+    """Where the pack's answers say the code starts, as ``callees_question`` reads them."""
+    from malspark.agents.callees_question import _stated_starts
+
+    data = index.structured
+    base = artefact_index._hex(data.get("image_base")) if isinstance(data, dict) else None
+    return frozenset(_stated_starts(entries, (base,) if base else ()))
+
+
+def _index_block(
+    entry: LedgerEntry, left: int, max_chars: int, starts: frozenset[int]
+) -> str | None:
     """The index entry's lines (``pipeline.index_lines``), or ``None`` where its head has no room.
 
     ``left`` is what the other lines leave of ``max_chars``. An entry with no
@@ -4382,7 +4394,7 @@ def _index_block(entry: LedgerEntry, left: int, max_chars: int) -> str | None:
     lead = f"[{entry.id}] {_label_of(entry)}: "
     data = entry.structured
     if entry.ok and isinstance(data, dict) and isinstance(data.get("rows"), list):
-        lines = index_lines(entry, lead, _rule_labels(), left, max_chars)
+        lines = index_lines(entry, lead, _rule_labels(), left, max_chars, starts)
         return "\n".join(lines) if lines is not None else None
     if entry.ok and isinstance(data, dict):
         # What was not read counts no routine.
