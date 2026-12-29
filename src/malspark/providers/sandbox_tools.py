@@ -430,11 +430,18 @@ def sandbox_report_section(
     with no place of its own, under its own name. The section names are listed
     in the answer when the requested one is absent, so a model that guessed
     wrong can correct itself in one turn instead of guessing again.
+
+    A part inside a section is read by its place, the keys and list positions
+    joined by dots (``behavior.processtree``, ``extracted.0.config``): the
+    names the short form of the report gives (``analysis.sandbox_short_form``).
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
     key = str(section).strip()
     if key not in report:
+        found, part = _part_at(report, key)
+        if found:
+            return _part_page(key, part, offset, limit)
         return {
             "error": f"no section {key!r} in the report",
             "sections": sorted(str(k) for k in report),
@@ -452,6 +459,68 @@ def sandbox_report_section(
             **_moved(report, key),
         }
     return {"section": key, "value": _without_host_paths(value)}
+
+
+# The longest place read: a place is a few names, and a longer text is none.
+_PLACE_CHARS = 1_000
+
+
+def _part_at(report: dict[str, Any], name: str) -> tuple[bool, Any]:
+    """``(found, value)`` of the part ``name`` names by its place in the report.
+
+    A key may itself hold dots, so the longest key that matches is taken at
+    each step. The step into a list is a position in digits.
+    """
+    if len(name) > _PLACE_CHARS or "." not in name:
+        return False, None
+    node: Any = report
+    words = name.split(".")
+    at = 0
+    while at < len(words):
+        if isinstance(node, dict):
+            for end in range(len(words), at, -1):
+                key = ".".join(words[at:end])
+                if key in node:
+                    # A host path is written as the job's tools take it back.
+                    node, at = _without_host_paths(node)[key], end
+                    break
+            else:
+                return False, None
+        elif isinstance(node, list) and words[at].isascii() and words[at].isdigit():
+            position = int(words[at])
+            if position >= len(node):
+                return False, None
+            node, at = node[position], at + 1
+        else:
+            return False, None
+    return True, node
+
+
+def _part_page(name: str, part: Any, offset: Any, limit: Any) -> dict[str, Any]:
+    """One page of a part: a list's rows, a block's entries or a text's characters."""
+    if part is None:
+        return {"section": name, **_absent(name)}
+    if isinstance(part, list):
+        rows, meta = _page(part, offset, limit)
+        return {"section": name, "rows": rows, "total": len(part), **meta}
+    if isinstance(part, dict):
+        keys, meta = _page(list(part), offset, limit)
+        held = _without_host_paths(part)
+        return {
+            "section": name,
+            "value": {key: held[key] for key in keys},
+            **({"total": len(part), **meta} if meta else {}),
+        }
+    if isinstance(part, str):
+        start = max(0, _count(offset))
+        stop = start + _count(limit) if _count(limit) > 0 else len(part)
+        out: dict[str, Any] = {"section": name, "value": part[start:stop]}
+        if start or stop < len(part):
+            out["shown"] = f"characters {start} to {min(stop, len(part))} of {len(part)}"
+        if stop < len(part):
+            out["next_offset"] = stop
+        return out
+    return {"section": name, "value": part}
 
 
 # Where the platform recorded the capture it fetched beside the report. A host

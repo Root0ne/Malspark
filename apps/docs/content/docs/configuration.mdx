@@ -3693,7 +3693,7 @@ network block without becoming a network analyst:
 | `sandbox.target` | The sandbox report's `target` block. |
 | `sandbox.behavior` | The behaviour log, through the dynamic parser. |
 | `sandbox.network` | The network block, through the network parser. |
-| `sandbox.full` | The whole sandbox report. |
+| `sandbox.full` | The whole sandbox report, in short form where it is too long to read (below). |
 
 The console's agent editor shows the list as **Input data**, one box per
 source the settings schema serves (`data_source_choices` on the agent
@@ -3704,6 +3704,29 @@ by a JSON import keeps its order and every source through any other edit.
 A slice handed over as JSON (`sandbox.target`, `sandbox.full`, and the network
 or behaviour block where no parser reads it) is compact JSON — the same
 document without indentation; the report the run stores is unchanged.
+
+A sandbox report too long to read goes to an agent that reads all of it
+(`sandbox.full`, or a generic agent with no `data_sources`) in **short form**.
+`core.chunking.max_sandbox_document_chars` says from when: empty, the default,
+is the triage pack's room, derived from the context window, and never under
+100,000 characters; a number is the limit you set; 0 hands every report whole.
+A short form takes at most 100,000 characters, or your number:
+
+- The report's parts are kept whole, in their places, from the smallest up.
+- A part that does not fit is described under `short_form`: how many rows it has
+  and their item ids, how many rows hold each value that repeats, the
+  directories and how the names end, and the smallest and largest size.
+- Rows unlike the others come first, then the first rows of those alike, without
+  their digests other than the SHA-256. The rows not shown are counted, and each
+  part names the calls that return them.
+
+The agent then holds the job's sandbox tools (`sandbox_items`,
+`sandbox_report_section` and the views), also where its definition does not ask
+for them. A profile with `exclude_sandbox_tools` hands the report whole. The run
+summary records per agent how long the report was, how much was handed and which
+parts were shortened (`truncation.sandbox_document`), and the report's
+methodology says so. For a small window the short form is split into chunks as
+any input is.
 
 Where a source is cut when it does not fit one chunk is declared per source in
 `agents.definitions.<key>.chunk_boundary`, a map from a source in `data_sources`

@@ -347,6 +347,10 @@ class TruncationLedger:
         # per agent, its chunk count the largest it was split into, and the
         # remedy an operator acts on: ``(chunks, chunk characters, remedy)``.
         self.input_split_unknown_window: dict[str, tuple[int, int, str]] = {}
+        # The sandbox report as each agent that reads all of it was handed it:
+        # ``document_chars``, ``handed_chars`` and the parts ``shortened``, one
+        # row per agent (``agents.sandbox_input``).
+        self.sandbox_document: dict[str, dict[str, object]] = {}
         # Function summaries cut at their output limit, counted per limit
         # (tokens): one sentence in ``input_shortened`` per limit states the count.
         self._summary_cuts: dict[int, int] = {}
@@ -497,6 +501,18 @@ class TruncationLedger:
                 return False
             self.input_split_unknown_window[agent] = (int(chunks), int(chunk_chars), remedy)
             return True
+
+    def record_sandbox_document(
+        self, *, agent: str, document_chars: int, handed_chars: int, shortened: list[dict]
+    ) -> None:
+        """How much of the sandbox report agent ``agent`` was handed; a revision's is the same."""
+        with self._lock:
+            self.sandbox_document[agent] = {
+                "agent": agent,
+                "document_chars": int(document_chars),
+                "handed_chars": int(handed_chars),
+                "shortened": shortened,
+            }
 
     def record_summary_cut(self, cap: int) -> None:
         """One function summary ended at its ``cap``-token output limit.
@@ -684,6 +700,7 @@ class TruncationLedger:
                     {"agent": agent, "chunks": chunks, "chunk_chars": chars, "remedy": remedy}
                     for agent, (chunks, chars, remedy) in self.input_split_unknown_window.items()
                 ],
+                "sandbox_document": [dict(row) for row in self.sandbox_document.values()],
             }
 
     @property

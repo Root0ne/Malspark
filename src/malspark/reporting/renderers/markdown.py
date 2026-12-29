@@ -70,6 +70,7 @@ from malspark.analysis.run_summary import (
     bundle_loss_sentence,
     corpus_held_sentence,
     generation_lines,
+    sandbox_short_form_sentence,
     server_rest_sentence,
     stage_durations,
     tokens_sentence,
@@ -2912,6 +2913,11 @@ class MarkdownRenderer:
             else _SANDBOX_STATES[ctx.sandbox_state]
         )
         lines.append(_item(f"Sandbox: {sandbox}"))
+        short = sandbox_short_form_sentence(
+            (summary.get("truncation") or {}).get("sandbox_document")
+        )
+        if short:
+            lines.append(_item(ctx.value(short, pipes=True)))
         lines.append(_item(f"Report generated: {report.generated_at.isoformat()}"))
         if report.version_history:
             lines.extend(["", _row("Version", "Date", "Authors", "Description"), _divider(4)])

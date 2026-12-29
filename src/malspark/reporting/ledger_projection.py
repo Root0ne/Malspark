@@ -1936,7 +1936,8 @@ def _listed_writes(ledger: list[LedgerEntry]) -> list[str]:
                 fields = item.get("fields")
                 rows.append(fields.get("value") if isinstance(fields, Mapping) else None)
     for _entry, data in _payloads(ledger, "sandbox_report_section", detonations=True):
-        name = str(data.get("section") or "")
+        # A part read by its place is the list its last key names.
+        name = str(data.get("section") or "").rpartition(".")[2]
         _under({name: data.get("rows"), "value": data.get("value")})
     return list(dict.fromkeys(row for row in rows if isinstance(row, str) and row.strip()))
 

@@ -1100,6 +1100,22 @@ def _provider_tools(container: Any, definition: AgentDefinition, provider_id: st
     return stamp_source(tools, PROVIDER_FAMILY, declared=provider_source(provider))
 
 
+def holds_sandbox_tools(container: Any, definition: AgentDefinition | None) -> bool:
+    """Whether the agent of ``definition`` holds the job's sandbox-report tools.
+
+    Where its definition asks for them, or where the report it is handed as
+    its input goes in short form (``agents.sandbox_input``): the rest of the
+    report is then read through them. Never where the profile withholds them.
+    """
+    if definition is None:
+        return False
+    if any(ref.kind == "sandbox" for ref in definition.tools):
+        return not active_profile(container.config).exclude_sandbox_tools
+    from malspark.agents.sandbox_input import handed_short
+
+    return handed_short(container, definition) is not None
+
+
 def _sandbox_tools(container: Any, definition: AgentDefinition, key: str = "") -> list[Any]:
     """The job's sandbox-report tools, for a definition that asked for them.
 
@@ -1108,11 +1124,10 @@ def _sandbox_tools(container: Any, definition: AgentDefinition, key: str = "") -
     are closures over it. Any role may ask — ``dynamic`` is the obvious one,
     but a judge cross-checking an analyst's claim about a dropped file wants
     the same lookup, and there is no reason to make it read the whole report to
-    get it.
+    get it. An agent handed the report in short form holds them without asking
+    (:func:`holds_sandbox_tools`).
     """
-    if not any(ref.kind == "sandbox" for ref in definition.tools):
-        return []
-    if active_profile(container.config).exclude_sandbox_tools:
+    if not holds_sandbox_tools(container, definition):
         return []
     from malspark.agents.prompt_fragments import SANDBOX_FAMILY, stamp_source
     from malspark.providers.sandbox_tools import sandbox_tools

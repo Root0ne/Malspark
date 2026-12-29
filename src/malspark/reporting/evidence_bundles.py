@@ -1532,7 +1532,9 @@ def _answers_about_the_network(row: Any, section: Any) -> bool:
     name = str(getattr(section, "key", "") or "").removeprefix("sandbox_").lower()
     if tool_kinds.is_kind(row, "sandbox_items"):
         return name == "items_network"
-    return tool_kinds.is_kind(row, "sandbox_report_section") and name in _NETWORK_REPORT_SECTIONS
+    # A part read by its place (``network.http``) is of the section it stands in.
+    top = name.partition(".")[0]
+    return tool_kinds.is_kind(row, "sandbox_report_section") and top in _NETWORK_REPORT_SECTIONS
 
 
 def sample_flow_fact(report: MalwareReport) -> Any:
