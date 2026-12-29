@@ -235,6 +235,8 @@ class ProgramMap:
     address_takers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     # Each import a row lists, with the functions that call it.
     imports: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    # How many rows the entry had no room for (``tools.index_answer``).
+    rows_left_out: int = 0
     absent: str = ""
 
     def __bool__(self) -> bool:
@@ -742,6 +744,8 @@ def _leads_to(row: Mapping[str, Any]) -> frozenset[frozenset[int]]:
 
 
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
+    from malspark.tools.index_answer import left_out_of
+
     own: dict[int, int] = {}
     stated = data.get("own_functions")
     for key, size in stated.items() if isinstance(stated, Mapping) else ():
@@ -802,6 +806,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         calls=_grouped(stated_calls(data)),
         address_takers=_grouped((function, taker) for taker, function in _taken(data)),
         imports={name: tuple(functions) for name, functions in imports.items()},
+        rows_left_out=left_out_of(data).get("rows", 0),
     )
 
 

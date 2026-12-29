@@ -18,6 +18,7 @@ Every bound says how much it left out and which entries hold it.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -60,9 +61,10 @@ VALUES_SHOWN = 500
 # How many processes that named one value are listed beside it.
 PROCESSES_NAMED = 8
 # What the analyst report prints of all further detonations together, and of one line.
-ACTIONS_SHOWN = 40
+ACTIONS_SHOWN = 60
 ACTION_CHARS = PAGE_CHARS
-# How many images without a command line that report names per detonation.
+# How many images without a command line, and how many programs whose kinds of
+# command the table has no room for, that report names per detonation.
 IMAGES_NAMED = 20
 
 _A_TASK = "A task is one run of the file in the sandbox"
@@ -111,13 +113,18 @@ def _tasks_named(group: LaunchGroup, ctx: _Context) -> str:
 
 
 def _not_settled(run: DetonationRun, group: LaunchGroup) -> str:
-    """What the record says of a launch it does not state to have reached the file."""
+    """What is said of a launch that is not known here to have reached the file.
+
+    A report stored before it kept the tasks has a record that may say more than
+    this reading of it does.
+    """
     if not run.launched_with or group.how in (WITH, WITHOUT):
         return ""
     if run.honoured is False:
         return " The run's record says the sandbox did not use these arguments."
-    which = "which of these tasks ran the file" if len(group.tasks) > 1 else "whether the file ran"
-    return f" The record does not say {which} with these arguments."
+    if len(group.tasks) > 1:
+        return " Which of these tasks ran the file with these arguments is not told apart here."
+    return " Whether the file ran with these arguments is not told here."
 
 
 def _placed_words(group: LaunchGroup, over: str = "") -> str:
@@ -312,6 +319,18 @@ def _picked(
     return [kinds[at] for at in sorted([*first, *rest, *bare][:most])]
 
 
+def _left_out(left: list[ImageRun], ctx: _Context) -> str:
+    """The kinds of command the table has no room for, counted by their program."""
+    programs = Counter(_program(image.image) for image in left)
+    named = ", ".join(
+        f"{_code_span(ctx.plain(marked_cut(program, ACTION_CHARS)) or '-')} {kinds:,}"
+        for program, kinds in programs.most_common(IMAGES_NAMED)
+    )
+    others = len(programs) - IMAGES_NAMED
+    more = f" and those of {_n(others, 'more program', 'more programs')}" if others > 0 else ""
+    return f"{_n(len(left), 'more kind', 'more kinds')} of command ({named}{more})"
+
+
 def _unstated_line(images: list[ImageRun], ctx: _Context) -> list[str]:
     """The images with a process the sandbox recorded no command line of."""
     held = [image for image in images if image.unstated]
@@ -408,8 +427,9 @@ def actions_lines(report: MalwareReport, ctx: _Context, where: str) -> list[str]
                 for image, line in picked
             )
         lines.extend(_unstated_line(images, ctx))
-        left = len(kinds) - len(picked)
-        out = [f"{_n(left, 'more kind', 'more kinds')} of command"] if left else []
+        shown = {id(line) for _image, line in picked}
+        left = [image for image, line in kinds if id(line) not in shown]
+        out = [_left_out(left, ctx)] if left else []
         if inside:
             stand = "stands" if inside == 1 else "stand"
             out.append(

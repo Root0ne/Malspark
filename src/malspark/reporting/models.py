@@ -1529,8 +1529,9 @@ class OwnFunction(BaseModel):
     ``calls`` is ``None`` where the index lists nothing of what it calls;
     ``texts`` holds the first of its ``texts_total`` texts, each the sample's
     own, and the total is ``None`` where the index lists texts of it without
-    their addresses; ``listed_in`` the entries that hold its code, ``None`` where the
-    report did not ask who read it.
+    their addresses or kept no row of it; ``listed_in`` the entries that hold its
+    code, ``None`` where the report did not ask who read it, and ``in_part`` whether
+    they hold a part of it only.
     """
 
     model_config = _STRICT_CONFIG
@@ -1542,6 +1543,7 @@ class OwnFunction(BaseModel):
     texts: list[str] = Field(default_factory=list)
     texts_total: int | None = 0
     listed_in: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    in_part: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 class OwnTextTable(BaseModel):
@@ -1560,7 +1562,8 @@ class OwnFunctions(BaseModel):
 
     Read from the file, not observed (``reporting.program_functions``).
     ``total`` and ``tables_total`` count what ``entry`` states; ``listed`` how
-    many of the functions an agent had listed, ``None`` where not asked.
+    many of the functions an agent had listed to their end, ``None`` where not
+    asked, and ``listed_in_part`` how many in part only.
     """
 
     model_config = _STRICT_CONFIG
@@ -1569,6 +1572,7 @@ class OwnFunctions(BaseModel):
     named_by: str = ""
     total: int = 0
     listed: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    listed_in_part: int = Field(default=0, exclude_if=lambda value: not value)
     rows: list[OwnFunction] = Field(default_factory=list)
     tables: list[OwnTextTable] = Field(default_factory=list)
     tables_total: int = 0

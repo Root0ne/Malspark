@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from malspark.agents.own_code import Listed
 from malspark.reporting import program_functions
 from malspark.reporting.composer_pro import held_text
 from malspark.reporting.models import FileHashes, MalwareReport, OwnFunctions, SampleIdentity
@@ -101,12 +102,32 @@ def test_the_bundle_lists_each_own_function_with_its_size_calls_and_texts() -> N
 
 
 def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given() -> None:
-    own = own_functions([_entry(_index())], {FIRST: ["ev_0050", "ev_0061"]})
+    own = own_functions([_entry(_index())], Listed(whole={FIRST: ("ev_0050", "ev_0061")}))
     text = _printed(own)
 
     assert "2 functions of the program's own code, 1 listed by an agent." in text
     assert "| ev_0050, ev_0061 |" in text
     assert "| not listed by any agent |" in text
+    assert "1 of them listed by an agent; the evidence bundle" in _printed(own, "analyst")
+
+
+def test_a_function_listed_in_part_is_said_to_be() -> None:
+    read = Listed(whole={FIRST: ("ev_0050",)}, in_part={SECOND: ("ev_0061",)})
+    own = own_functions([_entry(_index())], read)
+    text = _printed(own)
+
+    assert "2 functions of the program's own code, 1 listed by an agent, 1 in part." in text
+    assert "| ev_0050 |" in text
+    assert "| ev_0061 (in part) |" in text
+    assert "1 of them listed by an agent, 1 in part; the evidence" in _printed(own, "analyst")
+
+
+def test_a_row_the_entry_had_no_room_for_states_no_number_of_texts() -> None:
+    text = _printed(own_functions([_entry(_index(left_out={"rows": 1}))]))
+
+    assert "| 0x401000 | `main.first` | 320 | 3 | 2 |" in text
+    assert "| 0x402000 | - | 48 | - | - | - |" in text
+    assert "or had no room for the function's row. Source" in text
 
 
 def test_texts_without_an_address_are_not_counted_as_none() -> None:
@@ -116,7 +137,7 @@ def test_texts_without_an_address_are_not_counted_as_none() -> None:
 
     assert "| 0x401000 | - | 320 | 0 | - | - |" in text
     assert "| 0x402000 | - | 48 | - | 0 | - |" in text
-    assert "Texts is a dash where it lists texts without their addresses. Source" in text
+    assert "Texts is a dash where it lists texts without their addresses or had no room" in text
 
 
 def test_the_analyst_report_says_how_many_and_where_they_stand() -> None:

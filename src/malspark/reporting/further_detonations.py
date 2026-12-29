@@ -187,10 +187,10 @@ def _images(
         for line in on_their_own.get(id(run), ()):
             run.handed_by.pop(line, None)
     order = [side for side, _words in SIDES]
-    out: dict[str, tuple[ImageRun, ...]] = {}
+    out: dict[str, list[ImageRun]] = {}
     for (how, *_), run in sorted(held.items(), key=lambda pair: order.index(pair[1].side)):
-        out[how] = (*out.get(how, ()), run)
-    return out
+        out.setdefault(how, []).append(run)
+    return {how: tuple(images) for how, images in out.items()}
 
 
 def _marked_rows(report: MalwareReport, dynamic: DynamicBehavior) -> Iterator[Any]:

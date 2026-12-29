@@ -408,10 +408,12 @@ class MalwareReportBuilder:
         report.evidence_index = evidence_index_rows(self.evidence_ledger)
         for index_row, entry in zip(report.evidence_index, self.evidence_ledger, strict=True):
             index_row.of_another_file = _looks_up_another_file(entry, report.identity.hashes)
-        # The program's own functions, for the printed table alone.
+        # The program's own functions and which of them an agent had listed, for the
+        # printed table alone.
+        from malspark.agents.own_code import own_code_of_ledger
         from malspark.reporting.program_functions import own_functions
 
-        report.own_functions = own_functions(ledger)
+        report.own_functions = own_functions(ledger, own_code_of_ledger(ledger).listed)
         # How each task of a further detonation ran the sample, for its printed processes.
         from malspark.reporting.further_detonations import launches_by_task
 

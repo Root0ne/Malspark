@@ -343,6 +343,9 @@ def _lines(
         first, last = (issued[0], issued[-1]) if issued else (ids[0], ids[-1])
         span = f"{first}–{last}" if first != last else first
         lines.append(f"ledger: {total} entries ({span}), {len(pack)} from the triage pack")
+    # What was read of the program's own code, where the index states it and a
+    # part is unread: who decides on the code reads what no listing holds.
+    unread_code = own_code_line(own_code_of_ledger([*rows, *listings], pack))
     index = by_renderer.get(INDEX_RENDERER)
     if index is not None:
         lines.append(
@@ -351,11 +354,9 @@ def _lines(
                 index.structured,
                 dropped=index.truncated,
                 read_again="" if _index_rows_held(index) else index_read_again(rows, pack, index),
+                own_counted=not unread_code,
             )
         )
-    # What was read of the program's own code, where the index states it and a
-    # part is unread: who decides on the code reads what no listing holds.
-    unread_code = own_code_line(own_code_of_ledger([*rows, *listings], pack))
     if unread_code:
         lines.append(unread_code)
     # A call that was never made — a skipped lookup, a step after the budget,
@@ -427,7 +428,14 @@ def index_read_line(rows: Any, pack: list[LedgerEntry]) -> str:
     return f"function index, beside [{index.id}]: {how}" if how else ""
 
 
-def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_again: str = "") -> str:
+def index_sentence(
+    entry_id: str,
+    data: Any,
+    *,
+    dropped: bool = False,
+    read_again: str = "",
+    own_counted: bool = True,
+) -> str:
     """The one line saying the function index exists, how many rows it has and where it is.
 
     A count is stated only from a readable answer. An entry whose output the
@@ -435,6 +443,8 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
     ``no:`` and why, and still where the whole index is served. An entry that keeps
     a part of the rows says how many of them. How an agent read the
     index itself (``read_again``) is said wherever the entry does not keep its rows whole.
+    ``own_counted`` is whether the line says how many functions are the program's
+    own code, which the line on what was read of them says too.
     """
     again = f" {read_again};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
@@ -451,7 +461,8 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
     return (
         f"function index: [{entry_id}] lists {part or 'the '}{whole} {noun} holding artefacts of "
         f"their own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
-        f"callers and callees{_own_said(entry_id, data)};{again} {SERVED_BY}."
+        f"callers and callees{_own_said(entry_id, data) if own_counted else ''};{again} "
+        f"{SERVED_BY}."
     )
 
 

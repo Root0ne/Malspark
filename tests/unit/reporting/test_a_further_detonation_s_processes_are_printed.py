@@ -385,9 +385,9 @@ def test_every_task_without_the_arguments_has_no_table_on_the_page() -> None:
 @pytest.mark.parametrize(
     ("record", "tasks", "said"),
     [
-        ([_record("d2")], FOUR, "The record does not say which of these tasks ran the file with"),
-        ([], {"t1": ["tool -full"]}, "The record does not say whether the file ran with these"),
-        ([], {"": ["tool -full"]}, "The record does not say whether the file ran with these"),
+        ([_record("d2")], FOUR, "Which of these tasks ran the file with these arguments is not"),
+        ([], {"t1": ["tool -full"]}, "Whether the file ran with these arguments is not told here."),
+        ([], {"": ["tool -full"]}, "Whether the file ran with these arguments is not told here."),
         (
             [_record("d2", arguments_honoured=False)],
             {"t1": ["tool -full"]},
@@ -492,8 +492,24 @@ def test_three_further_detonations_are_each_printed_and_share_the_report_s_room(
     printed = _part(analyst, "Observed in further detonations")
     rows = [line for line in printed.splitlines() if line.startswith("| `")]
     assert len(rows) == 3 * (detonation_parts.ACTIONS_SHOWN // 3)
-    said = "Not in the table: 48 more kinds of command. All processes with their command lines: "
+    said = "Not in the table: 41 more kinds of command (`tool.exe` 41). All processes with their "
     assert printed.count(said) == 3
+
+
+def test_the_programs_of_the_kinds_the_table_has_no_room_for_are_named(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(detonation_parts, "ACTIONS_SHOWN", 3)
+    monkeypatch.setattr(detonation_parts, "IMAGES_NAMED", 2)
+    tree = _tree(["tool -a x", "tool -b x", "tool -c x"])
+    shells = [_node(200 + n, f"shell /{c} x", SHELL) for n, c in enumerate("pq")]
+    others = [_node(300 + n, f"p{c} -z", f"C:\\t\\p{c}.exe") for n, c in enumerate("abc")]
+    tree[0].children += [*shells, *others]
+    printed = _part(_analyst(_report({"d2": tree})), "Observed in further detonations")
+
+    assert len([line for line in printed.splitlines() if line.startswith("| `")]) == 3
+    named = "(`tool.exe` 2, `shell.exe` 1 and those of 3 more programs)"
+    assert f"Not in the table: 6 more kinds of command {named}. All" in printed
 
 
 def test_what_the_bundle_has_no_room_for_is_counted_with_its_entry(
@@ -598,6 +614,14 @@ def test_a_long_process_list_costs_its_length_and_takes_a_page_of_the_report() -
     block = _part(_bundle(report), "Detonation 2: processes")
     assert len(block) < 2 * detonation_parts.CHARS_SHOWN
     assert "more command lines not shown here" in block
+
+
+def test_different_programs_cost_their_number() -> None:
+    def tree(size: int) -> Any:
+        report = _report({"d2": [_node(n + 1, "", f"C:\\t\\p{n:x}.exe") for n in range(size)]})
+        return lambda: detonation_runs(report)
+
+    assert_scales(tree, 2_000)
 
 
 @pytest.mark.parametrize("parent", ['"' + "A" * 5, 'shell /c "', "shell " + "'" * 5])

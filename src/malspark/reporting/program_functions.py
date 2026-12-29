@@ -7,20 +7,23 @@ refers to, and the tables of texts those functions refer to. They are read
 from the file by the platform and were not observed running; nothing of the
 report but its printed table reads them.
 
-``read_by`` is the one reading of which of them an agent had listed, by
-address: the entries that hold the function's code. Without it the report says
-nothing of who read what. Linear in the index.
+``read_by`` is the one reading of which functions an agent had listed, whole
+or in part, with the entries that hold their code (``agents.own_code``).
+Without it the report says nothing of who read what. Linear in the index.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping, Sequence
-from typing import Any
+from collections.abc import Iterable
+from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.program_map import ProgramFunction, program_map
 from malspark.reporting.models import OwnFunction, OwnFunctions, OwnTextTable
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import sample_written_out
+
+if TYPE_CHECKING:
+    from malspark.agents.own_code import Listed
 
 __all__ = ["FUNCTIONS_KEPT", "TABLES_KEPT", "TEXT_CHARS", "TEXTS_CHARS", "own_functions"]
 
@@ -53,7 +56,11 @@ def _said_name(name: str) -> str:
     return "" if addresses_in(name) else name
 
 
-def _row(function: ProgramFunction, read_by: Mapping[int, Sequence[str]] | None) -> OwnFunction:
+def _row(function: ProgramFunction, read_by: Listed | None, *, all_rows: bool) -> OwnFunction:
+    """``all_rows`` is whether the index's entry kept every row, so one without says nothing."""
+    whole = read_by.whole.get(function.address, ()) if read_by is not None else ()
+    in_part = read_by.in_part.get(function.address, ()) if read_by is not None else ()
+    without_row = function.calls is None
     return OwnFunction(
         address=hex(function.address),
         name=marked_cut(sample_written_out(_said_name(function.name)), TEXT_CHARS),
@@ -61,14 +68,15 @@ def _row(function: ProgramFunction, read_by: Mapping[int, Sequence[str]] | None)
         calls=function.calls,
         texts=_kept_texts(text.text for text in function.texts),
         # A text without an address is a text all the same: their number is then not stated.
-        texts_total=None if function.unplaced else len(function.texts),
-        listed_in=None if read_by is None else list(read_by.get(function.address, ())),
+        texts_total=(
+            None if function.unplaced or (without_row and not all_rows) else len(function.texts)
+        ),
+        listed_in=None if read_by is None else list(whole or in_part),
+        in_part=bool(in_part) and not whole,
     )
 
 
-def own_functions(
-    entries: Iterable[Any], read_by: Mapping[int, Sequence[str]] | None = None
-) -> OwnFunctions | None:
+def own_functions(entries: Iterable[Any], read_by: Listed | None = None) -> OwnFunctions | None:
     """The program's own functions the run's index states; ``None`` where it states none.
 
     Past :data:`FUNCTIONS_KEPT` the functions that refer to a text are kept
@@ -91,8 +99,11 @@ def own_functions(
         entry=held.entry,
         named_by=held.named_by,
         total=len(own),
-        listed=None if read_by is None else sum(1 for f in own if read_by.get(f.address)),
-        rows=[_row(function, read_by) for function in kept],
+        listed=None if read_by is None else sum(1 for f in own if f.address in read_by.whole),
+        listed_in_part=(
+            0 if read_by is None else sum(1 for f in own if f.address in read_by.in_part)
+        ),
+        rows=[_row(function, read_by, all_rows=not held.rows_left_out) for function in kept],
         tables_total=len(tables),
         tables=[
             OwnTextTable(
