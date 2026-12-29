@@ -573,14 +573,9 @@ def _network_stated(block: Any) -> str:
     from malspark.core.settings_overrides import redact_url
     from malspark.reporting.detonation_marks import launch_text
 
-    submit = getattr(block, "submit", None)
     sent: dict[str, Any] = {name: getattr(block, name, None) for name in _NETWORK_SETTINGS}
-    for fields in (
-        getattr(block, "submit_options", None),
-        getattr(submit, "extra_fields", None),
-        getattr(submit, "submit_fields", None),
-    ):
-        sent.update(fields if isinstance(fields, dict) else {})
+    for fields in _sent_fields(block):
+        sent.update(fields)
     stated = [
         f"`{launch_text(str(name))}` = `{launch_text(redact_url(str(value)))}`"
         for name, value in sorted(sent.items(), key=lambda item: str(item[0]))
@@ -599,6 +594,57 @@ def _network_stated(block: Any) -> str:
         + ", ".join(stated)
         + "."
     )
+
+
+# The names a submission field or an entry of an option string gives launch arguments.
+_ARGUMENT_SETTINGS = ("arguments", "args", "launch_arguments", "command_line", "commandline")
+# Such an entry with a value, inside an option string: ``a=1,arguments=/x``.
+_ARGUMENT_ENTRY = re.compile(
+    rf"(?<![\w-])(?:{'|'.join(_ARGUMENT_SETTINGS)})[\"']?\s{{0,8}}[=:]\s{{0,8}}[^\s,;&]",
+    re.IGNORECASE,
+)
+
+
+def operator_gives_arguments(container: Any) -> bool:
+    """Whether the fields the operator sends with every submission hold launch arguments.
+
+    Read from the provider's own block: a field of such a name, or an entry
+    of such a name inside a field's option string. The job's own detonation
+    was then started with them, though the platform passed none.
+    """
+    sandbox = getattr(getattr(container, "config", None), "sandbox", None)
+    block = getattr(sandbox, str(getattr(sandbox, "provider", "") or "-"), None)
+    submit = getattr(block, "submit", None)
+    named = {*_ARGUMENT_SETTINGS, str(getattr(submit, "launch_arguments_field", "") or "arguments")}
+    return any(_gives_arguments(fields, named) for fields in _sent_fields(block))
+
+
+def _gives_arguments(fields: dict[Any, Any], named: set[str]) -> bool:
+    """Whether a map of fields, or a map inside one, holds a value for a name of ``named``."""
+    for name, value in fields.items():
+        told = str(name) in named or str(name).lower().replace("-", "_") in named
+        if isinstance(value, dict):
+            given = any(map(_is_given, value.values())) if told else _gives_arguments(value, named)
+        else:
+            given = _is_given(value) and (told or _ARGUMENT_ENTRY.search(str(value)) is not None)
+        if given:
+            return True
+    return False
+
+
+def _is_given(value: Any) -> bool:
+    return value is not None and bool(str(value).strip())
+
+
+def _sent_fields(block: Any) -> list[dict[str, Any]]:
+    """The maps of fields the provider's block sends with every submission, in sending order."""
+    submit = getattr(block, "submit", None)
+    maps = (
+        getattr(block, "submit_options", None),
+        getattr(submit, "extra_fields", None),
+        getattr(submit, "submit_fields", None),
+    )
+    return [fields for fields in maps if isinstance(fields, dict)]
 
 
 def limits_sentence(container: Any) -> str:
@@ -620,8 +666,8 @@ def limits_sentence(container: Any) -> str:
     )
     allowed = (
         f"The operator's settings allow further detonations, up to {ceiling - 1} beside the "
-        "job's own. The platform carries an accepted request out itself, with no further "
-        "approval step."
+        "job's own. The platform carries an accepted request out itself, and "
+        "nobody's approval is needed for it."
         if ceiling > 1
         else "The operator's settings allow no further detonation."
     )

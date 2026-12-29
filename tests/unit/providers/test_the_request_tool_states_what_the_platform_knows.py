@@ -107,8 +107,8 @@ class TestWhatTheOperatorAllowed:
         assert f"at most {ceiling} detonations per job, the job's own included" in said
         assert (
             f"The operator's settings allow further detonations, up to {further} beside the "
-            "job's own. The platform carries an accepted request out itself, with no further "
-            "approval step." in said
+            "job's own. The platform carries an accepted request out itself, and nobody's "
+            "approval is needed for it." in said
         )
 
     def test_a_ceiling_of_one_allows_none(self) -> None:

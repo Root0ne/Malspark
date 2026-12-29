@@ -11022,7 +11022,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         Only the stage answer comes here, an answer salvaged inside the loop
         included: not a revision, a delegated ask, an answer salvaged after the
         loop failed or a chunk's cut turn. The analyst may be put one more
-        question about its own open questions (:meth:`_own_question_turn`);
+        question about a further detonation (:meth:`_own_question_turn`);
         whatever that turn does or raises, ``checked`` is returned as it was
         given. Only the job's cancellation propagates.
         """
@@ -11037,8 +11037,46 @@ class BaseAnalyst(BudgetMeter, ABC):
             )
         return checked
 
-    def _own_question_turn(self, checked: AgentISR, evidence: str) -> None:
-        """Put the analyst one question about its own open questions, where the platform's facts hold.
+    def ask_after_the_others(self, checked: AgentISR, evidence: str, launch: Any) -> None:
+        """Put the question about the job's launch once more, when the other agents have answered.
+
+        ``launch`` is the opening that holds (``own_question.LaunchOpening``),
+        with the entries their claims naming the file's options cite. The
+        stage's loop is over and its records are handed over, so the turn has
+        a loop's own time and steps, and its outcome stands on a row of its
+        own, whatever it is. ``checked`` is the answer in force and stays it.
+        """
+        from malspark.agents import own_question as oq
+        from malspark.pipeline.events import describe_exception
+
+        with lock_for(self):
+            if getattr(self, "_own_question_again_job", None) == str(
+                getattr(self, "_job_id", None) or "job"
+            ):
+                return
+            self._last_loop_deadline = None
+            self._last_loop_steps_known = False
+            self._note_budget(oq.again_row(str(self.name)))
+            sent_before = getattr(self, "_last_request_sent", None)
+            try:
+                BaseAnalyst._own_question_turn(self, checked, evidence, launch)  # type: ignore[arg-type]
+            except Exception as exc:  # noqa: BLE001 — the answer in force stands
+                asked = getattr(self, "_last_request_sent", None) != sent_before
+                row = oq.not_put_again(
+                    self._container, self, str(self.name), launch, describe_exception(exc)
+                )[oq.OWN_QUESTION_RECORD]
+                if asked:
+                    row |= {"asked": True, "outcome": oq.outcome_words((), describe_exception(exc))}
+                BaseAnalyst._note_on_last_loop(self, oq.OWN_QUESTION_RECORD, row)  # type: ignore[arg-type]
+                self.logger.warning(
+                    "%s: the %s failed (%s); the answer stands.",
+                    self.name,
+                    OWN_QUESTION_CALL,
+                    describe_exception_for_log(exc),
+                )
+
+    def _own_question_turn(self, checked: AgentISR, evidence: str, again: Any = None) -> None:
+        """Put the analyst one question about a further detonation, where the platform's facts hold.
 
         The facts and the words are :mod:`agents.own_question`'s. Asked once
         per agent and job, after the validation turn settled ``checked``, over
@@ -11048,7 +11086,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         parsed: the findings and open-question buffers are as they were before
         it, and ``checked`` is the answer in force whatever it says. Returns
         nothing and raises nothing but the job's cancellation; any other
-        failure is recorded on the loop's record, and the answer stands.
+        failure is recorded on the loop's record, and the answer stands. With
+        ``again``, the opening as it was read, it is the question about the
+        launch put once more (:meth:`ask_after_the_others`), once per job of its own.
         """
         from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -11064,16 +11104,42 @@ class BaseAnalyst(BudgetMeter, ABC):
 
         container = getattr(self, "_container", None)
         job = str(getattr(self, "_job_id", None) or "job")
-        if container is None or getattr(self, "_own_question_asked_job", None) == job:
+        asked_mark = "_own_question_again_job" if again else "_own_question_asked_job"
+        if container is None or getattr(self, asked_mark, None) == job:
             return
-        marked = oq.marked_questions(
-            [*checked.open_questions, *(getattr(self, "_open_questions_buffer", None) or ())]
+        marked = (
+            []
+            if again
+            else oq.marked_questions(
+                [*checked.open_questions, *(getattr(self, "_open_questions_buffer", None) or ())]
+            )
         )
-        held = oq.tools_serving(getattr(self, "tools", None) or (), marked) if marked else []
+        tools = list(getattr(self, "tools", None) or ())
+        held = oq.tools_serving(tools, marked) if marked else []
         if not held or oq.requests_of(container, str(self.name)):
-            return
+            marked, held = [], []
         if not checked.claims and not checked.unparsed_answer:
             return
+        try:
+            launch = again or oq.launch_opening(
+                container,
+                str(self.name),
+                tools,
+                getattr(self, "pack_entries", None) or (),
+                getattr(self, "run_state_source", None),
+            )
+        except Exception as exc:  # noqa: BLE001 — its own open questions are asked all the same
+            launch = None
+            self.logger.warning(
+                "%s: whether the job's launch opens the %s could not be read (%s).",
+                self.name,
+                oq.OWN_QUESTION_CALL,
+                describe_exception_for_log(exc),
+            )
+        if not held and launch is None:
+            return
+        held = held or oq.request_tools(tools)
+        option_count = len(launch.texts.texts) if launch is not None else 0
         names = [str(getattr(tool, "name", "")) for tool in held]
         left = detonations_left(container)
 
@@ -11089,6 +11155,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                     tools=names,
                     left=left,
                     outcome=oq.NOT_ASKED.format(why=why),
+                    option_texts=option_count,
                 )
             )
 
@@ -11114,12 +11181,17 @@ class BaseAnalyst(BudgetMeter, ABC):
             _not_asked(oq.TIME_SHORT.format(left=max(0.0, seconds), needs=needs))
             return
 
+        limits = limits_sentence(container)
         question = oq.question_text(
             marked,
             names,
             left,
-            limits_sentence(container),
+            limits,
             run_state_lists=bool(detonations_line(container)),
+            launch=launch,
+            limits_described=any(
+                limits in str(getattr(tool, "description", "") or "") for tool in held
+            ),
         )
         # Nothing of the reply enters the answer: what the buffers and the
         # answer-cut notes held before it is what they hold after it.
@@ -11187,7 +11259,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             self._last_answer_ended = ended
         asked = getattr(self, "_last_request_sent", None) != sent_before
         if asked:
-            self._own_question_asked_job = job
+            setattr(self, asked_mark, job)
         filed = [
             r
             for r in list(getattr(container, "detonation_requests", ()) or ())[filed_before:]
@@ -11207,6 +11279,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 requests=[r.name for r in filed],
                 calls=max(0, calls),
                 reply=str(reply or ""),
+                option_texts=option_count,
             )
         )
 

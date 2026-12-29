@@ -2191,13 +2191,16 @@ class RunSummaryBuilder:
         ``records`` is the state channel the nodes write: per agent, one row
         per loop as ``BaseAnalyst`` recorded it. Summed here rather than kept
         as rows because the summary is read per agent; the caps are kept as
-        the distinct list, in the order they were hit.
+        the distinct list, in the order they were hit. A row that is no loop
+        (``loop`` false, ``own_question.again_row``) gives its question and what
+        was asked on it, and is counted in no figure of the loops.
         """
         out: dict[str, Any] = {}
         for agent, rows in (records or {}).items():
-            loops = [row for row in (rows or []) if isinstance(row, dict)]
-            if not loops:
+            recorded = [row for row in (rows or []) if isinstance(row, dict)]
+            if not recorded:
                 continue
+            loops = [row for row in recorded if row.get("loop") is not False]
             caps: list[str] = []
             for row in loops:
                 cap = row.get("cap")
@@ -2222,7 +2225,7 @@ class RunSummaryBuilder:
             # was asked, why not, and what it filed.
             own_question = [
                 dict(row["own_question"])
-                for row in loops
+                for row in recorded
                 if isinstance(row.get("own_question"), dict)
             ]
             out[str(agent)] = {
@@ -2236,7 +2239,7 @@ class RunSummaryBuilder:
                 # The largest of its loops: a figure sent with every request
                 # of a loop, not an amount spent, so it is not summed.
                 "tool_definition_chars": max(
-                    int(row.get("tool_definition_chars") or 0) for row in loops
+                    (int(row.get("tool_definition_chars") or 0) for row in loops), default=0
                 ),
                 "caps": caps,
                 **({"salvages": salvages} if salvages else {}),
@@ -2254,7 +2257,7 @@ class RunSummaryBuilder:
                 ),
                 # The questions asked after its loops (``asked_after``: each a
                 # loop of its own tools) and those asked without its tools, why.
-                **({"questions": questions} if (questions := _questions_of(loops)) else {}),
+                **({"questions": questions} if (questions := _questions_of(recorded)) else {}),
             }
         self._budget = out or None
         return self
