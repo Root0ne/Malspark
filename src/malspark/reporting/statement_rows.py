@@ -320,6 +320,14 @@ class ShownEntry:
     left_out: str = ""
     # The detonation it was read of, "" for an entry of none and in a run of one.
     detonation: str = ""
+    # The parts of an excerpt, for a text several statements share: its head and its rows, as
+    # quoted in ``text``, each row under its number in the run.
+    head: str = ""
+    rows: tuple[tuple[int, str], ...] = ()
+    # Its rows in all, what is to be said of it whatever is shown, and its place in the run.
+    rows_in_all: int = 0
+    remark: str = ""
+    order: int = -1
 
     def lines(self) -> str:
         said = f"ENTRY {self.entry} (named by {self.why}{_of_detonation(self.detonation)})"
@@ -337,6 +345,10 @@ class FoundRow:
     text: str
     detonation: str = ""
     failed: bool = False
+    # Its number in the run, the rows of its entry in all, and that entry's place in the run.
+    number: int = -1
+    rows_in_all: int = 0
+    order: int = -1
 
     def lines(self) -> str:
         said = f"ROW of {self.entry}{_of_detonation(self.detonation)}"
@@ -378,12 +390,17 @@ class StatementRows:
     def text(self) -> str:
         said = [one.lines() for one in self.entries]
         said += [one.lines() for one in self.claims]
+        said += [one.lines() for one in self.found]
+        return "\n".join([*said, *self.notes()])
+
+    def notes(self) -> list[str]:
+        """What is not shown, a line each."""
+        said: list[str] = []
         if self.claims_near > len(self.claims):
             said.append(
                 f"({len(self.claims)} of {self.claims_near} claims sharing a word with the "
                 "statement are shown, those nearest to it)"
             )
-        said += [one.lines() for one in self.found]
         if self.rows_near > len(self.found):
             said.append(
                 f"({len(self.found)} of {self.rows_near} rows of other entries sharing a word "
@@ -402,7 +419,7 @@ class StatementRows:
             said.append(f"Not shown, for want of room: {', '.join(self.not_shown)}.")
         if self.not_read:
             said.append(f"Cited, and not to be read here: {', '.join(self.not_read)}.")
-        return "\n".join(said)
+        return said
 
 
 def _of_detonation(name: str) -> str:
@@ -600,15 +617,7 @@ class RunRows:
                 )
                 for claim in claims
             ),
-            found=tuple(
-                FoundRow(
-                    self._of[-row],
-                    self._row(-row),
-                    self._detonation(self._of[-row]),
-                    self._of[-row] in self.entries.failed,
-                )
-                for _score, row in heapq.nlargest(most, rest)
-            ),
+            found=tuple(self._found(-row) for _score, row in heapq.nlargest(most, rest)),
             not_shown=tuple(not_shown),
             not_read=tuple(not_read),
             claims_near=claims_near,
@@ -666,6 +675,19 @@ class RunRows:
         at = row.at if len(row.at) <= _PLACE_CHARS else _CUT + row.at[-_PLACE_CHARS:]
         return f"{self._quote(f'at {at}', at)}: {self._quote(number, row.text)}"
 
+    def _found(self, number: int) -> FoundRow:
+        key = self._of[number]
+        read = self._read[key]
+        return FoundRow(
+            key,
+            self._row(number),
+            self._detonation(key),
+            key in self.entries.failed,
+            number,
+            read.last - read.first,
+            read.first,
+        )
+
     def _detonation(self, key: str) -> str:
         return detonation_read(self.entries.entries.get(key), self._later)
 
@@ -685,6 +707,7 @@ class RunRows:
             len(text) <= WHOLE_CHARS,
             left if len(text) > WHOLE_CHARS else "",
             f"detonation {name}" if name else "",
+            remark=left if len(text) > WHOLE_CHARS else "",
         )
 
     def _show(self, key: str, why: Why, near: Sequence[int], nearest_to: str) -> ShownEntry:
@@ -692,7 +715,10 @@ class RunRows:
         detonation = self._detonation(key)
         failed = "its call failed" if key in self.entries.failed else ""
         if len(read.text) <= WHOLE_CHARS:
-            return ShownEntry(key, why, self._quote(key, read.text), True, failed, detonation)
+            text = self._quote(key, read.text)
+            return ShownEntry(
+                key, why, text, True, failed, detonation, remark=failed, order=read.first
+            )
         room = (CLAIM_ROWS_CHARS if why == "a claim" else ROWS_CHARS) - len(read.head)
         kept: list[int] = []
         for row in near:
@@ -700,12 +726,24 @@ class RunRows:
             if room < 0:
                 break
             kept.append(row)
-        lines = [f"head: {_quoted(read.head)}"] if read.head else []
-        lines += [self._row(row) for row in sorted(kept)]
-        left = f"{len(kept)} of {read.last - read.first} rows shown, those nearest to {nearest_to}"
-        left += f"; {key} holds {len(read.text)} characters in all"
+        head = f"head: {_quoted(read.head)}" if read.head else ""
+        rows = tuple((row, self._row(row)) for row in sorted(kept))
+        in_all = read.last - read.first
+        remark = f"{key} holds {len(read.text)} characters in all"
         if not read.to_its_end:
-            left += f", of which the rows of the first {_READ_CHARS} were read"
+            remark += f", of which the rows of the first {_READ_CHARS} were read"
         if failed:
-            left += f"; {failed}"
-        return ShownEntry(key, why, "\n".join(lines), False, left, detonation)
+            remark += f"; {failed}"
+        return ShownEntry(
+            key,
+            why,
+            "\n".join([*([head] if head else []), *(said for _row, said in rows)]),
+            False,
+            f"{len(kept)} of {in_all} rows shown, those nearest to {nearest_to}; {remark}",
+            detonation,
+            head,
+            rows,
+            in_all,
+            remark,
+            read.first,
+        )

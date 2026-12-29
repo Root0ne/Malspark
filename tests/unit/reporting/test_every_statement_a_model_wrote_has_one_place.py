@@ -295,9 +295,41 @@ def test_a_statement_written_back_touches_no_other_character() -> None:
     assert written_back(place, {}) == _MIXED
     assert written_back(place, {s.number: s.text for s in held}) == _MIXED
     for one in held:
+        marker = "- " if one.text.startswith("- ") else ""
         assert written_back(place, {one.number: "NEW"}) == (
-            _MIXED[: one.start] + "NEW" + _MIXED[one.end :]
+            _MIXED[: one.start] + marker + "NEW" + _MIXED[one.end :]
         )
+
+
+def test_a_statement_written_anew_keeps_its_list_marker() -> None:
+    place = _text("- One. Two.\n* Three.\n\nFour.")
+    held = {s.text: s.number for s in statements_in(place)}
+    said = {held["- One."]: "New.", held["* Three."]: "- Newer.", held["Four."]: "- 4."}
+    assert written_back(place, said) == "- New. Two.\n* Newer.\n\n- 4."
+    # A cell that opens like a list is its writer's own text.
+    assert written_back(_text("- a", whole=True), {1: "b"}) == "b"
+
+
+def test_a_statement_says_what_can_be_done_with_it_and_leads_to_its_place() -> None:
+    left: list[str] = []
+    verbatim = _text("It runs. It waits.", leave_out=left.append)
+    assert [s.change for s in statements_in(verbatim)] == ["left out", "left out"]
+    assert {s.change for s in statements_in(_text("It runs."))} == {"neither"}
+    said = statements_in(verbatim)[1]
+    assert said.stands_in is not None and said.stands_in.leave_out is not None
+    said.stands_in.leave_out(said.text)
+    assert left == ["It waits."]
+    report = _report(
+        TechnicalAnalysis(
+            discovery=TechnicalSubsection(title="Discovery", body="It runs. It waits. It ends.")
+        )
+    )
+    _first, second, third = _of(report)["discovery"]
+    assert second.change == "anew" and second.stands_in is not None
+    assert second.stands_in.write is not None
+    changes = {second.number: "It sleeps.", third.number: ""}
+    second.stands_in.write(written_back(second.stands_in, changes))
+    assert [s.text for s in _of(report)["discovery"]] == ["It runs.", "It sleeps."]
 
 
 def test_a_statement_left_out_takes_its_spaces_with_it() -> None:

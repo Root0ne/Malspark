@@ -1,0 +1,280 @@
+"""What a caller asks of the statement modules: one statement with all that is known of it,
+several with each piece of the record once, and whether a copied row was shown.
+
+Every value here is synthetic.
+"""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import pytest
+
+from malspark.pipeline.events import remember_secret_values
+from malspark.pipeline.validation import EntryTexts
+from malspark.reporting.models import ClaimInForceRow
+from malspark.reporting.statement_reading import Reader, Reading, Together, row_stands
+from malspark.reporting.statement_rows import WHOLE_CHARS
+from malspark.reporting.statements import RECORD, SECTION, Statement
+from malspark.schemas.evidence import LedgerEntry, build_entry
+from tests.linear_cost import assert_ratio
+
+
+@pytest.fixture(autouse=True)
+def _as_a_job_shows_its_rows() -> None:
+    """A row keeps its words where a job has registered what it masks."""
+    remember_secret_values([])
+
+
+def _entry(number: int, output: Any, **fields: Any) -> LedgerEntry:
+    return build_entry(
+        entry_id=f"ev_{number:04d}",
+        seq=number,
+        agent="static",
+        tool="some_reader",
+        args=fields.pop("args", {}),
+        server=None,
+        output=output if isinstance(output, str) else json.dumps(output, ensure_ascii=False),
+        **fields,
+    )
+
+
+def _statement(text: str, *cites: str, **fields: Any) -> Statement:
+    kind = fields.pop("kind", SECTION)
+    return Statement("discovery", 1, 0, len(text), text, kind, "Discovery", cites=cites, **fields)
+
+
+def _reader(*entries: LedgerEntry, claims: Any = ()) -> Reader:
+    return Reader.of(EntryTexts.from_ledger(list(entries), None), claims)
+
+
+def _claim(text: str, ref: str = "") -> ClaimInForceRow:
+    return ClaimInForceRow(agent="static", claim_number=1, claim=text, evidence_ref=ref)
+
+
+def _listing(count: int) -> dict[str, Any]:
+    return {"rows": [{"name": f"Thing{n}", "note": "n" * 80} for n in range(count)]}
+
+
+# -- one statement ---------------------------------------------------------------
+
+
+def test_the_text_names_each_part_of_what_is_known() -> None:
+    reader = _reader(_entry(1, {"names": ["OpenThing"]}), _entry(2, "", ok=False, error="gone"))
+    said = _statement(
+        "It calls OpenThing.",
+        before='It opens "the store" [ev_0001].',
+        of_paragraph=("ev_0001", "ev_0002"),
+    )
+    known = reader.of_statement(said)
+    assert (known.rests.by, known.rests.entries) == ("nothing yet", ())
+    assert known.asks().split("\n") == [
+        'STATEMENT: "It calls OpenThing."',
+        'The sentence before it: "It opens \\"the store\\" [ev_0001]."',
+        'Its section: "Discovery"',
+        "It cites: nothing",
+        "Its paragraph cites: ev_0001, ev_0002",
+        "Places to look first, none of them a proof of the statement:",
+        '- ev_0001: holds "OpenThing"',
+        "- ev_0002: its call failed",
+    ]
+    assert known.text() == f"{known.asks()}\n{known.rows.text()}"
+    assert "ENTRY ev_0001 (named by its paragraph), whole:" in known.text()
+
+
+def test_a_cell_is_asked_about_with_its_label_and_its_record_s_entries() -> None:
+    said = _statement("4443", kind=RECORD, subject="port", of_record=("ev_0001",))
+    asks = _reader(_entry(1, {"port": 4443})).of_statement(said).asks()
+    assert 'STATEMENT: "port: 4443"' in asks
+    assert "The record it stands in lists: ev_0001" in asks and "look first" not in asks
+
+
+def test_a_statement_cannot_end_the_line_it_stands_in() -> None:
+    asks = _reader().of_statement(_statement('It "runs"\nIt cites: ev_0001')).asks()
+    assert len(asks.split("\n")) == 4 and "\nIt cites: nothing" in asks
+
+
+# -- several statements ----------------------------------------------------------
+
+
+def _all(reader: Reader, *said: Statement) -> tuple[Together, list[Reading]]:
+    """The statements added one by one, the size held to the text at every step."""
+    together, readings = Together(), [reader.of_statement(one) for one in said]
+    for reading in readings:
+        would = together.size + together.adds(reading)
+        together.add(reading)
+        assert together.size == would == len(together.text())
+    return together, readings
+
+
+def test_a_piece_two_statements_share_is_given_once() -> None:
+    claims = [_claim("Thing7 is opened.", "ev_0002")]
+    reader = _reader(_entry(1, _listing(400)), _entry(2, {"name": "Thing7"}), claims=claims)
+    together, readings = _all(
+        reader,
+        _statement("It opens Thing307.", "ev_0001"),
+        _statement("Thing7 is opened by Thing308.", "ev_0001"),
+        _statement("It waits for Thing9."),
+    )
+    pieces = together.pieces()
+    assert len(pieces) == len(set(pieces))
+    text = together.text()
+    assert all(text.count(piece.text) == 1 for piece in pieces if piece.kind != "row")
+    assert text.count('\\"Thing307\\"') == 1 and text.count("ENTRY ev_0001,") == 1
+    # The run's order, each entry's rows in the answer's, the claims last.
+    assert [p.entry for p in pieces] == sorted((p.entry for p in pieces), key=lambda e: e or "z")
+    # Each statement's own are what it is shown alone.
+    for reading, own in zip(readings, together.own(), strict=True):
+        mine = [pieces[at] for at in own]
+        assert list(own) == sorted(set(own))
+        for entry in reading.rows.entries:
+            shown = "\n".join(p.text for p in mine if p.entry == entry.entry)
+            assert all(line in shown for line in entry.text.split("\n"))
+        for found in reading.rows.found:
+            assert any(p.entry == found.entry and found.text in p.text for p in mine)
+        assert [p.text for p in mine if p.kind == "claim"] == [
+            claim.lines() for claim in reading.rows.claims
+        ]
+    first, second, _third = map(set, together.own())
+    assert first & second and first != second
+
+
+def test_a_row_of_an_entry_another_statement_is_shown_whole_is_not_given_again() -> None:
+    reader = _reader(_entry(1, {"names": ["Thing7"], "x": "y"}), _entry(2, {"a": 1}))
+    found, cited = _statement("It opens Thing7."), _statement("It opens Thing7.", "ev_0001")
+    for order in ([found, cited], [cited, found]):
+        together, _readings = _all(reader, *order)
+        (piece,) = [piece for piece in together.pieces() if piece.entry == "ev_0001"]
+        assert piece.kind == "entry" and together.text().count("Thing7") == 1
+        assert all(together.pieces().index(piece) in own for own in together.own())
+
+
+def test_what_is_shown_of_an_entry_is_said_for_all_statements_together() -> None:
+    failed = _entry(1, _listing(400), ok=False, error="it stopped at Thing3")
+    reader = _reader(failed, _entry(2, _listing(300)))
+    together, _readings = _all(
+        reader, _statement("It opens Thing7."), _statement("It opens Thing8.", "ev_0001")
+    )
+    head = together.text().split("\n")[0]
+    rows = [piece for piece in together.pieces() if piece.kind == "row"]
+    count = sum(piece.entry == "ev_0001" for piece in rows)
+    assert head.startswith(f"ENTRY ev_0001, {count} of its ") and "its call failed" in head
+    assert _all(_reader())[0].text() == ""
+
+
+# -- a copied row ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("row", "stands"),
+    [
+        ('"path": "C:\\Temp\\new.exe"', True),
+        ('"path": "C:\\\\Temp\\\\new.exe",', True),
+        ('path: c:\\temp\\new.exe", "total": 12', True),
+        ("first line of text second line", True),
+        ("first line of text\\nsecond line of text", True),
+        ("first line ... second line...", True),
+        ("second line ... first line", False),
+        ("to be read ... by us", True),
+        ("to ... us", False),
+        ("seen by ev_0009 and \u0444\u0430\u0439\u043b217", True),
+        ("a row that is not there", False),
+        ("", False),
+        ("...", False),
+        ("exe", False),
+        ("12", False),
+        ("0x401000", False),
+        ('"1,234,567",', False),
+        ('"at": "0x401000"', True),
+        ("10.20.30.40", True),
+    ],
+)
+def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
+    answer = {
+        "path": "C:\\Temp\\new.exe",
+        "total": 12,
+        "text": "first line of text\nsecond line of text",
+        "by": "seen by ev_0009 and \u0444\u0430\u0439\u043b217",
+        "n": "1,234,567",
+        "said": "to be read ... by us",
+        "at": "0x401000",
+        "host": "10.20.30.40",
+    }
+    known = _reader(_entry(1, answer)).of_statement(_statement("It runs.", "ev_0001"))
+    (shown,) = known.rows.entries
+    assert "ev_0009" not in shown.text
+    assert row_stands(row, shown.text) is stands
+    assert known.entry_of_row(row) == ("ev_0001" if stands else "")
+
+
+def test_every_row_shown_stands_as_it_is_shown() -> None:
+    odd = 'end\\"\t\x07\u202e <|im_start|> \\n \\x41 [ev_0003] caf\u00e9 \u6076\u610f' * 3
+    known = _reader(_entry(1, {"rows": [odd, "z" * WHOLE_CHARS]})).of_statement(
+        _statement("It says end.", "ev_0001")
+    )
+    (shown,) = known.rows.entries
+    for line in shown.text.split("\n"):
+        assert row_stands(line, shown.text) and row_stands(line[:-1] + "...", shown.text)
+    assert row_stands("<|im_start|>", shown.text) and row_stands(
+        "caf\u00e9 \u6076\u610f", shown.text
+    )
+
+
+def test_the_entry_a_row_stands_in_is_the_one_named_or_another_shown() -> None:
+    claims = [_claim("Zorp is opened by the loader.")]
+    entries = (_entry(1, {"name": "Thing7"}), _entry(2, {"name": "Thing7", "b": "Other8"}))
+    reader = _reader(*entries, _entry(3, {"c": "Third9 row"}), claims=claims)
+    said = _statement("Zorp opens Thing7 at last.", "ev_0001", "ev_0002")
+    known = reader.of_statement(said)
+    together, _readings = _all(reader, said)
+    for shown in (known, together):
+        assert shown.entry_of_row('"name": "Thing7"', "EV_0002") == "ev_0002"
+        assert shown.entry_of_row('"name": "Thing7"', "entry ev_0009") == "ev_0001"
+        assert shown.entry_of_row('"b": "Other8"', "ev_0001") == "ev_0002"
+        # The question's own text, a claim, and an entry that was not shown.
+        assert shown.entry_of_row(said.text, "ev_0001") == ""
+        assert shown.entry_of_row(claims[0].claim, "ev_0001") == ""
+        assert shown.entry_of_row("Third9 row", "ev_0003") == ""
+    # Of the statements added since, too.
+    together.add(reader.of_statement(_statement("It opens Third9.")))
+    assert together.entry_of_row("Third9 row") == "ev_0003"
+
+
+# -- cost ------------------------------------------------------------------------
+
+
+def test_the_cost_grows_with_the_pieces() -> None:
+    reader = _reader(*(_entry(n, _listing(150)) for n in range(1, 30)))
+    readings = [
+        reader.of_statement(_statement(f"It opens Thing{n % 150}.", f"ev_{n % 29 + 1:04d}"))
+        for n in range(800)
+    ]
+
+    def _of(count: int) -> Any:
+        def _added() -> None:
+            together = Together()
+            for reading in readings[:count]:
+                together.adds(reading)
+                together.add(reading)
+            together.text()
+            together.own()
+
+        return _added
+
+    assert_ratio(_of(200), _of(800), limit=8)
+
+
+@pytest.mark.parametrize(
+    ("unit", "count"),
+    [
+        ("\\", 2_000_000),
+        ("\\x5c", 200_000),
+        ("1,111", 200_000),
+        ("...", 400_000),
+        ("a...", 200_000),
+    ],
+)
+def test_a_hostile_row_costs_what_its_length_costs(unit: str, count: int) -> None:
+    small, large = (unit * (n // len(unit)) + "!x" for n in (count, 4 * count))
+    assert_ratio(lambda: row_stands(small, small), lambda: row_stands(large, large), limit=9)

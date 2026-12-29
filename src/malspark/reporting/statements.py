@@ -15,6 +15,11 @@ itself is known by where it stands and is not in the list:
 A statement carries the ids it cites itself, those of the record it stands in and those its
 paragraph cites, as written: whether the run issued one is asked of the run's entries where
 the statement is judged, never here. Nothing here asks a model or changes a report.
+
+A caller that changes a report cuts it once, collects every change of a place under the numbers
+of its statements, and writes the place once (``place.write(written_back(place, said))``): the
+numbers hold for the text as it was cut. It does so before the agreement question, whose
+answers put the platform's clauses inside a model's sentences, where neither is told apart.
 """
 
 from __future__ import annotations
@@ -23,7 +28,7 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from malspark.analysis.sandbox_sections import cited_item_ids, is_item_id, item_ids_in
 from malspark.extractors.capability_matrix import (
@@ -81,6 +86,8 @@ class Statement:
     # Whether it states anything: a heading, a line that only opens a list and a text with no
     # letter or digit do not.
     states: bool = True
+    # The place itself, by which it is written (:attr:`change`).
+    stands_in: Place | None = field(default=None, compare=False, repr=False)
 
     @property
     def address(self) -> str:
@@ -92,6 +99,18 @@ class Statement:
         """What a reader is asked about: the text, after the label it stands beside. A value may
         be right and what its label calls it wrong, so the two are one statement."""
         return f"{self.subject}: {self.text}" if self.subject else self.text
+
+    @property
+    def change(self) -> Literal["anew", "left out", "neither"]:
+        """What can be done with it at its place: ``anew``, written in other words or as ``""``
+        (``stands_in.write`` with :func:`written_back`); ``left out``, printed in its writer's
+        own words or not at all (``stands_in.leave_out`` with :attr:`text`); or ``neither``.
+        A place is written once, with every change of it, and before the agreement question."""
+        if self.stands_in is None:
+            return "neither"
+        if self.stands_in.write is not None:
+            return "anew"
+        return "left out" if self.stands_in.leave_out is not None else "neither"
 
 
 @dataclass(frozen=True)
@@ -563,6 +582,7 @@ def statements_in(place: Place) -> list[Statement]:
                 of_record=place.cites,
                 of_paragraph=paragraph[block[n]],
                 states=_states(said, following if apart else ""),
+                stands_in=place,
             )
         )
         if any(ch.isalnum() for ch in said) and _LIST_ITEM.fullmatch(f"{said} ") is None:
@@ -607,13 +627,15 @@ def _rows_whole(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]
             out[-1] = (out[-1][0], max(end, out[-1][1]))
             continue
         out.append((start, end))
-        if text[start] == "|":
-            line = start
-            while line and text[line - 1] in " \t":
-                line -= 1
-            if not line or text[line - 1] in "\r\n":
-                row_ends = _line_end(text, start)
+        if text[start] == "|" and _opens_line(text, start):
+            row_ends = _line_end(text, start)
     return out
+
+
+def _opens_line(text: str, at: int) -> bool:
+    while at and text[at - 1] in " \t":
+        at -= 1
+    return not at or text[at - 1] in "\r\n"
 
 
 def _line_end(text: str, at: int) -> int:
@@ -657,10 +679,12 @@ def _states(said: str, following: str) -> bool:
 
 def written_back(place: Place, said: Mapping[int, str]) -> str:
     """The text of ``place`` with each statement ``said`` names by its number written anew,
-    every character outside them kept. One given as ``""`` is left out with the spaces
-    ``left_out_span`` takes; a list item's marker stays for the sentences left of the item, in
-    whichever of its paragraphs, and goes with the last of them, line and all, as a table's row
-    does (:func:`_lines_left_out`)."""
+    every character outside them kept. The numbers are those of the text as it was cut, so a
+    place is written once, with all its changes. A statement that began with its list item's
+    marker keeps it, whether or not the new text has one. One given as ``""`` is left out with
+    the spaces ``left_out_span`` takes; a list item's marker stays for the sentences left of the
+    item, in whichever of its paragraphs, and goes with the last of them, line and all, as a
+    table's row does (:func:`_lines_left_out`)."""
     text = place.text
     statements = statements_in(place)
     lines, marks = _lines_left_out(text, [] if place.whole else statements, said)
@@ -682,10 +706,19 @@ def written_back(place: Place, said: Mapping[int, str]) -> str:
             floor = statements[at - 1].end if at else 0
             low, high = left_out_span(text[floor:cut], start - floor, end - floor)
             start, end = low + floor, high + floor
+        elif not place.whole and _opens_line(text, start):
+            marker = _LIST_ITEM.match(text, start, end)
+            if marker is not None:
+                new = marker.group() + new[_marker_end(new) :]
         pieces += (text[end:cut], new)
         cut = start
     pieces.append(text[:cut])
     return "".join(reversed(pieces))
+
+
+def _marker_end(said: str) -> int:
+    marker = _LIST_ITEM.match(said)
+    return marker.end() if marker else 0
 
 
 @dataclass
