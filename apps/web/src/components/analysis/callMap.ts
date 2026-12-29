@@ -142,22 +142,26 @@ export function readCounts(functions: readonly CallMapFunction[]): Record<Return
  * (`limitation_inventory._code_row`): how many routines the listed ones call
  * have no listed code, and the first of them on the start path; where the file's
  * own table states the program's own functions, how many of those have none
- * instead. `null` where there is none.
+ * and how many are listed in part only instead. `null` where there is none.
  */
 export function unreadCodeText(inventory: LimitationInventory | null | undefined): string | null {
-  const own = inventory?.own_unread ?? 0;
+  const none = inventory?.own_unread ?? 0;
+  const inPart = inventory?.own_in_part ?? 0;
+  const own = none || inPart;
   const unread = inventory?.unread ?? 0;
   if (!own && !unread) return null;
   const count = (value: number) => value.toLocaleString("en-US");
   const have = (own || unread) === 1 ? "has" : "have";
+  const partly = `${inPart === 1 ? "is" : "are"} listed in part only`;
   const said = own
-    ? `${count(own)} of the ${count(inventory?.own_stated ?? own)} functions of the program's own code ${have} no listed code`
+    ? `${count(own)} of the ${count(inventory?.own_stated ?? own)} functions of the program's own code ${none ? `${have} no listed code` : partly}`
     : `${count(unread)} ${unread === 1 ? "routine" : "routines"} the listed code calls ${have} no listed code`;
-  const first = (own ? inventory?.own_unread_first : inventory?.unread_first) ?? [];
+  const more = none && inPart ? `; ${count(inPart)} more ${partly}` : "";
+  const first = (none ? inventory?.own_unread_first : inPart ? inventory?.own_in_part_first : inventory?.unread_first) ?? [];
   const bases = inventory?.image_bases ?? [];
-  if (first.length === 0) return `${said}.`;
+  if (first.length === 0) return `${said}${more}.`;
   const offsets = bases.length === 1 && first.every((at) => at >= bases[0]);
   const hexes = first.map((at) => `0x${(offsets ? at - bases[0] : at).toString(16)}`).join(", ");
   const spelled = offsets ? `${first.length === 1 ? "offset" : "offsets"} ${hexes}` : hexes;
-  return `${said}, ${own ? "first by what they hold" : "first on the start path"}: ${spelled}.`;
+  return `${said}, ${own ? "first by what they hold" : "first on the start path"}: ${spelled}${more}.`;
 }

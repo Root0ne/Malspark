@@ -812,6 +812,21 @@ _ASM_LINE_RE = re.compile(
 )
 
 
+# The address a disassembly line is led by, the mnemonic with or without an operand.
+_ASM_ADDRESS_RE = re.compile(
+    r"^[ \t│|>*]{0,16}(?:[\w.]{1,32}:)?"
+    r"(?:0x([0-9A-Fa-f]{2,16})|([0-9A-Fa-f]{6,16})|([0-9A-Fa-f]{4,5})(?=[ \t]*:))h?"
+    r"(?:[ \t]*+:)?[ \t]++(?:(?:[0-9A-Fa-f]{2}[ \t]?){1,16}[ \t]+)?[A-Za-z]{2,}",
+    re.MULTILINE,
+)
+
+
+def instruction_addresses(text: Any) -> list[int]:
+    """The address each disassembly line of a listing is led by, in the listing's order."""
+    found = _ASM_ADDRESS_RE.finditer(str(text or ""))
+    return [int(next(group for group in m.groups() if group), 16) for m in found]
+
+
 def holds_code(text: Any) -> bool:
     """Whether ``text`` reads as a code listing: pseudo-C, or two disassembly lines."""
     said = str(text or "")

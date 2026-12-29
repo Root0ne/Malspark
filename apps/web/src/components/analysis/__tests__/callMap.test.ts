@@ -101,6 +101,16 @@ describe("the code the run did not read", () => {
     );
   });
 
+  it("says a function listed in part as that, and counts it once", () => {
+    const own = { own_stated: 46, own_unread: 1, own_unread_first: [0x401200], own_in_part: 2, own_in_part_first: [0x402000], image_bases: [0x400000] };
+    expect(unreadCodeText(own)).toBe(
+      "1 of the 46 functions of the program's own code has no listed code, first by what they hold: offset 0x1200; 2 more are listed in part only.",
+    );
+    expect(unreadCodeText({ ...own, own_unread: 0, own_unread_first: [], own_in_part: 1 })).toBe(
+      "1 of the 46 functions of the program's own code is listed in part only, first by what they hold: offset 0x2000.",
+    );
+  });
+
   it("says nothing where none is left, and on a report stored without the count", () => {
     expect(unreadCodeText({ unread: 0 })).toBeNull();
     expect(unreadCodeText(null)).toBeNull();

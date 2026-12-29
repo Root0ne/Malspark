@@ -24,7 +24,7 @@ accumulating: a prompt carries one block, the current one.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from typing import Any
 
@@ -142,15 +142,18 @@ def render_run_state(
     *,
     steps_left: int | NoLimit | None = None,
     seconds_left: float | NoLimit | None = None,
+    listings: Iterable[Any] = (),
 ) -> str:
     """The block for ``state``, without its markers. Never raises.
 
     ``steps_left`` and ``seconds_left`` are the caller's budget when it has
     one; a caller outside a tool loop leaves them out and the line is absent
-    rather than invented.
+    rather than invented. ``listings`` are code listings of the job the state's
+    ledger does not hold yet: the line on the program's own functions counts
+    them, no other line does.
     """
     try:
-        return "\n".join(_lines(state, steps_left, seconds_left))
+        return "\n".join(_lines(state, steps_left, seconds_left, listings))
     except Exception:  # noqa: BLE001 — a block that cannot be built is left out
         return ""
 
@@ -250,6 +253,7 @@ def _lines(
     state: Mapping[str, Any],
     steps_left: int | NoLimit | None,
     seconds_left: float | NoLimit | None,
+    listings: Iterable[Any] = (),
 ) -> list[str]:
     lines: list[str] = []
     sha256 = str(state.get("file_hash") or "")
@@ -349,7 +353,7 @@ def _lines(
         )
     # What was read of the program's own code, where the index states it and a
     # part is unread: who decides on the code reads what no listing holds.
-    unread_code = own_code_line(own_code_of_ledger(rows, pack))
+    unread_code = own_code_line(own_code_of_ledger([*rows, *listings], pack))
     if unread_code:
         lines.append(unread_code)
     # A call that was never made — a skipped lookup, a step after the budget,

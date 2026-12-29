@@ -54,13 +54,12 @@ from malspark.agents.callees_question import (
     UNREAD_CALLEES_CODE,
     CalleesFound,
     _artefact_counts,
-    _reached_only_through,
-    _sccs,
     callees_asked_record,
     callees_to_read,
     reads_code,
     unread_callees_violation,
 )
+from malspark.analysis.program_map import _sccs, reached_only_through
 from malspark.analysis.run_summary import RunSummaryBuilder
 from malspark.core.config import Settings
 from malspark.core.declared_reading import declarations, facts_record
@@ -421,7 +420,7 @@ class TestWhatIsCounted:
         callers_of = {f: {h}, h: {f}}
 
         # Code starts at f; every chain into h passes through f.
-        below = _reached_only_through(graph, callers_of, {}, {f: 2, h: 5}, [f])
+        below = reached_only_through(graph, callers_of, {}, {f: 2, h: 5}, [f])
 
         assert below[f] == 5
 
@@ -430,7 +429,7 @@ class TestWhatIsCounted:
         graph = {f: {a: None}, a: {b: None}, b: {a: None}}
         callers_of = {a: {f, b}, b: {a}}
 
-        below = _reached_only_through(graph, callers_of, {}, {a: 5, b: 7})
+        below = reached_only_through(graph, callers_of, {}, {a: 5, b: 7})
 
         assert below[f] == 12
 
@@ -439,7 +438,7 @@ class TestWhatIsCounted:
         graph = {0: {2: None}, 2: {5: None}, 5: {0: None, 3: None}}
         callers_of = {2: {0}, 5: {2}, 0: {5}, 3: {5}}
 
-        below = _reached_only_through(graph, callers_of, {3: []}, {2: 10, 5: 100, 3: 1000})
+        below = reached_only_through(graph, callers_of, {3: []}, {2: 10, 5: 100, 3: 1000})
 
         assert below[0] == 110
 
@@ -491,7 +490,7 @@ class TestWhatIsCounted:
             starts = draw.sample(range(n), draw.randint(0, 2))
             held = {x: draw.randint(0, 5) for x in range(n)}
 
-            assert _reached_only_through(graph, callers_of, read, held, starts) == through(
+            assert reached_only_through(graph, callers_of, read, held, starts) == through(
                 n, graph, read, held, starts
             )
 
@@ -503,7 +502,7 @@ class TestWhatIsCounted:
 
         def count(made: tuple[Any, ...]) -> None:
             n = len(made[0])
-            below = _reached_only_through(*made)
+            below = reached_only_through(*made)
             # The read routine at the end ends every walk: n - 1 functions lie below 0.
             assert below[0] == n - 1 and below[n - 2] == 1
 

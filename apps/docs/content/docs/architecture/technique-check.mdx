@@ -1230,22 +1230,39 @@ turn, each once, and what the analyst answers stands.
   - *The program's own code.* Where the function index states which functions
     the file's own function table places in the program's own code
     (`own_functions`), every one of those no listing of any analyst of the job
-    holds is listed instead, whether or not a call to it is known
+    holds whole is listed instead, whether or not a call to it is known
     (`agents/own_code.py`): what another analyst has read up to that moment
-    counts, also in a parallel stage. They are ranked by the artefacts and the
-    texts of the tables the index ties to them, compared by power of two, then
+    counts, also in a parallel stage. They are ranked by the artefacts the
+    index states for them, texts among them, compared by power of two, then
     by size, then by address. A function around a routine read that the table
     names as not the program's (the runtime's, a library's) is left out and
     counted; one it does not name follows the program's own. A listing holds a
     function when its call reads whole functions, at an address in it or by
-    its name; a number of instructions or bytes from an address does not, nor
-    does a listing of a function that calls it. Where the index states no such
+    its name, or when the instructions the range listings show run together over
+    every byte the index states for it. A number of instructions or bytes that
+    covers less, or of a function whose size the index does not state, lists it
+    *in part*: the question, the run state, the limitations and the console say
+    so, and never call it not listed. A listing of a function that calls it
+    says nothing of it. Where the index states no such
     functions and no call is known, the functions the index lists with an
     artefact or a size stand in, ranked the same way. In both lists what
     another analyst of the job was already asked about stands last, and the
     question says how many those are. The run state every agent reads and the
     report's limitations say how many of the program's own functions have no
-    listed code and name the first, only while some has none.
+    listed code and how many are listed in part, and name the first, only while
+    some is not listed whole. The run state counts what the other analysts have
+    listed up to now, from the same listings the question reads.
+  - *Heads.* Where the index states no own functions, a routine called through
+    a register, a table or a pointer is around nothing read, since no call names
+    it. A function that calls others, that no call of the index or of a listing
+    reaches, that is no stated start and that no listing of the job holds is a
+    head, and heads are listed too, the question put for them alone where nothing
+    else is unread. They are ranked by how many unread functions only they lead
+    to, then by how many they lead to, then by size, then by address. They take
+    the free places of the list; where it is full, two, or up to four in place of
+    functions on no path with no artefact. One that only leads to code something
+    else leads to as well is listed where nothing else is. The question says how many heads there
+    are, and where code takes a head's address.
   - *The rank.* First the functions on the path from a start down to a
     routine read: the analyst read what lies below each, so its code is a
     gap in a chain it followed. Then what the run already ties to the
