@@ -192,6 +192,103 @@ class TestTheRulingsAreWrittenOntoTheClaims:
         )
         assert not any("names no claim the platform reads" in s for s in out.sentences)
 
+    @pytest.mark.parametrize(
+        ("claim", "evidence", "said"),
+        [
+            pytest.param(
+                "The sandbox run shows no child process of the sample.",
+                "[ev_0003]",
+                "Claim 1 says the run shows no child process, while ev_0031 lists one.",
+                id="four of its words",
+            ),
+            pytest.param(
+                "The archive holds 1482 files.",
+                "[ev_0003]",
+                "Claim 1 gives 1482, while ev_0031 lists fewer.",
+                id="a value it states",
+            ),
+            pytest.param(
+                "The helper decodes the table.",
+                "[ev_0003] FUN at 0x40a1c0",
+                "Claim 1 takes 0x40a1c0 for a decoder, while ev_0031 shows a copy.",
+                id="an address of its evidence",
+            ),
+        ],
+    )
+    def test_a_line_that_cites_a_newer_entry_reaches_the_claim_it_contests(
+        self, claim: str, evidence: str, said: str
+    ) -> None:
+        # A claim that denies what a later entry shows cites the entry it read then, and the
+        # line cites the later one.
+        isrs = {
+            "triage": AgentISR(
+                agent_id="triage",
+                domain="triage",
+                claims=[
+                    ClaimEvidence(claim=claim, evidence_ref=evidence, confidence=0.8),
+                    ClaimEvidence(claim="It is packed.", evidence_ref="ev_0004", confidence=0.8),
+                ],
+            )
+        }
+        line = (
+            f"[analysts: TRIAGE ANALYST] {said} TRIAGE claim 2 is another matter. "
+            "[blocking: stale.]"
+        )
+
+        out = mark_claims([line], {1: Ruling(1, True, "ev_0031 shows it")}, isrs, NAMES, 5)
+
+        first, second = out.isrs["triage"].claims
+        assert first.claim == claim and first.evidence_ref == evidence
+        assert first.limit_rulings == [
+            "at the round limit the mediator ruled blocking line L1 of the round-5 mediation, "
+            "which names this claim, UPHELD: ev_0031 shows it (the mediator's ruling)"
+        ]
+        assert not second.limit_rulings
+        assert any(
+            "names claim 2 of the triage analyst" in s and "shares no ledger id or address" in s
+            for s in out.sentences
+        )
+
+    @pytest.mark.parametrize(
+        "elsewhere",
+        ["lists 1482 files at ev_0031", "says the table holds 1482 names at ev_0031"],
+        ids=["a value", "four words"],
+    )
+    def test_a_claim_reached_only_through_a_range_is_held_to_the_range_s_own_clause(
+        self, elsewhere: str
+    ) -> None:
+        # The rest of the line speaks of another claim: what it shares with one of the range
+        # says nothing of that one.
+        def _isr(name: str, *claims: tuple[str, str]) -> AgentISR:
+            rows = [ClaimEvidence(claim=c, evidence_ref=e, confidence=0.8) for c, e in claims]
+            return AgentISR(agent_id=name, domain=name, claims=rows)
+
+        isrs = {
+            "static": _isr(
+                "static",
+                ("No child process is started.", "[ev_0002]"),
+                ("The table holds 1482 names.", "[ev_0003] [ev_0031]"),
+                ("It starts no process.", "[ev_0005]"),
+            ),
+            "dynamic": _isr("dynamic", ("The run lists 1482 files.", "[ev_0031]")),
+        }
+        line = (
+            "[analysts: STATIC ANALYST, DYNAMIC ANALYST] STATIC claims 1-3 deny a child process "
+            f"at ev_0002; DYNAMIC claim 1 {elsewhere}. [blocking: they conflict.]"
+        )
+
+        out = mark_claims([line], {1: Ruling(1, True, "r")}, isrs, ["static", "dynamic"], 5)
+
+        noted = [bool(c.limit_rulings) for c in out.isrs["static"].claims]
+        assert noted == [True, False, False]
+        assert out.isrs["dynamic"].claims[0].limit_rulings
+        # It shares ev_0031 with the line, and nothing with the part that names it.
+        assert any(
+            "claim 2 (" in s
+            and "shares no ledger id or address with the part of the line that names it" in s
+            for s in out.sentences
+        )
+
     def test_both_sides_of_a_line_carry_the_same_neutral_note(self) -> None:
         # The review's probe: a two-sided line names the claim it supports
         # too; the note never says the ruling is against it.
