@@ -1342,6 +1342,53 @@ turn, each once, and what the analyst answers stands.
     callee of a routine it had read. Distance alone puts small helpers
     first and leaves out routines the index ties strings and resolved calls
     to.
+- **Open looks** (`isr.open_looks`, `agents/open_looks.py`, `agents/open_looks_turn.py`).
+  - *What is listed.* What the analyst read and no claim of any analyst
+    states, read off the function index, the entries and the claims, with no
+    model and no tool call. Four kinds: the texts of the program's own functions
+    it opened (six characters or more, with a word in them, no source file's
+    path; only where the function index states which functions are the program's
+    own); the command lines of the sample's processes and the files its own
+    program wrote, one item for each program with their number and two examples,
+    for an analyst of the dynamic category or one that read the sandbox itself;
+    the functions nobody opened, which is the question above with its order,
+    reasons and bounds; and the functions a sentence of its own claims or open
+    questions says were not read, where no listing of the job holds them whole.
+  - *What "states" means.* A comparison of characters, as elsewhere: letter
+    case, defanging, escapes, quotes and path separators aside, never a part of a
+    longer word or number; a command counts as stated where one claim writes every
+    telling word of it. A claim in other words is not seen, so the list says it is
+    an offer, not a finding.
+  - *Bounds.* 700 characters for texts, 500 for the sandbox, 300 for stated gaps;
+    the functions keep their own. Each text is quoted with the pack's escaping and
+    cut at 80 characters. What has no room is counted with where it stands.
+  - *The question.* One item with letters. Each is answered in one line: by a
+    claim that states it, or by its letter, `declined:` and a reason. It opens a
+    turn where a text, a command line, a file or an unopened function is open; a
+    stated gap alone is asked beside another question. Where only unopened
+    functions are open, the question above is put as it is; otherwise it is an
+    item of this one and is not asked twice. An item put to one analyst is not
+    put to another.
+  - *How often.* At most twice an analyst and job: at the first turn that has
+    any, and once more in a later turn (a further turn, a revision), then only
+    with what was opened or handed in since. The bound is on the question, never on
+    the analyst's calls. Under `validation.feedback: record_only`, without time
+    left, and in a turn that cannot carry the analyst's tools it is not asked;
+    the last is said once in the agent's conversation.
+  - *What closes an item.* A claim that now holds one of its values, a listing
+    that holds the function whole, or a reason. What stays without an answer stays
+    open: no finding is recorded and no claim is touched.
+  - *The record.* `run_summary.budget.<agent>.open_looks` keeps each question's
+    items with their outcome and reason; the evidence bundle prints the counts and
+    the open and declined items (Appendix F), the analyst report nothing.
+- **Values a later wording leaves out** (`isr.value_dropped`).
+  - A retry, a further turn or a revision may write a claim again without a name,
+    a path, a host or a quoted text the earlier wording stated. Where the entry
+    the claim cited holds the value and no claim of the answer in force states it,
+    the platform asks for it with the next turn that is asked anyway, at most eight
+    a turn: state it, or say why it is out. Nothing is put back, a claim withdrawn
+    with a reason is passed over, and what no turn asked about is counted in the
+    same record.
 - **Library-only claims** (`isr.library_only_claims`).
   - *What counts.* A claim of one sentence whose subject (the sample, or none)
     uses, imports, calls or loads libraries or their APIs. It may add a short
