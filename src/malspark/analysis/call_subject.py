@@ -788,17 +788,23 @@ def _part_says(part: str, script: bool) -> str:
         words = []
     if any(map(_written_as_one, [*words, *places])):
         return OTHER
+    if any("baddr" in _words(word) for word in words if len(word) <= _LONGEST_NAME):
+        return OTHER
     if not words:
         return CLEAR
     first, rest = words[0], words[1:]
-    if len(first) > _LONGEST_NAME or not _COMMAND_WORD.fullmatch(first):
+    if len(first) > _LONGEST_NAME:
         return UNCLEAR
     if not script:
         turn = _turn(first)
         if turn.takes is not False or turn.leaves or _OPEN_CUT_SHORT.fullmatch(first):
             return OTHER
+        if first[0] in ".!":  # another script's commands, or a shell's
+            return OTHER
         if any(word.lower() in _TURNING - _EVERYDAY | {"select"} for word in rest):
             return OTHER
+    if not _COMMAND_WORD.fullmatch(first):
+        return UNCLEAR
     reads = first.lower() in _COMMANDS_THAT_READ
     placed = reads or bool(at)
     for word in rest:
