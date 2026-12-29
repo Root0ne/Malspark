@@ -812,19 +812,49 @@ _ASM_LINE_RE = re.compile(
 )
 
 
-# The address a disassembly line is led by, the mnemonic with or without an operand.
+# The address a disassembly line is led by, the bytes it shows, and what stands where a
+# mnemonic does, with or without an operand.
 _ASM_ADDRESS_RE = re.compile(
     r"^[ \t│|>*]{0,16}(?:[\w.]{1,32}:)?"
     r"(?:0x([0-9A-Fa-f]{2,16})|([0-9A-Fa-f]{6,16})|([0-9A-Fa-f]{4,5})(?=[ \t]*:))h?"
-    r"(?:[ \t]*+:)?[ \t]++(?:(?:[0-9A-Fa-f]{2}[ \t]?){1,16}[ \t]+)?[A-Za-z]{2,}",
+    r"(?:[ \t]*+:)?[ \t]++((?:(?:[0-9A-Fa-f]{2}[ \t]?){1,16}[ \t]+)?)(\.?[A-Za-z]{2,}[^\n]{0,80})",
     re.MULTILINE,
+)
+# What a disassembler writes for bytes it could not read as an instruction, bytes before it
+# or not, and what it writes for bytes it shows as data.
+_NO_INSTRUCTION_RE = re.compile(
+    r"(?:[0-9A-Fa-f]{2,32}[ \t]+){0,16}(?:invalid\b|\(bad\)|\?\?)", re.I
+)
+_DATA_LINE_RE = re.compile(
+    r"d[bwdqt]\b|\.?(?:byte|word|long|quad|[dqo]word|ascii|asciz|string|space|zero)\b", re.I
 )
 
 
-def instruction_addresses(text: Any) -> list[int]:
-    """The address each disassembly line of a listing is led by, in the listing's order."""
-    found = _ASM_ADDRESS_RE.finditer(str(text or ""))
-    return [int(next(group for group in m.groups() if group), 16) for m in found]
+class ListedLine(NamedTuple):
+    """One line of a disassembly: its address, how many bytes it shows (0: none), its mnemonic
+    and operands. ``data`` where it shows bytes and no instruction."""
+
+    address: int
+    size: int
+    text: str
+    data: bool
+
+
+def listed_lines(text: Any) -> list[ListedLine]:
+    """The lines of a listing led by an address, in its order.
+
+    One that says its bytes are no instruction (``invalid``, ``(bad)``, ``??``) shows no
+    code and is none of them.
+    """
+    found: list[ListedLine] = []
+    for match in _ASM_ADDRESS_RE.finditer(str(text or "")):
+        said = match.group(5)
+        if _NO_INSTRUCTION_RE.match(said):
+            continue
+        address = int(match.group(1) or match.group(2) or match.group(3), 16)
+        size = sum(map(len, match.group(4).split())) // 2
+        found.append(ListedLine(address, size, said, _DATA_LINE_RE.match(said) is not None))
+    return found
 
 
 def holds_code(text: Any) -> bool:

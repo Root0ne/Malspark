@@ -13,7 +13,9 @@ module turns that fact into one question before the analyst's answer stands:
 * **Unread** functions are the callees of read routines no listing of the
   analyst holds, from its own listings and the run's function index, and the
   functions on the path from where the code starts down to the routines it
-  read that no listing holds.
+  read that no listing holds. One whose code a listing of the analyst shows in
+  part only, or whose listing shows no code, is among them and said so
+  (``agents.own_code.functions_listed``).
 * **The main path** is what the run's answers state starts the code: the
   entry point and the exports any declared format header answer states, the
   functions a function index answer states are started as threads (a loop
@@ -53,12 +55,16 @@ another analyst of the job was already asked about stands last in both.
 Where the index states no own functions, a routine called through a register, a
 table or a pointer is around nothing: no call names it. Such a **head** calls
 functions of the index, is called by none and by no listing, is no stated start,
-and no listing of the job holds any of it. The heads are ranked by how many
-functions no listing holds that only they lead to, then by how many they lead
-to, then by size, then by address, and take the free places of the list, or
-:data:`HEADS_KEPT` where the list is full, up to :data:`HEADS_FOR_IDLE` where
-functions on no path with nothing tied to them would hold those. They stand
-before the first such function. One that leads to no unread code alone is
+and no listing of the job holds any of it. The heads are ranked as the callees
+are, by their own artefacts and those of the unread functions reached only
+through them by power of two, then by how many functions no listing holds that
+only they lead to, then by how many they lead to, then by size, then by
+address; the ones put to another analyst already stand last. Beside other
+functions at most :data:`HEADS_FOR_IDLE` are listed: in free places and in
+those of functions on no path with nothing tied to them, else in
+:data:`HEADS_KEPT` places, taken from the functions that hold the least and never
+while one left without a reason for it holds more than a head does. They stand
+before the first function nothing is tied to. One with no artefact that leads to no unread code alone is
 listed only where nothing else is, and counted.
 
 The question lists at most :data:`CALLEES_SHOWN` of them, says how many there
@@ -80,7 +86,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_right
 from collections import deque
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -150,8 +156,8 @@ CALLEES_SHOWN = 12
 NEAREST_KEPT = 2
 
 # How many places of a full list go to heads (functions that call others and that no
-# known call reaches), and how many at most where functions that are on no path and
-# have nothing tied to them would hold them instead.
+# known call reaches), and how many at most in free places and in those of functions
+# that are on no path and have nothing tied to them.
 HEADS_KEPT = 2
 HEADS_FOR_IDLE = 4
 
@@ -250,12 +256,20 @@ class CalleeToRead:
         distance = self.distance()
         return (
             not self.on_path,
-            -(self.artefacts + self.reached).bit_length(),
+            -self.held(),
             distance is None,
             distance or 0,
             -self.calls,
             self.address,
         )
+
+    def tied(self) -> int:
+        """The artefacts the function holds, and those reached only through it."""
+        return self.artefacts + self.reached
+
+    def held(self) -> int:
+        """:meth:`tied` by power of two."""
+        return self.tied().bit_length()
 
     def nearness(self) -> tuple[bool, int, int, int]:
         """The order by distance alone: nearer first, then calling more, then the lower address."""
@@ -363,8 +377,10 @@ class CalleesFound:
     own_read: int = 0
     library: int = 0
     put_before: int = 0
-    # How many heads there are; the ones listed are in ``ranked`` (``head``).
+    # How many heads there are; the ones listed are in ``ranked`` (``head``), and how
+    # many of those were put to another analyst of the job already.
     heads: int = 0
+    heads_put_before: int = 0
     # Whether the function index's entry keeps only a part of the index.
     index_in_part: bool = False
 
@@ -642,9 +658,9 @@ def callees_to_read(
     whole are the list, whether or not a call to them is known (:func:`_own_to_read`);
     where no call is known, the functions the index lists (:func:`_index_to_read`).
     ``put_to_others`` are the functions another analyst of the job was asked
-    about already: they stand last in those two lists. ``heads`` is whether
-    the functions no known call reaches are looked for (:func:`_heads`), where
-    the index states no own functions.
+    about already: they stand last in those two lists and among the heads.
+    ``heads`` is whether the functions no known call reaches are looked for
+    (:func:`_heads`), where the index states no own functions.
     """
     found = _found_to_read(claims, entries, pack, definition, job, put_to_others, heads)
     in_part = any(_map_kind(e) == _INDEX_KIND and left_out_of(_parsed(e)) for e in _context(pack))
@@ -675,27 +691,34 @@ def _found_to_read(
         starts = sorted(_claimed_starts(claims, read, bases))
         said_starts = STARTS_CLAIMED if starts else STARTS_NONE
     depths = _depths(graph, starts)
+    index = program_map(pack)
+    in_part, shows_none = _not_read_whole(index, own, read, bases)
+    left = {*in_part, *shows_none}
+    seen = [routine for routine in read if routine not in shows_none]
     # The functions on the path from a start down to a routine read: reached
     # from a start, and reaching a routine read.
     path = (
-        {n for n in _reaching(found.callers_of, read) if n in depths and n not in read}
+        {
+            n
+            for n in _reaching(found.callers_of, seen)
+            if n in depths and (n not in read or n in left)
+        }
         if starts
         else set()
     )
     callers: dict[int, list[int]] = {}
-    for routine in read:
+    for routine in seen:
         for callee in graph.get(routine, ()):
-            if callee not in read:
+            if callee not in read or callee in left:
                 callers.setdefault(callee, []).append(routine)
-    index = program_map(pack)
     program = own_code(index, [*own, *job])
     if program:
         return _own_to_read(program, found, callers, path, depths, said_starts, put_to_others)
     listings = [*own, *job]
-    found_heads = _heads(index, found, starts, listings) if heads else []
+    found_heads = _heads(index, found, starts, listings, put_to_others) if heads else []
     if not callers and not path:
         if any(graph.get(r) for r in read):
-            return CalleesFound(_with_heads([], found_heads), said_starts, heads=len(found_heads))
+            return _found_by_calls([], found_heads, said_starts, put_to_others)
         rest = _index_to_read(index, listings, put_to_others, found_heads)
         return rest or CalleesFound(starts=said_starts, not_run=NOT_RUN_NO_CALLS)
     unread = {*callers, *path}
@@ -715,16 +738,57 @@ def _found_to_read(
                 on_path=address in path,
                 artefacts=held.get(address, 0),
                 reached=min(behind.get(address, 0), _COUNT_BOUND),
+                in_part=in_part.get(address, ()),
             )
         )
     out.sort(key=CalleeToRead.rank)
-    return CalleesFound(_with_heads(out, found_heads), said_starts, heads=len(found_heads))
+    return _found_by_calls(out, found_heads, said_starts, put_to_others)
+
+
+def _found_by_calls(
+    ranked: list[CalleeToRead],
+    heads: Sequence[CalleeToRead],
+    starts: str,
+    put_to_others: Collection[int],
+) -> CalleesFound:
+    """What the calls around the routines read give, with the heads that have a place."""
+    listed = _with_heads(ranked, heads)
+    return CalleesFound(
+        listed, starts, heads=len(heads), heads_put_before=_heads_put(listed, put_to_others)
+    )
+
+
+def _heads_put(listed: Iterable[CalleeToRead], put_to_others: Collection[int]) -> int:
+    return sum(1 for c in listed if c.head and c.address in put_to_others)
+
+
+def _not_read_whole(
+    index: ProgramMap,
+    entries: Sequence[Any],
+    read: Mapping[int, Sequence[str]],
+    bases: Sequence[int],
+) -> tuple[dict[int, tuple[str, ...]], set[int]]:
+    """Of the routines ``read``, the ones ``entries`` list in part, with those entries, and
+    the ones whose entries show no code at all (``own_code.functions_listed``)."""
+    listed = functions_listed(index, entries)
+    in_part = {one_spelling(at, bases): ids for at, ids in listed.in_part.items()}
+    whole = {one_spelling(at, bases) for at in listed.whole}
+    shows = {entry for ids in (*listed.whole.values(), *listed.in_part.values()) for entry in ids}
+    return (
+        {at: in_part[at] for at in read if at in in_part and at not in whole},
+        {at for at, ids in read.items() if at not in in_part and shows.isdisjoint(ids)},
+    )
 
 
 def _heads(
-    index: ProgramMap, found: _Reading, starts: Sequence[int], entries: Sequence[Any]
+    index: ProgramMap,
+    found: _Reading,
+    starts: Sequence[int],
+    entries: Sequence[Any],
+    put_to_others: Collection[int] = (),
 ) -> list[CalleeToRead]:
-    """The functions that call others and that no known call reaches, best first.
+    """The functions that call others and that no known call reaches, best first, the ones
+    another analyst was asked about last.
 
     Read from the calls the index states; a call any listing of ``entries``
     makes counts against one, a stated start is none, and neither is one a
@@ -750,32 +814,44 @@ def _heads(
     unread = {at: 1 for at in (*graph, *found.callers_of) if at not in begun}
     alone = reached_only_through(graph, found.callers_of, begun, unread, starts)
     rows, takers = index.functions, index.address_takers
+    own = {one_spelling(at, found.bases): weight(row) for at, row in rows.items()}
+    behind = reached_only_through(graph, found.callers_of, begun, own, starts)
 
-    def size(at: int) -> int:
-        return rows[at].size if at in rows else 0
+    def order(c: CalleeToRead) -> tuple[bool, int, int, int, int, int]:
+        """``leads_to`` is known for the ones walked only; the calls stand in before."""
+        return (
+            c.address in put_to_others,
+            -c.held(),
+            -c.alone,
+            -(c.leads_to or c.calls),
+            -c.size,
+            c.address,
+        )
 
     ranked = sorted(
-        calling, key=lambda at: (-alone.get(at, 0), -len(graph.get(at, ())), -size(at), at)
+        (
+            CalleeToRead(
+                address=at,
+                callers=(),
+                depth=None,
+                start=None,
+                called_from=0,
+                calls=len(graph.get(at, ())),
+                artefacts=own.get(at, 0),
+                reached=min(behind.get(at, 0), _COUNT_BOUND),
+                size=rows[at].size if at in rows else 0,
+                head=True,
+                alone=alone.get(at, 0),
+                taken_in=takers.get(at, ()),
+            )
+            for at in calling
+        ),
+        key=order,
     )
-    out = [
-        CalleeToRead(
-            address=at,
-            callers=(),
-            depth=None,
-            start=None,
-            called_from=0,
-            calls=len(graph.get(at, ())),
-            artefacts=weight(rows[at]) if at in rows else 0,
-            size=size(at),
-            head=True,
-            leads_to=len(_depths(graph, [at])) - 1 if place < _HEADS_WALKED else 0,
-            alone=alone.get(at, 0),
-            taken_in=takers.get(at, ()),
-        )
-        for place, at in enumerate(ranked)
+    walked = [
+        replace(c, leads_to=len(_depths(graph, [c.address])) - 1) for c in ranked[:_HEADS_WALKED]
     ]
-    walked = sorted(out[:_HEADS_WALKED], key=lambda c: (-c.alone, -c.leads_to, -c.size, c.address))
-    return [*walked, *out[_HEADS_WALKED:]]
+    return [*sorted(walked, key=order), *ranked[_HEADS_WALKED:]]
 
 
 def _idle(callee: CalleeToRead) -> bool:
@@ -784,19 +860,45 @@ def _idle(callee: CalleeToRead) -> bool:
 
 
 def _heads_listed(
-    ranked: Sequence[CalleeToRead], heads: Sequence[CalleeToRead]
+    ranked: Sequence[CalleeToRead],
+    heads: Sequence[CalleeToRead],
+    making_room: Callable[[Sequence[CalleeToRead], int], Sequence[CalleeToRead]],
 ) -> Sequence[CalleeToRead]:
-    """The heads a list of ``ranked`` has places for.
+    """The heads a list of ``ranked`` has places for, at most :data:`HEADS_FOR_IDLE`.
 
-    Beside other functions only a head that leads to unread code nothing else
-    leads to: one that calls a shared helper is no gap of its own.
+    Beside other functions only a head that holds artefacts or leads to unread code
+    nothing else leads to: one that only calls a shared helper is no gap of its own. A
+    head takes no place where a function left without a reason for it would hold more.
+    ``making_room`` orders ``ranked`` for a number of places, the ones that get them first.
     """
     if not ranked:
         return heads[:CALLEES_SHOWN]
-    heads = [head for head in heads if head.alone]
-    idle = sum(1 for c in ranked[:CALLEES_SHOWN] if _idle(c))
-    places = max(HEADS_KEPT, min(HEADS_FOR_IDLE, idle), CALLEES_SHOWN - len(ranked))
-    return heads[:places]
+    heads = [head for head in heads if head.alone or head.held()][:HEADS_FOR_IDLE]
+    shown = {c.address for c in making_room(ranked, CALLEES_SHOWN)[:CALLEES_SHOWN]}
+    for places in range(len(heads), 0, -1):
+        listed = heads[:places]
+        room = CALLEES_SHOWN - places
+        left = making_room(ranked, room)[room:]
+        gives_way = [c for c in left if c.address in shown]
+        least = min(head.tied() for head in listed)
+        if all(c.tied() <= least for c in left) and (
+            places <= HEADS_KEPT or all(_idle(c) for c in gives_way)
+        ):
+            return listed
+    return []
+
+
+def _making_room(ranked: Sequence[CalleeToRead], room: int) -> tuple[CalleeToRead, ...]:
+    """:func:`_with_nearest` for ``room`` places, the ones given up taken from the functions
+    that hold the least, the last in rank first."""
+    first = ranked[: CALLEES_SHOWN - NEAREST_KEPT]
+    given = len(first) - (room - NEAREST_KEPT)
+    if len(ranked) <= room or given <= 0:
+        return _with_nearest(ranked, room)
+    least = sorted(range(len(first)), key=lambda at: (first[at].tied(), -at))[:given]
+    kept = [c for at, c in enumerate(first) if at not in least]
+    rest = [first[at] for at in sorted(least)]
+    return _with_nearest([*kept, *rest, *ranked[len(first) :]], room)
 
 
 def _with_heads(
@@ -804,9 +906,9 @@ def _with_heads(
 ) -> tuple[CalleeToRead, ...]:
     """``ranked`` with its nearest kept (:func:`_with_nearest`) and the heads it has places for,
     before the first function on no path that nothing is tied to."""
-    listed = _heads_listed(ranked, heads)
+    listed = _heads_listed(ranked, heads, _making_room)
     room = CALLEES_SHOWN - len(listed)
-    rest = _with_nearest(ranked, room)
+    rest = _making_room(ranked, room)
     last = len(rest) if len(rest) <= room else room - NEAREST_KEPT
     return _placed(rest, listed, last)
 
@@ -898,7 +1000,8 @@ def _index_to_read(
     if not out and not heads:
         return None
     # A head that is a row of the index is listed once, as a head where it is one of those listed.
-    listed_heads = _heads_listed(_put_last(out, put_to_others)[0], heads)
+    first = [c for c in _put_last(out, put_to_others)[0] if c.address not in put_to_others]
+    listed_heads = _heads_listed(first or out, heads, lambda ranked, _room: ranked)
     taken = {c.address for c in listed_heads}
     ranked, put_before = _put_last([c for c in out if c.address not in taken], put_to_others)
     last = min(CALLEES_SHOWN - len(listed_heads), len(ranked) - put_before)
@@ -907,6 +1010,7 @@ def _index_to_read(
         source=FROM_INDEX,
         put_before=put_before,
         heads=len(heads),
+        heads_put_before=_heads_put(listed_heads, put_to_others),
     )
 
 
@@ -920,7 +1024,7 @@ def _put_last(
 
 
 def _with_nearest(
-    ranked: list[CalleeToRead], room: int = CALLEES_SHOWN
+    ranked: Sequence[CalleeToRead], room: int = CALLEES_SHOWN
 ) -> tuple[CalleeToRead, ...]:
     """``ranked``, the last :data:`NEAREST_KEPT` of its first ``room`` places given to the nearest
     of the rest.
@@ -995,12 +1099,16 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     shown = ranked[:CALLEES_SHOWN]
     left = len(ranked) - len(shown)
     around = sum(1 for c in ranked if not c.head)
+    heads = around < len(ranked)
+    parts = sum(1 for c in ranked if c.in_part)
+    in_part = f" whole ({parts} of them listed in part)" if parts else ""
     # Each item is the platform's own words (addresses and counts), held to
     # the row rule all the same, item by item, so a bound cuts one reason and
     # never the list.
     listed = "; ".join(safe_finding_value(f"{hex(c.address)} ({c.reason()})") for c in shown)
     nearest = (
         f"; the last {NEAREST_KEPT} places go to the nearest of the rest by distance alone"
+        + ("; those with no known call take places of the ones holding least" if heads else "")
         if left
         else ""
     )
@@ -1009,7 +1117,7 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
     bound = (
         f" The first {around - left} of {around} are listed with their reasons (the "
         f"question gives at most {CALLEES_SHOWN} reasons); the other {left}, in rank order: "
-        + ", ".join(hex(c.address) for c in others)
+        + ", ".join(_bare(others))
         + (f", and {beyond} more" if beyond > 0 else "")
         + "."
         if left
@@ -1019,10 +1127,10 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
         code=UNREAD_CALLEES_CODE,
         message=(
             f"{around} function(s) around the routines you read have code none of your "
-            "listings holds: callees of those routines, and functions on the path from where "
-            "the code starts down to them. Where the code starts: "
-            f"{safe_finding_value(found.starts)}. Ranked first by whether it lies on the path "
-            "to routines you read, then by the artefacts the function index ties to it and "
+            f"listings holds{in_part}: callees of those routines, and functions on the path from "
+            "where the code starts down to them. Where the code starts: "
+            f"{safe_finding_value(found.starts)}. {_order_of(ranked)} first by whether it lies "
+            "on the path to routines you read, then by the artefacts the function index ties to it and "
             "to the unread functions reached only through it, by power of two, then by "
             "distance from those starts (the calls between, plus one for each further function "
             f"calling it, since a routine called from many places is a shared helper){nearest}. "
@@ -1042,15 +1150,31 @@ def _in_part_said(found: CalleesFound) -> str:
     return INDEX_IN_PART if found.index_in_part else ""
 
 
+def _bare(others: Sequence[CalleeToRead]) -> list[str]:
+    return [f"{hex(c.address)}{' (in part)' if c.in_part else ''}" for c in others]
+
+
+def _order_of(ranked: Sequence[CalleeToRead]) -> str:
+    """Which part of the list the order said next is of: the heads have one of their own."""
+    return "All but those with no known call to them are ranked" if _any_head(ranked) else "Ranked"
+
+
+def _any_head(ranked: Sequence[CalleeToRead]) -> bool:
+    return any(c.head for c in ranked)
+
+
 def _heads_said(found: CalleesFound) -> str:
-    """How many heads there are and what they are, where the list holds some."""
+    """How many heads there are, what they are and what orders them, where the list holds some."""
     listed = sum(1 for c in found.ranked if c.head)
     if not listed:
         return ""
+    put = found.heads_put_before
+    last = f"; {put} put to another analyst too stand last among them" if put else ""
     return (
         f" Those with no known call to them are {listed} of the {found.heads} function(s) that "
-        "call others and that no call the function index or a listing states reaches, by how many "
-        "unread functions only they lead to: each may be called through a register, a table or a "
+        "call others and that no call the function index or a listing states reaches, by their "
+        "artefacts and those only through them, by power of two, then by how many unread "
+        f"functions only they lead to{last}: each may be called through a register, a table or a "
         "pointer, or not at all."
     )
 
@@ -1085,16 +1209,15 @@ def _code_violation(found: CalleesFound) -> Violation:
     others = ranked[len(shown) : len(shown) + OTHERS_NAMED]
     beyond = len(ranked) - len(shown) - len(others)
     listed = "; ".join(safe_finding_value(f"{hex(c.address)} ({c.reason()})") for c in shown)
-    bare = [f"{hex(c.address)}{' (in part)' if c.in_part else ''}" for c in others]
     bound = (
         f" The other {len(ranked) - len(shown)}, in that order: "
-        + ", ".join(bare)
+        + ", ".join(_bare(others))
         + (f", and {beyond} more." if beyond > 0 else ".")
         if others
         else ""
     )
     mixed = len({c.own for c in ranked}) > 1
-    order = "The program's own first, each" if mixed else "Ranked"
+    order = "The program's own first, each" if mixed else _order_of(ranked)
     if found.put_before:
         bound += f" The last {found.put_before} were put to another analyst too."
     if found.library:
@@ -1164,23 +1287,20 @@ def callees_asked_record(
     if not found.ranked:
         return {}, None
     shown = found.ranked[:CALLEES_SHOWN]
-    in_part: list[str] = []
-    by_others: list[str] = []
+    index = program_map(pack)
+    own, run = functions_listed(index, now), functions_listed(index, [*now, *job])
+    bases: Sequence[int] = ()
     if found.source == FROM_CALLS:
-        reading = _reading(now, pack)
-        read = [
-            hex(c.address)
-            for c in shown
-            if _held_in(c.address, reading.read, reading.bases) is not None
-        ]
-    else:
-        index = program_map(pack)
-        own, run = functions_listed(index, now), functions_listed(index, [*now, *job])
-        read = [hex(c.address) for c in shown if c.address in own.whole]
-        by_others = [
-            hex(c.address) for c in shown if c.address in run.whole and c.address not in own.whole
-        ]
-        in_part = [hex(c.address) for c in shown if c.address in run.in_part]
+        # A callee may be listed under its other address where the index states no base.
+        bases = _reading(now, pack).bases
+
+    def listed_in(held: Mapping[int, Any]) -> list[str]:
+        spelled = {one_spelling(at, bases) for at in held}
+        return [hex(c.address) for c in shown if c.address in held or c.address in spelled]
+
+    read = listed_in(own.whole)
+    by_others = [at for at in listed_in(run.whole) if at not in read]
+    in_part = [at for at in listed_in(run.in_part) if at not in (*read, *by_others)]
     record: dict[str, Any] = {
         "listed": len(found.ranked),
         "shown": [hex(c.address) for c in shown],

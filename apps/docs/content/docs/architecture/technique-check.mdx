@@ -1236,14 +1236,18 @@ turn, each once, and what the analyst answers stands.
     index states for them, texts among them, compared by power of two, then
     by size, then by address. A function around a routine read that the table
     names as not the program's (the runtime's, a library's) is left out and
-    counted; one it does not name follows the program's own. A listing holds a
-    function when its call reads whole functions, at an address in it or by
-    its name, or when the instructions the range listings show run together over
-    every byte the index states for it. A number of instructions or bytes that
-    covers less, or of a function whose size the index does not state, lists it
-    *in part*: the question, the run state, the limitations and the console say
-    so, and never call it not listed. A listing of a function that calls it
-    says nothing of it. Where the index states no such
+    counted; one it does not name follows the program's own. A function is *listed* when
+    the answer the ledger keeps shows its code to the end: a call that reads
+    whole functions, at an address in it or by its name, with nothing in the call
+    or the answer against it; or pages, or instructions, that run together from
+    its start to its end. It is *listed in part* when only some of its code is
+    shown: a listing the platform cut, a page that ends inside it, a body opened
+    and not closed, a number of instructions or bytes that covers less than the
+    index states or of a function whose size it does not state, a listing that
+    starts inside it. An answer that shows no code (a status, an error, bytes
+    that are no instruction) and a listing of a function that calls it list
+    nothing of it. The question, its answered row, the run state, the limitations
+    and the console say the same of each. Where the index states no such
     functions and no call is known, the functions the index lists with an
     artefact or a size stand in, ranked the same way. In both lists what
     another analyst of the job was already asked about stands last, and the
@@ -1257,12 +1261,17 @@ turn, each once, and what the analyst answers stands.
     it. A function that calls others, that no call of the index or of a listing
     reaches, that is no stated start and that no listing of the job holds is a
     head, and heads are listed too, the question put for them alone where nothing
-    else is unread. They are ranked by how many unread functions only they lead
-    to, then by how many they lead to, then by size, then by address. They take
-    the free places of the list; where it is full, two, or up to four in place of
-    functions on no path with no artefact. One that only leads to code something
-    else leads to as well is listed where nothing else is. The question says how many heads there
-    are, and where code takes a head's address.
+    else is unread. They are ranked as the callees are, by their artefacts and those of
+    the unread functions reached only through them by power of two, then by how
+    many unread functions only they lead to, then by how many they lead to, then
+    by size, then by address; those put to another analyst already stand last.
+    Beside other functions at most four are listed: in free places and in those of
+    functions on no path with no artefact, else in two, taken from the functions
+    that hold the least, and never while a function left without a reason for it
+    holds more than one of them. One with no artefact that only leads to code
+    something else leads to as well is listed where nothing else is. The question
+    says how many heads there are, what orders them, and where code takes a head's
+    address.
   - *The rank.* First the functions on the path from a start down to a
     routine read: the analyst read what lies below each, so its code is a
     gap in a chain it followed. Then what the run already ties to the
