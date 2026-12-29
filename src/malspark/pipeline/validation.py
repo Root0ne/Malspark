@@ -12587,7 +12587,8 @@ def wrong_entry_citations(
     cited entry known not to be the whole answer silences the question. So does a
     sentence that denies the value it names (``unread_denials.denies_value``): the
     entry it cites cannot hold it. A path the cited entry's code joins from its
-    parts is held for this question (:func:`_joined_in`).
+    parts is held for this question (:func:`_joined_in`), and so is a value that closes a
+    path or a run the entry writes (:func:`_closes_a_held_text`).
 
     ``prose`` names the fields that are running text, read sentence by
     sentence under the brackets each sentence carries. Every other string is
@@ -12623,7 +12624,7 @@ def wrong_entry_citations(
             return
         if any(entries.holds(entry_id, value, fields=True, as_bytes=True) for entry_id in known):
             return
-        if _joined_in(entries, known, value):
+        if _joined_in(entries, known, value) or _closes_a_held_text(entries, known, value):
             return
         if any(entry_id in entries.partial for entry_id in known):
             # A cited entry that is not the whole answer may hold it in the
@@ -14885,6 +14886,86 @@ def _an_argument_at(text: str, at: int) -> bool:
     return False
 
 
+# The least characters of a value read as the end of a path its entry writes.
+_PATH_END_FLOOR = 5
+# What closes the text a path stands in: white space, a quote mark, a mark no name goes on
+# behind, or the escape a JSON text writes for one of them.
+_PATH_CLOSES_RE = re.compile(r"\Z|[\s\"'`,;)\]}|<>]|\\+[\"nrt]")
+# A path's last separator with a step before it, and the name up to the value: "Work\\",
+# "files/report.txt". None behind "//" or a leading "\\\\": what follows is a host.
+_PATH_BEFORE_RE = re.compile(r"[^\s\\/\"'`<>|]:?(?P<mark>\\+|/)(?P<name>[^\s\\/\"'`<>|:]*)\Z")
+_PATH_BEFORE_ROOM = 300
+
+
+def _closes_a_path(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` is the last step of a path ``text`` writes, or the last
+    extension of the file it names, with nothing of the path behind it."""
+    if _PATH_CLOSES_RE.match(text, end) is None:
+        return False
+    before = _PATH_BEFORE_RE.search(text[max(start - _PATH_BEFORE_ROOM, 0) : start])
+    if before is None or before["mark"] == "/" and text.endswith("://", 0, start):
+        return False
+    name = before["name"]
+    if not name:
+        # In a JSON text one backslash and a letter are an escape, no separator.
+        return before["mark"] == "/" or len(before["mark"]) > 1 or not _a_json_document(text)
+    # The extension with its dot or without it, behind a name of its own.
+    return text[start] == "." or (name.endswith(".") and len(name) > 1)
+
+
+def _written_with_more_backslashes(path: str, text: str) -> bool:
+    """Whether ``text`` writes ``path`` whole, or as the end of a longer one, with each of its
+    backslashes escaped however often: a command line recorded inside quotes of its own."""
+    wanted, read = (re.sub(r"\\+", r"\\", said) for said in (path, text))
+    start = read.find(wanted)
+    while start != -1:
+        before = read[start - 1 : start] if start else ""
+        if not (before.isalnum() or before in ("_", "-", ".")) and _PATH_CLOSES_RE.match(
+            read, start + len(wanted)
+        ):
+            return True
+        start = read.find(wanted, start + 1)
+    return False
+
+
+def _closes_a_held_text(entries: EntryTexts, refs: Iterable[str], value: str) -> bool:
+    """Whether one of ``refs`` holds ``value`` at the end of a longer text it writes: as the last
+    step of a path or the last extension of its file (:func:`_closes_a_path`), as a path
+    whose backslashes are escaped once more there, or as the whole of a run the escapes
+    beside it hide (:func:`_run_shown`).
+
+    A value of at least :data:`_PATH_END_FLOOR` characters, an extension with no further dot in
+    it; read without the echo of the entry's own call. For the questions about a cited value
+    alone: no published value is held by it.
+    """
+    said = value.strip().lower()
+    if len(said) < _PATH_END_FLOOR:
+        return False
+    extension = "." not in said[1:] and not any(mark in said for mark in "\\/ ")
+    # What bounds the value there ends a run of letters and digits: one lookup for the value,
+    # not a reading of each cited entry. A cited sandbox item is in no lookup.
+    could = entries.may_hold(said)
+    for ref in refs:
+        if ref not in could and ref in entries.texts:
+            continue
+        for _whole, text in entries.echo_free_parts(ref):
+            lowered = (text or "").lower()
+            if "\\" in said.strip("\\") and _written_with_more_backslashes(said, lowered):
+                return True
+            for form in written_forms(said):
+                start = lowered.find(form)
+                while start != -1:
+                    if _closes_a_path(lowered, start, start + len(form)) and (
+                        extension or lowered[start - 1] in "\\/"
+                    ):
+                        return True
+                    start = lowered.find(form, start + 1)
+        shown = _run_shown(entries, ref, value)
+        if shown is not None and shown[0].lower() == said:
+            return True
+    return False
+
+
 def _joined_in(entries: EntryTexts, refs: Iterable[str], path: str) -> bool:
     """Whether the code of one of ``refs`` holds ``path`` as the parts it joins
     (``RegOpenKey(root, "Software\\\\X")``, then the value's name).
@@ -14985,7 +15066,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
     handle where that stands before the rest of the path on the same line of
     the entry, with no other hive's spelling between (:func:`_hive_before`). A path
     one cited entry's code joins from its parts is held too, for this question
-    alone (:func:`_joined_in`).
+    alone (:func:`_joined_in`), and so is a value that closes a path or a run a cited
+    entry writes (:func:`_closes_a_held_text`).
 
     Held by one, the row stands. What none holds is one of two:
 
@@ -15251,6 +15333,7 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         _literal_held(span, among, numbers)
                         or _numbers_held(span, after_a_word.get(span, ()), among)
                         or _joined_in(entries, cited, span)
+                        or _closes_a_held_text(entries, cited, span)
                     ):
                         part_held = part_held or _tells(span, after_a_word.get(span, ()))
                         continue
@@ -15260,7 +15343,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         part
                         for part in joined
                         if not (
-                            _literal_held(part, among, numbers) or _joined_in(entries, cited, part)
+                            _literal_held(part, among, numbers)
+                            or _joined_in(entries, cited, part)
+                            or _closes_a_held_text(entries, cited, part)
                         )
                     ]
                     if len(lacking) < len(joined):

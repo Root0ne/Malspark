@@ -447,12 +447,63 @@ def _lacks(head: str | None, verb: str | None, as_text: bool) -> bool:
     return as_text or bool(head and _LISTS.fullmatch(head))
 
 
+# Words that turn a denial round, take something out of it or hand it to somebody else.
+_NOT_PLAIN = re.compile(
+    r"\b(?:that|which|who|if|whether|when|until|except|excluding|other than|besides|apart|only|but"
+    r"|save|unless|although|though|while|because|says?|said|claims?|claimed|states?|stated"
+    rf"|reports? (?:that|says?)|according)\b|[:;?]|{_OTHER_QUOTED}",
+    re.IGNORECASE,
+)
+_NO_COMMA = r"[^,;:]"
+# Three whole sentences that deny the value with more words than the forms above take: "none of
+# the seven rows names a process in the tree (the file and the A children)", "it is a string, and
+# no flow to A was observed", "the import table is limited to B, with no library and no A import".
+_ROWS_NAME_NONE = re.compile(
+    rf"{_HEAD}(?:in {_NO_COMMA}{{1,80}}, )?none of the (?:[\w-]+ ){{0,3}}"
+    r"(?:rows|entries|records|lines) (?:names?|lists?|shows?|mentions?|holds?) "
+    rf"(?P<said>{_NO_COMMA}+)",
+    re.IGNORECASE,
+)
+_NO_TRAFFIC = re.compile(
+    r"(?P<said>.*), and no (?:flow|connection|request|query|traffic|lookup)s? (?:to|for) ",
+    re.IGNORECASE,
+)
+_NONE_OBSERVED = re.compile(
+    r" (?:was|were) (?:observed|recorded|seen|captured)"
+    rf"(?: in (?:either|any|the|both|this|each) [\w-]+(?: [\w-]+)?)?{_TAIL}",
+    re.IGNORECASE,
+)
+_IMPORT_TABLE = re.compile(
+    rf"{_HEAD}(?:(?:the|its) (?:[\w'’]+ ){{0,2}})?import table (?P<said>.*?)"
+    r",? with (?:no (?:[\w-]+ ){0,2}(?:library|libraries|import|imports|dll)(?:,| and| or) )?no ",
+    re.IGNORECASE,
+)
+_TELLS_MORE = re.compile(r"\b(?:is|are|was|were|has|had|have|did|does|do)\b", re.IGNORECASE)
+_NO_IMPORT = re.compile(rf"(?: (?:run-?time|delay|dynamic|static))?(?: imports?)?{_TAIL}", re.I)
+
+
+def _denied_as_a_whole(before: str, after: str) -> bool:
+    """Whether the sentence around the value is one of the three written out above."""
+    if rows := _ROWS_NAME_NONE.fullmatch(before):
+        clause = re.split(r"[,;:.]", after, maxsplit=1)[0]
+        # "shows A was dropped" denies what became of A.
+        told = _NOT_PLAIN.search(rows["said"] + clause) or _TELLS_MORE.search(clause)
+        return told is None
+    if _NONE_OBSERVED.match(after):
+        traffic = _NO_TRAFFIC.fullmatch(before)
+    else:
+        traffic = _IMPORT_TABLE.fullmatch(before) if _NO_IMPORT.match(after) else None
+    return traffic is not None and _NOT_PLAIN.search(traffic["said"]) is None
+
+
 def _denied_at(sentence: str, at: int, option: bool, file: bool) -> bool:
     """Whether ``sentence`` is a closed denial of the value marked at ``at``, from its first
     word to its last (:data:`_OPENS`, :data:`_HOLDING`, :data:`_ABOUT_IT`; :data:`_END`).
     ``option`` says that the value is written as a program's option is, ``file`` as a file's
     name."""
     before, after = sentence[:at], sentence[at + len(_NAMED_HERE) :]
+    if _denied_as_a_whole(before, after):
+        return True
     begin = max(0, at - _DENIAL_REACH)
     if begin:
         # From the first whole word within reach.
