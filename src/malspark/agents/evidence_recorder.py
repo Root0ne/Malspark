@@ -35,10 +35,13 @@ from malspark.agents.mcp_client import structured_content_of
 from malspark.agents.null_arguments import (
     NO_NULLS,
     CallNulls,
+    as_written,
     current_call_nulls,
+    current_call_repairs,
     not_sent_notice,
     noting_class,
     nulls_of_call,
+    repaired_notice,
     rules_of,
     take_call_nulls,
 )
@@ -565,11 +568,23 @@ class EvidenceRecorder:
         ``args_nulls_dropped`` or ``args_nulls_withheld``; ``args`` are the
         call's arguments as validated, a withheld field never sent and
         recorded as its default. A call that named an argument its tool does
-        not take keeps the arguments as the model wrote them on ``args_raw``.
+        not take keeps the arguments as the model wrote them on ``args_raw``,
+        and so does one an argument of which the platform repaired
+        (``agents.null_arguments.Repair``), whose ``args`` are the ones sent.
         """
         if repeated_of:
             repeated_of = self.holder_of(repeated_of)
         nulls = current_call_nulls(self)
+        # Only those of this entry's own arguments: a call may file others.
+        repairs = [
+            r
+            for r in current_call_repairs(self)
+            if args and args.get(r.argument) in (r.given, r.sent)
+        ]
+        if repairs:
+            args = {**(args or {}), **{r.argument: r.sent for r in repairs}}
+            if args_raw is None:
+                args_raw = nulls.written or as_written(nulls.given)
         entry_id, seq = self.counter.next_id()
         if guard_answer:
             repeated_of = entry_id
@@ -590,7 +605,7 @@ class EvidenceRecorder:
             repeated_of=repeated_of,
             ran=ran,
             remediation=remediation,
-            args_repaired=args_repaired,
+            args_repaired=args_repaired or bool(repairs),
             args_raw=args_raw if args_raw is not None else nulls.written,
             args_nulls_dropped=nulls.dropped,
             args_nulls_withheld=nulls.withheld,
@@ -1590,7 +1605,11 @@ class RepeatGuard:
 
 
 def _digest(text: str) -> str:
-    return hashlib.sha256(str(text or "").encode("utf-8", "replace")).hexdigest()
+    """What two answers are compared by: their text, but for a count of calls the platform adds."""
+    from malspark.providers.server_guard import without_the_count
+
+    said = without_the_count(str(text or ""))
+    return hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()
 
 
 # A structured answer's fields that explain an outcome: a reason, an error or
@@ -3303,7 +3322,12 @@ def _record_tool(
 
     def _was_repaired(kwargs: dict[str, Any]) -> str | None:
         """The arguments as the model wrote them, when this call was closed off."""
-        return repairs.take(name, kwargs) if repairs is not None else None
+        if repairs is None:
+            return None
+        # Known by the arguments as they were closed off, before a number
+        # among them was read without its quotes.
+        given = {r.argument: r.given for r in current_call_nulls(recorder).repaired}
+        return repairs.take(name, {**kwargs, **given})
 
     def _read_again(
         kwargs: dict[str, Any],
@@ -3729,12 +3753,15 @@ def _record_tool(
         return True
 
     def _with_what_was_not_sent(answer: str, nulls: CallNulls) -> str:
-        """``answer``, and under it the arguments of the call that were not sent.
+        """``answer``, and under it the call's arguments that were repaired or not sent.
 
         On every answer, one served from an entry included: whichever it is, it
-        answers the call without them. Nothing under an empty one, which says
+        answers the call as it was sent. Nothing under an empty one, which says
         that not even a line fits.
         """
+        repaired = repaired_notice(current_call_repairs(recorder))
+        if repaired and answer:
+            answer = f"{answer}{_charged(repaired)}"
         if not nulls.unsent or not answer:
             return answer
         return f"{answer}{_charged(not_sent_notice(name, nulls.unsent, accepted))}"

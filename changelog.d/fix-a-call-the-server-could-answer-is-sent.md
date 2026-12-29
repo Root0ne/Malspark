@@ -1,0 +1,5 @@
+### Fixed
+
+- **A heavy call no longer rests a server that is up.** When a call to a tool server runs out of its time, the server is asked once whether it is there (Ghidra's REST server for its tool list, an MCP server by a `ping`). One that answers is not rested for that call, and the calls after it are sent; one that does not answer is counted as before. The answer of the call says that the server is up, how many calls of the tool in a row ended so, which longer time may be asked for, and that a smaller part can be read where the tools allow it.
+- **A call that names the job's own sample by another of its names is sent.** On a server that jobs share, a program named by the sample's digest, the name it was submitted under or the platform's copy of it is read as the program this job opened from it, instead of being refused. Another job's program stays refused.
+- **A number written inside quotes of its own is read as that number** where the tool's schema takes one. The answer names each argument repaired this way, and the ledger entry holds the call as it was sent and as the model wrote it. An argument that takes text alone keeps its quotes.

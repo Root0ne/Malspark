@@ -30,9 +30,11 @@ from malspark.core.logger import logger
 from malspark.providers.server_guard import (
     CALL_TIMEOUT_GRACE_SECONDS,
     CLIENT_METADATA_KEY,
+    LOOK_SECONDS,
     NO_LONGER_TIME,
     client_token,
     transport_failure,
+    unfinished_said,
 )
 from malspark.tools.errors import SERVER_WORDS_LIMIT
 
@@ -51,11 +53,15 @@ TRUNCATION_MARKER = "\n\n[OUTPUT TRUNCATED]"
 # How long a request is waited for when its call states no time of its own.
 REQUEST_WAIT_SECONDS = 60.0
 
-# Of that wait, the last part, in which a call given a longer time asks the
-# server for its listing: only a server that answers that is waited for past
-# the ordinary wait, so one that answers nothing costs a call what it costs
-# any other.
-LIVENESS_SECONDS = 10.0
+# How long the server is given to answer a request for its listing. A call
+# given a longer time asks for it in the last part of the ordinary wait, and
+# only a server that answers is waited for past it; a call whose time is over
+# asks once more, and only a server that does not answer is held to have
+# failed it.
+LIVENESS_SECONDS = LOOK_SECONDS
+
+# The path of that listing.
+LISTING_PATH = "/mcp/schema"
 
 # What such a server's failure says beside the time waited: this call's one look,
 # since an earlier one, or one another call made, may have been answered.
@@ -218,12 +224,24 @@ def no_program_as_error(text: str, tool: str) -> str:
     return text
 
 
-def _not_in_time(exc: httpx.ReadTimeout, waited: float, asked: CallTime | None) -> str:
-    """What a call whose answer did not come in time is told: the time waited, and what to ask."""
-    said = f"{type(exc).__name__}: no answer in {waited:.{0 if waited >= 10 else 1}f} s"
-    if str(exc) == _LOOK_UNANSWERED:
+def _not_in_time(
+    exc: httpx.ReadTimeout, waited: float, asked: CallTime | None, ran_out: int | None = None
+) -> str:
+    """What a call whose answer did not come in time is told: the time waited, and what to ask.
+
+    ``ran_out`` is what the look after it found: how many calls of the tool in
+    a row ended so on a server that is up, 0 for one that did not answer the
+    look, ``None`` where none was made.
+    """
+    seconds = f"{waited:.{0 if waited >= 10 else 1}f} s"
+    said = f"{type(exc).__name__}: no answer in {seconds}"
+    if ran_out == 0 or str(exc) == _LOOK_UNANSWERED:
         return f"{said}; {_LOOK_UNANSWERED}."
-    return f"{said}. {asked.advice() if asked is not None else NO_LONGER_TIME}"
+    longer = asked.advice() if asked is not None else NO_LONGER_TIME
+    if ran_out:
+        said = f"{type(exc).__name__}: this call was not finished in {seconds}"
+        return f"{said}; {unfinished_said(ran_out)} {longer}"
+    return f"{said}. {longer}"
 
 
 class GhidraHTTPClient:
@@ -451,6 +469,7 @@ class GhidraHTTPClient:
         on_failure: Any = None,
         asked: CallTime | None = None,
         on_life: Callable[[], None] | None = None,
+        still_there: Callable[[], Awaitable[int]] | None = None,
     ) -> str:
         """One request, as the answer a model reads; ``on_failure`` hears of a transport failure.
 
@@ -458,6 +477,10 @@ class GhidraHTTPClient:
         wait than the ordinary one is held by :meth:`_while_it_answers`, which
         tells ``on_life`` each time the server is seen to answer, and an
         answer that did not come in time says what may be asked for.
+        ``still_there`` is asked once when the call's time is over, where no
+        look has just gone unanswered, and gives the count :func:`_not_in_time`
+        reads: a server that answers it did not fail the call, and
+        ``on_failure`` hears nothing.
         """
         client = await self._get_http()
         wait = asked.wait() if asked is not None else 0.0
@@ -489,7 +512,15 @@ class GhidraHTTPClient:
                 detail=" ".join(exc.response.text.split())[:SERVER_WORDS_LIMIT],
             )
         except httpx.RequestError as exc:
-            if on_failure is not None:
+            waited = time.monotonic() - began
+            ran_out: int | None = None
+            if (
+                still_there is not None
+                and isinstance(exc, httpx.ReadTimeout)
+                and str(exc) != _LOOK_UNANSWERED
+            ):
+                ran_out = await still_there()
+            if on_failure is not None and not ran_out:
                 on_failure(exc)
             # An answer that did not come in time, or a pool with no connection
             # free, says nothing of whether the server is there; no connection does.
@@ -497,7 +528,7 @@ class GhidraHTTPClient:
                 self._not_heard(began)
             fields = {"type": type(exc).__name__, "path": path}
             if isinstance(exc, httpx.ReadTimeout):
-                fields["detail"] = _not_in_time(exc, time.monotonic() - began, asked)
+                fields["detail"] = _not_in_time(exc, waited, asked, ran_out)
             return tool_error_marker("request_failed", tool, **fields)
 
     async def _while_it_answers(
@@ -529,7 +560,7 @@ class GhidraHTTPClient:
                     return task.result()
                 if wait <= time.monotonic() - began:
                     break
-                answers = await self._answers()
+                answers = await self._look()
                 if not answers:
                     # Refused at once or not, the request has its whole ordinary wait.
                     await asyncio.wait({task}, timeout=max(0.0, stretch - time.monotonic()))
@@ -545,13 +576,19 @@ class GhidraHTTPClient:
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
 
+    async def _look(self) -> bool:
+        """:meth:`_answers`, one at a time for all of the job's calls to this server."""
+        return await (
+            self._answers() if self._guard is None else self._guard.answers_now(self._answers)
+        )
+
     async def _answers(self) -> bool:
         """Whether the server answers a request for its listing, with any status, right now."""
         client = await self._get_http()
         began = time.monotonic()
         try:
             async with asyncio.timeout(LIVENESS_SECONDS):
-                await client.get(f"{self.base_url}/mcp/schema")
+                await client.get(f"{self.base_url}{LISTING_PATH}")
         except (httpx.HTTPError, TimeoutError):
             self._not_heard(began)
             return False
@@ -574,8 +611,10 @@ class GhidraHTTPClient:
 
         A server that answered, even with its own error status, is up; a
         request that never got an answer counts toward the rest, as it does
-        for every other tool server. A sent call its caller's budget cut off
-        counts as one the server did not answer, unless the tool is
+        for every other tool server, unless the server answers a request for
+        its listing when the call's time is over (:meth:`_look`): then it is
+        up, and that ends a rest as any answer does. A sent call its caller's
+        budget cut off counts as one the server did not answer, unless the tool is
         long-running (it has no clock of its own, so its caller stopping is no
         verdict on the server); one cancelled while it queued for a slot was
         never sent and is nothing. A trial after a rest that is still at work
@@ -587,6 +626,13 @@ class GhidraHTTPClient:
             return str(refused)
         sent = False
         settled = False
+        ran_out = 0
+
+        async def still_there() -> int:
+            nonlocal ran_out
+            if await self._look():
+                ran_out = guard.ran_out(tool)
+            return ran_out
 
         def failed(exc: BaseException) -> None:
             nonlocal settled
@@ -619,6 +665,7 @@ class GhidraHTTPClient:
                     on_failure=failed,
                     asked=asked,
                     on_life=lives,
+                    still_there=still_there,
                 )
                 if not settled:
                     guard.answered()
@@ -635,6 +682,9 @@ class GhidraHTTPClient:
                 else:
                     guard.abandoned(trial=trial)
             raise
+        finally:
+            if sent and not ran_out:
+                guard.ended(tool)
 
     async def _call_endpoint(
         self,

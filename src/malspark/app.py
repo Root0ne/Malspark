@@ -1255,6 +1255,20 @@ class MalsparkApp:
 
         return result
 
+    def _name_the_sample(
+        self, file_hash: str, file_name: str | None, sample_path: str | None
+    ) -> None:
+        """Tell the job's note of opened programs what its sample is called."""
+        from malspark.analysis.sample_integrity import sample_fingerprints
+
+        def others() -> list[str]:
+            read = sample_fingerprints(sample_path, file_hash)
+            return [str(read[key]) for key in ("md5", "sha1") if read.get(key)]
+
+        self.container.sample_notes.name_the_sample(
+            (file_hash, file_name), job=self.container.job_key(), digests=others
+        )
+
     async def _run_the_pipeline(
         self,
         start: float,
@@ -1295,6 +1309,7 @@ class MalsparkApp:
         self.container.detonator = self.detonate_further
         self.container.sample_path = sample_path
         self.container.sample_sha256 = file_hash
+        self._name_the_sample(file_hash, file_name, sample_path)
         self.container.server_sample_paths = dict(server_sample_paths or {})
         self.container.static_sample_paths = {
             **({"": static_sample_path} if static_sample_path else {}),

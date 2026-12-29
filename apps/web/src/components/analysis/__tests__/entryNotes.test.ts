@@ -74,6 +74,16 @@ describe("what a row says about how its answer was kept", () => {
     expect(entryNotes(entry({ args_raw: null }))).toEqual([]);
   });
 
+  it("says an argument read as another value was repaired, and not that it arrived cut off", () => {
+    const said = [
+      "An argument of this call was repaired; the arguments are also kept as the model wrote them.",
+    ];
+    const quoted = JSON.stringify({ rva: '"0x10"' });
+    expect(entryNotes(entry({ args_raw: quoted, args_repaired: true }))).toEqual(said);
+    const bounded = '{"rva": "\\"0x10\\"", "steps": "aaa [812 more characters]';
+    expect(entryNotes(entry({ args_raw: bounded, args_repaired: true }))).toEqual(said);
+  });
+
   it("says whether a repeated call ran again, and a call filed with no tool run", () => {
     expect(entryNotes(entry({ repeated_of: "ev_0003", ran: true }))).toEqual([
       "Ran again; the earlier identical call ev_0003 holds the same answer.",
