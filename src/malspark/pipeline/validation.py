@@ -14928,6 +14928,23 @@ def _written_with_more_backslashes(path: str, text: str) -> bool:
     return False
 
 
+# A number as the last step or the extension of a path writes it: with its sign or dot, and with
+# the points of a version.
+_NUMBER_OF_A_PATH_RE = re.compile(r"[+\-.]?(?:0x[0-9a-f]+|\d[\d.,]*)")
+
+
+def _given_to_the_call(entries: EntryTexts, ref: str, said: str) -> bool:
+    """Whether an argument of the call that ``ref`` answers writes ``said``, its backslashes
+    escaped however often."""
+    arguments = entries._answer_arguments(str(ref).strip().lower())
+    if not arguments:
+        return False
+    wanted = re.sub(r"\\+", r"\\", said)
+    return any(
+        wanted in re.sub(r"\\+", r"\\", given.lower()) for given in _string_leaves(arguments)
+    )
+
+
 def _closes_a_held_text(entries: EntryTexts, refs: Iterable[str], value: str) -> bool:
     """Whether one of ``refs`` holds ``value`` at the end of a longer text it writes: as the last
     step of a path or the last extension of its file (:func:`_closes_a_path`), as a path
@@ -14935,11 +14952,14 @@ def _closes_a_held_text(entries: EntryTexts, refs: Iterable[str], value: str) ->
     beside it hide (:func:`_run_shown`).
 
     A value of at least :data:`_PATH_END_FLOOR` characters, an extension with no further dot in
-    it; read without the echo of the entry's own call. For the questions about a cited value
-    alone: no published value is held by it.
+    it; read without the echo of the entry's own call. A number alone is none: the last step
+    of a path that is written with its digits states no number. Nor is a value the entry's
+    call gave (:func:`_given_to_the_call`): an answer in words or an error repeats it in a
+    spelling the echo is not known by. For the questions about a cited value alone: no
+    published value is held by it.
     """
     said = value.strip().lower()
-    if len(said) < _PATH_END_FLOOR:
+    if len(said) < _PATH_END_FLOOR or _NUMBER_OF_A_PATH_RE.fullmatch(said):
         return False
     extension = "." not in said[1:] and not any(mark in said for mark in "\\/ ")
     # What bounds the value there ends a run of letters and digits: one lookup for the value,
@@ -14947,6 +14967,8 @@ def _closes_a_held_text(entries: EntryTexts, refs: Iterable[str], value: str) ->
     could = entries.may_hold(said)
     for ref in refs:
         if ref not in could and ref in entries.texts:
+            continue
+        if _given_to_the_call(entries, ref, said):
             continue
         for _whole, text in entries.echo_free_parts(ref):
             lowered = (text or "").lower()
