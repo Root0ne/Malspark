@@ -1521,8 +1521,10 @@ def function_index(path: str, address: str = "", carved_path: str = "") -> dict[
     tried first as a virtual address, then as an offset. ``row`` then holds the
     row of the function that starts at it or holds it, ``address_read`` which
     reading answered and whether the address is the start or inside, and
-    ``callers`` and ``callees`` its neighbours; an address no function starts
-    at or holds is a ``no:`` sentence. Nothing is run. The triage pack builds its
+    ``callers`` and ``callees`` its neighbours, and ``plain_strings``,
+    ``decoded_strings`` and ``text_tables`` the texts it refers to, where it
+    refers to any; an address no function starts at or holds is a ``no:``
+    sentence. Nothing is run. The triage pack builds its
     index with capa; the run-state block names that entry and says whether its
     output was kept.
     """

@@ -1,10 +1,11 @@
-"""Which analyst claims in force the report's body does not name the code of.
+"""The analyst claims in force, and which of them the report's body does not name the code of.
 
 The report models write the body from bundles that carry the analysts' claims,
 and a claim they leave out, or a clause of one, is otherwise gone without a
-trace. After the body is composed this check reads it once, claim by claim, and
-the report prints every claim whose code the body does not name in a section of
-its own, with the names it lacks. Nothing is decided about the claim; what the
+trace. After the body is composed the report keeps every claim in force
+(:func:`record_claims`) and the evidence bundle prints each whole. This check
+reads the body once, claim by claim, and the list says of every claim whose
+code the body does not name which names it lacks. Nothing is decided about the claim; what the
 check states is a fact about the two texts: the body never names these.
 
 The rule, stated in the report beside the list:
@@ -44,12 +45,13 @@ own words and is not a discussion of it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from malspark.reporting.models import ClaimNotDiscussed, MalwareReport
+from malspark.reporting.models import ClaimInForceRow, ClaimNotDiscussed, MalwareReport
+from malspark.schemas.isr_models import carried_beside_number, objections_name
 
 # The report fields the report models write, in the order a reader meets them.
 BODY_FIELDS = (
@@ -69,6 +71,15 @@ COVERAGE_RULE = (
     "more) or API-style names; each row lists the names the body lacks. A claim "
     "that names none of these is listed when the body carries half or fewer of its words of "
     "five letters or more."
+)
+
+# The same rule, as the list of every claim in force states it.
+DISCUSSED_RULE = (
+    "A claim counts as not discussed when the body does not name it by its label and does "
+    "not name one or more of its code locations (function names of four hex digits or "
+    "more) or API-style names; its row then gives the names the body lacks. A claim "
+    "that names none of these counts as not discussed when the body carries half or fewer "
+    "of its words of five letters or more."
 )
 
 # Code locations: a function, label or datum name, or an address, by its
@@ -102,7 +113,7 @@ class ClaimInForce:
     carried_since_round: int | None = None
     # The later wording it stands beside (``ClaimEvidence.carried_beside``), or ``""``.
     carried_beside: str = ""
-    # The lines that contested it and were not answered (``ClaimEvidence.carried_contested_by``).
+    # The lines of the debate that name it (``ClaimEvidence.carried_contested_by``).
     carried_contested_by: tuple[str, ...] = ()
     # The technique ids the claim's block listed, in its order, each once.
     technique_ids: tuple[str, ...] = ()
@@ -337,8 +348,121 @@ def claims_not_discussed(
     return [row for row in rows if row is not None]
 
 
+def record_claims(report: MalwareReport, isr_reports: Mapping[str, Any] | None) -> None:
+    """Put on ``report`` every claim in force, and those its body does not discuss."""
+    body = _Body.of(body_text(report))
+    claims = claims_in_force(isr_reports)
+    rows = [coverage_of(claim, body) for claim in claims]
+    report.claims_not_discussed = [row for row in rows if row is not None]
+    report.claims_in_force = [_in_force_row(claim) for claim in claims]
+
+
+def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
+    return ClaimInForceRow(
+        agent=claim.agent,
+        claim_number=claim.number,
+        claim=claim.claim,
+        evidence_ref=claim.evidence_ref,
+        confidence=claim.confidence,
+        added_by_retry_in_round=claim.added_by_retry_in_round,
+        carried_since_round=claim.carried_since_round,
+        carried_beside=claim.carried_beside,
+        carried_contested_by=list(claim.carried_contested_by),
+        limit_rulings=list(claim.limit_rulings),
+        technique_ids=list(claim.technique_ids),
+        unverified_technique_ids=list(claim.unverified_technique_ids),
+        absence_kept_technique_ids=list(claim.absence_kept_technique_ids),
+    )
+
+
+def earlier_wordings(claims: Sequence[Any]) -> dict[tuple[str, int], int]:
+    """The claims that are an earlier wording of one beside them: ``{(analyst, number): later}``.
+
+    Read off ``carried_beside``, for rows and claims alike. ``later`` is the number of the
+    claim that holds the later wording in the same analyst's answer; a mark naming no claim
+    of the answer, or the claim itself, makes no earlier wording, so the claim is shown as
+    any other. A later wording that has one of its own is followed to the last of them.
+    """
+    held = {(str(c.agent), claim_number(c)): c for c in claims}
+    named = {
+        (agent, number): later
+        for (agent, number), c in held.items()
+        if (later := carried_beside_number(c.carried_beside)) is not None
+        and later != number
+        and (agent, later) in held
+    }
+    # Each claim's last wording, or ``None`` in a circle of marks, which has none: its claims
+    # are shown. Every claim is followed once.
+    last: dict[tuple[str, int], int | None] = {}
+    for start in named:
+        agent, passed, at = start[0], dict.fromkeys([start]), start
+        while at in named and at not in last:
+            at = (agent, named[at])
+            if at in passed:
+                break
+            passed[at] = None
+        found = last[at] if at in last else None if at in named else at[1]
+        last.update((key, found) for key in passed if key in named)
+    return {key: number for key, number in last.items() if number is not None}
+
+
+def objection_mark(claim: Any, reason: Callable[[str, str], str] | None = None) -> str:
+    """The short mark of a claim an objection of the debate names, or ``""``; for claims and
+    rows alike.
+
+    The lines that name it and that the mediator upheld at the round limit, each once, else the
+    lines that contested it. The mediator's ruling is the last word on a claim: one that upheld
+    no line naming it leaves no mark, whatever contested the claim before. The mark says that a
+    line names the claim and never which side the claim is on: a line names the claims on both
+    of its sides (``limit_rulings.ruling_note``), and no field of the record tells them apart.
+    ``reason`` writes what follows an upheld line, given the line and the ruling's reason;
+    without it the reason is left to the note that stands beside the claim's evidence.
+    """
+    ruled = _rulings_read(claim)
+    if ruled:
+        upheld = {line: why for line, held, why in reversed(ruled) if held}
+        return "; ".join(
+            f"objection {line}, which the mediator upheld, names it"
+            + (reason(line, upheld[line]) if reason is not None else "")
+            for line in dict.fromkeys(line for line, held, _why in ruled if held)
+        )
+    lines = claim.carried_contested_by
+    return objections_name(lines) if lines else ""
+
+
+def named_by_an_objection(claim: Any) -> bool:
+    """Whether a blocking line of the debate names the claim, whatever was ruled on it."""
+    return bool(claim.carried_contested_by or _rulings_read(claim))
+
+
+def _rulings_read(claim: Any) -> list[tuple[str, bool, str]]:
+    from malspark.pipeline.limit_rulings import ruling_read
+
+    return [read for note in claim.limit_rulings if (read := ruling_read(note)) is not None]
+
+
+def claim_number(claim: Any) -> int:
+    """A claim's number in its answer, of a :class:`ClaimInForce` or a stored row."""
+    return int(claim.number if isinstance(claim, ClaimInForce) else claim.claim_number)
+
+
+def undiscussed_counted(report: Any) -> int:
+    """How many of the claims the body does not discuss the bundle counts without printing.
+
+    The earlier wordings among them, whose later one it prints; in a report stored before it
+    kept every claim in force, the ones :func:`counted_not_printed` names.
+    """
+    rows = list(getattr(report, "claims_not_discussed", None) or [])
+    held = list(getattr(report, "claims_in_force", None) or [])
+    if not held:
+        return sum(map(counted_not_printed, rows))
+    earlier = earlier_wordings(held)
+    return sum((str(row.agent), row.claim_number) in earlier for row in rows)
+
+
 def counted_not_printed(row: Any) -> bool:
-    """Whether the bundle counts an undiscussed claim without printing it.
+    """Whether the list of undiscussed claims counts one without printing it, in a report
+    that holds that list alone (``claims_in_force`` empty).
 
     One a revision carried forward unwritten is counted for its analyst. One a
     further turn left as it was (round 0) is printed: no revision passed over it.

@@ -122,7 +122,7 @@ def test_every_sandbox_report_tool_is_declared(declared: ToolDeclarations) -> No
 
 
 def test_every_step_the_triage_pack_records_is_declared(declared: ToolDeclarations) -> None:
-    from malspark.analysis import sandbox_sections
+    from malspark.analysis import extracted_items, sandbox_sections
     from malspark.analysis.anti_analysis import SCAN_TOOL as ANTI_ANALYSIS_TOOL
     from malspark.core.pack_steps import default_steps
     from malspark.pipeline import sandbox_status
@@ -155,6 +155,7 @@ def test_every_step_the_triage_pack_records_is_declared(declared: ToolDeclaratio
         "sandbox_channels",
         sandbox_status.STATUS_TOOL,
         sandbox_sections.SECTIONS_TOOL,
+        extracted_items.TOOL,
         crypto_constants.TOOL,
         ANTI_ANALYSIS_TOOL,
         artefact_index.TOOL,
@@ -291,7 +292,10 @@ def test_the_stored_run_tools_land_where_the_tables_put_them(declared: ToolDecla
 # The built-in tools shipped after the name tables were kept as they were
 # (``reporting.legacy_tool_names``): no entry of one was stored without a
 # source, so none has a name reading, and its declared kind alone draws it.
-SHIPPED_AFTER_THE_NAME_TABLES = {"behaviour_code_links": "_behaviour_code"}
+SHIPPED_AFTER_THE_NAME_TABLES = {
+    "behaviour_code_links": "_behaviour_code",
+    "sandbox_extracted": "_sandbox_extracted",
+}
 
 
 def test_the_section_builders_are_drawn_by_kind(declared: ToolDeclarations) -> None:

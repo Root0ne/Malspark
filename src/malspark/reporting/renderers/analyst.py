@@ -51,6 +51,7 @@ from malspark.reporting.detection_signatures import (
     not_drafted_sentence,
     rule_standing,
 )
+from malspark.reporting.extracted_record import table_rows
 from malspark.reporting.judge_reasons import judge_reasons_shown, reason_marks
 from malspark.reporting.ledger_projection import ACTED_ON_BY_THE_SAMPLE
 from malspark.reporting.models import (
@@ -60,6 +61,7 @@ from malspark.reporting.models import (
     NetworkDomain,
     NetworkIP,
     NetworkURL,
+    TechnicalAnalysis,
     TechnicalSubsection,
     outcome_words,
 )
@@ -68,8 +70,11 @@ from malspark.reporting.renderers.layout import BUNDLE_HTML, BUNDLE_JSON
 from malspark.reporting.renderers.markdown import (
     _EV_RE,
     _NETWORK_KINDS,
+    _NOTE_LIMIT,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    EXTRACTED_NOTE,
+    EXTRACTED_TITLE,
     NO_ACTION_RECOMMENDED,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
@@ -82,6 +87,8 @@ from malspark.reporting.renderers.markdown import (
     _encrypts_files,
     _endpoint,
     _escape_block,
+    _extracted_rows,
+    _extracted_unread,
     _fenced,
     _finding_text,
     _header_facts,
@@ -175,7 +182,7 @@ _VALUE = re.compile(
 # The recorders of an indicator row that only observed it (``ConsolidatedIOC.source``):
 # a capture or a strings pass. An unexported row of theirs, bound to no code and
 # named by no model, is the bundle's; every other row stays in the table.
-_OBSERVED_ONLY = frozenset({"sandbox", "strings"})
+_OBSERVED_ONLY = frozenset({"sandbox", "strings", "extracted"})
 # What an identifier row the rule's answer could not be read for says.
 _IDENTIFIER_NOT_EXPORTED = "not exported: the publish rule's answer for it could not be read"
 
@@ -229,6 +236,9 @@ def _identifier_answers(report: Any) -> list[str]:
 
 # Where a reader of this report finds every process the sandbox recorded.
 _BUNDLE_TREE = "the evidence bundle's process tree"
+NO_C2_CHANNEL = "No command-and-control channel was described or observed in this run."
+# How many rows of what the sandbox extracted the report prints; the bundle prints all.
+_EXTRACTED_ROWS = 25
 # The bundle's section that prints the category with the export's malware types.
 _VERDICT_SECTION = "Verdict and assessment"
 # The entropy above which the single-file report flags a section [HIGH].
@@ -1021,8 +1031,8 @@ def _left_out_lines(carried: int, matched: int, several: int, what: str) -> list
         one = several == 1
         lines.append(
             f"{several} further {what}{'' if one else 's'} {'is' if one else 'are'} not printed "
-            f"here: {'its value' if one else 'the value of each'} holds, inside a longer run of "
-            f"text, a string its label or another row names; the bundle lists "
+            f"here: {'its value' if one else 'the value of each'} runs on past the string its "
+            f"label or another row names, into the text beside it in the file; the bundle lists "
             f"{'it' if one else 'each'}."
         )
     # A line of its own each, as Markdown reads one.
@@ -1353,6 +1363,8 @@ class _Analyst:
         self.written: list[str] = []
         # The lines of section 11's measured list, once written (``_measured_limitations``).
         self.measured_list: list[str] = []
+        # The lines on the further detonations, once written (``_further_detonations``).
+        self.command_lines: list[str] = []
         # How many sentences the section being written left out (``counted``).
         self.left = 0
         # The passages of the agreement question the section being written prints, by id or
@@ -1558,13 +1570,15 @@ class _Analyst:
         )
 
     def described(self, sections: list[str]) -> list[str]:
-        """``sections`` with section 11's measured list taken out: an address or a value only
-        the list names is named, not described, so replaced text naming it stays."""
-        if not self.measured_list:
+        """``sections`` with section 11's measured list and the further detonations' command
+        lines taken out: an address or a value only they name is named, not described, so
+        replaced text naming it stays."""
+        named = [*self.measured_list, *self.command_lines]
+        if not named:
             return sections
         out = []
         for section in sections:
-            for line in self.measured_list:
+            for line in named:
                 section = section.replace(line, "")
             out.append(section)
         return out
@@ -1939,7 +1953,12 @@ class _Analyst:
         ):
             if value:
                 lines.append(_row(algo, _code_span(str(value))))
-        listed = [*self._sections(), *self._imports(), *self._exports()]
+        listed = [
+            *self._sections(),
+            *self._imports(),
+            *self._exports(),
+            *self._own_functions(),
+        ]
         if listed:
             lines.extend(["", *listed])
         return "\n".join([*lines, "", _behind("metadata", self.ctx.keep)])
@@ -1978,6 +1997,22 @@ class _Analyst:
                 for dll, function in rows
             )
         return [said + "."]
+
+    def _own_functions(self) -> list[str]:
+        """How many functions of the program's own code the file states, and where they stand."""
+        own = self.report.own_functions
+        if own is None:
+            return []
+        title = "Static properties"
+        link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
+        one = own.total == 1
+        listed = f", {own.listed:,} of them listed by an agent" if own.listed is not None else ""
+        listed += f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else ""
+        return [
+            f"Functions of the program's own code, read from the file: {own.total:,}{listed}; "
+            f"the evidence bundle lists {'it' if one else 'them'} with "
+            f"{'its' if one else 'their'} texts under {link}."
+        ]
 
     def _exports(self) -> list[str]:
         static = self.report.static
@@ -2107,13 +2142,21 @@ class _Analyst:
             blocks.extend(
                 self._subsection(numbered(), titled("Payloads and dropped files"), prose, payloads)
             )
-        if ta is not None:
+        if ta is not None or report.extracted:
             ransomware = _states_ransomware(report)
-            family = self._as_written(lambda: _ransomware_block(ta, ctx, ransomware=ransomware))
+            told = ta or TechnicalAnalysis()
+            family = self._as_written(
+                lambda: _ransomware_block(told, ctx, ransomware=ransomware, note_limit=_NOTE_LIMIT)
+            )
             if family:
                 head, _, rest = family.partition("\n")
                 title = head.split(" · ", 1)[0].removeprefix("### 5.9 ")
                 blocks.extend([_subheading(numbered(), title), self.notes.moved(rest), ""])
+        further = self._further_detonations()
+        if further:
+            blocks.extend(
+                [_subheading(numbered(), "Observed in further detonations"), "", *further]
+            )
         lines = [_heading(5, "Functionality"), ""]
         lines.extend(blocks or ["The report model described no capability in this run.", ""])
         return "\n".join([*lines, _behind("functionality", self.ctx.keep)])
@@ -2167,6 +2210,20 @@ class _Analyst:
         lines.extend(not_started_by_the_sample_line(self.report, _BUNDLE_TREE))
         return [*lines, ""]
 
+    def _further_detonations(self) -> list[str]:
+        """What each further detonation ran, by kind of command; nothing for one detonation."""
+        dynamic = self.report.dynamic
+        if dynamic is None or not dynamic.detonation_trees or not self.ctx.sandbox_observed:
+            return []
+        from malspark.reporting.renderers.detonation_parts import actions_lines
+
+        title = "Observed behaviour"
+        link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
+        lines = actions_lines(self.report, self.ctx, f"the evidence bundle's section {link}")
+        # A command line is recorded there, not discussed: a finding on a value of it stays.
+        self.command_lines = [line for line in lines if line]
+        return lines
+
     def _payloads(self) -> list[str]:
         report, ctx = self.report, self.ctx
         static, dynamic = report.static, report.dynamic
@@ -2213,6 +2270,14 @@ class _Analyst:
 
     # -- 6. command and control --------------------------------------------
 
+    def _not_borne_out(self, parts: Sequence[str]) -> str:
+        """The mark beside a row some of whose values no cited entry holds, naming them;
+        ``""`` for a row with none."""
+        if not parts:
+            return ""
+        named = ", ".join(_code_span(self.ctx.plain(_one_line(part))) for part in parts)
+        return f" (not borne out by the entries this row cites: {named})"
+
     def c2(self) -> str:
         ctx, ta = self.ctx, self.ta
         blocks: list[str] = []
@@ -2240,7 +2305,12 @@ class _Analyst:
                 # row whose text is a
                 # flagged sentence's is the bundle's too, and is counted by whether
                 # it carries the finding itself (T-844).
-                numbered = index in ctx.config_findings or index in ctx.config_unheld
+                # One a cited entry holds some of the values of is printed, the others
+                # named beside its value.
+                partly = ctx.config_partly.get(index, ())
+                numbered = index in ctx.config_findings or (
+                    index in ctx.config_unheld and not partly
+                )
                 if numbered or self._flagged_whole(item.key) or self._flagged_whole(item.value):
                     if numbered or self._carries_finding(item, item.key, item.value):
                         carried += 1
@@ -2253,7 +2323,9 @@ class _Analyst:
                 body.append(
                     _row(
                         self._cell(item.key),
-                        self._line(item.value, item.evidence_refs) + ctx.publish_state(item.value),
+                        self._line(item.value, item.evidence_refs)
+                        + ctx.publish_state(item.value)
+                        + self._not_borne_out(partly),
                         item.how_obtained,
                     )
                 )
@@ -2262,6 +2334,13 @@ class _Analyst:
                 # Every row the bundle's: the lines alone, with no empty table.
                 body = [*body, "", *said] if len(body) > 2 else said
             blocks.extend([_subheading("6.2", "Configuration"), "", *body, ""])
+        extracted = self._extracted()
+        if extracted:
+            if not blocks:
+                blocks.extend([NO_C2_CHANNEL, ""])
+            if ta is None or not ta.configuration:
+                blocks.extend([_subheading("6.2", "Configuration"), ""])
+            blocks.extend(extracted)
         if ta is not None and (ta.commands or ta.cli_flags):
             body = []
             # A row whose value a check left standing whole is the bundle's,
@@ -2316,11 +2395,39 @@ class _Analyst:
         lines.extend(
             blocks
             or [
-                "No command-and-control channel was described or observed in this run.",
+                NO_C2_CHANNEL,
                 "",
             ]
         )
         return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
+
+    def _extracted(self) -> list[str]:
+        """What the sandbox extracted by itself, a short table: its texts are the bundle's.
+
+        So are an address only a text of it names and the rows past
+        :data:`_EXTRACTED_ROWS`, all counted under the table.
+        """
+        if not self.report.extracted and not self.report.extracted_left_out:
+            return []
+        rows = table_rows(self.report)
+        shown = [row for row in rows if not row.in_text][:_EXTRACTED_ROWS]
+        lines = [f"{EXTRACTED_TITLE} _(observed)_:", "", EXTRACTED_NOTE, ""]
+        if shown:
+            table = self._as_written(lambda: _extracted_rows(shown, self.ctx))
+            lines.extend([*(self.notes.moved(row) for row in table), ""])
+        in_text = sum(row.in_text for row in rows)
+        past = len(rows) - in_text - len(shown)
+        rest = [
+            f"{count:,} {what if count == 1 else many}"
+            for count, what, many in (
+                (past, "more row", "more rows"),
+                (in_text, "address only a text names", "addresses only a text names"),
+            )
+            if count
+        ]
+        if rest:
+            lines.extend([f"_In the evidence bundle: {' and '.join(rest)}._", ""])
+        return [*lines, *_extracted_unread(self.report)]
 
     def _channels(self) -> list[str]:
         channels = self.report.c2_channels
@@ -2668,7 +2775,11 @@ class _Analyst:
             # row whose value is a flagged
             # sentence's text is the bundle's too, and is counted by whether it
             # carries the finding itself (T-844).
-            numbered = index in ctx.identifier_findings or index in ctx.identifier_unheld
+            # One a cited entry holds some of the values of is printed, the others named.
+            partly = ctx.identifier_partly.get(index, ())
+            numbered = index in ctx.identifier_findings or (
+                index in ctx.identifier_unheld and not partly
+            )
             if numbered or self._flagged_whole(item.value):
                 if numbered or self._carries_finding(
                     item, item.kind, *([item.purpose] if item.purpose.strip() else [])
@@ -2688,6 +2799,7 @@ class _Analyst:
                 f" _({_inline_safe(said, pipes=False, plain=ctx.plain)}"
                 + (f"; {state[1:-1]}" if state else "")
                 + ")_"
+                + self._not_borne_out(partly)
             )
             rows.append((self._cell(item.kind), ctx.plain(_one_line(stated)), role))
         lines = ["### 8.1 Indicators of compromise", ""]
@@ -3150,7 +3262,7 @@ class _Analyst:
     # -- 11. limitations ---------------------------------------------------
 
     def limitations(self) -> str:
-        from malspark.reporting.claim_coverage import counted_not_printed
+        from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import undiscussed_sentence
 
         report, ctx = self.report, self.ctx
@@ -3182,8 +3294,7 @@ class _Analyst:
             said.append(sent)
         undiscussed = list(getattr(report, "claims_not_discussed", None) or [])
         if undiscussed:
-            counted = sum(map(counted_not_printed, undiscussed))
-            said.append(undiscussed_sentence(len(undiscussed), counted))
+            said.append(undiscussed_sentence(len(undiscussed), undiscussed_counted(report)))
         composed = self.ta.analyst_limitations if self.ta is not None else None
         if composed is not None:
             # The composer's scoped paragraph, then every sentence of the
@@ -3226,7 +3337,7 @@ class _Analyst:
         """Section 11 of a report that holds the limitations inventory: each row of it that
         states a limit, one line each from the inventory's own templates, then the
         composer's paragraph and the platform's verdict and degraded-run sentences."""
-        from malspark.reporting.claim_coverage import counted_not_printed
+        from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import LIST_LABEL, printed_rows
 
         report = self.report
@@ -3241,7 +3352,7 @@ class _Analyst:
             name=ctx.value,
             entry=lambda held: ctx.value(held, pipes=True),
             claims_not_discussed=len(undiscussed),
-            claims_counted=sum(map(counted_not_printed, undiscussed)),
+            claims_counted=undiscussed_counted(report),
         )
         lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), ""]
         # What left this machine, from the run's own disclosure record: a row of the list,

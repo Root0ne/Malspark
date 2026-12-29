@@ -12,7 +12,9 @@ EVIDENCE line, or `["NONE"]` when it cites none so; an empty list or a word that
 id says nothing. The block is optional in both directions — an analyst that emits nothing
 loses no claim, and the CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE contract the
 negotiation runs on is untouched. What the block adds is the *table* a claim
-cannot carry: the import list, the permission set, the endpoints.
+cannot carry: the import list, the permission set, the endpoints. The analyst is
+asked for a finding only where none of its claims states the conclusion, so the
+block does not repeat them.
 
 Anything that fails validation is dropped and counted rather than repaired, and
 the block is stripped before the prose reaches the transcript or the report.

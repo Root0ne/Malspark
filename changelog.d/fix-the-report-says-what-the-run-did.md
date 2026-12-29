@@ -5,7 +5,7 @@
   where a round of debate was held. Where the run read several detonations, each
   one's processes, signatures and files are counted for itself. How many steps
   of the execution flow are marked observed and how many assessed is counted
-  from the steps. A claim carried forward that was contested and not answered
+  from the steps. A claim carried forward that an objection of the debate names
   says so in the ATT&CK table, the list of claims not discussed and the text the
   report's writer reads.
 - **Whose traffic a value is stands beside it.** The writers of the sections on
@@ -36,3 +36,16 @@
   write recorded for a process outside the sample's tree is told by its key
   and name, whatever command line carries it, unless the report records the
   sample making the same write.
+- **A step with nothing to call for is no failed call.** Such a step, for
+  instance a reputation lookup no server declares, is counted apart from the
+  failed calls (`run_summary.evidence.not_run`), named with its reason in the
+  limitations and marked "not run" in the evidence bounds, the list of calls
+  and the console. A step whose answer the run was to have, such as one the
+  time budget stopped, stays a failed call.
+- **Every section's writer is told which network values the report publishes.**
+  Each prompt lists the published network indicators with their reason and
+  their entries, those the sandbox extracted among them, and says what a
+  network value that is not in the list is. Past forty the rest is counted.
+- **A process is named by the platform's number and the guest's.** The process
+  lines a writer reads say which number is which, whether the process is
+  outside the sample's process tree, and the sandbox task it was recorded in.

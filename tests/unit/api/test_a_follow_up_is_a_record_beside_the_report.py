@@ -562,7 +562,9 @@ class TestTheAnswer:
     ) -> None:
         import json
 
+        from malspark.agents.mcp_client import MCPLangChainToolkit
         from malspark.core.container import ServiceContainer
+        from malspark.reporting import follow_up as stored_run_round
         from malspark.reporting.narrative_agent import NarrativeAgent
 
         answer = {
@@ -591,9 +593,23 @@ class TestTheAnswer:
         monkeypatch.setattr(ServiceContainer, "aclose", _close)
         monkeypatch.setattr(follow_up, "_learn_reporter_windows", lambda settings: None)
         monkeypatch.setattr("malspark.pipeline.nodes.pack_text", lambda *a, **k: "PACK")
+        asked: list[Any] = []
+        ask = stored_run_round.answer_follow_up
+
+        async def _ask(*args: Any, **kwargs: Any) -> Any:
+            asked.append(kwargs["sizer"])
+            return await ask(*args, **kwargs)
+
+        monkeypatch.setattr(stored_run_round, "answer_follow_up", _ask)
 
         done = await follow_up.answer(self._prepared(mock=False), "Does it beacon?")
 
+        # Its reads are held to the room by the container's own guardrail.
+        (sizer,) = asked
+        assert isinstance(sizer, MCPLangChainToolkit)
+        assert (
+            sizer._context_budget is built[0].get_server_registry().answer_sizer()._context_budget
+        )
         assert done.answer.outcome == "established"
         assert done.model == "openai gpt-test"
         assert [(u["agent"], u["call"]) for u in done.usage] == [("reporter", "follow-up")]

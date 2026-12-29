@@ -94,6 +94,23 @@ describe("the code the run did not read", () => {
     expect(unreadCodeText({ unread: 2 })).toBe("2 routines the listed code calls have no listed code.");
   });
 
+  it("names the program's own functions instead where the file states them", () => {
+    const own = { unread: 9, own_stated: 46, own_unread: 15, own_unread_first: [0x401200], image_bases: [0x400000] };
+    expect(unreadCodeText(own)).toBe(
+      "15 of the 46 functions of the program's own code have no listed code, first by what they hold: 0x401200.",
+    );
+  });
+
+  it("says a function not listed whole as that, and counts it once", () => {
+    const own = { own_stated: 46, own_unread: 1, own_unread_first: [0x401200], own_in_part: 2, own_in_part_first: [0x402000], image_bases: [0x400000] };
+    expect(unreadCodeText(own)).toBe(
+      "1 of the 46 functions of the program's own code has no listed code, first by what they hold: 0x401200; 2 more are not listed whole.",
+    );
+    expect(unreadCodeText({ ...own, own_unread: 0, own_unread_first: [], own_in_part: 1 })).toBe(
+      "1 of the 46 functions of the program's own code is not listed whole, first by what they hold: 0x402000.",
+    );
+  });
+
   it("says nothing where none is left, and on a report stored without the count", () => {
     expect(unreadCodeText({ unread: 0 })).toBeNull();
     expect(unreadCodeText(null)).toBeNull();

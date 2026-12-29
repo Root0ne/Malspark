@@ -46,7 +46,7 @@ from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.renderers.html import _FIGURE_ANCHORS
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import BENIGN_HEADINGS, MarkdownRenderer
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence, judge_dropped_reason
+from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding, judge_dropped_reason
 
 _COUNTED = StaticAnalysis(
     api_capabilities={"evasion": 4, "anti_debug": 2, "discovery": 9, "persistence": 1},
@@ -97,7 +97,7 @@ def test_counts_and_rule_tags_open_no_section(verdict: str) -> None:
 
 def test_an_opened_section_is_shown_the_counts_and_the_tags() -> None:
     report = _report(static=_COUNTED)
-    isr = _claims("It hides behind an anti-debugging check.")
+    isr = _claims("It hides behind an anti-debugging check.", technique="T1622")
     bundle = section_bundle("evasion_antiforensics", report, isr)
     assert not nothing_to_say("evasion_antiforensics", bundle, report)
     text = _bundle_text("evasion_antiforensics", bundle)
@@ -378,6 +378,37 @@ def test_a_rule_s_tag_stands_apart_from_the_parsers_facts_with_the_run_s_decisio
     assert block[1] == '- T1622: "published"'
     assert block[2].startswith('- T1497: "not published: ') and "a plain wait" in block[2]
     assert block[3] == '- T1140: "no row in the report\'s technique table"'
+
+
+def test_a_section_is_handed_only_the_tags_the_run_itself_speaks_of() -> None:
+    tags = ("T1622", "T1497", "T1140", "T1027")
+    report = _report(
+        static=StaticAnalysis(
+            api_technique_hits=[{"technique_id": t, "name": "A technique"} for t in tags]
+        ),
+        ttp_mappings=[TTPMapping(technique_id="T1622", technique_name="Debugger Evasion")],
+    )
+
+    def _tags(isrs: dict[str, Any]) -> list[str]:
+        bundle = section_bundle("evasion_antiforensics", report, isrs)
+        assert set(bundle["rule_decisions"]) == set(bundle["facts"]["evasion_techniques"])
+        return list(bundle["facts"]["evasion_techniques"])
+
+    def _isrs(technique: str | None) -> dict[str, Any]:
+        claim = ClaimEvidence(
+            claim="It waits.", evidence_ref="[ev_0003]", confidence=0.8, technique_id=technique
+        )
+        return {"static": AgentISR(agent_id="static", domain="static", claims=[claim])}
+
+    assert _tags({}) == list(tags), "no answer in force to hold them to"
+    assert _tags(_isrs(None)) == ["T1622"]
+    assert _tags(_isrs("T1497.003")) == ["T1622", "T1497"]
+    # A conclusion no claim states stands in a finding, with its technique.
+    held = _isrs(None)
+    held["static"].findings = [Finding(title="It decodes its strings.", technique_ids=["T1140"])]
+    assert _tags(held) == ["T1622", "T1140"]
+    held["static"].claims = []
+    assert _tags(held) == ["T1622", "T1140"]
 
 
 def test_a_section_s_title_names_no_malicious_purpose_under_benign() -> None:

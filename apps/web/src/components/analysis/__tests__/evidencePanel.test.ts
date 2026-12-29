@@ -110,6 +110,32 @@ describe("the evidence records", () => {
     expect(mount.textContent).toContain("LAST");
   });
 
+  it("says of a step with nothing to call for that it was not run, live and stored", async () => {
+    const read = vi.spyOn(api, "getJobEvidence").mockResolvedValue({ entries: [], total: 0 } as never);
+    const results = () => [...mount.querySelectorAll("tbody tr td:last-child")].map((cell) => cell.textContent);
+    await draw("running");
+    await act(async () =>
+      applyRunEvents(JOB, [
+        call(1, "tool_call_finished", { tool: "look_up", evidence_id: "ev_0001", ok: false, not_run: true }),
+        call(2, "tool_call_finished", { tool: "strings", evidence_id: "ev_0002", ok: false }),
+      ]),
+    );
+    expect(results()).toEqual(["error", "not run"]);
+
+    const entry = { id: "1", stage: "triage_pack", agent: "pipeline", server: null, ok: false, duration_ms: 0, args: null, output: "", structured: null, created_at: null };
+    read.mockResolvedValue({
+      entries: [
+        { ...entry, entry_id: "ev_0001", tool: "look_up", seq: 1, error: "not run: no server declares a lookup", not_run: true },
+        { ...entry, entry_id: "ev_0002", tool: "strings", seq: 2, error: "the file is gone" },
+      ],
+      total: 2,
+    } as never);
+    await draw("completed");
+    expect(results()).toEqual(["not run", "not run: no server declares a lookup", "error", "the file is gone"]);
+    const red = [...mount.querySelectorAll(".text-status-red")].map((node) => node.textContent);
+    expect(red).toEqual(["error", "the file is gone"]);
+  });
+
   it("shows no embedded text where an answer has none", async () => {
     vi.spyOn(api, "getJobEvidence").mockResolvedValue({
       entries: [{ id: "1", entry_id: "ev_0001", stage: "analysis", agent: "static", server: null, tool: "look", ok: true, duration_ms: 5, seq: 1, args: null, output: "x", structured: null, created_at: null }],

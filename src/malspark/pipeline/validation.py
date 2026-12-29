@@ -40,7 +40,11 @@ from typing import Annotated, Any, NamedTuple, Union, get_args, get_origin
 from pydantic import ValidationError
 
 from malspark.agents.claim_headings import claim_blocks, count_claims_begun
-from malspark.agents.prompt_fragments import EVIDENCE_LINE_RULE, TECHNIQUE_LINE_RULE
+from malspark.agents.prompt_fragments import (
+    EVIDENCE_LINE_FORMAT,
+    EVIDENCE_LINE_RULE,
+    TECHNIQUE_LINE_RULE,
+)
 from malspark.agents.run_evidence_corpus import CorpusState, both_searched
 from malspark.agents.tool_fence import quoted_value
 
@@ -48,6 +52,7 @@ from malspark.agents.tool_fence import quoted_value
 # re-exported here, where every reader of a run's validation looks for them.
 from malspark.analysis.corroboration import corroboration_row as corroboration_row
 from malspark.analysis.corroboration import corroboration_sources as corroboration_sources
+from malspark.analysis.evidence_quotes import without_quotations
 from malspark.analysis.sandbox_sections import (
     ITEM_ID_RE,
     SECTION_OF_PREFIX,
@@ -188,6 +193,8 @@ ROUTE_SEPARATOR = "\x1f"
 # What joins the places of one finding's statements inside a serialised row. A
 # place is written from field names, numbers, ``#``, ``*`` and ``?`` alone.
 STATEMENT_SEPARATOR = ","
+# The key of a serialised row holding ``Violation.unheld``, as JSON.
+UNHELD_KEY = "unheld"
 
 
 @dataclass(frozen=True)
@@ -274,6 +281,10 @@ class Violation:
     # off; the bound on each value it quotes still holds. Never stored on the
     # channel.
     instructs: bool = False
+    # For a table finding, the rows it names some of whose values a cited entry holds: each
+    # row's number with the values none does, so a renderer prints the row with those named
+    # (``stated_value_violations``). Carried by the run record's row as JSON (``"unheld"``).
+    unheld: tuple[tuple[int, tuple[str, ...]], ...] = ()
     # Where in the checked answer the statements this finding is about stand,
     # as :func:`locate_statements` writes them: the walk ``path`` uses
     # (``key_findings.1``, ``channels.0.note``) with the sentence's number
@@ -366,6 +377,7 @@ class ValidationTally:
                 **({"subject": v.subject} if v.subject else {}),
                 **({"statements": STATEMENT_SEPARATOR.join(v.statements)} if v.statements else {}),
                 **({"stood": v.stood} if v.stood else {}),
+                **({UNHELD_KEY: json.dumps(dict(v.unheld))} if v.unheld else {}),
             }
             for v in violations
         )
@@ -675,8 +687,7 @@ _UNPARSED_ANSWER_MESSAGE = (
     "is kept as prose. Restate each finding as a block, with the confidence you "
     "hold it at:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
+    f"{EVIDENCE_LINE_FORMAT}"
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---\n"
@@ -689,8 +700,7 @@ _UNPARSED_ANSWER_MESSAGE_WITHOUT_TECHNIQUES = (
     "is kept as prose. Restate each finding as a block, with the confidence you "
     "hold it at:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
+    f"{EVIDENCE_LINE_FORMAT}"
     "CONFIDENCE: <0.0-1.0>\n"
     "---\n"
     f"{EVIDENCE_LINE_RULE}\n"
@@ -4646,11 +4656,12 @@ def _only_entry_references(ref: str) -> bool:
 
     A sandbox item, a file, a section or any other word is a reference that
     is not an entry, so a claim naming one rests on more than its entries.
+    What the field quotes is a cited entry's text and no reference of its own.
     Linear in the field.
     """
     return all(
         ENTRY_ID_RE.fullmatch(token.strip(".:"))
-        for token in _REFERENCE_SPLIT.split(ref)
+        for token in _REFERENCE_SPLIT.split(without_quotations(ref))
         if token.strip(".:")
     )
 
@@ -8324,7 +8335,7 @@ def _listing_text(output: str) -> str:
     known."""
     try:
         parsed = json.loads(output)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return output
     if isinstance(parsed, str):
         return parsed
@@ -8409,16 +8420,15 @@ def _batch_members(
     (``_cut_batch_items``). Any other answer is no batch. ``with_errors`` keeps
     the keys reported as errors among the members.
     """
+    items: list[tuple[str, str]] = []
     try:
         parsed = json.loads(output)
-    except (ValueError, TypeError):
+        if isinstance(parsed, dict):
+            items = [(str(key), str(value)) for key, value in parsed.items()]
+    except (ValueError, TypeError, RecursionError):
         parsed = None
-    if isinstance(parsed, dict):
-        items = [(str(key), str(value)) for key, value in parsed.items()]
-    elif parsed is None:
+    if parsed is None:
         items = _cut_batch_items(output)
-    else:
-        items = []
     members: list[tuple[int | None, str, str]] = []
     for key, text in items:
         address = _address_key(key)
@@ -8936,6 +8946,32 @@ def library_only_claims_violation(isr: Any) -> Violation | None:
 # How much of a cut answer its question shows, as a sample of its shape, marked
 # with … where it is cut.
 SECTION_CUT_HEAD_CHARS = 160
+
+
+def empty_section_violation(labels: Sequence[str]) -> Violation:
+    """What a section that wrote nothing beside claims of its own subject is asked.
+
+    ``labels`` are the claims it was shown, each ``<analyst> claim <number>``
+    (``claim_coverage.claim_label``), said analyst by analyst.
+    """
+    by_agent: dict[str, list[str]] = {}
+    for label in labels:
+        agent, _claim, number = label.rpartition(" claim ")
+        by_agent.setdefault(agent, []).append(number)
+    named = "; ".join(
+        f"{safe_finding_value(agent)} claim{'s' if len(numbers) != 1 else ''} {', '.join(numbers)}"
+        for agent, numbers in by_agent.items()
+    )
+    return Violation(
+        code=EMPTY_BESIDE_CLAIMS_CODE,
+        message=(
+            "the answer leaves every field of this section empty, and the evidence above holds "
+            f"analyst claims on its subject, {int(len(labels))} in all: {named}. Read them "
+            "again. Write what they state that belongs in this section, each statement with its "
+            "entries. If nothing in them belongs here, empty is an answer: give the same empty "
+            "object again."
+        ),
+    )
 
 
 def section_cut_violation(
@@ -9580,6 +9616,10 @@ OPTION_NUMBERS_DIFFER_CODE = "report.option_numbers_differ"
 # A section that says the records that could show an act were not read for it, and denies the
 # act (``reporting.unread_denials``): the section is asked once for the denial to go.
 DENIAL_WITHOUT_READING_CODE = "section.denial_without_reading"
+# A section shown claims of its own subject that answers with nothing in any field
+# (``empty_section_violation``). Asked once, naming the claims; an empty answer given again
+# stands, recorded as answered.
+EMPTY_BESIDE_CLAIMS_CODE = "section.empty_beside_claims"
 
 # The codes a report round's answer is kept with. A broken shape leaves nothing
 # to print; each of these leaves a printable answer with a finding beside it.
@@ -9658,6 +9698,7 @@ KEPT_WITH_A_FINDING: frozenset[str] = frozenset(
         COMMAND_VALUES_CODE,
         OPTION_NUMBERS_DIFFER_CODE,
         DENIAL_WITHOUT_READING_CODE,
+        EMPTY_BESIDE_CLAIMS_CODE,
         UNPUBLISHED_RECOMMENDATION_CODE,
         UNPUBLISHED_RECOMMENDATION_TECHNIQUE_CODE,
         NO_RECOMMENDATION_CODE,
@@ -14482,6 +14523,34 @@ def _cell_spans(cell: str) -> list[_CellSpan]:
     return spans
 
 
+# What only joins two values of one cell: list punctuation, a word or a mark between spaces.
+_VALUE_JOIN_RE = re.compile(r" ?; |, (?:(?:and|or) )?| (?:and|or|with|plus|[/&+|]) ")
+# A few capitals with or without a size ("AES-256-CBC", "RC4", "SHA-1"): the shape of an
+# algorithm's name, which many programs share.
+_ALGORITHM_NAME_RE = re.compile(r"[A-Z]{2,5}[-_/]?\d{1,4}(?:[-_/][A-Z]{2,4})?|[A-Z]{2,4}")
+# How a path opens: a drive, a hive, a variable, a share, a home folder or the root.
+_PATH_OPENS_RE = re.compile(r"[A-Za-z]:|HK[A-Z_]+|[%$~\\/]")
+
+
+def joined_values(text: str) -> list[str]:
+    """The values ``text`` joins ("alphaSvc and betaSvc", "A with B"), ``[]`` where it is one.
+
+    Joined only where every part states a literal by the reading of a cell's spans
+    (:func:`_cell_spans`), of a listed item's length at least, and a part holding a backslash
+    opens a path of its own: a folder's name with "and" in it, and a phrase of plain words,
+    are one value. The one reading of joined values for every table check.
+    """
+    parts = [part.strip() for part in _VALUE_JOIN_RE.split(" ".join(text.split()))]
+    if len(parts) < 2 or any(
+        len(part) < _LISTED_PART_FLOOR
+        or all(span.prose for span in _cell_spans(part))
+        or ("\\" in part and _PATH_OPENS_RE.match(part) is None)
+        for part in parts
+    ):
+        return []
+    return parts
+
+
 def _hive_and_rest(literal: str) -> tuple[str, str] | None:
     """The hive a registry path opens with, by its label, and the path after it; ``None`` for none.
 
@@ -14719,7 +14788,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
       letters or digits running on at an end
       (:func:`~malspark.agents._indicator_denylists.inside_a_longer_token_at`),
       the text at least ``absence_answers.QUOTE_FLOOR`` characters, the
-      keep check's floor. Such a text is held for the purpose of asking: it may
+      keep check's floor, or several values of one row that long together, each
+      among the strings one entry joins. Such a text is held for the purpose of asking: it may
       be one of several strings joined in that run, whose ends the writer read
       off the code; a value cut out of a recorded field, or with a space at its
       other end, is none (``stated_host_values.place_among_joined_strings``). The
@@ -14739,7 +14809,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
       of the cited entries.
 
     Each row is named by its number, which is how the report marks a row kept
-    after it.
+    after it. A span that joins values is read value by value where a cited entry holds
+    one of them (:func:`joined_values`), and a row some of whose values are held is said
+    to be one (``Violation.unheld``), with those that are not.
 
     Not asked here: a row citing no entry the run holds text for (the uncited
     questions ask it), a row with a cited entry known to be partial (the value
@@ -14753,8 +14825,10 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         return []
     from malspark.agents._indicator_denylists import whole_value_starts
     from malspark.reporting.absence_answers import PREPOSITIONS, QUOTE_FLOOR, content_words
+    from malspark.reporting.entry_denials import HeldValues
 
     out: list[Violation] = []
+    common = HeldValues(entries)
     # Whether another entry holds a value, once per value however many rows state it.
     held_elsewhere: dict[str, bool] = {}
 
@@ -14831,12 +14905,36 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         )
         return not named and all(_literal_held(number, among, True) for number in after)
 
-    def _inside(literal: str, among: set[str]) -> list[tuple[str, tuple[str, bool] | None]]:
+    def _tells(part: str, numbers: Sequence[str] = ()) -> bool:
+        # Whether a held part says what the row is about: no bare number, alone or behind a
+        # plain word, no name of an algorithm, and no value too common to tell.
+        return not (
+            numbers
+            or _ONLY_A_NUMBER_RE.fullmatch(part)
+            or _ALGORITHM_NAME_RE.fullmatch(part)
+            or common.common(part)
+        )
+
+    def _inside(
+        literal: str, among: set[str], listed: Sequence[str] = ()
+    ) -> list[tuple[str, tuple[str, bool] | None]]:
         # Each cited entry that holds the literal's text inside a longer run of
         # what can be joined strings, with the run as the entry holds it. A text
-        # holds the value's inner runs whole (:meth:`EntryTexts.may_hold`).
+        # holds the value's inner runs whole (:meth:`EntryTexts.may_hold`). One shorter than
+        # the floor is read with the values its row lists beside it: long enough together,
+        # and each among the strings one entry joins.
         if len(literal) < QUOTE_FLOOR:
-            return []
+            if len(listed) < 2 or sum(map(len, listed)) < QUOTE_FLOOR:
+                return []
+            among = {
+                ref
+                for ref in among
+                if all(
+                    len(value) >= _LISTED_PART_FLOOR
+                    and _placed_inside(entries, ref, value, joined=True) is not None
+                    for value in listed
+                )
+            }
         runs = _TEXT_RUN_RE.findall(literal.lower())
         inner = " ".join(runs[1:-1])
         candidates = _may_hold(inner) & among if inner else among
@@ -14893,6 +14991,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         # cited entry holds in either way, and what a cited entry holds of a path.
         unheld: dict[tuple[str, ...], list[tuple[int, str, str, list[str], list[str]]]] = {}
         unheld_at: dict[tuple[str, ...], list[int]] = {}
+        # Of those rows, the ones a cited entry holds another value of.
+        partly: dict[tuple[str, ...], list[tuple[int, tuple[str, ...]]]] = {}
         # By the entries cited: each row inside a longer run, with each text
         # read out of a run, its entry and the run.
         inside: dict[
@@ -14936,16 +15036,34 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 # A number standing alone in its part is read as a value of
                 # its own, in decimal or hex; one shorter than a listed item's
                 # floor holds nothing (T-555).
-                missing = [
-                    span
-                    for span in spans
-                    if (len(span) < _LISTED_PART_FLOOR and _ONLY_A_NUMBER_RE.fullmatch(span))
-                    or not (
+                missing = []
+                part_held = False
+                for span in spans:
+                    if not (
+                        len(span) < _LISTED_PART_FLOOR and _ONLY_A_NUMBER_RE.fullmatch(span)
+                    ) and (
                         _literal_held(span, among, numbers)
                         or _numbers_held(span, after_a_word.get(span, ()), among)
                         or _joined_in(entries, cited, span)
-                    )
-                ]
+                    ):
+                        part_held = part_held or _tells(span, after_a_word.get(span, ()))
+                        continue
+                    # A span joining values is read value by value where an entry holds one.
+                    joined = joined_values(span)
+                    lacking = [
+                        part
+                        for part in joined
+                        if not (
+                            _literal_held(part, among, numbers) or _joined_in(entries, cited, part)
+                        )
+                    ]
+                    if len(lacking) < len(joined):
+                        part_held = part_held or any(
+                            _tells(part) for part in joined if part not in lacking
+                        )
+                        missing.extend(lacking)
+                    else:
+                        missing.append(span)
                 if not missing:
                     continue
                 if value not in held_elsewhere:
@@ -14957,7 +15075,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 # The cell's whole text inside a run, or each span no entry holds.
                 whole = _inside(value, among)
                 read_out = (
-                    {value: whole} if whole else {span: _inside(span, among) for span in missing}
+                    {value: whole}
+                    if whole
+                    else {span: _inside(span, among, missing) for span in missing}
                 )
                 # A cell with a span held nowhere is asked about that span alone.
                 asked = [span for span in missing if not (whole or read_out[span])]
@@ -14983,6 +15103,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 (index + 1, label, value, [] if asked == [value] else asked, notes)
             )
             unheld_at.setdefault(tuple(cited), []).append(at)
+            if part_held:
+                partly.setdefault(tuple(cited), []).append((index + 1, tuple(asked)))
         for refs, rows in unheld.items():
             named = safe_finding_value(", ".join(entries.named(ref) for ref in refs))
             # Each row said for itself: what was searched, and what a cited entry holds.
@@ -15023,6 +15145,10 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     ),
                     path=f"{list_key}.value:{','.join(refs)}",
                     statements=tuple(f"{list_key}.{row_at}.value" for row_at in unheld_at[refs]),
+                    unheld=tuple(
+                        (number, tuple(safe_finding_value(part, whole=True) for part in parts))
+                        for number, parts in partly.get(refs, [])
+                    ),
                 )
             )
         # One finding per row, recorded and never asked.
@@ -21054,7 +21180,7 @@ _OTHER_NEGATION_RE = re.compile(r"\b(?:cannot|neither|nor|unable\s+to)\b", re.IG
 
 def _holds_a_negation(text: str) -> bool:
     """Whether ``text`` negates anything at all outside what it quotes."""
-    own = _QUOTED_SPAN_RE.sub(" ", _read_dashes(text))
+    own = _QUOTED_SPAN_RE.sub(" ", without_quotations(_read_dashes(text)))
     return bool(_NEGATION_RE.search(own) or _OTHER_NEGATION_RE.search(own))
 
 
@@ -21200,9 +21326,12 @@ def _cites_to_negate(
     which say what it was cited for: one that negates makes it cited for an
     absence, unless the claim reports the behaviour from the entry and closes with
     "No network traffic was observed." (:func:`_only_the_network_was_silent`). A
-    statement that writes the citation nowhere is read whole.
+    statement that writes the citation nowhere is read whole. What the evidence
+    line quotes is the entry's text and negates nothing.
     """
     text = _read_dashes(said)
+    if claim is not None and said.startswith(claim):
+        text = text[: len(claim)] + without_quotations(text[len(claim) :])
     needle = citation.lower()
     pieces = [p for p in _CITING_PIECE_BREAK.split(text) if p.strip()]
     mine = [p for p in pieces if needle in p.lower()] or [text]
@@ -21229,7 +21358,7 @@ def _citing_clauses(said: str, citation: str) -> list[str]:
     (``_CITING_PIECE_BREAK``) between commas, colons and dashes; what it
     quotes (``_QUOTED_SPAN_RE``) is a quotation, not its own statement.
     """
-    text = _read_dashes(said)
+    text = without_quotations(_read_dashes(said))
     written = re.compile(r"(?<![\w:])" + re.escape(citation) + r"(?![\w])", re.IGNORECASE)
     return [
         _QUOTED_SPAN_RE.sub(" ", clause)

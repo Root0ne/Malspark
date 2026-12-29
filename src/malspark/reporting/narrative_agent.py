@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
-from typing import Any
+from typing import Any, NamedTuple
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -552,6 +552,12 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
 
 # Said under a list a sandbox fills when this run has no sandbox observation.
 NO_SANDBOX_OBSERVATION = "not observed: this run has no sandbox observation"
+# Said where the sandbox was read and no tool recorded a persistence mechanism: a technique
+# or a claim of the run may still state one.
+NO_MECHANISM_RECORDED = (
+    "no mechanism recorded by a tool; the techniques and the analysts' claims say what the run "
+    "states of it"
+)
 
 
 # Handed to a prompt builder for "read the IOC table here": a caller that has
@@ -841,7 +847,7 @@ def findings_lines(
         # observation none was looked for, which is not "none detected".
         lines.append(f"  ({NO_SANDBOX_OBSERVATION})")
     else:
-        lines.append("  (none detected)")
+        lines.append(f"  ({NO_MECHANISM_RECORDED})")
     lines.append("")
 
     # --- Static hints --------------------------------------------------
@@ -906,7 +912,8 @@ def published_answers(report: MalwareReport, *, rows: list[Any] | None = None) -
     if rows is None:
         rows = ioc_table(report, raise_unread=True)
     table: dict[tuple[str, str], str] = {}
-    network: dict[str, None] = {}
+    network: dict[str, PublishedValue] = {}
+    held = 0
     for row in rows:
         kind = str(row.kind or "")
         # The answer as the table gave it, a refused row's parts kept
@@ -916,9 +923,28 @@ def published_answers(report: MalwareReport, *, rows: list[Any] | None = None) -
         # A value with two rows is published when either publishes it.
         if key not in table or answer.startswith("yes"):
             table[key] = answer
-        if kind in NETWORK_INDICATOR_KINDS and publishes(answer):
-            network.setdefault(str(row.value), None)
-    return PublishedAnswers(table=table, network=tuple(network))
+        if kind in NETWORK_INDICATOR_KINDS:
+            held += 1
+            if publishes(answer):
+                value = str(row.value)
+                why = str(answer).partition(":")[2].strip()
+                entries = tuple(getattr(row, "evidence_ids", None) or ())
+                network.setdefault(value, PublishedValue(kind, value, why, entries))
+    return PublishedAnswers(
+        table=table,
+        network=tuple(network),
+        network_rows=tuple(network.values()),
+        network_values=held,
+    )
+
+
+class PublishedValue(NamedTuple):
+    """One network value the IOC table publishes: its kind, the reason and its entries."""
+
+    kind: str
+    value: str
+    why: str
+    entries: tuple[str, ...]
 
 
 @dataclass(frozen=True, eq=False)
@@ -927,11 +953,15 @@ class PublishedAnswers:
 
     ``network`` is the network values the table publishes, in its order, as
     the report counts them (``publish_words.NETWORK_INDICATOR_KINDS``): the
-    list a recommendation is to act on.
+    list a recommendation is to act on. ``network_rows`` are those values as
+    their rows state them, and ``network_values`` counts the rows of a
+    network kind the table holds, published or not.
     """
 
     table: Mapping[tuple[str, str], str]
     network: tuple[str, ...] = ()
+    network_rows: tuple[PublishedValue, ...] = ()
+    network_values: int = 0
 
     def __call__(self, kind: str, value: str) -> str:
         from malspark.reporting.ledger_projection import value_key

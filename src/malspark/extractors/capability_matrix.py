@@ -431,7 +431,9 @@ def build_capability_matrix(
                 line for _since, beside, lines in carried if not beside for line in lines
             )
             notes.append(
-                carried_marker(min(alone), list(contested)) if alone else EARLIER_WORDING_ONLY_NOTE
+                carried_marker(min(alone), list(contested), named="a claim it rests on")
+                if alone
+                else EARLIER_WORDING_ONLY_NOTE
             )
         if tid.upper() in earlier and _no_source_of_this_run(row, bool(rows)):
             # An earlier run on this sample also reported it, and nothing of
@@ -1050,8 +1052,8 @@ def _collect_techniques(
                     getattr(claim, "added_by_retry_in_round", None) if unbacked else None
                 )
                 # The round from which a revision carried each claim naming it
-                # forward unwritten, or ``None``, with the lines that contested
-                # it and were not answered: a note on the row.
+                # forward unwritten, or ``None``, with the lines of the debate
+                # that name it: a note on the row.
                 row.setdefault("carried", []).append(
                     (
                         getattr(claim, "carried_since_round", None),

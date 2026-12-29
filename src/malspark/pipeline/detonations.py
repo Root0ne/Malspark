@@ -34,8 +34,14 @@ detonations named, through the revision call a debate round makes. The turn
 is recorded (``container.further_turns``) and announced
 (``further_turn_started`` and ``further_turn_finished``).
 
-A job without a request runs exactly as it did: no request is pending on
-any entry, so nothing here runs and nothing is recorded or announced. The
+Before that, on the same entry, an analyst that holds the tool and reads the
+sandbox is asked once more whether to ask for a further detonation
+(:func:`ask_again`), where the job's launch had no arguments, no request is on
+the record, and the claims of agents that answered after it was briefed name
+options the file holds.
+
+A job without a request, and without that question, runs exactly as it did: no
+request is pending on any entry, so nothing here runs and nothing is recorded or announced. The
 step currently running is held per context on each entry (:func:`current_step`),
 which no output reads; the request tool reads it to say whether a step
 reachable after it can still carry a request out (:func:`carrying_steps`).
@@ -49,6 +55,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import dataclasses
 import functools
 import re
 import threading
@@ -214,8 +221,10 @@ def reads_the_sandbox(container: Any, agent: str) -> bool:
 
     An agent already built is read by its tools (an analyst may be handed
     the sandbox's item query by its class); one not built yet by whether its
-    definition holds the sandbox source. A profile that withholds the
-    sandbox tools reads none.
+    definition holds the sandbox source. An agent that holds them only for
+    the rest of its own input reads what it was handed, as one handed the
+    whole report does (``sandbox_input.for_the_input``). A profile that
+    withholds the sandbox tools reads none.
     """
     try:
         profile = container.active_profile()
@@ -226,9 +235,13 @@ def reads_the_sandbox(container: Any, agent: str) -> bool:
     cache = getattr(container, "_agent_cache", None)
     built = cache.get(agent) if isinstance(cache, dict) else None
     if built is not None:
+        from malspark.agents.sandbox_input import only_for_the_input
         from malspark.agents.tool_pinning import declared_source_of
 
-        if any(declared_source_of(t) == "sandbox" for t in getattr(built, "tools", None) or ()):
+        if any(
+            declared_source_of(t) == "sandbox" and not only_for_the_input(t)
+            for t in getattr(built, "tools", None) or ()
+        ):
             return True
     try:
         definition = container.config.agents.definitions.get(agent)
@@ -362,18 +375,21 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
     """The reads the triage pack makes of the job's first detonation, made of ``record``'s report.
 
     The pack's own sandbox views (processes, network, signatures, dropped
-    files, channels) and the report's section index, each recorded as the
-    pack's entry (agent ``pipeline``, so every agent may cite it and the
-    report reads it as the pack's), its answer carrying the detonation, the
-    launch and who asked (``DetonationRecord.stated``), and, for one made
-    through a generated launcher, which tasks ran the sample with the arguments
-    and the names the platform gave (``launch_facts``). Returned as ledger
+    files, channels), the report's section index and, where the sandbox
+    extracted something, what it extracted, each recorded as the pack's entry
+    (agent ``pipeline``, so every agent may cite it and the report reads it as
+    the pack's), its answer carrying the detonation, the launch and who asked
+    (``DetonationRecord.stated``), and, for one made through a generated
+    launcher, which tasks ran the sample with the arguments and the names the
+    platform gave (``launch_facts``). Returned as ledger
     rows for the step's update, so a stored run holds them. ``[]`` for a
     detonation that returned no report.
     """
     from functools import partial
 
     from malspark.agents.evidence_recorder import EvidenceRecorder, result_text
+    from malspark.analysis.extracted_items import TOOL as EXTRACTED_TOOL
+    from malspark.analysis.extracted_items import read_extracted
     from malspark.analysis.launch_facts import launch_facts
     from malspark.analysis.sandbox_sections import SECTIONS_TOOL, section_index
     from malspark.pipeline.triage_pack import _SANDBOX_VIEWS, PACK_SOURCE, PIPELINE
@@ -416,6 +432,7 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
             for tool in _SANDBOX_VIEWS
         ),
         (SECTIONS_TOOL, partial(section_index, report, record.normalised_by, record.name)),
+        (EXTRACTED_TOOL, partial(read_extracted, report, record.normalised_by, record.name)),
     ]
     for tool, call in reads:
         started, wall_clock = time.monotonic(), time.time()
@@ -423,6 +440,9 @@ def platform_reads(container: Any, record: DetonationRecord, step: str) -> list[
             value = call()
         except Exception as exc:  # noqa: BLE001 — a failed read is an entry, never a crash
             value = {"error": f"{type(exc).__name__}: {exc}"}
+        if value is None:
+            # The report holds nothing of it: no entry, as in the pack.
+            continue
         answer = {**stated, **value} if isinstance(value, dict) else value
         if tool == "sandbox_network" and record.normalised_by and isinstance(value, dict):
             answer[ENTRY_READER_KEY] = list(record.normalised_by)
@@ -691,6 +711,109 @@ def _readers_owed(container: Any, state: Any) -> dict[str, list[DetonationRecord
             if unread:
                 owed[agent] = unread
     return owed
+
+
+def _to_ask_again(container: Any, state: Any) -> dict[str, tuple[str, Any]]:
+    """Each analyst the question about the job's launch is put to once more: its step, and
+    its opening with the entries the others' claims naming the file's options cite.
+
+    An analyst whose opening holds now (``own_question.launch_opening``), with
+    a claim or a written answer in force, beside at least one such claim of an agent whose
+    answer was not in the state it was briefed from. ``{}`` where none.
+    """
+    from malspark.agents.own_question import claims_naming, launch_opening
+    from malspark.pipeline.triage_pack import pack_entries
+
+    if any(
+        r.state in (ACCEPTED, JOINED) for r in getattr(container, "detonation_requests", None) or ()
+    ):
+        return {}
+    cache = getattr(container, "_agent_cache", None)
+    answers = (state or {}).get("isr_reports") or {}
+    out: dict[str, tuple[str, Any]] = {}
+    rows = (state or {}).get("evidence_ledger") or []
+    held = {str(row.get("id") or "") for row in rows if isinstance(row, dict)}
+    pack: Any = None
+    for step in steps_of(container):
+        for name in step.agents if step.kind == "analysis" else ():
+            agent = cache.get(name) if isinstance(cache, dict) else None
+            mine = answers.get(name)
+            if not (getattr(mine, "claims", None) or getattr(mine, "unparsed_answer", None)):
+                continue
+            if not callable(getattr(agent, "ask_after_the_others", None)):
+                continue
+            briefed = (getattr(agent, "run_state_source", None) or {}).get("isr_reports") or {}
+            later = [other for other in answers if other != name and other not in briefed]
+            if not later:
+                continue
+            if pack is None:
+                pack = pack_entries(rows)
+            opening = launch_opening(
+                container, name, getattr(agent, "tools", None) or (), pack, state
+            )
+            claimed = claims_naming(answers, later, opening.texts, held) if opening else ()
+            if opening and claimed:
+                out[name] = (step.name, dataclasses.replace(opening, claimed=claimed))
+    return out
+
+
+async def _put_again(
+    container: Any, state: Any, name: str, step: str, opening: Any
+) -> tuple[str, list[dict[str, Any]]]:
+    """Brief ``name`` and ask it once more: why it was not asked, and the turn's ledger rows."""
+    from malspark.agents.own_question import INPUT_ABSENT
+    from malspark.pipeline.nodes import _revision_input, brief_agent
+
+    got = await asyncio.to_thread(_revision_input, state, container, name)
+    if got.absent:
+        return INPUT_ABSENT.format(why=got.absent), []
+    agent = container.get_agent(name)
+    brief_agent(agent, state, container)
+    token = _CURRENT_STEP.set(step)
+    try:
+        await asyncio.to_thread(
+            agent.ask_after_the_others, state["isr_reports"][name], got.text, opening
+        )
+    finally:
+        _CURRENT_STEP.reset(token)
+    return "", [entry.model_dump(mode="json") for entry in agent.drain_evidence_entries()]
+
+
+async def ask_again(container: Any, state: Any) -> dict[str, Any]:
+    """The question about the job's launch put once more, as an update of the state.
+
+    Each analyst of :func:`_to_ask_again` is briefed with the state as it
+    stands and asked over its answer in force
+    (``BaseAnalyst.ask_after_the_others``), which stays as it is; the ledger
+    entries, the spend and the record of the turn are returned. A request is
+    filed as of the analyst's own step, so this entry carries it out. Once one
+    is accepted no other analyst is asked. An analyst that was not asked, for
+    whatever reason, has a row that says why (``own_question.not_put_again``);
+    a failure leaves the run otherwise as it was.
+    """
+    from malspark.agents.own_question import OWN_QUESTION_RECORD, REQUEST_MADE, not_put_again
+    from malspark.pipeline.events import describe_exception
+    from malspark.pipeline.nodes import _budget_update
+
+    update: dict[str, Any] = {}
+    for name, (step, opening) in _to_ask_again(container, state).items():
+        agent = container._agent_cache[name]
+        ledger: list[dict[str, Any]] = []
+        if _pending(container):
+            why = REQUEST_MADE
+        else:
+            try:
+                why, ledger = await _put_again(container, state, name, step, opening)
+            except Exception as exc:  # noqa: BLE001 — a question that failed costs no answer
+                why = describe_exception(exc)
+                logger.warning("%s was not asked again (%s).", name, type(exc).__name__)
+        own = _merge({"evidence_ledger": ledger} if ledger else {}, _budget_update(agent, name))
+        rows = (own.get("budget_records") or {}).get(name) or []
+        if why and not any(OWN_QUESTION_RECORD in row for row in rows):
+            row = not_put_again(container, agent, name, opening, why)
+            own = _merge(own, {"budget_records": {name: [row]}})
+        update = _merge(update, own)
+    return update
 
 
 def _asker_words(asker: dict[str, Any]) -> str:
@@ -1049,6 +1172,10 @@ def on_entry(
         """What the step returns beside its own update, and what it only reads."""
         entries: list[dict[str, Any]] = []
         waited: list[DetonationRecord] = []
+        asked: dict[str, Any] = {}
+        if first_negotiation and turns_ahead(container):
+            asked = await ask_again(container, state)
+            state = _merge(dict(state or {}), asked) if asked else state
         if _wanted():
             await carry_out(container, state, name, entries, waited)
         # The platform's reads of each detonation that came back go out with
@@ -1062,7 +1189,16 @@ def on_entry(
             container._further_turns_given = True
             read = _merge(_merge(dict(state or {}), seen), extra)
             extra = _merge(extra, await further_turns(container, read, name))
-        return extra, seen
+        return (_merge(asked, extra) if asked else extra), seen
+
+    def _asks(state: Any) -> bool:
+        if not first_negotiation or not turns_ahead(container):
+            return False
+        try:
+            return bool(_to_ask_again(container, state))
+        except Exception as exc:  # noqa: BLE001 — a question that cannot be read is not asked
+            logger.warning("Whom to ask again could not be read (%s).", type(exc).__name__)
+            return False
 
     def _owed(state: Any) -> bool:
         return (
@@ -1086,7 +1222,7 @@ def on_entry(
                 _CURRENT_STEP.reset(token)
 
         async def _async_entry(state: Any, *args: Any, **kwargs: Any) -> Any:
-            if not (_wanted() or _owed(state)):
+            if not (_wanted() or _owed(state) or _asks(state)):
                 _note_seen(container, analysis_agents)
                 return await fn(state, *args, **kwargs)
             extra, seen = await _before(state)
@@ -1108,7 +1244,7 @@ def on_entry(
             _CURRENT_STEP.reset(token)
 
     def _sync_entry(state: Any, *args: Any, **kwargs: Any) -> Any:
-        if not (_wanted() or _owed(state)):
+        if not (_wanted() or _owed(state) or _asks(state)):
             _note_seen(container, analysis_agents)
             return fn(state, *args, **kwargs)
         extra, seen = _blocking(lambda: _before(state))

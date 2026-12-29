@@ -26,6 +26,7 @@ from malspark.pipeline import nodes, triage_pack
 from malspark.pipeline.rule_match_statements import (
     HEADING,
     PER_RULE,
+    denials_by_rule,
     statements_block,
     statements_on,
 )
@@ -260,9 +261,11 @@ def test_the_block_takes_only_room_the_pack_leaves(
     pack = "PACK"
     rooms: list[int] = []
 
-    def beside(*args: Any, **more: Any) -> str:
+    listed = 0
+
+    def beside(*args: Any, **more: Any) -> tuple[str, int]:
         rooms.append(args[3])
-        return pack
+        return pack, listed
 
     monkeypatch.setattr(nodes, "_pack_and_beside", beside)
     monkeypatch.setattr(nodes, "upstream_chars", lambda *_, **__: 6000)
@@ -279,6 +282,9 @@ def test_the_block_takes_only_room_the_pack_leaves(
     # A pack that fills its bound keeps every line of it.
     pack = "P" * 5900
     assert said(denied) == pack
+    # The function index's lines stand beside the bound, and take none of the block's room.
+    listed = 5000
+    assert said(denied).startswith(f"{pack}\n{HEADING}\n- on ")
     assert set(rooms) == {6000}
 
 
@@ -338,3 +344,95 @@ def test_a_list_of_matched_places_is_read_in_linear_time(said: str) -> None:
         500,
         lambda isr: statements_on(rules, isr),
     )
+
+
+def test_a_row_is_given_the_claims_that_deny_its_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: RULES)
+    reports = _isr(DENIAL, "It reads a file.", DENIAL.replace("hit", "match"))
+    assert denials_by_rule([], reports) == {
+        "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
+    }
+    reports |= _isr("The code at 0x31c00 opens a remote shell.", agent="static")
+    assert denials_by_rule([{"no": "entry"}], reports) == {
+        "open remote shell": "reverser claim 1 (at 0x31c00), reverser claim 3 (at 0x31c00)"
+        " (disputed)"
+    }
+    assert denials_by_rule([], {}) == {}
+
+
+def test_a_row_names_the_places_a_claim_speaks_of_where_the_rule_has_others(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    places = [f"0x{n}000" for n in range(1, 8)]
+    rules = [{"rule": "encode data using XOR", "addresses": places}]
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
+
+    def _said(*claims: str) -> str:
+        return denials_by_rule([], _isr(*claims))["encode data using XOR"]
+
+    one = "The XOR match at 0x1000 is not an encoder."
+    assert _said(one) == "reverser claim 1 (at 0x1000)"
+    assert _said(f"{one} The XOR match at 0x3000 is not an encoder.") == (
+        "reverser claim 1 (at 0x1000, 0x3000)"
+    )
+    six = f"The XOR matches at {', '.join(places[:6])} are not encoders."
+    assert _said(six) == "reverser claim 1 (at 0x1000, 0x2000, 0x3000, 0x4000 and 2 more)"
+    # The whole rule: every place of it, or none named.
+    assert _said(six.replace(places[5], f"{places[5]}, {places[6]}")) == "reverser claim 1"
+    whole = '"Encode data using XOR" is not supported by the code.'
+    assert _said(f"{one} {whole}") == _said(f"{whole} {one}") == "reverser claim 1"
+
+
+@pytest.mark.parametrize(
+    ("said", "places"),
+    [
+        ("is not an encoder at 0x1000.", "0x1000"),
+        ("is not an encoder at 0x1000, 0x2000 or in the loop at 0x3000.", "0x1000, 0x2000, 0x3000"),
+        ("is not an encoder at 0x1000 and not at 0x3000.", "0x1000, 0x3000"),
+        ("is not supported by the code (at 0x140002000).", "0x2000"),
+        ("is not an encoder at 0x1000, the one at 0x2000 is.", "0x1000"),
+        ("is not an encoder at 0x1000; the routine at 0x2000 adds two values.", "0x1000"),
+        ("is not an encoder at 0x1000 and is one at 0x2000.", "0x1000"),
+        # A place the next words speak of is not one the denial names.
+        ("is not an encoder at 0x1000 and 0x2000 is the real encoder.", "0x1000"),
+        ("is not an encoder at 0x1000, and at 0x2000 the code is an encoder.", "0x1000"),
+        ("is not an encoder at 0x1000 (0x2000 is).", "0x1000"),
+        ("is not an encoder at 0x1000 - the routine at 0x2000 is one.", "0x1000"),
+        ("is not an encoder at both 0x1000 and 0x2000.", "0x1000, 0x2000"),
+        ("is not an encoder at 0x1000 and 0x2000 - the loop adds.", "0x1000, 0x2000"),
+        ("is not an encoder in function 0x1000.", "0x1000"),
+        ("is not an encoder at the routine 0x1000.", "0x1000"),
+        ("is not an encoder at 0x1000 [ev_0040] and 0x2000 [ev_0041].", "0x1000, 0x2000"),
+        # No place of the rule's, or one the denial does not stand at.
+        ("is not an encoder at 0x9000.", ""),
+        ("is not an encoder outside 0x1000.", ""),
+        ("is not an encoder, as the routine at 0x1000 shows.", ""),
+        ("is not an encoder at 0x1000, 0x2000, 0x3000 and 0x4000.", ""),
+    ],
+)
+def test_a_place_named_after_the_denial_is_the_one_it_speaks_of(
+    said: str, places: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rules = [
+        {"rule": "encode data using XOR", "addresses": ["0x1000", "0x2000", "0x3000", "0x4000"]},
+        {"rule": "contain loop", "addresses": ["0x9000"]},
+    ]
+    monkeypatch.setattr(triage_pack, "_rule_rows", lambda entries: rules)
+    monkeypatch.setattr("malspark.pipeline.validation.image_bases_in", lambda entries: (BASE,))
+    denied = denials_by_rule([], _isr(f'The "encode data using XOR" match {said}'))
+    assert denied == {
+        "encode data using XOR": "reverser claim 1" + (f" (at {places})" if places else "")
+    }
+
+
+def test_a_match_denied_at_one_place_is_not_disputed_at_another() -> None:
+    denied = 'The "encrypt with RC4 stream cipher" match is not a cipher at 0xd8f0.'
+    there = "The code at {} is the RC4 stream cipher."
+    assert not _on(denied, static=there.format("0xe910"))[0].disputed_by
+    assert _on(denied, static=there.format("0xd8f0"))[0].disputed_by
+
+
+@pytest.mark.parametrize("unit", [",a", ", 0x31c00", " at", " and"])
+def test_the_places_after_a_denial_are_read_in_linear_time(unit: str) -> None:
+    denied = 'The "open remote shell" match is not a shell at 0x31c00'
+    assert_scales(lambda n: _isr(denied + unit * n), 2_000, lambda isr: statements_on(RULES, isr))

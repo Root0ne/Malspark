@@ -443,6 +443,25 @@ def call_was_made(entry: Any) -> bool:
     return call_state(entry) == MADE
 
 
+def step_not_run(entry: Any) -> bool:
+    """Whether the entry records a step the pipeline had nothing to call for.
+
+    A lookup no server declares, a step whose own condition does not hold, an
+    emulator that is not installed: the entry says which, and it is no failed
+    call. A step whose answer the run was to have (the budget stopped it, its
+    server gave no tool, its file did not reach the server:
+    ``pipeline.triage_pack.answer_lost``) is a failure, and so is a call an
+    agent made, whatever its tool answered.
+    """
+    from malspark.core.platform_sources import PIPELINE_AGENT
+
+    if _get(entry, "agent") != PIPELINE_AGENT or call_state(entry) != NOT_RUN:
+        return False
+    from malspark.pipeline.triage_pack import answer_lost
+
+    return not answer_lost(entry)
+
+
 def call_counts(entries: Any) -> dict[str, int]:
     """``{"made": n, "served": m, "not_run": k}`` over ``entries``: one per entry and event."""
     counts = {MADE: 0, SERVED: 0, NOT_RUN: 0}
@@ -610,7 +629,11 @@ class LedgerEntry(BaseModel):
     )
     args_repaired: bool = Field(
         default=False,
-        description="Whether the model's arguments were closed off before the call ran.",
+        description=(
+            "Whether the platform repaired the model's arguments: closed off ones that arrived "
+            "cut off, or put another value for one it could read "
+            "(a number inside quotes, the job's own sample by another of its names)."
+        ),
     )
     args_raw: str | None = Field(
         default=None,
@@ -891,7 +914,8 @@ def build_entry(
     false always, true only beside a ``repeated_of``.
 
     ``args_repaired`` says the model's arguments were truncated and were
-    closed off before the call ran (``agents.evidence_recorder``), and
+    closed off before the call ran (``agents.evidence_recorder``), or that one
+    of them was sent as another value (``agents.null_arguments.Repair``), and
     ``args_raw`` keeps them as the model wrote them. Both so a reader can see
     that a call was made on repaired arguments and check the repair against
     what arrived. ``args_raw`` without ``args_repaired`` is a call that named
@@ -1154,6 +1178,42 @@ def _spill_before_loss(entry: Any, part: str, value: Any, spill: Any = None) -> 
     spill_into(entry, sink, part, value)
 
 
+def keep_part_of(entry: LedgerEntry, answer: dict[str, Any], *, beside: bool = False) -> None:
+    """Replace the entry's answer with ``answer``, a part of it that says what it leaves out.
+
+    What the entry held is kept whole first, where the job has a store, as an
+    output the budget takes is; the entry is ``truncated``, as any record
+    that is not the whole answer. ``beside``: ``answer`` is a part of the
+    structure the server returned beside a prose text, and the text stays.
+    Without it such a text goes, and the structure is the entry's answer.
+    """
+    if entry.structured_from_server:
+        _spill_before_loss(entry, "structured", entry.structured)
+    if not beside:
+        _spill_before_loss(
+            entry, "output", read_text(entry) if entry.structured_from_server else entry.output
+        )
+        entry.output = json.dumps(answer)
+        if entry.structured_from_server:
+            entry.embedded_text = ""
+            entry.structured_from_server = False
+    entry.structured = answer
+    entry.truncated = True
+
+
+def _has_a_room_of_its_own(entry: Any) -> bool:
+    """Whether the pack holds this answer to a budget of its own, beside its agent's.
+
+    The pack's function index (``pipeline.triage_pack.hold_to_budget``), known
+    by its declared kind: it takes no room of the agent's other answers.
+    """
+    from malspark.analysis.program_map import INDEX_KIND
+    from malspark.core.declared_reading import kind_of
+    from malspark.core.platform_sources import PIPELINE_AGENT
+
+    return _get(entry, "agent") == PIPELINE_AGENT and kind_of(entry) == INDEX_KIND
+
+
 def _drop_beside(entry: LedgerEntry) -> None:
     _spill_before_loss(entry, "structured", entry.structured)
     entry.structured = None
@@ -1201,7 +1261,8 @@ def fit_structures_to_budget(
     structures servers returned beside prose texts (``structured_from_server``)
     are dropped largest first until texts and structures together are within
     ``budget_bytes``. A text is never touched. Nothing happens when no entry
-    carries such a structure (every built-in's ledger) or with no budget.
+    carries such a structure (every built-in's ledger) or with no budget. The
+    pack's function index has a budget of its own and is left out of both counts.
     Returns how many structures were dropped.
 
     ``spill`` is the job's store (``schemas.evidence_spill.EvidenceSpill``)
@@ -1211,12 +1272,12 @@ def fit_structures_to_budget(
     """
     if budget_bytes <= 0:
         return 0
-    flagged = [entry for entry in entries if _beside_cost(entry)]
+    flagged = [e for e in entries if _beside_cost(e) and not _has_a_room_of_its_own(e)]
     if not flagged:
         return 0
     texts: dict[str, int] = {}
     for entry in entries:
-        if _get(entry, "repeated_of"):
+        if _get(entry, "repeated_of") or _has_a_room_of_its_own(entry):
             continue
         agent = str(_get(entry, "agent") or "")
         texts[agent] = texts.get(agent, 0) + _text_cost(entry)

@@ -23,7 +23,8 @@ rows of both are read, each name under the entry that lists it
 
 A text line names each call and resolved name, and counts the strings a
 routine refers to without writing them, so a row read from one holds no text
-(``STRINGS_COUNTED``) and no callee's address.
+(``STRINGS_COUNTED``) and no callee's address. An answer for one address gives
+the texts beside its line; only the line is read here.
 
 Linear in the answers' text: each line is read once, by patterns that never
 go back over it.
@@ -45,8 +46,10 @@ from malspark.schemas.answer_completeness import read_answer
 from malspark.schemas.evidence import answer_not_shown
 from malspark.tools.artefact_index import (
     IMPORTS_CUT,
+    NAMED,
     NOT_JOINED,
     NOT_READ,
+    OWN_CODE_SAID,
     SELF,
     SLOT_CALLS_SAID,
     UNDECODED_FUNCTIONS,
@@ -109,9 +112,10 @@ _WIDER_COUNTS = ("total_count", "totalCount")
 _MOST = 1 << 63
 
 _QUOTED = r'"(?:[^"\\]|\\.)*+"'
+_SAID_OF_IT = rf"(?:(?:export|{NAMED}) {_QUOTED}|entry point|{OWN_CODE_SAID})"
 _ROW_HEAD = re.compile(
     rf"- (0x[0-9a-f]{{1,16}})"
-    rf"(?: \((?:export {_QUOTED}|entry point)(?:, (?:export {_QUOTED}|entry point))*+\))?+: "
+    rf"(?: \({_SAID_OF_IT}(?:, {_SAID_OF_IT})*+\))?+: "
 )
 _NAMES = tuple(
     (key, re.compile(rf"{re.escape(verb)} ({_QUOTED}(?:, {_QUOTED})*+) \([^()]*+\); "))
@@ -296,7 +300,7 @@ class IndexReads:
         else:
             how, others = "read", "; whether it lists others is not known"
         said = f"{how}{where} by {by}, {form} ({count}{others})"
-        return f"{said}; it counts a routine's strings without their texts{_lacks(reads)}"
+        return f"{said}; a routine's line counts its strings without their texts{_lacks(reads)}"
 
     def missing(self, *, ids: bool = True) -> str:
         """The entries that list no routine and why, one clause; ``""`` where there is none."""

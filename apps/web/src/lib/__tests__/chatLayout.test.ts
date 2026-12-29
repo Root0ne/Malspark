@@ -210,6 +210,13 @@ describe("strips", () => {
     expect(stripLabel(stripSummary([call("a", true, 0)]))).toBe("1 tool");
   });
 
+  it("counts a step that was not run as no failure", () => {
+    const step = call("pipeline", false, 0);
+    step.tool = { ...step.tool!, notRun: true };
+    expect(isFailure(step)).toBe(false);
+    expect(stripLabel(stripSummary([step, call("pipeline", false, 0)]))).toBe("2 tools · 1 failed");
+  });
+
   it("says a duration in the units it is read in", () => {
     expect(stripDuration(0)).toBe("");
     expect(stripDuration(812)).toBe("812 ms");

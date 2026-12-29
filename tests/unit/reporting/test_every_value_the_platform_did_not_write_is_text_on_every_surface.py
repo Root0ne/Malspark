@@ -91,6 +91,8 @@ PROVENANCE: list[tuple[str, str]] = [
     (r"^report\.figures\[\]\.(id|kind|legend|content)$", "P"),
     (r"^report\.(appendices\[\]|disclaimer)$", "P"),
     (r"^report\.drafts_not_built", "P"),
+    # An extracted item's id as the item reader serves it, and its ledger entries.
+    (r"^report\.extracted\[\]\.(ids|entries)\[\]$", "P"),
     (r"^report\.evidence_index\[\]\.(id|repeated_of)$", "P"),
     (r"^report\.detection_signatures\[\]\.(matched_by\[\]|source_evidence\[\])$", "P"),
     (r"^report\.sections\[\]\.(evidence_ids\[\]|key|source|kind)$", "P"),
@@ -120,6 +122,9 @@ PROVENANCE: list[tuple[str, str]] = [
     # The names the platform's sentence says the body never names, read off an
     # analyst's claim: each a value in the platform's sentence, written as text.
     (r"^report\.claims_not_discussed\[\]\.missing\[\]$", "V"),
+    # The lines that contested a claim and the mediator's rulings on it, in the
+    # platform's sentence beside the claim: written as text.
+    (r"^report\.claims_in_force\[\]\.(carried_contested_by|limit_rulings)\[\]$", "V"),
     # A model's text: the judge's, the analysts', the report model's.
     (r"^report\.capability_matrix\[\]\.statements\[\]$", "M"),
     (
@@ -136,6 +141,7 @@ PROVENANCE: list[tuple[str, str]] = [
             "defensive_recommendations",
             "capabilities_narrative",
             "claims_not_discussed",
+            "claims_in_force",
             "intro_background",
             "severity",
             "attribution",
@@ -193,6 +199,8 @@ QUOTED_WORDS = frozenset(
         "report.run_summary.corroboration.key.not_published",
         "report.flagged_statements[].label",
         "report.claims_not_discussed[].missing[]",
+        "report.claims_in_force[].carried_contested_by[]",
+        "report.claims_in_force[].limit_rulings[]",
     }
 )
 
@@ -203,6 +211,8 @@ QUOTED_WORDS = frozenset(
 # nothing, followed by the model's own field alone, is the model's item.
 BODY_PROSE = frozenset(
     {
+        "report.claims_in_force[].claim",
+        "report.claims_in_force[].evidence_ref",
         "report.claims_not_discussed[].claim",
         "report.claims_not_discussed[].evidence_ref",
         "report.capability_matrix[].statements[]",
@@ -988,6 +998,7 @@ NOT_PRINTED = frozenset(
         "evidence_index[].observed_in[].signatures[].revoked_by",
         "evidence_index[].observed_in[].signatures[].technique_id",
         "evidence_index[].source",
+        "extracted[].listed",
         # Named in the refusal of a value only the judge names, as its entries are.
         "answers_not_searched[][]",
         "front_matter.authors",

@@ -199,12 +199,12 @@ def _ran(entry: Any) -> bool:
     """Whether the entry is a call asked of its tool rather than an answer without a run.
 
     By the one definition (``schemas.evidence.call_state``): an answer served
-    again from an earlier entry and a guard's answer did not run; a step never
-    run is a call of its tool that failed, as it always was here.
+    again from an earlier entry and a guard's answer did not run, and neither
+    did a step the run made no call for (``step_not_run``).
     """
-    from malspark.schemas.evidence import SERVED, call_state
+    from malspark.schemas.evidence import SERVED, call_state, step_not_run
 
-    return bool(_entry_id(entry)) and call_state(entry) != SERVED
+    return bool(_entry_id(entry)) and call_state(entry) != SERVED and not step_not_run(entry)
 
 
 def _holders(entries: Sequence[Any]) -> dict[str, str]:

@@ -118,7 +118,7 @@ decides what comes back:
 | `all` | Both. |
 
 Every row carries its `kind`, its `value`, a `source` (`sandbox`, `analyst`,
-`strings`, `identity`, `judge`, `call_argument` or `analysis`), whether it is `published`, and
+`strings`, `identity`, `judge`, `call_argument`, `extracted` or `analysis`), whether it is `published`, and
 `publish_answer`: `yes:` and why the row is published, or `no:` and why not;
 its `role` (`sample_identity` for a digest of the sample's own bytes,
 `similarity` for its imphash, ssdeep or TLSH, `indicator`, or `listed` for a
@@ -961,6 +961,61 @@ or another spelling of its hive is held with no hive). The text above the table 
 compared and how much of it (the strings head is a page and says so). Every
 value and place is written as a code span. The analysts read the same links
 as the pack's `behaviour to code` line. A stored report without the step shows no such table.
+
+## What the sandbox extracted
+
+Where the sandbox took a configuration, an address or a note's text out of the
+sample by itself, the report prints it from the record of the pack's
+`sandbox_extracted` entry and not from a writer's copy.
+
+- **The table** "What the sandbox extracted" stands beside the configuration:
+  item, where it was found, field, value and entry. The report prints at most 25
+  rows and no long text, and counts the rest; the evidence bundle prints every
+  value and each long text in a fence. A family is the sandbox's own label. The
+  place is the guest's; a path that may be one on the sandbox's own server is
+  printed as a value under its field.
+- **The note.** Where a note's field holds the text the report model copied, or
+  another field's text is that copy for its most part, the text printed is the
+  record's, with its entry. Where the model gave none, a few words or the name
+  of the entry, and one item that states ransomware (or an item of a run that
+  does) holds a text under a field that is the note itself, that text is
+  printed; of several, each is named and none is printed. A text of the model's
+  own that is another is printed as written, and the extracted note stands
+  beneath it as a note of its own. Any other text stays in the table. The report
+  prints the first 4,000 characters and names every address the cut part holds;
+  the bundle prints what the record holds, up to 65,536 characters, and where
+  that is less than the item it says both numbers and names the item's addresses
+  the shown part lacks.
+- **The indicators.** An address a field of the extraction states is a row of
+  the indicator table with source `extracted`, its item and its entry, asked the
+  one publish rule: published under a verdict that publishes, never under a
+  Benign one, and an ordinary host is refused as everywhere. It is published
+  only where a name it stands under says it is the sample's own, read from the
+  value upwards by the general words of the names. A word that can only mean
+  that (`c2`, `gate`, `panel`, `exfil`) is enough. A word for a host (`host`,
+  `server`, `url`, `domain`) is enough where every other word of the name and
+  every block above it is known to say nothing against it (`config`, `smtp`,
+  `primary`, `payload_url`), or right under a block for the sample's contact; a
+  malware family's name over its configuration (the one the item states, or the
+  one key of an item of a configuration list) says nothing either way, and what
+  a block states of its use (`usage`, `purpose`, `role`) counts as one more
+  name. A host the sample goes through or asks whether to go on (`proxy`,
+  `front`, `killswitch`) and the domain a listed account logs on to are no
+  contact of its own. A name for a thing (a file, a mutex, a key), for somebody else's site (a
+  victim's, a target, a decoy, an allowed, tested or spoofed one, a
+  certificate's issuer) or for the sandbox's or a rule's own link refuses, and a
+  name nobody knows says nothing: the row stands in the table, is not published
+  and says why. A mailbox under a name for a user, a sender or a recipient is
+  published where the same block holds a host. Under a note only a hidden
+  service whose checksum holds and a mailbox a field states are published. The
+  names reserved for examples never are. No text calls such an address one the
+  sample contacted. A value another entry holds too stays one row that names
+  every entry.
+- **The YARA draft.** An extracted address adds a string and never to the number
+  of strings a file must hold, which is two at least where there are two. One the scan does not find in the sample is left
+  out, and the rule's closing comment counts it.
+
+A run whose sandbox extracted nothing shows none of this.
 
 ## Comparing two runs
 

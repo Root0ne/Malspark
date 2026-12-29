@@ -21,12 +21,15 @@ import asyncio
 import json
 import posixpath
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import parse_qs
 
 import httpx
+import pytest
 from pydantic import SecretStr
 
+from malspark.agents.evidence_recorder import EvidenceRecorder, record_tools
 from malspark.core.config import GHIDRA_SAMPLE_OPEN, MCPServerConfig, SampleOpenConfig
 from malspark.providers.sample_open import (
     FOREIGN_PROGRAM,
@@ -36,6 +39,7 @@ from malspark.providers.sample_open import (
 )
 from malspark.providers.static.ghidra import GhidraStaticProvider
 from malspark.providers.static.ghidra.http_client import GhidraHTTPClient
+from malspark.schemas.evidence import EvidenceCounter
 
 URL = "http://ghidra.invalid"
 KEY = "remote http://ghidra.invalid:80"
@@ -255,6 +259,123 @@ class TestTwoJobsOnOneServer:
         assert error["code"] == NO_JOB_PROGRAM
         assert "load_program" in error["remediation"]
         assert ghidra.sent("/decompile_function") == []
+
+
+DIGEST = "a" * 64
+OTHER_DIGEST = "b" * 64
+
+
+def _named_job(ghidra: _SharedGhidra, digest: str, job_id: str) -> _Job:
+    """A job whose copy of the sample is named as the platform names it."""
+    job = _Job(ghidra, f"/data/samples/.work/{digest}.{job_id}.exe")
+    job.provider.sample_notes.name_the_sample(
+        (digest, "invoice.exe"), job=job_id, digests=lambda: ["c" * 32, "d" * 40]
+    )
+    job.call("load_program", file=f"/data/samples/.work/{digest}.{job_id}.exe")
+    return job
+
+
+class TestTheJobsOwnSampleByAnotherOfItsNames:
+    @pytest.mark.parametrize(
+        "given",
+        [
+            DIGEST,
+            DIGEST.upper(),
+            "c" * 32,
+            "d" * 40,
+            "invoice.exe",
+            f"{DIGEST}.exe",
+            f"/data/samples/.work/{DIGEST}.job-1.exe",
+        ],
+        ids=["sha256", "upper", "md5", "sha1", "submitted", "without the job", "path"],
+    )
+    def test_the_call_is_sent_to_the_job_s_program(self, given: str) -> None:
+        ghidra = _SharedGhidra()
+        job = _named_job(ghidra, DIGEST, "job-1")
+        # Another job holds the same file and opened it last.
+        _named_job(ghidra, DIGEST, "job-2")
+
+        job.call("decompile_function", address="0x1", program=given)
+
+        assert ghidra.sent("/decompile_function") == [f"{DIGEST}.job-1.exe"]
+
+    @pytest.mark.parametrize(
+        "given",
+        [
+            OTHER_DIGEST,
+            f"{OTHER_DIGEST}.job-2.exe",
+            f"{DIGEST}.job-2.exe",
+            DIGEST[:12],
+            f"{DIGEST}.dll",
+            "Invoice.exe",
+            "e" * 32,
+        ],
+    )
+    def test_any_other_name_stays_refused(self, given: str) -> None:
+        ghidra = _SharedGhidra()
+        job = _named_job(ghidra, DIGEST, "job-1")
+        _named_job(ghidra, OTHER_DIGEST, "job-2")
+
+        answer = job.call("decompile_function", address="0x1", program=given)
+
+        assert _error(answer)["code"] == FOREIGN_PROGRAM
+        assert ghidra.sent("/decompile_function") == []
+
+    def test_before_the_job_opened_its_sample_the_call_is_refused(self) -> None:
+        ghidra = _SharedGhidra()
+        job = _Job(ghidra, A)
+        job.provider.sample_notes.name_the_sample((DIGEST,))
+        _named_job(ghidra, DIGEST, "job-2")
+        answer = job.call("decompile_function", address="0x1", program=DIGEST)
+        assert "load_program" in _error(answer)["remediation"]
+        assert ghidra.sent("/decompile_function") == []
+
+    def test_another_program_the_job_opened_last_is_not_taken_for_the_sample(self) -> None:
+        ghidra = _SharedGhidra()
+        job = _named_job(ghidra, DIGEST, "job-1")
+        (key,) = job.provider.sample_notes._current
+        job.provider.sample_notes.make_current(key, "carved.bin")
+        job.call("decompile_function", address="0x1", program=DIGEST)
+        assert ghidra.sent("/decompile_function") == [f"{DIGEST}.job-1.exe"]
+
+    def test_the_entry_holds_the_call_as_sent_and_as_the_model_wrote_it(self) -> None:
+        ghidra = _SharedGhidra()
+        job = _named_job(ghidra, DIGEST, "job-1")
+        recorder = EvidenceRecorder("static", counter=EvidenceCounter())
+        (tool,) = record_tools([job.tools["decompile_function"]], recorder)
+
+        answer = str(asyncio.run(tool.ainvoke({"address": "0x1", "program": DIGEST})))
+
+        assert (
+            "Repaired in this call: `program` named this job's own sample and was read as the "
+            "program this job opened from it."
+        ) in answer
+        (entry,) = recorder.entries
+        assert entry.args["program"] == f"{DIGEST}.job-1.exe"
+        assert entry.args_repaired is True
+        assert json.loads(str(entry.args_raw)) == {"address": "0x1", "program": DIGEST}
+
+    def test_a_run_tells_the_job_s_note_every_digest_of_its_sample(self, tmp_path: Path) -> None:
+        import hashlib
+
+        from malspark.app import MalsparkApp
+
+        sample = tmp_path / "held.bin"
+        sample.write_bytes(b"synthetic bytes")
+        sha256 = hashlib.sha256(b"synthetic bytes").hexdigest()
+        notes = SampleNotes()
+        notes.note("s", "/held", f"{sha256}.job-1.exe", "{}")
+        app = SimpleNamespace(
+            container=SimpleNamespace(sample_notes=notes, job_key=lambda: "job-1")
+        )
+        MalsparkApp._name_the_sample(app, sha256, "invoice.exe", str(sample))  # type: ignore[arg-type]
+
+        md5 = hashlib.md5(b"synthetic bytes", usedforsecurity=False).hexdigest()
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+        sha1 = hashlib.sha1(b"synthetic bytes", usedforsecurity=False).hexdigest()
+        for given in (sha256, md5, sha1, "invoice.exe", f"{sha256}.exe"):
+            assert notes.program_of_the_sample("s", given, "/held") == f"{sha256}.job-1.exe"
+        assert notes.program_of_the_sample("other", sha256, "/held") is None
 
 
 class TestEveryProgramArgument:

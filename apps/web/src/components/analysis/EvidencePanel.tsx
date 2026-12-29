@@ -20,6 +20,7 @@ import {
   EVIDENCE_PAGE_SIZE,
   NO_FILTERS,
   argsSummary,
+  callWords,
   deepLinkView,
   emptyLedgerNote,
   emptyOutputNote,
@@ -269,6 +270,7 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                   const parsedOutput = expanded ? structuredOutput(entry.output) : null;
                   const cited = deepLink === entry.entry_id;
                   const notes = entryNotes(entry);
+                  const words = callWords(entry.ok, entry.not_run);
                   return (
                     <Fragment key={entry.entry_id}>
                       <tr
@@ -315,17 +317,17 @@ export default function EvidencePanel({ jobId }: { jobId: string }) {
                           {formatCallDuration(entry.duration_ms)}
                         </td>
                         <td
-                          className={`max-sm:p-0 px-3 py-2 text-[10px] ${
-                            entry.ok ? "text-status-green" : "text-status-red"
-                          }`}
+                          className={`max-sm:p-0 px-3 py-2 text-[10px] ${words.tone}`}
                         >
-                          {entry.ok ? "ok" : "error"}
+                          {words.text}
                         </td>
                       </tr>
                       {!entry.ok && (entry.error || entry.remediation) && (
-                        <tr className="max-sm:block border-b border-border-light bg-status-red/5">
+                        <tr
+                          className={`max-sm:block border-b border-border-light ${entry.not_run ? "" : "bg-status-red/5"}`}
+                        >
                           <td colSpan={7} className="max-sm:block px-3 py-1.5 text-[11px]">
-                            <span className="text-status-red">{entry.error ?? "failed"}</span>
+                            <span className={words.tone}>{entry.error ?? "failed"}</span>
                             {entry.remediation && (
                               <span className="text-text-secondary"> — {entry.remediation}</span>
                             )}
@@ -507,10 +509,10 @@ function LiveCalls({ calls, finished }: { calls: LiveCall[]; finished: boolean }
               </td>
               <td
                 className={`px-3 py-2 text-[10px] ${
-                  call.ok === null ? (finished ? "text-text-muted" : "text-status-blue") : call.ok ? "text-status-green" : "text-status-red"
+                  call.ok === null ? (finished ? "text-text-muted" : "text-status-blue") : callWords(call.ok, call.notRun).tone
                 }`}
               >
-                {call.ok === null ? (finished ? "not finished" : "running") : call.ok ? "ok" : "error"}
+                {call.ok === null ? (finished ? "not finished" : "running") : callWords(call.ok, call.notRun).text}
               </td>
             </tr>
           ))}

@@ -77,6 +77,7 @@ from malspark.agents.judge_postprocess import (
     ASSESSMENT_UNREADABLE_CODE,
     PROPERTY_NOT_CARRIED_CODE,
 )
+from malspark.agents.ledger_reads import index_reader
 from malspark.agents.prompt_fragments import tools_statement
 from malspark.agents.run_evidence_corpus import read_of_entry as _read_of_entry
 from malspark.agents.tool_answer_clearing import read_evidence_tool
@@ -145,6 +146,13 @@ from malspark.pipeline.events import (
     scrub,
 )
 from malspark.pipeline.feedback_mode import feeds_back
+from malspark.pipeline.index_shown import (
+    INDEX_NOT_SHOWN,
+    INDEX_SHOWN_CHARS,
+    SHOWN_BY_ROWS_MARK,
+    index_ids,
+    indexes_shown,
+)
 from malspark.pipeline.mediation_models import (
     AGREEMENT_UNREADABLE_NOTE,
     CONTRADICTIONS_BLOCK_MISSING_NOTE,
@@ -949,8 +957,11 @@ ANALYSTS_FIELD_RULE = (
 CONTRADICTIONS_BLOCK_RULE = (
     "After your reasoning, write one final block. It begins with a line reading exactly "
     "'CONTRADICTIONS:' and then lists each contradiction still standing on a line of its "
-    "own: the analyst, its claim, and what contradicts it (another analyst's claim, or the "
-    "id of the ledger entry). " + ANALYSTS_FIELD_RULE + " When none stands, write the single line "
+    "own: the analyst, its claim, what contradicts it (another analyst's claim, or the "
+    "id of the ledger entry), and what to read to settle it (an entry id or an address, "
+    "and the kind of tool that reads it). "
+    + ANALYSTS_FIELD_RULE
+    + " When none stands, write the single line "
     "'CONTRADICTIONS: NONE'. Only this final block is counted: a contradiction you drafted "
     "above it and then resolved is left out of it. End each line with "
     "[blocking: <one-line reason>] when the analysts must revise over it, or "
@@ -1764,6 +1775,9 @@ class QuestionEvidence(NamedTuple):
     # Whether the call answered: a failed call's text is its failure, which
     # the pack row says in the platform's words.
     ok: bool = True
+    # A function index shown by some of its rows (``pipeline.index_shown``): the text is
+    # never the entry's stored output.
+    by_rows: bool = False
 
 
 # What an entry's heading says when what is shown is not the whole answer as stored.
@@ -1861,6 +1875,9 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
     ledger records as trimmed is marked incomplete. A repeat is shown as the
     entry that holds its answer (``repeated_of``, followed to its end), never
     as the guard's note. Never raises.
+
+    Checks read these texts too, so each is the whole answer: a request that
+    cites a function index shows it by its rows (``pipeline.index_shown``).
     """
     from malspark.schemas.evidence import read_text, repeat_holders
 
@@ -1902,6 +1919,58 @@ def question_evidence(ledger: Iterable[Any], corpus: Any = None) -> dict[str, Qu
         else:
             shown.pop(repeat, None)
     return shown
+
+
+def _indexes_by_rows(
+    questions: Sequence[Any],
+    isr_reports: Mapping[str, Any] | None,
+    ledger: Sequence[Any] | None,
+    known: Mapping[str, QuestionEvidence],
+    above: str,
+) -> list[tuple[str, str, str, str]]:
+    """Each long function index the ``questions`` cite, by the rows they ask about.
+
+    Its id, the id of the entry that holds its answer, the text the question shows,
+    and that text with the rows that stand in ``above`` already, for the check of
+    what the answer quotes. A mention holds a claim's sentence and the ids it cites;
+    the evidence line of each claim that names one of the techniques is read too.
+    Never raises: an index not read by its rows says so, and is never shown whole.
+    """
+    from malspark.schemas.evidence import repeat_holders
+
+    cited = [i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids]
+    held = [
+        i
+        for i in index_ids(ledger or (), cited)
+        if i in known and len(known[i].text) > INDEX_SHOWN_CHARS
+    ]
+    if not held:
+        return []
+    asked = {q.technique_id for q in questions}
+    said: list[Any] = [f"{t} {' '.join(ids)}" for q in questions for _a, t, ids in q.mentions]
+    said += [
+        claim
+        for isr in (isr_reports or {}).values()
+        for claim in getattr(isr, "claims", None) or ()
+        if str(getattr(claim, "technique_id", "") or "").strip().upper() in asked
+    ]
+
+    def answer(entry_id: str) -> str:
+        return known[entry_id].text if entry_id in known else ""
+
+    shown: dict[str, str] = {}
+    whole: dict[str, str] = {}
+    try:
+        entries = list(ledger or ())
+        shown = indexes_shown(entries, held, answer, said, above=above)
+        whole = indexes_shown(entries, held, answer, said) if above else shown
+    except Exception as exc:  # noqa: BLE001 — a question without the rows is still asked
+        logger.warning("Judge technique question: index rows not read (%s).", type(exc).__name__)
+    holders = repeat_holders(ledger or ())
+    return [
+        (i, holders.get(i, i), said_of := shown.get(i, INDEX_NOT_SHOWN), whole.get(i, said_of))
+        for i in held
+    ]
 
 
 def _as_evidence(value: Any) -> QuestionEvidence:
@@ -2005,6 +2074,7 @@ def technique_question_text(
                 for m, on in (
                     (PARTIAL_ENTRY_MARK, entry.partial),
                     (LOWERED_ENTRY_MARK, entry.lowered),
+                    (SHOWN_BY_ROWS_MARK, entry.by_rows),
                 )
                 if on
             ]
@@ -4261,7 +4331,15 @@ class JudgeAgent(BudgetMeter):
         # An unknown id is none the ledger it reads holds.
         answer_of, copy_of, holds = read_again_over(recorder, self._run_ledger_reads())
         read_tool = record_tools(
-            [read_evidence_tool(answer_of, self._answer_sizer(), copy_of, holds=holds)],
+            [
+                read_evidence_tool(
+                    answer_of,
+                    self._answer_sizer(),
+                    copy_of,
+                    holds=holds,
+                    by_rows=index_reader(recorder.outside),
+                )
+            ],
             recorder,
             repeats,
             context_budget=room,
@@ -6550,6 +6628,15 @@ class JudgeAgent(BudgetMeter):
             dict.fromkeys(i.lower() for q in questions for _a, _t, ids in q.mentions for i in ids)
         )
         entries = {i: known.get(i, QuestionEvidence("")) for i in cited}
+        # A function index is shown by the rows of the functions the claims and findings in
+        # question name; a row is still checked against its whole answer, and as shown.
+        long_indexes = _indexes_by_rows(questions, isr_reports, ledger, known, facts_block)
+        for i, holder, by_rows, checked_text in long_indexes:
+            entries[i] = known[i]._replace(text=by_rows, lowered=False, by_rows=True)
+            for held_as in {i, holder} & known_texts.keys():
+                stored = known[held_as].text
+                stored = stored if known[held_as].lowered else stored.lower()
+                known_texts[held_as] = f"{stored}\n{checked_text}"
         cap = self._output_cap().tokens or None
         # The checked techniques take no room from the others: the room is sized
         # without them, and they go in where it has some left (below).
@@ -6617,7 +6704,7 @@ class JudgeAgent(BudgetMeter):
         whole = {
             i: texts[i]
             for i, e in entries.items()
-            if e.ok and e.text and texts[i] == e.text and not e.partial and not e.lowered
+            if e.ok and e.text and texts[i] == e.text and not (e.partial or e.lowered or e.by_rows)
         }
         heads: dict[str, str] = {}
         if whole and ledger:

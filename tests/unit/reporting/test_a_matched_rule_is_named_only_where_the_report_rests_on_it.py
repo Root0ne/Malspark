@@ -7,7 +7,7 @@ is called. What is held here, for every engine whose rows a rule table holds:
   published technique, is named; every other matched rule is counted;
 * a rule a finding names only to deny it is counted, whatever its row asserts;
 * the words say what a match is and call nothing a capability;
-* the table of the rule hits keeps every row.
+* the table of the rule hits keeps every row, and says which claims doubt or deny it.
 """
 
 from __future__ import annotations
@@ -23,7 +23,7 @@ from malspark.reporting.models import (
     SampleIdentity,
 )
 from malspark.reporting.renderers import MarkdownRenderer
-from malspark.reporting.renderers.layout import ANALYST, FULL
+from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.rule_matches_said import WHAT_A_MATCH_IS, engine_matches
 
 RULES = [
@@ -98,8 +98,8 @@ def test_rules_no_finding_names_are_counted_in_one_sentence() -> None:
     assert _named(report) == {"Matcher": ((), 5), "Bytes": ((), 1)}
     said = _section(report, ANALYST, "### 8.2 Detection rules")
     assert WHAT_A_MATCH_IS in said
-    assert "5 rules matched and no finding of this report rests on any of them" in said
-    assert "1 rule matched and no finding of this report rests on it" in said
+    assert "Matcher: 5 rules matched, none named here; " in said
+    assert "Bytes: 1 rule matched, not named here; " in said
     assert "contain loop" not in said and "open remote shell" not in said
     assert "capabilit" not in said.lower()
 
@@ -108,9 +108,7 @@ def test_a_rule_a_finding_or_the_body_names_is_named() -> None:
     report = _report(["The rule Encode Data Twice matched at 0x4010."], key="It matched file_apis.")
     assert _named(report) == {"Matcher": (("encode data twice",), 4), "Bytes": (("file_apis",), 0)}
     said = _section(report, ANALYST, "### 8.2 Detection rules")
-    assert (
-        "`encode data twice`. 4 further rules of this engine matched and carry no finding" in said
-    )
+    assert "`encode data twice`. 4 further rules of this engine matched, none named here; " in said
     assert "`file_apis`." in said
 
 
@@ -125,6 +123,20 @@ def test_a_rule_a_finding_only_denies_is_counted() -> None:
     assert _named(report)["Matcher"] == ((), 5)
     both = _report([denied, "The rule open remote shell matched and the code connects out."])
     assert _named(both)["Matcher"] == (("open remote shell",), 4)
+
+
+def test_a_row_says_which_claims_deny_its_match() -> None:
+    report = _report([])
+    plain = MarkdownRenderer(layout=BUNDLE).render(report)
+    assert "Doubted or denied by" not in plain
+    assert "denied_rule_matches" not in report.model_dump()
+    report.denied_rule_matches = {"open remote shell": "a_b claim 5, dynamic claim 6 (disputed)"}
+    text = MarkdownRenderer(layout=BUNDLE).render(report)
+    assert "| Doubted or denied by |" in text
+    rows = [line for line in text.splitlines() if "open remote shell" in line and "|" in line]
+    assert rows and all("claim 5, dynamic claim 6 (disputed) |" in row for row in rows)
+    others = [line for line in text.splitlines() if "encode data twice" in line and "|" in line]
+    assert others and all(row.endswith("| - |") for row in others)
 
 
 def test_a_table_two_engines_filled_gives_a_line_each() -> None:

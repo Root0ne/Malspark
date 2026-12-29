@@ -1523,6 +1523,66 @@ class DetectionRule(BaseModel):
     )
 
 
+class OwnFunction(BaseModel):
+    """One function of the program's own code, as the run's function index states it.
+
+    ``calls`` is ``None`` where the index lists nothing of what it calls;
+    ``texts`` holds the first of its ``texts_total`` texts, each the sample's
+    own, and the total is ``None`` where the index lists texts of it without
+    their addresses or kept no row of it; ``listed_in`` the entries that hold its
+    code, ``None`` where the report did not ask who read it, and ``in_part`` whether
+    they hold a part of it only.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    address: str
+    name: str = ""
+    size: int = 0
+    calls: int | None = None
+    texts: list[str] = Field(default_factory=list)
+    texts_total: int | None = 0
+    listed_in: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    in_part: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+class OwnTextTable(BaseModel):
+    """A table of texts the program's own functions refer to, and which of them do.
+
+    ``entries_read`` says what ended the reading of its entries where the file does
+    not state their number.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    address: str
+    entries: int = 0
+    entries_read: str = Field(default="", exclude_if=lambda value: not value)
+    functions: list[str] = Field(default_factory=list)
+    texts: list[str] = Field(default_factory=list)
+
+
+class OwnFunctions(BaseModel):
+    """The functions the file's own function table places in the program's own code.
+
+    Read from the file, not observed (``reporting.program_functions``).
+    ``total`` and ``tables_total`` count what ``entry`` states; ``listed`` how
+    many of the functions an agent had listed to their end, ``None`` where not
+    asked, and ``listed_in_part`` how many it asked for that no entry lists whole.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    entry: str = ""
+    named_by: str = ""
+    total: int = 0
+    listed: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    listed_in_part: int = Field(default=0, exclude_if=lambda value: not value)
+    rows: list[OwnFunction] = Field(default_factory=list)
+    tables: list[OwnTextTable] = Field(default_factory=list)
+    tables_total: int = 0
+
+
 class DraftNotBuilt(BaseModel):
     """A rule format the run drafted nothing in, and why (``detection_signatures``).
 
@@ -1666,6 +1726,10 @@ class RansomNote(BaseModel):
     verbatim_content: str | None = None
     sections: list[str] = Field(default_factory=list)
     company_id_hash: str | None = None
+    # The entry and the sandbox item that hold the note whole: the platform
+    # prints the text from the record. Asked for only where the sandbox extracted
+    # a note (``composer._HeldNoteOut``), and left out of the dump elsewhere.
+    evidence_ref: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: not v)
 
 
 class TechnicalSubsection(BaseModel):
@@ -1872,6 +1936,16 @@ class InventoryCall(BaseModel):
     redone_by: list[str] = Field(default_factory=list)
 
 
+class InventoryStep(BaseModel):
+    """A step the run made no call for, with the reason its entry gives."""
+
+    model_config = _STRICT_CONFIG
+
+    entry: str
+    tool: str
+    reason: str
+
+
 class InventoryTool(BaseModel):
     """A tool the run could not offer, with the reason the run recorded."""
 
@@ -1971,6 +2045,10 @@ class LimitationInventory(BaseModel):
     trimmed: int = 0
     image_bases: list[int] = Field(default_factory=list)
     failed: list[InventoryCall] = Field(default_factory=list)
+    # The steps the run made no call for, each with the reason its entry gives.
+    steps_not_run: list[InventoryStep] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
     # Routines whose code an entry lists, the routines they call that no entry lists,
     # and the first of those on the path from a start the answers state, by rank.
     listed: int = 0
@@ -1978,6 +2056,14 @@ class LimitationInventory(BaseModel):
     listed_in_part: int = Field(default=0, exclude_if=lambda value: not value)
     unread: int = 0
     unread_first: list[int] = Field(default_factory=list)
+    # The functions the file's own table places in the program's own code, how many
+    # of them no entry lists, and the first of those by what the index ties to them;
+    # and the same of those the entries do not list whole.
+    own_stated: int = Field(default=0, exclude_if=lambda value: not value)
+    own_unread: int = Field(default=0, exclude_if=lambda value: not value)
+    own_unread_first: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
+    own_in_part: int = Field(default=0, exclude_if=lambda value: not value)
+    own_in_part_first: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
     not_offered: list[InventoryTool] = Field(default_factory=list)
     withheld: int = 0
     recorded: list[str] = Field(default_factory=list)
@@ -2230,6 +2316,66 @@ class CodeConstant(BaseModel):
         self._built = value
 
 
+class ExtractedAddress(BaseModel):
+    """One address of an extracted item; ``alone`` where a field states it and nothing else.
+
+    ``role`` is what the names it stands under say it is where none says it is
+    the sample's own (``analysis.extracted_items.role_of``).
+    """
+
+    model_config = _STRICT_CONFIG
+
+    kind: str
+    value: str
+    alone: bool = False
+    port: int | None = None
+    fields: list[str] = Field(default_factory=list)
+    role: Literal["", "thing", "victim", "link", "note", "unnamed"] = Field(
+        default="", exclude_if=lambda value: not value
+    )
+
+
+class ExtractedValue(BaseModel):
+    """One value of an extracted item under the field the sandbox wrote it in.
+
+    ``characters`` is a long text's whole length, of which ``value`` may hold a part.
+    ``unplaced`` marks a path nothing says is the guest's: no place the item was found.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    field: str
+    value: str
+    characters: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    unplaced: bool = Field(default=False, exclude_if=lambda value: not value)
+
+
+class ExtractedItem(BaseModel):
+    """One item a sandbox extracted by itself (``analysis.extracted_items``).
+
+    ``ids`` are the item's ids as ``sandbox_items`` serves it, one for each
+    task and detonation that gave it, and ``entries`` the ledger entries they
+    were read in. ``found`` says where, by the sandbox's own field, and
+    ``family`` is the sandbox's label, no attribution of this run; ``ransom``
+    says its own fields speak of a ransom.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    ids: list[str] = Field(default_factory=list)
+    more_ids: int = 0
+    entries: list[str] = Field(default_factory=list)
+    listed: str = ""
+    found: list[ExtractedValue] = Field(default_factory=list)
+    more_places: int = 0
+    family: list[str] = Field(default_factory=list)
+    ransom: bool = Field(default=False, exclude_if=lambda value: not value)
+    addresses: list[ExtractedAddress] = Field(default_factory=list)
+    values: list[ExtractedValue] = Field(default_factory=list)
+    texts: list[ExtractedValue] = Field(default_factory=list)
+    left_out: dict[str, int] = Field(default_factory=dict)
+
+
 class BoundValue(BaseModel):
     """A decoded text the code passes whole to an API argument of a known role.
 
@@ -2301,7 +2447,7 @@ class ClaimNotDiscussed(BaseModel):
     # The later wording of it that stands beside it (``ClaimEvidence.carried_beside``).
     # Left out of the serialised row when empty.
     carried_beside: str = Field(default="", exclude_if=lambda value: not value)
-    # The lines of the debate that contested the carried claim and were not answered
+    # The lines of the debate that name the carried claim
     # (``ClaimEvidence.carried_contested_by``). Left out of the serialised row when empty.
     carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     # Every technique id the claim names, in its order: a claim mapped to
@@ -2311,6 +2457,35 @@ class ClaimNotDiscussed(BaseModel):
     # claim kept when asked: each printed with the ATT&CK table's note.
     unverified_technique_ids: list[str] = Field(default_factory=list)
     absence_kept_technique_ids: list[str] = Field(default_factory=list)
+
+
+class ClaimInForceRow(BaseModel):
+    """One analyst claim in force, whole, as the report lists it.
+
+    Written by ``reporting.claim_coverage`` after the body is composed, one row
+    per claim of every answer in force, in its answer's numbering. What the
+    body lacks of a claim stands in ``claims_not_discussed`` under the same
+    analyst and number. Each mark a claim does not carry is left out of the
+    serialised row.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    agent: str
+    claim_number: int
+    claim: str
+    evidence_ref: str = ""
+    confidence: float | None = None
+    # The marks of ``ClaimNotDiscussed``, read the same way.
+    added_by_retry_in_round: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    carried_since_round: int | None = Field(default=None, exclude_if=lambda v: v is None)
+    carried_beside: str = Field(default="", exclude_if=lambda v: not v)
+    carried_contested_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # The mediator's rulings at the round limit (``ClaimEvidence.limit_rulings``).
+    limit_rulings: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    unverified_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    absence_kept_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class FlaggedStatement(BaseModel):
@@ -2616,6 +2791,9 @@ class EvidenceIndexRow(BaseModel):
     # that are none of the sample's: its answer is about another file. Left out
     # where false.
     of_another_file: bool = Field(default=False, exclude_if=lambda value: not value)
+    # Whether the entry records a step the run made no call for
+    # (``schemas.evidence.step_not_run``). Left out where false.
+    not_run: bool = Field(default=False, exclude_if=lambda value: not value)
     # The further detonation the entry is the platform's read of, with its
     # launch (``ledger_projection.observed_mark``), which a value resting on
     # the entry is marked with (``detonation_marks.entry_marks``). Empty, and
@@ -2821,6 +2999,20 @@ class MalwareReport(BaseModel):
         default_factory=list, exclude_if=lambda value: not value
     )
 
+    # The program's own functions, where the run's function index states them.
+    # ``None``, and left out of the dump, where it states none and on a report
+    # stored before the field existed.
+    own_functions: OwnFunctions | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    # How each task of a further detonation ran the sample, by the detonation's
+    # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and
+    # ``UNSETTLED``, as the platform's reads of it state them. Printing reads
+    # it. Empty, and left out of the dump, where no read states it and on a
+    # report stored before the field existed.
+    launch_by_task: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
+
     # --- Pipeline observability ---
     run_summary: dict[str, Any] = Field(default_factory=dict)
     negotiation_summary: dict[str, Any] = Field(default_factory=dict)
@@ -2840,6 +3032,17 @@ class MalwareReport(BaseModel):
     # after the body is composed (``reporting.claim_coverage``) and printed in
     # a section of their own; empty on a report stored before the field existed.
     claims_not_discussed: list[ClaimNotDiscussed] = Field(default_factory=list)
+    # Every analyst claim in force, whole, which the bundle lists. Left out of the
+    # dump when empty: a run with no claim, or a report stored before the field existed.
+    claims_in_force: list[ClaimInForceRow] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    # Per matched rule a claim in force doubts or denies, those claims by their labels
+    # (``pipeline.rule_match_statements.denials_by_rule``), printed in the rule's
+    # rows. Left out of the dump when empty.
+    denied_rule_matches: dict[str, str] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # What the run could not do, measured once from the ledger before the report's
     # prose is written (``reporting.limitation_inventory``). ``None``, and left out of
     # the dump, on a report stored before it existed, which renders as it did.
@@ -2906,6 +3109,14 @@ class MalwareReport(BaseModel):
     # (``reporting.call_bindings``). Empty, and left out of the dump, on a
     # report stored before it existed or a run that bound none.
     bound_values: list[BoundValue] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # What the sandbox extracted by itself, in every detonation, each item once
+    # (``reporting.extracted_record``): the table beside the configuration, the
+    # note's text and the rows of source ``extracted`` are read from it. Empty,
+    # and left out of the dump, on a report stored before it existed or a run
+    # whose sandbox extracted nothing; ``extracted_left_out`` counts the items
+    # the reading did not record.
+    extracted: list[ExtractedItem] = Field(default_factory=list, exclude_if=lambda value: not value)
+    extracted_left_out: int = Field(default=0, exclude_if=lambda value: not value)
     # Each 32-bit value the sample stores that a tool read as a decoder's seed
     # or a name hash, built from the ledger at build time
     # (``reporting.code_constants``): what a drafted YARA rule matches on

@@ -24,7 +24,7 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from scripts.replay import agreement_round as harness
 
 from malspark.pipeline.validation import EntryTexts
-from malspark.reporting import section_agreement
+from malspark.reporting import evidence_bundles, section_agreement
 from malspark.reporting.section_agreement import ask_section_agreement, passages_of, prompt_text
 from tests.unit.reporting._report_inventory import stored_runs
 from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_the_ledger import (
@@ -1297,8 +1297,8 @@ _ON_A_QUESTION = "an open question says what an analyst did not settle"
 
 def _newly_ended(record: dict[str, Any]) -> set[str]:
     """The passages a rule newer than the stored runs ended a sentence of: a rewrite the
-    judge's decision says otherwise of, and one resting on an open question or copying its
-    label."""
+    judge's decision or an entry's value says otherwise of, and one resting on an open
+    question or copying its label."""
     codes = section_agreement._STANDS_CODES
     label = section_agreement._OPEN_LABEL
     ended = {
@@ -1318,9 +1318,15 @@ def _newly_ended(record: dict[str, Any]) -> set[str]:
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
 )
-def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report() -> None:
+def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Every end but the wording of a refusal: a stored run keeps the message its own build
     wrote, and a later build may say the same refusal in other words."""
+    # The stored runs were asked before a cell of values alone could stand on its entries, and
+    # before the fact on the sandbox's start called the report's number of a process one.
+    monkeypatch.setattr(section_agreement, "_values_alone", lambda *_: False)
+    monkeypatch.setattr(evidence_bundles, "_process_named", lambda node: f"pid {node.pid}")
     checked = 0
     wrong: dict[str, Any] = {}
     for run in _runs_keeping_answers():

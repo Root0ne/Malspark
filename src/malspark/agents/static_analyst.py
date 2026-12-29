@@ -22,6 +22,7 @@ from malspark.agents.base_agent import (
 )
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
+    CLAIM_VALUES_RULE,
     EVIDENCE_LINE_RULE,
     FINDINGS_BLOCK_FRAGMENT,
     PROVIDER_FAMILY,
@@ -260,7 +261,7 @@ class StaticAnalyst(BaseAnalyst):
         provider = self._provider()
         if not provider.capabilities.provides_tools:
             self.logger.info("Static provider '%s' exposes no tools.", provider.id)
-            self.tools = self._attach_registry_tools("static")
+            self.tools = [*self._attach_registry_tools("static"), *self._short_report_tools()]
             return
         try:
             provider.open(self._job_context())
@@ -270,9 +271,12 @@ class StaticAnalyst(BaseAnalyst):
             raise
         # Marked as the provider's, so the prompt names them as such rather
         # than inferring it from the absence of a server key.
-        pool = stamp_source(
-            provider.get_tools(), PROVIDER_FAMILY, declared=provider_source(provider)
-        )
+        pool = [
+            *stamp_source(
+                provider.get_tools(), PROVIDER_FAMILY, declared=provider_source(provider)
+            ),
+            *self._short_report_tools(),
+        ]
         # A tool the provider withholds is said where it is withheld.
         from malspark.providers.base import record_provider_withheld
 
@@ -304,6 +308,18 @@ class StaticAnalyst(BaseAnalyst):
             getattr(getattr(self, "_container", None), "config", None),
         )
         self.logger.info("Static provider '%s': %d tools attached.", provider.id, len(self.tools))
+
+    def _short_report_tools(self) -> list[Any]:
+        """The sandbox-report tools, where this analyst's input is the report in short form."""
+        from malspark.agents.sandbox_input import handed_short
+
+        container = getattr(self, "_container", None)
+        if container is None:
+            return []
+        definition = container.config.agents.definitions.get(self.name)
+        if handed_short(container, definition) is None:
+            return []
+        return self._definition_sandbox_tools()
 
     def _record_provider_degradation(self, provider: Any, exc: BaseException) -> None:
         """Say in the run summary that a degrading provider did not attach, and why.
@@ -651,10 +667,7 @@ class StaticAnalyst(BaseAnalyst):
             (
                 "human",
                 "Analyze the target binary and return a structured list of findings.\n"
-                f"{_tool_use_line(self.tools)}"
-                "For each finding state: the claim, the exact artifact "
-                "reference (e.g. 'API import: VirtualAllocEx', 'string at .data+0x20: /bin/sh'), "
-                "your confidence (0.0-1.0), and the MITRE ATT&CK technique ID if applicable.\n\n"
+                f"{_tool_use_line(self.tools)}\n"
                 f"{CLAIM_FORMAT_FRAGMENT}\n"
                 f"{rag_hint}{attr_hint}{sink_hint}{load_hint}{target_info}",
             ),
@@ -737,6 +750,7 @@ class StaticAnalyst(BaseAnalyst):
                     "Format your response as structured claims "
                     "(CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
                     "followed by a DISPUTES section listing peer claims you reject.\n"
+                    f"{CLAIM_VALUES_RULE}\n"
                     f"{EVIDENCE_LINE_RULE}\n"
                     f"{TECHNIQUE_LINE_RULE}\n"
                     "Example:\n"

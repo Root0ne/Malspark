@@ -53,6 +53,7 @@ from malspark.agents.function_map import (
     one_spelling,
     same_function,
 )
+from malspark.analysis.program_map import program_map, stated_calls
 from malspark.core.declared_reading import kind_free_facts
 from malspark.core.undeclared_tools import (
     entry_address_arguments,
@@ -67,7 +68,6 @@ from malspark.pipeline.validation import (
     _entry_functions,
     _listing_text,
     _one_function,
-    _signature_name,
     generic_function_name,
 )
 from malspark.schemas import entry_reading as reading
@@ -203,9 +203,28 @@ def listing_is_error(entry: Any) -> bool:
     return not shown and _listing_text(output).lstrip().lower().startswith("error")
 
 
+# How a function's signature starts, on a line of its own: type words, qualifiers and a calling
+# convention, then the name; no assignment, no statement and no address before it.
+_SIGNATURE = re.compile(
+    r"^[ \t]*+(?:(?!(?:return|else|case|goto|throw|new|delete|await|and|or|not|in)\b)"
+    r"[A-Za-z_][\w:]*+(?:<[^<>;(){}=\n]{0,200}>)?[\s*&]++){1,16}(?P<name>[\w.$?@:~]++)[ \t]*+\(",
+    re.MULTILINE,
+)
+
+
+def printed_signature(head: str) -> re.Match[str] | None:
+    """The signature that ends ``head``, a listing's text up to its first body, without its
+    comments; ``None`` where a statement or an assignment stands before the body."""
+    if ";" in head or "=" in head or ")" not in head:
+        return None
+    return max(_SIGNATURE.finditer(head), key=re.Match.start, default=None)
+
+
 def _signature_start(text: str) -> int | None:
     """The function a listing's signature names by the decompiler's own name, or ``None``."""
-    named = generic_function_name().fullmatch(_signature_name(text))
+    head, opened, _body = text.partition("{")
+    signature = printed_signature(head) if opened else None
+    named = generic_function_name().fullmatch(signature["name"]) if signature is not None else None
     return int(named.group(1), 16) if named is not None else None
 
 
@@ -248,27 +267,9 @@ def _addresses(values: Any) -> list[int]:
 def _index_calls(entry: Any, data: Mapping[str, Any], edges: CallEdges) -> None:
     """The calls a function index answer states: per row, the rest, and an address's own."""
     entry_id = str(getattr(entry, "id", "") or "")
-    rows = data.get("rows")
-    for row in rows if isinstance(rows, list) else []:
-        if not isinstance(row, Mapping):
-            continue
-        function = _hex(row.get("function"))
-        if function is None:
-            function = _hex(row.get("offset"))
-        if function is None:
-            continue
-        for callee in _addresses(row.get("callees")):
-            edges.add(function, callee, entry_id)
-        for caller in _addresses(row.get("callers")):
-            edges.add(caller, function, entry_id)
-    others = data.get("other_callees")
-    if isinstance(others, Mapping):
-        for key, callees in others.items():
-            calling = _hex(key)
-            if calling is not None:
-                for callee in _addresses(callees):
-                    edges.add(calling, callee, entry_id)
-    if isinstance(rows, list):
+    for caller, callee in stated_calls(data):
+        edges.add(caller, callee, entry_id)
+    if isinstance(data.get("rows"), list):
         return
     # An answer for one address: the callees of the function it was asked
     # for. Its callers are not read: the address asked may stand inside the
@@ -479,9 +480,17 @@ def unread_callees(
     otherwise it is built here with no pack artefacts and no claims, which a
     read routine does not depend on. An offset and its virtual address are one
     routine when exactly one image base was read, and are spelled by the
-    virtual address.
+    virtual address. Where the pack's index states the program's own functions,
+    a routine its table names as another's (the runtime's, a library's) is not
+    one of them (``own_code.library_functions``).
     """
+    from malspark.agents.own_code import library_functions
+    from malspark.pipeline.triage_pack import PIPELINE
+
     entries = list(entries)
+    library = library_functions(
+        program_map(e for e in entries if getattr(e, "agent", "") == PIPELINE)
+    )
     if found is None:
         found = build_function_map(entries, None, ())
     bases = tuple(found.image_bases)
@@ -503,6 +512,8 @@ def unread_callees(
             if _read_as(callee) is not None or same_function(caller, callee, bases):
                 continue
             key = one_spelling(callee, bases)
+            if key in library:
+                continue
             callers, read_in, stated_in = out.setdefault(key, ([], [], []))
             shown = one_spelling(caller_read, bases)
             if shown not in callers:

@@ -238,6 +238,7 @@ def measured_limitation_facts(report: MalwareReport) -> dict[str, Any]:
     and the verdict and degraded-run facts as before."""
     from malspark.reporting.limitation_inventory import (
         MARKS,
+        STEPS_NAMED,
         inventory_rows,
         question_lines,
         reason_label,
@@ -254,7 +255,13 @@ def measured_limitation_facts(report: MalwareReport) -> dict[str, Any]:
     def _quoted(text: str) -> str:
         return f'"{" ".join(ids_written_out(str(text)).split())}"'
 
-    rows = inventory_rows(inventory, quote=_quoted, name=ids_written_out, reason_as=reason_label)
+    rows = inventory_rows(
+        inventory,
+        quote=_quoted,
+        name=ids_written_out,
+        reason_as=reason_label,
+        steps_named=STEPS_NAMED,
+    )
     listed, other = question_lines(inventory, quote=_quoted, name=ids_written_out)
     return {
         MEASURED_LIST_FACT: [row.text for row in rows if row.printed],
@@ -280,8 +287,9 @@ def analyst_bundle(
     verdict in words (and the verdict's rationale for the conclusion); the
     limitations the run's recorded limitations and open questions; the
     procedures the published techniques with their first claims. The claims in
-    force are not shown again: the findings were written from them, and every
-    claim beside them would put each of these calls over a price tier.
+    force are not shown whole again: the findings were written from them, and
+    the head every section's prompt opens with lists each by its opening
+    (``claims_head``).
     """
     from malspark.reporting.evidence_bundles import (
         REDONE_CALLS_FACT,
@@ -1964,7 +1972,9 @@ def held_text(report: MalwareReport) -> str:
 
     # The composer's own fields are left out too, so a replay over a stored
     # report reads what the round read before any section was written; and the
-    # agreement round's stored answers, a model's words no value stands in.
+    # agreement round's stored answers, a model's words no value stands in. The
+    # table of the program's own functions and the tasks of a further detonation
+    # are printed and read by nothing else.
     dumped = report.model_dump(
         mode="json",
         exclude={
@@ -1974,6 +1984,8 @@ def held_text(report: MalwareReport) -> str:
             "technical_analysis",
             "intro_background",
             "c2_channels",
+            "own_functions",
+            "launch_by_task",
         },
     )
     dumped["run_summary"] = without_stored_answers(dumped.get("run_summary"))

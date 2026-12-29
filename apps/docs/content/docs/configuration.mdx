@@ -1907,7 +1907,8 @@ further detonations an agent asked for take a room the size of the bound of
 their own after the job's own lines, shared evenly among those detonations,
 and each later detonation is named with its launch on at least one line even
 where that passes the bound (where its share holds none of its lines, one line
-names it, its launch and how many of its entries are not shown); an agent's
+names it, its launch and how many of its entries are not shown). The function
+index's lines have a bounded room of their own beside both. An agent's
 input is fitted to its window with the pack as it is.
 
 **An analyst's input.** `core.max_token_limit` (was 128,000 tokens) is
@@ -2060,7 +2061,10 @@ record the call — the tool, the arguments, the outcome and the timing — and
 carry no output, and the report states how many were trimmed. Raise it for a
 deep reversing loop whose decompilation is the evidence; set it to `0` to keep
 every output, which is a supportable choice on a machine with room for it and
-a way to fill a JSONB column and a context window on one that has not.
+a way to fill a JSONB column and a context window on one that has not. The
+[function index](/docs/architecture/triage-pack/) of the triage pack is counted
+apart: it may take twice as many bytes for itself, and one that is larger keeps what fits
+and counts the rest instead of losing its output.
 
 Half a megabyte holds one loop's whole tool output up to a served window of
 about 183,000 tokens, which follows from the cap above: a loop's answers come
@@ -2497,7 +2501,10 @@ measured earlier in the job.
 ### The composer's shared head is cached once per shared prefix
 
 Every composer section's prompt opens with the same head: the run-state
-block, the triage pack and the techniques the report publishes. Anthropic
+block, the triage pack, the techniques the report publishes and the list of the
+claims in force. Where a small window leaves a section room for fewer claims of
+that list, its head is another one and it shares a cache entry only with sections
+that list as many. Anthropic
 caches a prefix in the order tools, system prompt, messages, so only requests
 identical up to the end of the head can share a cache entry. On the
 structured path, the default on the `anthropic` provider, each section sends
@@ -3650,7 +3657,9 @@ piece of the input is sized with the hand-off whole, so source text can start
 in a later piece than without the questions; no claim moves.
 The triage pack is capped by it too; the further detonations' lines take a room
 the size of the cap of their own after the job's own, and each further
-detonation is named on at least one line even where that passes the cap.
+detonation is named on at least one line even where that passes the cap. The
+function index has a room of its own beside both, bounded whatever the window is
+(see *The triage pack* in [Architecture](/docs/architecture/triage-pack/)).
 It ships at **0**, which derives the cap from the window this job's models
 serve the way a tool answer's cap is: the share one answer may take (an
 eighth) of what the window leaves after the reply room, at three characters a
@@ -3670,8 +3679,9 @@ or without a block to read.
 
 Two blocks every agent reads regardless of `inject_upstream`: the triage pack,
 one line per fact with its ledger id, at the head of the agent's first human
-turn under *Facts established before analysis*, cut at the same
-`core.reporting.upstream_findings_max_chars`; and the run-state block in the
+turn under *Facts read before analysis*, cut at the same
+`core.reporting.upstream_findings_max_chars` (the function index's lines have
+their own room beside it); and the run-state block in the
 system turn — sample, identity, signature, reputation, stages run or skipped,
 ledger count, failed tools, remaining steps and seconds — regenerated on every
 turn. Neither is a setting of the stage: a team without a triage stage has no
@@ -3693,7 +3703,7 @@ network block without becoming a network analyst:
 | `sandbox.target` | The sandbox report's `target` block. |
 | `sandbox.behavior` | The behaviour log, through the dynamic parser. |
 | `sandbox.network` | The network block, through the network parser. |
-| `sandbox.full` | The whole sandbox report. |
+| `sandbox.full` | The whole sandbox report, in short form where it is too long to read (below). |
 
 The console's agent editor shows the list as **Input data**, one box per
 source the settings schema serves (`data_source_choices` on the agent
@@ -3704,6 +3714,34 @@ by a JSON import keeps its order and every source through any other edit.
 A slice handed over as JSON (`sandbox.target`, `sandbox.full`, and the network
 or behaviour block where no parser reads it) is compact JSON — the same
 document without indentation; the report the run stores is unchanged.
+
+A sandbox report too long to read goes to an agent that reads all of it
+(`sandbox.full`, or a generic agent with no `data_sources`) in **short form**.
+`core.chunking.max_sandbox_document_chars` says from when: empty, the default,
+is 150,000 characters whatever the model's context window is, since the report
+stands in every request of that agent; a number is the limit you set; 0 hands
+every report whole.
+A short form takes at most 100,000 characters, or your number:
+
+- The report's parts are kept whole, in their places, from the smallest up.
+- A part that does not fit is described under `short_form`: how many rows it has
+  and their item ids, how many rows hold each value that repeats, the
+  directories and how the names end, and the smallest and largest size.
+- Rows unlike the others come first, then the first rows of those alike, without
+  their digests other than the SHA-256. The rows not shown are counted, and each
+  part names the calls that return them, about one answer's text at a time.
+- Where very many parts do not fit, the largest are described, more are named, and
+  the rest are counted with the call that reads each by its position.
+
+The agent then holds the job's sandbox tools (`sandbox_items`,
+`sandbox_report_section` and the views), also where its definition does not ask
+for them. They read the rest of its input: like an agent handed the report
+whole, it gets no further turn after a further detonation unless its definition
+asks for the sandbox tools. A profile with
+`exclude_sandbox_tools` hands the report whole. The run summary records per agent
+how long the report was, how much was handed and which parts were shortened
+(`truncation.sandbox_document`), and the report's methodology says so. For a
+small window the short form is split into chunks as any input is.
 
 Where a source is cut when it does not fit one chunk is declared per source in
 `agents.definitions.<key>.chunk_boundary`, a map from a source in `data_sources`
@@ -4007,8 +4045,12 @@ current program is every job's, so each call is held to the job's own. Every
 program argument a call carries (`select_argument`, `analyse_argument` and
 `program_arguments`) must name a program this job opened there, and one the
 tool takes that the call leaves out is given the program the job opened or
-selected last; every path argument (`path_argument` and `open_path_arguments`)
-may only name the job's own copy of the sample. Anything else is refused before
+selected last. A call that names the job's own sample there by another whole
+name (its MD5, SHA-1 or SHA-256, the name it was submitted under, the
+platform's copy with or without the job's id in its name) is sent with the
+program this job opened from it, also where another job holds the same file;
+the answer says so and the ledger entry keeps both spellings. Every path
+argument (`path_argument` and `open_path_arguments`) may only name the job's own copy of the sample. Anything else is refused before
 the server is asked (`foreign_program`), as is a call naming no program before
 the job opened one (`no_job_program`). A tool whose input schema takes none of
 these arguments, or cannot be read, is withheld with its reason on the run's
@@ -5257,11 +5299,19 @@ An unanswered call is either a transport failure — a timeout, a refused or
 dropped connection, the server's process gone — or a call that did not finish
 within its caller's own budget (a loop's or an ask's) while it waited on the
 server. Every call is sent with a deadline (above), so a server that hangs
-times out and is counted. A call to Ghidra's REST server whose answer did not
-come in time says how long was waited, and either which `timeout` is waited for
-longer, or that no longer time is given, or that Ghidra did not answer a
-request for its tool list in time either; a call to an MCP server that reached
-its deadline says that no longer time is given. For a call that reads code, the
+times out. When a call's time is over the server is asked once whether it is
+there, Ghidra's REST server for its tool list (up to ten seconds), an MCP server
+by a `ping` (up to three): a server that answers is up, so a heavy call does not
+count toward the rest, and one tried after a rest ends it; a server that does
+not answer is counted. A call to Ghidra's REST server whose answer did not
+come in time says how long was waited, and either that Ghidra answered a short
+request just after and which `timeout` is waited for longer, or that no longer
+time is given, or that Ghidra did not answer a request for its tool list in time
+either; a call to an MCP server that reached its deadline says that no longer
+time is given and, where the server answered the `ping`, that it did. From the
+second call of one tool in a row that ends so on a server that is up, the answer
+says how many there were in this job; such calls are still sent, and each may
+take its whole time. For a call that reads code, the
 platform adds which of the agent's other tools read the same code, and which
 readers of code other servers offer without declaring that they read the same;
 a tool of a server that is resting, whose connection is lost, or that did not

@@ -1,0 +1,1605 @@
+"""What stands beside a code listing: what the function index states at the addresses it names.
+
+A decompiler or a disassembler writes a datum or a callee by its address
+wherever its own analysis found no text or name there: always for texts counted
+by their length, and for a program without names. The pack's function index
+(``analysis.program_map``) states many of them, read from the file itself, so
+they are said at once beside the listing, with the index's entry to cite.
+
+An answer is a listing by the kind its tool declares, or, for a tool that
+declares none, by the platform's rules for one (its name, or an answer that
+reads as code: ``core.undeclared_tools``). Whatever such a tool is for, an
+answer that reads as code gets the note; a declared memory read, search or
+cross-reference list does not. Nor does an answer about another file.
+
+An address is ``0x…``, an assembler's ``…h``, bare hex digits, or the
+hexadecimal run that ends an identifier. A listing that writes no address of
+the image is read for offsets from its base, and there only what cannot be a
+plain number: a label, the start of an instruction's line, a bracketed
+address, the target of a call or a jump.
+Only an address where a text, its header, a table or a function starts is said,
+never one inside. A text or a name the listing shows is not said again, nor what stands
+beside an earlier answer of the same conversation that is still in it. Linear
+in the answer; the answer itself stays as it was.
+
+A call of any tool on the file may ask about an address itself, and a search for what
+refers to a place inside a text finds nothing, since code refers to its start.
+So beside any answer, an empty or a failed one too, stands what the index
+states of the address asked for and the answer does not show: the text it lies
+in and the functions that refer to it, or the function that starts there.
+
+A search by text or by name that found nothing may have looked where the file
+does not say it so: a text counted by its length ends at no terminator, and a
+name may be an import's. Where such a call's answer holds nothing, the literal
+texts among its arguments are looked for in the index's texts, names and
+imports, and what holds them is said. A text the index does not hold either is
+not mentioned: the index holds what code refers to, not every byte of the file.
+And where the argument is a word of its tool's own making that an earlier answer
+gave beside an import's name, the import and the functions that call it are said.
+
+A sentence stands only where it is certain what the call was about; else nothing
+is said. The call was about the sample: every value it gives is understood, and
+neither it nor an earlier call of the same source names or takes up another file
+(``analysis.call_subject``), and the tool reads no detonation's record and no
+reference. Whatever is said names the sample as what it is said of. The argument
+was a text searched for, a name or an address by what its own schema says of it,
+else by its name. What is a reading is worded as one: an address below the image
+base is read as an offset from it.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from malspark.analysis.call_subject import argument_words, surely_of_the_sample
+from malspark.analysis.program_map import (
+    INDEX_KIND,
+    ProgramMap,
+    ProgramText,
+    Sighting,
+    TextTable,
+    name_family,
+    program_map,
+)
+from malspark.core.declared_reading import declarations, kind_of, reads_as
+from malspark.core.program_reading import PROGRAM_ROLES
+from malspark.core.tool_declarations import SANDBOX, SANDBOX_ROLE, ToolDeclarations
+from malspark.core.undeclared_tools import (
+    declares_a_kind,
+    entry_address_arguments,
+    entry_facts,
+    entry_is_strings_source,
+    entry_lists_any_code,
+    holds_code,
+    named_as_address,
+    reads_xrefs,
+)
+from malspark.pipeline.validation import (
+    _BARE_ADDRESS,
+    _HEX_ADDRESS,
+    _SUFFIXED_ADDRESS,
+    _address_value,
+    generic_function_name,
+)
+from malspark.schemas.evidence import ENTRY_ID_RE
+from malspark.tools.artefact_index import SERVED_BY, sample_text
+
+if TYPE_CHECKING:
+    from malspark.agents.failed_call_notes import OfferedTool
+
+__all__ = [
+    "MAX_NOTE_CHARS",
+    "NOTE_SIZES",
+    "ListingNotes",
+    "OfferedArguments",
+    "ProgramMapReader",
+    "is_a_listing",
+    "offered_arguments",
+    "offers_code",
+]
+
+# The longest note, and the most characters of one text or name in it.
+MAX_NOTE_CHARS = 4_000
+# The sizes a note is written in, the largest the conversation has room for.
+NOTE_SIZES = (MAX_NOTE_CHARS, 1_000)
+MAX_TEXT_CHARS = 200
+# How many texts of one table are spelled out; the rest are counted.
+_TABLE_TEXTS = 6
+# How many functions outside the program's own code one listing is told by name.
+_LIBRARY_NAMES = 8
+# The part of a note kept for its last sentences, which count what it leaves out.
+_COUNTS_ROOM = 320
+# How much of a text a listing shows where it shows the text.
+_SHOWN_CHARS = 16
+# The longest word of a listing read for the names it uses.
+_WORD_CHARS = 256
+
+# How many functions that refer to one text are named; the rest are counted.
+_REFERRING = (6, 2, 0)
+# How many bytes of a text a dump shows where it shows the text.
+_DUMPED_BYTES = 8
+# The longest argument read for an address where its name says nothing of one.
+_ASKED_CHARS = 80
+
+# The hexadecimal run that ends an identifier (``DAT_0053d593``, ``PTR_s_a_0053d593``).
+_LABEL = re.compile(r"(?<=[_.])(?:0x)?([0-9a-f]{4,16})(?![0-9a-z_])", re.IGNORECASE)
+# The same as a disassembler pads it, which no local variable's offset is.
+_PADDED_LABEL = re.compile(r"(?<=[_.])(?:0x)?([0-9a-f]{8,16})(?![0-9a-z_])", re.IGNORECASE)
+# An address a memory operand is, no segment before it, and a call's or a jump's target.
+_OPERAND = re.compile(
+    r"(?<![:\w])\[[ \t]{0,4}0x([0-9a-f]{4,16})[ \t]{0,4}\]"
+    r"|\b(?:call|j[a-z]{1,4})[ \t]{1,16}(?:0x)?([0-9a-f]{4,16})(?![0-9a-z_])",
+    re.IGNORECASE,
+)
+# The address an instruction's line begins with, behind a disassembler's gutter.
+_LINE_START = re.compile(
+    r"^[ \t│>*|]{0,16}(?:0x)?([0-9a-f]{6,16})(?=[ \t:])", re.IGNORECASE | re.MULTILINE
+)
+# A short text between two quotes of one kind; every quote may open one.
+_SHORT_QUOTED = re.compile(r"(?=([\"'])(.{1,15}?)\1)", re.DOTALL)
+# The words of a listing as a name may stand in it, and what a decompiler writes as ``_``.
+_WORD = re.compile(r"[^\s,;=&|!<>+{}\"']+")
+_NOT_A_NAME_CHARACTER = re.compile(r"[^0-9A-Za-z]+")
+# A name that reads as one word and holds nothing a note's own punctuation is.
+_PLAIN_NAME = re.compile(r"[\w.$@?*()/:~-]{1,200}", re.ASCII)
+# An escape of a JSON text that no longer parses.
+_JSON_ESCAPE = re.compile(r"\\([nrt\"\\/])")
+_JSON_ESCAPES = {"n": "\n", "r": "\r", "t": "\t"}
+
+HEAD = (
+    "The function index [{entry}], read from the sample, states what stands at addresses this "
+    "listing names; cite [{entry}] for it."
+)
+# The opening of a later listing note: the first of the conversation says what the index is.
+HEAD_AGAIN = "[{entry}] also states:"
+SEARCHED = (
+    "The function index [{entry}], read from the sample, holds what this search did not find; "
+    "cite [{entry}] for it: {facts}."
+)
+SEARCHED_AGAIN = "[{entry}] also holds what this search did not find: {facts}."
+# The same of a call that failed, or that asked for a name and is no search.
+HELD = (
+    "{outcome}; the function index [{entry}], read from the sample, holds this; "
+    "cite [{entry}] for it: {facts}."
+)
+HELD_AGAIN = "{outcome}; [{entry}] also holds: {facts}."
+FAILED = "This call failed"
+FOUND_NOTHING = "This call found nothing"
+SEARCHED_MORE = " Of the other texts searched for, {counts}; {served}."
+IMPORTED = (
+    "[{beside}] gives {word} beside the import {name}, which the function index [{entry}] says "
+    "is {callers}."
+)
+ASKED = (
+    "The function index [{entry}], read from the sample, states this; "
+    "cite [{entry}] for it: {facts}."
+)
+ASKED_AGAIN = "[{entry}] also states: {facts}."
+ASKED_MORE = " It also knows {count} more of the addresses asked for; {served}."
+OFFSETS = (
+    " The addresses in this listing are below the image base {base}; they are read as offsets "
+    "from it."
+)
+NOT_SHOWN = " Not shown here: {counts}; {served}."
+SAID_BEFORE = " {count} more {stands} beside an earlier answer above."
+
+
+def _plain(text: str) -> str:
+    """The answer's words as its tool meant them: a JSON answer's keys and strings, one a line."""
+    said = text.lstrip()
+    if said[:1] not in ("{", "["):
+        return text
+    try:
+        document: Any = json.loads(said)
+    except (ValueError, RecursionError):
+        return _JSON_ESCAPE.sub(lambda m: _JSON_ESCAPES.get(m.group(1), m.group(1)), text)
+    out: list[str] = []
+    stack: list[Any] = [document]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            out.append(value)
+        elif isinstance(value, Mapping):
+            stack.extend(part for pair in reversed(list(value.items())) for part in reversed(pair))
+        elif isinstance(value, list):
+            stack.extend(reversed(value))
+    return "\n".join(out)
+
+
+def is_a_listing(entry: Any, plain: str) -> bool:
+    """Whether an answer lists code: by its tool's kind or name, else by how it reads."""
+    if entry_lists_any_code(entry):
+        return True
+    return not declares_a_kind(entry_facts(entry)) and holds_code(plain)
+
+
+def _found(text: str, patterns: Iterable[re.Pattern[str]]) -> list[int]:
+    """The addresses ``patterns`` read in ``text``, once each, in the order they stand."""
+    at: dict[int, int] = {}
+    for pattern in patterns:
+        for match in pattern.finditer(text):
+            address = int(next(group for group in match.groups() if group), 16)
+            at[address] = min(at.get(address, match.start()), match.start())
+    return sorted(at, key=at.__getitem__)
+
+
+def _addresses(
+    entry: Any, text: str, held: ProgramMap, offered: OfferedArguments | None = None
+) -> tuple[list[int], bool]:
+    """The virtual addresses a listing names, and whether it writes them as offsets.
+
+    Offsets in the file are no offsets from the image base: they are not read.
+    """
+    called = generic_function_name()
+    offered = offered or OfferedArguments()
+    written = (_HEX_ADDRESS, called, _LABEL, _SUFFIXED_ADDRESS, _BARE_ADDRESS)
+    named = _found(text, (*written, _LINE_START, _OPERAND))
+    base = held.image_base
+    if not base:
+        return named, False
+    stated: tuple[Mapping[int, Any], ...] = (held.functions, held.names, held.texts, held.tables)
+    end = max((max(part) for part in stated if part), default=base)
+    args = getattr(entry, "args", None) or {}
+    asked = [_address_value(args[name]) for name in entry_address_arguments(entry) if name in args]
+    if any(address is not None and base <= address <= end for address in [*asked, *named]):
+        return [address for address in named if address >= base], False
+    if any(_is_a_file_offset(name, offered) and _is_given(args[name]) for name in args):
+        return [], False
+    offsets = _found(text, (called, _PADDED_LABEL, _LINE_START, _OPERAND))
+    return [base + offset for offset in offsets if offset < base], True
+
+
+def _windows(text: str) -> Iterator[str]:
+    return (text[at : at + _SHOWN_CHARS] for at in range(len(text) - _SHOWN_CHARS + 1))
+
+
+class _Shown:
+    """Which of the texts and names a note could say the listing already shows."""
+
+    def __init__(self, listing: str, texts: Iterable[str], names: Iterable[str]) -> None:
+        heads = {head for text in texts for head in self._heads(text) if len(head) == _SHOWN_CHARS}
+        self._heads_shown = heads.intersection(_windows(listing)) if heads else set()
+        self._quoted = {match.group(2) for match in _SHORT_QUOTED.finditer(listing)}
+        wanted = {_as_a_word(name) for name in names}
+        self._names = wanted.intersection(_words(listing)) if wanted else set()
+
+    @staticmethod
+    def _heads(text: str) -> tuple[str, str]:
+        """The start of a text as it is and as a listing writes it, its breaks written out."""
+        head = text[:_SHOWN_CHARS]
+        return head, sample_text(head)[1:-1][:_SHOWN_CHARS]
+
+    def text(self, text: str) -> bool:
+        return any(
+            head in (self._heads_shown if len(head) == _SHOWN_CHARS else self._quoted)
+            for head in self._heads(text)
+        )
+
+    def name(self, name: str) -> bool:
+        return _as_a_word(name) in self._names
+
+
+def _as_a_word(name: str) -> str:
+    """A name with every run of other characters as one ``_``, as decompilers write it."""
+    return _NOT_A_NAME_CHARACTER.sub("_", name).strip("_")
+
+
+def _words(listing: str) -> Iterator[str]:
+    """Every name a word of the listing may be: its starts at a part's end, a prefix taken off."""
+    for match in _WORD.finditer(listing):
+        parts = _as_a_word(match.group()[:_WORD_CHARS]).split("_")
+        for first in (0, 1):
+            said = ""
+            for part in parts[first:]:
+                said = f"{said}_{part}" if said else part
+                yield said
+
+
+def _quoted(text: str, length: int | None = None) -> str:
+    """A text of the sample, quoted, escaped and bounded, with its length where it is cut.
+
+    ``length`` is its size in bytes where the index states one: the index may hold less of it.
+    """
+    head = text[:MAX_TEXT_CHARS]
+    said = sample_text(head)
+    while len(said) > MAX_TEXT_CHARS + 2:
+        head = head[: min(len(head) - 1, len(head) * MAX_TEXT_CHARS // len(said))]
+        said = sample_text(head)
+    if length is not None and length > len(text.encode("utf-8", "surrogatepass")):
+        return f"{said} (the first {len(head)} characters of its {length} bytes)"
+    if len(head) == len(text):
+        return said
+    return f"{said} (the first {len(head)} of its {len(text)} characters)"
+
+
+def _counted(count: int, one: str, many: str) -> str:
+    return f"{count} {one if count == 1 else many}"
+
+
+@dataclass(frozen=True)
+class _Fact:
+    """One thing to say: what it is, where it stands, and its words, written only when asked."""
+
+    part: str
+    address: int
+    words: Callable[[], str]
+    # A function the index places outside the program's own code.
+    library: bool = False
+
+
+# The parts of a note in its order: what each is headed with, and one and many of it.
+_PARTS = {"text": "Texts", "table": "Tables of texts", "function": "Functions"}
+_COUNTED = {
+    "text": ("text", "texts"),
+    "table": ("table of texts", "tables of texts"),
+    "function": ("function", "functions"),
+}
+
+
+def _table_words(table: TextTable) -> str:
+    """How many texts a table holds, as the file states it or as far as it reads, and the first."""
+    texts, entries = table.texts, table.entries
+    listed = ", ".join(_quoted(text) for text in texts[:_TABLE_TEXTS])
+    more = entries - min(len(texts), _TABLE_TEXTS)
+    held = table.counted()
+    if not listed:
+        return held
+    return f"{held}: {listed}" + (f" ({more} more)" if more else "")
+
+
+def _function_words(name: str, own: bool) -> str:
+    # The names come from the file: one that is no plain word is quoted as a text is.
+    said = name if _PLAIN_NAME.fullmatch(name) else _quoted(name) if name else ""
+    return " ".join(part for part in (said, "(the program's own code)" if own else "") if part)
+
+
+def _text_words(at: int, text: ProgramText, quotes: bool = True) -> str:
+    """A text at the address ``at``: itself, or the header there with where the text stands."""
+    said = _quoted(text.text, text.length) if quotes else ""
+    if at == text.address:
+        return said
+    return f"(pointer and length of the text at {hex(text.address)}) {said}".rstrip()
+
+
+def _facts(listing: str, addresses: Sequence[int], held: ProgramMap) -> list[_Fact]:
+    """What the index states at ``addresses`` and the listing does not show, in a note's order."""
+    # A text stands where it starts, or behind the header at the address the listing names.
+    texts = [(a, text) for a in addresses if (text := held.text_at(a)) and text.text]
+    tables = [table for a in addresses if (table := held.table_at(a))]
+    functions = []
+    for address in addresses:
+        function = held.function_at(address)
+        name, own = held.name_at(address), function is not None and function.own
+        if name or own:
+            functions.append((address, name, own))
+    if not (texts or tables or functions):
+        return []
+    # A runtime's helpers, the largest part of all names, say least of what a routine does:
+    # where the index knows the program's own code, the names of the smallest part come first.
+    placed = bool(held.own())
+    sizes = held.families if placed else {}
+    shown = _Shown(
+        listing,
+        [t.text for _, t in texts] + [t for table in tables for t in table.texts[:_TABLE_TEXTS]],
+        [name for _, name, _ in functions if name],
+    )
+    found = []
+    # A text named by its start and by a header is quoted once.
+    quoted = {a for a, text in texts if a == text.address}
+    for a, text in texts:
+        if shown.text(text.text):
+            continue
+        quotes = a == text.address or text.address not in quoted
+        quoted.add(text.address)
+        found.append(_Fact("text", a, lambda a=a, t=text, q=quotes: _text_words(a, t, q)))  # type: ignore[misc]
+    found += [
+        _Fact("table", t.address, lambda t=t: _table_words(t))  # type: ignore[misc]
+        for t in tables
+        if t.entries > len(t.texts[:_TABLE_TEXTS])
+        or not all(shown.text(text) for text in t.texts[:_TABLE_TEXTS])
+    ]
+    found += [
+        _Fact("function", a, lambda n=name, o=own: _function_words(n, o), placed and not own)  # type: ignore[misc]
+        for a, name, own in sorted(
+            functions,
+            key=lambda row: (not row[2], 0 if row[2] else sizes.get(name_family(row[1]), 0)),
+        )
+        if not (name and shown.name(name))
+    ]
+    return found
+
+
+def _written(
+    facts: Sequence[_Fact],
+    before: int,
+    held: ProgramMap,
+    offsets: bool,
+    limit: int,
+    again: bool,
+    above: str = "",
+    beside: str = "",
+) -> tuple[str, list[_Fact]]:
+    """The note of ``facts`` in at most ``limit`` characters, and the facts it spells out.
+
+    ``again`` is whether a note above has said what the index is. What ``above``,
+    the other notes of the conversation, or ``beside``, the rest of this one,
+    say in the same words is not repeated.
+    """
+    read_as = OFFSETS.format(base=hex(held.image_base)) if offsets else ""
+    if again:
+        head = f"{read_as} {HEAD_AGAIN.format(entry=held.entry)}".lstrip()
+    else:
+        head = HEAD.format(entry=held.entry) + read_as
+    room = limit - len(head) - _COUNTS_ROOM
+    said: dict[str, list[str]] = {}
+    told: list[_Fact] = []
+    left: dict[str, int] = {}
+    libraries = 0
+    for fact in facts:
+        opening = 0 if fact.part in said else len(_PARTS[fact.part]) + 4
+        words = ""
+        if room > opening and not (fact.library and libraries >= _LIBRARY_NAMES):
+            where = hex(fact.address)
+            if offsets:
+                where += f" (offset {hex(fact.address - held.image_base)})"
+            words = f"{where} {fact.words()}"
+        if not words or len(words) + 2 + opening > room:
+            left[fact.part] = left.get(fact.part, 0) + 1
+            continue
+        if above or beside:
+            plain = f"{hex(fact.address)} {fact.words()}"
+            if plain in beside or plain in above:
+                before += plain not in beside
+                told.append(fact)
+                continue
+        room -= len(words) + 2 + opening
+        said.setdefault(fact.part, []).append(words)
+        told.append(fact)
+        libraries += fact.library
+    if not said and not left:
+        return "", told
+    note = head + "".join(f" {_PARTS[p]}: {'; '.join(said[p])}." for p in _PARTS if p in said)
+    if left:
+        counts = ", ".join(_counted(left[p], *_COUNTED[p]) for p in _PARTS if p in left)
+        note += NOT_SHOWN.format(counts=counts, served=SERVED_BY)
+    if before:
+        note += SAID_BEFORE.format(count=before, stands="stands" if before == 1 else "stand")
+    return note, told
+
+
+def _argument_words(name: Any) -> set[str]:
+    return {word.lower() for word in _NAME_WORDS.findall(str(name))}
+
+
+def _is_given(value: Any) -> bool:
+    return value is not None and str(value).strip().lower() not in ("", "null", "none")
+
+
+def _is_a_file_offset(name: Any, offered: OfferedArguments) -> bool:
+    """Whether an argument is an offset in the file, by its name's words or its schema's."""
+    words = _argument_words(name)
+    if words & {"offset", "offsets"} and words & {"file", "raw", "disk"}:
+        return True
+    return bool(_FILE_OFFSET_SAID.search(offered.described.get(str(name), "")))
+
+
+def _takes_a_place(name: str, offered: OfferedArguments) -> bool:
+    """Whether an argument not named for an address holds one: by its schema's words, else its own."""
+    words = _argument_words(name)
+    if words & (_MEASURES | _NO_SEARCH) or not (words & _PLACE_WORDS or words & _ADDRESSES):
+        return False
+    described = offered.described.get(name, "")
+    return not described or bool(_PLACE_SAID.search(described))
+
+
+def _asked_for(
+    entry: Any, held: ProgramMap, offered: OfferedArguments | None = None
+) -> dict[int, bool]:
+    """The virtual addresses a call's own arguments are, each with whether it was given as an offset.
+
+    An argument named for an address holds one, or an offset from the image
+    base; one named for a place of code or data only where a word of a short
+    value is written as an address of the image; and a command's is the word
+    behind its ``@``.
+    """
+    offered = offered or OfferedArguments()
+    args = getattr(entry, "args", None)
+    if not isinstance(args, Mapping):
+        return {}
+    named = set(entry_address_arguments(entry))
+    named.update(name for name in args if named_as_address(name))
+    found: dict[int, bool] = {}
+    for name, value in args.items():
+        command = bool(_argument_words(name) & _COMMANDS)
+        if not (name in named or command or _takes_a_place(str(name), offered)):
+            continue
+        for item in value if isinstance(value, list | tuple) else (value,):
+            address = _address_value(item) if name in named else None
+            if address is not None:
+                if address < held.image_base and _is_a_file_offset(name, offered):
+                    continue
+                offset = address < held.image_base
+                found.setdefault(address + held.image_base if offset else address, offset)
+            elif isinstance(item, str) and len(item) <= _ASKED_CHARS:
+                for word in _AT.findall(item) if command else re.split(r"[\s,;@]+", item):
+                    for one in _found(word, (_HEX_ADDRESS, generic_function_name(), _LABEL)):
+                        if one >= held.image_base and word.lower().endswith(f"{one:x}"):
+                            found.setdefault(one, False)
+    return found
+
+
+def _shows_from(answer: str, text: str, skipped: int) -> bool:
+    """Whether an answer shows a text from its byte ``skipped`` on, as text or as a dump of bytes."""
+    raw = text.encode("utf-8", "surrogatepass")[skipped:]
+    rest = raw.decode("utf-8", "ignore")[:_SHOWN_CHARS]
+    if len(rest) >= 3 and any(form in answer for form in (rest, sample_text(rest)[1:-1])):
+        return True
+    head = raw[:_DUMPED_BYTES]
+    # Where a dump or a line of one begins, so two digits inside a number are no byte.
+    dumps = "|".join({head.hex(), head.hex(" "), head.hex(" ", -2)})
+    return bool(re.search(rf"(?<![0-9a-z])(?:{dumps})", answer, re.IGNORECASE))
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """What the index states of one address asked for, its words by how many functions they name."""
+
+    address: int
+    words: Callable[[int], str]
+
+
+def _asked_facts(
+    answer: str, asked: Iterable[int], told: Collection[int], held: ProgramMap
+) -> list[_Asked]:
+    """What the index states of the addresses ``asked`` for and ``answer`` does not show.
+
+    ``told`` are the functions named elsewhere in the note or the conversation.
+    """
+    found: list[_Asked] = []
+    named: set[int] | None = None
+    for address in asked:
+        text, table = held.text_over(address), held.table_at(address)
+        behind = held.text_at(address) if text is None and table is None else None
+        if behind is not None and behind.text:
+            if _Shown(answer, (behind.text,), ()).text(behind.text):
+                continue
+            at, said = hex(behind.address), _quoted(behind.text, behind.length)
+            what = f"is the pointer and length of the text at {at} {said}"
+            users = sorted(held.referring_to(behind.address), key=lambda a: not _is_own(held, a))
+            found.append(
+                _Asked(address, lambda n, w=what, r=users: w + _referring_words(r, n, held, True))  # type: ignore[misc]
+            )
+            continue
+        if text is None and table is None:
+            function = held.function_at(address)
+            name, own = held.name_at(address), function is not None and function.own
+            if address in told or not (name or own):
+                continue
+            if name and _Shown(answer, (), (name,)).name(name):
+                continue
+            words = _function_words(name, own)
+            found.append(_Asked(address, lambda _n, w=words: f"is the function {w}"))  # type: ignore[misc]
+            continue
+        # A table that starts there is what the code refers to there, not a text around it.
+        inside = text is not None and table is None and text.address != address
+        if text is not None and (
+            _Shown(answer, (text.text,), ()).text(text.text)
+            or _shows_from(answer, text.text, address - text.address)
+        ):
+            continue
+        start = text.address if text is not None and table is None else address
+        referring = sorted(held.referring_to(start), key=lambda a: not _is_own(held, a))
+        if not inside:
+            if named is None:
+                written = (_HEX_ADDRESS, generic_function_name(), _LABEL, _SUFFIXED_ADDRESS)
+                named = set(_found(answer, (*written, _BARE_ADDRESS, _LINE_START)))
+            names = [name for a in referring if (name := held.name_at(a))]
+            shown = _Shown(answer, (), names)
+            if any(a in named or a - held.image_base in named for a in referring) or any(
+                shown.name(name) for name in names
+            ):
+                continue
+        if table is not None:
+            what = f"is the start of a table of {_table_words(table)}"
+        elif text is not None:
+            said = _quoted(text.text, text.length)
+            size = f" ({_counted(text.size, 'byte', 'bytes')})" if said.endswith('"') else ""
+            where = (
+                f"lies inside the text at {hex(start)}" if inside else "is the start of the text"
+            )
+            what = f"{where} {said}{size}"
+        found.append(
+            _Asked(address, lambda n, w=what, r=referring: w + _referring_words(r, n, held))  # type: ignore[misc]
+        )
+    return found
+
+
+def _is_own(held: ProgramMap, address: int) -> bool:
+    function = held.function_at(address)
+    return function is not None and function.own
+
+
+def _referring_words(
+    referring: Sequence[int], count: int, held: ProgramMap, behind: bool = False
+) -> str:
+    """The functions that refer to a text or a table, ``count`` of them named."""
+    if not referring:
+        return ""
+    listed = [
+        f"{hex(a)} {_function_words(held.name_at(a), _is_own(held, a))}".rstrip()
+        for a in referring[:count]
+    ]
+    if more := len(referring) - len(listed):
+        rest = "more " if listed else ""
+        listed.append(_counted(more, f"{rest}function", f"{rest}functions"))
+    said = " and ".join(part for part in (", ".join(listed[:-1]), listed[-1]) if part)
+    return f"; {said} {'refers' if len(referring) == 1 else 'refer'} to {'that text' if behind else 'it'}"
+
+
+def _asked_written(
+    facts: Sequence[_Asked],
+    offsets: Mapping[int, bool],
+    held: ProgramMap,
+    limit: int,
+    again: bool,
+) -> tuple[str, list[int]]:
+    """The sentence of ``facts`` in at most ``limit`` characters, and the addresses it is of."""
+    room = limit - len(ASKED) - 2 * len(held.entry) - len(ASKED_MORE) - len(SERVED_BY)
+    said: list[str] = []
+    told: list[int] = []
+    for fact in facts:
+        where = f"the address asked for, {hex(fact.address)}, "
+        if offsets.get(fact.address):
+            where = (
+                f"the address asked for, {hex(fact.address - held.image_base)}, is below the image "
+                f"base {hex(held.image_base)}; read as an offset from it, it is "
+                f"{hex(fact.address)}, which "
+            )
+        for count in _REFERRING:
+            words = f"{where}{fact.words(count)}"
+            if len(words) + 2 <= room:
+                room -= len(words) + 2
+                said.append(words)
+                told.append(fact.address)
+                break
+    more = len(facts) - len(said)
+    opening = ASKED_AGAIN if again else ASKED
+    note = opening.format(entry=held.entry, facts="; ".join(said)) if said else ""
+    if more and said:
+        note += ASKED_MORE.format(count=more, served=SERVED_BY)
+    return note, told
+
+
+# How many texts one call is searched for, and how many places of one are named.
+_TERMS = 16
+_PLACES = (5, 2, 1)
+# With more texts than this found, each is said with the second of those counts.
+_FEW_TERMS = 3
+_TERM_FLOOR = 4
+# How much of a text that holds one is shown, and how much of it before the place.
+_EXCERPT = 120
+_BEFORE = 30
+# The longest answer without a row, and the longest argument read as one text.
+_NOTHING_CHARS = 400
+_TERM_CHARS = 1_000
+# An argument whose name holds one of these words chooses or places, and searches for nothing.
+_NO_SEARCH = frozenset(
+    {
+        *("new", "old", "replace", "replacement", "engine", "backend", "model", "agent", "role"),
+        *("user", "host", "domain", "url", "title", "output", "variable", "register", "registers"),
+        *("type", "kind", "mode", "format", "encoding", "order", "sort", "direction"),
+        *("program", "project", "binary", "sample", "file", "path", "carved", "detonation"),
+        *("section", "reason", "platform", "language", "id", "ids", "comment"),
+    }
+)
+_NAME_WORDS = re.compile(r"[a-z]+|[A-Z][a-z]*")
+# An argument whose name holds one of these holds what is searched for.
+_SEARCH_WORDS = frozenset(
+    {
+        *("search", "query", "q", "pattern", "patterns", "filter", "needle", "contains", "find"),
+        *("regex", "regexp", "term", "terms", "keyword", "keywords", "substring", "literal"),
+    }
+)
+# One of these holds a text, searched for or written; and one of only these a name.
+_TEXT_WORDS = frozenset({"text", "texts", "string", "strings"})
+_NAMED_BY = frozenset(
+    {"name", "names", "function", "func", "symbol", "import", "api", "routine", "label", "export"}
+)
+# What a schema says of an argument that is searched for, and of one that is a place.
+_SEARCH_SAID = re.compile(
+    r"\bsearch(?:ed)? for\b|\bto (?:find|search)\b|\blook(?:ed)? for\b|\bsubstring\b"
+    r"|\bregex|\bregular expression",
+    re.IGNORECASE,
+)
+_PLACE_SAID = re.compile(r"\b(?:address|function|symbol|label|location|rva)", re.IGNORECASE)
+_FILE_OFFSET_SAID = re.compile(r"\b(?:file|raw|on-disk)[ -]offset", re.IGNORECASE)
+# The words an argument that holds a place is named by, and a measure is.
+_PLACE_WORDS = frozenset(
+    {
+        *("to", "from", "at", "start", "target", "ref", "reference", "location", "locations"),
+        *("where", "place", "function", "functions", "routine", "symbol", "label", "name", "names"),
+    }
+)
+_ADDRESSES = frozenset({"address", "addresses", "addr", "addrs", "ea", "eas", "va", "vas", "rva"})
+_MEASURES = frozenset(
+    {
+        *("length", "len", "size", "count", "limit", "end", "max", "min", "value", "mask"),
+        *("timeout", "base", "stop", "until", "number", "bytes", "register", "registers"),
+        *("ip", "mac", "email", "remote", "bind", "host", "new", "old", "pattern"),
+        *("hash", "key", "seed", "constant", "data"),
+    }
+)
+_COMMANDS = frozenset({"command", "commands", "cmd"})
+# The place a command of the ``what @ where`` kind works at.
+_AT = re.compile(r"@+\s*([^\s,;@|]+)")
+# A sentence that says nothing was found.
+_NOTHING_SAID = re.compile(
+    r"\bno\b[^.\n]{0,60}\b(?:found|match\w*|results?|references?|strings?|functions?|symbols?|"
+    r"imports?|hits?|entries|rows|occurrences?|data)\b"
+    r"|\bnot found\b|\bnothing (?:was |is )?(?:found|matche[sd])\b|\b(?:nothing|none)\W*$"
+    r"|\bnone (?:was |were )?(?:found|match\w*)\b|\b(?:0|zero) (?:of \d+|match|result|hit|string|function|"
+    r"reference|occurrence|row|entr)",
+    re.IGNORECASE,
+)
+# One that says something was, beside what was not.
+_ROWS_SAID = re.compile(
+    r"(?<!\bof )(?<!\d)[1-9]\d*\s+(?:\w+\s+){0,2}(?:match|found\b|results?\b|hits?\b)",
+    re.IGNORECASE,
+)
+_MATCHED_KEY = re.compile(r"match|found|hits|results", re.IGNORECASE)
+_COUNT_KEY = re.compile(r"total|count|match|found|hits|results", re.IGNORECASE)
+# The dress of a regular expression around a literal.
+_FLAGS = re.compile(r"\(\?[a-zA-Z-]{1,8}\)|\(\?:")
+# What splits a pattern or nests in it; an escaped character and a set in brackets are neither.
+_PATTERN_MARK = re.compile(r"\\.|\[\^?\]?(?:[^\]\\]|\\.){0,200}\]|[()|]", re.DOTALL)
+_WHOLE_GROUP = re.compile(r"(?:\(\?[a-zA-Z-]{1,8}\))?\^?\((?:\?:)?(.*)\)\$?", re.DOTALL)
+_BYTE_PATTERN = re.compile(r"(?:(?:\\x|0x)?[0-9a-f]{2}[\s_,]*)+", re.IGNORECASE)
+_NUMBER = re.compile(r"(?=.*\d)(?:0x)?[0-9a-f]+h?|0x[0-9a-f]+", re.IGNORECASE)
+
+
+def _is_no_row(value: Any, told: list[bool]) -> bool:
+    """Whether a JSON answer holds no row; ``told`` is added to where it says it found none.
+
+    Not one with a list that holds something, a count above zero or a long
+    text. A total above zero beside a count of zero matches is how much was
+    searched. Nested only as deep as an envelope is.
+    """
+    stack: list[tuple[str, Any, int]] = [("", value, 0)]
+    while stack:
+        key, held, depth = stack.pop()
+        if held is None or held is False or held == "" or held == 0:
+            if held == 0 and held is not False and _COUNT_KEY.search(key):
+                told.append(True)
+        elif isinstance(held, str):
+            if len(held) > _NOTHING_CHARS or "\n" in held.strip():
+                return False
+            if _ROWS_SAID.search(held):
+                return False
+            if _NOTHING_SAID.search(held):
+                told.append(True)
+        elif isinstance(held, bool | int | float):
+            if _COUNT_KEY.search(key):
+                return False
+        elif not held:
+            told.append(True)
+        elif depth > 4 or len(held) > 12:
+            return False
+        elif isinstance(held, Mapping):
+            none = any(
+                v == 0 and type(v) is int and _MATCHED_KEY.search(str(k)) for k, v in held.items()
+            )
+            stack.extend(
+                (str(k), v, depth + 1)
+                for k, v in held.items()
+                if not (none and type(v) is int and "total" in str(k).lower())
+            )
+            told.extend([True] * none)
+        elif isinstance(held, list):
+            # A list's one member may be the sentence that it is empty.
+            inside: list[bool] = []
+            if len(held) > 1 or not _is_no_row(held[0], inside) or not inside:
+                return False
+            told.append(True)
+    return True
+
+
+def _found_nothing(entry: Any, text: str) -> bool:
+    """Whether an answer holds nothing: empty, no row and none counted, a sentence, a failure."""
+    if not getattr(entry, "ok", True):
+        return True
+    return text.strip().lower() in ("", "null", "none", "{}") or _says_nothing(entry, text)
+
+
+def _says_nothing(entry: Any, text: str) -> bool:
+    """Whether an answer states that it holds no row, or that what was asked for is not there."""
+    said = text.strip()
+    if said == "[]":
+        return True
+    if not said:
+        return False
+    if len(said) > _NOTHING_CHARS * 2:
+        return False
+    if said[0] in "{[":
+        try:
+            document = json.loads(said)
+        except (ValueError, RecursionError):
+            return False
+        told: list[bool] = []
+        return _is_no_row(document, told) and bool(told)
+    if len(said) > _NOTHING_CHARS or "\n" in said or not _NOTHING_SAID.search(said):
+        return False
+    if _ROWS_SAID.search(said):
+        return False
+    asked = {str(value).lower() for value in (getattr(entry, "args", None) or {}).values()}
+    # An address nobody asked about is a row.
+    return all(any(m.group().lower() in a for a in asked) for m in _HEX_ADDRESS.finditer(said))
+
+
+def _may_read_the_file(entry: Any) -> bool:
+    """Whether an answer may be about the file: no detonation's record, no reference."""
+    ref = ToolDeclarations.source_of(entry)
+    if ref == SANDBOX or getattr(entry_facts(entry), "observes", False):
+        return False
+    args = getattr(entry, "args", None)
+    if isinstance(args, Mapping) and args.get("detonation"):
+        return False
+    source = declarations().source(ref) if ref is not None else None
+    if source is not None and SANDBOX_ROLE in source.roles:
+        return False
+    return not any(reads_as(entry, consumer) for consumer in _ELSEWHERE)
+
+
+def _reads_the_file(
+    entry: Any, offered: OfferedArguments, entries: Callable[[], Sequence[Any]]
+) -> bool:
+    """Whether a call certainly reads the program: a search may as well be one of the web.
+
+    By its tool's kind or name, by an argument that is an address or names the
+    program, because its source declares that it decompiles or disassembles or
+    offers a tool that does, or because another answer of the same source is of
+    such a call.
+    """
+    if offered.beside_code or _is_of_the_program(entry, offered.names):
+        return True
+    source = ToolDeclarations.source_of(entry)
+    declared = declarations().source(source) if source is not None else None
+    if declared is not None and not PROGRAM_ROLES.isdisjoint(declared.roles):
+        return True
+    return source is not None and any(
+        ToolDeclarations.source_of(other) == source and _is_of_the_program(other)
+        for other in entries()
+    )
+
+
+def _reads_a_program(argument: str) -> bool:
+    """Whether an argument's name says its tool reads a program: an address, or a program."""
+    return named_as_address(argument) or bool(_argument_words(argument) & _PROGRAM_WORDS)
+
+
+def _names_a_file(argument: str) -> bool:
+    """Whether an argument's name says its value is a file: ``program``, ``binary_name``."""
+    words = set(argument_words(str(argument)))
+    return bool(words & _FILE_WORDS) and not words & _OF_A_FILE
+
+
+def _is_of_the_program(entry: Any, offered: Iterable[str] = ()) -> bool:
+    facts, tool = entry_facts(entry), getattr(entry, "tool", "")
+    if entry_lists_any_code(entry) or entry_is_strings_source(entry) or reads_xrefs(facts, tool):
+        return True
+    args = getattr(entry, "args", None)
+    given = args if isinstance(args, Mapping) else {}
+    return any(_reads_a_program(name) for name in (*given, *offered)) or any(
+        _names_a_file(name) and isinstance(v, str) and v.strip() for name, v in given.items()
+    )
+
+
+# An argument named by one of these says its tool reads a program.
+_PROGRAM_WORDS = frozenset({"program", "binary", "sample", "executable"})
+# The words an argument's name says a file by, and those that make it a property of one, a
+# place in one or another file than the one read.
+_FILE_WORDS = _PROGRAM_WORDS | {
+    *("exe", "module", "image", "dump", "file", "filename", "filepath", "path", "target"),
+    *("carved", "artifact", "sha256"),
+}
+_OF_A_FILE = frozenset(
+    {
+        *("type", "kind", "format", "mode", "offset", "size", "base", "address", "addr"),
+        *("function", "symbol", "output", "out", "rule", "folder", "dir"),
+    }
+)
+# The kinds that read a record of behaviour, a reference or a service's word on the file.
+_ELSEWHERE = (
+    "evidence_bundles.SANDBOX_TOOL_PREFIXES",
+    "network_analyst._PCAP_TOOLS",
+    "evidence_roots._REFERENCE_TOOLS",
+    "evidence_roots.FILE_ASSESSMENT_TOOLS",
+)
+
+
+def _alternatives(pattern: str) -> list[str]:
+    """The parts of a pattern between each ``|`` that stands in no brackets, or, where one
+    group is the whole pattern, between each of that group."""
+    said = pattern.strip()
+    group = _WHOLE_GROUP.fullmatch(said)
+    # ``(a)|(b)`` is no group: a bracket closes in it that did not open in it.
+    inner = _split_outside(group.group(1)) if group else None
+    if inner is None:
+        inner = _split_outside(said)
+    return inner if inner is not None else [said]
+
+
+def _split_outside(pattern: str) -> list[str] | None:
+    """``pattern`` split at each ``|`` outside brackets, ``None`` where a bracket closes that
+    was not opened. One nothing closes is a character of a text and nests nothing."""
+    outside: list[int] = []
+    nested: list[int] = []
+    depth = 0
+    for match in _PATTERN_MARK.finditer(pattern):
+        mark = match.group()
+        if mark == "(":
+            depth += 1
+        elif mark == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif mark == "|":
+            (nested if depth else outside).append(match.start())
+    ends = sorted(outside + nested) if depth else outside
+    starts = [0, *(end + 1 for end in ends)]
+    return [pattern[a:b] for a, b in zip(starts, [*ends, len(pattern)], strict=True)]
+
+
+def _undressed(part: str) -> str:
+    """The literal a simple regular expression matches, or ``""`` where it is none.
+
+    Nothing is matched: flags, anchors, a group's brackets and a wildcard at an
+    end are taken off, an escaped character is that character, and any other
+    operator makes the part no literal.
+    """
+    said = _FLAGS.sub("", part).strip().lstrip("^").removesuffix("$")
+    said = said.replace("\\b", "") if said.startswith("\\b") or said.endswith("\\b") else said
+    said = said.removeprefix("(").removesuffix(")") if not said.endswith("\\)") else said
+    for wild in (".*", ".+", "*", "%"):
+        said = said.removeprefix(wild).removesuffix(wild)
+    out: list[str] = []
+    at = 0
+    while at < len(said):
+        char = said[at]
+        if char == "\\":
+            at += 1
+            if at >= len(said) or said[at].isalnum():
+                return ""
+            char = said[at]
+        elif char in "*+?[]{}()^$":
+            return ""
+        out.append(char)
+        at += 1
+    return "".join(out)
+
+
+def _text_of_bytes(value: str) -> str:
+    """The printable text a byte pattern writes, in one or two bytes a character, or ``""``."""
+    raw = bytes.fromhex(re.sub(r"\\x|0x|[\s_,]", "", value, flags=re.IGNORECASE))
+    for first, rest in ((raw[::2], raw[1::2]), (raw[1::2], raw[::2])):
+        if len(raw) > 3 and not any(rest):
+            raw = first
+            break
+    text = raw.rstrip(b"\0").decode("ascii", "ignore")
+    return text if len(text) == len(raw.rstrip(b"\0")) and text.isprintable() else ""
+
+
+def _search_terms(
+    entry: Any, answer: str, offered: OfferedArguments, sample: Collection[str]
+) -> tuple[list[tuple[str, ...]], int, bool]:
+    """The texts a call searched for, each as written and as the literal it matches, how many
+    more there are than are looked for, and whether all are of a search and none of a name.
+    """
+    args = getattr(entry, "args", None)
+    found: dict[tuple[str, ...], None] = {}
+    more = 0
+    searches = True
+    for name, value in args.items() if isinstance(args, Mapping) else ():
+        if not isinstance(value, str) or offered.sets(str(name), value):
+            continue
+        how = _asks_by(str(name), entry, answer, offered)
+        if not how:
+            continue
+        for part in _alternatives(value):
+            part = part.strip()
+            if not _TERM_FLOOR <= len(part) <= _TERM_CHARS or part in sample:
+                continue
+            if len(found) >= _TERMS:
+                more += 1
+                continue
+            if _BYTE_PATTERN.fullmatch(part) and (text := _text_of_bytes(part)):
+                forms: tuple[str, ...] = (text,)
+            elif _NUMBER.fullmatch(part) or ENTRY_ID_RE.search(part) or _LABEL.search(part):
+                continue
+            else:
+                forms = (part, _undressed(part))
+            forms = tuple(dict.fromkeys(form for form in forms if len(form) >= _TERM_FLOOR))
+            if forms and forms[-1] not in sample:
+                found[forms] = None
+                searches = searches and how == "search"
+    return list(found), more, searches
+
+
+def _asks_by(name: str, entry: Any, answer: str, offered: OfferedArguments) -> str:
+    """How an argument asks for its value: ``search``, ``name``, or ``""`` where that is not sure.
+
+    A name counts where the answer says it is not there, and a text, which a
+    call may also write, where one that asks about no address says so.
+    """
+    words = _argument_words(name)
+    if words & _NO_SEARCH:
+        return ""
+    if words & _SEARCH_WORDS or _SEARCH_SAID.search(offered.described.get(name, "")):
+        return "search"
+    if not words or not _says_nothing(entry, answer):
+        return ""
+    if words <= _NAMED_BY:
+        return "name"
+    placed = any(named_as_address(other) for other in getattr(entry, "args", None) or ())
+    if words & _TEXT_WORDS and getattr(entry, "ok", True) and not placed:
+        return "search"
+    return ""
+
+
+@dataclass(frozen=True)
+class _Sought:
+    """A text searched for and every place of the index that holds it, the program's own first."""
+
+    term: str
+    any_case: bool
+    places: tuple[Sighting, ...]
+
+
+def _users(place: Sighting, held: ProgramMap) -> list[int]:
+    """The functions a place is of: an import's callers, a text's users, a function itself."""
+    if place.part == "import":
+        found: Iterable[int] = held.imports.get(place.value, ())
+    elif place.address is None:
+        found = ()
+    else:
+        found = (place.address,) if place.part == "function" else held.referring_to(place.address)
+    return sorted(found, key=lambda address: not _is_own(held, address))
+
+
+def _sought(terms: Iterable[tuple[str, ...]], answer: str, held: ProgramMap) -> list[_Sought]:
+    """The terms the index holds, each by the first of its forms found, else in any case."""
+    found: list[_Sought] = []
+    shown = answer[: 2 * _NOTHING_CHARS]
+    for forms in terms:
+        for form, any_case in [*((f, False) for f in forms), *((f, True) for f in forms)]:
+            places = held.holding(form, any_case=any_case)
+            if not places:
+                continue
+            # An answer that is one of these texts found it.
+            if any(len(p.value) > len(form) and p.value in shown for p in places):
+                break
+            places.sort(key=lambda p: not any(_is_own(held, a) for a in _users(p, held)[:1]))
+            found.append(_Sought(form, any_case, tuple(places)))
+            break
+    return found
+
+
+def _callers(functions: Sequence[int], count: int, held: ProgramMap) -> str:
+    """The functions of a place, ``count`` of them named, the rest counted."""
+    listed = [
+        f"{hex(a)} {_function_words(held.name_at(a), _is_own(held, a))}".rstrip()
+        for a in functions[:count]
+    ]
+    if more := len(functions) - len(listed):
+        listed.append(f"{more} more")
+    return " and ".join(part for part in (", ".join(listed[:-1]), listed[-1]) if part)
+
+
+# What the places of each part are called, one and many; a table's are texts too.
+_HELD_IN = {
+    "import": ("an import", "imports"),
+    "function": ("the name of a function", "names of functions"),
+    "text": ("a text", "texts"),
+}
+
+
+def _excerpt(value: str, at: int, size: int | None = None) -> str:
+    """The part of a text around the place found, quoted, with how much of it that is and where.
+
+    ``size`` is the text's bytes where the index counts them: it may hold less.
+    """
+    start = min(max(0, at - _BEFORE), max(0, len(value) - _EXCERPT))
+    part = value[start : start + _EXCERPT]
+    if len(sample_text(part)) > MAX_TEXT_CHARS + 2:
+        # Escapes take the room: from the place itself on, as much as fits.
+        start, part = at, value[at : at + _EXCERPT]
+        while len(sample_text(part)) > MAX_TEXT_CHARS + 2:
+            part = part[: min(len(part) - 1, len(part) * MAX_TEXT_CHARS // len(sample_text(part)))]
+    said = sample_text(part)
+    of_it = f"{len(part)} of its {len(value)} characters"
+    if size is not None and size > len(value.encode("utf-8", "surrogatepass")):
+        of_it = f"{len(part)} characters of its {size} bytes"
+    elif len(part) == len(value):
+        return said
+    after = f", after the first {start}" if start else ""
+    return f"{said} ({of_it}{after})"
+
+
+def _sought_words(sought: _Sought, count: int, held: ProgramMap) -> str:
+    """One text searched for, and at most ``count`` places that hold it, one of each part first."""
+    parts: dict[str, list[Sighting]] = {part: [] for part in _HELD_IN}
+    for place in sought.places:
+        parts["text" if place.part == "table" else place.part].append(place)
+    shown = dict.fromkeys(parts, 0)
+    left = min(count, len(sought.places))
+    while left:
+        for part, places in parts.items():
+            if left and shown[part] < len(places):
+                shown[part] += 1
+                left -= 1
+    said = []
+    for part, places in parts.items():
+        if not places:
+            continue
+        one, many = _HELD_IN[part]
+        listed = []
+        for place in places[: shown[part]]:
+            users = _users(place, held)
+            if part == "function":
+                listed.append(_callers(users, 1, held))
+            elif part == "import":
+                name = _function_words(place.value, False)
+                listed.append(f"{name} (called by {_callers(users, 5, held)})")
+            else:
+                where = "in the table at " if place.part == "table" else ""
+                used = f" (used by {_callers(users, 2, held)})" if users else ""
+                held_at = held.text_at(place.address or 0) if place.part == "text" else None
+                text = _excerpt(place.value, place.at, held_at.length if held_at else None)
+                listed.append(f"{where}{hex(place.address or 0)} {text}{used}")
+        more = len(places) - len(listed)
+        if more:
+            listed.append(f"{more} more")
+        what = one if len(places) == 1 else f"{len(places)} {many}"
+        said.append(f"in {what}: {', '.join(listed)}")
+    case = " in another case" if sought.any_case else ""
+    return f"{sample_text(sought.term[:_SHOWN_TERM])}{case} {'; '.join(said)}"
+
+
+# How much of a text searched for is repeated.
+_SHOWN_TERM = 80
+
+
+def _sought_written(
+    sought: Sequence[_Sought],
+    unread: int,
+    held: ProgramMap,
+    limit: int,
+    again: bool,
+    outcome: str,
+) -> tuple[str, list[str]]:
+    """The sentence of what a search did not find, and the texts it is of.
+
+    ``outcome`` is what became of a call that failed or is no search, else ``""``.
+    """
+    room = limit - len(SEARCHED) - len(SEARCHED_MORE) - 2 * len(held.entry) - len(SERVED_BY) - 80
+    said: list[str] = []
+    told: list[str] = []
+    for one in sought:
+        for count in _PLACES if len(sought) <= _FEW_TERMS else _PLACES[1:]:
+            words = _sought_words(one, count, held)
+            if len(words) + 2 <= room:
+                room -= len(words) + 2
+                said.append(words)
+                told.append(one.term)
+                break
+    if not said:
+        return "", []
+    if outcome:
+        opening = HELD_AGAIN if again else HELD
+    else:
+        opening = SEARCHED_AGAIN if again else SEARCHED
+    note = opening.format(entry=held.entry, facts=". ".join(said), outcome=outcome)
+    counts = []
+    if more := len(sought) - len(said):
+        counts.append(f"{more} {'stands' if more == 1 else 'stand'} in it too")
+    if unread:
+        counts.append(f"{unread} {'was' if unread == 1 else 'were'} not looked for")
+    if counts:
+        note += SEARCHED_MORE.format(counts=" and ".join(counts), served=SERVED_BY)
+    return note, told
+
+
+class _ImportWords:
+    """The words an agent's earlier answers gave beside one import's name, and the entry of each.
+
+    Read only once a call needs them, and each answer once. A word given
+    beside two imports of one source names neither. A server counts such words
+    for each file, so one is taken only from an answer certainly about the sample
+    and answers only a call of the same source. A bare number or address is taken
+    from a listing of imports only, where it is the import's own: beside a name in
+    any other answer it may be the caller's address, an ordinal or a size.
+    """
+
+    MOST = 20_000
+
+    def __init__(self) -> None:
+        self._read: set[int] = set()
+        # Held, so no answer's identity is another's later.
+        self._entries: list[Any] = []
+        self._beside: dict[tuple[str, str], tuple[str, str]] = {}
+
+    def of(
+        self,
+        word: str,
+        entries: Iterable[Any],
+        held: ProgramMap,
+        source: str = "",
+        sure: Callable[[Any], bool] = lambda entry: True,
+    ) -> tuple[str, str] | None:
+        """The import ``word`` stood beside and the entry that said so, else ``None``.
+
+        ``source`` is the asking call's, and ``sure`` whether an entry is of the sample.
+        """
+        for entry in entries:
+            if id(entry) in self._read:
+                continue
+            self._read.add(id(entry))
+            self._entries.append(entry)
+            if (
+                getattr(entry, "ok", True)
+                and not getattr(entry, "repeated_of", None)
+                and sure(entry)
+            ):
+                self._take(entry, held)
+        found = self._beside.get((source, word.strip().lower()))
+        return found if found and found[0] else None
+
+    def _take(self, entry: Any, held: ProgramMap) -> None:
+        if kind_of(entry) == INDEX_KIND:
+            return
+        listing = reads_as(entry, _IMPORT_LISTINGS)
+        source = _source(entry)
+        text = str(getattr(entry, "output", "") or "")
+        entry_id = str(getattr(entry, "id", "") or "")
+        # An object of a JSON answer, or a line of any other, whole or cut.
+        for row in re.split(r"[\n}]|\\n", text):
+            words = re.findall(r"[^\s,{}\[\]\"'|]+", row)
+            names = {word for word in words if word in held.imports}
+            if len(names) != 1:
+                continue
+            name = names.pop()
+            for word in words:
+                if word == name or not _is_its_own_word(word, listing, held):
+                    continue
+                key = (source, word.lower())
+                known = self._beside.get(key)
+                if known is not None and known[0] != name:
+                    self._beside[key] = ("", "")
+                elif known is None and len(self._beside) < self.MOST:
+                    self._beside[key] = (name, entry_id)
+
+
+def _source(entry: Any) -> str:
+    """What answered a call: its recorded source, else its server."""
+    return str(getattr(entry, "source", None) or getattr(entry, "server", None) or "")
+
+
+_IMPORT_LISTINGS = "evidence_roots._IMPORT_LISTINGS"
+# A word of a tool's own making: letters and a number joined by a mark (``EXTERNAL:0000000c``).
+_OWN_WORD = re.compile(r"[A-Za-z_][A-Za-z_]*[:!#@]+(?:0x)?([0-9a-f]{1,16})", re.IGNORECASE)
+_WHOLE_ADDRESS = re.compile(r"0x([0-9a-f]{4,16})|([0-9a-f]{8}|[0-9a-f]{16})", re.IGNORECASE)
+# From here on the number of such a word may be a place in the program (``.text:00401000``).
+_A_PLACE = 0x1000
+
+
+def _is_its_own_word(word: str, listing: bool, held: ProgramMap) -> bool:
+    """Whether a word beside an import's name can be a word for that import alone."""
+    if own := _OWN_WORD.fullmatch(word):
+        return int(own.group(1), 16) < _A_PLACE
+    address = _WHOLE_ADDRESS.fullmatch(word) if listing else None
+    if address is None:
+        return False
+    at = int(address.group(1) or address.group(2), 16)
+    return at >= _A_PLACE and not (held.function_at(at) or held.name_at(at))
+
+
+@dataclass(frozen=True)
+class OfferedArguments:
+    """What a tool's own argument schema says of its arguments."""
+
+    names: frozenset[str] = frozenset()
+    # The values the schema lists for any argument to take.
+    listed: frozenset[str] = frozenset()
+    defaults: Mapping[str, Any] = field(default_factory=dict)
+    described: Mapping[str, str] = field(default_factory=dict)
+    # Whether its source offers a tool that lists code or takes an address or a program.
+    beside_code: bool = False
+
+    def sets(self, name: str, value: str) -> bool:
+        """Whether ``value`` is a setting of the tool: one its schema lists, or its default."""
+        return value in self.listed or self.defaults.get(name) == value
+
+
+def offers_code(offered: Iterable[OfferedTool], source: str) -> bool:
+    """Whether a tool of ``source`` among ``offered`` lists code or takes an address or a program."""
+    return bool(source) and any(
+        tool.source == source
+        and (tool.code or any(_reads_a_program(name) for name in tool.arguments))
+        for tool in offered
+    )
+
+
+def offered_arguments(args_schema: Any, beside_code: bool = False) -> OfferedArguments:
+    """What ``args_schema``, a model or a JSON schema, says of the arguments."""
+    try:
+        schema = (
+            args_schema if isinstance(args_schema, Mapping) else args_schema.model_json_schema()
+        )
+    except Exception:  # noqa: BLE001 — a schema that cannot be written lists nothing
+        return OfferedArguments(beside_code=beside_code)
+    found: set[str] = set()
+    stack: list[Any] = [schema]
+    while stack:
+        held = stack.pop()
+        if isinstance(held, Mapping):
+            listed = held.get("enum")
+            if isinstance(listed, list):
+                found.update(value for value in listed if isinstance(value, str))
+            stack.extend(held.values())
+        elif isinstance(held, list):
+            stack.extend(held)
+    properties = schema.get("properties") if isinstance(schema, Mapping) else None
+    rows = {
+        str(name): row
+        for name, row in (properties.items() if isinstance(properties, Mapping) else ())
+        if isinstance(row, Mapping)
+    }
+    return OfferedArguments(
+        frozenset(rows),
+        frozenset(found),
+        {name: row["default"] for name, row in rows.items() if "default" in row},
+        {name: str(row.get("description") or "") for name, row in rows.items()},
+        beside_code,
+    )
+
+
+def _said_by_schema(entry: Any, offered: OfferedArguments) -> dict[str, str]:
+    """What the schema of ``entry``'s tool says its arguments are, by a word a name would say it by."""
+    found = {}
+    for name, value in (getattr(entry, "args", None) or {}).items():
+        described = offered.described.get(str(name), "")
+        if any(map(_names_a_file, _WORD.findall(described))):
+            continue
+        if _SEARCH_SAID.search(described):
+            found[str(name)] = "query"
+        elif _PLACE_SAID.search(described):
+            found[str(name)] = "address"
+        elif isinstance(value, str) and offered.sets(str(name), value):
+            found[str(name)] = "mode"
+    return found
+
+
+def _surely_the_sample(
+    entry: Any,
+    entries: Callable[[], Sequence[Any]],
+    names: Collection[str],
+    held: ProgramMap,
+    offered: OfferedArguments,
+    read: dict[Any, Any],
+) -> Callable[[Any], bool]:
+    """Whether ``entry``, or one of ``entries`` before it, is certainly the sample's.
+
+    Read once, when first asked; ``read`` keeps what each call's arguments say.
+    """
+    known: tuple[Mapping[int, Any], ...] = (held.functions, held.names, held.texts, held.tables)
+    told: list[Callable[[Any], bool]] = []
+
+    def sure(asked: Any) -> bool:
+        if not told:
+            rows = list(entries())
+            if not any(row is entry for row in rows):
+                rows.append(entry)
+            schemas = {id(entry): _said_by_schema(entry, offered)}
+            told.append(surely_of_the_sample(rows, names, is_a_place, read, schemas))
+        return told[0](asked)
+
+    def is_a_place(address: int) -> bool:
+        return address == held.image_base or any(address in part for part in known)
+
+    return sure
+
+
+class ProgramMapReader:
+    """The map of an agent's pack, read once for the index entry it holds."""
+
+    def __init__(self) -> None:
+        self._key: tuple[str, ...] | None = None
+        self._map = ProgramMap()
+
+    def __call__(self, job: str, pack: Sequence[Any]) -> ProgramMap:
+        key = (job, *(str(getattr(e, "id", "")) for e in pack if kind_of(e) == INDEX_KIND))
+        if key != self._key or not self._map:
+            self._map = program_map(pack)
+            self._key = key
+        return self._map
+
+
+class ListingNotes:
+    """The notes of one conversation: each address is said once while its note stands in it.
+
+    ``held`` gives the map, ``entries`` the run's entries the agent may read,
+    and ``cleared`` how many answers the conversation has lost to references
+    (``agents.tool_answer_clearing``): once it has grown, which notes went with
+    them is not looked up, and every address may be said again. ``run`` gives
+    the calls of the job's ledger, every agent's of the stages before: read once,
+    and only for which file a source holds.
+    """
+
+    def __init__(
+        self,
+        held: Callable[[], ProgramMap],
+        entries: Callable[[], Sequence[Any]],
+        cleared: Callable[[], int] = lambda: 0,
+        sample: Callable[[], Collection[str]] = tuple,
+        run: Callable[[], Iterable[Any]] = tuple,
+    ) -> None:
+        self._held = held
+        self._entries = entries
+        self._cleared = cleared
+        self._sample = sample
+        self._run = run
+        self._earlier: list[Any] | None = None
+        self._import_words = _ImportWords()
+        # What each call's arguments say of the file it read, by entry.
+        self._read: dict[Any, Any] = {}
+        self._cleared_then = 0
+        # The index entry a note still in the conversation has introduced.
+        self._introduced = ""
+        self._told: set[tuple[str, int | str]] = set()
+        # What was said of addresses asked for and of searches, in its words.
+        self._above = ""
+        # The calls of one turn answer side by side.
+        self._lock = threading.Lock()
+
+    def _calls(self) -> list[Any]:
+        """Every call at hand: the entries the agent may read and the job's before them."""
+        if self._earlier is None:
+            self._earlier = list(self._run())
+        entries = list(self._entries())
+        held = {str(getattr(entry, "id", "") or "") for entry in entries}
+        return [e for e in self._earlier if str(getattr(e, "id", "") or "") not in held] + entries
+
+    def _not_found(
+        self,
+        entry: Any,
+        text: str,
+        plain: str,
+        held: ProgramMap,
+        offered: OfferedArguments,
+        sure: Callable[[Any], bool],
+    ) -> tuple[list[_Sought], int, str, list[tuple[str, str]]]:
+        """What the index holds of a search that found nothing, how many texts of it were not
+        looked for, what became of the call where it failed or is no search, and a sentence
+        for each argument that is a word for an import."""
+        terms, more, searches = _search_terms(entry, text, offered, self._sample())
+        sought = _sought(terms, plain, held)
+        if sought and not _reads_the_file(entry, offered, self._entries):
+            sought = []
+        outcome = FAILED if not getattr(entry, "ok", True) else "" if searches else FOUND_NOTHING
+        imported: list[tuple[str, str]] = []
+        args = getattr(entry, "args", None)
+        for value in args.values() if held.imports and isinstance(args, Mapping) else ():
+            if not isinstance(value, str) or not 4 <= len(value.strip()) <= 64:
+                continue
+            if not re.search(r"\d", value):
+                continue
+            found = self._import_words.of(value, self._entries(), held, _source(entry), sure)
+            if found is None:
+                continue
+            name, beside = found
+            functions = _users(Sighting("import", name, None, 0), held)
+            imported.append(
+                (
+                    value.strip(),
+                    IMPORTED.format(
+                        beside=beside,
+                        word=sample_text(value.strip()),
+                        name=_function_words(name, False),
+                        entry=held.entry,
+                        callers=f"called by {_callers(functions, 5, held)}",
+                    ),
+                )
+            )
+        return sought, more, outcome, imported
+
+    def note(
+        self,
+        entry: Any,
+        text: str,
+        limit: int = MAX_NOTE_CHARS,
+        offered: OfferedArguments | None = None,
+    ) -> str:
+        """What stands beside ``entry``'s answer ``text``, or ``""`` where nothing is to be said.
+
+        ``offered`` is what the tool's schema says of its arguments.
+        """
+        offered = offered or OfferedArguments()
+        if kind_of(entry) == INDEX_KIND or not _may_read_the_file(entry):
+            return ""
+        held = self._held()
+        if not held or not (held.texts or held.tables or held.names or held.imports or held.own()):
+            return ""
+        plain = _plain(text)
+        asked = _asked_for(entry, held, offered)
+        sure = _surely_the_sample(entry, self._calls, self._sample(), held, offered, self._read)
+        offsets = False
+        found: list[_Fact] = []
+        if getattr(entry, "ok", True) and is_a_listing(entry, plain):
+            addresses, offsets = _addresses(entry, plain, held, offered)
+            found = _facts(plain, addresses, held)
+        questions = _asked_facts(
+            plain, asked, {f.address for f in found if f.part == "function"}, held
+        )
+        sought: list[_Sought] = []
+        unread, outcome = 0, ""
+        imported: list[tuple[str, str]] = []
+        if not found and _found_nothing(entry, text):
+            sought, unread, outcome, imported = self._not_found(
+                entry, text, plain, held, offered, sure
+            )
+        if not (found or questions or sought or imported) or not sure(entry):
+            return ""
+        with self._lock:
+            cleared = self._cleared()
+            if cleared != self._cleared_then:
+                self._told.clear()
+                self._above = ""
+                self._introduced = ""
+                self._cleared_then = cleared
+            fresh = [fact for fact in found if (fact.part, fact.address) not in self._told]
+            questions = [
+                q
+                for q in questions
+                if ("asked", q.address) not in self._told
+                and ("function", q.address) not in self._told
+            ]
+            limit = min(limit, MAX_NOTE_CHARS)
+            notes: list[str] = []
+            for word, said in imported:
+                if ("word", word) not in self._told and len(said) < limit // 2:
+                    self._told.add(("word", word))
+                    notes.append(said)
+                    limit -= len(said) + 1
+            sought = [one for one in sought if ("term", one.term) not in self._told]
+            again = self._introduced == held.entry
+            if questions:
+                room = limit // 2 if fresh or sought else limit
+                said, of = _asked_written(questions, asked, held, room, again)
+                self._told.update(("asked", address) for address in of)
+                if said:
+                    notes.append(said)
+                    limit -= len(said) + 1
+                    again = True
+            if sought:
+                said, terms = _sought_written(sought, unread, held, limit, again, outcome)
+                self._told.update(("term", term) for term in terms)
+                if said:
+                    notes.append(said)
+                    again = True
+            if fresh:
+                before, beside = len(found) - len(fresh), " ".join(notes)
+                note, told = _written(
+                    fresh, before, held, offsets, limit, again, self._above, beside
+                )
+                self._told.update((fact.part, fact.address) for fact in told)
+                if note:
+                    notes.append(note)
+                    again = True
+            if questions or sought:
+                self._above += " ".join(notes) + "\n"
+            self._introduced = held.entry if again else ""
+        return " ".join(notes)

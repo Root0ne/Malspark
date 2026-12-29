@@ -681,6 +681,9 @@ class ServiceContainer:
         # happens in nodes that do not all carry the graph state. ``None``
         # outside a job, and the tools then say so rather than answering empty.
         self.sandbox_report: dict[str, Any] | None = None
+        # That report in short form with the report it is of, written on the
+        # first question whether an agent is handed it (``agents.sandbox_input``).
+        self._sandbox_short_form: tuple[Any, Any] | None = None
         # ``(provider, source_format, read_from)`` of the reader that produced
         # it (``schemas.sandbox_report.reader_of``), set by ``app.arun`` beside
         # it; read by the sandbox sections.
@@ -1754,6 +1757,11 @@ class ServiceContainer:
         """Return the per-job counter that issues evidence-ledger ids."""
         return self._evidence_counter
 
+    def analysts_built(self) -> list[Any]:
+        """The analysts this job has built up to now, for a reader of what each one read."""
+        with self._lock:
+            return list(self._agent_cache.values())
+
     def register_evidence_holder(self, holder: Callable[[], Iterable[Any]]) -> None:
         """Name something that may hold ledger entries no node has written yet.
 
@@ -2693,7 +2701,8 @@ class ServiceContainer:
         A slice handed over as JSON is compact — the same document without the
         indentation, which was characters of whitespace in every model request
         and nowhere else. It is model input only; the report the run stores is
-        not this text.
+        not this text. The whole document is handed in short form where it is
+        too long to read (``agents.sandbox_input``).
         """
         from malspark.core.safe_json import dumps
         from malspark.parsers.network_parser import unavailable_network
@@ -2725,7 +2734,15 @@ class ServiceContainer:
             except KeyError:
                 text = compact(sandbox_report)
             return self.loader.chunk_text(agent_name, text, room=room, **declared)
-        return self.loader.chunk_text(agent_name, compact(sandbox_report), room=room, **declared)
+        # The whole document, in short form where it is past its room.
+        from malspark.agents.sandbox_input import handed_text
+
+        return self.loader.chunk_text(
+            agent_name,
+            handed_text(self, agent_name, sandbox_report),
+            room=room,
+            **declared,
+        )
 
     def _legacy_role_data(
         self,

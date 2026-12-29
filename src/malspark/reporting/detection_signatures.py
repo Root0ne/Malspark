@@ -56,6 +56,7 @@ from malspark.reporting.dedupe import (
     printed_signatures,
     registry_record,
 )
+from malspark.reporting.extracted_record import EXTRACTED_SOURCE
 from malspark.reporting.file_acts import (
     NOT_IN_THE_FILE,
     counted_reasons,
@@ -104,6 +105,12 @@ LEFT_OUT_COMMENT = (
 )
 # Each file name a draft does not match on, counted by why (``file_acts``).
 FILES_LEFT_OUT = "File names left out: {counted}."
+# The YARA draft's closing comment on the addresses only the sandbox's own
+# extraction states that the file does not hold.
+EXTRACTED_LEFT_OUT = (
+    "Addresses the sandbox extracted left out: {n} found nowhere in the sample's bytes."
+)
+_EXTRACTED_NOT_HELD = "extracted by the sandbox and found nowhere in the sample's bytes"
 # Said in a draft made after a scan took names out, where its own scan gave no answer.
 FIRST_SCAN_STANDS = (
     "The scan of this draft gave no answer: {why}. Its check states what the scan before it found."
@@ -723,9 +730,27 @@ def _yara_gate_reason(report: MalwareReport) -> str | None:
 # ---------------------------------------------------------------------------
 
 
+def _only_extracted(row: Any) -> bool:
+    """Whether a row stands in the table as an address the sandbox extracted by itself.
+
+    It was read out of the sample's memory or a file it wrote, so nothing says
+    that a file of the family holds it as it is.
+    """
+    return bool(getattr(row, "source", None) == EXTRACTED_SOURCE)
+
+
+def _strings_asked(rows: Sequence[Any]) -> int:
+    """How many of ``rows`` a file must hold: as many as without what the sandbox extracted,
+    and never one of several."""
+    others = sum(not _only_extracted(row) for row in rows)
+    return max(_strings_needed(others or len(rows)), min(len(rows), 2))
+
+
 def _yara_rows(report: MalwareReport) -> tuple[list[Any], list[tuple[str, str]]]:
     """The published rows a YARA draft may declare as strings, and each file name left out, why."""
     rows = [row for row in _matchable_rows(report) if _yara_string_eligible(row)]
+    # What the sandbox extracted takes the room the other strings leave.
+    rows.sort(key=_only_extracted)
     if not any(row.kind == "path" for row in rows):
         return rows, []
     record = file_record(report)
@@ -753,13 +778,17 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
     first found stands, and the draft says so. Each name left out is counted
     in the draft's closing comment. Where the file could not be scanned
     nothing says that it lacks a name, and the name stays.
+
+    An address only the sandbox's extraction states goes the same way, and one
+    that stays adds a string and never to the count a file must hold
+    (:func:`_strings_asked`).
     """
     if not report.identity.hashes.sha256:
         return None
     rows, files_left_out = _yara_rows(report)
     counts = Counter(why for _value, why in files_left_out)
     run_only = seen_only_in_a_detonation(report)
-    may_go = [row.kind == "path" and run_only(row) for row in rows]
+    may_go = [_only_extracted(row) or (row.kind == "path" and run_only(row)) for row in rows]
     room = _MAX_YARA_STRINGS
     asked = rows[room : room + sum(may_go)]
     began = time.monotonic()
@@ -769,17 +798,27 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
         kept = [n for n in range(len(found)) if n not in lacking][:room]
         # The rows past a full draft are left out for its room alone.
         end = kept[-1] if len(kept) == room else len(found)
-        gone = [rows[n].value for n in sorted(lacking) if n < end]
-        files_left_out.extend((value, NOT_IN_THE_FILE) for value in gone)
-        counts[NOT_IN_THE_FILE] = len(gone)
+        gone = [rows[n] for n in sorted(lacking) if n < end]
+        addresses = [row.value for row in gone if _only_extracted(row)]
+        files = [row.value for row in gone if not _only_extracted(row)]
+        files_left_out.extend((value, NOT_IN_THE_FILE) for value in files)
+        if files:
+            counts[NOT_IN_THE_FILE] = len(files)
         # ``on_open`` is said once: both scans open one file.
         rest = replace(sample, spent_seconds=time.monotonic() - began, on_open=None)
         first = rule
         rule, _found = _draft_yara(
-            report, rest, [rows[n] for n in kept], len(rows) - len(gone), counts
+            report,
+            rest,
+            [rows[n] for n in kept],
+            len(rows) - len(gone),
+            counts,
+            extracted_left_out=len(addresses),
         )
+        files_left_out.extend((value, _EXTRACTED_NOT_HELD) for value in addresses)
         if rule.sample_not_checked:
-            rule = _with_first_answer(rule, first, [found[n] for n in kept])
+            asked_for = _strings_asked([rows[n] for n in kept])
+            rule = _with_first_answer(rule, first, [found[n] for n in kept], asked_for)
     if rule.sample_not_checked:
         logger.info(
             "detection_signatures: the YARA draft was not checked against its sample: %s.",
@@ -790,17 +829,18 @@ def _build_yara(report: MalwareReport, sample: OwnSample | None = None) -> Detec
 
 
 def _with_first_answer(
-    rule: DetectionRule, first: DetectionRule, found: list[int | None]
+    rule: DetectionRule, first: DetectionRule, found: list[int | None], needed: int
 ) -> DetectionRule:
     """``rule``, whose own scan gave no answer, with what the scan of the ``first`` draft found.
 
-    ``found`` is where that scan found each published string of ``rule``; the
+    ``found`` is where that scan found each published string of ``rule``, of
+    which its strings clause asks for ``needed``; the
     stored values are the same in both. A clause that held holds still, since
     only strings the file lacks went, and the strings clause holds too where
     the strings that took their places bring it to its count.
     """
     held = first.matched_by or []
-    enough = sum(offset is not None for offset in found) >= _strings_needed(len(found))
+    enough = sum(offset is not None for offset in found) >= needed
     matched_by: list[RuleClause] = [part for part in held if part != "strings"]
     if enough or "strings" in held:
         matched_by.append("strings")
@@ -828,11 +868,13 @@ def _draft_yara(
     eligible: int,
     files_left_out: Counter[str],
     asked: Sequence[Any] = (),
+    extracted_left_out: int = 0,
 ) -> tuple[DetectionRule, list[int | None]]:
     """One YARA rule that matches the sample by hash and IOC strings, and where its rows were found.
 
     ``rows`` are the published rows it declares, of ``eligible`` in all,
-    ``files_left_out`` how many file names were left out, by why, and
+    ``files_left_out`` how many file names were left out, by why,
+    ``extracted_left_out`` how many addresses the sandbox extracted, and
     ``asked`` rows it does not declare that its check looks for besides. The
     second answer is the first offset of each of ``rows`` and ``asked``,
     ``None`` for one found nowhere, and empty where the file was not scanned.
@@ -909,6 +951,7 @@ def _draft_yara(
         hashes=hashes,
         registry=registry,
         asked=beside,
+        needed=_strings_asked(rows),
     )
     body = rendered.draft
 
@@ -918,6 +961,8 @@ def _draft_yara(
         body += "\n// " + chosen.comment()
     if files_left_out:
         body += "\n// " + FILES_LEFT_OUT.format(counted=counted_reasons(files_left_out))
+    if extracted_left_out:
+        body += "\n// " + EXTRACTED_LEFT_OUT.format(n=extracted_left_out)
     compiled, compile_error = _compile_yara(body)
     if compiled is None:
         check = _SampleCheck(
@@ -954,6 +999,7 @@ def _render_yara(
     hashes: list[tuple[str, bytes]] | None = None,
     registry: Collection[str] = (),
     asked: Sequence[tuple[str, str]] = (),
+    needed: int | None = None,
 ) -> _YaraSources:
     """The drafted rule and its probe ruleset, written from the same declarations.
 
@@ -973,6 +1019,8 @@ def _render_yara(
     ``registry`` names the slots whose value is a registry path, declared under
     every name its hive has (:func:`_yara_registry_string`). ``asked`` are
     slots and values the probe alone declares, each as the draft would.
+    ``needed`` is how many of ``strings`` a file must hold where that is not
+    the share of all of them (:func:`_strings_needed`).
 
     ``imphash`` is written in ``meta:`` only, never as a clause, so the rule
     imports no module but ``hash``.
@@ -986,7 +1034,8 @@ def _render_yara(
 
     declared = [(slot, _declared(slot, value)) for slot, value in strings]
     declared += [(slot, f"{{ {raw.hex(' ')} }}") for slot, raw in stored]
-    quantifier = str(_strings_needed(len(strings))) if len(strings) >= 2 else "any"
+    needed = _strings_needed(len(strings)) if needed is None else needed
+    quantifier = str(needed) if needed >= 2 else "any"
     clauses: list[tuple[RuleClause, str]] = [
         ("sha256", f'hash.sha256(0, filesize) == "{_escape_yara(sha256)}"')
     ]
@@ -2972,7 +3021,13 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
             sid += 1
 
     if ips:
-        rule = _suricata_ip_rule(ips[:_MAX_SURICATA_RULES], sid, sha256, family)
+        # An address the sandbox only extracted is no server the sample was seen to reach.
+        what = (
+            "address"
+            if any(r.kind == "ip" and r.source == "extracted" for r in published)
+            else "C2 IP"
+        )
+        rule = _suricata_ip_rule(ips[:_MAX_SURICATA_RULES], sid, sha256, family, what)
         if rule is not None:
             lines.extend(
                 _comment(why.get(("ip", ip.address), ip.address))
@@ -3156,7 +3211,9 @@ def _suricata_dns_rule(domain: NetworkDomain, sid: int, sha256: str, family: str
     )
 
 
-def _suricata_ip_rule(ips: list[NetworkIP], sid: int, sha256: str, family: str) -> str | None:
+def _suricata_ip_rule(
+    ips: list[NetworkIP], sid: int, sha256: str, family: str, what: str = "C2 IP"
+) -> str | None:
     valid: list[str] = []
     for ip in ips:
         addr = ip.address.strip()
@@ -3169,7 +3226,7 @@ def _suricata_ip_rule(ips: list[NetworkIP], sid: int, sha256: str, family: str) 
     if not valid:
         return None
     ip_list = "[" + ",".join(valid) + "]"
-    msg = f"Malspark AutoGen C2 IP ({family})"
+    msg = f"Malspark AutoGen {what} ({family})"
     return (
         f'alert ip any any -> {ip_list} any (msg:"{_suricata_msg_escape(msg)}"; '
         f"classtype:trojan-activity; sid:{sid}; rev:1; "

@@ -31,11 +31,18 @@ from malspark.core.config import (
 )
 from malspark.pipeline.validation import TECHNIQUE_LINE_UNREAD_CODE, parse_violations
 
-# How a claim says which entry it cites for what is not in it, stated with each format.
+# What a claim holds, stated with each format the analysts are given.
+VALUES_RULE = (
+    "Your claims carry what you read to the other agents, the judge and the report. State "
+    "values whole: names, paths, command lines, registry type and data, addresses, "
+    "constants, limits, counts. Give like items in one claim, all of them. Claim only what "
+    "an entry shows; what you did not read is an open question.\n"
+)
+# How the evidence line quotes an entry, and says which it cites for what is not in it.
 EVIDENCE_RULE = (
-    "An entry you cite to say that something is not in it goes last on the EVIDENCE line, "
-    "after NOT IN:. One that also shows something you claim stays before NOT IN:, "
-    "for example: string at 0x4010 [ev_0002]; NOT IN: [ev_0007].\n"
+    "Quote the deciding line after its entry's id. An entry cited because something is not "
+    "in it goes last on the EVIDENCE line, after NOT IN:; one that also shows something you "
+    'claim stays before it: [ev_0002] "..."; NOT IN: [ev_0007].\n'
 )
 # What the TECHNIQUE line holds, stated with each format that asks for it.
 TECHNIQUE_RULE = (
@@ -47,20 +54,19 @@ TECHNIQUE_RULE = (
 # The ISR instruction and the negotiation round's closing a definition with the
 # line on is sent: the claim format with the TECHNIQUE line and its rules.
 ISR_INSTRUCTION_WITH_TECHNIQUES = (
-    "Return a structured list of findings. For each finding state: the claim, "
-    "the exact artifact reference, your confidence (0.0-1.0), and the MITRE "
-    "ATT&CK technique ID.\n\n"
+    "Return a structured list of findings.\n\n"
     "Format each finding as:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
-    "CONFIDENCE: <float>\n"
+    "EVIDENCE: <entry id and its deciding line, "
+    'for example [ev_0002] "MaxRetries (REG_DWORD) = 5">\n'
+    "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
-    "---\n" + EVIDENCE_RULE + TECHNIQUE_RULE + "\n"
+    "---\n" + VALUES_RULE + EVIDENCE_RULE + TECHNIQUE_RULE + "\n"
 )
 REVISION_CLOSING_WITH_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    + VALUES_RULE
     + EVIDENCE_RULE
     + TECHNIQUE_RULE
     + "Example:\n"
@@ -170,7 +176,7 @@ class TestOffLeavesTheRequestOut:
         assert "TECHNIQUE" not in human
         assert "ATT&CK" not in human
         assert "CLAIM: <claim text>" in human
-        assert "CONFIDENCE: <float>" in human
+        assert "CONFIDENCE: <0.0-1.0>" in human
 
     def test_the_negotiation_round_asks_for_no_technique(self) -> None:
         _agent(_NO_LINE, techniques=False).revise_isr("DATA", "OWN", {}, "FB")
@@ -221,8 +227,8 @@ DEV_UNPARSED = (
     "is kept as prose. Restate each finding as a block, with the confidence you "
     "hold it at:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
+    "EVIDENCE: <entry id and its deciding line, "
+    'for example [ev_0002] "MaxRetries (REG_DWORD) = 5">\n'
     "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---\n" + EVIDENCE_RULE + "A finding you cannot put a confidence on stays in your prose."

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import re
 import time
 from collections import Counter
@@ -74,7 +75,7 @@ from malspark.core.spend import (
 )
 from malspark.core.token_ledger import read_structured_reply, say_structured_reply
 from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
-from malspark.llm.answer_text import structured_answer_text
+from malspark.llm.answer_text import structured_answer_text, tool_call_arguments
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.llm.transient import TimeLost, fault_for_log
@@ -82,6 +83,7 @@ from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
     DENIAL_WITHOUT_READING_CODE,
+    EMPTY_BESIDE_CLAIMS_CODE,
     KEPT_WITH_A_FINDING,
     MARKED_IN_PLACE,
     NUMERIC_CONFIDENCE_CODE,
@@ -105,6 +107,7 @@ from malspark.pipeline.validation import (
     compared_values,
     configuration_citation_violations,
     echoed_argument_citations,
+    empty_section_violation,
     flow_voice_violations,
     identifier_citation_violations,
     keep_known_keys,
@@ -128,6 +131,7 @@ from malspark.pipeline.validation import (
     with_calls_said,
     wrong_entry_citations,
 )
+from malspark.reporting.claims_head import claims_list_lines, claims_list_text
 from malspark.reporting.composer_pro import (
     ANALYST_SECTIONS,
     ConclusionOut,
@@ -156,6 +160,7 @@ from malspark.reporting.composer_pro import (
 )
 from malspark.reporting.evidence_bundles import (
     BY_TECHNIQUE,
+    EARLIER_LEFT_OUT,
     JUDGE_FACTS,
     LISTED_FACTS,
     PLATFORM_CITED_FACTS,
@@ -174,6 +179,14 @@ from malspark.reporting.evidence_bundles import (
     sandbox_saw_no_persistence,
     sandbox_start_matcher,
     sandbox_start_question,
+    subject_claims,
+    without_earlier_wordings,
+)
+from malspark.reporting.extracted_record import (
+    item_name,
+    item_place,
+    note_candidates,
+    read_note,
 )
 from malspark.reporting.judge_decision import is_benign
 from malspark.reporting.models import (
@@ -189,6 +202,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.publish_words import NO_PUBLISHED_NETWORK
 from malspark.reporting.round_clock import RoundClock, correction_held, round_clock, within
 from malspark.reporting.section_room import claims_fitting, shared_width
 from malspark.reporting.stated_host_values import with_held_in
@@ -421,6 +435,14 @@ _INSTRUCTIONS: dict[str, str] = {
     ),
     "cli_flags": "Extract command-line flags.",
     "ransom_note": "Extract the ransom note.",
+    # Where the sandbox extracted one: the platform prints the text from the record.
+    "ransom_note_held": (
+        "Describe the ransom note. The record already holds a note's text and the platform "
+        "prints it from there: {held}. Name in evidence_ref the entry and the item that hold "
+        "this sample's note, as written here, give in filename the note's file name where an "
+        "entry shows it, and leave verbatim_content null. Write the text in verbatim_content "
+        "only when no entry holds the note whole."
+    ),
     "communications": (
         "Describe the C2 channel(s). Each channel is the traffic of one piece of code: name "
         "that code, and give the channel only the endpoints, verbs and strings an entry shows "
@@ -625,12 +647,17 @@ _PLACEHOLDER_BY_TYPE: dict[Any, str] = {
 }
 
 
-def _raw_with_object(raw: Any) -> Any:
-    """The raw answer of a structured request when it holds an object, else ``None``."""
+def _raw_with_object(raw: Any, *, empty: bool = False) -> Any:
+    """The raw answer of a structured request when it holds an object, else ``None``.
+
+    An object with nothing in it counts only with ``empty``: where that is the finding.
+    """
     if raw is None:
         return None
     text = structured_answer_text(raw)
     payload = safe_parse_json(text) if text.strip() else None
+    if empty and (payload == {} or tool_call_arguments(raw) == {}):
+        return raw
     return raw if isinstance(payload, dict | list) and payload else None
 
 
@@ -818,6 +845,8 @@ def _bundle_text(
     # as facts (rule 2).
     for heading, group in _facts_by_writer(facts, bundle.get(JUDGE_FACTS) or ()):
         lines.append(heading)
+        if not group:
+            lines.append(NO_FACT_RECORDED)
         for k, v in group.items():
             said = _source_note(sources[k]) if k in sources else ""
             lines.append(f"- {k}: {_fact_line(k, v)}{said}")
@@ -843,6 +872,8 @@ def _bundle_text(
             lines.append(f"- {label}{shown}" + _where_quoted(claim, entries, started) + held)
         if left_out := bundle.get(CLAIMS_LEFT_OUT):
             lines.append(_left_out_line(left_out))
+        if earlier := bundle.get(EARLIER_LEFT_OUT):
+            lines.append(_earlier_line(earlier))
         lines.append("")
     tools = bundle.get("tool_outputs") or []
     if tools:
@@ -1013,6 +1044,10 @@ RULE_FACTS_HEADING = (
 RECORD_FACTS_HEADING = "FACTS OF THE RUN'S RECORD, AS THE BUNDLE HOLDS THEM:"
 
 
+# What stands under the parsers' heading where what they read holds nothing for the section.
+NO_FACT_RECORDED = "- none: no tool's answer in this run holds a fact this section is shown."
+
+
 def _facts_by_writer(
     facts: Mapping[str, Any], judged: Collection[str] = ()
 ) -> list[tuple[str, dict[str, Any]]]:
@@ -1166,6 +1201,15 @@ def _left_out_line(count: int) -> str:
     )
 
 
+def _earlier_line(count: int) -> str:
+    said = "claim is" if count == 1 else "claims are"
+    return (
+        f"- {count} more analyst {said} not shown: "
+        f"{'an earlier wording' if count == 1 else 'each an earlier wording'} of a claim shown "
+        "above, which its analyst did not withdraw."
+    )
+
+
 def _item_sizes(bundle: dict[str, Any], entries: EntryTexts | None) -> tuple[list[int], list[int]]:
     """The characters each claim, with its holders note, and each tool answer, with its fact
     lines, takes where it is shown whole (:func:`_bundle_text`)."""
@@ -1245,6 +1289,24 @@ PUBLISHED_TECHNIQUES_HEADING = (
     "TECHNIQUES THIS REPORT PUBLISHES (its ATT&CK table; the name beside each id is the "
     "catalogue's):"
 )
+# The heading of the network indicators the report publishes, for every section's prompt; the
+# line under the list that says what a value it does not hold is, by whether the list names
+# every one published; how many it names, how much of a value or of a reason it writes, and how
+# many entries of a value it names beside the reason.
+PUBLISHED_INDICATORS_HEADING = (
+    "NETWORK INDICATORS THIS REPORT PUBLISHES (its indicator table, with the reason):"
+)
+NOT_IN_THE_LIST = (
+    "A network value that stands anywhere else in this request and not in this list was read or "
+    "recorded in this run and is not published as an indicator."
+)
+PUBLISHED_BESIDE_THE_LIST = (
+    "- and {left:,} more, published and not listed here: a network value that is not in this "
+    "list may be one of them"
+)
+PUBLISHED_INDICATORS_LISTED = 40
+PUBLISHED_INDICATOR_CHARS = 300
+PUBLISHED_INDICATOR_ENTRIES = 10
 # Said under the list when a published technique stands on a rule match alone.
 RULE_ONLY_NOTE = (
     "A technique marked 'rule match only' was matched by a rule and claimed by no "
@@ -1303,13 +1365,72 @@ def _published_techniques(report: MalwareReport) -> str:
     )
 
 
+def _published_indicators(answers: Any) -> str:
+    """The network values the report publishes, one line each, for every section's prompt.
+
+    The writer of the configuration, of the channels or of the advice reads them there:
+    its own facts hold what the parsers read and the sandbox recorded, a guest's own
+    traffic with it, and not what the sandbox extracted. ``""`` where the table holds no
+    network value or could not be read.
+    """
+    if not getattr(answers, "network_values", 0):
+        return ""
+    published = answers.network_rows
+    if not published:
+        return "\n".join(
+            [PUBLISHED_INDICATORS_HEADING, f"- none; {NO_PUBLISHED_NETWORK}.", NOT_IN_THE_LIST]
+        )
+    rows = []
+    for row in published[:PUBLISHED_INDICATORS_LISTED]:
+        why = _part_written(row.why)
+        named = set(ENTRY_ID_RE.findall(why))
+        entries = [entry for entry in row.entries if entry not in named]
+        more = len(entries) - PUBLISHED_INDICATOR_ENTRIES
+        rows.append(
+            f"- {row.kind.replace('_', ' ')} "
+            + _quoted_part(_part_written(row.value), row.value)
+            + (f": {_quoted_part(why, row.why)}" if why else "")
+            + (f" [{', '.join(entries[:PUBLISHED_INDICATOR_ENTRIES])}" if entries else "")
+            + (f" and {more:,} more" if more > 0 else "")
+            + ("]" if entries else "")
+        )
+    left = len(published) - len(rows)
+    rows.append(PUBLISHED_BESIDE_THE_LIST.format(left=left) if left else NOT_IN_THE_LIST)
+    return "\n".join([PUBLISHED_INDICATORS_HEADING, *rows])
+
+
+def _part_written(text: str) -> str:
+    """``text``, or its first :data:`PUBLISHED_INDICATOR_CHARS` characters at most.
+
+    The cut falls between two words where one ends near there, and never inside an entry
+    id, whose head reads as another one's.
+    """
+    if len(text) <= PUBLISHED_INDICATOR_CHARS:
+        return text
+    end = text.rfind(" ", PUBLISHED_INDICATOR_CHARS - 40, PUBLISHED_INDICATOR_CHARS + 1)
+    if end < 0:
+        cut = PUBLISHED_INDICATOR_CHARS
+        ids = (found.span() for found in ENTRY_ID_RE.finditer(text))
+        end = next((start for start, stop in ids if start < cut < stop), cut)
+    return text[:end]
+
+
+def _quoted_part(part: str, whole: str) -> str:
+    """``part`` quoted, and the length of ``whole`` where the part is not all of it."""
+    said = str(quoted_value(part))
+    if len(part) == len(whole):
+        return said
+    return f"{said} (its first {len(part):,} of {len(whole):,} characters)"
+
+
 # The calls one section may take: its answer and the one retry the validation
 # loop gives an answer that breaks its schema.
 SECTION_ATTEMPTS = 2
 # The findings a parsed structured answer is asked once about, its raw answer
 # standing for the validation loop's first: a value it does not publish, and
-# the analyst report's style, shape and channel findings. Every other finding
-# on that path is only checked and recorded.
+# the analyst report's style, shape and channel findings, and an answer that is
+# empty beside claims of the section's subject. Every other finding on that path
+# is only checked and recorded.
 ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
     {
         UNPUBLISHED_VALUE_CODE,
@@ -1319,6 +1440,7 @@ ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
         CHANNEL_BINDING_CODE,
         VALUE_NOT_CARRIED_CODE,
         DENIAL_WITHOUT_READING_CODE,
+        EMPTY_BESIDE_CLAIMS_CODE,
     }
 )
 # The fact a channel section is shown: each recovered network value and the
@@ -1565,11 +1687,14 @@ def section_bundle(
     ``folded``: read once per report by the caller), so it states their facts
     where they belong; a channel section is shown the functions the recovering
     tools name around each network value. Each captured answer keeps the note an
-    analyst read beside it (``agents.import_names``).
+    analyst read beside it (``agents.import_names``). An earlier wording of a claim is left
+    out where the later one is shown (``without_earlier_wordings``).
     """
     if section in ANALYST_SECTIONS:
         return analyst_bundle(section, report, report.technical_evidence, isr_reports)
-    bundle = bundle_for(section, report, report.technical_evidence, isr_reports)
+    bundle = without_earlier_wordings(
+        bundle_for(section, report, report.technical_evidence, isr_reports)
+    )
     bundle = {**bundle, "tool_outputs": _with_notes(bundle.get("tool_outputs") or [], report)}
     if folded is None:
         folded = statements_to_fold(report)
@@ -1700,6 +1825,8 @@ class ReportComposer:
         # their names, set per ``compose`` call (:meth:`_head_groups`).
         self._head_groups_found: dict[int, str] = {}
         self._noted_sections: set[str] = set()
+        # How many claims in force each section's window lists in that head, by section.
+        self._claims_listed: dict[str, int] = {}
         # The sections whose manual-path requests share that head: on the
         # manual path no section sends a tool, so every section with evidence.
         self._manual_noted_sections: set[str] = set()
@@ -1864,8 +1991,21 @@ class ReportComposer:
             return 0
 
         def _note(out: BaseModel | None) -> int:
-            if out and isinstance(out, RansomNote) and _has_content(out):
-                ta.ransom_note = out
+            written = RansomNote(**out.model_dump()) if isinstance(out, RansomNote) else None
+            if written and not _has_content(written):
+                written = written if written.evidence_ref and report.extracted else None
+            read = read_note(report, written) if report.extracted else None
+            if read is not None and read.item is not None:
+                # The text is the record's, whole, whoever copied it and how.
+                ta.ransom_note = (written or RansomNote()).model_copy(
+                    update={
+                        "verbatim_content": read.text,
+                        "evidence_ref": " ".join([*read.item.entries, *read.item.ids[:1]]),
+                    }
+                )
+                return 1 if written else 0
+            if written:
+                ta.ransom_note = written
                 return 1
             return 0
 
@@ -2018,7 +2158,13 @@ class ReportComposer:
                 _encryption,
             ),
             _Planned("cli_flags", _CliFlagsOut, _INSTRUCTIONS["cli_flags"], None, _cli),
-            _Planned("ransom_note", RansomNote, _INSTRUCTIONS["ransom_note"], None, _note),
+            _Planned(
+                "ransom_note",
+                _HeldNoteOut if note_candidates(report) else RansomNote,
+                _note_instruction(report),
+                None,
+                _note,
+            ),
             _Planned(
                 "communications",
                 _C2Out,
@@ -2078,6 +2224,7 @@ class ReportComposer:
 
         # The sections whose requests share one cacheable head, noted on the
         # request so the provider caches it once (``SHARED_HEAD``).
+        self._claims_listed = {}
         self._head_groups_found = self._head_groups(plan, report, isr_reports)
         self._noted_sections = {plan[index].section for index in self._head_groups_found}
         # A section whose structured answer is not read is asked again on the
@@ -2303,7 +2450,8 @@ class ReportComposer:
         A group of one shares nothing and is left out, so its request carries
         no breakpoint and pays no cache write. ``manual`` asks for the manual
         path's groups whatever path the sections are first sent on: a
-        structured answer that is not read is asked again there.
+        structured answer that is not read is asked again there. Sections whose
+        window lists a different number of claims in the head share none.
         """
         llm = getattr(self, "llm", None)
         if llm is None or not _caches_once_answered(llm):
@@ -2315,11 +2463,29 @@ class ReportComposer:
             and self._schema_tool_offered()
         )
         members: dict[str, list[int]] = {}
+        in_force = len(claims_list_lines(isr_reports))
+        known: dict[str, int] | None = getattr(self, "_claims_listed", None)
+        if known is None:
+            known = self._claims_listed = {}
         for index, planned in enumerate(plan):
             bundle = self._bundle(planned.section, report, isr_reports)
             if nothing_to_say(planned.section, bundle, report, isr_reports):
                 continue
             key = planned.schema.__name__ if structured else ""
+            listed = known.get(planned.section, in_force if self._room_chars() is None else None)
+            if listed is None:
+                _head, _chars, listed = self._head_for(
+                    planned.section,
+                    bundle,
+                    report,
+                    isr_reports,
+                    planned.schema,
+                    planned.instruction,
+                )
+                known[planned.section] = listed
+            if listed != in_force:
+                # Its window lists fewer claims: another head than the group's.
+                key = f"{key} {listed}"
             members.setdefault(key, []).append(index)
         return {
             index: key for key, indexes in members.items() if len(indexes) > 1 for index in indexes
@@ -2359,6 +2525,60 @@ class ReportComposer:
         record = _SECTION_RECORD.get()
         return self.validation_tally if record is None else record.tally
 
+    def _head_for(
+        self,
+        section: str,
+        bundle: dict[str, Any],
+        report: MalwareReport,
+        isr_reports: dict[str, Any] | None,
+        schema: type[BaseModel],
+        instruction: str,
+    ) -> tuple[list[str], int, int]:
+        """The blocks that open a section's prompt, the characters of the prompt without its
+        claims and tool answers, and how many claims in force the head lists.
+
+        The prompt is measured with each claim and tool answer empty, so only its line's own
+        lead is charged. The list of claims comes last and takes only what the section's own
+        claims, tool answers and code leave of the window (``claims_head.claims_list_text``).
+        """
+        from malspark.pipeline.run_state import with_run_state
+
+        head: list[str] = []
+        run_state = str(getattr(self, "_run_state", "") or "")
+        if run_state:
+            head.append(with_run_state("", run_state))
+        facts = str(getattr(self, "_facts_block", "") or "")
+        if facts:
+            head.append(facts)
+        # What the report already publishes, so a section cannot call a
+        # technique unsupported that the report's own ATT&CK table carries.
+        published = _published_techniques(report)
+        if published:
+            head.append(published)
+        # And the network indicators it publishes, with what the sandbox extracted.
+        indicators = _published_indicators(getattr(self, "_answers", None))
+        if indicators:
+            head.append(indicators)
+        entries = getattr(self, "_entries", None)
+        contract = section_contract(section, schema)
+        started = sandbox_start_matcher(report)
+        without = "\n\n".join(
+            [*head, instruction, contract, _bundle_text(section, bundle, entries, -1, started)]
+        )
+        prompt_chars = len(_SYSTEM) + len(without)
+        lines = claims_list_lines(isr_reports)
+        room = self._room_chars()
+        if lines and room is not None:
+            claims, tools = _item_sizes(bundle, entries)
+            code = "\n".join(_function_lines(bundle))
+            measured = "\n".join(_function_lines(bundle, measuring=True))
+            room -= prompt_chars + sum(claims) + sum(tools) + len(code) - len(measured) + 2
+        listing, listed = claims_list_text(lines, room)
+        if listing:
+            head.append(listing)
+            prompt_chars += len(listing) + 2
+        return head, prompt_chars, listed
+
     async def _author(
         self,
         section: str,
@@ -2383,21 +2603,7 @@ class ReportComposer:
         bundle = self._bundle(section, report, isr_reports)
         if nothing_to_say(section, bundle, report, isr_reports):
             return None
-        from malspark.pipeline.run_state import with_run_state
-
-        head: list[str] = []
-        run_state = str(getattr(self, "_run_state", "") or "")
-        if run_state:
-            head.append(with_run_state("", run_state))
-        facts = str(getattr(self, "_facts_block", "") or "")
-        if facts:
-            head.append(facts)
-        # What the report already publishes, so a section cannot call a
-        # technique unsupported that the report's own ATT&CK table carries.
-        published = _published_techniques(report)
-        if published:
-            head.append(published)
-        # The two standing blocks lead, then the instruction, then the exact
+        # The standing blocks lead, then the instruction, then the exact
         # object the answer has to be, then the section's own bundle. The
         # object is in the prompt because the manual parse is the primary path
         # on a local server — ``with_structured_output`` is skipped there — and
@@ -2408,12 +2614,10 @@ class ReportComposer:
         # holders note names it (``evidence_bundles.sandbox_start_matcher``).
         started = sandbox_start_matcher(report)
         # The claims and the tool answers share what the model's window leaves
-        # after its reply and the rest of this prompt; measured on the prompt
-        # with each of them empty, so only its line's own lead is charged.
-        without = "\n\n".join(
-            [*head, instruction, contract, _bundle_text(section, bundle, entries, -1, started)]
+        # after its reply and the rest of this prompt (:meth:`_head_for`).
+        head, prompt_chars, _listed = self._head_for(
+            section, bundle, report, isr_reports, schema, instruction
         )
-        prompt_chars = len(_SYSTEM) + len(without)
         logger.info(
             "ReportComposer: section '%s' output budget: %s.",
             section,
@@ -2501,6 +2705,7 @@ class ReportComposer:
                     section=section,
                     validators=validators or [],
                     manual_messages=manual_messages,
+                    subject=subject_claims(section, bundle),
                 ),
                 wait,
                 prompt_size,
@@ -2895,6 +3100,7 @@ class ReportComposer:
         section: str = "",
         validators: list[Validator] | None = None,
         manual_messages: list[BaseMessage] | None = None,
+        subject: Sequence[str] = (),
     ) -> BaseModel | None:
         """One section's answer: the structured path, else the manual parse.
 
@@ -2905,6 +3111,11 @@ class ReportComposer:
         ``manual_messages`` are ``messages`` noted for the manual path's
         cached head (:meth:`_head_groups` with ``manual``), sent in their
         place once the structured path is not taken or holds nothing to read.
+
+        ``subject`` are the labels of the claims of its own subject the section is
+        shown: an answer empty beside them (``{}``, null or empty in every field, the
+        section declined) is asked about once, on either path. An empty answer to that
+        question stands, and so does the first where none that can be read comes.
         """
         # Skipped outright on endpoints where structured output does not work
         # — see ``structured_output_supported``. The per-section timeout below
@@ -2914,6 +3125,7 @@ class ReportComposer:
         prose = _PROSE_FIELDS.get(schema, ())
         entries = getattr(self, "_entries", None)
         answers = getattr(self, "_answers", None)
+        validators = [*(validators or []), lambda p: _empty_beside(p, schema, subject)]
         # The structured attempt's answer when it carries no object the schema
         # reads but does carry text or a tool call's arguments (or a parsed one
         # with an unpublished-value finding, ``parsed_kept``): the model was
@@ -2995,7 +3207,9 @@ class ReportComposer:
                 found = self._section_findings(
                     answer, schema, prose, entries, citable, answers, validators
                 )
-                held = _raw_with_object(read.raw)
+                held = _raw_with_object(
+                    read.raw, empty=any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in found)
+                )
                 # In ``record_only`` (``validation.feedback``) that question is
                 # not asked either: the answer is recorded here as it stands.
                 if (
@@ -3135,15 +3349,31 @@ class ReportComposer:
         # The text the latest answer was read from: an answer that gives the
         # reader nothing is told why (``schema_violations``' ``answer``).
         answer_read = ""
+        # The value that text was read as, before any of it is dropped; ``None`` where none was.
+        value_read: Any = None
+        # What a correction's answer dropped, noted once that answer is the one that stands.
+        dropped_again = ""
+
+        def _asked_about_empty() -> bool:
+            return any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in shown)
 
         def _parse(answer: Any) -> Any:
-            nonlocal declined, answer_read
+            nonlocal declined, answer_read, value_read, dropped_again
             # Here and not in the call: an empty reply to a correction is never
             # parsed, and leaves what is known of the answer before it.
             _read_cut(answer, *held_to)
             answer_read = structured_answer_text(answer)
-            payload = safe_parse_json(answer_read)
+            payload = value_read = safe_parse_json(answer_read)
             declined = bool(payload) and _section_declined(payload, schema)
+            if subject and not cut and (not shown or _asked_about_empty()):
+                # Beside claims of its subject an object with nothing in it is the
+                # section left empty, whichever way it is written. To any other
+                # question it is no answer.
+                if payload is None and kept_raw is not None and tool_call_arguments(answer) == {}:
+                    payload = {}
+                declined = declined or _says_nothing(_unwrap_section_envelope(payload, schema))
+                if declined:
+                    return {}
             if not payload or declined:
                 return None
             opened = _unwrap_section_envelope(payload, schema)
@@ -3163,18 +3393,22 @@ class ReportComposer:
                 named = ", ".join(dropped[:_MAX_NAMED_KEYS])
                 if len(dropped) > _MAX_NAMED_KEYS:
                     named += f" and {len(dropped) - _MAX_NAMED_KEYS} more"
-                self._note_degradation(
+                said = (
                     f"report section '{section or schema.__name__}' dropped the keys "
                     f"{named}, which its schema does not declare"
                 )
+                if _asked_about_empty():
+                    dropped_again = said
+                else:
+                    self._note_degradation(said)
             return without_copied_notes(kept, prose)
 
         def _validate(payload: Any) -> list[Violation]:
             # A declined section is an empty one, not a broken one: the model
-            # looked at the bundle and said there is nothing here. Asking it
-            # again would be arguing with a correct answer.
+            # looked at the bundle and said there is nothing here. It is asked
+            # again only beside claims of its own subject, as any empty answer is.
             if declined:
-                return []
+                return [empty_section_violation(subject)] if subject else []
             if cut and cut_at:
                 # Whatever a repair made of the text, it is the front of an
                 # answer the cap ended: the model is told why, and asked once
@@ -3230,22 +3464,35 @@ class ReportComposer:
         # raises for the first time was never put to the model, and is
         # recorded as not asked rather than as a question it left unfixed.
         shown: list[Violation] = []
+        # What was read of the first answer, noted before the second is parsed.
+        opening: list[Any] = [False, ""]
+        # Whether the question about an empty answer brought one that is not used, and what it
+        # was where it held content.
+        unread_again = False
+        not_used = ""
 
         def _on_feedback(found: Sequence[Violation]) -> None:
+            opening[:] = [declined, answer_read]
             shown.extend(found)
             self._tally().count(found)
 
         def _keep_first_unless_better(first: Any, last: Any) -> Any:
             # The first answer was published on this path before the question
             # was asked, with its mark: a retry that is declined, cut, broken
-            # or empty never replaces it.
-            nonlocal declined, cut, cut_at, cut_text, answer_read
-            if not parsed_kept or first is None:
+            # or empty never replaces it. An answer asked about for being empty
+            # had answered: one that is cut or broken never replaces it either,
+            # on both paths, and one that is empty again is the answer.
+            nonlocal declined, cut, cut_at, cut_text, answer_read, unread_again, not_used
+            about_empty = _asked_about_empty()
+            if not (parsed_kept or about_empty) or first is None or (about_empty and declined):
                 return last
             worse = declined or cut or last is None
-            if not worse:
-                worse = any(v.code not in KEPT_WITH_A_FINDING for v in _validate(last))
-            if not worse:
+            broken: list[str] = []
+            if not worse or (about_empty and not cut):
+                found = _validate(last)
+                broken = sorted({v.code for v in found if v.code not in KEPT_WITH_A_FINDING})
+                worse = worse or bool(broken)
+            if not worse and not about_empty:
                 try:
                     worse = _has_content(schema.model_validate(first)) and not _has_content(
                         schema.model_validate(last)
@@ -3254,12 +3501,41 @@ class ReportComposer:
                     worse = True
             if not worse:
                 return last
-            declined = False
+            unread_again = about_empty
+            # A cut answer did not parse as a whole, whatever was read from its front.
+            held = about_empty and (
+                _content_written(value_read, answer_read)
+                or (cut and _VALUE_WRITTEN_RE.search(answer_read) is not None)
+            )
+            if held and cut:
+                not_used = "an answer came back that was cut before its end"
+            elif held and broken:
+                not_used = f"an answer came back that did not fit the form ({', '.join(broken)})"
+            declined, answer_read = opening
             cut = False
             cut_at = 0
             cut_text = ""
-            answer_read = structured_answer_text(kept_raw)
             return first
+
+        def _empty_again(left: list[Violation], asked: list[Violation]) -> list[Violation]:
+            # Empty given again is one of the answers the question names. Where no
+            # answer came, or none that could be read or used, the row says that instead.
+            if not any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in asked):
+                return left
+            unread = unread_again or bool(uncorrected)
+            stands = (
+                f"(asked once; {not_used}; it is not used, so the empty answer stands)"
+                if not_used
+                else _EMPTY_STANDS_UNREAD
+            )
+            return [
+                v
+                if v.code != EMPTY_BESIDE_CLAIMS_CODE
+                else replace(v, message=f"{v.message} {stands}")
+                if unread
+                else replace(v, answered=True)
+                for v in left
+            ]
 
         kept_raw = kept
         # Why the section's correction brought no answer, where it brought none.
@@ -3276,7 +3552,15 @@ class ReportComposer:
             reply_to_calls=kept is not None,
             keep=_keep_first_unless_better,
             on_uncorrected=uncorrected.append,
+            answered=_empty_again,
         )
+        if dropped_again and not unread_again:
+            self._note_degradation(dropped_again)
+        if not_used:
+            self._note_degradation(
+                f"report section '{section or schema.__name__}' is left empty: asked once more "
+                f"beside the claims on its subject, {not_used}; it is not used"
+            )
         self._tally().retries += retries
         self._tally().count(violations)
         if declined:
@@ -3285,6 +3569,12 @@ class ReportComposer:
             logger.info(
                 "ReportComposer: section '%s' declined by the model (no content); skipping.",
                 section or schema.__name__,
+            )
+            self._record_ungrounded(
+                section or schema.__name__,
+                [v for v in violations if v.code == EMPTY_BESIDE_CLAIMS_CODE],
+                # Empty only in the answer to another question: never asked about.
+                asked=not retries or _asked_about_empty(),
             )
             return None
         # A section whose shape is wrong cannot be published; a section that
@@ -3346,8 +3636,9 @@ class ReportComposer:
                 f"report section '{section or schema.__name__}' kept its findings unasked: "
                 f"{_UNFIT_QUESTION}"
             )
-        if uncorrected:
-            # The answer was made and charged; only its correction brought none.
+        if uncorrected and not any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in ungrounded):
+            # The answer was made and charged; only its correction brought none. An empty
+            # section has nothing written: its row alone says what became of the question.
             self._note_degradation(
                 f"report section '{section or schema.__name__}' is written with its findings; "
                 f"{uncorrected[0]}"
@@ -3778,6 +4069,96 @@ def _message_text(msg: Any) -> str:
     text = answer_text(getattr(msg, "content", msg))
     calls = [call for call in getattr(msg, "tool_calls", None) or [] if isinstance(call, dict)]
     return text + "".join(json.dumps(call.get("args"), ensure_ascii=False) for call in calls)
+
+
+def _empty_beside(payload: Any, schema: type[BaseModel], subject: Sequence[str]) -> list[Violation]:
+    """The question about an answer that reads and fills no field, beside the claims
+    ``subject`` names; none where the section was shown none of its own."""
+    if payload is None or not subject:
+        return []
+    try:
+        filled = _has_content(schema.model_validate(payload))
+    except ValueError:
+        return []  # The schema's own finding is asked instead.
+    return [] if filled else [empty_section_violation(subject)]
+
+
+# Something written in an answer that does not parse, cut or broken: a text's first character or
+# a number under any quoted key, also in lists one inside the other, or a text in a bare list.
+_LIST_OPENED = r"""\[(?:[\s\[,]|""|null|true|false)*+"""
+_VALUE_WRITTEN_RE = re.compile(
+    rf""""\s*+:\s*+(?:{_LIST_OPENED})?(?:"\s*+[^"\s]|-?\d)"""
+    rf"""|\A\s*+(?:```\w*+\s*+)?{_LIST_OPENED}"\s*+[^"\s]"""
+)
+
+
+def _content_written(value: Any, text: str) -> bool:
+    """Whether an answer holds a text or a number at any depth: read from ``value``, what
+    ``text`` parsed to, and from ``text`` itself only where it did not parse."""
+    if value is None:
+        return _VALUE_WRITTEN_RE.search(text) is not None
+    if not isinstance(value, dict | list):
+        return False
+    if isinstance(value, list) and all(isinstance(item, int | float) for item in value):
+        return False  # The number of a citation in prose ("see [1]"), no answer.
+    held: list[Any] = [value]
+    while held:
+        item = held.pop()
+        if isinstance(item, dict):
+            held.extend(item.values())
+        elif isinstance(item, list):
+            held.extend(item)
+        elif isinstance(item, str):
+            if item.strip():
+                return True
+        elif item is not None and not isinstance(item, bool):
+            return True
+    return False
+
+
+# Said on the row of an empty answer whose question brought nothing to read.
+_EMPTY_STANDS_UNREAD = (
+    "(asked once; no answer that could be read came back, so the empty answer stands)"
+)
+
+
+def _says_nothing(payload: Any) -> bool:
+    """Whether ``payload`` is an object with nothing in it: ``{}``, or null in a field and
+    null or empty in every other. One empty in the schema's own types is left to the schema."""
+    if not isinstance(payload, dict):
+        return False
+    held = list(payload.values())
+    return (not held or None in held) and all(v in (None, "", [], {}) for v in held)
+
+
+class _HeldNoteOut(RansomNote):
+    """A note the record holds: the writer names the entry instead of writing the text."""
+
+    evidence_ref: str | None = None
+
+
+def _note_instruction(report: MalwareReport) -> str:
+    """The ransom note's instruction: who holds the text, where the sandbox extracted one."""
+    held = note_candidates(report)
+    if not held:
+        return _INSTRUCTIONS["ransom_note"]
+    named = []
+    for item, text in held[:_NOTES_NAMED]:
+        place = item_place(item)[0]
+        at = f", found in {json.dumps(place[:_NOTE_PLACE_CHARS])}" if place else ""
+        named.append(
+            f"{' '.join([*item.entries, item_name(item)])} (field "
+            f"{json.dumps(text.field[:_NOTE_PLACE_CHARS])}, "
+            f"{text.characters or len(text.value):,} characters{at})"
+        )
+    if len(held) > _NOTES_NAMED:
+        named.append(f"{len(held) - _NOTES_NAMED:,} more items")
+    return _INSTRUCTIONS["ransom_note_held"].format(held="; ".join(named))
+
+
+# How many extracted notes the instruction names, and how much of a place or a field.
+_NOTES_NAMED = 10
+_NOTE_PLACE_CHARS = 200
 
 
 def _has_content(model: BaseModel) -> bool:

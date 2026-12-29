@@ -364,11 +364,11 @@ _NAMED_PART_RE = re.compile(
     r"previous[^\S\n]++discussion)[^\S\n]*+):(?=[^\S\n]*+$)",
     re.IGNORECASE | re.MULTILINE,
 )
-# The first words of the evidence summary's and the established facts'
-# headings, each with the character that sets it off from the rest.
+# The first words of the evidence summary's and the triage pack's headings, each
+# with the character that sets it off from the rest.
 _SUMMARY_HEADING_RE = re.compile(r"^([^\S\n]*+evidence[^\S\n]++summary[^\S\n]++)—", re.I | re.M)
-_FACTS_HEADING_RE = re.compile(
-    r"^([^\S\n]*+facts[^\S\n]++established[^\S\n]++before[^\S\n]++analysis[^\S\n]++)\(",
+_PACK_HEADING_RE = re.compile(
+    r"^([^\S\n]*+facts[^\S\n]++read[^\S\n]++before[^\S\n]++analysis[^\S\n]++)\(",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -393,7 +393,7 @@ def _headings_written_out(text: str) -> str:
     if "—" in text:
         text = _SUMMARY_HEADING_RE.sub(r"\1-", text)
     if "(" in text:
-        text = _FACTS_HEADING_RE.sub(r"\1[", text)
+        text = _PACK_HEADING_RE.sub(r"\1[", text)
     return _NAMED_PART_RE.sub(r"\1;", text) if ":" in text else text
 
 
@@ -423,7 +423,7 @@ def markers_written_out(text: str) -> str:
     history) are written out the same way: a string an analyst quotes from a
     sample never reads as another analyst's section. A rule's ``=`` becomes
     ``-``, a dashed heading's ``-`` becomes ``~``, a part name's colon ``;``,
-    the summary's dash ``-`` and the facts' bracket ``[``, one character for
+    the summary's dash ``-`` and the pack heading's bracket ``[``, one character for
     one, so a text's length and every offset in it are unchanged; text with
     none of them comes back as it was. Idempotent.
     """

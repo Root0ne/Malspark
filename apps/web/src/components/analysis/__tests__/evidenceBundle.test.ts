@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   BUNDLE_FORMAT,
   INDEX_ANCHOR,
+  INDEX_RESULTS,
   NOTES_ANCHOR,
+  NO_INDEX_FILTERS,
   filterIndex,
   headingKey,
   navEntries,
@@ -12,6 +14,7 @@ import {
   resultWords,
   subsectionAnchors,
   type EvidenceBundle,
+  type IndexResult,
 } from "../evidenceBundle";
 import { recordsForwardHref } from "../overview";
 import { PREVIOUS_NAME_FORMAT_PREFIX } from "@/lib/previousName";
@@ -97,10 +100,35 @@ describe("whether an index row's tool ran", () => {
   });
 
   it("words a repeated row as run when it ran, and as the earlier call otherwise", () => {
-    const base = { id: "ev_0004", agent: "a", server: null, tool: "t", ok: true, duration_ms: 1, truncated: false, repeated_of: "ev_0002" };
+    const base = { id: "ev_0004", agent: "a", server: null, tool: "t", ok: true, duration_ms: 1, truncated: false, repeated_of: "ev_0002", not_run: false };
     expect(resultWords({ ...base, ran: true }).text).toBe("ran, same as ev_0002");
     expect(resultWords({ ...base, ran: false }).text).toBe("same as ev_0002");
     expect(resultWords({ ...base, ran: null }).text).toBe("same as ev_0002");
+  });
+});
+
+describe("a step the run had nothing to call for", () => {
+  const read = readBundle(
+    JSON.stringify({
+      ...BODY,
+      evidence_index: [
+        { id: "ev_0001", agent: "pipeline", tool: "look_up", ok: false, not_run: true },
+        { id: "ev_0002", agent: "pipeline", tool: "list_parts", ok: false },
+      ],
+    }),
+  );
+  const index = "bundle" in read ? read.bundle.evidence_index : [];
+
+  it("is worded as not run, and a failed call as failed", () => {
+    expect(index.map((row) => resultWords(row).text)).toEqual(["not run", "failed"]);
+  });
+
+  it("stands under its own filter and not under the failed calls", () => {
+    const ids = (result: IndexResult) => filterIndex(index, { ...NO_INDEX_FILTERS, result }).map((r) => r.id);
+    expect(ids("not_run")).toEqual(["ev_0001"]);
+    expect(ids("failed")).toEqual(["ev_0002"]);
+    expect(ids("all")).toEqual(["ev_0001", "ev_0002"]);
+    expect(INDEX_RESULTS.map((r) => r.value)).toContain("not_run");
   });
 });
 

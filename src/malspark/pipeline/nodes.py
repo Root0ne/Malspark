@@ -71,6 +71,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
     _pack_step_of,
     _step_server_key,
 )
+from malspark.core.platform_sources import PIPELINE_AGENT
 from malspark.core.spend import SpendCeilingStop
 from malspark.llm.context_window import (
     CallAnswer,
@@ -198,7 +199,7 @@ from malspark.pipeline.routing import (
     rounds_held_before,
     with_debate_start,
 )
-from malspark.pipeline.rule_match_statements import statements_block
+from malspark.pipeline.rule_match_statements import denials_by_rule, statements_block
 from malspark.pipeline.run_state import index_read_line, render_run_state
 from malspark.pipeline.sandbox_status import NOT_RUN as SANDBOX_NOT_RUN
 from malspark.pipeline.sandbox_status import (
@@ -214,6 +215,8 @@ from malspark.pipeline.sycophancy_detector import (
     detect_sycophancy,
 )
 from malspark.pipeline.triage_pack import (
+    EXCLUSIONS_UNREAD,
+    FILE_NOT_HANDED,
     NO_TOOL_TO_CALL,
     NOT_RUN_PREFIX,
     PIPELINE,
@@ -221,10 +224,9 @@ from malspark.pipeline.triage_pack import (
     FlossSettings,
     PackEntries,
     PackInputs,
-    budgeted_entries,
     failure_reason,
-    lost_unmade,
-    pack_block,
+    hold_to_budget,
+    pack_block_and_index_chars,
     pack_entries,
     process_searches,
     reason_sentence,
@@ -232,6 +234,7 @@ from malspark.pipeline.triage_pack import (
     run_is_degraded,
     run_pack,
     standing_reasons,
+    stopped_by_budget,
 )
 from malspark.pipeline.validation import (
     VALIDITY_CODE,
@@ -253,10 +256,10 @@ from malspark.reporting.redone_calls import redone_failures
 from malspark.reporting.round_clock import RoundClock, round_clock
 from malspark.schemas.evidence import (
     LedgerEntry,
-    apply_budget,
     fit_structures_to_budget,
     is_guard_answer,
     read_text,
+    step_not_run,
 )
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -1754,7 +1757,7 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
                 recorder,
                 f"{names} withheld by the team's exclude_servers; no lookup was made"
                 if withheld is not None
-                else f"{names} withheld because the team's exclusions could not be read",
+                else f"{names}{EXCLUSIONS_UNREAD}",
             )
         server, tool_name, args = usable[0]
         from malspark.agents.base_agent import run_coro_blocking
@@ -1848,7 +1851,7 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
 # Why a server step was not asked, by case. Each starts with the prefix the
 # pack reads a call that was never made by (``triage_pack._was_not_made``).
 STEP_WITHHELD = "{server} withheld by the team's exclude_servers; {tool} was not asked"
-STEP_WITHHELD_UNREAD = "{server} withheld because the team's exclusions could not be read"
+STEP_WITHHELD_UNREAD = "{server}" + EXCLUSIONS_UNREAD
 STEP_NO_SERVER = "no enabled tool server is configured as {server}; {tool} was not asked"
 
 
@@ -2239,7 +2242,9 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         budget = step.budget_seconds or getattr(facts, "timeout_seconds", None) or left
         why = artefact_store.hand_over(artefacts, container, server, configured, held, budget)
         if why:
-            return answer(why, ok=False, made=False)
+            # No call was made, and the run was to have one, as where the server
+            # gave no tool: the reason says so by itself (``made`` adds the prefix).
+            return answer(FILE_NOT_HANDED.format(why=why), ok=False)
         args = _step_arguments(step, facts, held)
         try:
             with answering_for(current_agent()) as answered:
@@ -2278,8 +2283,11 @@ def tool_failures(
     Keyed by tool and message so a call that failed the same way five times
     is one row with a count of five; the report header and the console read
     this rather than walking the ledger. A step the pack's budget stopped is
-    not a failure and is left out, as the run-state block leaves it out; one
-    whose server gave no tool to call is an operator's to fix and is listed.
+    left out, as the run-state block leaves it out, and so is one with nothing
+    to call for (``schemas.evidence.step_not_run``). A step whose answer was
+    lost before its call (its server gave no tool, its file did not reach the
+    server, the team's exclusions could not be read) is an operator's to fix
+    and is listed.
 
     Nothing is cut here unless the caller asks: ``limit`` is how many distinct
     failures are listed (the rest said as "and N more"), ``message_chars`` how
@@ -2300,9 +2308,10 @@ def tool_failures(
         # list, which is why this reads the refusal rather than the server.
         if str(getattr(entry, "error", "") or "").startswith(REFUSAL_PREFIX):
             continue
-        message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
-        if message.startswith(NOT_RUN_PREFIX) and not lost_unmade(entry):
+        own = getattr(entry, "agent", None) == PIPELINE_AGENT
+        if step_not_run(entry) or (own and stopped_by_budget(entry)):
             continue
+        message = str(getattr(entry, "error", "") or getattr(entry, "output", "") or "").strip()
         if message_chars is not None:
             message = trim_output(message, message_chars)
         key = (str(getattr(entry, "tool", "")), message)
@@ -2348,7 +2357,10 @@ def evidence_summary(ledger: Sequence[Any]) -> dict[str, Any]:
     # (``schemas.evidence.call_state``).
     from malspark.schemas.evidence import SERVED, call_state
 
-    ran = [e for e in ledger if call_state(e) != SERVED]
+    # A step the run made no call for (a lookup no server declares, a step whose
+    # condition does not hold) is an entry too, and no failed call.
+    not_run = {str(e.id) for e in ledger if step_not_run(e)}
+    ran = [e for e in ledger if call_state(e) != SERVED and str(e.id) not in not_run]
     # An answer the tool-output guardrail cut keeps what the model read and is
     # counted as cut, not as trimmed to the budget, unless the budget then
     # blanked it too.
@@ -2364,14 +2376,16 @@ def evidence_summary(ledger: Sequence[Any]) -> dict[str, Any]:
     }
     # A call a guard answered with no tool run is neither: counted on its own.
     guarded = sum(1 for e in ledger if is_guard_answer(e))
-    repeats = len(ledger) - len(ran) - guarded
+    repeats = len(ledger) - len(ran) - len(not_run) - guarded
     if repeats:
         summary["repeats"] = repeats
+    if not_run:
+        summary["not_run"] = len(not_run)
     if guarded:
         summary["guard_answers"] = guarded
     # A failed call a later call answered for every address it asked is still
     # counted as failed, and listed apart: it left no gap (T-494 D6).
-    redone = redone_failures(ledger)
+    redone = [row for row in redone_failures(ledger) if row["entry_id"] not in not_run]
     if redone:
         summary["redone"] = redone
     if cut:
@@ -3039,7 +3053,7 @@ def make_triage_node(
             # What the pack wrote, under the budget a finished pack applies; the
             # entries this node puts on the ledger itself are left out by id.
             held = list(recorder.entries)
-            apply_budget(budgeted_entries(held), inputs.evidence_budget_bytes)
+            hold_to_budget(held, inputs.evidence_budget_bytes)
             return held
 
         # A run stopped while the pack runs on its thread never reaches the
@@ -3066,7 +3080,7 @@ def make_triage_node(
             # the same budget a finished pack gets; the crash is the one
             # failure this path counts.
             entries = list(recorder.entries)
-            apply_budget(budgeted_entries(entries), inputs.evidence_budget_bytes)
+            hold_to_budget(entries, inputs.evidence_budget_bytes)
             update: dict[str, Any] = {
                 "triage_facts": {
                     **TriageFacts(has_signature=None).to_dict(),
@@ -3199,17 +3213,18 @@ def pack_text(
     Both copies end with what the claims in force say against a rule's match
     (``rule_match_statements``), in the room the rest leaves and at most a
     tenth of the bound: it takes no line of the pack, which so reads the same
-    whatever the claims say.
+    whatever the claims say. The function index's lines have a room beside the
+    bound (``triage_pack.render_pack``) and take none of the others'.
     """
     chars = upstream_chars(container)
     if for_reporter:
         chars = min(chars, upstream_chars(container, reporter=True))
     entries = pack_entries(state.get("evidence_ledger") or [])
-    pack = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
+    pack, listed = _pack_and_beside(state, container, entries, chars, for_reporter=for_reporter)
     denied = statements_block(
         triage_pack._rule_rows(entries),
         state.get("isr_reports"),
-        min(chars // 10, chars - len(pack) - 1) if chars > 0 else None,
+        min(chars // 10, chars - (len(pack) - listed) - 1) if chars > 0 else None,
         bases=pack_image_bases(state),
         engines={triage_pack.display_name(e) for e in triage_pack._rule_sources(entries)},
     )
@@ -3223,8 +3238,9 @@ def _pack_and_beside(
     chars: int,
     *,
     for_reporter: bool,
-) -> str:
-    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`)."""
+) -> tuple[str, int]:
+    """The pack in ``chars``, with the lines one reader alone is told (:func:`pack_text`),
+    and how many of its characters list the function index's functions, beside ``chars``."""
     # The run's reader: the capture line says what the pack's network view,
     # read with it, says of each conversation's address.
     normalised_by = _normalised_by_of(container)
@@ -3237,28 +3253,30 @@ def _pack_and_beside(
         # The writer opens no entry: the processes line says which searched them.
         searches = process_searches(state.get("evidence_ledger") or [])
         if again and (chars <= 0 or room > 0):
-            beside = pack_block(
+            beside, listed = pack_block_and_index_chars(
                 entries, max(room, 0), normalised_by=normalised_by, searches=searches
             )
-            if chars <= 0 or len(beside) <= room:
-                return f"{beside}\n{again}"
-        return pack_block(entries, chars, normalised_by=normalised_by, searches=searches)
+            if chars <= 0 or len(beside) - listed <= room:
+                return f"{beside}\n{again}", listed
+        return pack_block_and_index_chars(
+            entries, chars, normalised_by=normalised_by, searches=searches
+        )
     # An earlier run on this sample, after the pack, as hypotheses: the agents
     # check it; the report states only what this run found. The two share the
     # one bound, the earlier run taken off the pack's room with its break (a
     # bound of 0 or less is none, and the pack's smallest room is 1).
     earlier = earlier_run_text(container, str(state.get("file_hash") or ""))
     if not earlier:
-        return pack_block(entries, chars, normalised_by=normalised_by)
+        return pack_block_and_index_chars(entries, chars, normalised_by=normalised_by)
     # The earlier run shares the job's own room; a further detonation's lines
     # keep a room of the whole bound (``triage_pack.render_pack``).
-    pack = pack_block(
+    pack, listed = pack_block_and_index_chars(
         entries,
         chars if chars <= 0 else max(1, chars - len(earlier) - 2),
         chars,
         normalised_by=normalised_by,
     )
-    return "\n\n".join(part for part in (pack, earlier) if part)
+    return "\n\n".join(part for part in (pack, earlier) if part), listed
 
 
 def upstream_chars(container: ServiceContainer, *, reporter: bool = False) -> int:
@@ -6456,7 +6474,9 @@ def _contested_entries(
     try:
         from malspark.agents.base_agent import cited_entry_texts
 
-        return cited_entry_texts(reader, ids, [h for h in held if h], summary_lines=False)
+        return cited_entry_texts(
+            reader, ids, [h for h in held if h], said=[*lines, *facts], summary_lines=False
+        )
     except Exception as exc:  # noqa: BLE001 — an entry not read is no entry shown
         logger.debug("debate: the entries of the contested lines were not read (%s).", exc)
         return {}
@@ -9427,13 +9447,13 @@ def make_report_node(
             # The round's own reasons are the last the run records.
             _limitations_as_recorded(report)
 
-        # Every claim in force the composed body neither cites nor discusses,
-        # listed in a section of its own rather than lost with nothing saying
-        # so (``reporting.claim_coverage``). Read once the body is written.
+        # Every claim in force, and which of them the composed body neither cites
+        # nor discusses: the bundle lists each rather than losing one with nothing
+        # saying so (``reporting.claim_coverage``). Read once the body is written.
         try:
-            from malspark.reporting.claim_coverage import claims_not_discussed
+            from malspark.reporting.claim_coverage import record_claims
 
-            report.claims_not_discussed = claims_not_discussed(report, state.get("isr_reports"))
+            record_claims(report, state.get("isr_reports"))
             report.run_summary = {
                 **(report.run_summary or {}),
                 "claims_not_discussed": len(report.claims_not_discussed),
@@ -9441,11 +9461,18 @@ def make_report_node(
             if report.claims_not_discussed:
                 logger.info(
                     "report_node: %d claim(s) in force are neither cited nor discussed in "
-                    "the body; they are listed in their own section.",
+                    "the body; the bundle lists every claim in force.",
                     len(report.claims_not_discussed),
                 )
         except Exception as exc:  # noqa: BLE001 — a coverage read never costs the report
             logger.warning("report_node: the claim coverage was not read (%s).", exc)
+        # What the claims in force say against a rule's match, beside its row.
+        try:
+            report.denied_rule_matches = denials_by_rule(
+                state.get("evidence_ledger") or [], state.get("isr_reports")
+            )
+        except Exception as exc:  # noqa: BLE001 — a note on a row never costs the report
+            logger.warning("report_node: the denied rule matches were not read (%s).", exc)
 
         # Deterministic figures (inline SVG + Ghidra
         # code listings) generated from the report's own data — real charts, no

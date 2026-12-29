@@ -489,7 +489,8 @@ def test_the_narrative_asserts_no_absence_without_a_sandbox() -> None:
     assert NO_SANDBOX_OBSERVATION not in watched
     # A row the platform moved to another channel is one the sandbox recorded.
     assert "Sandbox signatures:\n  (none listed as the sample's)" in watched
-    assert "Persistence:\n  (none detected)" in watched
+    # What no tool recorded a technique or a claim of the run may still state.
+    assert "Persistence:\n  (no mechanism recorded by a tool; the techniques and " in watched
 
 
 # --- RC-3: a count is stated only where the profile was measured -------------

@@ -93,6 +93,9 @@ Each result is an ordinary ledger entry under the agent `pipeline`. In the
 | `ev_0018` | `get_file_report`, through VirusTotal's own MCP server |
 | `ev_0019`–`ev_0028` | `floss`, `resolve_api_hashes`, `decode_string_blobs`, `api_capability`, `find_crypto_constants`, `anti_analysis_scan`, `function_index`, `sandbox_sections`, `find_directed_text`, `behaviour_code_links` |
 
+Where the sandbox extracted something by itself (a configuration, an address, a
+note's text), one more entry follows, `sandbox_extracted`.
+
 The pack is a list of steps declared as data. You can add your own steps, and
 a step can call any tool server's tool. See [The pack's
 steps](/docs/configuration/#the-packs-steps).

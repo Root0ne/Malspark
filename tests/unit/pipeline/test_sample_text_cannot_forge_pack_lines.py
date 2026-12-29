@@ -209,6 +209,24 @@ ANSWERS: dict[str, dict[str, Any]] = {
         "functions": {"entry": "e", "tool": "t"},
         "absent": {"k": "v"},
     },
+    "sandbox_extracted": {
+        "items": [
+            {
+                "ids": ["ext:1"],
+                "found": [{"field": "path", "value": "p"}],
+                "family": ["f"],
+                "addresses": [
+                    {"kind": "url", "value": "v", "alone": True, "fields": ["f"], "port": 1}
+                ],
+                "values": [{"field": "f", "value": "v"}],
+                "texts": [{"field": "f", "text": "t", "characters": 400}],
+                "left_out": {"values": 1},
+            }
+        ],
+        "items_stated": 1,
+        "items_left_out": 1,
+        "tool": "t",
+    },
 }
 
 # A reputation answer, every string in it poisoned too.

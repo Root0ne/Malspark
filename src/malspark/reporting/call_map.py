@@ -9,8 +9,11 @@ draws it too, and nothing the run stored changes:
   a call listed it in (see below). A listing is read as the entry holds it:
   what the analyst was handed, never a part kept outside the row.
 * **Calls** are the calls those listings make and the calls a function index
-  answer about the sample states (``call_edges``); a function a call names
-  whose code no entry lists is *named, not read*.
+  answer about the sample states (``call_edges``). An index of a whole
+  program states calls among thousands of functions nobody listed: past
+  ``_EVERY_CALL`` functions, only the calls a listed function makes or is
+  called by are drawn. A function a call names whose code no entry lists is
+  *named, not read*.
 * **What each listing keeps** is the entry reading's (``schemas.
   entry_reading``), never a reading of its own. ``listed_in`` names every
   entry a call listed the function in, whatever the ledger keeps of it now.
@@ -47,6 +50,9 @@ from malspark.schemas import entry_reading as reading
 from malspark.schemas.evidence import repeat_holders
 
 __all__ = ["call_map"]
+
+# Past this many functions an index's calls are drawn for the listed functions alone.
+_EVERY_CALL = 500
 
 
 @dataclass
@@ -248,12 +254,19 @@ def call_map(entries: Iterable[Any]) -> dict[str, Any]:
     edges = call_edges(entries)
     for address, ids in edges.listed.items():
         _listed(_at(address), ids)
+    listed = frozenset(by_address)
+    named = {one_spelling(at, bases) for at in edges.calls}
+    named.update(one_spelling(at, bases) for held in edges.calls.values() for at in held)
+    all_drawn = len(named) <= _EVERY_CALL
     for caller, callees in edges.calls.items():
         for callee in callees:
             if same_function(caller, callee, bases):
                 continue
-            _at(caller).calls.add(one_spelling(callee, bases))
-            _at(callee).called_by.add(one_spelling(caller, bases))
+            ends = (one_spelling(caller, bases), one_spelling(callee, bases))
+            if not all_drawn and listed.isdisjoint(ends):
+                continue
+            _at(caller).calls.add(ends[1])
+            _at(callee).called_by.add(ends[0])
     # A function listed under a name alone is the function at an address
     # that carries the same name, where one does: its listing joins that row.
     named_at: dict[str, _Function] = {}

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -409,9 +410,11 @@ class TestTheReportersFurtherRounds:
         agent = NarrativeAgent(llm=_model())
         run = _run()
 
-        asyncio.run(follow_up.answer_follow_up(agent, run, "Does it beacon?"))
+        sizer = SimpleNamespace(_apply_output_guardrail=lambda text, *_: text)
+        asyncio.run(follow_up.answer_follow_up(agent, run, "Does it beacon?", sizer=sizer))
 
         (reads,) = offered
+        assert reads._sizer is sizer
         assert isinstance(reads, LedgerReads)
         held = run.ledger[0]
         assert reads.read({"evidence_id": held.id}).startswith(f"[{held.id}]")

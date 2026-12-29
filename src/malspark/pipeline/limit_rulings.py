@@ -40,6 +40,7 @@ from malspark.pipeline.claim_drops import defanged
 from malspark.pipeline.debate_facts import claims_named_by_lines, line_tokens, read_marks
 from malspark.pipeline.revision_merge import _blocks, claim_tokens_by_number
 from malspark.pipeline.routing import debate_rounds, route_within_limit, with_debate_start
+from malspark.utils.marked_cut import CUT_MARK, cut_at_word
 
 # How much of a ruling's reason a note or a sentence quotes.
 REASON_LIMIT = 300
@@ -70,15 +71,23 @@ class Ruling:
 
 
 def clean_quote(text: Any, limit: int) -> str:
-    """Model text fit to quote: one line, no bracket or markup character, bounded.
+    """Model text fit to quote: one line, no bracket or markup character, bounded at a word.
 
     The network values it names are written defanged after it is bounded, so
     a URL or an address a reason quotes never stands live in a claim's note.
     """
     one_line = " ".join(str(text or "").split()).translate(_NOT_IN_A_REASON)
     one_line = " ".join(one_line.split())
-    bounded = one_line if len(one_line) <= limit else f"{one_line[: limit - 1].rstrip()}…"
-    return defanged(bounded)
+    return defanged(cut_at_word(one_line, limit))
+
+
+def _reason(text: str) -> str:
+    """A ruling's reason as its note keeps it. Only a cut one ends in the cut's mark: the three
+    dots the mediator ended its own words with are written as dots."""
+    said = text.rstrip()
+    if said.endswith(CUT_MARK):
+        said = f"{said.removesuffix(CUT_MARK)}..."
+    return clean_quote(said, REASON_LIMIT)
 
 
 # A blocking line with the number the mediation's block gave it.
@@ -154,7 +163,7 @@ def read_rulings(text: str, numbers: int | Iterable[int]) -> RulingsRead:
             if earlier.upheld != upheld:
                 twice.add(number)
             continue
-        found[number] = Ruling(number, upheld, clean_quote(match.group(3), REASON_LIMIT))
+        found[number] = Ruling(number, upheld, _reason(match.group(3)))
     stated = [
         f"The mediator's answer gave two different rulings on blocking line L{number}; "
         "neither is read, and the claims it names stand with no ruling."
@@ -191,9 +200,29 @@ def ruling_note(mediation_round: int, ruling: Ruling) -> str:
     reason = f": {ruling.reason}" if ruling.reason else ""
     return (
         f"at the round limit the mediator ruled blocking line L{ruling.line} of the "
-        f"round-{int(mediation_round)} mediation, which names this claim, {said}{reason} "
-        "(the mediator's ruling)"
+        f"round-{int(mediation_round)} mediation, which names this claim, {said}{reason}"
+        f"{_RULING_NOTE_END}"
     )
+
+
+# How :func:`ruling_note` ends, after the reason.
+_RULING_NOTE_END = " (the mediator's ruling)"
+# :func:`ruling_note` as far as its decision; read back by :func:`ruling_read`.
+_RULING_NOTE = re.compile(
+    r"at the round limit the mediator ruled blocking line L([0-9]{1,6}) of the "
+    r"round-([0-9]{1,6}) mediation, which names this claim, (NOT )?UPHELD\b"
+)
+
+
+def ruling_read(note: str) -> tuple[str, bool, str] | None:
+    """The line a :func:`ruling_note` is about, as a mark names it (``L1 (round 3)``), whether
+    the mediator upheld it, and its reason; ``None`` for a text that is no such note."""
+    text = str(note or "")
+    found = _RULING_NOTE.match(text)
+    if found is None:
+        return None
+    reason = text[found.end() :].removesuffix(_RULING_NOTE_END).removeprefix(":").strip()
+    return f"L{found.group(1)} (round {found.group(2)})", found.group(3) is None, reason
 
 
 @dataclass

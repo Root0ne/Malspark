@@ -258,6 +258,30 @@ BY_TECHNIQUE = "by_technique"
 # code they cite) is chosen by this; ``evidence_ref`` carries the notes whole
 # to the section's text. A claim with no ruling has no such key.
 ROUTED_REF = "routed_ref"
+# The key of a claim that is an earlier wording of one beside it: the label of the later one.
+# A claim that is none has no such key.
+LATER_LABEL = "later_label"
+# How many of a section's claims are left out because the later wording of each is shown.
+EARLIER_LEFT_OUT = "earlier_left_out"
+
+
+def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
+    """``bundle`` without the claims whose later wording it shows, their number kept beside
+    the claims (:data:`EARLIER_LEFT_OUT`); one whose later wording it does not show stays."""
+    claims = bundle.get("claims") or []
+    shown = {claim.get("label") for claim in claims}
+    kept = [c for c in claims if c.get(LATER_LABEL) not in shown or not c.get(LATER_LABEL)]
+    if len(kept) == len(claims):
+        return bundle
+    return {**bundle, "claims": kept, EARLIER_LEFT_OUT: len(claims) - len(kept)}
+
+
+def subject_claims(section: str, bundle: Mapping[str, Any]) -> list[str]:
+    """The labels of the claims ``section`` is shown because they touch its own subject; none
+    for a section shown every claim, or none."""
+    if section not in _SECTION_CLAIM_KEYWORDS:
+        return []
+    return [str(c["label"]) for c in bundle.get("claims") or [] if c.get("label")]
 
 
 def _routed(claim: Mapping[str, Any]) -> str:
@@ -270,10 +294,10 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
     A claim the mediator ruled on at the round limit, one that stands beside a
-    later wording of it, or one contested and not answered, also holds
+    later wording of it, or one an objection of the debate names, also holds
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
-    ids holds them (:data:`TECHNIQUES`): both route it; the composer renders the
-    fields above alone.
+    ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
+    of its later one (:data:`LATER_LABEL`). The composer renders the fields above alone.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -282,8 +306,11 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """
     import dataclasses
 
-    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.claim_coverage import claim_label, claims_in_force, earlier_wordings
     from malspark.schemas.isr_models import carried_note, retry_added_marker
+
+    claims = claims_in_force(isr_reports)
+    earlier = earlier_wordings(claims)
 
     def _noted(claim: Any) -> str:
         # A claim a tool-less retry added, or one a revision carried forward
@@ -304,6 +331,8 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         }
         if claim.technique_ids:
             row[TECHNIQUES] = claim.technique_ids
+        if (claim.agent, claim.number) in earlier:
+            row[LATER_LABEL] = claim_label(claim.agent, earlier[(claim.agent, claim.number)])
         if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:
             # Routed by the evidence it had before the rulings, the values of a later
             # wording it stands beside, or the lines that contested it, were noted.
@@ -314,7 +343,7 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
             )
         return row
 
-    return [_row(claim) for claim in claims_in_force(isr_reports)]
+    return [_row(claim) for claim in claims]
 
 
 def _word_starts(text: str) -> Iterator[int]:
@@ -1195,7 +1224,7 @@ def _bundle_for(
     # analyst claims to go on, and that is the same failure mode as the
     # conclusion's.
     claims = _section_claims(all_claims, section)
-    facts = _technical_facts(section, report)
+    facts = _tags_a_claim_carries(_technical_facts(section, report), report, isr_reports)
     return _with_functions(
         section,
         {
@@ -1212,6 +1241,40 @@ def _bundle_for(
         tech_ev,
         isr_reports,
     )
+
+
+def _tags_a_claim_carries(
+    facts: dict[str, Any], report: MalwareReport, isr_reports: dict[str, Any] | None
+) -> dict[str, Any]:
+    """``facts`` with, of the techniques rules are tagged with, those the run itself speaks of.
+
+    A tag is the rule author's word for a pattern, and ordinary code matches many
+    rules: a section is handed one only where a claim or a finding in force names the
+    technique, its parent or a part of it, or the run stands by it. The rest stay in the table
+    of the rule hits. Without an answer in force there is nothing to hold them to.
+    """
+    from malspark.reporting.claim_coverage import claims_in_force
+    from malspark.reporting.judge_decision import standing_techniques
+
+    claims = claims_in_force(isr_reports)
+    findings = [
+        finding
+        for isr in (isr_reports or {}).values()
+        for finding in getattr(isr, "findings", None) or []
+    ]
+    if not (claims or findings) or not any(facts.get(key) for key in RULE_FACTS):
+        return facts
+    named = [
+        *standing_techniques(report),
+        *(tid for held in (*claims, *findings) for tid in held.technique_ids),
+    ]
+    carried = {str(tid).strip().upper().partition(".")[0] for tid in named}
+    return {
+        key: [tid for tid in value if tid.upper().partition(".")[0] in carried]
+        if key in RULE_FACTS and value
+        else value
+        for key, value in facts.items()
+    }
 
 
 def _rule_decisions(facts: dict[str, Any], report: MalwareReport) -> dict[str, str]:
@@ -1424,6 +1487,9 @@ def sandbox_entry_ids(report: MalwareReport) -> list[str]:
     sandbox attributed to the sample's process tree: without one, what it
     recorded is the guest's traffic, and a step citing it was not observed.
     Process, file and registry answers are the sample's by what they record.
+    What the sandbox extracted by itself stands in no section
+    (``MalwareReport.extracted``): the entries its items were read in recorded
+    something, as an item cited by its own id did.
     """
     sample_flow = _sample_tree_made_a_flow(report)
     # The pack's sandbox-status entry states what the sandbox report is, and
@@ -1445,6 +1511,7 @@ def sandbox_entry_ids(report: MalwareReport) -> list[str]:
         if not sample_flow:
             cited = {eid for eid in cited if not _answers_about_the_network(rows[eid], section)}
         holding.update(cited)
+    holding.update(eid for item in report.extracted for eid in item.entries if eid in rows)
     return [row.id for row in report.evidence_index if row.id in holding]
 
 
@@ -1532,7 +1599,9 @@ def _answers_about_the_network(row: Any, section: Any) -> bool:
     name = str(getattr(section, "key", "") or "").removeprefix("sandbox_").lower()
     if tool_kinds.is_kind(row, "sandbox_items"):
         return name == "items_network"
-    return tool_kinds.is_kind(row, "sandbox_report_section") and name in _NETWORK_REPORT_SECTIONS
+    # A part read by its place (``network.http``) is of the section it stands in.
+    top = name.partition(".")[0]
+    return tool_kinds.is_kind(row, "sandbox_report_section") and top in _NETWORK_REPORT_SECTIONS
 
 
 def sample_flow_fact(report: MalwareReport) -> Any:
@@ -1646,9 +1715,9 @@ def sandbox_start_facts(report: MalwareReport) -> dict[str, str]:
     The one writer of the fact every writer that decides is shown (a
     section's facts, the narrative's facts block, the agreement round's
     facts): the words every surface writes beside the marked row, the rows'
-    pids, and the sentence the process view states (``staged_note``, by
-    the number of marked rows the entry speaks of, as the process view
-    counts them), unchanged. A pid marked in more than one task is named
+    process numbers, and the sentence the process view states (``staged_note``,
+    by the number of marked rows the entry speaks of, as the process view
+    counts them), unchanged. A number marked in more than one task is named
     with each row's task. One entry per path in the platform's normal form
     for a path, in tree order; ``{}`` where no row is marked.
     """
@@ -1669,9 +1738,9 @@ def sandbox_start_facts(report: MalwareReport) -> dict[str, str]:
         for node in nodes:
             tasks.setdefault(node.pid, set()).add(node.task)
         said = [
-            f"pid {node.pid} in task {node.task}"
+            f"{_process_named(node)} in task {node.task}"
             if node.task and len(tasks[node.pid]) > 1
-            else f"pid {node.pid}"
+            else _process_named(node)
             for node in nodes
         ]
         return ", ".join(dict.fromkeys(said))
@@ -1831,18 +1900,34 @@ def sandbox_start_matcher(report: MalwareReport) -> Callable[[str], bool] | None
     return _started
 
 
+def _process_named(node: Any) -> str:
+    """A process by the number the sandbox's report gives it, in the words of every surface:
+    that number is the guest's pid in some reports and the sandbox's own count in others, so
+    the guest's is named apart where an answer of the run states it."""
+    guest = getattr(node, "guest_pid", "")
+    return f"process {node.pid}" + (f", pid {guest}" if guest else "")
+
+
 def _process_lines(node: Any, depth: int) -> list[str]:
-    """One line per process: pid, name and command line, children indented.
+    """One line per process: its number, name and command line, children indented.
 
     The row the sandbox started the submitted file from carries the words
-    every surface writes beside it (``sandbox_report.staged_words``).
+    every surface writes beside it (``sandbox_report.staged_words``), a process
+    outside the sample's process tree says so, and one of a report that holds
+    several tasks names its own.
     """
+    from malspark.extractors.foreign_techniques import OUTSIDE_THE_TREE
     from malspark.schemas.sandbox_report import staged_words
 
-    line = f"{'  ' * depth}pid {node.pid} {node.name}".rstrip()
-    staged = staged_words(node)
-    if staged:
-        line += f" ({staged})"
+    line = f"{'  ' * depth}{_process_named(node)} {node.name}".rstrip()
+    task = getattr(node, "task", "")
+    marks = [
+        staged_words(node),
+        OUTSIDE_THE_TREE if getattr(node, "sample_process_tree", None) is False else "",
+        f"task {task}" if task else "",
+    ]
+    if said := "; ".join(mark for mark in marks if mark):
+        line += f" ({said})"
     if node.command_line:
         line += f": {node.command_line}"
     out = [line]

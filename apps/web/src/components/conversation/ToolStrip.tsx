@@ -16,7 +16,7 @@
 
 import Link from "next/link";
 import { memo, useEffect, useId, useState } from "react";
-import { ChevronRight, CircleCheck, CircleX, Loader, Wrench } from "lucide-react";
+import { ChevronRight, CircleCheck, CircleSlash, CircleX, Loader, Wrench } from "lucide-react";
 
 import OutputText from "@/components/analysis/OutputText";
 import StructuredValue from "@/components/analysis/StructuredValue";
@@ -111,12 +111,20 @@ function sameStrip(a: ToolStripProps, b: ToolStripProps): boolean {
 
 export default memo(ToolStrip, sameStrip);
 
-function StatusMark({ ok }: { ok: boolean | null }) {
+function StatusMark({ ok, notRun = false }: { ok: boolean | null; notRun?: boolean }) {
   if (ok === null) {
     return (
       <span className="flex shrink-0 items-center gap-1 text-text-muted">
         <Loader size={11} aria-hidden="true" className="motion-safe:animate-spin" />
         running
+      </span>
+    );
+  }
+  if (notRun) {
+    return (
+      <span className="flex shrink-0 items-center gap-1 text-text-muted">
+        <CircleSlash size={11} aria-hidden="true" />
+        not run
       </span>
     );
   }
@@ -160,7 +168,7 @@ function ToolCall({ call, jobId }: { call: ConversationItem; jobId: string }) {
           />
           <span className="font-mono text-text-primary">{name}</span>
         </button>
-        <StatusMark ok={tool.ok} />
+        <StatusMark ok={tool.ok} notRun={tool.notRun} />
         {took && <span className="tabular-nums text-text-secondary">{took}</span>}
         {tool.evidenceId && (
           <Link
@@ -256,8 +264,12 @@ function EntryResult({ entry }: { entry: EvidenceEntry }) {
     <>
       {entry.error && (
         <div>
-          <h4 className={HEADING}>Error</h4>
-          <p className="whitespace-pre-wrap break-words text-status-red">{entry.error}</p>
+          <h4 className={HEADING}>{entry.not_run ? "Not run" : "Error"}</h4>
+          <p
+            className={`whitespace-pre-wrap break-words ${entry.not_run ? "text-text-secondary" : "text-status-red"}`}
+          >
+            {entry.error}
+          </p>
           {entry.remediation && (
             <p className="mt-1 whitespace-pre-wrap break-words text-text-secondary">{entry.remediation}</p>
           )}

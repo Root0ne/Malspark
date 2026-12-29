@@ -823,7 +823,8 @@ class TestEveryReaderReadsADnsRowSNameAlike:
         evidence a list is DNS, never a reading of a row's name) and the word
         lists that hold two of the words with another meaning: an argument's
         role words (one shared copy, ``reputation.INDICATOR_ROLE_WORDS``, and
-        the role a proposal returns), a description's vocabulary,
+        the role a proposal returns), a description's vocabulary, the words
+        of an extracted field's name that say its value is a host,
         a card's source fields, indicator kinds and code identifiers. Each is
         named by the name it is assigned to, or the function holding it.
         """
@@ -833,6 +834,7 @@ class TestEveryReaderReadsADnsRowSNameAlike:
         allowed = {
             ("schemas/sandbox_document.py", "DNS_NAME_KEYS"),
             ("reporting/ledger_report.py", "_NON_DNS_ENDPOINT_KEYS"),
+            ("analysis/extracted_items.py", "_HOST_WORDS"),
             ("core/report_shapes.py", "_GENERIC_QUESTION_KEYS"),
             ("core/declaration_proposals.py", "_DESCRIPTION_WORDS"),
             ("core/declaration_proposals.py", "_argument_role"),

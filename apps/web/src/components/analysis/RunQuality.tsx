@@ -238,7 +238,11 @@ export default function RunQuality() {
                 Evidence
               </h2>
             </div>
-            <div className="p-4 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3 text-center">
+            <div
+              className={`p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-center ${
+                evidence.not_run ? "lg:grid-cols-6" : "lg:grid-cols-5"
+              }`}
+            >
               <Stat label="Calls" value={evidence.entries ?? 0} />
               <Stat label="Succeeded" value={evidence.ok ?? 0} accent="text-status-green" />
               <Stat
@@ -250,6 +254,7 @@ export default function RunQuality() {
                 value={evidence.failed ?? 0}
                 accent={(evidence.failed ?? 0) > 0 ? "text-status-red" : undefined}
               />
+              {evidence.not_run ? <Stat label="Not run" value={evidence.not_run} /> : null}
               <Stat label="Trimmed" value={evidence.trimmed ?? 0} />
               <Stat
                 label="Ungrounded sections"

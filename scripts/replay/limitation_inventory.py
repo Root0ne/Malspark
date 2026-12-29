@@ -47,7 +47,7 @@ def stored_inventory(run: Path) -> tuple[Any, Any]:
 
 def read_run(run: Path) -> dict[str, Any]:
     """One stored run's inventory, its printed list and its other rows."""
-    from malspark.reporting.claim_coverage import counted_not_printed
+    from malspark.reporting.claim_coverage import undiscussed_counted
     from malspark.reporting.limitation_inventory import inventory_rows, reason_label
 
     report, inventory = stored_inventory(run)
@@ -55,7 +55,7 @@ def read_run(run: Path) -> dict[str, Any]:
         inventory,
         reason_as=reason_label,
         claims_not_discussed=len(report.claims_not_discussed),
-        claims_counted=sum(map(counted_not_printed, report.claims_not_discussed)),
+        claims_counted=undiscussed_counted(report),
     )
     return {
         "run": run.name,

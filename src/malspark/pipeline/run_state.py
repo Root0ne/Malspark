@@ -24,12 +24,14 @@ accumulating: a prompt carries one block, the current one.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import suppress
 from typing import Any
 
 from pydantic import ValidationError
 
+from malspark.agents.own_code import own_code_line, own_code_of_ledger
+from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.pipeline.triage_pack import (
@@ -42,6 +44,7 @@ from malspark.pipeline.triage_pack import (
 )
 from malspark.schemas.evidence import ENTRY_ID_RE, LedgerEntry, is_guard_answer
 from malspark.tools.artefact_index import SERVED_BY
+from malspark.tools.index_answer import left_out_of
 from malspark.utils.written_forms import pack_escaped
 
 __all__ = [
@@ -141,15 +144,18 @@ def render_run_state(
     *,
     steps_left: int | NoLimit | None = None,
     seconds_left: float | NoLimit | None = None,
+    listings: Iterable[Any] = (),
 ) -> str:
     """The block for ``state``, without its markers. Never raises.
 
     ``steps_left`` and ``seconds_left`` are the caller's budget when it has
     one; a caller outside a tool loop leaves them out and the line is absent
-    rather than invented.
+    rather than invented. ``listings`` are code listings of the job the state's
+    ledger does not hold yet: the line on the program's own functions counts
+    them, no other line does.
     """
     try:
-        return "\n".join(_lines(state, steps_left, seconds_left))
+        return "\n".join(_lines(state, steps_left, seconds_left, listings))
     except Exception:  # noqa: BLE001 — a block that cannot be built is left out
         return ""
 
@@ -249,6 +255,7 @@ def _lines(
     state: Mapping[str, Any],
     steps_left: int | NoLimit | None,
     seconds_left: float | NoLimit | None,
+    listings: Iterable[Any] = (),
 ) -> list[str]:
     lines: list[str] = []
     sha256 = str(state.get("file_hash") or "")
@@ -336,6 +343,9 @@ def _lines(
         first, last = (issued[0], issued[-1]) if issued else (ids[0], ids[-1])
         span = f"{first}–{last}" if first != last else first
         lines.append(f"ledger: {total} entries ({span}), {len(pack)} from the triage pack")
+    # What was read of the program's own code, where the index states it and a
+    # part is unread: who decides on the code reads what no listing holds.
+    unread_code = own_code_line(own_code_of_ledger([*rows, *listings], pack))
     index = by_renderer.get(INDEX_RENDERER)
     if index is not None:
         lines.append(
@@ -344,8 +354,11 @@ def _lines(
                 index.structured,
                 dropped=index.truncated,
                 read_again="" if _index_rows_held(index) else index_read_again(rows, pack, index),
+                own_counted=not unread_code,
             )
         )
+    if unread_code:
+        lines.append(unread_code)
     # A call that was never made — a skipped lookup, a step after the budget,
     # a call a guard answered with no tool run — is not a failed tool; the
     # pack line says "not done" for it, and so does this one by leaving it out.
@@ -415,13 +428,23 @@ def index_read_line(rows: Any, pack: list[LedgerEntry]) -> str:
     return f"function index, beside [{index.id}]: {how}" if how else ""
 
 
-def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_again: str = "") -> str:
+def index_sentence(
+    entry_id: str,
+    data: Any,
+    *,
+    dropped: bool = False,
+    read_again: str = "",
+    own_counted: bool = True,
+) -> str:
     """The one line saying the function index exists, how many rows it has and where it is.
 
     A count is stated only from a readable answer. An entry whose output the
     evidence byte budget dropped, or whose answer holds no readable rows, says
-    ``no:`` and why, and still where the whole index is served. How an agent read the
+    ``no:`` and why, and still where the whole index is served. An entry that keeps
+    a part of the rows says how many of them. How an agent read the
     index itself (``read_again``) is said wherever the entry does not keep its rows whole.
+    ``own_counted`` is whether the line says how many functions are the program's
+    own code, which the line on what was read of them says too.
     """
     again = f" {read_again};" if read_again else ""
     rows = data.get("rows") if isinstance(data, Mapping) else None
@@ -432,12 +455,25 @@ def index_sentence(entry_id: str, data: Any, *, dropped: bool = False, read_agai
         )
     if not isinstance(rows, list):
         return f"function index: [{entry_id}] no: it holds no readable rows;{again} {SERVED_BY}."
-    noun = "function" if len(rows) == 1 else "functions"
+    whole = len(rows) + left_out_of(data).get("rows", 0)
+    noun = "function" if whole == 1 else "functions"
+    part = f"{len(rows)} of the " if whole > len(rows) else ""
     return (
-        f"function index: [{entry_id}] lists the {len(rows)} {noun} holding artefacts of their "
-        f"own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
-        f"callers and callees;{again} {SERVED_BY}."
+        f"function index: [{entry_id}] lists {part or 'the '}{whole} {noun} holding artefacts of "
+        f"their own, each with its imports called, resolved names, strings, {_index_rules(rows)}, "
+        f"callers and callees{_own_said(entry_id, data) if own_counted else ''};{again} "
+        f"{SERVED_BY}."
     )
+
+
+def _own_said(entry_id: str, data: Mapping[str, Any]) -> str:
+    """How many functions the index places in the program's own code. Which of them the pack
+    shows follows its room, and the pack's own lines say it."""
+    own = len(answer_map(entry_id, data).own())
+    if not own:
+        return ""
+    verb = "is" if own == 1 else "are"
+    return f"; {own} {verb} the program's own code"
 
 
 def _index_rules(rows: list[Any]) -> str:

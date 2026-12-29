@@ -17,7 +17,10 @@ before the report's prose is written, and stored on the report
   call have none (``agreement_facts.ledger_facts``), and the first of those on
   the path from a start the run's answers state, by the rank the analysts'
   unread-callees question uses (``callees_question.callees_to_read``), never by
-  how many routines call one.
+  how many routines call one. Where the file's own function table states the
+  program's own functions, how many of those have no listed code instead, how
+  many are not listed whole, and the first by what the index ties to them
+  (``agents.own_code``), as the run state says it.
 * **Recorded limitations**: the tools the run could not offer with the reason
   it recorded, the tools the job's configuration withheld (the operator's
   choice), and every other limitation the run recorded, split by
@@ -65,6 +68,7 @@ from malspark.reporting.models import (
     InventoryQuestion,
     InventorySection,
     InventoryShortAnalysis,
+    InventoryStep,
     InventoryTable,
     InventoryTool,
     LimitationInventory,
@@ -92,6 +96,9 @@ LIST_LABEL = "What the run could not do (measured):"
 CAPTURE_KIND = "pcap"
 # How many failed calls a printed row names; the rest are counted.
 _CALLS_NAMED = 3
+# How many reasons for a step not run, and how many steps of each, section 11 names; the
+# bundle names every one.
+STEPS_NAMED = 3
 # How many unread callees on the start path a row names.
 _FIRST_UNREAD = 2
 # How many marked questions the agreement round's row names by address.
@@ -100,6 +107,7 @@ _MARKS_NAMED = 12
 # The parts of the inventory, in the order the rows are written.
 FAILED = "failed"
 REDONE = "redone"
+NOT_RUN = "not_run"
 CODE = "code"
 RECORDED = "recorded"
 WITHHELD = "withheld"
@@ -176,6 +184,12 @@ def failed_calls_said(
     )
 
 
+def _stated(addresses: Iterable[int]) -> str:
+    """Addresses as the function index states them, so that the report's table of the program's
+    own functions, the run state and this row name a function alike."""
+    return ", ".join(hex(address) for address in addresses)
+
+
 def _hexes(addresses: Iterable[int], bases: Sequence[int]) -> str:
     """Addresses by their offsets where the one image base read makes them offsets, else as
     written, as the agreement round's facts spell them."""
@@ -194,6 +208,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     """The inventory of ``report``'s run, read off its ledger ``entries`` and the report
     as built (its recorded limitations, its open questions table, its sandbox blocks)."""
     from malspark.agents.function_map import one_spelling
+    from malspark.agents.own_code import own_code_of_ledger
     from malspark.reporting.agreement_facts import ledger_facts
     from malspark.reporting.evidence_bundles import sandbox_recorded
     from malspark.reporting.limitation_facts import limitation_facts
@@ -204,9 +219,26 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     bases = tuple(found.image_bases)
     read = limitation_facts(report, entries, found.answered, bases, found.redone)
     unread = {one_spelling(callee.address, bases) for callee in found.unread}
-    listed = {routine.address: list(routine.listed_in) for routine in found.listed}
+    code = own_code_of_ledger(entries)
+    own_unread = [function.address for function in code.unread()]
+    own_in_part = [function.address for function in code.read_in_part()]
+    # A routine of the program's own code is listed whole, not whole or not at all by one reading.
+    of = (
+        {routine.address: code.start_of(routine.address) for routine in found.listed}
+        if code
+        else {}
+    )
+    listed = {
+        routine.address: list(routine.listed_in)
+        for routine in found.listed
+        if of.get(routine.address) not in own_unread
+    }
     # A question about a routine is not answered by a part of its code.
-    in_part = {routine.address for routine in found.listed if routine.in_part}
+    in_part = {
+        routine.address
+        for routine in found.listed
+        if routine.address in listed and (routine.in_part or of.get(routine.address) in own_in_part)
+    }
     whole = {address: ids for address, ids in listed.items() if address not in in_part}
     return LimitationInventory(
         entries=len(entries),
@@ -223,10 +255,22 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
             )
             for call in read.failed
         ],
+        steps_not_run=[
+            InventoryStep(entry=step.entry, tool=step.tool, reason=step.reason)
+            for step in read.steps_not_run
+        ],
         listed=len(listed),
         listed_in_part=len(in_part),
         unread=len(unread),
-        unread_first=_first_on_the_start_path(entries, unread, bases),
+        # Where a part of the program's own code is unread, the row names that instead.
+        unread_first=[]
+        if own_unread or own_in_part
+        else _first_on_the_start_path(entries, unread, bases),
+        own_stated=len(code.functions),
+        own_unread=len(own_unread),
+        own_unread_first=own_unread[:_FIRST_UNREAD],
+        own_in_part=len(own_in_part),
+        own_in_part_first=own_in_part[:_FIRST_UNREAD],
         **_reasons(report),
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
@@ -285,7 +329,7 @@ def _first_on_the_start_path(
 
     try:
         # No claim is read: the starts are the ones the answers state.
-        found = callees_to_read((), entries, pack_entries(entries))
+        found = callees_to_read((), entries, pack_entries(entries), heads=False)
     except Exception as exc:  # noqa: BLE001 — the count stands without the rank
         logger.warning("limitation inventory: the start path was not read (%s).", exc)
         return []
@@ -538,14 +582,82 @@ def _failed_rows(
     return out
 
 
-def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
-    if not inv.listed and not inv.unread:
+def _not_run_rows(
+    inv: LimitationInventory,
+    quote: Callable[[str], str],
+    name: Callable[[str], str],
+    entry: Callable[[str], str],
+    most: int | None = None,
+) -> list[InventoryRow]:
+    """The steps the run made no call for, by the reason each gives: no failed call is one.
+
+    ``most`` names that many reasons, and that many steps of each, and counts the rest;
+    ``None`` names every one.
+    """
+    by_reason: dict[str, list[InventoryStep]] = {}
+    for step in inv.steps_not_run:
+        by_reason.setdefault(step.reason, []).append(step)
+    if not by_reason:
         return []
+    shown = list(by_reason.items())[:most]
+    named = []
+    for reason, steps in shown:
+        more = len(steps) - len(steps[:most])
+        named.append(
+            ", ".join(f"{name(step.tool)} ({entry(step.entry)})" for step in steps[:most])
+            + (f" and {_number(more)} more, listed in the bundle" if more else "")
+            + f": {quote(reason)}"
+        )
+    left = len(inv.steps_not_run) - sum(len(steps) for _reason, steps in shown)
+    return [
+        InventoryRow(
+            NOT_RUN,
+            f"Steps not run, each with the reason recorded: {'; '.join(named)}"
+            + (f"; and {_number(left)} more, listed in the bundle" if left else "")
+            + ".",
+            tuple(step.entry for step in inv.steps_not_run),
+            printed=True,
+        )
+    ]
+
+
+def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
+    """The code row where the file's own table states the program's own functions: how many of
+    them have no listed code and how many are not listed whole, each counted once, as the
+    run state says it, in place of the routines called."""
+    of = f"of the {_number(inv.own_stated)} functions of the program's own code"
+    unread, in_part = inv.own_unread, inv.own_in_part
+    if not unread and not in_part:
+        return InventoryRow(CODE, f"{listed}; none {of} is without one.")
+    partly = f"{_plural(in_part, 'is', 'are')} not listed whole"
+    if unread:
+        text = (
+            f"{_number(unread)} {of} {_plural(unread, 'has', 'have')} none, first by what they "
+            f"hold: {_stated(inv.own_unread_first)}"
+        ) + (f"; {_number(in_part)} more {partly}" if in_part else "")
+    else:
+        text = (
+            f"{_number(in_part)} {of} {partly}, first by what they hold: "
+            f"{_stated(inv.own_in_part_first)}"
+        )
+    return InventoryRow(CODE, f"{listed}; {text}.", printed=True)
+
+
+def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
+    if not inv.listed and not inv.unread and not inv.own_unread and not inv.own_in_part:
+        return []
+    # One not listed whole may have no code in its entry: it is not said to have any.
+    whole, in_part = inv.listed - inv.listed_in_part, inv.listed_in_part
     listed = (
-        f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
-        "listed code"
-        + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
+        f"Code read: {_number(whole)} {_plural(whole, 'routine has', 'routines have')} listed code"
+        + (
+            f", {_number(in_part)} more {_plural(in_part, 'is', 'are')} not listed whole"
+            if in_part
+            else ""
+        )
     )
+    if inv.own_stated and (inv.own_unread or inv.own_in_part or not inv.unread):
+        return [_own_code_row(inv, listed)]
     if not inv.unread:
         text = f"{listed}; no routine they call is without one."
     else:
@@ -851,7 +963,7 @@ def undiscussed_sentence(claims: int, counted: int = 0) -> str:
     """How many analyst claims in force the report does not discuss, and where each stands whole.
 
     ``counted`` of them the bundle counts without printing
-    (``claim_coverage.counted_not_printed``); the JSON report holds every one.
+    (``claim_coverage.undiscussed_counted``); the JSON report holds every one.
     """
     head = (
         f"{claims} analyst {_plural(claims, 'claim', 'claims')} in force "
@@ -874,6 +986,7 @@ def inventory_rows(
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
     claims_counted: int = 0,
+    steps_named: int | None = None,
 ) -> list[InventoryRow]:
     """Every row of the inventory, in a fixed order, each from its fixed template.
 
@@ -883,10 +996,12 @@ def inventory_rows(
     the row names (as recorded, unless a renderer writes it by its own rule);
     ``claims_not_discussed``, the count of analyst claims in force the report's body
     neither cites nor discusses, adds the row saying so (read after the body is
-    written, so only the renderers know it).
+    written, so only the renderers know it). ``steps_named`` bounds the row of the steps
+    not run, as section 11 prints it (:data:`STEPS_NAMED`); by default it names each.
     """
     rows = [
         *_failed_rows(inv, name, entry),
+        *_not_run_rows(inv, quote, name, entry, steps_named),
         *_code_row(inv),
         *_recorded_rows(inv, quote, name),
         *_sandbox_rows(inv, name, entry),
@@ -925,6 +1040,7 @@ def printed_rows(
         entry=entry,
         claims_not_discussed=claims_not_discussed,
         claims_counted=claims_counted,
+        steps_named=STEPS_NAMED,
     )
     return [row for row in rows if row.printed]
 

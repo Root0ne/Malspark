@@ -92,5 +92,27 @@ def test_a_rule_s_places_are_counted_before_them() -> None:
         triage_pack._RULE_ADDRESSES.reset(token)
 
 
+@pytest.mark.parametrize("room", [None, 0, 7, 10_000])
+def test_a_rule_that_matched_all_over_the_file_shows_its_first_places_and_their_number(
+    room: int | None,
+) -> None:
+    """In a window of any size: hundreds of places are no routines to go to."""
+    most = triage_pack.RULE_PLACES
+    places = [f"0x{0x1000 + 32 * n:x}" for n in range(1048)]
+    token = triage_pack._RULE_ADDRESSES.set(room)
+    try:
+        said = triage_pack._capa_item({"rule": "contain loop", "addresses": places})
+        whole = triage_pack._capa_item({"rule": "r", "addresses": places[:most]})
+    finally:
+        triage_pack._RULE_ADDRESSES.reset(token)
+    shown = most if room is None else min(room, most)
+    if not shown:
+        assert (said, whole) == ("contain loop @ 1048 places", f"r @ {most} places")
+        return
+    assert said == f"contain loop @ {shown} of 1,048 places: {' '.join(places[:shown])}"
+    head = "" if shown == most else f"{shown} of {most} places: "
+    assert whole == f"r @ {head}{' '.join(places[:shown])}"
+
+
 def test_no_room_for_any_name_says_how_many_there_are() -> None:
     assert _names("abcde", head=0) == "0 of 5 listed"

@@ -158,7 +158,15 @@ export interface LiveCall {
   args: string;
   /** Null while the call runs. */
   ok: boolean | null;
+  /** Whether it is a step the pipeline had nothing to call for. */
+  notRun: boolean;
   durationMs: number;
+}
+
+/** How an ended call's result reads, with the tone it is drawn in. */
+export function callWords(ok: boolean, notRun = false): { text: string; tone: string } {
+  if (notRun) return { text: "not run", tone: "text-text-secondary" };
+  return ok ? { text: "ok", tone: "text-status-green" } : { text: "error", tone: "text-status-red" };
 }
 
 /**
@@ -188,6 +196,7 @@ export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
         tool,
         args: text(data.args_summary),
         ok: null,
+        notRun: false,
         durationMs: 0,
       };
       calls.push(call);
@@ -196,6 +205,7 @@ export function liveCalls(events: readonly RunEvent[]): LiveCall[] {
     if (type === "tool_call_finished") {
       call.evidenceId = text(data.evidence_id);
       call.ok = data.ok !== false;
+      call.notRun = data.not_run === true;
       call.durationMs = Number(data.duration_ms ?? 0) || 0;
     }
   }
@@ -408,6 +418,19 @@ export async function spilledProblem(
   return { problem: null, unverified: null };
 }
 
+/** Whether arguments kept as the model wrote them were whole: they read as
+ *  JSON, or the record's own bound cut them and says so. */
+function arrivedWhole(raw: string | null | undefined): boolean {
+  if (!raw) return false;
+  if (/ \[\d+ more characters\]$/.test(raw)) return true;
+  try {
+    JSON.parse(raw);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /**
  * What the ledger recorded about how this call's answer was kept, said where
  * the row is drawn.
@@ -452,7 +475,11 @@ export function entryNotes(entry: EvidenceEntry): string[] {
     notes.push("Answered with no tool run.");
   }
   if (entry.args_repaired) {
-    notes.push("The model's arguments arrived cut off and were closed before the call ran.");
+    notes.push(
+      arrivedWhole(entry.args_raw)
+        ? "An argument of this call was repaired; the arguments are also kept as the model wrote them."
+        : "The model's arguments arrived cut off and were closed before the call ran.",
+    );
   } else if (entry.args_raw) {
     notes.push(
       "The model named an argument this tool's schema does not name; it was not sent, and the arguments are kept as the model wrote them.",

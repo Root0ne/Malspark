@@ -344,12 +344,17 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # count of the sandbox's network rows came to name their kinds; and when the validator's
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table.
+# Re-pinned when the matched rules section 5 does not name came to be counted and nothing more
+# said of them: the end of each engine's line is the only change.
+# The runs that hold a sandbox's command line were re-pinned when its row came to call the
+# platform's number of the process one ("process 97", where it read "pid 97"): that cell is the
+# only change.
 STORED_RENDERS = {
-    "run7": ("0b019b07d08436e9", "d7111c01fad4dd7f"),
-    "run5": ("a3a6a0cafcfc3a09", "25d117f4e5873b5a"),
-    "run4": ("7ffd0bff2729017b", "26c279269ec9486a"),
-    "local8": ("5b33fb55b7e62bc5", "8cd927c16414df4f"),
-    "haiku4": ("94d0cc5705a1244c", "2b922c2379a18dfa"),
+    "run7": ("374cf40a12ad7118", "e7f21e6780fad443"),
+    "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
+    "run4": ("ce916ddf63a510df", "bc4c66112804b121"),
+    "local8": ("37cb9787984269a7", "97ac007823cea8b1"),
+    "haiku4": ("e291259e92fb22ed", "aad1488a98b652fc"),
 }
 
 

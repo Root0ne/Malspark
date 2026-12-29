@@ -1282,14 +1282,12 @@ class TestAWaitWithNoClock:
 DEV_TASK_CLOSING = (
     "Answer the task and nothing wider. Cite the ledger id of every tool call and "
     "every fact you rely on.\n\n"
-    "Return a structured list of findings. For each finding state: the claim, "
-    "the exact artifact reference, your confidence (0.0-1.0), and the MITRE "
-    "ATT&CK technique ID.\n\n"
+    "Return a structured list of findings.\n\n"
     "Format each finding as:\n"
     "CLAIM: <claim text>\n"
-    "EVIDENCE: <artifact reference, naming the tool result you read it from, "
-    "for example [ev_0002]>\n"
-    "CONFIDENCE: <float>\n"
+    "EVIDENCE: <entry id and its deciding line, "
+    'for example [ev_0002] "MaxRetries (REG_DWORD) = 5">\n'
+    "CONFIDENCE: <0.0-1.0>\n"
     "TECHNIQUE: <T-ID, several separated by commas, or NONE>\n"
     "---"
 )
@@ -1333,7 +1331,7 @@ class TestTheCalleeIsAskedInItsOwnClaimFormat:
         assert "Task from boss:\nDoes it open a socket?" in turn
         assert "TECHNIQUE" not in turn
         assert "ATT&CK" not in turn
-        assert "CONFIDENCE: <float>" in turn
+        assert "CONFIDENCE: <0.0-1.0>" in turn
 
     def test_a_specialist_with_the_line_on_is_asked_as_on_dev(self) -> None:
         turn = self._helper_turn(self._led(helper_on=True))

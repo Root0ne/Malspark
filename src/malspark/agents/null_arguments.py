@@ -42,11 +42,22 @@ all (:func:`_lists_its_arguments`), it is sent as the model wrote it.
 Otherwise it is not sent, and the call is not what the
 model asked for: the answer names it (:func:`not_sent_notice`) and the ledger
 entry keeps the arguments as the model wrote them (``LedgerEntry.args_raw``).
+
+And it reads a number inside quotes of its own (``"\"0x10\""``), given for an
+argument whose schema takes a number, as that number (:func:`unquoted_numbers`).
+An argument that takes text alone keeps its quotes: they may be part of what
+is searched for. Each argument the platform repaired is named under the answer (:func:`repaired_notice`), and the ledger entry holds
+the call as it was sent beside the arguments as the model wrote them
+(``LedgerEntry.args_repaired``, ``LedgerEntry.args_raw``).
 """
 
 from __future__ import annotations
 
+import dataclasses
 import json
+import re
+import types
+import typing
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -92,11 +103,31 @@ class NullRules:
 
 
 @dataclass(frozen=True)
+class Repair:
+    """One argument of a call the platform sent another value for: as given, as sent, and why.
+
+    ``why`` completes the sentence that names the argument (:func:`repaired_notice`).
+    """
+
+    argument: str
+    given: Any
+    sent: Any
+    why: str
+
+
+# Why an argument was repaired, in the words its notice uses.
+QUOTED_NUMBER = "was read as the number inside its quotes"
+OWN_SAMPLE = "named this job's own sample and was read as the program this job opened from it"
+
+
+@dataclass(frozen=True)
 class CallNulls:
     """The fields of one call whose ``null`` was dropped or withheld, by path segments.
 
     ``unsent`` names the arguments the tool's schema does not name and that were not sent,
-    and ``written`` is then the call's arguments as the model wrote them. Made
+    and ``written`` is then the call's arguments as the model wrote them.
+    ``repaired`` names the arguments the boundary read another way, and
+    ``given`` is the call itself, for a repair made further on. Made
     only by the boundary (:func:`noting_class`): no tool call's arguments,
     which are JSON, can hold one.
     """
@@ -105,9 +136,11 @@ class CallNulls:
     withheld: tuple[Path, ...] = ()
     unsent: tuple[str, ...] = ()
     written: str | None = None
+    repaired: tuple[Repair, ...] = ()
+    given: Any = dataclasses.field(default=None, compare=False, repr=False)
 
     def __bool__(self) -> bool:
-        return bool(self.dropped) or bool(self.withheld) or bool(self.unsent)
+        return bool(self.dropped or self.withheld or self.unsent or self.repaired)
 
 
 NO_NULLS = CallNulls()
@@ -116,6 +149,8 @@ NO_NULLS = CallNulls()
 _CURRENT: ContextVar[tuple[Any, CallNulls]] = ContextVar(
     "malspark_call_nulls", default=(None, NO_NULLS)
 )
+# The repairs of that call, added to where one is made on its way to the server.
+_REPAIRS: ContextVar[list[Repair] | None] = ContextVar("malspark_call_repairs", default=None)
 
 
 def admits_null(schema: Any) -> bool:
@@ -348,6 +383,81 @@ def as_written(args: Any) -> str:
     return f"{text[:_WRITTEN_CHARS]} [{len(text) - _WRITTEN_CHARS} more characters]"
 
 
+# A number inside quotes of its own, and nothing else: decimal, or hexadecimal
+# after ``0x``. Bounded, as no number a tool takes is longer.
+_NUMBER_IN_QUOTES = re.compile(
+    r'"(-?[0-9]{1,40}(?:\.[0-9]{1,40})?|0[xX][0-9A-Fa-f]{1,40})"', re.ASCII
+)
+
+
+def _types_taken(annotation: Any) -> frozenset[Any]:
+    """The plain types ``annotation`` takes, a union read as each of its members."""
+    origin = typing.get_origin(annotation)
+    if origin is typing.Annotated:
+        return _types_taken(typing.get_args(annotation)[0])
+    if origin is typing.Union or origin is types.UnionType:
+        return frozenset().union(*map(_types_taken, typing.get_args(annotation)))
+    return frozenset({annotation}) if isinstance(annotation, type) else frozenset()
+
+
+def _number_sent(text: str, taken: frozenset[Any]) -> Any:
+    """The number ``text`` writes, as an argument of the types ``taken`` is sent it, or ``None``."""
+    if not taken & {int, float}:
+        return None
+    if str in taken:
+        return text
+    if "." in text:
+        return float(text) if float in taken else None
+    number = int(text, 16 if text[:2].lower() == "0x" else 10)
+    # As the validated call holds it: a float may not equal the integer written.
+    return number if int in taken else float(number)
+
+
+def unquoted_numbers(args: Any, model: Any) -> tuple[Any, tuple[Repair, ...]]:
+    """``(arguments, repairs)``: ``args`` with each quoted number ``model`` takes a number for read.
+
+    A string that is a JSON string of a number, for an argument whose type
+    takes one. Where the argument takes text too, the number is sent as the
+    text the model wrote inside the quotes, which is what an unquoted call
+    sends. ``args`` comes back as the same object when nothing was repaired.
+    """
+    fields = getattr(model, "model_fields", None)
+    if not isinstance(args, dict) or not isinstance(fields, dict):
+        return args, ()
+    held = {str(f.alias): f for f in fields.values() if f.alias is not None}
+    repairs: list[Repair] = []
+    for name, value in args.items():
+        found = _NUMBER_IN_QUOTES.fullmatch(value) if isinstance(value, str) else None
+        named = (fields.get(name) or held.get(name)) if found is not None else None
+        if found is None or named is None:
+            continue
+        sent = _number_sent(found[1], _types_taken(named.annotation))
+        if sent is not None:
+            repairs.append(Repair(str(name), value, sent, QUOTED_NUMBER))
+    if not repairs:
+        return args, ()
+    return {**args, **{r.argument: r.sent for r in repairs}}, tuple(repairs)
+
+
+def repaired_notice(repairs: Sequence[Repair]) -> str:
+    """What stands under the answer to a call some of whose arguments the platform repaired.
+
+    An argument's name is written where it is a plain identifier; the value
+    sent is on the call's entry, beside the arguments as the model wrote them.
+    """
+    from malspark.agents.output_shortening import is_plain_name
+
+    if not repairs:
+        return ""
+    said = "; ".join(
+        f"{f'`{r.argument}`' if is_plain_name(r.argument) else 'an argument'} {r.why}"
+        for r in repairs[:_NAMES_LISTED]
+    )
+    left = len(repairs) - _NAMES_LISTED
+    more = f"; {left} more were repaired" if left > 0 else ""
+    return f"\n\nRepaired in this call: {said}{more}."
+
+
 def not_sent_notice(tool: str, unsent: Sequence[str], accepted: Sequence[str]) -> str:
     """What stands under the answer to a call that named arguments ``tool``'s schema does not.
 
@@ -464,8 +574,11 @@ def noting_class(base: type) -> type:
 
     class _NotesUnsetNulls(base):  # type: ignore[misc, valid-type]
         def _parse_input(self, tool_input: Any, tool_call_id: Any) -> Any:
-            found = call_nulls(tool_input, rules_of(self.args_schema), self.args_schema)
-            parsed = super()._parse_input(tool_input, tool_call_id)
+            args, repairs = unquoted_numbers(tool_input, self.args_schema)
+            found = call_nulls(args, rules_of(self.args_schema), self.args_schema)
+            if repairs:
+                found = replace(found, repaired=repairs, written=as_written(tool_input))
+            parsed = super()._parse_input(args, tool_call_id)
             return self._with_the_rest(tool_input, parsed, found)
 
         def _with_the_rest(self, tool_input: Any, parsed: Any, found: CallNulls) -> Any:
@@ -474,7 +587,7 @@ def noting_class(base: type) -> type:
             sent, unsent = undeclared_arguments(tool_input, parsed, self.args_schema)
             if unsent:
                 found = replace(found, unsent=unsent, written=as_written(tool_input))
-            return {**parsed, **sent, DROPPED_KEY: found}
+            return {**parsed, **sent, DROPPED_KEY: replace(found, given=tool_input)}
 
         def _to_args_and_kwargs(self, tool_input: Any, tool_call_id: Any) -> Any:
             args, kwargs = super()._to_args_and_kwargs(tool_input, tool_call_id)
@@ -500,7 +613,7 @@ def take_call_nulls(kwargs: dict[str, Any], rules: NullRules) -> CallNulls:
     del kwargs[DROPPED_KEY]
     withheld = tuple(p for p in found.withheld if len(p) == 1 and p[0] in rules.withheld)
     kept = replace(found, withheld=withheld)
-    return kept if kept else NO_NULLS
+    return kept if kept or kept.given is not None else NO_NULLS
 
 
 @contextmanager
@@ -511,9 +624,11 @@ def nulls_of_call(recorder: Any, nulls: CallNulls) -> Iterator[None]:
     inside another (an agent asked by a tool) never reads the outer call's.
     """
     token = _CURRENT.set((recorder, nulls))
+    repairs = _REPAIRS.set(list(nulls.repaired))
     try:
         yield
     finally:
+        _REPAIRS.reset(repairs)
         _CURRENT.reset(token)
 
 
@@ -521,3 +636,20 @@ def current_call_nulls(recorder: Any) -> CallNulls:
     """The nulls of the call ``recorder`` is filing, as :func:`nulls_of_call` set them."""
     holder, nulls = _CURRENT.get()
     return nulls if holder is recorder else NO_NULLS
+
+
+def note_repair(argument: str, given: Any, sent: Any, why: str) -> None:
+    """Say, for the call being made, that ``argument`` is sent as ``sent`` and not as given.
+
+    Nothing outside a recorded call. The list is one object for the length of
+    the call, so a thread or a task the call runs on adds to the same one.
+    """
+    repairs = _REPAIRS.get()
+    if repairs is not None:
+        repairs.append(Repair(str(argument), given, sent, why))
+
+
+def current_call_repairs(recorder: Any) -> tuple[Repair, ...]:
+    """The repairs of the call ``recorder`` is filing, the boundary's own first."""
+    repairs = _REPAIRS.get()
+    return tuple(repairs) if repairs and _CURRENT.get()[0] is recorder else ()

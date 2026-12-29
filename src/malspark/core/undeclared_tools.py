@@ -812,6 +812,90 @@ _ASM_LINE_RE = re.compile(
 )
 
 
+# What may stand before the address a disassembly line is led by: a gutter (a bar, an arrow,
+# jump marks, a bracket, a quote), an index column or a segment's name; no comment. The first
+# address of the line is the one read.
+_GUTTER = r"(?:[ \t\u2190-\u21ff\u2500-\u257f|<>*+,:`'\"(\[\\/-]|=(?=[<>=-])|\.(?=[-=]))"
+_BEFORE_AN_ADDRESS = (
+    rf"^(?![ \t]*+/[/*]){_GUTTER}{{0,64}}+"
+    rf"(?:(?:\d{{1,9}}[.)]?|\.\w{{1,31}}){_GUTTER}{{1,64}}+){{0,2}}?(?:[\w.]{{1,32}}:)?"
+)
+# The address itself: written 0x…, six or more hex digits, or four before a colon; the high
+# and the low half of a long one may stand apart by a backtick.
+_LINE_ADDRESS = (
+    r"(?:0[xX]([0-9A-Fa-f]{2,16}(?:`[0-9A-Fa-f]{8})?)"
+    r"|([0-9A-Fa-f]{8}`[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6,16})|([0-9A-Fa-f]{4,5})(?=[ \t]*:))h?"
+)
+# What stands between it and what follows: its place in the function (``<+4>``), then
+# blanks, bars, commas, quotes and jump marks.
+_MARKS = r"(?:[ \t\u2190-\u21ff\u2500-\u257f|<>*+,:;`'\"\])-]|=(?=[<>=-])|\.(?=[-=]))"
+_AFTER_AN_ADDRESS = rf"(?:[\])'\"]?[ \t]*+<[^<>\n]{{0,256}}+>)?{_MARKS}{{1,64}}+"
+# The address a disassembly line is led by, the bytes it shows (or their number), and what
+# stands where a mnemonic does, with or without an operand.
+_ASM_ADDRESS_RE = re.compile(
+    _BEFORE_AN_ADDRESS
+    + _LINE_ADDRESS
+    + _AFTER_AN_ADDRESS
+    + rf"(?:((?:[0-9A-Fa-f]{{2}}[ \t]?){{1,16}}){_MARKS}{{1,64}}+|\d{{1,5}}{_MARKS}{{1,64}}+)?"
+    + r"(\.?[A-Za-z]{2,}[^\n]{0,80})",
+    re.MULTILINE,
+)
+# A line led by an address with nothing behind it but its bytes, one or none.
+_ONLY_BYTES_RE = re.compile(
+    _BEFORE_AN_ADDRESS + _LINE_ADDRESS + rf"(?:{_AFTER_AN_ADDRESS}((?:[0-9A-Fa-f]{{2,32}}[ \t]*+)*+"
+    r"(?:\|[^\n]*|(?:invalid\b|\(bad\)|\?\?)[^\n]*)?))?[ \t]*$"
+)
+# What a disassembler writes for bytes it could not read as an instruction, bytes before it
+# or not, and what it writes for bytes it shows as data.
+_NO_INSTRUCTION_RE = re.compile(
+    r"(?:[0-9A-Fa-f]{2,32}[ \t]+){0,16}(?:invalid\b|\(bad\)|\?\?)"
+    # Bytes and no mnemonic behind them.
+    r"|(?:(?:[0-9A-Fa-f]{2}){1,8}[ \t]+){2}(?:[0-9A-Fa-f]{2}){1,8}(?!\w)",
+    re.I,
+)
+_DATA_LINE_RE = re.compile(
+    r"d[bwdqt]\b|\.?(?:byte|word|long|quad|[dqo]word|ascii|asciz|string|space|zero)\b", re.I
+)
+
+
+class ListedLine(NamedTuple):
+    """One line of a disassembly: its address, how many bytes it shows (0: none), its mnemonic
+    and operands. ``data`` where it shows bytes and no instruction."""
+
+    address: int
+    size: int
+    text: str
+    data: bool
+
+
+def listed_lines(text: Any) -> list[ListedLine]:
+    """The lines of a listing led by an address, in its order.
+
+    One that says its bytes are no instruction (``invalid``, ``(bad)``, ``??``) shows no
+    code and is none of them.
+    """
+    found: list[ListedLine] = []
+    for match in _ASM_ADDRESS_RE.finditer(str(text or "")):
+        said = match.group(5)
+        if _NO_INSTRUCTION_RE.match(said):
+            continue
+        written = match.group(1) or match.group(2) or match.group(3)
+        address = int(written.replace("`", ""), 16)
+        size = sum(map(len, (match.group(4) or "").split())) // 2
+        found.append(ListedLine(address, size, said, _DATA_LINE_RE.match(said) is not None))
+    return found
+
+
+def shows_no_instruction(line: str) -> bool:
+    """Whether a line led by an address says its bytes are no instruction, or shows bytes or
+    data and no instruction."""
+    match = _ASM_ADDRESS_RE.match(line)
+    if match is None:
+        return _ONLY_BYTES_RE.match(line) is not None
+    said = match.group(5)
+    return bool(_NO_INSTRUCTION_RE.match(said) or _DATA_LINE_RE.match(said))
+
+
 def holds_code(text: Any) -> bool:
     """Whether ``text`` reads as a code listing: pseudo-C, or two disassembly lines."""
     said = str(text or "")
@@ -1079,6 +1163,162 @@ def _joined_strings(document: Any) -> str:
         elif isinstance(value, list):
             stack.extend(reversed(value))
     return "\n".join(out)
+
+
+# A field that says a call failed, and the ones a row shows its code or an instruction in.
+_ERROR_KEY_RE = re.compile(
+    r"(?:\w+_)?err(?:or)?s?(?:_?(?:message|msg|text|code|reason|detail)s?)?", re.IGNORECASE
+)
+_SHOWN_KEY_RE = re.compile(
+    _CODE_KEY_RE.pattern + r"|instr|insn|mnem|text|line|body|content|result|out", re.IGNORECASE
+)
+
+
+# The counts a document gives of what it returns and of what there is.
+_RETURNED_KEY_RE = re.compile(r"(?:\w+_)?(?:returned|shown|displayed)(?:_\w+)?", re.IGNORECASE)
+_TOTAL_KEY_RE = re.compile(r"(?:\w+_)?total(?:_\w+)?", re.IGNORECASE)
+_COUNT_KEY_RE = re.compile(r"(?:\w+_)?count|(?:num|number|n)_\w+", re.IGNORECASE)
+# What such a key is left with is the thing it counts.
+_COUNTS_RE = re.compile(r"(?:total|count|number|num|of|n)(?=_|\Z)|_|s\Z")
+# What a document says of itself: a part or a failure, and the whole or a success.
+_PART_RE = re.compile(
+    r"(?:(?:is|was|has)_)?(?:partial|incomplete|truncated|shortened|abridged|clipped|cut|more|"
+    r"timed?_?out|error|failed|failure|aborted|cancell?ed|interrupted)",
+)
+_WHOLE_RE = re.compile(
+    r"(?:(?:is|was)_)?(?:complete|completed|whole|finished|success|successful|succeeded|ok)"
+)
+# A field for the bytes of an instruction, whose name holds "code" too.
+_BYTES_KEY_RE = re.compile(r"(?:\w+_)?(?:op|byte|machine)_?codes?", re.IGNORECASE)
+
+
+def _holds_something(value: Any) -> bool:
+    return bool(value.strip() if isinstance(value, str) else value)
+
+
+def _states_an_error(held: Mapping[str, Any]) -> bool:
+    return any(
+        _holds_something(value) and _ERROR_KEY_RE.fullmatch(str(key)) for key, value in held.items()
+    )
+
+
+def _shows_none(held: Mapping[str, Any]) -> bool:
+    """Whether an object's own fields say it shows no code: an error and no code beside it, or
+    a field for its code with nothing in it and none in any other."""
+    fields = {str(k): v for k, v in held.items() if not _ERROR_KEY_RE.fullmatch(str(k))}
+    shown = [v for key, v in fields.items() if _SHOWN_KEY_RE.search(key) and isinstance(v, str)]
+    if _states_an_error(held):
+        # A word there (a server's name, a state) is no code beside the error.
+        return not any(re.search(r"\S\s+\S", value) for value in shown)
+    code = [
+        value
+        for key, value in fields.items()
+        if _CODE_KEY_RE.search(key)
+        and not _BYTES_KEY_RE.fullmatch(key)
+        and not isinstance(value, int)
+    ]
+    return any(not _holds_something(v) for v in code) and not any(map(_holds_something, shown))
+
+
+def _worded(name: str) -> str:
+    """A key or a state in lower case, its words joined by ``_``: ``timedOut``, ``Timed out``."""
+    apart = re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", name.strip()[:64])
+    return re.sub(r"[\s-]+", "_", apart).lower()
+
+
+def _returns_less(document: Mapping[str, Any]) -> bool:
+    """Whether a document says it returns less than there is: by two of its counts, or by a
+    field that calls it a part, a failure or not complete."""
+    said = [
+        (_worded(str(key)), value)
+        for held in (document, *(v for v in document.values() if isinstance(v, Mapping)))
+        for key, value in held.items()
+    ]
+    for key, value in said:
+        if isinstance(value, bool) and (_PART_RE if value else _WHOLE_RE).fullmatch(key):
+            return True
+        if (
+            key in ("status", "state")
+            and isinstance(value, str)
+            and _PART_RE.fullmatch(_worded(value))
+        ):
+            return True
+    counts = [(k, v) for k, v in said if isinstance(v, int) and not isinstance(v, bool)]
+    returned = [value for key, value in counts if _RETURNED_KEY_RE.fullmatch(key)]
+    total = [(key, value) for key, value in counts if _TOTAL_KEY_RE.fullmatch(key)]
+    if returned and total and min(returned) < max(value for _, value in total):
+        return True
+    # A count and a total of one thing: ``line_count`` beside ``total_lines``.
+    most: dict[str, int] = {}
+    for key, value in total:
+        of = _COUNTS_RE.sub("", key)
+        most[of] = max(value, most.get(of, value))
+    return any(
+        value < most.get(_COUNTS_RE.sub("", key), value)
+        for key, value in counts
+        if _COUNT_KEY_RE.fullmatch(key)
+    )
+
+
+def rows_as_lines(document: Any) -> tuple[str, bool]:
+    """The texts of a JSON document, one per line, the texts and numbers of one row on one line,
+    and whether it says itself that they are not all: an error, its counts or its state.
+
+    A row is an object or a list in a list that holds no further object and no text of several
+    lines; its cells stand in its order. A number is written as an address where its key says
+    it is one (:func:`named_as_address`); another long number is marked, so none is read as one.
+    An object that shows no code (:func:`_shows_none`) gives no line; a document of such objects
+    and single values alone gives ``""``.
+    """
+
+    def cell(key: str, value: Any) -> str:
+        if isinstance(value, bool) or value is None:
+            return ""
+        if isinstance(value, int) and value >= 0 and named_as_address(key):
+            return hex(value)
+        said = str(value)
+        return f"#{said}" if not isinstance(value, str) and len(said) > 5 else said
+
+    def row(value: Any) -> str | None:
+        cells: list[str] = []
+        held = list(value.items()) if isinstance(value, Mapping) else [("", v) for v in value]
+        for key, item in held:
+            for one in item if isinstance(item, list) else (item,):
+                if isinstance(one, (Mapping, list)) or (isinstance(one, str) and "\n" in one):
+                    return None
+                cells.append(cell(str(key), one))
+        return " ".join(filter(None, cells))
+
+    out: list[str] = []
+    rows = none = False
+    less = isinstance(document, Mapping) and _returns_less(document)
+    stack: list[tuple[str, Any, bool]] = [("", document, False)]
+    while stack:
+        key, value, listed = stack.pop()
+        if isinstance(value, Mapping):
+            if _shows_none(value):
+                none = True
+                inner = [
+                    (str(k), v, False)
+                    for k, v in value.items()
+                    if v and isinstance(v, (Mapping, list)) and not _ERROR_KEY_RE.fullmatch(str(k))
+                ]
+                less = less or _states_an_error(value)
+                stack.extend(reversed(inner))
+                continue
+            less = less or _states_an_error(value)
+        if not isinstance(value, (Mapping, list)):
+            said = cell(key, value)
+            rows = rows or bool(said) and (listed or "\n" in said)
+            out.append(said)
+        elif listed and (line := row(value)) is not None:
+            rows = rows or bool(line)
+            out.append(line)
+        elif isinstance(value, Mapping):
+            stack.extend(reversed([(str(k), v, False) for k, v in value.items()]))
+        else:
+            stack.extend(reversed([(key, v, True) for v in value]))
+    return ("" if none and not rows else "\n".join(filter(None, out))), less
 
 
 def code_text(answer: Any, path: str = "", rows: str = "") -> str:

@@ -55,6 +55,8 @@ ADDED_SINCE = {
     # The request for a further detonation answers a JSON object, as the
     # sandbox readers do (T-671).
     "sandbox::request_detonation": "sandbox::sandbox_items",
+    # What a sandbox extracted by itself, read into the pack as its dropped files are.
+    "pack::sandbox_extracted": "pack::sandbox_dropped_files",
 }
 
 

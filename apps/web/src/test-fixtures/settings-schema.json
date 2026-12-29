@@ -13354,6 +13354,10 @@
         "name": "sandbox_sections"
        },
        {
+        "meaning": "what a sandbox extracted by itself, one item after another",
+        "name": "sandbox_extracted"
+       },
+       {
         "meaning": "the sentence saying what the run's sandbox report is",
         "name": "sandbox_status"
        },
@@ -13654,6 +13658,11 @@
         "display_name": "behaviour to code",
         "id": "behaviour_code_links",
         "renderer": "behaviour_code"
+       },
+       {
+        "display_name": "sandbox extracted",
+        "id": "sandbox_extracted",
+        "renderer": "sandbox_extracted"
        }
       ],
       "shipped_compared": {
@@ -13763,6 +13772,10 @@
        },
        "sandbox_dropped_files": {
         "called": "sandbox_dropped_files",
+        "server": ""
+       },
+       "sandbox_extracted": {
+        "called": "sandbox_extracted",
         "server": ""
        },
        "sandbox_network": {
@@ -14304,6 +14317,44 @@
   },
   {
    "entries": [
+    {
+     "advanced": false,
+     "agent_category_choices": null,
+     "agent_keys": null,
+     "always_enabled_agent_keys": null,
+     "applies": "next_job",
+     "applies_when": null,
+     "builtin_agent_keys": null,
+     "builtin_servers": null,
+     "capability_servers": null,
+     "choice_descriptions": null,
+     "choice_facts": null,
+     "choice_labels": null,
+     "choice_titles": null,
+     "choices": null,
+     "choices_from": null,
+     "data_source_choices": null,
+     "editable": true,
+     "editor": null,
+     "group": "chunking",
+     "key": "core.chunking.max_sandbox_document_chars",
+     "maximum": null,
+     "minimum": null,
+     "namespace": "core",
+     "needs_current_password": false,
+     "nullable": true,
+     "order": 0,
+     "pack_step_vocabulary": null,
+     "path": "chunking.max_sandbox_document_chars",
+     "probe": null,
+     "reason": null,
+     "required_env": null,
+     "reserved_servers": null,
+     "secret": false,
+     "subgroup": null,
+     "title": "Max characters of the sandbox report",
+     "type": "json"
+    },
     {
      "advanced": false,
      "agent_category_choices": null,

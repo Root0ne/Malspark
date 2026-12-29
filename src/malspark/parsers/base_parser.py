@@ -5,6 +5,8 @@ from typing import Any
 from malspark.utils.written_forms import sample_written_out
 
 _BACKSLASHES_BEFORE_A_PIPE = re.compile(r"\\++(?=\|)")
+# What a table with no row says: its input gave none, which is no statement on the sample.
+NO_ROW = "None in the input this table is read from."
 
 
 def table_cell(value: Any) -> str:
@@ -32,10 +34,12 @@ class BaseParser(ABC):
         """Transforms raw tool output into a refined Markdown summary."""
         pass
 
-    def _format_as_table(self, headers: list[str], rows: list[list[Any]]) -> str:
-        """Helper to create a Markdown table from a list of rows, each cell written out."""
+    def _format_as_table(self, headers: list[str], rows: list[list[Any]], none: str = "") -> str:
+        """Helper to create a Markdown table from a list of rows, each cell written out.
+
+        With no row, ``none`` or :data:`NO_ROW`: what the input holds, never what happened."""
         if not rows:
-            return "No significant events detected."
+            return none or NO_ROW
 
         header_str = " | ".join(table_cell(h) for h in headers)
         separator_str = " | ".join(["---"] * len(headers))

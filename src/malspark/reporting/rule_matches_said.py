@@ -152,22 +152,22 @@ def matches_sentence(engine: str, names: Sequence[str], others: int, *, where: s
     """The line of one engine; ``engine`` and ``names`` come as the surface prints them.
 
     ``where`` names the place that lists every matched rule, as the subject of
-    "lists".
+    "lists". The rules that are not named are counted and nothing more is said of
+    them: a finding may rest on one in words this module does not read.
     """
     if not names:
         rules = "rule matched" if others == 1 else "rules matched"
         what = "it" if others == 1 else "them"
         return (
-            f"{engine}: {others} {rules} and no finding of this report rests on "
-            f"{'it' if others == 1 else 'any of them'}; {where} lists {what}."
+            f"{engine}: {others} {rules}, {'not' if others == 1 else 'none'} named here; "
+            f"{where} lists {what}."
         )
     said = f"{engine}, matched rules a finding or a published technique names: {', '.join(names)}."
     if others:
         plural = "rule" if others == 1 else "rules"
-        verb = "carries" if others == 1 else "carry"
         what = "it" if others == 1 else "them"
         said += (
-            f" {others} further {plural} of this engine matched and {verb} no finding of this "
-            f"report; {where} lists {what}."
+            f" {others} further {plural} of this engine matched, "
+            f"{'not' if others == 1 else 'none'} named here; {where} lists {what}."
         )
     return said

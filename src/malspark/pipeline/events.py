@@ -2368,6 +2368,7 @@ def emit_tool_call_finished(
     duration_ms: int = 0,
     summary: str = "",
     repeated_of: str = "",
+    not_run: bool = False,
 ) -> None:
     """One tool call, as it answers, with the ledger id its result is under.
 
@@ -2375,7 +2376,9 @@ def emit_tool_call_finished(
     without running repeats; the key is sent only for such a call. One event
     per ledger entry, so the finished events are the calls made and the
     answers without a run together, told apart by this key as the ledger
-    tells them (``schemas.evidence.call_was_made``).
+    tells them (``schemas.evidence.call_was_made``). ``not_run`` is sent, true,
+    only for a step the pipeline had nothing to call for
+    (``schemas.evidence.step_not_run``), which is no failed call.
     """
     payload: dict[str, Any] = {
         "stage": str(stage),
@@ -2389,6 +2392,8 @@ def emit_tool_call_finished(
     }
     if repeated_of:
         payload["repeated_of"] = str(repeated_of)
+    if not_run:
+        payload["not_run"] = True
     emit(sink, TOOL_CALL_FINISHED, payload)
 
 

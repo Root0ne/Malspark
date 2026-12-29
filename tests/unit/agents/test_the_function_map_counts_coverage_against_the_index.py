@@ -128,3 +128,24 @@ class TestWithoutAnIndex:
         assert lines[-1] == (
             f"not visited, reaching artefacts: {hex(BASE + 0x2600)} (1 resolved name; ev_0005)"
         )
+
+
+class TestTheProgramsOwnFunctionsAndAPartOfAnIndex:
+    def _map(self, **more: Any) -> Any:
+        index = _index(INDEX_ROWS)
+        index.output = json.dumps(json.loads(index.output) | more)
+        pack = function_artefacts([index])
+        return build_function_map([_decompiled("ev_0011", BASE + 0x1100)], pack, [], (BASE,))
+
+    def test_own_functions_come_first_and_are_named_as_own_code(self) -> None:
+        found = self._map(own_functions={hex(BASE + 0x4400): 90, hex(BASE + 0x2600): 40})
+        assert found.index_unvisited == [(0x2600, 4), (0x4400, 1), (0x3300, 7)]
+        assert "0x10002600 (4 artefacts, own code); " in function_map_block(found, room=2000)
+        assert "0x10003300 (7 artefacts)" in function_map_block(found, room=2000)
+
+    def test_an_entry_that_leaves_rows_out_says_so(self) -> None:
+        assert self._map(left_out={"rows": 30}).coverage() == (
+            "1 function visited (1 decompiled); 4 functions hold artefacts in the function "
+            "index (ev_0009, which leaves out 30 more), 1 of them visited"
+        )
+        assert "leaves out" not in self._map().coverage()

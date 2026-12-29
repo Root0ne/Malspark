@@ -35,10 +35,13 @@ from malspark.agents.mcp_client import structured_content_of
 from malspark.agents.null_arguments import (
     NO_NULLS,
     CallNulls,
+    as_written,
     current_call_nulls,
+    current_call_repairs,
     not_sent_notice,
     noting_class,
     nulls_of_call,
+    repaired_notice,
     rules_of,
     take_call_nulls,
 )
@@ -67,6 +70,7 @@ from malspark.schemas.evidence import (
     holds_its_answer,
     not_shown_record,
     read_text,
+    step_not_run,
 )
 
 if TYPE_CHECKING:
@@ -74,6 +78,7 @@ if TYPE_CHECKING:
 
     from malspark.agents.failed_call_notes import OfferedTool
     from malspark.agents.image_range import ImageRange
+    from malspark.agents.listing_notes import ListingNotes, OfferedArguments
 
 
 def _platforms_own_resolution(entry: Any) -> bool:
@@ -565,11 +570,23 @@ class EvidenceRecorder:
         ``args_nulls_dropped`` or ``args_nulls_withheld``; ``args`` are the
         call's arguments as validated, a withheld field never sent and
         recorded as its default. A call that named an argument its tool does
-        not take keeps the arguments as the model wrote them on ``args_raw``.
+        not take keeps the arguments as the model wrote them on ``args_raw``,
+        and so does one an argument of which the platform repaired
+        (``agents.null_arguments.Repair``), whose ``args`` are the ones sent.
         """
         if repeated_of:
             repeated_of = self.holder_of(repeated_of)
         nulls = current_call_nulls(self)
+        # Only those of this entry's own arguments: a call may file others.
+        repairs = [
+            r
+            for r in current_call_repairs(self)
+            if args and args.get(r.argument) in (r.given, r.sent)
+        ]
+        if repairs:
+            args = {**(args or {}), **{r.argument: r.sent for r in repairs}}
+            if args_raw is None:
+                args_raw = nulls.written or as_written(nulls.given)
         entry_id, seq = self.counter.next_id()
         if guard_answer:
             repeated_of = entry_id
@@ -590,7 +607,7 @@ class EvidenceRecorder:
             repeated_of=repeated_of,
             ran=ran,
             remediation=remediation,
-            args_repaired=args_repaired,
+            args_repaired=args_repaired or bool(repairs),
             args_raw=args_raw if args_raw is not None else nulls.written,
             args_nulls_dropped=nulls.dropped,
             args_nulls_withheld=nulls.withheld,
@@ -669,6 +686,7 @@ class EvidenceRecorder:
                 entry.output, ok=entry.ok, remediation=entry.remediation or ""
             ),
             repeated_of=entry.repeated_of or "",
+            not_run=step_not_run(entry),
         )
         return entry
 
@@ -1590,7 +1608,11 @@ class RepeatGuard:
 
 
 def _digest(text: str) -> str:
-    return hashlib.sha256(str(text or "").encode("utf-8", "replace")).hexdigest()
+    """What two answers are compared by: their text, but for a count of calls the platform adds."""
+    from malspark.providers.server_guard import without_the_count
+
+    said = without_the_count(str(text or ""))
+    return hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()
 
 
 # A structured answer's fields that explain an outcome: a reason, an error or
@@ -2495,6 +2517,7 @@ def record_tools(
     image_range: Callable[[], ImageRange | None] | None = None,
     earlier: Callable[[], Sequence[Any]] | None = None,
     imports: Callable[[Any, str], str] | None = None,
+    listings: ListingNotes | None = None,
 ) -> list[BaseTool]:
     """Every tool, each writing its call to ``recorder`` and stamping the id.
 
@@ -2506,7 +2529,9 @@ def record_tools(
     ``tools`` that could answer it (``agents.failed_call_notes``), read against
     this loop's entries and the agent's ``earlier`` ones. ``imports`` answers what
     stands beside an entry's answer, held to the sample's import table: the names
-    in it the table does not list (``agents.import_names``).
+    in it the table does not list (``agents.import_names``). ``listings`` answers
+    what the pack's function index states at the addresses a code listing names
+    and of the address a call asks about (``agents.listing_notes``).
     """
     from malspark.agents.failed_call_notes import offered_tools
 
@@ -2523,6 +2548,7 @@ def record_tools(
             offered,
             earlier,
             imports,
+            listings,
         )
         for tool in tools
     ]
@@ -2539,6 +2565,7 @@ def _record_tool(
     offered: Sequence[OfferedTool] = (),
     earlier: Callable[[], Sequence[Any]] | None = None,
     imports: Callable[[Any, str], str] | None = None,
+    listings: ListingNotes | None = None,
 ) -> Any:
     """One tool, rebuilt so its result is recorded and stamped.
 
@@ -2670,6 +2697,12 @@ def _record_tool(
     from malspark.agents.import_names import answer_note
 
     itself = next((o for o in offered if o.name == name), None)
+    schema_says: OfferedArguments | None = None
+    if listings is not None:
+        from malspark.agents.listing_notes import offered_arguments, offers_code
+
+        beside_code = itself is not None and offers_code(offered, itself.source)
+        schema_says = offered_arguments(args_schema, beside_code)
 
     def _outside(kwargs: dict[str, Any], said: str) -> str:
         if not locates or image_range is None:
@@ -2717,6 +2750,29 @@ def _record_tool(
             note = answer_note(text, None) if imports is None else imports(entry, text)
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note beside '%s' was not read (%s).", name, exc)
+            note = ""
+        named = f"\n\n[platform] {note}" if note else ""
+        return f"{named}{_beside_listing(entry, text)}"
+
+    def _beside_listing(entry: Any, text: str) -> str:
+        """What the function index states at the addresses a listing names or a call asks about.
+
+        (``agents.listing_notes``.) A shorter note where the conversation has not the room of a whole one,
+        and none where it has no room for that either.
+        """
+        from malspark.agents.listing_notes import NOTE_SIZES
+        from malspark.llm.context_window import ContextBudget
+
+        if listings is None or entry is None:
+            return ""
+        room = context_budget if isinstance(context_budget, ContextBudget) else None
+        try:
+            limit = next(
+                (n for n in NOTE_SIZES if room is None or room.room_for(n, recorder.agent)), 0
+            )
+            note = listings.note(entry, text, limit, schema_says) if limit else ""
+        except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
+            logger.debug("the note on the listing of '%s' was not read (%s).", name, exc)
             return ""
         return f"\n\n[platform] {note}" if note else ""
 
@@ -2842,7 +2898,7 @@ def _record_tool(
             repeats.new_answer()
             earlier, _text = recorded
             fresh = repeats.may_run_fresh(name, kwargs)
-            recorder.record_repeat(
+            filed = recorder.record_repeat(
                 tool=name,
                 args=kwargs,
                 server=server,
@@ -2857,7 +2913,7 @@ def _record_tool(
             )
             repeats.owe_fresh_run(name, kwargs)
             # Charged whole: this answer went through no guardrail now.
-            return earlier_chunk_answer(
+            answer = earlier_chunk_answer(
                 name,
                 *recorded,
                 narrowing,
@@ -2868,6 +2924,7 @@ def _record_tool(
                 fresh=fresh,
                 reads_only=reads_only,
             )
+            return f"{answer}{_charged(_beside_listing(filed, _text))}"
         if not repeats.first_touch_of_seed(name, kwargs):
             repeats.note_repeat(refused=True)
         notice = repeat_notice(
@@ -2999,7 +3056,7 @@ def _record_tool(
         ):
             return None
         repeated = _served_again(kwargs)
-        recorder.record_repeat(
+        filed = recorder.record_repeat(
             tool=name,
             args=kwargs,
             server=server,
@@ -3012,7 +3069,8 @@ def _record_tool(
         _note(kwargs, holder, text, mark=_mark_now())
         repeats.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        answer = _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        return f"{answer}{_charged(_beside_listing(filed, text))}"
 
     def _from_the_job(kwargs: dict[str, Any]) -> str | None:
         """The answer an identical call of the job already holds, from its entry, if one does.
@@ -3069,7 +3127,7 @@ def _record_tool(
         ):
             return None
         repeated = _served_again(kwargs)
-        recorder.record_repeat(
+        filed = recorder.record_repeat(
             tool=name,
             args=kwargs,
             server=server,
@@ -3082,7 +3140,8 @@ def _record_tool(
         _note(kwargs, holder, text, mark=_mark_now())
         fresh_runs.owe_fresh_run(name, kwargs)
         # Charged whole: this answer went through no guardrail now.
-        return _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        answer = _charged(f"{shown}{_steering(kwargs, repeated, times, fresh=fresh)}")
+        return f"{answer}{_charged(_beside_listing(filed, text))}"
 
     def _hold(
         kwargs: dict[str, Any],
@@ -3303,7 +3362,12 @@ def _record_tool(
 
     def _was_repaired(kwargs: dict[str, Any]) -> str | None:
         """The arguments as the model wrote them, when this call was closed off."""
-        return repairs.take(name, kwargs) if repairs is not None else None
+        if repairs is None:
+            return None
+        # Known by the arguments as they were closed off, before a number
+        # among them was read without its quotes.
+        given = {r.argument: r.given for r in current_call_nulls(recorder).repaired}
+        return repairs.take(name, {**kwargs, **given})
 
     def _read_again(
         kwargs: dict[str, Any],
@@ -3396,7 +3460,9 @@ def _record_tool(
                 shortened=bool(shortened),
             )
         )
-        return f"[{holder}]\n{fenced(holder, text)}{shortened}{complete}" + _steering(
+        # What stood beside a listing was cleared with it.
+        beside = "" if failed else _charged(_beside_listing(held, text))
+        return f"[{holder}]\n{fenced(holder, text)}{shortened}{complete}{beside}" + _steering(
             kwargs, repeated, times, failed=failed
         )
 
@@ -3586,7 +3652,10 @@ def _record_tool(
         # The answer as the one view shows it (``agents.tool_fence``): a text
         # answer inside a fence its content cannot close, a JSON one with its
         # raw breaks escaped; the platform's own notices stand outside it.
-        named = _beside_answer(entry, text) if entry.ok and not_shown is None else ""
+        # A failed one may still have asked about an address the index knows.
+        named = ""
+        if not_shown is None:
+            named = _beside_answer(entry, text) if entry.ok else _beside_listing(entry, text)
         text = fenced(entry.id, text)
         if raw is not None:
             text = f"{text}{REPAIRED_NOTICE}"
@@ -3666,7 +3735,7 @@ def _record_tool(
         # is shown as a tool answer is (``agents.tool_fence``), never as a line
         # of the platform's own. A refusal the platform composed is its own
         # sentence and stays as written (``platform_refusal``).
-        outside = _charged(failure_notice(noted))
+        outside = _charged(failure_notice(noted)) + _charged(_beside_listing(entry, message))
         if platform_refusal(exc):
             return f"[{entry.id}] tool call failed: {message}{outside}{said_before}"
         said = str(exc)
@@ -3729,12 +3798,15 @@ def _record_tool(
         return True
 
     def _with_what_was_not_sent(answer: str, nulls: CallNulls) -> str:
-        """``answer``, and under it the arguments of the call that were not sent.
+        """``answer``, and under it the call's arguments that were repaired or not sent.
 
         On every answer, one served from an entry included: whichever it is, it
-        answers the call without them. Nothing under an empty one, which says
+        answers the call as it was sent. Nothing under an empty one, which says
         that not even a line fits.
         """
+        repaired = repaired_notice(current_call_repairs(recorder))
+        if repaired and answer:
+            answer = f"{answer}{_charged(repaired)}"
         if not nulls.unsent or not answer:
             return answer
         return f"{answer}{_charged(not_sent_notice(name, nulls.unsent, accepted))}"

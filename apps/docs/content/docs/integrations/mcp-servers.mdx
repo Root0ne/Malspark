@@ -162,8 +162,13 @@ server](/docs/configuration/#writing-a-tool-server).
   result, whether it succeeded and how long it took.
 - **Quoted search arguments are read unquoted** on the built-in sidecars, and the
   answer says what each argument was read as.
+- **A number inside quotes of its own is read as the number**, on every server,
+  for an argument whose schema takes a number. The answer says so, and the ledger
+  keeps the arguments as sent and as the model wrote them.
 - **A server that keeps failing is rested.** After three unanswered calls in a
-  row, calls are answered with a `server_resting` error for 60 s. See [A tool
+  row, calls are answered with a `server_resting` error for 60 s. A call that ran
+  out of its time on a server that still answers a `ping` is not one of them.
+  See [A tool
   server that keeps failing is
   rested](/docs/configuration/#a-tool-server-that-keeps-failing-is-rested).
 - **Calls are capped per server** at four at once by default

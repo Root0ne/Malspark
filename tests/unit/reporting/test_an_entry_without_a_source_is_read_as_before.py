@@ -361,9 +361,10 @@ BENCHMARK = Path(".superpowers") / "sdd" / "mandate-2026-09-17" / "benchmark" / 
 # end are not recorded. Every other line of the capture summary is the one dev drew. The
 # tool's indicator table heads its first column with whose kind it prints (T-778). run7's
 # "Functions examined" line counts the whole function index, which an answer about one routine
-# had replaced: that line is the only change.
+# had replaced. Its function index of 113 rows is a count in the report, which names the
+# ledger's entry that lists them: the table of its rows is the one section no longer drawn.
 STORED_REBUILDS = {
-    "run7": (89, "71341ca3aaf6f2ef"),
+    "run7": (88, "0ecc0ce642e793fc"),
     "run5": (102, "b5777c8407fa49f2"),
     "run4": (92, "8d8792ba1b8140d8"),
     "local8": (40, "8d89c8149fb17c4f"),

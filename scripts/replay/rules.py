@@ -135,6 +135,10 @@ COMPOSER_NOT_REPLAYED: dict[str, str] = {
         "was shown, and which code that was, within the share of the window each output had, "
         "is not in the stored record"
     ),
+    "empty_section_violation": (
+        "whether a section empty beside claims of its subject was asked about is not in the "
+        "stored report, and an empty answer given again stands"
+    ),
 }
 # The agreement question asked once the body is written
 # (``reporting.section_agreement``): the stored report holds the passages as
@@ -509,6 +513,8 @@ class _Own:
     image_bases: tuple[int, ...]
     issued: int | None
     technique_rows: Any
+    # Every agent's entries up to the answer: what the run's listings hold by then.
+    run_entries: list[Any] = field(default_factory=list)
 
 
 def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
@@ -534,6 +540,7 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
     # The platform's own derivations; an analyst's earlier rounds are among its
     # own entries here, which the ledger holds whole.
     image_bases = run_image_bases(own, image_bases_in(pack))
+    run_entries = _ledger_until(run, until)
     return _Own(
         entries=own,
         ledger_ids=analyst_ledger_ids(own, [], [e.id for e in pack]),
@@ -541,7 +548,8 @@ def _own(run: _Run, agent: str, before: datetime | None) -> _Own:
         decompiled=decompiled_functions(own),
         image_bases=image_bases,
         issued=_issued(run, until),
-        technique_rows=TechniqueRows(_ledger_until(run, until)),
+        technique_rows=TechniqueRows(run_entries),
+        run_entries=run_entries,
     )
 
 
@@ -656,7 +664,9 @@ def _analyst_checks(
     )
     callees = None
     if whole and agent and agent not in run.callees_asked:
-        listed = callees_to_read(getattr(isr, "claims", None) or (), own.entries, run.pack)
+        listed = callees_to_read(
+            getattr(isr, "claims", None) or (), own.entries, run.pack, job=own.run_entries
+        )
         callees = listed if listed.ranked else None
     found = v.analyst_answer_checks(
         isr,
@@ -2322,12 +2332,13 @@ class _Row:
 
 def _claims_not_discussed(run: _Run, built: _Built) -> dict[str, list[int]]:
     """Per analyst, the numbers of the claims in force the composed body leaves undiscussed."""
-    from malspark.reporting.claim_coverage import claims_not_discussed
+    from malspark.pipeline.rule_match_statements import denials_by_rule
+    from malspark.reporting.claim_coverage import record_claims
 
-    rows = claims_not_discussed(built.report, run.isrs)
-    built.report.claims_not_discussed = rows
+    record_claims(built.report, run.isrs)
+    built.report.denied_rule_matches = denials_by_rule(run.ledger, run.isrs)
     out: dict[str, list[int]] = {}
-    for row in rows:
+    for row in built.report.claims_not_discussed:
         out.setdefault(str(row.agent), []).append(int(row.claim_number))
     return dict(sorted(out.items()))
 

@@ -166,7 +166,12 @@ STORED_EXPORTS = {
 # count of the sandbox's network rows came to name their kinds; and when the validator's
 # findings on what a claim describes came to be counted instead of printed, their code no
 # longer in the technique table; the STIX did not change.
-HAIKU4_RENDERS = ("94d0cc5705a1244c", "2b922c2379a18dfa", "3d90ed8699ee10af")
+# Re-pinned when the end of each engine's line in section 5 came to say only that the further
+# rules are not named there: those two lines are the only change; the STIX did not change.
+# Re-pinned when a sandbox command line's row came to call the platform's number of the process
+# one ("process 97", where it read "pid 97"): that cell is the only change; the STIX did not
+# change.
+HAIKU4_RENDERS = ("e291259e92fb22ed", "aad1488a98b652fc", "3d90ed8699ee10af")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

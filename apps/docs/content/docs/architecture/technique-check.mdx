@@ -1227,6 +1227,54 @@ turn, each once, and what the analyst answers stands.
     that function. Listed are the callees of those routines no listing holds,
     from the analyst's own listings and the pack's function index, and the
     functions no listing holds on the path from a stated start down to them.
+  - *The program's own code.* Where the function index states which functions
+    the file's own function table places in the program's own code
+    (`own_functions`), every one of those no listing of any analyst of the job
+    holds whole is listed instead, whether or not a call to it is known
+    (`agents/own_code.py`): what another analyst has read up to that moment
+    counts, also in a parallel stage. They are ranked by the artefacts the
+    index states for them, texts among them, compared by power of two, then
+    by size, then by address. A function around a routine read that the table
+    names as not the program's (the runtime's, a library's) is left out and
+    counted; one it does not name follows the program's own. A function is *listed
+    whole* only where the answers the ledger keeps prove it: the addresses of a
+    disassembly run from its start to its last byte by the size the index states,
+    without a gap but what aligns code (for a function without a stated size, to an
+    instruction nothing runs on from); or a decompiled text starts at its first line, closes every
+    body it opens and carries no mark of a cut (in a language without braces: each
+    line led by an address of the function, two lines of code under the signature,
+    and fewer lines than the call allowed), and its document states no error and no
+    part; or its pages run on from each other to such an end. An answer whose text
+    the evidence budget took out counts by its call. It is *not listed* where
+    nothing asked for it, or the entry failed, is empty, holds an error or an empty
+    field for the code, or shows only data or bytes. Every other answer to a call
+    for it is *not listed whole*, with the entries to look at: a part, a page, a
+    form the reading does not know, an error in plain words. The question, its
+    answered row, the run state, the limitations and the console say the same of each. Where the index states no such
+    functions and no call is known, the functions the index lists with an
+    artefact or a size stand in, ranked the same way. In both lists what
+    another analyst of the job was already asked about stands last, and the
+    question says how many those are. The run state every agent reads and the
+    report's limitations say how many of the program's own functions have no
+    listed code and how many are not listed whole, and name the first, only while
+    some is not listed whole. The run state counts what the other analysts have
+    listed up to now, from the same listings the question reads.
+  - *Heads.* Where the index states no own functions, a routine called through
+    a register, a table or a pointer is around nothing read, since no call names
+    it. A function that calls others, that no call of the index or of a listing
+    reaches, that is no stated start and that no listing of the job holds is a
+    head, and heads are listed too, the question put for them alone where nothing
+    else is unread. They are ranked as the callees are, by their artefacts and those of
+    the unread functions reached only through them by power of two, then by how
+    many unread functions only they lead to, then by how many they lead to, then
+    by size, then by address; those put to another analyst already stand last.
+    Beside other functions at most four are listed: in free places and in those of
+    functions on no path with no artefact, else in two. The one that holds most goes
+    first, and each takes the place of a function shown that holds less than it. One
+    with no artefact that only leads to code something else leads to as well is
+    listed where nothing else is. The question says how many heads there are, what
+    orders them, and where code takes a head's address; where it lists none, how
+    many there are and which holds most.
   - *The rank.* First the functions on the path from a start down to a
     routine read: the analyst read what lies below each, so its code is a
     gap in a chain it followed. Then what the run already ties to the
@@ -1257,7 +1305,9 @@ turn, each once, and what the analyst answers stands.
     the other questions, and is asked only where that turn can carry the
     analyst's tools with three steps or more left.
   - *The record.* The loop's record (`run_summary.budget.<agent>.callees_question`)
-    keeps how many were listed, those shown and those read after it; an
+    keeps how many were listed, those shown and those read after it, and, where
+    the program's own functions are stated, how many the run had read before
+    the question and after it, and how many were left out; an
     answered row in the validation findings says the same. In the console the
     list is the agent's correction line, its reads are its own tool calls, and
     the line ends `answered` with what it chose. An answer with nothing unread
@@ -1443,6 +1493,18 @@ It is counted apart in `run_summary.evidence.guard_answers`; the report header
 and §13's evidence bounds say how many calls a guard answered with no tool
 run, Appendix A marks each such row "guard's answer, not run", and an agent
 whose only entries are these has gathered nothing.
+
+A step of the pack with nothing to call for (a reputation lookup no server
+declares, a step whose own condition does not hold, an emulator that is not
+installed) is an entry that says why, and is neither an answer nor a failed
+call. It is counted apart in `run_summary.evidence.not_run`; the bundle's
+limitations name each with its reason, section 11 the first three reasons, and
+Appendix A and the console mark its row "not run". A step whose answer the run
+was to have stays a failed call: one the pack's budget stopped, one whose server
+gave no tool to call, one whose file did not reach its server, one withheld
+because the team's exclusions could not be read. All but the first are listed
+with their reason among the tool failures. A call an agent made stays one too,
+whatever its tool answered.
 
 A decompile is also a repeat when its answer is a function an earlier entry
 already holds, whatever address it was given: a call given an address inside

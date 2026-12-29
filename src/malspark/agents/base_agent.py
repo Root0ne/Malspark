@@ -33,11 +33,13 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import tiktoken
 from langchain_core.language_models.chat_models import BaseChatModel
+from pydantic import ValidationError
 
 if TYPE_CHECKING:
     from langchain_core.messages import BaseMessage
 
 from malspark.agents.callees_question import (
+    CALLEES_SHOWN,
     NOT_RUN_FAILED,
     NOT_RUN_NO_TOOLS,
     UNREAD_CALLEES_CODE,
@@ -61,10 +63,13 @@ from malspark.agents.claim_headings import (
     disputes_section,
     writes_claim_fields,
 )
+from malspark.agents.ledger_reads import index_reader
+from malspark.agents.listing_notes import ProgramMapReader
 from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
     CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT,
+    CLAIM_VALUES_RULE,
     EVIDENCE_LINE_RULE,
     KEEP_REPLY,
     TECHNIQUE_LINE_RULE,
@@ -4177,6 +4182,7 @@ _REVISION_ISR_FRAMING = (
 _REVISION_ISR_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
@@ -4189,6 +4195,7 @@ _REVISION_ISR_FORMAT = (
 _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE)\n"
     "followed by a DISPUTES section listing peer claims you reject.\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
@@ -4206,6 +4213,7 @@ _REVISION_ISR_FORMAT_WITHOUT_TECHNIQUES = (
 _FURTHER_TURN_HEADING = "FROM THE PLATFORM:"
 _FURTHER_TURN_FORMAT = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE/TECHNIQUE).\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     f"{TECHNIQUE_LINE_RULE}\n"
     "Example:\n"
@@ -4214,6 +4222,7 @@ _FURTHER_TURN_FORMAT = (
 )
 _FURTHER_TURN_FORMAT_WITHOUT_TECHNIQUES = (
     "Format your response as structured claims (CLAIM/EVIDENCE/CONFIDENCE).\n"
+    f"{CLAIM_VALUES_RULE}\n"
     f"{EVIDENCE_LINE_RULE}\n"
     "Example:\n"
     "CLAIM 2: ...\nEVIDENCE: ...\nCONFIDENCE: 0.8\n---\n"
@@ -4295,7 +4304,9 @@ def current_run_state(agent: Any) -> str:
     ledger as it stands at that turn: a claim citing an entry the agent filed
     is never told the ledger ends before it. An agent briefed without the
     state (``run_state_source``), or with no entry of its own yet, reads the
-    block it was briefed with.
+    block it was briefed with. The line on the program's own functions counts
+    what the job's other agents have listed up to now as well, as the question
+    about unread code does (``BaseAnalyst._listings_now``).
 
     An agent holding a tool of the request kind reads the job's detonations
     as they stand at that turn too (:func:`_with_detonations`).
@@ -4348,6 +4359,14 @@ def _with_detonations(agent: Any, body: str) -> str:
     return f"{body}\n{line}" if body else line
 
 
+def _filed_since(agent: Any) -> list[Any]:
+    """The entries ``agent`` filed since it was briefed: its finished calls', its running loop's."""
+    return [
+        *(getattr(agent, "_evidence_entries", None) or ()),
+        *(getattr(agent, "_live_map_entries", None) or ()),
+    ]
+
+
 def _ledger_run_state(agent: Any) -> str:
     """:func:`current_run_state`'s ledger lines: the block briefed, with the agent's own entries."""
     body = str(getattr(agent, "run_state_block", "") or "")
@@ -4355,25 +4374,26 @@ def _ledger_run_state(agent: Any) -> str:
     if not body or not isinstance(source, Mapping):
         return body
     try:
-        own = [
-            *(getattr(agent, "_evidence_entries", None) or ()),
-            *(getattr(agent, "_live_map_entries", None) or ()),
-        ]
-        if not own:
-            return body
         rows = list(source.get("evidence_ledger") or [])
         held = {_row_id(row) for row in rows}
         added: list[Any] = []
-        for entry in own:
+        for entry in _filed_since(agent):
             entry_id = _row_id(entry)
             if entry_id and entry_id not in held:
                 held.add(entry_id)
                 added.append(entry)
-        if not added:
+        listings = [e for e in BaseAnalyst._listings_now(agent) if _row_id(e) not in held]
+        if not added and not listings:
             return body
+        from malspark.agents.own_code import own_code_line, own_code_of_ledger
         from malspark.pipeline.run_state import render_run_state
 
-        return render_run_state({**source, "evidence_ledger": [*rows, *added]}) or body
+        if not added and own_code_line(own_code_of_ledger(rows)) == own_code_line(
+            own_code_of_ledger([*rows, *listings])
+        ):
+            return body
+        state = {**source, "evidence_ledger": [*rows, *added]}
+        return render_run_state(state, listings=listings) or body
     except Exception:  # noqa: BLE001 — the block the agent was briefed with still holds
         return body
 
@@ -4418,17 +4438,29 @@ PACK_SUMMARY_NOTE = (
 )
 
 
-def _cited_by(answer: Any) -> list[str]:
-    """The entry ids ``answer``'s claims and findings cite, in order."""
-    return [
-        entry_id
-        for item in [*answer.claims, *(answer.findings or [])]
-        for entry_id in retry_drop_cited(item)
-    ]
+def _cited_by(items: Iterable[Any]) -> list[str]:
+    """The entry ids the claims and findings ``items`` cite, in order."""
+    return [entry_id for item in items for entry_id in retry_drop_cited(item)]
+
+
+def _index_tool(agent: Any) -> str:
+    """The name of the tool ``agent`` holds that serves a function index, by its kind, or ``""``."""
+    from malspark.agents.own_question import declared_kind
+    from malspark.analysis.program_map import INDEX_KIND
+
+    held = (
+        tool for tool in getattr(agent, "tools", None) or () if declared_kind(tool) == INDEX_KIND
+    )
+    return str(getattr(next(held, None), "name", "") or "")
 
 
 def cited_entry_texts(
-    agent: Any, cited: Sequence[str], messages: Sequence[Any], *, summary_lines: bool = True
+    agent: Any,
+    cited: Sequence[str],
+    messages: Sequence[Any],
+    *,
+    said: Sequence[Any] = (),
+    summary_lines: bool = True,
 ) -> dict[str, str]:
     """The cited entries a turn after the loop does not hold, each as the agent had it in view, by id.
 
@@ -4443,8 +4475,11 @@ def cited_entry_texts(
     the conversation opening with its bracketed id) is named with a note
     that the line is in its brief and the whole entry in the ledger: that
     line is what its claims were written from, and the conversation already
-    carries it. Any other entry is shown whole. Keyed by id in the order
-    first cited. Never raises: an unreadable ledger shows nothing.
+    carries it. Any other entry is shown whole, but for the pack's function
+    index: that is shown by the rows of the functions named in ``said``, the
+    claims, findings or lines of the turn that cite it, and never whole
+    (``pipeline.index_shown``). Keyed by id in the order first cited. Never
+    raises: an unreadable ledger shows nothing.
 
     ``summary_lines=False`` is a turn for a reader that wrote no claim from such
     a line (a debate's revision or mediation): a pack entry whose summary
@@ -4453,6 +4488,7 @@ def cited_entry_texts(
     """
     from malspark.agents.judge_agent import NO_ENTRY_TEXT, PARTIAL_ENTRY_MARK, question_evidence
     from malspark.agents.tool_fence import fenced
+    from malspark.pipeline.index_shown import SHOWN_BY_ROWS_MARK, indexes_shown
     from malspark.pipeline.run_state import RUN_STATE_BEGIN, RUN_STATE_END
 
     wanted = list(dict.fromkeys(str(entry_id).lower() for entry_id in cited if entry_id))
@@ -4490,6 +4526,15 @@ def cited_entry_texts(
             found = re.match(rf"\s*\[({ENTRY_ID_RE.pattern})\]", line, re.IGNORECASE)
             if found:
                 summaries.setdefault(found.group(1).lower(), line.strip())
+        by_rows = indexes_shown(
+            rows,
+            [i for i in wanted if i in ledger and (i in touched or i not in summaries)],
+            lambda entry_id: ledger[entry_id].text,
+            said,
+            tool=_index_tool(agent),
+        )
+        for entry_id, rows_shown in by_rows.items():
+            ledger[entry_id] = ledger[entry_id]._replace(text=rows_shown, by_rows=True)
     except Exception:  # noqa: BLE001 — no ledger read is the question as it was
         return {}
     texts: dict[str, str] = {}
@@ -4509,7 +4554,8 @@ def cited_entry_texts(
         held = body in conversation or (view and view in conversation)
         if body and not shown.partial and not shown.lowered and held:
             continue
-        mark = f" ({PARTIAL_ENTRY_MARK})" if shown.partial else ""
+        marks = ((PARTIAL_ENTRY_MARK, shown.partial), (SHOWN_BY_ROWS_MARK, shown.by_rows))
+        mark = "".join(f" ({said_of})" for said_of, on in marks if on)
         tool = f" {shown.tool}" if shown.tool else ""
         texts[entry_id] = f"[{entry_id}]{tool}{mark}:\n{view or NO_ENTRY_TEXT}"
     return texts
@@ -6219,6 +6265,23 @@ class BudgetMeter:
             rows, sizer=self._answer_sizer(), spill=getattr(self, "evidence_spill", None)
         )
 
+    def _calls_of_the_run(self) -> list[LedgerEntry]:
+        """The calls the job's ledger held when this agent was briefed, its earlier stages' ones.
+
+        Another agent may have opened a file on a server this one calls.
+        """
+        source = getattr(self, "run_state_source", None)
+        ledger = source.get("evidence_ledger") if isinstance(source, Mapping) else None
+        found = []
+        for row in ledger or ():
+            try:
+                found.append(
+                    row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+                )
+            except ValueError:
+                continue
+        return found
+
     def _read_again_over(
         self, recorder: Any
     ) -> tuple[Callable[[str], str | None], Callable[[str], Any], str]:
@@ -6320,6 +6383,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         self.pack_function_artefacts: Any = None
         # The pack's own entries, which a claim may cite beside the agent's.
         self.pack_entries: list[Any] = []
+        # The map of the pack's function index (``analysis.program_map``).
+        self._program_map = ProgramMapReader()
         # Bytes of tool output this agent has already kept. The budget is the
         # agent's, not the loop's: a chunked analysis re-enters the loop once
         # per chunk and would otherwise be handed the whole budget again on
@@ -6757,7 +6822,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         return list(mcp_refs_for(container.config, self.name))
 
     def _definition_sandbox_tools(self) -> list[Any]:
-        """The job's sandbox-report tools, when this definition asks for them.
+        """The job's sandbox-report tools, when this definition asks for them or needs them.
+
+        It needs them where its input is the sandbox report in short form
+        (``composition.holds_sandbox_tools``).
 
         ``ToolRef(kind="sandbox")`` is the one in-process tool source, so there
         is nothing to open and nothing that can hang — the report is already on
@@ -6768,19 +6836,10 @@ class BaseAnalyst(BudgetMeter, ABC):
         container = getattr(self, "_container", None)
         if container is None:
             return []
+        from malspark.agents.composition import _sandbox_tools
+
         definition = container.config.agents.definitions.get(self.name)
-        if definition is None or not any(ref.kind == "sandbox" for ref in definition.tools):
-            return []
-        from malspark.agents.composition import active_profile
-
-        if active_profile(container.config).exclude_sandbox_tools:
-            return []
-        from malspark.agents.prompt_fragments import SANDBOX_FAMILY, stamp_source
-        from malspark.providers.sandbox_tools import sandbox_tools
-
-        return stamp_source(
-            sandbox_tools(container, agent=self.name), SANDBOX_FAMILY, declared="sandbox"
-        )
+        return _sandbox_tools(container, definition, self.name)
 
     def _sandbox_items_tool(self) -> list[Any]:
         """The ``sandbox_items`` tool alone, for an analyst that reads the sandbox's evidence.
@@ -6990,11 +7049,20 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if states_why(why):
                     BaseAnalyst._state_callees_not_run(self, why, job)
                 return None
+            running = BaseAnalyst._others_listings(self)
+            # The run state of the request that asks reads the same listings.
+            self._listings_asked_with = (
+                getattr(self, "run_state_source", None),
+                {_row_id(entry) for entry in _filed_since(self)},
+                running,
+            )
             found = callees_to_read(
                 isr.claims,
                 entries(),
                 list(getattr(self, "pack_entries", None) or ()),
                 definition=definition,
+                job=BaseAnalyst._others_code_entries(self, running),
+                put_to_others=BaseAnalyst._callees_put_to_others(self, job),
             )
         except Exception as exc:  # noqa: BLE001 — a fact left out never costs the turn
             self.logger.warning("%s: the unread-callees check could not run (%s).", self.name, exc)
@@ -7007,6 +7075,80 @@ class BaseAnalyst(BudgetMeter, ABC):
                 BaseAnalyst._state_callees_not_run(self, found.not_run, job)
             return None
         return found
+
+    def _other_analysts(self) -> list[Any]:
+        """The job's other analysts, as its container holds them now; none outside a job."""
+        built = getattr(getattr(self, "_container", None), "analysts_built", None)
+        found = built() if callable(built) else None
+        return [a for a in found if a is not self] if isinstance(found, list) else []
+
+    def _others_listings(self) -> list[Any]:
+        """What the job's other analysts read of the code up to now.
+
+        The entries each keeps for its map and its running loop's as they
+        stand, so one of a parallel stage counts what another has read.
+        """
+        from malspark.agents.function_map import keeps_for_the_map
+
+        job = str(getattr(self, "_job_id", None) or "job")
+        rows: list[Any] = []
+        for other in BaseAnalyst._other_analysts(self):
+            # Read as they stand: what another analyst keeps is its own to empty.
+            if getattr(other, "_function_map_job", "") == job:
+                rows.extend(list(getattr(other, "_function_map_rows", None) or ()))
+            rows.extend(list(getattr(other, "_live_map_entries", None) or ()))
+        return [entry for entry in rows if keeps_for_the_map(entry)]
+
+    def _others_code_entries(self, running: Sequence[Any] | None = None) -> list[Any]:
+        """What the job's other agents read of the code up to now, once per entry.
+
+        ``running`` (:meth:`_others_listings`, read now when not given), then
+        the run's ledger this analyst was briefed with (an earlier stage's, or
+        one a resumed run stored).
+        """
+        from malspark.agents.function_map import keeps_for_the_map
+
+        rows = list(BaseAnalyst._others_listings(self) if running is None else running)
+        source = getattr(self, "run_state_source", None)
+        for row in (source.get("evidence_ledger") if isinstance(source, Mapping) else None) or ():
+            with contextlib.suppress(ValidationError):
+                rows.append(
+                    row if isinstance(row, LedgerEntry) else LedgerEntry.model_validate(row)
+                )
+        held: dict[str, Any] = {}
+        for entry in rows:
+            if keeps_for_the_map(entry):
+                held.setdefault(str(entry.id), entry)
+        return list(held.values())
+
+    def _listings_now(self) -> list[Any]:
+        """The job's code listings the ledger of the run state may not hold yet.
+
+        This agent's own kept ones and the other analysts'. After the question
+        about unread code, and until this agent files an entry of its own, the
+        others' are the ones the question was put with: a listing filed
+        between the two would make one request say two things.
+        """
+        job = str(getattr(self, "_job_id", None) or "job")
+        kept = getattr(self, "_function_map_job", "") == job
+        own = list(getattr(self, "_function_map_rows", None) or ()) if kept else []
+        asked = getattr(self, "_listings_asked_with", None)
+        if asked is not None:
+            source, filed, running = asked
+            if source is getattr(self, "run_state_source", None) and filed == {
+                _row_id(entry) for entry in _filed_since(self)
+            }:
+                return [*own, *running]
+        return [*own, *BaseAnalyst._others_listings(self)]
+
+    def _callees_put_to_others(self, job: str) -> frozenset[int]:
+        """The functions the job's other analysts were asked about with a reason already."""
+        return frozenset(
+            address
+            for other in BaseAnalyst._other_analysts(self)
+            if getattr(other, "_callees_asked_job", None) == job
+            for address in getattr(other, "_callees_put", None) or ()
+        )
 
     def _callees_without_tools(self, tooled: bool) -> str:
         """Why the turn being asked cannot carry the tools to read a function with, or ``""``.
@@ -7527,10 +7669,31 @@ class BaseAnalyst(BudgetMeter, ABC):
         )
         from malspark.agents.image_range import ImageRangeReader
         from malspark.agents.import_names import ImportTableReader
+        from malspark.agents.listing_notes import ListingNotes
 
         # Read again only when the run's entries grew (``ImageRangeReader``).
         image_range = ImageRangeReader()
         import_table = ImportTableReader()
+        # What the pack's function index states at the addresses a code listing
+        # names, and of what a call asked for and did not find: the map is read
+        # once for the job, what was said is held for this loop.
+        listings = ListingNotes(
+            lambda: self._program_map(self._job_key(), list(self.pack_entries or ())),
+            lambda: [
+                *(self.pack_entries or ()),
+                *(getattr(self, "_evidence_entries", None) or ()),
+                *recorder.entries,
+            ],
+            lambda: clearing.cleared if clearing is not None else 0,
+            # The sample's own names on each server, which no search is for.
+            lambda: {
+                said
+                for path in (getattr(self, "sample_path_choices", None) or {}).values()
+                if isinstance(path, str)
+                for said in (path, path.replace("\\", "/").rsplit("/", 1)[-1])
+            },
+            self._calls_of_the_run,
+        )
 
         # An agent built outside a container has no counter attached, and one
         # per loop would issue ``ev_0001`` twice to the same buffer. It keeps
@@ -7668,6 +7831,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 entry,
                 text,
             ),
+            listings=listings,
         )
         # Sent with every request of this loop, so counted with its conversation.
         self._tool_definition_chars = tool_definition_chars(recorded)
@@ -7696,12 +7860,21 @@ class BaseAnalyst(BudgetMeter, ABC):
         # own are, each filed as a repeat of the entry it reads.
         answer_of, copy_of, holds = self._read_again_over(recorder)
         read_tool = record_tools(
-            [read_evidence_tool(answer_of, self._answer_sizer(), copy_of, holds=holds)],
+            [
+                read_evidence_tool(
+                    answer_of,
+                    self._answer_sizer(),
+                    copy_of,
+                    holds=holds,
+                    by_rows=index_reader(recorder.outside, _index_tool(self)),
+                )
+            ],
             recorder,
             repeats,
             repairs,
             self._context_budget(),
             on_question=self._count_question,
+            listings=listings,
         )[0]
         graph: dict[str, Any] = {}
         # The meter's last tick, one for the loop however often its graph is built.
@@ -9618,6 +9791,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         rebuilt: str,
         base: KeptConversation,
         over_base: str,
+        *,
+        items: Sequence[Any] = (),
     ) -> bool:
         """Whether a question over ``base`` shows every entry body the rebuilt question shows.
 
@@ -9632,9 +9807,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         body counts for nothing; an entry the rebuilt conversation holds that
         the loop's conversation does not hold as written needs its view in
         either. A continued question never shows the model less than the
-        rebuilt one.
+        rebuilt one. ``items`` are the claims and findings that cite them.
         """
-        shown = cited_entry_texts(self, cited, messages)
+        shown = cited_entry_texts(self, cited, messages, said=items)
         held = "\n".join(
             content if isinstance(content, str) else answer_text(content)
             for content in (getattr(m, "content", "") for m in base.messages)
@@ -9659,9 +9834,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         # shows nothing of it, that the loop's conversation does not hold as
         # written: its fenced view must stand in the loop's conversation or
         # in the continued question.
-        unheld = cited_entry_texts(self, cited, list(base.messages))
+        unheld = cited_entry_texts(self, cited, list(base.messages), said=items)
         rest = [entry_id for entry_id in unheld if entry_id not in shown]
-        for text in cited_entry_texts(self, rest, []).values():
+        for text in cited_entry_texts(self, rest, [], said=items).values():
             _head, said, view = text.rstrip().partition(":\n")
             if said and view not in over_base and view not in held:
                 return False
@@ -10974,7 +11149,7 @@ class BaseAnalyst(BudgetMeter, ABC):
         Only the stage answer comes here, an answer salvaged inside the loop
         included: not a revision, a delegated ask, an answer salvaged after the
         loop failed or a chunk's cut turn. The analyst may be put one more
-        question about its own open questions (:meth:`_own_question_turn`);
+        question about a further detonation (:meth:`_own_question_turn`);
         whatever that turn does or raises, ``checked`` is returned as it was
         given. Only the job's cancellation propagates.
         """
@@ -10989,8 +11164,46 @@ class BaseAnalyst(BudgetMeter, ABC):
             )
         return checked
 
-    def _own_question_turn(self, checked: AgentISR, evidence: str) -> None:
-        """Put the analyst one question about its own open questions, where the platform's facts hold.
+    def ask_after_the_others(self, checked: AgentISR, evidence: str, launch: Any) -> None:
+        """Put the question about the job's launch once more, when the other agents have answered.
+
+        ``launch`` is the opening that holds (``own_question.LaunchOpening``),
+        with the entries their claims naming the file's options cite. The
+        stage's loop is over and its records are handed over, so the turn has
+        a loop's own time and steps, and its outcome stands on a row of its
+        own, whatever it is. ``checked`` is the answer in force and stays it.
+        """
+        from malspark.agents import own_question as oq
+        from malspark.pipeline.events import describe_exception
+
+        with lock_for(self):
+            if getattr(self, "_own_question_again_job", None) == str(
+                getattr(self, "_job_id", None) or "job"
+            ):
+                return
+            self._last_loop_deadline = None
+            self._last_loop_steps_known = False
+            self._note_budget(oq.again_row(str(self.name)))
+            sent_before = getattr(self, "_last_request_sent", None)
+            try:
+                BaseAnalyst._own_question_turn(self, checked, evidence, launch)  # type: ignore[arg-type]
+            except Exception as exc:  # noqa: BLE001 — the answer in force stands
+                asked = getattr(self, "_last_request_sent", None) != sent_before
+                row = oq.not_put_again(
+                    self._container, self, str(self.name), launch, describe_exception(exc)
+                )[oq.OWN_QUESTION_RECORD]
+                if asked:
+                    row |= {"asked": True, "outcome": oq.outcome_words((), describe_exception(exc))}
+                BaseAnalyst._note_on_last_loop(self, oq.OWN_QUESTION_RECORD, row)  # type: ignore[arg-type]
+                self.logger.warning(
+                    "%s: the %s failed (%s); the answer stands.",
+                    self.name,
+                    OWN_QUESTION_CALL,
+                    describe_exception_for_log(exc),
+                )
+
+    def _own_question_turn(self, checked: AgentISR, evidence: str, again: Any = None) -> None:
+        """Put the analyst one question about a further detonation, where the platform's facts hold.
 
         The facts and the words are :mod:`agents.own_question`'s. Asked once
         per agent and job, after the validation turn settled ``checked``, over
@@ -11000,7 +11213,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         parsed: the findings and open-question buffers are as they were before
         it, and ``checked`` is the answer in force whatever it says. Returns
         nothing and raises nothing but the job's cancellation; any other
-        failure is recorded on the loop's record, and the answer stands.
+        failure is recorded on the loop's record, and the answer stands. With
+        ``again``, the opening as it was read, it is the question about the
+        launch put once more (:meth:`ask_after_the_others`), once per job of its own.
         """
         from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
@@ -11016,16 +11231,42 @@ class BaseAnalyst(BudgetMeter, ABC):
 
         container = getattr(self, "_container", None)
         job = str(getattr(self, "_job_id", None) or "job")
-        if container is None or getattr(self, "_own_question_asked_job", None) == job:
+        asked_mark = "_own_question_again_job" if again else "_own_question_asked_job"
+        if container is None or getattr(self, asked_mark, None) == job:
             return
-        marked = oq.marked_questions(
-            [*checked.open_questions, *(getattr(self, "_open_questions_buffer", None) or ())]
+        marked = (
+            []
+            if again
+            else oq.marked_questions(
+                [*checked.open_questions, *(getattr(self, "_open_questions_buffer", None) or ())]
+            )
         )
-        held = oq.tools_serving(getattr(self, "tools", None) or (), marked) if marked else []
+        tools = list(getattr(self, "tools", None) or ())
+        held = oq.tools_serving(tools, marked) if marked else []
         if not held or oq.requests_of(container, str(self.name)):
-            return
+            marked, held = [], []
         if not checked.claims and not checked.unparsed_answer:
             return
+        try:
+            launch = again or oq.launch_opening(
+                container,
+                str(self.name),
+                tools,
+                getattr(self, "pack_entries", None) or (),
+                getattr(self, "run_state_source", None),
+            )
+        except Exception as exc:  # noqa: BLE001 — its own open questions are asked all the same
+            launch = None
+            self.logger.warning(
+                "%s: whether the job's launch opens the %s could not be read (%s).",
+                self.name,
+                oq.OWN_QUESTION_CALL,
+                describe_exception_for_log(exc),
+            )
+        if not held and launch is None:
+            return
+        held = held or oq.request_tools(tools)
+        option_count = len(launch.texts.texts) if launch is not None else 0
         names = [str(getattr(tool, "name", "")) for tool in held]
         left = detonations_left(container)
 
@@ -11041,6 +11282,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                     tools=names,
                     left=left,
                     outcome=oq.NOT_ASKED.format(why=why),
+                    option_texts=option_count,
                 )
             )
 
@@ -11066,12 +11308,17 @@ class BaseAnalyst(BudgetMeter, ABC):
             _not_asked(oq.TIME_SHORT.format(left=max(0.0, seconds), needs=needs))
             return
 
+        limits = limits_sentence(container)
         question = oq.question_text(
             marked,
             names,
             left,
-            limits_sentence(container),
+            limits,
             run_state_lists=bool(detonations_line(container)),
+            launch=launch,
+            limits_described=any(
+                limits in str(getattr(tool, "description", "") or "") for tool in held
+            ),
         )
         # Nothing of the reply enters the answer: what the buffers and the
         # answer-cut notes held before it is what they hold after it.
@@ -11138,7 +11385,9 @@ class BaseAnalyst(BudgetMeter, ABC):
             self._last_answer_cut = cut
             self._last_answer_ended = ended
         asked = getattr(self, "_last_request_sent", None) != sent_before
-        if asked:
+        if asked and again:
+            self._own_question_again_job = job
+        elif asked:
             self._own_question_asked_job = job
         filed = [
             r
@@ -11159,6 +11408,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 requests=[r.name for r in filed],
                 calls=max(0, calls),
                 reply=str(reply or ""),
+                option_texts=option_count,
             )
         )
 
@@ -11397,7 +11647,12 @@ class BaseAnalyst(BudgetMeter, ABC):
             if not callees_asked_here:
                 return []
             pack = list(getattr(self, "pack_entries", None) or ())
-            record, answered = callees_asked_record(callees_asked_here[0], _code_entries(), pack)
+            record, answered = callees_asked_record(
+                callees_asked_here[0],
+                _code_entries(),
+                pack,
+                job=BaseAnalyst._others_code_entries(self),  # type: ignore[arg-type]
+            )
             if record:
                 BaseAnalyst._note_on_last_loop(  # type: ignore[arg-type]
                     self, "callees_question", record
@@ -11927,11 +12182,12 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
                     self,
-                    _cited_by(isr),
+                    _cited_by(items := [*isr.claims, *(isr.findings or [])]),
                     messages,
                     str(turns[-1].content),
                     base,
                     feedback_text(measured_now, closing=held, cards=cards),
+                    items=items,
                 ):
                     bare_turns = [
                         *turns[:-1],
@@ -12189,7 +12445,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                 # Continued only where it shows every entry the rebuilt
                 # question shows (:meth:`_shows_what_the_rebuilt_shows`).
                 if BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
-                    self, _cited_by(first_answer), messages, rebuilt_closing, base, over_base
+                    self,
+                    _cited_by(items := [*first_answer.claims, *(first_answer.findings or [])]),
+                    messages,
+                    rebuilt_closing,
+                    base,
+                    over_base,
+                    items=items,
                 ):
                     continued = BaseAnalyst._continued_question(  # type: ignore[arg-type]
                         self,
@@ -12532,6 +12794,9 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if callees_to_ask is not None and any(
                     v.code == UNREAD_CALLEES_CODE for v in violations
                 ):
+                    self._callees_put = tuple(
+                        c.address for c in callees_to_ask.ranked[:CALLEES_SHOWN]
+                    )
                     self._callees_asked_job = job
                     callees_asked_here.append(callees_to_ask)
                 shown.extend(violations)
@@ -13129,12 +13394,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         Nothing is cut. Linear in the entries. ``quiet`` logs nothing: a fit
         for a question that may not be sent so.
         """
-        cited = [
-            entry_id
-            for item in [*isr.claims, *(isr.findings or [])]
-            for entry_id in retry_drop_cited(item)
-        ]
-        entries = cited_entry_texts(self, cited, messages)
+        items = [*isr.claims, *(isr.findings or [])]
+        entries = cited_entry_texts(self, _cited_by(items), messages, said=items)
         if not entries:
             return closing
 
@@ -13304,8 +13565,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         if tools:
             question = functools.partial(question, tools=True)
         labelled = drops.labelled()
-        cited = [entry_id for _l, _k, item, _m in labelled for entry_id in retry_drop_cited(item)]
-        entries = cited_entry_texts(self, cited, messages)
+        dropped = [item for _label, _kind, item, _missing in labelled]
+        cited = _cited_by(dropped)
+        entries = cited_entry_texts(self, cited, messages, said=dropped)
         # Whether the question is asked over the loop's own conversation
         # (:meth:`_continued_question`) is decided once, for every part
         # together: the items are cut into parts beside that conversation's
@@ -13342,7 +13604,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 self,
                 drops,
                 question,
-                cited_entry_texts(self, cited, list(base.messages)),
+                cited_entry_texts(self, cited, list(base.messages), said=dropped),
                 answer,
                 list(base.messages),
             )
@@ -13357,7 +13619,13 @@ class BaseAnalyst(BudgetMeter, ABC):
                     for text in texts
                 )
                 and BaseAnalyst._shows_what_the_rebuilt_shows(  # type: ignore[arg-type]
-                    self, cited, messages, "\n".join(_texts(rebuilt_in)), base, "\n".join(texts)
+                    self,
+                    cited,
+                    messages,
+                    "\n".join(_texts(rebuilt_in)),
+                    base,
+                    "\n".join(texts),
+                    items=dropped,
                 )
             ):
                 asked_in, continuing = base_in, True

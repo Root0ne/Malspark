@@ -63,6 +63,33 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   regions under "Memory regions dumped", with the process each was dumped from.
   The payloads and dropped files list the files alone. Where the sandbox's report settles it, a row says
   whether its process is in the sample's process tree or outside it.
+* **What a further detonation ran is printed.** Where the report holds further
+  detonations, §6 of the evidence bundle and of the single-file report prints
+  each one's processes by image (the sample's process tree first, then the
+  others) with every different command line and how often it was recorded, and
+  the files, registry entries, mutexes and digests its signatures name with the
+  processes. More than eight lines that differ only in numbers or paths are one
+  line with two of them and a count; lines that differ in a switch or a name
+  are never joined, and nor are quoted programs followed by words. A sandbox can
+  run the file in several tasks and pass the launch arguments in some of them
+  only: the processes stand under "Launched with" for the tasks the record says
+  ran with the arguments (`launch_by_task`), under "Requested with" where it
+  does not say, and apart for the tasks that ran without them. The analyst
+  report's functionality section prints one line per kind of command of the
+  sample's process tree for the first of these groups, at most 60 over all
+  further detonations, counts the other tasks in a sentence, and links to the
+  bundle. A command that the line of the command that started it names whole is
+  left out of that table and counted under it
+  (`reporting.further_detonations`, `renderers/detonation_parts.py`). Every
+  bound says how much it left out and which entries hold it. Techniques,
+  indicators and rules do not read this printing.
+* **The program's own functions have a table.** Where the function index states
+  which functions the file's own function table places in the program's own
+  code, §7 of the bundle lists them (`own_functions`: address, name, size, how
+  many functions and names each calls, its texts quoted) and the tables of texts
+  they refer to, and says first that this is the program's code and not a record
+  of what ran. The analyst report gives their number in one sentence. An index that
+  states none prints nothing.
 * **A degraded run's first screen is one sentence.** The header builds it from
   the stage and agent records — the failed-analyst list, each analyst's
   recorded skip reason or no-data flag, its claim count — and the sandbox's
@@ -1277,7 +1304,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a rule kind): the matched rules a kept finding or the body names in a sentence
   that denies nothing, and those that assert a published technique, by name; the
   others as a count. The table of the rule hits in the evidence bundle holds
-  every row (`reporting.rule_matches_said`).
+  every row (`reporting.rule_matches_said`), and where a claim in force doubts or
+  denies a rule's match, a "Doubted or denied by" column names the claim, with
+  the places its denial names where they are not all of the rule's
+  (`denied_rule_matches`).
 * **A technique only a rule match stands behind says so.** A published
   technique a deterministic rule asserted and no analyst claimed is marked in
   the ATT&CK table: "rule match only (yara `rule`, N string(s)), no analyst
@@ -1424,7 +1454,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   number — a number first in its
   part is read alone, in decimal or hex, and one shorter than three characters
   holds nothing; a cell of one span and an identifier
-  row are read whole; rows citing the same entries are one question, which
+  row are read whole, and, where no cited entry holds it so, value by value where it
+  joins several with a comma, a slash or a word such as "and" or "with", each a literal
+  of its own (`validation.joined_values`); rows citing the same entries are one question, which
   says of each row's value, or of each span no cited entry holds whole or
   inside a longer run from twelve characters on, what was
   searched and what a cited entry holds — not found as a whole value, read as
@@ -1437,11 +1469,15 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   never read alone — never that a span is in none of the cited entries, and, for a path, the whole leading part
   of at least two components a cited entry holds, where every string of that
   sentence prints as it is; a kept row is marked beside its evidence, and a row
-  whose finding was never asked says so),
+  whose finding was never asked says so; the analyst report leaves a kept row to the
+  bundle, but prints one a cited entry holds another value of, with those none holds
+  named beside it; a number alone, an algorithm's name of a few capitals and a size, and a
+  value too common to tell count as no such value),
   `report.value_inside_a_longer_token` (a cited entry holds the value's text, or
   that of each span no entry holds whole, only with letters or digits running
   on at an end, outside a recorded field and with no space at the other end, which
-  a command line writes; the text is at least the keep check's quote floor long and cuts
+  a command line writes; the text is at least the keep check's quote floor long, or one of several values of
+  the row that long together, each among the strings one entry joins, and cuts
   no number — a digit against a digit, or a value of hexadecimal digits against
   a hexadecimal digit. A program that stores its strings one behind the other
   without a gap writes no end of a value; the code passes its length, and the
@@ -1511,7 +1547,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   encryption section. A zero count is not shown and asks nothing. The technique
   ids a rule's author tagged a matched rule with stand under a heading of their
   own (`TAGGED BY RULES`), each with what the run decided of it, and not among
-  the parsers' facts. A prose section is written only where the run has
+  the parsers' facts; only those a claim or a finding in force names, by its own id, its parent's
+  or a part's, or the run stands by, are shown. A prose section is written only where the run has
   something of its subject to say (`evidence_bundles.opens_section`): a claim
   that asserts something of it (a part its negation does not reach counts for
   itself), a

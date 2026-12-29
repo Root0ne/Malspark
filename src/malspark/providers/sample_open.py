@@ -37,8 +37,9 @@ import hashlib
 import itertools
 import json
 import posixpath
+import re
 import threading
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlsplit
@@ -73,6 +74,9 @@ __all__ = [
     "server_note_key",
     "wrap_open_tool",
 ]
+
+# A digest a file is named by: MD5, SHA-1 or SHA-256, in lower case.
+_DIGEST = re.compile(r"[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}")
 
 # How much of a server's own words a refusal handed on carries, each.
 SAID_LIMIT = 500
@@ -127,7 +131,65 @@ class SampleNotes:
         # opened or selected last (the job's own current program).
         self._owned: dict[str, set[str]] = {}
         self._current: dict[str, str] = {}
+        # What the job's own sample is called (``name_the_sample``).
+        self._sample_names: frozenset[str] = frozenset()
+        self._sample_digests: Callable[[], Iterable[str]] | None = None
+        self._job_part = ""
         self._guard = threading.Lock()
+
+    def name_the_sample(
+        self,
+        names: Iterable[str | None],
+        *,
+        job: str = "",
+        digests: Callable[[], Iterable[str]] | None = None,
+    ) -> None:
+        """Note what the job's own sample is called apart from a server's name for it.
+
+        ``names`` are its SHA-256 and the name it was submitted under, ``job``
+        the job's id, which the platform's copy of a sample carries in its
+        name, and ``digests`` reads its other digests, asked only when a call
+        gives something shaped like one.
+        """
+        with self._guard:
+            self._sample_names = frozenset(str(n) for n in names if n)
+            self._job_part = f".{job}" if job else ""
+            self._sample_digests = digests
+
+    def program_of_the_sample(self, server: str, given: Any, held: str | None) -> str | None:
+        """The program this job opened from its sample, where ``given`` names that sample.
+
+        By a whole name every agent knows it by: a digest of it (in any
+        case), the name it was submitted under, the platform's copy (``held``)
+        by its path or name, and that name or the program's without the job's
+        own part. ``None`` for any other name, and while the job has not
+        opened its sample on ``server``.
+        """
+        if not isinstance(given, str) or not given or not held:
+            return None
+        with self._guard:
+            program = next(
+                (
+                    o.name
+                    for (at, path, _), o in self._opened.items()
+                    if (at, path) == (server, held)
+                ),
+                None,
+            )
+            names, digests, job = self._sample_names, self._sample_digests, self._job_part
+        if program is None:
+            return None
+        copies = {posixpath.basename(held), posixpath.basename(program)}
+        if job:
+            copies |= {name.replace(job, "", 1) for name in copies}
+        if given == held or given in names or given in copies:
+            return program
+        digest = given.lower()
+        if _DIGEST.fullmatch(digest) is None:
+            return None
+        if digest in {name.lower() for name in names}:
+            return program
+        return program if digests is not None and digest in set(digests()) else None
 
     def make_current(self, server: str, name: str | None) -> None:
         """Note ``name`` as the program this job opened or selected last on ``server``."""
@@ -923,7 +985,10 @@ def pin_program_argument(
       carries must name a program this job opened there, and one the tool's
       schema takes that the call leaves out is given the program the job
       opened or selected last (``SampleNotes.current``); a call before the
-      job opened anything is refused;
+      job opened anything is refused. One that names the job's own sample by
+      another of its names (``SampleNotes.program_of_the_sample``) is sent
+      with the program the job opened from it, whichever other job holds the
+      same file, and the call's entry says so;
     * every declared path argument (:func:`open_path_arguments`) a call
       carries must be the job's own copy of the sample (``held_path``);
     * a tool whose schema takes none of these, or whose schema cannot be
@@ -942,6 +1007,7 @@ def pin_program_argument(
     ``tools`` come back as they were; a shared, declared server with no note
     store (``notes``) has every tool withheld.
     """
+    from malspark.agents.null_arguments import OWN_SAMPLE, note_repair
     from malspark.agents.server_names import ServerNamedTool, to_server_names
 
     if not shared or not declared(spec):
@@ -995,6 +1061,15 @@ def pin_program_argument(
                 given = kwargs.get(argument)
                 if given not in (None, ""):
                     if not ledger.owns(server, given):
+                        held = held_path() if held_path is not None else None
+                        # On a thread: a digest may be read off the file.
+                        meant = await asyncio.to_thread(
+                            ledger.program_of_the_sample, server, given, held
+                        )
+                        if meant is not None:
+                            sent[argument] = meant
+                            note_repair(argument, given, meant, OWN_SAMPLE)
+                            continue
                         return _program_refusal(
                             FOREIGN_PROGRAM,
                             f"{argument}={given!r} is not a program this job opened on "

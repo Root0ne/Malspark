@@ -113,6 +113,15 @@ class FailedCall:
 
 
 @dataclass(frozen=True)
+class StepNotRun:
+    """A step the run made no call for: its entry, its tool and the reason the entry gives."""
+
+    entry: str
+    tool: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class NotRun:
     """A tool the run could not offer, and why."""
 
@@ -137,6 +146,8 @@ class LimitationFacts:
     """Everything the limitations paragraph is held to."""
 
     failed: tuple[FailedCall, ...] = ()
+    # The steps the run made no call for, each with the reason its entry gives.
+    steps_not_run: tuple[StepNotRun, ...] = ()
     not_run: tuple[NotRun, ...] = ()
     withheld: int = 0
     recorded: tuple[str, ...] = ()
@@ -159,6 +170,28 @@ def _error(entry: Any) -> str:
     return str(found).strip() if found else output
 
 
+def steps_not_run(entries: Iterable[Any], redone: Sequence[Redo] | None = None) -> list[StepNotRun]:
+    """Each step the run made no call for, in ledger order, but one a later call of the same
+    question answered (``redone``)."""
+    from malspark.pipeline.triage_pack import NOT_RUN_PREFIX
+    from malspark.schemas.evidence import step_not_run
+
+    entries = list(entries)
+    held = [entry for entry in entries if step_not_run(entry)]
+    if not held:
+        return []
+    answered = {redo.entry_id for redo in (redo_map(entries) if redone is None else redone)}
+    return [
+        StepNotRun(
+            entry=str(entry.id or ""),
+            tool=str(entry.tool or ""),
+            reason=_error(entry).removeprefix(NOT_RUN_PREFIX).strip(),
+        )
+        for entry in held
+        if str(entry.id or "") not in answered
+    ]
+
+
 def failed_calls(
     entries: Iterable[Any],
     answered: Sequence[AnsweredLater],
@@ -167,9 +200,10 @@ def failed_calls(
 ) -> list[FailedCall]:
     """Each call that ran and failed, in ledger order, with the later calls that redid it:
     ``redone``, the redo map the answered facts were read with, read off the entries
-    when not given."""
+    when not given. A step the run made no call for is none (:func:`steps_not_run`)."""
     from malspark.core.undeclared_tools import entry_lists_any_code
     from malspark.reporting.tool_kinds import code_family_kind, kind_of
+    from malspark.schemas.evidence import step_not_run
 
     entries = list(entries)
     redid = {
@@ -182,6 +216,8 @@ def failed_calls(
     out: list[FailedCall] = []
     for entry in entries:
         if getattr(entry, "ok", True) or getattr(entry, "repeated_of", None):
+            continue
+        if step_not_run(entry):
             continue
         entry_id = str(getattr(entry, "id", "") or "")
         asked = tuple(dict.fromkeys(one_spelling(a, bases) for a in asked_addresses(entry)))
@@ -292,6 +328,7 @@ def limitation_facts(
     not_run, withheld, recorded = recorded_reasons(report)
     return LimitationFacts(
         failed=tuple(failed_calls(entries, answered, bases, redone)),
+        steps_not_run=tuple(steps_not_run(entries, redone)),
         not_run=tuple(not_run),
         withheld=withheld,
         recorded=tuple(recorded),

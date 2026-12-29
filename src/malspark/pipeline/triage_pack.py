@@ -99,6 +99,13 @@ why. It runs under the pack's time budget. It is a pass line: among the passes
 with a fact no other line carries it comes in entry order, last, after the
 others, and before the passes with no such fact.
 
+After that, what the sandbox extracted by itself
+(``malspark.analysis.extracted_items``): configurations, contact and server
+addresses, credentials, a note's text, item by item with the ids
+``sandbox_items`` serves them under. Its line has a room of its own, at most a
+quarter of the pack's bound (``_render_beside_extracted``); a report that
+extracted nothing has neither entry nor line.
+
 When the pack does not fit its room, every pass line takes only the room the
 earlier lines leave, a pass with a fact no other line carries first; a pass
 entry with no room is counted in the trailer, which takes only free room or
@@ -129,7 +136,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 from malspark.agents.evidence_recorder import EvidenceRecorder, result_text
-from malspark.analysis import behaviour_code, directed_text, sandbox_sections
+from malspark.analysis import behaviour_code, directed_text, extracted_items, sandbox_sections
 from malspark.analysis.anti_analysis import (
     PASS_FAILED_PREFIX,
     RULE_KIND,
@@ -157,6 +164,7 @@ from malspark.analysis.pcap_summary import (
     unread_said,
     with_capture_of,
 )
+from malspark.analysis.program_map import INDEX_KIND
 from malspark.analysis.technique_ids import technique_ids_in
 from malspark.core import cancellation, platform_sources
 from malspark.core.declared_reading import (
@@ -198,6 +206,7 @@ from malspark.core.reputation import (
 from malspark.core.tool_declarations import PACK, ToolFacts, first, select
 from malspark.llm.context_window import NOTHING_BESIDE, Beside
 from malspark.pipeline.conditions import TriageFacts, pack_state, rule_match_hits
+from malspark.pipeline.index_lines import index_lines
 from malspark.pipeline.sandbox_status import (
     OBSERVED,
     STATUS_TOOL,
@@ -213,7 +222,10 @@ from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     LedgerEntry,
     apply_budget,
+    beside_bytes,
+    keep_part_of,
     read_text,
+    stored_bytes,
 )
 from malspark.schemas.sandbox_document import LINEAGE_KEY, MOVED_KEY
 from malspark.schemas.sandbox_document import place as report_place
@@ -243,6 +255,7 @@ from malspark.tools import (
     upx,
 )
 from malspark.tools.errors import error_parts, normalise_error
+from malspark.tools.index_answer import compacted, kept_within
 from malspark.tools.knowledge import RESOLVED_AT_RUNTIME
 from malspark.tools.readers import SampleReaders, merge_groups_state
 from malspark.tools.strings import URL_MAY_END_EARLIER
@@ -586,7 +599,7 @@ def _cost_the_run(entry: LedgerEntry) -> bool:
     """Whether a pack entry is a failure: a call that broke, or one the run lost unmade."""
     if entry.ok or entry.repeated_of:
         return False
-    return not _was_not_made(entry) or lost_unmade(entry) or _stopped_by_budget(entry)
+    return not _was_not_made(entry) or lost_unmade(entry) or stopped_by_budget(entry)
 
 
 def _answers_the_step(
@@ -951,7 +964,8 @@ NO_SERVER_CALLS = "this run calls no tool server, so {server}'s {tool} was not a
 NO_ARTEFACT_STORE = "it names a file of the job's artefact store, and this run keeps none"
 NO_CAPTURE = "it names the sandbox capture (capture_path), and this job has none"
 NO_SANDBOX_REPORT = "it names the sandbox report (sandbox_report_path), and this job has none"
-FILE_NOT_TAKEN_IN = "the job's {what} could not be taken into the artefact store: {why}"
+NOT_TAKEN_IN = " could not be taken into the artefact store: "
+FILE_NOT_TAKEN_IN = "the job's {what}" + NOT_TAKEN_IN + "{why}"
 NOTHING_TO_READ = "it reads the files {step} writes, and {step} {why}"
 CONDITION_UNMET = "it runs when {step}'s {value} is {wanted}, and {why}"
 NO_STEP_OF_THIS_RUN = "{step} is no step of this run"
@@ -2289,7 +2303,7 @@ class _Pack:
                 rule_sources=joined.rule_sources or None,
             )
             ranges.update(read.get("ranges") or {})
-            return read["answer"]
+            return compacted(read["answer"])
 
         self.record(artefact_index.TOOL, args, call)
         made = self.recorder.entries[held:]
@@ -2433,6 +2447,28 @@ class _Pack:
             ),
         )
 
+    def _sandbox_extracted(self, step: PackStep) -> None:
+        """What the sandbox extracted by itself, once, where its report holds an item of it.
+
+        Last, so every id issued before it keeps its value. Read in memory
+        from the report in hand, in time linear in its size and with a bound of
+        its own, so the pack's time budget does not stop it.
+        """
+        started = time.monotonic()
+        report = observed_report(self.inputs.sandbox_report)
+        try:
+            read = extracted_items.read_extracted(report, self.inputs.sandbox_normalised_by)
+        except Exception as exc:  # noqa: BLE001 — a part that could not be read is an entry
+            failed = exc
+
+            def raised() -> Any:
+                raise failed
+
+            self.record(extracted_items.TOOL, {}, raised, started=started)
+            return
+        if read is not None:
+            self.record(extracted_items.TOOL, {}, lambda: read, started=started)
+
 
 # How a step's peak memory is known.
 MEASURED = "measured"
@@ -2493,6 +2529,7 @@ _BUILTIN_STEPS: dict[str, Callable[[_Pack, PackStep], None]] = {
     sandbox_sections.SECTIONS_TOOL: _Pack._sandbox_sections,
     directed_text.TOOL: _Pack._directed_text,
     behaviour_code.TOOL: _Pack._behaviour_code_links,
+    extracted_items.TOOL: _Pack._sandbox_extracted,
 }
 
 
@@ -2515,13 +2552,61 @@ _EARLY_BUILTINS: dict[
 
 
 def budgeted_entries(entries: list[LedgerEntry]) -> list[LedgerEntry]:
-    """The pack's entries the evidence byte budget charges: all but the section index.
+    """The entries the pack's shared evidence byte budget charges: all but three.
 
-    The index is a few runs and counts whatever the report's size, and an item
-    citation is checked against it, so it is never blanked; it is the pack's
-    last entry, so leaving it out charges every other entry as before.
+    The sandbox report's section index is a few runs and counts whatever the
+    report's size, and an item citation is checked against it, so it is never
+    blanked. What the sandbox extracted is bounded by its own reading
+    (``extracted_items``) and is what the report prints a note and a
+    configuration from. The function index, by its declared kind, is held to a
+    budget of its own (:func:`hold_to_budget`). None of them displaces another
+    entry.
     """
-    return [entry for entry in entries if renderer_of(entry) != "sandbox_sections"]
+    beside = ("sandbox_sections", extracted_items.RENDERER)
+    return [
+        entry
+        for entry in entries
+        if renderer_of(entry) not in beside and kind_of(entry) != INDEX_KIND
+    ]
+
+
+# How many evidence byte budgets a function index may take for itself. It states every
+# call from both ends and every text by its function, which for a program of a few
+# thousand functions is more than one budget.
+INDEX_BUDGETS = 2
+
+
+def hold_to_budget(entries: list[LedgerEntry], budget: int) -> int:
+    """Hold the pack's entries to the evidence byte budget; how many lost their output.
+
+    Every place that stores the pack's entries calls this one. The shared
+    budget is charged as ``budgeted_entries`` says. A function index has
+    ``INDEX_BUDGETS`` times that for itself: one that is larger keeps the part
+    that fits and says what it left out (``tools.index_answer.kept_within``),
+    and loses its output only where not even its head fits, or where it is in a
+    form the platform cannot cut. A structure the server returned beside a
+    prose text shares that room, after the text, and is cut or dropped alike.
+    ``budget`` at or below zero is no bound.
+    """
+    trimmed, _ = apply_budget(budgeted_entries(entries), budget)
+    if budget <= 0:
+        return trimmed
+    room = INDEX_BUDGETS * budget
+    for entry in entries:
+        cost, beside = stored_bytes(entry), beside_bytes(entry)
+        if kind_of(entry) != INDEX_KIND or cost + beside <= room:
+            continue
+        answer = entry.structured
+        if entry.ok and isinstance(answer, dict):
+            # What stays whole beside the answer: a prose text that fits, else an embedded one.
+            prose = bool(beside) and cost <= room
+            stays = cost if prose else 0 if beside else len(entry.embedded_text.encode())
+            kept = kept_within(answer, room - stays)
+            if kept is not None:
+                keep_part_of(entry, kept, beside=prose)
+                continue
+        trimmed += apply_budget([entry], room)[0]
+    return trimmed
 
 
 # The YARA scan's own clock when its step names none: the tool's default, the
@@ -3389,7 +3474,7 @@ def run_pack(
         server_step=server_step,
     ).run()
     budget = int(inputs.evidence_budget_bytes or 0)
-    trimmed, _ = apply_budget(budgeted_entries(result.entries), budget)
+    trimmed = hold_to_budget(result.entries, budget)
     if trimmed:
         logger.warning(
             "triage pack: %d of %d entries exceeded the %d-byte budget and kept only "
@@ -3540,8 +3625,9 @@ def _capture_path(report: dict[str, Any]) -> str:
 # ---------------------------------------------------------------------------
 
 # The heading every agent sees above the rendered pack. It says what the block
-# is and what to do with it, and nothing else: the facts speak for themselves.
-PACK_HEADING = "Facts established before analysis (ledger ids in brackets; cite them)"
+# is and what to do with it, and nothing else: a digest to start from, whose lines
+# an analyst states in a claim where they matter to a finding.
+PACK_HEADING = "Facts read before analysis (cite by id; claim what matters, with values)"
 
 # The tail of a cut block. It names what was left out and where the rest is,
 # so a model that wants more than the head knows the head is not all there is.
@@ -3595,10 +3681,13 @@ class PackDetail:
 CHARS_PER_LEVEL = 20
 WHOLE = PackDetail()
 _DETAIL: ContextVar[PackDetail] = ContextVar("pack_detail", default=WHOLE)
-# How many addresses each capa rule shows: ``None`` all of them (the whole
-# pack), a number that many. Apart from the shared detail on purpose — see
+# How many addresses each capa rule shows: ``None`` as many as any pack shows
+# (``RULE_PLACES``), a number that many. Apart from the shared detail on purpose — see
 # ``render_pack``.
 _RULE_ADDRESSES: ContextVar[int | None] = ContextVar("pack_rule_addresses", default=None)
+# The most of them any window shows. A rule that matched in more places names the shape of the
+# program, not routines to go to; its line says how many there are, and its entry holds each.
+RULE_PLACES = 100
 
 
 def _detail() -> PackDetail:
@@ -3714,17 +3803,46 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
     shown, the trailer's count and every cut are that layout's. Each line the
     layout shows whole then takes its words in what room the block leaves
     (:func:`_with_words`). A later detonation's lines take none.
+
+    The function index's lines come after the job's own, in a room beside
+    ``max_chars`` (:func:`_with_index`): every other line reads as it would
+    with no index.
     """
+    return _pack_and_index_chars(entries, max_chars, later_chars)[0]
+
+
+def _pack_and_index_chars(
+    entries: list[LedgerEntry], max_chars: int, later_chars: int | None = None
+) -> tuple[str, int]:
+    """:func:`render_pack`, and how many characters of it list the function index's functions."""
     first, later = _by_detonation(entries)
+    own, listed, _unsaid = _own_and_index(first, max_chars, counts_said=bool(later))
     if later:
-        own = _own_counts_said(render_pack(first, max_chars), first, max_chars)
         # A later detonation's lines carry none of the words, at any room.
         token = _WORDS_ROOM.set(0)
         try:
             rest = _later_lines(later, max_chars if later_chars is None else later_chars)
         finally:
             _WORDS_ROOM.reset(token)
-        return "\n".join(part for part in (own, rest) if part)
+        own = "\n".join(part for part in (own, rest) if part)
+    return own, listed
+
+
+def _own_and_index(
+    first: list[LedgerEntry], max_chars: int, *, counts_said: bool
+) -> tuple[str, int, list[LedgerEntry]]:
+    """The lines of the job's own entries (``first``) with the function index's, as
+    :func:`_with_index` returns them; ``counts_said``: a later detonation follows, so each
+    count of matches says whose it is."""
+    others = _without_index(first)
+    own = _own_lines(others, max_chars)
+    if counts_said:
+        own = _own_counts_said(own, others, max_chars)
+    return _with_index(own, first, max_chars) if others is not first else (own, 0, [])
+
+
+def _own_lines(entries: list[LedgerEntry], max_chars: int) -> str:
+    """The lines of the job's own entries but the function index's (:func:`render_pack`)."""
     if max_chars <= 0 or _WORDS_ROOM.get() is not None:
         return _own_block(entries, max_chars)
     with _laid_out(max_chars):
@@ -4096,10 +4214,8 @@ def _render_entries_alone(entries: list[LedgerEntry], max_chars: int) -> str:
     lines are and the uncounted entries are the triage node's to record
     (``pack_unsaid``).
 
-    The function index (renderer ``function_table``) comes after all of that
-    and takes only the room the rendered pack leaves: the pack is rendered
-    without it exactly as it would be, and the index is placed in what is left
-    (``_with_index``).
+    The function index (renderer ``function_table``) is none of these entries:
+    ``render_pack`` places it beside them (``_with_index``).
 
     Each line is shown by the renderer its step declared (``renderer_of``) and
     named by the label its step gave it (``_label_of``); a line that names
@@ -4108,21 +4224,75 @@ def _render_entries_alone(entries: list[LedgerEntry], max_chars: int) -> str:
     read from the entries rendered with it.
     """
     with _viewing(entries):
-        if any(_is_index(entry) for entry in entries):
-            return _with_index(entries, max_chars)[0]
-        whole = _render_lines(entries, WHOLE)
-        if max_chars <= 0 or _joined_len(whole) <= max_chars:
-            return "\n".join(whole)
-        # No string of an answer longer than the whole room is kept whole, so a
-        # field no renderer cuts cannot push the later lines out.
-        token = _LEAF_ROOM.set(max_chars)
-        try:
-            passes = [entry for entry in entries if _is_pass(entry)]
-            if not passes:
-                return _render_fitted(entries, max_chars)
-            return _render_with_passes(entries, max_chars)[0]
-        finally:
-            _LEAF_ROOM.reset(token)
+        if any(_is_extracted(entry) for entry in entries):
+            return _render_beside_extracted(entries, max_chars)
+        return _render_plain(entries, max_chars)
+
+
+def _render_plain(entries: list[LedgerEntry], max_chars: int) -> str:
+    """The entries' lines whole, else fitted to ``max_chars``, the passes in what is left."""
+    whole = _render_lines(entries, WHOLE)
+    if max_chars <= 0 or _joined_len(whole) <= max_chars:
+        return "\n".join(whole)
+    # No string of an answer longer than the whole room is kept whole, so a
+    # field no renderer cuts cannot push the later lines out.
+    token = _LEAF_ROOM.set(max_chars)
+    try:
+        passes = [entry for entry in entries if _is_pass(entry)]
+        if not passes:
+            return _render_fitted(entries, max_chars)
+        return _render_with_passes(entries, max_chars)[0]
+    finally:
+        _LEAF_ROOM.reset(token)
+
+
+def _extracted_lines(
+    entries: list[LedgerEntry], max_chars: int
+) -> tuple[list[LedgerEntry], list[str], int]:
+    """The entries besides what the sandbox extracted, its lines, and the room left to the others.
+
+    Within a bound the lines take at most a quarter of it, shorter where they
+    must be, and say what they left out.
+    """
+    others = [entry for entry in entries if not _is_extracted(entry)]
+    lines: list[str] = []
+    room = max_chars
+    for entry in (e for e in entries if _is_extracted(e)):
+        line = _pack_line(entry)
+        if max_chars > 0:
+            share = min(room, max_chars // 4)
+            if len(line) > share:
+                line = _within_room(entry, share) or ""
+            if not line or len(line) > share:
+                # Counted in the trailer with the others that have no room.
+                others.append(entry)
+                continue
+            room = max(1, room - len(line) - 1)
+        lines.append(line)
+    return others, lines, room
+
+
+def _render_beside_extracted(entries: list[LedgerEntry], max_chars: int) -> str:
+    """The pack with the lines of what the sandbox extracted, each at its entry's place.
+
+    They are laid out first, in a room of their own (:func:`_extracted_lines`):
+    the most telling part of a detonation, recorded last, is not what a full
+    pack leaves out.
+    """
+    others, lines, room = _extracted_lines(entries, max_chars)
+    if not lines:
+        return _render_plain(others, max_chars)
+    kept = _render_plain(others, room).split("\n") if others else []
+    trailer = [kept.pop()] if kept and _LEFT_OUT_LINE.match(kept[-1]) else []
+    place = {f"[{entry.id}]": at for at, entry in enumerate(entries)}
+
+    def _place(line: str) -> int:
+        return place.get(line.partition(" ")[0], len(place))
+
+    for line in lines:
+        after = (at for at, one in enumerate(kept) if _place(one) > _place(line))
+        kept.insert(next(after, len(kept)), line)
+    return "\n".join([*kept, *trailer])
 
 
 @dataclass
@@ -4251,89 +4421,90 @@ def _rule_labels() -> dict[str, str]:
     return dict(view.labels) if view is not None else {}
 
 
+def rule_labels(rows: Any) -> dict[str, str]:
+    """Every rule matcher's pack entry among the ledger's ``rows``, by id, with its display name."""
+    return dict(_View.of(pack_entries(rows)).labels)
+
+
 # Why a pass entry is in neither the pack nor its trailer, as the pack record says it.
 NO_PACK_ROOM = "no pack room"
 
 INDEX_TOOL = artefact_index.TOOL
 
-# The index's last line when the room cut its rows.
-INDEX_ROWS_LEFT_OUT = (
-    "{n} more {noun} not shown here (pack room); every row is in [{entry}]'s full output, "
-    "and " + artefact_index.SERVED_BY
-)
+
+def _without_index(entries: list[LedgerEntry]) -> list[LedgerEntry]:
+    """``entries`` less the function index, keeping the unread rows' count."""
+    if not any(_is_index(entry) for entry in entries):
+        return entries
+    return PackEntries([e for e in entries if not _is_index(e)], getattr(entries, "unread", ()))
 
 
-def _with_index(entries: list[LedgerEntry], max_chars: int) -> tuple[str, list[LedgerEntry]]:
-    """The pack with the function index in the room the rest leaves, and the entries unsaid.
+def _with_index(
+    text: str, entries: list[LedgerEntry], max_chars: int
+) -> tuple[str, int, list[LedgerEntry]]:
+    """``text``, the other entries' lines, with the function index's in a room of their own.
 
-    The other entries are rendered exactly as ``render_pack`` renders them
-    without the index, and nothing of theirs gives way to it. The index goes
-    after them and before their trailer, with as many rows as fit, in rank
-    order, and a last line counting the rows left out and saying where the
-    whole index is. With no room for even its head it is left to the pack
-    record (``pack_unsaid``) and not counted in the trailer, whose growth
-    would be room the other lines did not leave; the run-state block names
-    the entry and the tool that serves it.
+    Nothing of ``text`` gives way to them (``pipeline.index_lines``): they go
+    after its lines and before its trailer and the unread rows' count. Returned
+    with how many characters the lines listing functions take, and the index
+    entries whose head has no room: those are left to the pack record
+    (``pack_unsaid``) and not counted in the trailer, whose growth would be
+    room the other lines did not leave; the run-state block names the entry and
+    the tool that serves it.
     """
-    others = [entry for entry in entries if not _is_index(entry)]
-    text = render_pack(others, max_chars) if others else ""
-    unsaid = [] if max_chars <= 0 else pack_unsaid(others, max_chars)
     lines = text.split("\n") if text else []
-    said = _LEFT_OUT_LINE.match(lines[-1]) if lines else None
-    trailer = lines.pop() if said else None
-    for entry in (e for e in entries if _is_index(e)):
-        used = _joined_len([*lines, *([trailer] if trailer else [])])
-        room = max_chars - used - (1 if used else 0) if max_chars > 0 else None
-        block = _index_block(entry, room)
-        if block is None:
-            # The run-state line names the entry and the tool that serves it.
-            unsaid.append(entry)
-            continue
-        lines.append(block)
-    if trailer is not None:
-        lines.append(trailer)
-    return "\n".join(lines), unsaid
+    closing: list[str] = []
+    unread = unread_rows_sentence(entries)
+    if lines and unread and lines[-1] == unread:
+        closing.insert(0, lines.pop())
+    if lines and _LEFT_OUT_LINE.match(lines[-1]):
+        closing.insert(0, lines.pop())
+    listed = 0
+    unsaid: list[LedgerEntry] = []
+    with _viewing(entries):
+        for entry in (e for e in entries if _is_index(e)):
+            used = _joined_len([*lines, *closing]) - listed
+            left = max_chars - used - (1 if used else 0)
+            block = _index_block(entry, left, max_chars, _code_starts(entries, entry))
+            if block is None:
+                unsaid.append(entry)
+                continue
+            lines.append(block)
+            listed += len(block) + 1 if "\n" in block else 0
+    return "\n".join([*lines, *closing]), listed, unsaid
 
 
-def _index_block(entry: LedgerEntry, room: int | None) -> str | None:
-    """The index entry's lines in ``room`` characters (``None``: no bound), or ``None``."""
-    if not entry.ok or not isinstance(entry.structured, dict):
-        line = _pack_line(entry)
-        return line if room is None or len(line) <= room else None
+def _code_starts(entries: Sequence[LedgerEntry], index: LedgerEntry) -> frozenset[int]:
+    """Where the pack's answers say the code starts, as ``callees_question`` reads them."""
+    from malspark.agents.callees_question import _stated_starts
+
+    data = index.structured
+    base = artefact_index._hex(data.get("image_base")) if isinstance(data, dict) else None
+    return frozenset(_stated_starts(entries, (base,) if base else ()))
+
+
+def _index_block(
+    entry: LedgerEntry, left: int, max_chars: int, starts: frozenset[int]
+) -> str | None:
+    """The index entry's lines (``pipeline.index_lines``), or ``None`` where its head has no room.
+
+    ``left`` is what the other lines leave of ``max_chars``. An entry with no
+    readable rows is one line.
+    """
+    lead = f"[{entry.id}] {_label_of(entry)}: "
     data = entry.structured
-    rows = list(artefact_index.rows_of(data))
-    said = artefact_index.head_text(data, len(rows))
-    if not isinstance(data.get("rows"), list) and not data.get(artefact_index.NOT_READ):
+    if entry.ok and isinstance(data, dict) and isinstance(data.get("rows"), list):
+        lines = index_lines(entry, lead, _rule_labels(), left, max_chars, starts)
+        return "\n".join(lines) if lines is not None else None
+    if entry.ok and isinstance(data, dict):
         # What was not read counts no routine.
         said = "no: it holds no readable rows"
-    head = f"[{entry.id}] {_label_of(entry)}: {said}"
-    if room is not None and len(head) > room:
-        return None
-    labels = _rule_labels()
-    every = [artefact_index.row_line(row, entry.id, labels) for row in rows]
-    if room is None or _joined_len([head, *every]) <= room:
-        return "\n".join([head, *every])
-    # Not every row fits: room is kept for the last line at its longest, and
-    # each row in rank order that fits what is left is shown; a row that
-    # does not is counted as left out and the next is tried.
-    budget = room - len(_rows_left_out(len(rows), entry.id)) - 1
-    if len(head) > budget:
-        return None
-    lines = [head]
-    used = len(head)
-    left = 0
-    for line in every:
-        if used + 1 + len(line) > budget:
-            left += 1
-            continue
-        lines.append(line)
-        used += 1 + len(line)
-    lines.append(_rows_left_out(left, entry.id))
-    return "\n".join(lines)
-
-
-def _rows_left_out(n: int, entry_id: str) -> str:
-    return INDEX_ROWS_LEFT_OUT.format(n=n, noun="row" if n == 1 else "rows", entry=entry_id)
+        if data.get(artefact_index.NOT_READ):
+            said = artefact_index.head_text(data, 0)
+        line = f"{lead}{said}"
+    else:
+        line = _pack_line(entry)
+    return line if max_chars <= 0 or len(line) <= left + max_chars // 4 else None
 
 
 def pack_unsaid(entries: list[LedgerEntry], max_chars: int) -> list[LedgerEntry]:
@@ -4344,11 +4515,16 @@ def pack_unsaid(entries: list[LedgerEntry], max_chars: int) -> list[LedgerEntry]
     and the triage node records them in its pack record (``NO_PACK_ROOM``).
     Read in the room ``render_pack`` gives the entries (``_entries_room``).
     """
+    if any(_is_index(entry) for entry in entries):
+        # The index stands beside the job's own lines, never beside a later detonation's.
+        first, later = _by_detonation(entries)
+        unsaid = _own_and_index(first, max_chars, counts_said=bool(later))[2]
+        return [*pack_unsaid(_without_index(entries), max_chars), *unsaid]
     max_chars = _entries_room(entries, max_chars)
     # Read at the sizes the pack is laid out at (``render_pack``).
     with _viewing(entries), _laid_out(max_chars):
-        if any(_is_index(entry) for entry in entries):
-            return _with_index(entries, max_chars)[1]
+        if any(_is_extracted(entry) for entry in entries):
+            entries, _lines, max_chars = _extracted_lines(entries, max_chars)
         if max_chars <= 0 or not any(_is_pass(entry) for entry in entries):
             return []
         if _joined_len(_render_lines(entries, WHOLE)) <= max_chars:
@@ -4412,7 +4588,8 @@ def _without_rule_addresses_for(
         target = len(kept[index]) - need
         data = _shown(capa)[1] or {}
         rows = [r for r in data.get("capabilities") or [] if isinstance(r, dict)]
-        low, high = 0, max((len(r.get("addresses") or []) for r in rows), default=0)
+        most = max((len(r.get("addresses") or []) for r in rows), default=0)
+        low, high = 0, min(most, RULE_PLACES)
         best: str | None = None
         while low <= high:
             middle = (low + high) // 2
@@ -4534,7 +4711,7 @@ def _with_rule_addresses(entries: list[LedgerEntry], max_chars: int) -> list[str
         data = shaped or {}
         rows = [r for r in data.get("capabilities") or [] if isinstance(r, dict)]
         most = max((len(r.get("addresses") or []) for r in rows), default=0)
-        low, high, best = 1, most, lines[index]
+        low, high, best = 1, min(most, RULE_PLACES), lines[index]
         while low <= high:
             middle = (low + high) // 2
             candidate = _rule_line(entry, middle)
@@ -4664,12 +4841,31 @@ def pack_block(
     nothing of them. ``searches`` are the searches of the sandbox's processes
     the processes line names (:func:`process_searches`).
     """
+    return pack_block_and_index_chars(
+        entries, max_chars, later_chars, normalised_by=normalised_by, searches=searches
+    )[0]
+
+
+def pack_block_and_index_chars(
+    entries: list[LedgerEntry],
+    max_chars: int,
+    later_chars: int | None = None,
+    *,
+    normalised_by: Sequence[str] | None | _Unstated = UNSTATED,
+    searches: Sequence[LedgerEntry] = (),
+) -> tuple[str, int]:
+    """:func:`pack_block`, and how many of its characters list the function index's functions.
+
+    Those are beside ``max_chars``: what shares that room with the pack is
+    sized by the block's length less them.
+    """
     if not entries and not unread_rows_sentence(entries):
-        return ""
+        return "", 0
     token = _PROCESS_SEARCHES.set(searches)
     try:
         with _addresses_read(entries, normalised_by):
-            return f"{PACK_HEADING}\n{render_pack(entries, max_chars, later_chars)}"
+            text, listed = _pack_and_index_chars(entries, max_chars, later_chars)
+            return f"{PACK_HEADING}\n{text}", listed
     finally:
         _PROCESS_SEARCHES.reset(token)
 
@@ -4797,6 +4993,11 @@ NOT_RUN_PREFIX = "not run:"
 NO_TOOL_TO_CALL = NOT_RUN_PREFIX + " the server gave no tool to call ({why})"
 # How the entry of a step the pack's budget stopped begins.
 STOPPED_BY_BUDGET = NOT_RUN_PREFIX + " the pack's budget of "
+# How the entry of a step begins whose file did not reach the server that was to read it.
+FILE_NOT_HANDED = NOT_RUN_PREFIX + " a file it reads did not reach its server ({why})"
+# How the entry of a step ends whose server was withheld because the team's exclusions
+# could not be read: whether the team leaves it out is not known.
+EXCLUSIONS_UNREAD = " withheld because the team's exclusions could not be read"
 # How the line of a reputation lookup that was not made ends.
 LOOKUP_NOT_MADE_NOTE = "; this says nothing about the sample"
 
@@ -4837,8 +5038,26 @@ def lost_unmade(entry: Any) -> bool:
     return _said_of_failure(entry).startswith(NO_TOOL_TO_CALL.split("{", 1)[0])
 
 
-def _stopped_by_budget(entry: Any) -> bool:
+def stopped_by_budget(entry: Any) -> bool:
+    """Whether an entry is a step the pack's time budget left no room for."""
     return _said_of_failure(entry).startswith(STOPPED_BY_BUDGET)
+
+
+def answer_lost(entry: Any) -> bool:
+    """Whether the entry of a step never run says that the run was to have its answer.
+
+    Its server gave no tool to call (:func:`lost_unmade`), the budget stopped it, a file
+    it reads could not be taken in or handed to its server, or the team's exclusions could
+    not be read. A step with nothing to ask, or one the configuration leaves out, lost none.
+    """
+    said = _said_of_failure(entry)
+    return (
+        lost_unmade(entry)
+        or stopped_by_budget(entry)
+        or said.startswith(FILE_NOT_HANDED.split("{", 1)[0])
+        or NOT_TAKEN_IN in said
+        or said.endswith(EXCLUSIONS_UNREAD)
+    )
 
 
 def _unattached_reason(server: str) -> str:
@@ -5482,7 +5701,7 @@ def _capa_item(row: dict[str, Any]) -> str:
     if not addresses:
         return rule
     head = _RULE_ADDRESSES.get()
-    shown = addresses if head is None or len(addresses) <= head else addresses[:head]
+    shown = addresses[: RULE_PLACES if head is None else min(head, RULE_PLACES)]
     if not shown:
         return f"{rule} @ {len(addresses)} places"
     return f"{rule} @ {_part_of(len(shown), len(addresses))}{' '.join(shown)}"
@@ -6211,6 +6430,136 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
         if row.get("read_in_part"):
             parts[-1] += ", read in part"
     return "; ".join(parts) + f"; {SECTIONS_SERVED_BY}"
+
+
+# How much of the line an item of what a sandbox extracted takes, and all of them.
+_EXTRACTED_ITEM_CHARS = 1_500
+_EXTRACTED_CHARS = 5_000
+# How much of a long text the line quotes.
+_EXTRACTED_TEXT_HEAD = 300
+
+
+def _extracted_field(field: Any) -> str:
+    return _sample_text(field, 120)
+
+
+def _extracted_parts(item: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
+    """An item's parts as its line lists them: its addresses, its short values, its long texts.
+
+    Each with what a count of parts left out calls it.
+    """
+    # An address the sandbox states comes before one a text only holds.
+    for row in sorted(item.get("addresses") or [], key=lambda one: not one.get("alone")):
+        port = f" port {row['port']}" if row.get("port") else ""
+        fields = [_extracted_field(name) for name in (row.get("fields") or [])[:2]]
+        yield (
+            "address",
+            f'"{_sample_text(row.get("value"), None, quoted=True)}"{port} ({", ".join(fields)})',
+        )
+    # A path nothing says is the guest's stands with the values, not as the place.
+    unplaced = [row for row in item.get("found") or [] if row.get("unplaced")]
+    for row in [*(item.get("values") or []), *unplaced]:
+        value = _sample_text(row.get("value"), _EXTRACTED_TEXT_HEAD, quoted=True)
+        yield "value", f'{_extracted_field(row.get("field"))} "{value}"'
+    for row in item.get("texts") or []:
+        head = _sample_text(row.get("text"), _EXTRACTED_TEXT_HEAD, quoted=True)
+        yield (
+            "text",
+            f"{_extracted_field(row.get('field'))}, a text of {_n(row.get('characters'))} "
+            f'characters: "{head}"',
+        )
+
+
+def _extracted_item(item: Mapping[str, Any], room: int) -> str:
+    """One item in ``room`` characters: its ids, place and family label, then what fits.
+
+    ``""`` where not even its head and the count of what it holds fit.
+    """
+    ids = extracted_items.ids_said(item.get("ids") or [], item.get("more_ids") or 0)
+    head = ids or "an item without an id"
+    if item.get("list"):
+        head += f" of {_extracted_field(item['list'])}"
+    place, more = extracted_items.found_at(item.get("found") or [])
+    if place:
+        head += f' found at "{_sample_text(place, 260, quoted=True, path=True)}"'
+        head += f" and {_n(more)} more" if more else ""
+    family = item.get("family") or []
+    if family:
+        named = ", ".join(f'"{_sample_text(one, 80, quoted=True)}"' for one in family[:3])
+        head += f" (family {named}: the sandbox's label)"
+    unread = extracted_items.left_out_said(item.get("left_out"))
+    parts = list(_extracted_parts(item))
+
+    def _said(shown: list[str], left: Counter[str]) -> str:
+        counts = [
+            f"{_n(count)} more {_EXTRACTED_WORDS[what][count != 1]}" for what, count in left.items()
+        ]
+        rest = [", ".join([*counts, *unread])] if counts or unread else []
+        body = "; ".join([*shown, *rest])
+        return f"{head}: {body}" if body else head
+
+    # Room for the longest count of what is left out is kept free of parts.
+    counted = Counter(what for what, _part in parts)
+    budget = room - len(_said([], counted))
+    if budget < 0:
+        return ""
+    shown: list[str] = []
+    left: Counter[str] = Counter()
+    for what, part in parts:
+        if len(part) + 2 > budget:
+            left[what] += 1
+            continue
+        shown.append(part)
+        budget -= len(part) + 2
+    return _said(shown, left)
+
+
+# What a count of an item's parts not shown calls one and several of them.
+_EXTRACTED_WORDS = {
+    "address": ("address", "addresses"),
+    "value": ("value", "values"),
+    "text": ("long text", "long texts"),
+}
+
+
+def _sandbox_extracted(data: dict[str, Any], max_chars: int | None = None) -> str:
+    """What the sandbox extracted, item by item, the items that hold an address first.
+
+    Every value is the sandbox's, quoted as sample text. An item takes at most
+    :data:`_EXTRACTED_ITEM_CHARS`, the line :data:`_EXTRACTED_CHARS`, and what
+    is left out is counted; ``sandbox_items`` serves every item whole.
+    """
+    items = [item for item in data.get("items") or [] if isinstance(item, dict)]
+    stated = data.get("items_stated") or len(items)
+    head = f"{_n(stated)} {'item' if stated == 1 else 'items'}"
+    if len(items) + (data.get("items_left_out") or 0) < stated:
+        head += f", {_n(len(items))} different"
+    head += ", as the sandbox wrote them (no address here is a connection it saw)"
+    tail = f"; {SECTIONS_SERVED_BY}"
+    room = min(_EXTRACTED_CHARS, max_chars) if max_chars is not None else _EXTRACTED_CHARS
+    if _detail().list_head == 0:
+        return head + tail
+    ranked = sorted(
+        items,
+        key=lambda item: (
+            not any(row.get("alone") for row in item.get("addresses") or []),
+            not item.get("addresses"),
+            not item.get("texts"),
+        ),
+    )
+    reserve = len(f"; {_n(stated)} more items not shown") + len(tail)
+    lines: list[str] = []
+    used = len(head) + reserve
+    for item in ranked:
+        said = _extracted_item(item, min(_EXTRACTED_ITEM_CHARS, room - used - 3))
+        if not said:
+            break
+        lines.append(said)
+        used += len(said) + 3
+    left = len(items) - len(lines) + (data.get("items_left_out") or 0)
+    more = f"; {_n(left)} more {'item' if left == 1 else 'items'} not shown" if left else ""
+    line = f"{head}{': ' if lines else ''}{' | '.join(lines)}{more}{tail}"
+    return line if max_chars is None or len(line) <= max_chars else ""
 
 
 # The capture line: the packet count, the protocol counts and every external
@@ -8017,6 +8366,11 @@ def _is_index(entry: LedgerEntry) -> bool:
     return renderer_of(entry) == "function_table"
 
 
+def _is_extracted(entry: LedgerEntry) -> bool:
+    """Whether an entry states what a sandbox extracted, whose line has a room of its own."""
+    return bool(entry.ok) and renderer_of(entry) == extracted_items.RENDERER
+
+
 def _is_pass(entry: LedgerEntry) -> bool:
     return renderer_of(entry) in PASS_RENDERERS
 
@@ -8112,6 +8466,7 @@ _RENDERERS: dict[str, Callable[[dict[str, Any]], str]] = {
     "sandbox_dropped_files": _where_given(_sandbox_dropped, "dropped", "files"),
     "sandbox_channels": _where_given(_sandbox_channels, "channels"),
     "sandbox_sections": _sandbox_sections,
+    extracted_items.RENDERER: _sandbox_extracted,
     "sandbox_status": lambda data: str(data.get("statement") or ""),
     "capture_summary": lambda data: _pcap(data, facts=_ADDRESS_FACTS.get()),
     "function_matches": _function_matches,
@@ -8138,6 +8493,7 @@ _SHORTER_RENDERERS: dict[str, Callable[[dict[str, Any], int], str]] = {
     "unpacked_image": lambda data, room: _unpacked(data, max_chars=room),
     directed_text.RENDERER: lambda data, room: _directed_text(data, max_chars=room),
     "behaviour_code": lambda data, room: _behaviour_code(data, max_chars=room),
+    extracted_items.RENDERER: lambda data, room: _sandbox_extracted(data, max_chars=room),
 }
 
 

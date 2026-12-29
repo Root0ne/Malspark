@@ -1107,9 +1107,10 @@ class GhidraStaticProvider(StaticProvider):
         request the guard does not send raises :class:`ServerResting`.
         """
         from malspark.providers.server_guard import guarded_http
+        from malspark.providers.static.ghidra.http_client import LISTING_PATH
 
         with self._rest_client() as raw:
-            http = guarded_http(_Unanswered(raw, unanswered), guard, base)
+            http = guarded_http(_Unanswered(raw, unanswered), guard, base, LISTING_PATH)
 
             def load(tool: str, arguments: dict[str, Any]) -> str:
                 text = str(_load(http, base, tool, arguments, address, logger).text)
@@ -1165,6 +1166,7 @@ class GhidraStaticProvider(StaticProvider):
         from malspark.providers.sample_open import SampleOpener, is_shared_address, program_argument
         from malspark.providers.server_guard import ServerResting, guarded_http
         from malspark.providers.static.ghidra.function_hashes import step_refusal
+        from malspark.providers.static.ghidra.http_client import LISTING_PATH
         from malspark.providers.static.ghidra.passes import GhidraPassFailed
 
         if not self._over_http():
@@ -1191,7 +1193,7 @@ class GhidraStaticProvider(StaticProvider):
         base = self._cfg.url.rstrip("/")
         try:
             with self._rest_client() as raw:
-                http = guarded_http(raw, self.server_guard(), base)
+                http = guarded_http(raw, self.server_guard(), base, LISTING_PATH)
                 resp = http.get(f"{base}/get_full_call_graph", params=params)
                 resp.raise_for_status()
         except ServerResting as exc:

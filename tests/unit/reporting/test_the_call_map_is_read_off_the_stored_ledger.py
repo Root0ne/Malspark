@@ -94,6 +94,25 @@ def test_the_index_states_calls_and_an_offset_is_spelled_by_its_virtual_address(
     assert found["roots"] == [hex(BASE + gate)]
 
 
+def test_an_index_of_a_whole_program_adds_the_calls_of_listed_functions_alone() -> None:
+    gate, near, far, lone = BASE + 0x5A10, BASE + 0x5A38, BASE + 0x8100, BASE + 0x9000
+    index = {
+        "image_base": hex(BASE),
+        "rows": [
+            {"function": hex(gate), "callees": [hex(near)]},
+            {"function": hex(near), "callees": [hex(far)], "callers": [hex(gate)]},
+            {"function": hex(lone), "callees": [hex(far + 0x10 * i) for i in range(600)]},
+        ],
+    }
+    rows = _by_address(
+        call_map([_table("ev_0020", index), _lifted("ev_0031", gate, "  return a;")])
+    )
+    assert list(rows) == [hex(gate), hex(near)]
+    assert rows[hex(gate)]["calls"] == [hex(near)]
+    # A run that listed no function has no map of what was read.
+    assert call_map([_table("ev_0020", index)])["functions"] == []
+
+
 def test_a_cycle_is_entered_once_at_its_lowest_address() -> None:
     one, two = BASE + 0x1000, BASE + 0x2000
     found = call_map(

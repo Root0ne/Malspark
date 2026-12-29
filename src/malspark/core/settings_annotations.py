@@ -248,6 +248,19 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "advanced": True,
     },
+    "chunking.max_sandbox_document_chars": {
+        "title": "Max characters of the sandbox report",
+        "description": (
+            "How long a sandbox report an agent that reads all of it is handed whole. "
+            "Empty, the default, is 150,000 characters, whatever the model's context "
+            "window is, since the report stands in every request of that agent. A longer "
+            "report goes in short form, of at most 100,000 characters: its small parts whole, its "
+            "large ones counted, with the rows unlike the others and the first of those "
+            "alike, and the agent is given the sandbox tools that read the rest. A number "
+            "set here is the limit for both (a short form still takes the few thousand "
+            "characters its counts need). 0 hands every report whole."
+        ),
+    },
     "chunking.max_tokens_per_chunk": {
         "title": "Max tokens per chunk",
         "description": (
@@ -1614,8 +1627,9 @@ ANNOTATIONS: dict[str, Annotation] = {
         "description": (
             "How many bytes of tool output one agent may keep in the evidence ledger. "
             "Entries past the budget still record the call and its outcome but carry no "
-            "output, and the report states how many were trimmed. Zero disables the "
-            "budget and keeps every output."
+            "output, and the report states how many were trimmed. The triage pack's "
+            "function index has twice as much for itself and is kept in part past it. "
+            "Zero disables the budget and keeps every output."
         ),
         "subgroup": "Report content",
         "advanced": True,
@@ -1675,7 +1689,8 @@ ANNOTATIONS: dict[str, Annotation] = {
             "stage's whole context on a summary of the stages before it. In the triage "
             "pack, the lines of the further detonations agents asked for take a room "
             "the size of this of their own after the job's own lines, and each "
-            "further detonation is named on at least one line even where that passes it."
+            "further detonation is named on at least one line even where that passes it; "
+            "the function index's lines have a bounded room of their own beside both."
         ),
         "subgroup": "Report content",
     },

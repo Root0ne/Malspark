@@ -714,6 +714,10 @@ class TruncationMetrics:
     # ``remedy``). Empty where every input was sized from a window, an
     # operator's figure, or fitted whole.
     input_split_unknown_window: list[dict[str, Any]] = field(default_factory=list)
+    # The sandbox report as each agent that reads all of it was handed it: one
+    # row per agent (``agent``, ``document_chars``, ``handed_chars``,
+    # ``shortened``, the parts given in short form). Empty where no agent was.
+    sandbox_document: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def any_bound_hit(self) -> bool:
@@ -917,6 +921,25 @@ def unknown_window_split_sentence(truncation: Any) -> str:
         f"{chars:,} characters rather than at the room a window leaves."
     )
     return f"{said} To size chunks from the window, {remedy}." if remedy else said
+
+
+def sandbox_short_form_sentence(rows: Any) -> str:
+    """The agents handed the sandbox report in short form, and how much of it; ``""`` for none."""
+    short = [
+        row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, dict) and row.get("agent") and row.get("shortened")
+    ]
+    if not short:
+        return ""
+    names = [str(row["agent"]) for row in short]
+    listed = names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
+    whole = max(int(row.get("document_chars", 0) or 0) for row in short)
+    handed = max(int(row.get("handed_chars", 0) or 0) for row in short)
+    return (
+        f"The sandbox report of {whole:,} characters was handed to {listed} in a short form of "
+        f"{handed:,} characters, with the tools that read any row of it whole."
+    )
 
 
 def count_label(count: int, singular: str, plural: str = "") -> str:
@@ -1860,6 +1883,9 @@ class RunSummary:
             split = unknown_window_split_sentence(trunc)
             if split:
                 lines += [split, ""]
+            short = sandbox_short_form_sentence(trunc.sandbox_document)
+            if short:
+                lines += [short, ""]
             # Said only where the two counts could be read against each other
             # and disagree, or where something was actually cut. On a run that
             # hit no bound and counted the same calls twice it is a paragraph
@@ -2101,6 +2127,9 @@ class RunSummary:
             ):
                 if value is not None:
                     result["truncation"][key] = value
+            # Absent where no agent was handed the sandbox report as its input.
+            if t.sandbox_document:
+                result["truncation"]["sandbox_document"] = [dict(row) for row in t.sandbox_document]
 
         return result
 
@@ -2191,13 +2220,16 @@ class RunSummaryBuilder:
         ``records`` is the state channel the nodes write: per agent, one row
         per loop as ``BaseAnalyst`` recorded it. Summed here rather than kept
         as rows because the summary is read per agent; the caps are kept as
-        the distinct list, in the order they were hit.
+        the distinct list, in the order they were hit. A row that is no loop
+        (``loop`` false, ``own_question.again_row``) gives its question and what
+        was asked on it, and is counted in no figure of the loops.
         """
         out: dict[str, Any] = {}
         for agent, rows in (records or {}).items():
-            loops = [row for row in (rows or []) if isinstance(row, dict)]
-            if not loops:
+            recorded = [row for row in (rows or []) if isinstance(row, dict)]
+            if not recorded:
                 continue
+            loops = [row for row in recorded if row.get("loop") is not False]
             caps: list[str] = []
             for row in loops:
                 cap = row.get("cap")
@@ -2222,7 +2254,7 @@ class RunSummaryBuilder:
             # was asked, why not, and what it filed.
             own_question = [
                 dict(row["own_question"])
-                for row in loops
+                for row in recorded
                 if isinstance(row.get("own_question"), dict)
             ]
             out[str(agent)] = {
@@ -2236,7 +2268,7 @@ class RunSummaryBuilder:
                 # The largest of its loops: a figure sent with every request
                 # of a loop, not an amount spent, so it is not summed.
                 "tool_definition_chars": max(
-                    int(row.get("tool_definition_chars") or 0) for row in loops
+                    (int(row.get("tool_definition_chars") or 0) for row in loops), default=0
                 ),
                 "caps": caps,
                 **({"salvages": salvages} if salvages else {}),
@@ -2254,7 +2286,7 @@ class RunSummaryBuilder:
                 ),
                 # The questions asked after its loops (``asked_after``: each a
                 # loop of its own tools) and those asked without its tools, why.
-                **({"questions": questions} if (questions := _questions_of(loops)) else {}),
+                **({"questions": questions} if (questions := _questions_of(recorded)) else {}),
             }
         self._budget = out or None
         return self
@@ -2598,6 +2630,9 @@ class RunSummaryBuilder:
                 dict(row)
                 for row in snapshot.get("input_split_unknown_window") or []
                 if isinstance(row, dict)
+            ],
+            sandbox_document=[
+                dict(row) for row in snapshot.get("sandbox_document") or [] if isinstance(row, dict)
             ],
         )
         return self
