@@ -264,7 +264,7 @@ def uncited_record(
     holders = _holders(entries)
     # A call that ran and whose answer an earlier entry holds keeps a note,
     # not an answer: the entry that holds it is the one a citation names.
-    called = [e for e in entries if _ran(e) and not _reads_again(e) and _entry_id(e) not in holders]
+    called = [e for e in entries if _ran(e) and not reads_again(e) and _entry_id(e) not in holders]
     if not called:
         return None
     ran = [e for e in called if _field(e, "ok") is not False]
@@ -288,8 +288,8 @@ def uncited_record(
     }
 
 
-def _reads_again(entry: Any) -> bool:
-    """Whether the entry is a read of a cleared answer by its id (``read_evidence``)."""
+def reads_again(entry: Any) -> bool:
+    """Whether the entry is a read of a stored answer by its id (``read_evidence``)."""
     from malspark.agents.tool_answer_clearing import READ_EVIDENCE_TOOL
 
     return str(_field(entry, "tool") or "") == READ_EVIDENCE_TOOL
@@ -332,7 +332,7 @@ def calls_record(entries: Sequence[Any]) -> dict[str, Any] | None:
     last_failed: dict[tuple[str, str], bool] = {}
     ran_by_anyone: set[str] = set()
     for entry in held:
-        if _reads_again(entry):
+        if reads_again(entry):
             continue
         if is_guard_answer({"id": _entry_id(entry), "repeated_of": _field(entry, "repeated_of")}):
             kind = "refused"
@@ -379,7 +379,7 @@ def rows_read_record(entries: Sequence[Any]) -> dict[str, Any] | None:
     by_agent: dict[str, dict[str, Any]] = {}
     reads = unfound = 0
     for entry in held:
-        if not _reads_again(entry):
+        if not reads_again(entry):
             continue
         reads += 1
         agent = _maker(entry)

@@ -51,8 +51,8 @@ from malspark.agents.run_evidence_corpus import (
     parts_of,
     state_of,
 )
-from malspark.agents.tool_answer_clearing import READ_EVIDENCE_TOOL
 from malspark.analysis.corroboration import corroborated, corroboration_row
+from malspark.analysis.efficiency import reads_again
 from malspark.analysis.run_environment import environment_record
 from malspark.analysis.run_summary import RunSummaryBuilder, summary_counts_line, tool_asks_of
 from malspark.core.cancellation import current as current_job
@@ -6431,7 +6431,7 @@ NOT_NAMED_BY_MEDIATOR = "not asked: not named by the mediator"
 
 def _reads_an_entry_back(row: Mapping[str, Any]) -> bool:
     """Whether a ledger row is a stored entry read again by its id (``read_evidence``)."""
-    return bool(row.get("repeated_of")) and row.get("tool") == READ_EVIDENCE_TOOL
+    return bool(row.get("repeated_of")) and reads_again(row)
 
 
 def _peer_entries_read(
