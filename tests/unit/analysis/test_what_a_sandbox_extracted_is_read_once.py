@@ -130,3 +130,13 @@ def test_the_cost_grows_with_the_text() -> None:
         return {"extracted": [{"note": "write to a@b.example7731.com \n" * size}]}
 
     assert_scales_grown(build, 300, read_extracted, factor=8)
+
+
+def test_the_cost_grows_with_the_blocks_and_their_keys() -> None:
+    def wide(size: int) -> dict[str, Any]:
+        block: dict[str, Any] = {f"user{at}": "a@b.example7731.com" for at in range(size)}
+        block.update({f"family{at}": f"name {at}" for at in range(size)})
+        block["rows"] = [{"usage": "c2", "host": "none", "name": "x"} for _ in range(size)]
+        return {"extracted": [{"config": block}]}
+
+    assert_scales_grown(wide, 300, read_extracted, factor=8)

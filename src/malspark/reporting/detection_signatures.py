@@ -740,9 +740,10 @@ def _only_extracted(row: Any) -> bool:
 
 
 def _strings_asked(rows: Sequence[Any]) -> int:
-    """How many of ``rows`` a file must hold: as many as without what the sandbox extracted."""
+    """How many of ``rows`` a file must hold: as many as without what the sandbox extracted,
+    and never one of several."""
     others = sum(not _only_extracted(row) for row in rows)
-    return _strings_needed(others or len(rows))
+    return max(_strings_needed(others or len(rows)), min(len(rows), 2))
 
 
 def _yara_rows(report: MalwareReport) -> tuple[list[Any], list[tuple[str, str]]]:

@@ -20,10 +20,10 @@ address. One that only stands inside a text, or in a list that is mostly no
 addresses (the strings of a payload), is ``alone: false``. A field that names a
 document (a rule's author, a description) gives no address.
 
-A field says what its value is, and so does each block above it: ``role`` is
-what the fields that hold an address say it is where that is no address of the
-sample's (:data:`OTHER_ROLES`), by the general words of field names alone. It
-is absent where a field states no other role.
+An address is the sample's own contact only where a name says so: ``role`` is
+what the names an address stands under say it is instead (:func:`role_of`), by
+the general words of field names alone, and is absent where a field says that it
+is the sample's.
 
 Linear in the report and bounded: what is not recorded is counted, by item
 (``left_out``) and by the items not recorded at all (``items_left_out``).
@@ -35,7 +35,7 @@ import hashlib
 import json
 import re
 from collections.abc import Iterator, Mapping, Sequence
-from typing import Any
+from typing import Any, NamedTuple
 
 from malspark.analysis.sandbox_sections import ITEMS_TOOL, Sections, qualified
 from malspark.schemas.sandbox_document import place_path
@@ -80,19 +80,25 @@ _RANSOM_VALUES = frozenset({"ransom", "ransomware"})
 # of capitals (``URLs``) as one word.
 _WORD = re.compile(r"(?:[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+)\d*")
 
-# What a field's words say its value is where that is no address of the sample's.
-THING, VICTIM, LINK, UNNAMED = "thing", "victim", "link", "unnamed"
+# What the names above a value say it is where they do not say it is an address of
+# the sample's: a thing with an address's form, somebody else's site, a link of the
+# sandbox or a rule, an address a note may name, or nothing at all.
+THING, VICTIM, LINK, NOTE, UNNAMED = "thing", "victim", "link", "note", "unnamed"
 OTHER_ROLES: dict[str, frozenset[str]] = {
     VICTIM: frozenset(
-        {"victim", "company", "organisation", "organization"}
+        {"victim", "company", "organisation", "organization", "customer", "client", "bank"}
         | {"target", "targeted", "inject", "injected", "injection", "webinject"}
         | {"allow", "allowed", "allowlist", "whitelist", "whitelisted"}
         | {"exclude", "excluded", "exclusion", "ignore", "ignored", "skip", "skipped"}
-        | {"blacklist", "blacklisted", "blocklist", "denylist"}
+        | {"block", "blocked", "blacklist", "blacklisted", "blocklist", "denylist"}
+        | {"decoy", "fake", "cover", "spoof", "spoofed", "phished", "brand"}
+        | {"legit", "legitimate", "benign", "trusted", "safe", "safelist", "not", "non"}
+        | {"check", "test", "header", "referer", "referrer", "sinkhole", "sinkholed"}
+        | {"signer", "certificate", "issuer"}
     ),
     LINK: frozenset(
         {"report", "permalink", "source", "signature", "reference", "analysis", "analyses"}
-        | {"sandbox", "rule"}
+        | {"sandbox", "rule", "href", "screenshot", "task", "submission", "wiki", "vendor"}
     ),
     THING: frozenset(
         {"file", "filename", "filepath", "path", "folder", "directory"}
@@ -102,23 +108,59 @@ OTHER_ROLES: dict[str, frozenset[str]] = {
 }
 # An item's own field of this one name links the item, not the sample.
 _ITEM_LINK = "link"
-# The words of a field that says its value is a host.
+# The words that can only mean the sample's own contact.
+_C2_WORDS = frozenset({"c2", "cnc", "gate", "panel", "callback", "exfil", "exfiltration"})
+_C2_SPELLED = re.compile(
+    r"(?<![A-Za-z])(?:CnC|[Cc] ?& ?[Cc]|[Cc]ommand[ _-]?(?:[Aa]nd|&)[ _-]?[Cc]ontrol)s?(?![a-z])"
+)
+# The words of a field that says its value is a host or an address, whoever's it is.
 _HOST_WORDS = frozenset(
-    {"host", "hostname", "server", "c2", "cnc", "domain", "url", "uri", "address", "addr"}
-    | {"gate", "gateway", "relay", "contact", "endpoint", "website"}
+    {"host", "hostname", "server", "ip", "domain", "url", "uri", "address", "addr"}
+    | {"gateway", "relay", "contact", "endpoint", "website", "webhook"}
+)
+# Names that only carry a value: the name above one says what the value is.
+_CARRIERS = frozenset({"value", "data", "content", "item", "list", "entry"})
+_CONFIGURATION = frozenset({"config", "configuration"})
+# The words that say nothing of whose address it is: of a block, and of a field that
+# has a host word beside them (what a sample fetches or sends among them).
+_NEUTRAL_BLOCK = (
+    _HOST_WORDS
+    | _CARRIERS
+    | _CONFIGURATION
+    | {"malware", "extracted", "attribute", "attr", "network", "communication", "connection"}
+    | {"credential", "account", "dropper", "downloader", "loader"}
+    | {"primary", "secondary", "main", "backup", "fallback", "default", "remote", "port"}
+    | {"http", "https", "tcp", "udp", "ftp", "ftps", "sftp", "smtp", "smtps", "imap", "pop3"}
+    | {"ssh", "irc", "mqtt", "ws", "wss", "websocket", "socket", "ssl", "tls", "tor"}
+    | {"email", "mail", "protocol"}
+)
+_NEUTRAL_NAME = _NEUTRAL_BLOCK | {
+    *("payload", "download", "upload", "stage", "stager", "update", "file", "dll", "module"),
+    *("plugin", "key", "log", "password", "tunnel", "ransom", "name"),
+}
+# The words of a field that holds a mailbox by whose account it is.
+_ACCOUNT_WORDS = frozenset(
+    {"user", "username", "login", "account", "sender", "from", "to", "recipient", "receiver"}
+    | {"email", "mail", "mailbox"}
 )
 # The keys of a block that says beside a value what the value is
 # (``{"type": "mutex", "value": ...}``), and those the value stands under.
 _SAYING_KEYS = frozenset({"type", "kind", "key", "name", "field", "label", "category"})
 _SAID_KEYS = frozenset({"value", "values", "data", "content"})
-_A_LABEL = re.compile(r"[\w &\-]+")
+# The keys that say what every value of the block they stand in is for, and those
+# that do only where they say it is somebody else's.
+_USE_KEYS = frozenset({"usage", "purpose", "role"})
+_CLASS_KEYS = frozenset({"type", "kind", "category"})
+_SAID_CHARS = 200
 # A list of more members than this, fewer than half of them addresses, is read as one text.
 _LIST_IS_A_TEXT = 16
 _JUDGED_MEMBERS = 64
 _BETWEEN_ADDRESSES = re.compile(r"[\s,;|]+")
 _DRIVE = re.compile(r"[\"']?(?:[A-Za-z]:[\\/]|[%\\])")
 _SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]{0,31}://")
-_AFTER_A_HOST = re.compile(r"(?::(\d{1,5}))?(?:/\S*)?")
+# What may follow a host: a port, with a password behind it, and a path.
+_AFTER_A_HOST = re.compile(r"(?::(\d{1,5})(?::(\S*)|(/\S*))?|(/\S*))?")
+_A_PORT = re.compile(r"[0-9]{1,5}")
 # The shortest text the extractor finds a wallet in; anything else needs a dot.
 _WALLET_CHARS = 26
 
@@ -156,45 +198,116 @@ def names_ransom(field: str) -> bool:
     return any(word.startswith("ransom") for word in _name_words(field))
 
 
-def _singulars(field: str) -> set[str]:
-    """The words of a field's path, each beside its singular and without a number after it."""
+def _forms(word: str) -> set[str]:
+    """A word beside its singular and without a number after it."""
     out: set[str] = set()
-    for word in _name_words(field):
-        for one in (word, word.rstrip("0123456789")):
-            out.add(one)
-            if one.endswith("ies"):
-                out.add(f"{one[:-3]}y")
-            elif one.endswith("s"):
-                out |= {one[:-1], one[:-2] if one.endswith("es") else one[:-1]}
+    for one in (word, word.rstrip("0123456789")):
+        out.add(one)
+        if one.endswith("ies"):
+            out.add(f"{one[:-3]}y")
+        elif one.endswith("s"):
+            out |= {one[:-1], one[:-2] if one.endswith("es") else one[:-1]}
     return out
 
 
-def role_of(said: str, bare: bool = False) -> str:
-    """What the names a value stands under say it is, where that is no address of the sample's.
+def _words(name: str) -> list[set[str]]:
+    """The words of one name in order, each as :func:`_forms` gives it.
 
-    ``said`` is the field's path with every block above it. ``bare`` is a name
-    of two labels with no scheme, port or path: a file's or a mutex's name has
-    that form too, so it is a host only where the field names one.
+    A letter no word is read from leaves a word nobody knows, never nothing.
     """
-    parts = [_singulars(part) for part in said.split(".")]
-    words: set[str] = set().union(*parts)
-    for role in (VICTIM, LINK):
-        if words & OTHER_ROLES[role]:
-            return role
-    # The name of a host (``domain_name``) is the host.
-    named = {"name"} if any("name" in part and part & _HOST_WORDS for part in parts) else set()
-    if (words - named) & OTHER_ROLES[THING]:
-        return THING
-    if said.lower() == _ITEM_LINK:
+    words = [_forms(word) for word in _name_words(_C2_SPELLED.sub(" cnc ", name))]
+    if any(one.isalpha() and not one.isascii() for one in name):
+        words.append({"?"})
+    return words
+
+
+def _any(words: Sequence[set[str]], known: frozenset[str]) -> bool:
+    return any(not one.isdisjoint(known) for one in words)
+
+
+def _all(words: Sequence[set[str]], known: frozenset[str]) -> bool:
+    return all(not one.isdisjoint(known) for one in words)
+
+
+def _names_a_thing(name: str) -> bool:
+    """Whether a name ends in a word for a thing (``log_file``, ``c2_key``); a name that a word
+    stands before (``domain_name``) is that word's. Names said beside a value count each."""
+    for part in name.split("|"):
+        words = _words(part)
+        if len(words) > 1 and "name" in words[-1]:
+            words = words[:-1]
+        if words and _any(words[-1:], OTHER_ROLES[THING]):
+            return True
+    return False
+
+
+def role_of(
+    said: str, *, mailbox: bool = False, beside_a_host: bool = False, hidden_service: bool = False
+) -> str:
+    """What the names a value stands under say it is, or ``""`` for an address of the sample's.
+
+    ``said`` is the field's path with every block above it, read from the value
+    upwards. A name that only carries is passed over. A word of another role
+    refuses at whatever height it is reached. A word that can only mean the
+    sample's contact (c2, gate) accepts at once, and nothing above is asked. A
+    general word for a host accepts where every other word of the name and every
+    block above are known to say nothing against it, or right under a block for
+    the sample's contact. Any other name leaves the address unnamed, so that a
+    word nobody listed costs a published row and never gives a false one.
+
+    A ``mailbox`` under a name for a user, a sender or a recipient is the
+    sample's account where the same block holds a host (``beside_a_host``).
+    Under a note only a hidden service and a mailbox are an address to publish.
+    """
+    names = [name for name in reversed(said.split(".")) if not _all(_words(name), _CARRIERS)]
+    if names_a_note(said):
+        if hidden_service:
+            return ""
+        if any(_any(_words(name), OTHER_ROLES[VICTIM]) for name in names):
+            return VICTIM
+        return "" if mailbox else NOTE
+    if not names:
+        return UNNAMED
+    if len(names) == 1 and names[0].lower() == _ITEM_LINK:
         return LINK
-    return UNNAMED if bare and not words & _HOST_WORDS else ""
+    own = _words(names[0])
+    under_c2 = len(names) > 1 and _any(_words(names[1]), _C2_WORDS)
+    # Where a sample reports to is its own; a link to a report about it is not.
+    other = _other_role([one for one in own if not (under_c2 and "report" in one)])
+    if other:
+        return other
+    account = mailbox and _any(own, _ACCOUNT_WORDS) and not _any(own, frozenset({"contact"}))
+    if not account and _names_a_thing(names[0]):
+        unsaid = THING
+    elif _any(own, _C2_WORDS):
+        return ""
+    elif under_c2:
+        unsaid = "" if account or _any(own, _HOST_WORDS) or _all(own, _NEUTRAL_NAME) else UNNAMED
+    else:
+        known = _NEUTRAL_NAME | _ACCOUNT_WORDS if mailbox else _NEUTRAL_NAME
+        states = beside_a_host if account else _any(own, _HOST_WORDS)
+        unsaid = "" if states and _all(own, known) else UNNAMED
+    for name in names[1:]:
+        words = _words(name)
+        other = _other_role(words)
+        if other:
+            return other
+        if _any(words, _C2_WORDS):
+            return unsaid
+        if not _all(words, _NEUTRAL_NAME if "|" in name else _NEUTRAL_BLOCK):
+            unsaid = unsaid or UNNAMED
+    return unsaid
+
+
+def _other_role(words: Sequence[set[str]]) -> str:
+    return next((role for role in (VICTIM, LINK) if _any(words, OTHER_ROLES[role])), "")
 
 
 def merged_role(one: str, other: str, *, hidden_service: bool = False) -> str:
     """What two fields that hold one address say it is together.
 
-    A victim's stays a victim's whatever else names it, a hidden service apart,
-    which is no victim's site; else a field that states no other role decides.
+    A victim's or another's stays one whatever else names it, a hidden service
+    apart, which is no victim's site; else a field that says it is the sample's decides.
     """
     if VICTIM in (one, other) and not hidden_service:
         return VICTIM
@@ -210,8 +323,26 @@ def _said(value: Any) -> str:
         return "a number too long to write"
 
 
+def _one_name(key: Any) -> str:
+    """A key as one name of a path, whatever dots it holds."""
+    return re.sub(r"[.|]", " ", str(key)[:_KEY_CHARS])
+
+
+def _said_by(block: Mapping[Any, Any], keys: frozenset[str]) -> list[str]:
+    """What the fields of ``block`` called one of ``keys`` say, each as one name."""
+    out: list[str] = []
+    for name, value in block.items():
+        if str(name).lower() not in keys or value in (None, "", [], {}):
+            continue
+        held = value if isinstance(value, list | tuple) else [value]
+        # What is no text says something nobody reads here.
+        said = " ".join(one if isinstance(one, str) else "unread" for one in held[:MAX_LISTED])
+        out.append(re.sub(r"[.|]", " ", said[:_SAID_CHARS]))
+    return out
+
+
 def _said_beside(block: Mapping[Any, Any], key: Any) -> str:
-    """What a block says beside its value that the value is, as one more block above it.
+    """What a block says beside its value that the value is, as one more name above it.
 
     Only of a value or a list of them: the name beside a block is the block's own.
     """
@@ -220,47 +351,129 @@ def _said_beside(block: Mapping[Any, Any], key: Any) -> str:
         isinstance(one, Mapping | list | tuple) for one in held
     ):
         return ""
-    said = [
-        value[:_KEY_CHARS]
-        for name, value in block.items()
-        if str(name).lower() in _SAYING_KEYS
-        and isinstance(value, str)
-        and _A_LABEL.fullmatch(value[:_KEY_CHARS])
+    return "|".join(_said_by(block, _SAYING_KEYS))
+
+
+def _said_of_all(block: Mapping[Any, Any]) -> str:
+    """What a block says every value in it is for (``usage``), as one more name of the block."""
+    classed = [
+        one for one in _said_by(block, _CLASS_KEYS) if _any(_words(one), OTHER_ROLES[VICTIM])
     ]
-    return ".".join(said)
+    # The bar marks a use: it says what a sample fetches or sends as a field does.
+    return "".join(f"{one}|" for one in [*_said_by(block, _USE_KEYS), *classed])
 
 
-def _leaves(fields: Mapping[str, Any], left_out: dict[str, int]) -> Iterator[tuple[str, str, Any]]:
+def _plain(name: Any) -> str:
+    return "".join(one for one in str(name)[:SHORT_CHARS].lower() if one.isalnum())
+
+
+def _family_of(block: Mapping[Any, Any], under: str) -> Any:
+    """The key of ``block`` that is the malware's own name, or ``None``.
+
+    A configuration that holds one block and nothing else but the item's place
+    and label has it under the family's name, where the name is none that says
+    what the block holds.
+    """
+    if not _any(_words(under), _CONFIGURATION):
+        return None
+    beside = {*_GUEST_FIELDS, *_PATH_FIELDS, *_SOURCE_FIELDS}
+    keys = [
+        key
+        for key in block
+        if not str(key).startswith("_")
+        and str(key).lower() not in beside
+        and not words_of(str(key)) & _FAMILY_WORDS
+    ]
+    if len(keys) != 1 or not isinstance(block[keys[0]], Mapping | list | tuple):
+        return None
+    words = _words(_one_name(keys[0]))
+    said = _all(words, _NEUTRAL_BLOCK | _C2_WORDS) or _names_a_thing(_one_name(keys[0]))
+    return None if said or _other_role(words) else keys[0]
+
+
+def _holds_a_host(block: Mapping[Any, Any]) -> bool:
+    """Whether a block with a mailbox's account names a host beside it."""
+    named = [(_words(_one_name(key)), key) for key in block]
+    if not any(_any(words, _ACCOUNT_WORDS) for words, _key in named):
+        return False
+    hosts = [
+        key
+        for words, key in named
+        if _any(words, _HOST_WORDS | _C2_WORDS) and not _other_role(words)
+    ]
+    for key in hosts[:MAX_LISTED]:
+        held = block[key] if isinstance(block[key], list | tuple) else [block[key]]
+        for one in held[:MAX_LISTED]:
+            if isinstance(one, str) and any(
+                row["alone"] and row["kind"] in ("url", "domain", "ip")
+                for row in _addresses(one[:SHORT_CHARS])
+            ):
+                return True
+    return False
+
+
+class _Block(NamedTuple):
+    """What the values of one block share."""
+
+    # The names above them, the blocks' own words of their use among them.
+    said: str
+    # The name the block stands under.
+    under: str
+    # The families stated beside or above them.
+    families: frozenset[str]
+    host: bool = False
+
+
+def _members(block: Mapping[Any, Any], above: _Block) -> Iterator[tuple[Any, Any, _Block]]:
+    """Each key and value of a block with what is said of the value, its own name last."""
+    labels = [
+        one
+        for key, value in block.items()
+        if words_of(str(key)) & _FAMILY_WORDS
+        for one in (value if isinstance(value, list | tuple) else [value])[:MAX_LISTED]
+        if isinstance(one, str)
+    ]
+    families = above.families
+    if len(families) < MAX_LISTED:
+        families |= {_plain(one) for one in labels[:MAX_LISTED]} - {""}
+    family = _family_of(block, above.under)
+    use, host = _said_of_all(block), _holds_a_host(block)
+    for key, value in block.items():
+        own = _one_name(key)
+        name = "" if key is family or _plain(key) in families else own
+        said = ".".join([above.said, use, name, _said_beside(block, key)])
+        yield key, value, _Block(said, own, families, host)
+
+
+def _leaves(
+    fields: Mapping[str, Any], listed: str, left_out: dict[str, int]
+) -> Iterator[tuple[str, _Block, Any]]:
     """Each value of an item with the path of keys it stands under, in the item's order.
 
-    The second text is what the blocks it stands in say beside it of what it is.
+    The second is what the names above it say, ``listed`` (the item's list) first.
     """
-    stack: list[tuple[str, str, Any, int]] = [
-        (str(key)[:_KEY_CHARS], _said_beside(fields, key), value, 1)
-        for key, value in reversed(list(fields.items()))
+    top = _Block(listed, listed.rpartition(".")[2], frozenset())
+    stack: list[tuple[str, _Block, Any, int]] = [
+        (str(key)[:_KEY_CHARS], said, value, 1)
+        for key, value, said in reversed(list(_members(fields, top)))
     ]
     while stack:
-        field, beside, value, depth = stack.pop()
+        field, said, value, depth = stack.pop()
         if value is None or value in ("", [], {}):
             continue
         if not isinstance(value, Mapping | list | tuple):
-            yield field, beside, value
+            yield field, said, value
         elif depth >= MAX_DEPTH:
             left_out["nested"] = left_out.get("nested", 0) + 1
         elif isinstance(value, Mapping):
             stack.extend(
-                (
-                    f"{field}.{str(key)[:_KEY_CHARS]}",
-                    _said_beside(value, key),
-                    held,
-                    depth + 1,
-                )
-                for key, held in reversed(list(value.items()))
+                (f"{field}.{str(key)[:_KEY_CHARS]}", inner, held, depth + 1)
+                for key, held, inner in reversed(list(_members(value, said)))
             )
         elif _reads_as_a_text(value):
-            yield field, beside, "\n".join(value)
+            yield field, said, "\n".join(value)
         else:
-            stack.extend((field, beside, held, depth + 1) for held in reversed(value))
+            stack.extend((field, said, held, depth + 1) for held in reversed(value))
 
 
 def _reads_as_a_text(members: Sequence[Any]) -> bool:
@@ -301,33 +514,36 @@ def _addresses(text: str) -> list[dict[str, Any]]:
             "value": row["value"],
             "alone": row["value"] in stated,
             **({"port": stated[row["value"]][0]} if stated.get(row["value"], (0,))[0] else {}),
-            **(
-                {"bare": True} if row["kind"] == "domain" and _is_bare(row["value"], stated) else {}
-            ),
+            **({"more": True} if stated.get(row["value"], (0, False))[1] else {}),
         }
         for row in rows
     ]
 
 
-def _is_bare(name: str, stated: Mapping[str, tuple[int, bool]]) -> bool:
-    """Whether a field states ``name`` as two labels with nothing before or after them."""
-    return name in stated and stated[name][1] and name.strip(".").count(".") == 1
-
-
 def _stated(text: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, tuple[int, bool]]:
     """The addresses ``text`` consists of, or ``{}``: each with its port (0: none) and whether
-    it stands there with no scheme, port or path.
+    more than the port stands with it (a path, a password).
 
-    A text that holds a word that is no address states none: it is prose.
+    A path or a port that stands alone belongs to the address before it. A text
+    that holds a word that is no address states none: it is prose.
     """
     held = {str(row["value"]).lower(): str(row["value"]) for row in rows}
     out: dict[str, tuple[int, bool]] = {}
+    before = ""
     for token in _BETWEEN_ADDRESSES.split(text.strip()):
         if not token:
             continue
         lowered = token.lower()
         if lowered in held:
-            out.setdefault(held[lowered], (0, True))
+            before = held[lowered]
+            out.setdefault(before, (0, False))
+            continue
+        if before and token.startswith("/") and not token.startswith("//"):
+            out[before] = (out[before][0], True)
+            continue
+        if before and _A_PORT.fullmatch(token) and 0 < int(token) < 65536:
+            port, more = out[before]
+            out[before] = (port or int(token), more or bool(port))
             continue
         scheme = _SCHEME.match(lowered)
         bare = lowered[scheme.end() :] if scheme else lowered
@@ -336,7 +552,9 @@ def _stated(text: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, tuple[int
         if host not in held or rest is None:
             return {}
         port = int(rest.group(1) or 0)
-        out[held[host]] = (port if 0 < port < 65536 else 0, False)
+        before = held[host]
+        more = any((rest.group(at) or "").strip("/") for at in (2, 3, 4))
+        out[before] = (port if 0 < port < 65536 else 0, more)
     return out
 
 
@@ -407,7 +625,7 @@ def _read_item(
     rest = {key: value for key, value in fields.items() if key not in places}
     # A place that is a structure of its own is read as any other field.
     rest.update({key: fields[key] for key in places if isinstance(fields[key], Mapping)})
-    for field, beside, value in _leaves(rest, left_out):
+    for field, above, value in _leaves(rest, listed, left_out):
         if room.leaves <= 0:
             _count(left_out, "values")
             continue
@@ -416,7 +634,7 @@ def _read_item(
         if not text.strip():
             continue
         words = words_of(field)
-        named_by = ".".join(part for part in (listed, field, beside) if part)
+        named_by = ".".join(part for part in (listed, field, above.said) if part)
         ransom = ransom or names_ransom(named_by) or text.strip().lower() in _RANSOM_VALUES
         if words_of(field.rpartition(".")[2]) & _FAMILY_WORDS and len(text) <= SHORT_CHARS:
             ransom = ransom or names_ransom(text)
@@ -431,18 +649,23 @@ def _read_item(
             else:
                 _count(left_out, "unsearched")
         a_note = names_a_note(field)
-        roles: dict[bool, str] = {}
+        roles: dict[tuple[bool, bool], str] = {}
+        more = any([row.pop("more", False) for row in read])
         for row in read:
             key_of = (row["kind"], row["value"])
-            named_bare = row.pop("bare", False)
             # A hidden service is an address by itself, in a note's text as in a field.
             hidden = tor_hidden_service(
                 url_host(row["value"]) if row["kind"] == "url" else row["value"]
             )
-            bare = bool(named_bare) and not hidden
             states = row["alone"] or (hidden and a_note)
-            if states and bare not in roles:
-                roles[bare] = role_of(named_by, bare)
+            asked = (row["kind"] == "email", hidden)
+            if states and asked not in roles:
+                roles[asked] = role_of(
+                    above.said,
+                    mailbox=asked[0],
+                    beside_a_host=above.host,
+                    hidden_service=hidden,
+                )
             known = addresses.get(key_of)
             if known is None:
                 if room.addresses <= 0 or not room.takes(row["value"], field):
@@ -451,7 +674,7 @@ def _read_item(
                 room.addresses -= 1
                 known = addresses[key_of] = {**row, "fields": []}
             if states:
-                role = roles[bare]
+                role = roles[asked]
                 if "role" in known:
                     role = merged_role(known["role"], role, hidden_service=hidden)
                 known["role"] = role
@@ -460,7 +683,7 @@ def _read_item(
                 known.setdefault("port", row["port"])
             if field not in known["fields"] and len(known["fields"]) < MAX_LISTED:
                 known["fields"].append(field)
-        if read and all(row["alone"] for row in read):
+        if read and not more and all(row["alone"] for row in read):
             # The field is these addresses and nothing else.
             continue
         if len(text) > SHORT_CHARS or "\n" in text or "\r" in text:

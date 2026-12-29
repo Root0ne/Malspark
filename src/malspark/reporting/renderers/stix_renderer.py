@@ -64,6 +64,7 @@ from malspark.extractors.network_extractor import (
     background_host_category,
     background_name_category,
     corroboration_reason,
+    example_domain,
     host_failure,
     host_is_public,
     host_rides_a_url,
@@ -3345,9 +3346,9 @@ def _extraction_refusal(kind: str, value: str, alone: bool, role: str, verdict: 
     The questions a value a recovering tool read is asked: the host test, the
     address classes, a background host, a verdict that publishes. One a text
     only mentions is anybody's (a note names where to buy coins), save a
-    hidden service, which its own checksum makes an address. One a field says is
-    something else (``role``: a file, a victim's site, a rule's link) is no
-    address of the sample's.
+    hidden service, which its own checksum makes an address. One no name it
+    stands under says is the sample's own (``role``: a file, a victim's site, a
+    rule's link, an unknown field) stays unpublished.
     """
     host = url_host(value) if kind == "url" else value
     if kind == "domain" and domain_failure(value):
@@ -3362,6 +3363,9 @@ def _extraction_refusal(kind: str, value: str, alone: bool, role: str, verdict: 
         return HOST_TEST_FOUND.format(reason=email_failure(value))
     if kind not in ("domain", "url", "ip", "email"):
         return "the export has no object for this kind"
+    example = example_domain(value.rpartition("@")[2] if kind == "email" else host)
+    if example:
+        return f"{example} is a name reserved for examples"
     if kind in ("domain", "url") and is_well_known_benign_host(host):
         return _of_its_category("it is a well-known benign host", host)
     if kind == "url" and on_a_denied_url_host(value):

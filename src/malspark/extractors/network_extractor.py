@@ -317,6 +317,14 @@ _PRIVATE_USE_SUFFIXES: tuple[str, ...] = (
     ".intranet",
 )
 _RESERVED_DOMAIN_NAMES: frozenset[str] = frozenset({"localhost", "localhost.localdomain"})
+# The names a document or an example is written with (RFC 2606): they answer, and are nobody's.
+_EXAMPLE_DOMAINS: tuple[str, ...] = ("example.com", "example.net", "example.org")
+
+
+def example_domain(host: Any) -> str:
+    """The reserved example name ``host`` is or stands under, or ``""``."""
+    name = str(host or "").strip().rstrip(".").lower()
+    return next((one for one in _EXAMPLE_DOMAINS if f".{name}".endswith(f".{one}")), "")
 
 
 def host_is_private_use(host: Any) -> bool:

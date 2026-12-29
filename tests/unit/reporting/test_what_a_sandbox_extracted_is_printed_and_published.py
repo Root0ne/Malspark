@@ -179,7 +179,7 @@ class TestTheNote:
             None,
             "none",
             "See ext:1",
-            "The whole text of the note stands in the entry.",
+            "The whole text of the note stands in the entry ev_0003.",
         ],
         ids=[
             "whole",

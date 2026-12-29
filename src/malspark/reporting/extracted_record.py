@@ -26,6 +26,8 @@ from typing import Any
 from malspark.analysis.extracted_items import (
     KIND,
     LINK,
+    MAX_LISTED,
+    NOTE,
     SHORT_CHARS,
     THING,
     UNNAMED,
@@ -51,23 +53,27 @@ ONLY_IN_A_TEXT = (
 # Why one a field says is something else publishes nothing, by what it says.
 ROLE_REASONS = {
     THING: "the field that holds it names a file, a key, a user or another thing, not an address",
-    VICTIM: "the field that holds it names a victim, a target or an allowed or excluded site",
+    VICTIM: "a name it stands under says it is somebody else's: a victim's or a target's, a "
+    "decoy, an allowed, excluded or tested site",
     LINK: "the field that holds it names the sandbox's or a rule's own link",
-    UNNAMED: "it is a bare name of two labels and no field that holds it names a host",
+    NOTE: "it stands under a note, which may name anybody's address: only a hidden service or a "
+    "mailbox is published from there",
+    UNNAMED: "no field that holds it says it is the sample's own address",
 }
 NOT_A_CONTACT = "an extracted value, not a recorded contact"
 
 # A copy of fewer characters than this, white space apart, is a placeholder and
 # is compared with no text.
 _FEWEST_COMPARED = 24
-# One no record holds is a remark on the note, not its text, below this many where
-# the record says which note is meant, and below the second where it does not.
-_FEWEST_BESIDE_ONE = 300
-_FEWEST_BESIDE_SEVERAL = 120
 # How much of a writer's copy a recorded text must hold to be the text it copied.
 _SAME_TEXT = 0.8
 _SHINGLE = 12
-_ENTRY_NAMED = re.compile(r"(?:d\d+/)?\bext:\d+|\bev_\d+", re.IGNORECASE)
+_ENTRY_ID = r"(?:(?:d\d+/)?\bext:\d+|\bev_\d+)"
+_ENTRY_NAMED = re.compile(_ENTRY_ID, re.IGNORECASE)
+# A citation: ids alone in brackets, or behind a text's last line or sentence.
+_CITED = re.compile(rf"[\[(]{_ENTRY_ID}(?:[ ,;]{{1,3}}{_ENTRY_ID}){{0,50}}[\])]", re.IGNORECASE)
+_CITED_LAST = re.compile(rf"(?:^|[\n.!?])(\s{{0,9}}{_ENTRY_ID})\Z", re.IGNORECASE)
+_CITED_LAST_CHARS = 60
 _SPACE = re.compile(r"\s+")
 
 
@@ -165,7 +171,7 @@ class ExtractedOccurrence:
     kind: str
     value: str
     alone: bool = False
-    # What the fields that hold it say it is, where that is no address of the sample's.
+    # What the names it stands under say it is, where none says it is the sample's own.
     role: str = ""
     ports: list[int] = dataclass_field(default_factory=list)
     items: list[ExtractedItem] = dataclass_field(default_factory=list)
@@ -249,7 +255,8 @@ class NoteRead:
     ``candidates`` are the items that each hold a note where the record does
     not say which one is meant: they are named and none is printed; with
     ``at_least`` there may be more. ``unrecorded`` is the one item that holds
-    the note where the record has no room for its text.
+    the note where the record has no room for its text. ``beside`` is what the
+    record holds beside a text of the writer's own that is another.
     """
 
     text: str = ""
@@ -260,6 +267,18 @@ class NoteRead:
     candidates: list[ExtractedItem] = dataclass_field(default_factory=list)
     at_least: bool = False
     unrecorded: ExtractedItem | None = None
+    beside: NoteRead | None = None
+
+
+def _uncited(text: str) -> str:
+    """A writer's text without the citations it carries."""
+    text = _CITED.sub("", text).rstrip()
+    for _ in range(MAX_LISTED):
+        found = _CITED_LAST.search(text[-_CITED_LAST_CHARS:])
+        if found is None:
+            break
+        text = text[: len(text) - len(found.group(1))].rstrip()
+    return text
 
 
 def _bare(text: str) -> str:
@@ -323,6 +342,12 @@ def _named(items: list[ExtractedItem], reference: str) -> ExtractedItem | None:
     return named[0] if len(named) == 1 else None
 
 
+def _names_one(items: list[ExtractedItem], text: str) -> bool:
+    """Whether a text names one of the items by its id or its entry."""
+    said = {one.lower() for one in _ENTRY_NAMED.findall(text)}
+    return any(said & {one.lower() for one in [*item.ids, *item.entries]} for item in items)
+
+
 def _held_text(copy: str, report: Any) -> tuple[ExtractedItem, ExtractedValue] | None:
     """The recorded text a writer's copy (``_bare``) is of, or ``None``.
 
@@ -359,9 +384,15 @@ def _from_the_record(item: ExtractedItem, text: ExtractedValue) -> NoteRead:
 
 
 def read_note(report: Any, note: Any) -> NoteRead:
-    """The text the report prints for the note the writer described (``None``: it wrote none)."""
+    """The text the report prints for the note the writer described (``None``: it wrote none).
+
+    The record's text stands for the writer's where that is a copy of it, names
+    the item that holds it, or is too short to be a note. Any other text of the
+    writer's is printed as written, with what the record holds ``beside`` it.
+    """
     copy = str(getattr(note, "verbatim_content", None) or "").strip()
-    bare = _bare(copy)
+    uncited = _uncited(copy)
+    bare = _bare(uncited)
     if len(bare) >= _FEWEST_COMPARED:
         found = _held_text(bare, report)
         if found is not None:
@@ -373,15 +404,19 @@ def read_note(report: Any, note: Any) -> NoteRead:
     more = bool(getattr(report, "extracted_left_out", 0))
     reference = f"{getattr(note, 'evidence_ref', None) or ''} {copy}"
     meant = _named(items, reference) or (items[0] if len(items) == 1 and not more else None)
-    fewest = _FEWEST_BESIDE_ONE if meant is not None else _FEWEST_BESIDE_SEVERAL
-    a_text = len(bare) >= fewest and not _ENTRY_NAMED.search(copy)
-    if not items or a_text:
-        return NoteRead(text=copy, characters=len(copy), recorded=len(copy))
+    own = NoteRead(text=copy, characters=len(copy), recorded=len(copy))
+    if not items:
+        return own
     if meant is None:
-        return NoteRead(candidates=items, at_least=more)
-    if id(meant) in texts:
-        return _from_the_record(*texts[id(meant)])
-    return NoteRead(unrecorded=meant)
+        held = NoteRead(candidates=items, at_least=more)
+    elif id(meant) in texts:
+        held = _from_the_record(*texts[id(meant)])
+    else:
+        held = NoteRead(unrecorded=meant)
+    if len(bare) < _FEWEST_COMPARED or _names_one(items, uncited):
+        return held
+    own.beside = held
+    return own
 
 
 def addresses_past(text: str, limit: int) -> list[tuple[str, str]]:
