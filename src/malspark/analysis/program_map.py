@@ -16,8 +16,13 @@ give it:
   ``size`` (how many bytes of its code were decoded); a text of its
   ``plain_strings`` may have ``at`` (the virtual address it starts at) and
   ``length`` (its bytes, where the code or a header counts them and no
-  terminator ends the text); and ``text_tables`` lists the tables of texts the
-  function refers to, each with ``at``, ``entries`` and ``texts``.
+  terminator ends the text), and ``header`` (the address of the pointer and
+  length the code refers to instead of the text); ``also_at`` lists the
+  other places the function names the same text by, each with the same three;
+  and ``text_tables`` lists the tables of texts the function refers to, each
+  with ``at``, ``entries`` and ``texts``, and with ``entries_read`` where
+  the file does not state the number: ``entries`` is then how many hold up, and
+  ``number_beside`` a smaller number the code has beside the address, if any.
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row.
 * ``function_names`` — ``{address: name}`` of the functions that table names
@@ -34,7 +39,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -65,21 +70,28 @@ class ProgramText:
     """One text the code refers to.
 
     ``length`` is its size in bytes where the code or a header counts it, and
-    ``None`` where a terminator ends it.
+    ``None`` where a terminator ends it. ``header`` is the address of the
+    header the code reaches it through, where it does.
     """
 
     address: int
     text: str
     length: int | None = None
+    header: int | None = None
 
 
 @dataclass(frozen=True)
 class TextTable:
-    """A table of texts the code refers to: where it is, how many it holds, the ones read."""
+    """A table of texts the code refers to: where it is, how many it holds, the ones read.
+
+    ``stated`` is false where the file does not state how many it holds: the
+    entries were then read as far as they hold up.
+    """
 
     address: int
     texts: tuple[str, ...]
     entries: int
+    stated: bool = True
 
 
 @dataclass(frozen=True)
@@ -135,7 +147,7 @@ class ProgramMap:
         return self._spelled(self.names, address) or ""
 
     def text_at(self, address: int) -> ProgramText | None:
-        """The text that starts at ``address``, where the code refers to one there."""
+        """The text the code refers to that starts at ``address``, or whose header does."""
         return self._spelled(self.texts, address)
 
     def table_at(self, address: int) -> TextTable | None:
@@ -164,12 +176,28 @@ def _answer(entry: Any) -> Any:
 
 def _texts(row: Mapping[str, Any]) -> tuple[ProgramText, ...]:
     """The texts of a row that say where they start, in the row's order."""
-    found = []
+    return tuple(
+        text
+        for cell in row.get("plain_strings") or []
+        if isinstance(cell, Mapping) and (text := _text(cell, cell.get("text"))) is not None
+    )
+
+
+def _text(place: Mapping[str, Any], text: Any) -> ProgramText | None:
+    at = _hex(place.get("at"))
+    if at is None or not isinstance(text, str):
+        return None
+    return ProgramText(at, text, _count(place.get("length")) or None, _hex(place.get("header")))
+
+
+def _elsewhere(row: Mapping[str, Any]) -> Iterator[ProgramText]:
+    """The row's texts at the other places the function names them by."""
     for cell in row.get("plain_strings") or []:
-        at = _hex(cell.get("at")) if isinstance(cell, Mapping) else None
-        if at is not None and isinstance(cell.get("text"), str):
-            found.append(ProgramText(at, cell["text"], _count(cell.get("length")) or None))
-    return tuple(found)
+        others = cell.get("also_at") if isinstance(cell, Mapping) else None
+        for place in others if isinstance(others, list) else ():
+            text = _text(place, cell.get("text")) if isinstance(place, Mapping) else None
+            if text is not None:
+                yield text
 
 
 def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
@@ -179,7 +207,8 @@ def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
         if at is None:
             continue
         texts = tuple(text for text in cell.get("texts") or [] if isinstance(text, str))
-        found.append(TextTable(at, texts, max(_count(cell.get("entries")), len(texts))))
+        entries = max(_count(cell.get("entries")), len(texts))
+        found.append(TextTable(at, texts, entries, not cell.get("entries_read")))
     return tuple(found)
 
 
@@ -216,8 +245,10 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             held,
             listed,
         )
-        for text in held:
+        for text in (*held, *_elsewhere(row)):
             texts.setdefault(text.address, text)
+            if text.header is not None:
+                texts.setdefault(text.header, text)
         for table in listed:
             tables.setdefault(table.address, table)
     for address, size in own.items():

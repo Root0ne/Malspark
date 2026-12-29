@@ -296,6 +296,25 @@ Each row holds, with the entry id that states each cell:
   terminator, read only where the address is the start of that text; a decoded
   string the blob decoder states it refers to, or one FLOSS decoded at a call
   site inside it (a stack or tight string: in the routine FLOSS names);
+- the texts it refers to whose length the program counts, as Go, Rust and C++
+  string views do, and the tables of texts (`tools.data_texts`). The count is
+  the constant in the register after the address's register or in the slot above
+  the address's slot, or it stands beside a pointer in the data; every byte of
+  it must be printable UTF-8. A table is an array of such pointers and lengths,
+  or of pointers to terminated texts, reached through a slice header or by its
+  own address, and is stated under `text_tables` with its address, its number of
+  entries and its first 512 texts (4,096 characters of each). Where neither a
+  slice header nor the code states that number, the entries are read as far as
+  they hold up and the table says so (`entries_read`, with a smaller number the
+  code has beside the address under `number_beside`). Where a terminator ends a
+  text, that reading stands, whatever number is beside it; the count comes first
+  only in code that the file's own Go function table covers. In any other code a
+  number, in the code or beside a pointer, counts a text only where the bytes up
+  to the next zero end with it, or among texts shown to be glued to one another.
+  Each plain string says where it starts (`at`), its `length` where a count ends
+  it, the `header` that leads to it, and the other places the function names it
+  by (`also_at`). Overlapping counts share one bound of four times the file's
+  size, and what it left unread is counted (`texts_unread`);
 - the capa rules that matched at its start or inside it;
 - its callers and callees, and how many of its direct callees hold artefacts
   of their own and how many those are, counted per callee: each callee's own
@@ -340,7 +359,7 @@ address, are together no larger than the file. The sections past that share one
 reading: their bytes are decoded for the first function that reaches them, and
 the entry and its head count the functions that stopped there
 (`functions_in_shared_bytes`). A section is found by bisection over the
-sections' sorted ranges; texts are disjoint runs read in one pass; nothing
+sections' sorted ranges; terminated texts are disjoint runs read in one pass; nothing
 recurses. Ten times the functions, calls or sections take about ten times as
 long.
 

@@ -144,3 +144,13 @@ def test_the_last_whole_index_counts() -> None:
     found = program_map([_entry(_index()), _entry(later, 30), _entry(asked, 31)])
 
     assert (found.entry, found.named_by) == ("ev_0030", "another table")
+
+
+def test_a_text_reached_through_a_header_is_found_at_both_addresses() -> None:
+    data = _index()
+    data["rows"][0]["plain_strings"].append(
+        {"text": "behind", "at": hex(BASE + 0x5040), "length": 6, "header": hex(BASE + 0x7000)}
+    )
+    found = program_map([_entry(data)])
+    expected = ProgramText(BASE + 0x5040, "behind", 6, BASE + 0x7000)
+    assert found.text_at(BASE + 0x5040) == found.text_at(0x7000) == expected
