@@ -40,6 +40,7 @@ from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.section_agreement import LEFT_OUT_CODES
 from malspark.reporting.statement_reading import Reader
 from malspark.reporting.statement_round import StatementRound, check_statements
+from malspark.reporting.statement_values import not_held
 from malspark.reporting.statements import statements_of
 from malspark.schemas.evidence import LedgerEntry, build_entry
 from tests.linear_cost import assert_ratio
@@ -249,8 +250,8 @@ def test_a_statement_answered_twice_with_no_row_that_stands_is_not_read_and_stay
     assert _body(report) == "It calls OpenThing."
     assert done.summary["not read"] == 1 and "holds" not in done.summary
     assert done.degradations == [
-        "The statement check did not read 1 of the report's 1 statements (no answer to them "
-        "could be read); they stand as written."
+        "The statement check did not read 1 of the report's 1 statements (the answers to them "
+        "broke a rule of the check); they stand as written."
     ]
 
 
@@ -595,7 +596,8 @@ def test_a_section_left_with_no_statement_is_empty() -> None:
 def test_the_report_counts_what_was_left_out_and_the_bundle_lists_it() -> None:
     note = RansomNote(filename="note.txt", sections=["Pay.", "Write to us."])
     finding = KeyFinding(text="It calls OpenThing twice.")
-    report = _report(f"It calls OpenThing. {STAYS}", findings=(finding,), ransom_note=note)
+    body = "It calls OpenThing. It calls ReadThing."
+    report = _report(body, findings=(finding,), ransom_note=note)
     report.technical_analysis.discovery.evidence_refs = ["ev_0001"]
     done = _all_out(report)
     assert (note.filename, note.sections, _body(report)) == ("", [], "")
@@ -760,3 +762,300 @@ def test_the_round_s_own_cost_grows_with_the_report() -> None:
         return _once
 
     assert_ratio(_run(150), _run(600), limit=4 * 2.2)
+
+
+# -- what is no statement of fact, and what an answer may not do ---------------------
+
+
+NO_ROW = {"decision": "other_row", "entry": "ev_0001", "row": "no such row is here"}
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "No persistence by OpenThing was found.",
+        "The use of OpenThing was not established.",
+        "Whether OpenThing runs remains unclear.",
+        "The analysis of OpenThing is limited to static evidence.",
+        "The purpose of OpenThing remains open.",
+    ],
+)
+@pytest.mark.parametrize("answer", [NO_ROW, {"decision": "stands"}])
+def test_a_denial_or_an_open_point_is_never_left_out_for_a_refused_answer(
+    said: str, answer: dict[str, Any]
+) -> None:
+    report = _report(said)
+    reporter = _Reporter(None, _by(OpenThing=answer))
+    done = _check(report, reporter, "question")
+    assert _body(report) == said and _codes(done) == ["statement.kept"]
+    assert not any("the sentence is left out" in text for _call, text in reporter.asked)
+
+
+@pytest.mark.parametrize("answer", [NO_ROW, {"decision": "stands"}])
+def test_a_statement_of_fact_is_left_out_after_a_last_request_that_says_so(
+    answer: dict[str, Any],
+) -> None:
+    report = _report("It uses OpenThing to open port 4444 [ev_0001].")
+    reading = {"answer": "otherwise", **PORT}
+    reporter = _Reporter(_by(OpenThing=reading), _by(OpenThing=answer))
+    done = _check(report, reporter)
+    first, second = reporter.calls("statement question")
+    assert "the last time" not in first
+    assert (
+        "this is the last time it is asked: name the row that shows it, correct it, cut the part "
+        "that has no row, or withdraw it; without one of these that holds, the sentence is left "
+        "out of the report" in second
+    )
+    assert _body(report) == "" and _codes(done) == ["statement.left_out"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "Verdict: malicious.",
+        "We assess with high confidence that the sample is malicious ransomware.",
+        "The sample is GreyWren.",
+        "Our confidence in the encryption is higher than in the spread.",
+        "We classify the file as ransomware, severity Critical, at overall confidence 0.93.",
+        "Parts of that reverse-engineering pass returned errors, so the code read is incomplete.",
+        "Dynamic analysis used two sandbox detonations.",
+        "In detonation 2 the platform named the file sample.exe and its script launch.ps1.",
+        "The next part describes it.",
+        "Isolate any host where the file ran, block its execution and hunt for its copies.",
+        "A host where this file ran should be isolated.",
+    ],
+)
+def test_what_the_report_says_of_itself_is_recorded_and_not_asked_about(said: str) -> None:
+    report = _report(said)
+    report.malware_category = "ransomware"
+    report.attribution.family = "GreyWren"
+    reporter = _Reporter(None, _by())
+    done = _check(report, reporter, "question")
+    assert reporter.asked == [] and _body(report) == said
+    rows = {row["subject"]: row for row in done.tally.unresolved}
+    assert rows["discovery"]["code"] == "statement.kept"
+    assert "not asked about, as it speaks of the judge's decision" in rows["discovery"]["message"]
+
+
+@pytest.mark.parametrize(
+    "said",
+    [
+        "The sample is malicious because it deletes shadow copies.",
+        "The sample is ransomware that deletes shadow copies.",
+        "Confidence is high that the sample writes two Run values.",
+        "The verdict is malicious; it deletes files.",
+        "The code was read only in part, and it calls OpenThing.",
+        "In this analysis, the sample writes 40 files.",
+        "Files are read only in part and encrypted.",
+        "The loader rests on the kernel driver.",
+        "It can open a listening port on 4443.",
+        "The port remains open.",
+        "The import table lists OpenThing.",
+        "Each pass used a new key.",
+    ],
+)
+def test_a_fact_beside_a_word_of_the_report_is_still_a_fact(said: str) -> None:
+    report = _report(said)
+    report.malware_category = "ransomware"
+    out = lambda _sentence, _text: {"decision": "stands"}  # noqa: E731
+    done = _check(report, _Reporter(None, out), "question")
+    assert _body(report) == "" and "statement.left_out" in _codes(done)
+
+
+def test_the_limitations_are_the_report_s_own_and_the_introduction_is_not() -> None:
+    said = TechnicalSubsection(title="It", body="The code calls OpenThing.")
+    report = _report("", analyst_limitations=said)
+    report.intro_background = said.body
+    done = _all_out(report)
+    ta = report.technical_analysis
+    assert ta is not None and ta.analyst_limitations is not None
+    assert (ta.analyst_limitations.body, report.intro_background) == (said.body, "")
+    assert sorted(_codes(done)) == ["statement.kept", "statement.left_out"]
+
+
+def test_words_that_only_open_a_paragraph_go_with_it_and_are_not_asked_about() -> None:
+    body = "Scheduled tasks. It calls OpenThing.\n\nFile deletion. It runs [ev_0001]."
+    report = _report(body)
+    done = _all_out(report)
+    assert done.summary["statements"] == 1
+    assert _body(report).strip() == "File deletion. It runs [ev_0001]."
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("It calls OpenThing and does not call CloseThing.", "It calls CloseThing."),
+        ("OpenThing writes 1,500 files.", "OpenThing writes 500 files."),
+        ("OpenThing writes 1.5 MB.", "OpenThing writes 5 MB."),
+        ("OpenThing writes 5 MB of text.", "OpenThing writes 5 of text."),
+        ("OpenThing writes at most 5 files.", "OpenThing writes 5 files."),
+        ("OpenThing writes 3 of 5 files.", "OpenThing writes 5 files."),
+        ("OpenThing asks 10.20.30.40.", "OpenThing asks 30.40."),
+        ("OpenThing asks evil.example.com.", "OpenThing asks example.com."),
+        ("OpenThing fails to open the port.", "OpenThing open the port."),
+        ("OpenThing tries to open the port.", "OpenThing open the port."),
+        ("OpenThing is unlikely to run.", "OpenThing is to run."),
+        ("Only administrators call OpenThing.", "administrators call OpenThing."),
+        ("OpenThing does not write files in the folder.", "OpenThing does not write files."),
+    ],
+)
+def test_a_cut_that_says_something_else_is_refused(old: str, new: str) -> None:
+    _report_, _done, reporter = _asked(
+        old, {"decision": "cut", "text": new}, {"decision": "withdrawn"}
+    )
+    asked = reporter.calls("statement question")
+    assert len(asked) == 2 and "a cut " in asked[1].split("could not be used: ")[1]
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        ("It calls OpenThing and does not call CloseThing.", "It calls OpenThing."),
+        ("The file is not packed and the file calls OpenThing.", "The file calls OpenThing."),
+        ("OpenThing writes 1,500 files and 3 keys.", "OpenThing writes 3 keys."),
+        ("It possibly calls OpenThing and ReadThing.", "It possibly calls OpenThing."),
+        ("It calls OpenThing under cmd.exe.", "It calls OpenThing."),
+    ],
+)
+def test_a_cut_of_a_whole_part_is_taken(old: str, new: str) -> None:
+    report, done, _ = _asked(old, {"decision": "cut", "text": new})
+    assert _body(report) == new and _codes(done) == ["statement.changed"]
+
+
+@pytest.mark.parametrize(
+    ("text", "named"),
+    [
+        ("It calls OpenThing 4 times.", '"4"'),
+        ("It calls OpenThing 402 times.", '"402"'),
+        ("It calls OpenThing seventeen times.", '"seventeen"'),
+        ("It calls CloseThing.", '"CloseThing"'),
+        ("It calls Open.", '"Open"'),
+        ("It calls OpenThing of evil.example.com.", '"evil.example.com"'),
+        ("It calls OpenThing of C:\\\\Temp\\\\a.bin.", '"C:'),
+        ("It calls OpenThing at 0x40.", '"0x40"'),
+    ],
+)
+def test_a_corrected_sentence_states_no_value_its_entry_does_not_hold(
+    text: str, named: str
+) -> None:
+    new = {"decision": "corrected", "text": text, **OPENS}
+    _report_, _done, reporter = _asked("It loads OpenThing.", new, {"decision": "withdrawn"})
+    assert f"the new text states {named}" in reporter.calls("statement question")[1]
+
+
+def test_a_value_is_compared_whole_in_each_of_its_spellings() -> None:
+    held = json.dumps({"at": [1, 7], "size": "1,402", "path": "C:\\new\\a.bin", "n": 16})
+    held += "\\nOtherThing\\n19 kept[100,200]"
+    for text, lacks in (
+        ("It runs 17 times.", ["17"]),
+        ("It runs 402 times.", ["402"]),
+        ("It holds 1.4 of it and 100200 more.", ["1.4", "100200"]),
+        ("It writes 1402 bytes, 7 keys and 200 rows.", []),
+        ("It writes sixteen keys, 0x10 of them 16-bit, and 19 more.", []),
+        ("It writes C:\\new\\a.bin with OtherThing().", []),
+        ("It writes b.bin with Other.", ["b.bin", "Other"]),
+        ("One of its keys is 5.", ["5"]),
+    ):
+        assert not_held(text, "It writes keys.", [held]) == lacks, text
+    assert not_held("It runs 17 times.", "It runs 0x11 times.", [held]) == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["- It calls ReadThing once", "| It | calls ReadThing |", "It calls ReadThing <!-- x"]
+    + ["# It calls ReadThing", "> It calls ReadThing", "It calls <b>ReadThing</b>", "1. ReadThing"],
+)
+def test_a_new_text_brings_no_mark_of_a_page(text: str) -> None:
+    new = {"decision": "corrected", "text": text, **OPENS}
+    _report_, _done, reporter = _asked("It loads OpenThing.", new, {"decision": "withdrawn"})
+    assert "holds a mark of a page" in reporter.calls("statement question")[1]
+
+
+def test_a_denial_cites_a_row_that_shows_it_and_not_the_nearest_one() -> None:
+    said = "No persistence by OpenThing was found."
+    empty = {"answer": "holds", "entry": "ev_0002", "row": '"hosts": []'}
+    for read, body, code in (
+        ({"answer": "holds", **PORT}, said, "statement.kept"),
+        (empty, "No persistence by OpenThing was found [ev_0002].", "statement.entry_named"),
+    ):
+        report = _report(said)
+        done = _check(report, _Reporter(_by(OpenThing=read)))
+        assert _body(report) == body and _codes(done) == [code]
+    report = _report(said)
+    writer = _by(OpenThing={"decision": "other_row", **PORT})
+    done = _check(report, _Reporter(None, writer), "question")
+    assert _body(report) == said and _codes(done) == ["statement.kept"]
+    assert "gave the nearest row, of ev_0002" in done.tally.unresolved[0]["message"]
+
+
+def test_the_own_fields_of_a_head_are_a_row_after_its_totals_too() -> None:
+    items = [{"name": f"Item{n}", "note": "n" * 90} for n in range(90)]
+    meta = {"packer": "OtherPack", "note": "m" * 700}
+    entries = (_entry(1, {"items": items, "meta": meta}),)
+    said: list[str] = []
+
+    def _copies_the_head(_sentence: str, text: str) -> dict[str, Any]:
+        said.append(next(one for one in text.splitlines() if one.startswith("head: ")))
+        return {"answer": "holds", "entry": "ev_0001", "row": said[-1]}
+
+    report = _report("It is packed with OtherPack [ev_0001].")
+    done = _check(report, _Reporter(_copies_the_head), entries=entries)
+    assert said[0].index("holds 90") < said[0].index("OtherPack") and done.summary["holds"] == 1
+
+    # The totals alone are the platform's words, and no row.
+    totals = {"answer": "holds", "entry": "ev_0001", "row": "items holds 90"}
+    done = _check(report, _Reporter(_by(OtherPack=totals)), entries=entries)
+    assert done.summary["not read"] == 1
+
+
+def test_a_purpose_the_check_left_out_does_not_name_the_agreement_question() -> None:
+    host = HostIdentifier(kind="mutex", value="OneThing", purpose="Marks a run.")
+    report = _report("", host_identifiers=[host])
+    done = _all_out(report)
+    report.run_summary = {"validation": {"unresolved": done.tally.unresolved}}
+    bundle = render_products(report).bundle_markdown
+    row = next(line for line in bundle.splitlines() if "OneThing" in line and "mutex" in line)
+    assert "left out by the agreement question" not in bundle
+    assert "(left out; the evidence bundle gives the reason)" in row
+
+
+def test_a_failure_while_writing_puts_every_text_back(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _breaks(_report: Any) -> None:
+        raise ValueError("broken")
+
+    monkeypatch.setattr("malspark.reporting.statement_round._without_empty_items", _breaks)
+    finding = KeyFinding(text="It calls OpenThing twice.")
+    report = _report("It calls OpenThing. It calls ReadThing.", findings=(finding,))
+    before = report.model_dump_json()
+    done = _all_out(report)
+    assert report.model_dump_json() == before and done.tally.unresolved == []
+    assert done.degradations == [
+        "The statements of the report were not checked (ValueError); they stand as written."
+    ]
+
+
+@pytest.mark.parametrize(
+    ("label", "marked"),
+    [("", True), ("a theft", True), ("OpenThing", True), ("the printer", False)],
+)
+def test_a_cut_sentence_keeps_its_mark_unless_the_marked_words_went(
+    label: str, marked: bool
+) -> None:
+    said = "It calls OpenThing and stops the printer [ev_0001]."
+    report = _report(said)
+    report.flagged_statements.append(
+        FlaggedStatement(sentence=said, code="report.some_check", label=label)
+    )
+    read = _by(OpenThing={"answer": "otherwise", **PORT})
+    _check(
+        report, _Reporter(read, _by(OpenThing={"decision": "cut", "text": "It calls OpenThing."}))
+    )
+    assert (report.flagged_statements[0].sentence == _body(report)) is marked
+
+
+def test_a_check_that_has_nobody_to_ask_says_so() -> None:
+    done = _check(_report("It calls OpenThing."), None)
+    assert done.degradations == [
+        "The statements of the report were not checked (this run has no report model); they "
+        "stand as written."
+    ]

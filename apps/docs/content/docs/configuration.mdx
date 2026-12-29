@@ -1318,7 +1318,9 @@ sections, on the report's own models.
 | `reading` | every statement is first read against its rows of the ledger, then the writer is asked about those no row carries | tens of requests, over a hundred on a long report, each of up to 124,000 characters |
 
 A statement left without evidence is left out of the report and listed in the
-evidence bundle with the reason. `python scripts/replay/statement_round.py <run
+evidence bundle with the reason. Under a spend ceiling the requests are sent one
+after another, and the check has no time limit of its own: with `reading` it can
+take hours on a long report where `core.job_timeout` sets none either. `python scripts/replay/statement_round.py <run
 dir>` counts and prices the requests for a stored run and sends nothing; see
 [Replay](/docs/replay/#the-statement-check-over-a-stored-run). What the check may
 and may not do is under [validation

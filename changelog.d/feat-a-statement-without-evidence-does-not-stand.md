@@ -6,8 +6,8 @@
   statement is first read against the entries of the run, one that rests on an
   entry it did not name gets it, and the writer is asked about the rest. A
   statement that stays without evidence is left out of the report and listed in
-  the evidence bundle with the reason. The verdict, the severity, the family and
-  the category are never left out. The check ships off and adds report calls to
+  the evidence bundle with the reason. The verdict, the severity, the family,
+  the category and the limitations are never left out. The check ships off and adds report calls to
   the cost of a run; `scripts/replay/statement_round.py` counts and prices them
   for a stored run.
 

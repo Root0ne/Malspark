@@ -10,9 +10,9 @@ what a row says; code decides what an answer may do (:class:`Rules`):
   and a line the platform says of an entry only for a count or a denial;
 - the words called not carried stand in the statement;
 - a sentence written anew states no value the entry named for it does not hold, and one with a
-  part cut out holds no word the first did not, nor loses the word of denial or doubt alone;
+  part cut out says what is left of the first (``statement_values``);
 - a statement stands without a row only where it denies something, leaves something open or
-  speaks of the report itself.
+  speaks of the report itself (``statement_nature``).
 
 An answer that fails its rule is void, and the reason is what the next question says
 (:class:`Held`). Nothing here asks a model or changes a report (``reporting.statement_round``).
@@ -28,18 +28,20 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
-from malspark.reporting.absence_answers import carries_negation, content_words
-from malspark.reporting.composer_pro import _NUMBER, _number_value
-from malspark.reporting.entry_denials import new_hedge
-from malspark.reporting.section_agreement import (
-    _UNSETTLED_ABSENCE,
-    _asked_of_a_rewrite,
-    _denies_something,
-    _uncited,
-    _unsettled_by_reading,
-)
+from malspark.reporting.absence_answers import carries_negation
+from malspark.reporting.entry_denials import stated_values
+from malspark.reporting.section_agreement import _asked_of_a_rewrite, _uncited
+from malspark.reporting.statement_nature import stands_by_nature
 from malspark.reporting.statement_reading import Reading, Together, row_stands
-from malspark.reporting.statements import RECORD, Statement, cited_in
+from malspark.reporting.statement_values import cut_wrongly, not_held, numbers_in
+from malspark.reporting.statements import (
+    _HEADING,
+    _LIST_ITEM,
+    _TABLE_ROW,
+    RECORD,
+    Statement,
+    cited_in,
+)
 from malspark.schemas.evidence import ENTRY_ID_RE
 from malspark.utils.json_cleaner import safe_parse_json
 
@@ -202,8 +204,9 @@ class Unit:
     after: str = ""
     # What the check found, for the writer; what a first reading found, for the reader.
     says: str = ""
-    # Why its last answer could not be used.
+    # Why its last answer could not be used, and what follows if the next one cannot either.
     void: str = ""
+    warned: str = ""
 
     @property
     def statement(self) -> Statement:
@@ -232,6 +235,7 @@ class Unit:
             *rows.notes(),
             *([self.says] if self.says else []),
             *([f"your last answer could not be used: {self.void}"] if self.void else []),
+            *([self.warned] if self.void and self.warned else []),
         ]
         return "\n".join(said)
 
@@ -387,7 +391,21 @@ class Held:
     text: str = ""
     why: str = ""
     void: str = ""
+    # Whether the statement may cite the entry: not a denial beside the nearest row.
+    citable: bool = True
 
+
+# What the writer is told with the last request about a statement of the file it gave no
+# evidence for, where that can be written anew and where it is printed in its writer's words.
+LAST_REQUEST = (
+    "this is the last time it is asked: name the row that shows it, correct it, cut the part "
+    "that has no row, or withdraw it; without one of these that holds, the sentence is left "
+    "out of the report"
+)
+LAST_REQUEST_WHOLE = (
+    "this is the last time it is asked: name the row that shows it, or withdraw it; without a "
+    "row that stands, the sentence is left out of the report"
+)
 
 NOT_READ = Held(void="no answer to it could be read")
 
@@ -446,48 +464,22 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(str(text).lower().replace("’", "'"))
 
 
-_RUN = re.compile(r"[\w.,:\\/-]+")
-_LAST_DIGIT = re.compile(r".*\d\w*", re.DOTALL)
-
-
-def _values(text: str) -> set[str]:
-    """The numbers and the names with a digit in them ``text`` states."""
-    out = set()
-    for run in _RUN.findall(text.lower()):
-        # Up to the word its last digit stands in: "64" of "64-bit".
-        if held := _LAST_DIGIT.match(run):
-            out.add(held.group().strip(".,:\\/-").replace(",", ""))
-    return out
-
-
-# Words that say a sentence speaks of the report or its run and not of the file.
-_OF_THE_REPORT = re.compile(
-    r"\brests?\s+on\b|\bthis\s+(?:report|analysis|run's)\b|\bopen\b", re.IGNORECASE
+# The totals the platform writes of the lists of an entry in its head, wherever they stand there:
+# what is left are the entry's own fields.
+_TOTALS = re.compile(
+    r"(?:^|(?<=; )|(?<=^head: )|(?<=^head: \"))(?:[^;]{1,2000} holds \d+|a list of \d+)(?=;|\"?$)"
 )
-
-
-def stands_by_nature(sentence: str) -> bool:
-    """Whether ``sentence`` may stand without a row: it denies something, leaves something open
-    or speaks of the report itself."""
-    return bool(
-        _denies_something(sentence)
-        or carries_negation(sentence)
-        or _UNSETTLED_ABSENCE.search(sentence)
-        or _unsettled_by_reading(sentence)
-        or new_hedge("", sentence)
-        or _OF_THE_REPORT.search(sentence)
-    )
-
-
-_STATED_NUMBER = re.compile(rf"(?<!\w)(?:{_NUMBER})", re.IGNORECASE)
-_TOTALS = re.compile(r"\}\s*;.*", re.DOTALL)
-_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
-
-
-def _numbers(text: str) -> set[int]:
-    """The numbers ``text`` states, in digits or as a word, none of them inside a name."""
-    found = map(_number_value, _STATED_NUMBER.findall(_THOUSANDS.sub("", text)))
-    return {value for value in found if value is not None}
+# How much longer than the first a sentence written anew may be.
+_LONGER = 1_500
+# What begins a block in the text of a section, and what a page reads as its own mark.
+_BLOCKS = (_LIST_ITEM, _TABLE_ROW, _HEADING, re.compile(r"[ \t]*>"))
+_MARKUP = re.compile(r"```|~~~|<!--|</?[a-z][^<>]{0,200}>|\|", re.IGNORECASE)
+# An empty list or value, or a "no" of the tool's own, in a row.
+_NOTHING_HELD = re.compile(
+    r"[:=]\s*\W{0,2}(?:\[\s*\]|\{\s*\}|(?:null|none|false|no|0)(?![\w.])|(?:\\?[\"']){2}(?=\W|$))"
+    r"|^\W*$|\b(?:absent|missing|unavailable|empty|failed)\b",
+    re.IGNORECASE,
+)
 
 
 @dataclass(frozen=True)
@@ -524,13 +516,15 @@ class Rules:
         if not entry:
             return "", "the row does not stand in the entry; copy one that does"
         row = str(answer.get("row") or "")
-        # The head of an entry is its own fields and, after them, the totals of its lists.
-        own = _TOTALS.sub("}", row)
-        if not all(record.platform_says(one, entry) for one in (row, own)):
+        # The head of an entry is its own fields and, beside them, the totals of its lists.
+        own = _TOTALS.sub("", row)
+        if not record.platform_says(row, entry) or (
+            _letters(own.removeprefix("head: ")) and not record.platform_says(own, entry)
+        ):
             return entry, ""
-        stated = _numbers(sentence)
+        stated = numbers_in(sentence)
         if (
-            (stated if said == OTHERWISE else stated & _numbers(row))
+            (stated if said == OTHERWISE else stated & numbers_in(row))
             or (said != OTHERWISE and carries_negation(sentence))
             or row_stands(row, self.entries.texts.get(entry, ""))
         ):
@@ -556,7 +550,13 @@ class Rules:
         entry, void = self._shown_by(said, unit.sentence, answer, record)
         if void:
             return Held(void=f"{void}, or choose another answer")
-        return Held(said, entry, words=row, why=why)
+        citable = self._citable(unit.sentence, row, entry, record)
+        return Held(said, entry, words=row, why=why, citable=citable)
+
+    def _citable(self, sentence: str, row: str, entry: str, record: Together) -> bool:
+        return not carries_negation(sentence) or shows_an_absence(
+            sentence, row, record.platform_says(row, entry)
+        )
 
     def writer(self, answer: Mapping[str, Any], unit: Unit, record: Together) -> Held:
         """The writer's decision, held to the record and to the sentence it is about. A void
@@ -571,8 +571,7 @@ class Rules:
                 return Held(said, why=why)
             return Held(
                 said,
-                void="the sentence states something of the file: name its row, correct it, cut "
-                "the part or withdraw it",
+                void="the sentence states something of the file, which needs a row",
             )
         if said not in (OTHER_ROW, CORRECTED, CUT):
             return Held(void="the decision is none of those given")
@@ -582,15 +581,22 @@ class Rules:
                 void="the sentence is printed in its writer's own words and cannot be written "
                 "anew: name its row, or withdraw it",
             )
+        if said != OTHER_ROW and _marks_a_block(text, unit.statement.text):
+            return Held(
+                said,
+                void="the new text begins a list, a table or a heading, or holds a mark of a page; "
+                "write a plain sentence",
+            )
         if said == CUT:
-            void = _cut_wrongly(unit.sentence, text) or self._refused(unit, text, "")
+            void = cut_wrongly(unit.sentence, text) or self._refused(unit, text, "")
             return Held(said, text=text, why=why, void=void)
         stated = plain(text) if said == CORRECTED else unit.sentence
         entry, void = self._shown_by(said, stated, answer, record)
         if void:
             return Held(said, void=f"{void}, or choose another decision")
         if said == OTHER_ROW:
-            return Held(said, entry, words=row, why=why)
+            citable = self._citable(unit.sentence, row, entry, record)
+            return Held(said, entry, words=row, why=why, citable=citable)
         void = self._not_shown(unit, text, entry, record) or self._refused(unit, text, entry)
         return Held(said, entry, words=row, text=text, why=why, void=void)
 
@@ -598,13 +604,10 @@ class Rules:
         """Why ``entry`` does not carry a sentence written anew: the values new in it."""
         if not text or _words(plain(text)) == _words(unit.sentence):
             return "a corrected sentence differs from the first"
+        if len(text) > len(unit.sentence) + _LONGER:
+            return "a corrected sentence is one sentence, and no longer than it needs to be"
         shown = (piece.text for piece in record.pieces() if piece.entry == entry)
-        held = _letters("\n".join([self.entries.texts.get(entry, ""), *shown]).replace(",", ""))
-        new = [
-            value
-            for value in sorted(_values(plain(text)) - _values(unit.sentence))
-            if _letters(value) not in held
-        ]
+        new = not_held(plain(text), unit.sentence, [self.entries.texts.get(entry, ""), *shown])
         if not new:
             return ""
         named = ", ".join(quoted(value[:80]) for value in new[:3])
@@ -655,27 +658,23 @@ def _stand_in(words: str, sentence: str) -> bool:
     return all(_letters(part) in said for part in re.split(r"\.\.\.|…", words))
 
 
-def _cut_wrongly(old: str, new: str) -> str:
-    """Why ``new`` is not ``old`` with a part cut out, "" where it is."""
-    now = _words(plain(new))
-    at = 0
-    # The runs of words taken out.
-    gone: list[list[str]] = [[]]
-    for word in _words(old):
-        if at < len(now) and now[at] == word:
-            at += 1
-            gone.append([])
-        else:
-            gone[-1].append(word)
-    if not now or at < len(now) or not any(gone):
-        return "a cut takes words out and changes none"
-    for run in gone:
-        said = " ".join(run)
-        if (carries_negation(said) or new_hedge("", said)) and all(
-            new_hedge("", word) or carries_negation(word) for word in content_words(said)
-        ):
-            return "a cut may take out what is denied or doubted, never the word of it alone"
-    return ""
+def _marks_a_block(new: str, old: str) -> bool:
+    """Whether ``new`` begins a list, a table, a heading or a quotation where ``old`` did not, or
+    holds a mark of a page (a fence, a comment, a tag, a cell's bar) ``old`` does not."""
+    if any(block.match(new) and not block.match(old) for block in _BLOCKS):
+        return True
+    return bool(
+        {m.lower() for m in _MARKUP.findall(new)} - {m.lower() for m in _MARKUP.findall(old)}
+    )
+
+
+def shows_an_absence(sentence: str, row: str, platform: bool) -> bool:
+    """Whether ``row`` may be cited for ``sentence`` where that denies something: the platform's
+    count or search, an empty list or value, a denial of its own, or a value the sentence states
+    beside what it denies. The nearest row of a denial shows none of them."""
+    if platform or _NOTHING_HELD.search(row) or carries_negation(row):
+        return True
+    return any(not not_held(value, "", [row]) for value in stated_values(sentence))
 
 
 # ---------------------------------------------------------------------------
