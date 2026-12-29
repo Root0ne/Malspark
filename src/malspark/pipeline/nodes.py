@@ -6680,7 +6680,12 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
     """Factory: the revision node, where the analysts the mediation names revise."""
 
     async def node_fn(state: AnalysisState) -> dict[str, Any]:
+        from malspark.pipeline.detonation_scope import note_read, reported_now
+        from malspark.pipeline.detonations import reads_the_sandbox
+
         started = time.monotonic()
+        # The further detonations a turn of this round can read.
+        reported = reported_now(container)
         agent_names = _debate_participants(container, stage, state)
         iteration = state.get("iteration_count", 0)
 
@@ -6965,6 +6970,8 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # The entries of the contested lines each revision was shown, and the
         # peers' entries it read by their id.
         entries_shown: dict[str, list[str]] = {}
+        # The analysts whose revision wrote an answer, whatever became of it.
+        had_a_turn: list[str] = []
 
         def _keep_the_answer_in_force(
             name: str, why: str, status: str = "", report: str = "", *, was_asked: bool = True
@@ -7063,6 +7070,8 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                     # ceiling), or the call was refused before it was made.
                     _keep_the_answer_in_force(name, "no answer was written")
                     continue
+                if name not in not_asked:
+                    had_a_turn.append(name)
                 in_force_isr = kept_isrs.get(name)
                 if revision_decided_nothing(isr) and (
                     list(getattr(in_force_isr, "claims", None) or []) or list(isr.claims or [])
@@ -7279,6 +7288,12 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         _mark_claims_on_shown_entries(
             state, revised_isrs, revised_names, entries_shown, revision_ledger
         )
+        # An analyst that reads the sandbox could read in its revision every
+        # detonation reported by then: a claim it left as it was is not one it
+        # never held against them.
+        for name in had_a_turn:
+            if reported and reads_the_sandbox(container, name):
+                note_read(revised_isrs.get(name), reported)
         out: dict[str, Any] = {"revised_reports": revised, "isr_reports": revised_isrs}
         # What the named revisions were shown of their peers: excerpts against
         # the whole reports, and why each report shown whole was, said.
@@ -9494,10 +9509,9 @@ def make_report_node(
         # nor discusses: the bundle lists each rather than losing one with nothing
         # saying so (``reporting.claim_coverage``). Read once the body is written.
         try:
-            from malspark.pipeline.detonations import revised_after
             from malspark.reporting.claim_coverage import record_claims
 
-            record_claims(report, state.get("isr_reports"), revised_after(container))
+            record_claims(report, state.get("isr_reports"))
             report.run_summary = {
                 **(report.run_summary or {}),
                 "claims_not_discussed": len(report.claims_not_discussed),

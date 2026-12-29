@@ -234,8 +234,7 @@ Limits:
   (``_note_unlinked_techniques``, ``_note_export_findings``),
   filing only the published family (``_file_only_the_published_family``,
   ``_remember_the_published_techniques``), the retry's additions
-  (``retry_additions_report``), the agents that wrote again for a later
-  detonation (``revised_after``), the corroboration with publication
+  (``retry_additions_report``), the corroboration with publication
   (``_corroboration_with_publication``), the sandbox degradation reason
   (``sandbox_degradation_reason``), fitting the structures to the budget
   (``fit_structures_to_budget``), and the node's records of the run, its
@@ -436,7 +435,6 @@ NOT_REBUILT: tuple[str, ...] = (
     "_file_only_the_published_family",
     "_remember_the_published_techniques",
     "retry_additions_report",
-    "revised_after",
     "_corroboration_with_publication",
     "sandbox_degradation_reason",
     "fit_structures_to_budget",

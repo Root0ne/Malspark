@@ -573,6 +573,20 @@ class ClaimEvidence(BaseModel):
         ),
         exclude_if=lambda value: not value,
     )
+    # The further detonations that reported after this claim was written, and
+    # those of them its analyst has since had a turn to read, the claim left as
+    # it was (``pipeline.detonation_scope``). Left out of the serialised claim
+    # when empty.
+    written_before: list[str] = Field(
+        default_factory=list,
+        description="The further detonations that reported after this claim was written.",
+        exclude_if=lambda value: not value,
+    )
+    read_since: list[str] = Field(
+        default_factory=list,
+        description="Those of them its analyst had a turn to read, leaving the claim as it was.",
+        exclude_if=lambda value: not value,
+    )
     # What the ATT&CK index made of the claim text against the id the analyst
     # chose: the id's own gate score and the index's top candidates with
     # theirs. Recorded by ``pipeline.validation`` when the index was warm, so

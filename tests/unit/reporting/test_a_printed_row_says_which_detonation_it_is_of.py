@@ -130,33 +130,36 @@ class TestTheDroppedFiles:
 
 class TestAClaimOlderThanADetonation:
     @staticmethod
-    def _rows(later: dict[str, frozenset[str]], *since: int | None) -> tuple[list[list[str]], str]:
+    def _rows(*older: tuple[int | None, list[str], list[str]]) -> tuple[list[list[str]], str]:
         claims = [
             ClaimEvidence(
-                claim=f"Claim {n}.", evidence_ref="", confidence=0.5, carried_since_round=round_
+                claim=f"Claim {n}.",
+                evidence_ref="",
+                confidence=0.5,
+                carried_since_round=round_,
+                written_before=before,
+                read_since=read,
             )
-            for n, round_ in enumerate(since)
+            for n, (round_, before, read) in enumerate(older)
         ]
         report = _report()
         isr = AgentISR(agent_id="static", domain="static", claims=claims)
-        record_claims(report, {"static_analyst": isr}, later)
+        record_claims(report, {"static_analyst": isr})
         return [row.written_before for row in report.claims_in_force], _printed(report, BUNDLE)
 
-    def test_one_no_round_wrote_again_is_marked(self) -> None:
-        before, text = self._rows({"d2": frozenset()}, 1, 2, None)
-        assert before == [["d2"], [], []]
+    def test_each_claim_says_what_reported_after_it(self) -> None:
+        before, text = self._rows((1, ["d2"], []), (2, ["d2", "d3"], []), (None, [], []))
+        assert before == [["d2"], ["d2", "d3"], []]
         assert "since round 1; written before detonation 2; confidence 0.50; " in text
+        assert "since round 2; written before detonations 2 and 3; confidence 0.50; " in text
         assert text.count(BEFORE_RULE) == 1
 
-    def test_an_analyst_given_a_turn_for_it_is_marked_only_where_that_turn_left_the_claim(
-        self,
-    ) -> None:
-        # The turn is recorded under the analyst's key, not the id its answer states.
-        before, _text = self._rows({"d2": frozenset({"static_analyst"})}, 0, 1)
-        assert before == [["d2"], []]
+    def test_one_its_analyst_left_standing_after_reading_it_is_older_all_the_same(self) -> None:
+        before, _text = self._rows((0, ["d2"], ["d2"]))
+        assert before == [["d2"]]
 
     def test_a_run_with_no_further_detonation_marks_none(self) -> None:
-        before, text = self._rows({}, 0, 1)
+        before, text = self._rows((0, [], []), (1, [], []))
         assert before == [[], []] and BEFORE_RULE not in text
 
 

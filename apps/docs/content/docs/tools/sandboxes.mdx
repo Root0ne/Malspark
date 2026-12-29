@@ -1376,6 +1376,15 @@ withdraws, and the turn's outcome says so. The turn is
 recorded with its step, start, end, duration and outcome, and announced with
 `further_turn_started` and `further_turn_finished`.
 
+**The claims written before it.** When a further detonation reports, at whatever
+step, every claim then in force is noted as written before it
+(`pipeline.detonation_scope`, `written_before` on the claim). The note goes with a
+claim that a later turn or round leaves as it is; a claim written again has none.
+Where the claim's analyst has a turn in which it could read the detonation and
+leaves the claim, that is noted too (`read_since`). The evidence bundle prints
+which detonations each claim is older than. A claim of an answer still being written when the detonation
+reported, and a run stored without the notes, carry no mark.
+
 **Each detonation apart.** Each detonation has its own report, launch record,
 target claim, failure and upload row; the reader that marks a generated
 launcher's processes, flows and signatures as the launcher's reads that
