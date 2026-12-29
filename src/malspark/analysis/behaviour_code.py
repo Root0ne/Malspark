@@ -64,6 +64,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from malspark.analysis.program_map import row_texts
 from malspark.analysis.sandbox_sections import Sections
 from malspark.extractors.network_extractor import host_form
 from malspark.reporting.dedupe import canonical_path, canonical_value, indicator_fingerprint
@@ -578,11 +579,9 @@ def _index_functions(index: Mapping[str, Any] | None) -> dict[str, list[str]]:
         function = str(row.get("offset") or row.get("function") or "")
         if not function:
             continue
-        for key in ("plain_strings", "decoded_strings"):
-            for cell in row.get(key) or []:
-                text = _text(cell.get("text")) if isinstance(cell, Mapping) else ""
-                if text:
-                    out.setdefault(text, {})[function] = None
+        for _, written, _ in row_texts(row):
+            if text := _text(written):
+                out.setdefault(text, {})[function] = None
     return {text: list(functions) for text, functions in out.items()}
 
 

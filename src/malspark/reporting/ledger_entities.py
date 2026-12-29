@@ -13,9 +13,9 @@ ledger, by the answers' own keys, never by a tool's name:
   naming it, and each name an answer lists among its ``imports``.
 * **The exports**: each ``export_rows`` row an answer holds, by address, with
   the entries listing them.
-* **The texts**: each decoded or plain string the index ties to a routine
-  (``decoded_strings``, ``plain_strings``), with the routines, the entries it
-  rests on and the keys it is listed under.
+* **The texts**: each decoded or plain string the index ties to a routine, and
+  each text of a table it refers to (``program_map.row_texts``), with the
+  routines, the entries it rests on and the keys it is listed under.
 * **The calls**: each routine's callees as the index lists them, and each
   slot's API name (``slot_calls``, ``resolved_slots``), which a listing's line
   is read by.
@@ -56,6 +56,7 @@ from malspark.analysis.function_index_reads import (
     plain_name,
     unlisted,
 )
+from malspark.analysis.program_map import row_texts
 from malspark.tools.artefact_index import rows_of
 
 __all__ = [
@@ -81,7 +82,7 @@ RELATION_KEYS: dict[str, tuple[str, ...]] = {
     "imported": ("imports",),
     "exported": ("exports", "export_rows"),
     "decoded": ("decoded_strings", "text"),
-    "plain": ("plain_strings", "text"),
+    "plain": ("plain_strings", "text_tables", "text"),
 }
 # A name shorter than this is never read as one the run holds: a word of
 # ordinary prose is as long.
@@ -141,7 +142,7 @@ class TextHeld:
     text: str
     routines: dict[int, None] = field(default_factory=dict)
     sources: dict[str, None] = field(default_factory=dict)
-    # The index keys it is listed under ("decoded_strings", "plain_strings"): a denial
+    # The index keys it is listed under (``program_map.ROW_TEXT_KEYS``): a denial
     # of a relation it is not held under is no denial of what the ledger states.
     held_as: dict[str, None] = field(default_factory=dict)
 
@@ -328,17 +329,16 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             if held is not None:
                 held.resolved.update(dict.fromkeys([entry_id, *_sources(cell)]))
                 held.resolved_in[routine] = None
-        for key in ("decoded_strings", "plain_strings"):
-            for cell in row.get(key) or []:
-                text = str(cell.get("text") or "") if isinstance(cell, Mapping) else ""
-                if len(text.strip()) < NAME_FLOOR:
-                    continue
-                found = names.texts.setdefault(text.strip().lower(), TextHeld(text=text.strip()))
-                if routine not in found.routines:
-                    names.texts_of.setdefault(routine, []).append(text.strip().lower())
-                found.routines[routine] = None
-                found.sources.update(dict.fromkeys(_sources(cell)))
-                found.held_as[key] = None
+        for key, written, cell in row_texts(row):
+            text = written.strip()
+            if len(text) < NAME_FLOOR:
+                continue
+            found = names.texts.setdefault(text.lower(), TextHeld(text=text))
+            if routine not in found.routines:
+                names.texts_of.setdefault(routine, []).append(text.lower())
+            found.routines[routine] = None
+            found.sources.update(dict.fromkeys(_sources(cell)))
+            found.held_as[key] = None
     # Every slot the index names, called or not: what a listing's line is read by.
     resolved = data.get("resolved_slots")
     for address, name in resolved.items() if isinstance(resolved, Mapping) else ():
