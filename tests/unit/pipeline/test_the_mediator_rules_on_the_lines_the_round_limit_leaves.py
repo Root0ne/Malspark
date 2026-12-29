@@ -267,7 +267,7 @@ class TestTheRulingsAreWrittenOntoTheClaims:
             "static": _isr(
                 "static",
                 ("No child process is started.", "[ev_0002]"),
-                ("The table holds 1482 names.", "[ev_0003]"),
+                ("The table holds 1482 names.", "[ev_0003] [ev_0031]"),
                 ("It starts no process.", "[ev_0005]"),
             ),
             "dynamic": _isr("dynamic", ("The run lists 1482 files.", "[ev_0031]")),
@@ -282,7 +282,12 @@ class TestTheRulingsAreWrittenOntoTheClaims:
         noted = [bool(c.limit_rulings) for c in out.isrs["static"].claims]
         assert noted == [True, False, False]
         assert out.isrs["dynamic"].claims[0].limit_rulings
-        assert any("claim 2 (" in s and "is not written onto it" in s for s in out.sentences)
+        # It shares ev_0031 with the line, and nothing with the part that names it.
+        assert any(
+            "claim 2 (" in s
+            and "shares no ledger id or address with the part of the line that names it" in s
+            for s in out.sentences
+        )
 
     def test_both_sides_of_a_line_carry_the_same_neutral_note(self) -> None:
         # The review's probe: a two-sided line names the claim it supports

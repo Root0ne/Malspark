@@ -17,8 +17,9 @@ merge reads them (``debate_facts.claims_named_by_lines``), and only onto a
 claim the line speaks to: by its number, one that anchors the line by the
 merge's own test (``revision_merge.anchored_lines``: a shared ledger id or
 value, or four consecutive words of the claim quoted) or shares a ledger id or
-an address with it; only through a range or a list, one that shares a ledger
-id or an address with that reference's own clause. The ruling is a note the
+an address with it; one it reaches by the rest of a range or by a further
+"claim N", when the claim shares a ledger id or an address with that
+reference's own clause. The ruling is a note the
 claim carries to the judge's summary, the transcript and the report
 (``ClaimEvidence.limit_rulings``, ``isr_models.carried_note``). The claim
 itself stands as its analyst wrote it: a ruling never removes a value, and a
@@ -297,11 +298,12 @@ def mark_claims(
     names by its number is marked only when it anchors the line as the merge
     reads it (``revision_merge.anchored_lines``: a line may contest what a
     claim says by an entry the claim never cites), or shares a ledger id or
-    an address with the line; one the line reaches only through a range or a
-    list, only when it shares a ledger id or an address with that reference's
-    own clause, since the rest of the line speaks of other claims. A claim
-    that shares nothing is not marked, and it is stated; a number the mediator
-    gave from another numbering than the answer in force is found out only so.
+    an address with the line; one the line reaches only by the rest of a range
+    or by a further "claim N" ("its own claim 7"), only when it shares a ledger
+    id or an address with that reference's own clause, since the
+    rest of the line speaks of other claims. A claim that shares nothing is not
+    marked, and it is stated; a number the mediator gave from another numbering
+    than the answer in force is found out only so.
     A reference that names no claim marks none and is stated.
     ``isr_reports`` is not changed: the marked answers are copies.
     """
@@ -380,8 +382,8 @@ def mark_claims(
                 ruling = rulings.get(line)
                 if ruling is None:
                     continue
-                # The tokens the reference speaks with: its own clause for a
-                # range or a list, the whole line for a number it names. The merge's
+                # The tokens the reference speaks with: its own clause for the
+                # rest of a range or a further "claim N", else the whole line. The merge's
                 # anchors read the whole line, so they count for the second alone.
                 spoken = reaching[line].tokens if line in reaching else line_tokens(by_number[line])
                 speaks = line not in reaching and block.number in anchored.get(line, ())
@@ -390,12 +392,13 @@ def mark_claims(
                     reference = (
                         reaching[line].reference if line in reaching else f"claim {block.number}"
                     )
+                    where = "the part of the line that names it" if line in reaching else "it"
                     out.sentences.append(
                         defanged(
                             f"Blocking line L{line} of the round-{r} mediation names "
                             f"{reference} of the {name} analyst; claim "
                             f'{block.number} ("{quoted}") shares no ledger id '
-                            "or address with it, so the ruling is not written onto it."
+                            f"or address with {where}, so the ruling is not written onto it."
                         )
                     )
                     stated_lines.add(line)
