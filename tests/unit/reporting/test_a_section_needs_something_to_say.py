@@ -15,6 +15,7 @@ import pytest
 from langchain_core.messages import AIMessage
 
 from malspark.extractors.capability_matrix import benign_technique_reason
+from malspark.pipeline.rule_match_statements import says_not_shown
 from malspark.reporting.composer import (
     _INSTRUCTIONS,
     _PROSE_SECTIONS,
@@ -47,6 +48,7 @@ from malspark.reporting.renderers.html import _FIGURE_ANCHORS
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import BENIGN_HEADINGS, MarkdownRenderer
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding, judge_dropped_reason
+from tests.linear_cost import assert_scales
 
 _COUNTED = StaticAnalysis(
     api_capabilities={"evasion": 4, "anti_debug": 2, "discovery": 9, "persistence": 1},
@@ -409,6 +411,96 @@ def test_a_section_is_handed_only_the_tags_the_run_itself_speaks_of() -> None:
     assert _tags(held) == ["T1622", "T1140"]
     held["static"].claims = []
     assert _tags(held) == ["T1622", "T1140"]
+
+
+# A claim that lists the technique of a rule's tag to say that the tag does not show it.
+NOT_SHOWN = "The matcher tags the loop T1140. The tags describe code, not observed use."
+
+
+def _listing(agent: str, *claims: str, technique: str = "T1140") -> dict[str, Any]:
+    held = [
+        ClaimEvidence(claim=c, evidence_ref="[ev_0003]", confidence=0.8, technique_id=technique)
+        for c in claims
+    ]
+    return {agent: AgentISR(agent_id=agent, domain=agent, claims=held)}
+
+
+def test_a_tag_only_denying_claims_list_is_handed_over_with_their_denial() -> None:
+    report = _report(
+        static=StaticAnalysis(
+            api_technique_hits=[{"technique_id": "T1140", "name": "A technique"}]
+        ),
+    )
+
+    def _said(isrs: dict[str, Any]) -> str:
+        bundle = section_bundle("evasion_antiforensics", report, isrs)
+        assert bundle["facts"]["evasion_techniques"] == ["T1140"]
+        return str(bundle["rule_decisions"]["T1140"])
+
+    one = _listing("static", NOT_SHOWN)
+    assert _said(one).endswith(
+        " | the only claim that lists it says it is not shown: static claim 1"
+    )
+    two = one | _listing("dynamic", "T1140 is not supported by the code.")
+    assert _said(two).endswith(
+        " | the claims that list it each say it is not shown: static claim 1, dynamic claim 1"
+    )
+    # A finding stands on its analyst's claims, and one claim that says otherwise carries it.
+    two["static"].findings = [Finding(title="Tagged routines", technique_ids=["T1140"])]
+    assert "not shown" in _said(two)
+    two["dynamic"].claims[0].claim = "The loop at 0x1000 decodes the stored texts."
+    assert "not shown" not in _said(two)
+
+
+@pytest.mark.parametrize("verdict", ["Benign", "Malware"])
+def test_no_section_opens_for_a_technique_only_denying_claims_list(verdict: str) -> None:
+    withheld = {"not_published": benign_technique_reason()} if verdict == "Benign" else {}
+    report = _report(verdict=verdict)
+    if withheld:
+        report.capability_matrix = [_cell("T1497", withheld["not_published"])]
+    denying = _listing("static", "The T1497 row is not established.", technique="T1497")
+    stating = _listing("static", "It waits ten minutes first.", technique="T1497")
+
+    def _opened(isrs: dict[str, Any]) -> bool:
+        section = "evasion_antiforensics"
+        return not nothing_to_say(section, section_bundle(section, report, isrs), report, isrs)
+
+    assert _opened(stating) and not _opened(denying)
+    # What the run publishes is the run's word.
+    report.ttp_mappings = [TTPMapping(technique_id="T1497", technique_name="A name")]
+    assert _opened(denying)
+
+
+@pytest.mark.parametrize(
+    ("claim", "not_shown"),
+    [
+        ("The T1027 rows at 0x1000 and 0x2000 are not established.", True),
+        ('The rule "a name" (T1027) is not corroborated.', True),
+        ("The tags T1027 and T1140 describe code, not its use.", True),
+        ("Nothing decodes data here, so T1027 is not observed in use.", True),
+        ("The matcher gives T1027. They are not evidence that data is obfuscated.", True),
+        ("The tag is unverified.", True),
+        # Another technique, another subject, a condition, and what a sandbox did not see.
+        ("T1140 is not supported.", False),
+        ("The loop encodes data (T1027) and the packer is not confirmed.", False),
+        ("T1027 is not supported by the strings, but the loop at 0x1000 hides them.", False),
+        ("T1027 is not observed in the sandbox.", False),
+        ("The name is not evidence of obfuscated data.", False),
+        ("The RC4 match is unconfirmed until the code is read.", False),
+        ("The loop encodes the texts (T1027).", False),
+    ],
+)
+def test_a_claim_that_says_a_technique_is_not_shown_is_told_from_any_other(
+    claim: str, not_shown: bool
+) -> None:
+    assert says_not_shown(claim, "T1027") is not_shown
+
+
+@pytest.mark.parametrize("piece", [" T1027", " the tags", " T1027 rows and", ' (")', " a"])
+def test_that_reading_is_linear(piece: str) -> None:
+    assert_scales(
+        lambda n: f"The T1027 rows{piece * n} are here", 4_000, lambda c: says_not_shown(c, "T1027")
+    )
 
 
 def test_a_section_s_title_names_no_malicious_purpose_under_benign() -> None:

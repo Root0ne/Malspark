@@ -872,3 +872,58 @@ def standing_chars(facts: str) -> int:
     """
     at = facts.rfind(f"\n{HEADING}\n")
     return at if at >= 0 else len(facts)
+
+
+# What stands between a technique id, or a word for the tags, and the verb that denies it:
+# more ids, or a noun for the match with what places it.
+_VERB = (
+    r"(?:is|are|was|were|do|does|did|has|have|can|cannot|may|describes?|shows?|but|which|that)\b"
+)
+_UP_TO_THE_VERB = (
+    r"(?:[\s,)\]\"'`]|\band\b|\bor\b|\bT\d{4}(?:\.\d{3})?\b)*"
+    r"(?:(?:items?|rows?|rules?|match(?:es)?|tags?|labels?|mappings?)\b"
+    rf"(?:(?!\b{_VERB})[^,:;.!?]){{0,80}})?"
+)
+# "is not established", "do not show", "describe the code, not its use"; what a sandbox alone
+# did not see is no denial.
+_NOT_SHOWN = re.compile(
+    _UP_TO_THE_VERB + rf"(?:{_IS}{_ADVERBS}(?:\bnot\b{_ADVERBS}(?:{_PROOF}|observed\b)"
+    r"(?!\s+(?:in|by|under)\s+(?:the|this|that|either|any|a)\s+(?:sandbox|run|detonation))"
+    r"|un(?:verified|supported|confirmed|corroborated|established)\b)"
+    rf"|{_DOES_NOT.pattern}|describes?\b[^,:;.!?]{{1,60}},\s*not\b)",
+    re.IGNORECASE,
+)
+_THE_TAGS = re.compile(r"\b(?:the|this|these|those|its)\s+(?:rule\s+)?tags?\b", re.IGNORECASE)
+_NO_EVIDENCE = re.compile(
+    r"\W*(?:they|this|these|those|(?:the|these|those)\s+"
+    r"(?:rows?|rules?|match(?:es)?|hits?|tags?|labels?))\s+"
+    rf"{_IS_NOT.pattern}(?:an?\s+)?(?:evidence|proof)\s+(?:that|of|for)\b([^,:;.!?]*)",
+    re.IGNORECASE,
+)
+
+
+def says_not_shown(text: str, technique: str) -> bool:
+    """Whether a claim that lists ``technique`` says that it is not shown.
+
+    One sentence of it does: its subject is the id or the tags a rule gave ("the T1027 rows
+    are not established", "these tags describe code, not its use"), or it calls the matches it
+    spoke of no evidence of what the catalogue names so. A sentence that takes that back, and
+    one that says what a sandbox did not see, says nothing against the technique.
+    """
+    technique = technique.strip().upper()
+    listed = {technique, technique.partition(".")[0]}
+    for sentence in sentences_of(text):
+        if _TURNED.search(sentence):
+            continue
+        subjects = [
+            found.end()
+            for found in TECHNIQUE_WORD_RE.finditer(sentence)
+            if found.group(0).upper() in listed
+        ]
+        subjects += [found.end() for found in _THE_TAGS.finditer(sentence)]
+        if any(_NOT_SHOWN.match(sentence, at) for at in subjects[:16]):
+            return True
+        denied = _NO_EVIDENCE.match(sentence)
+        if denied and _shared(_words(denied.group(1)), _technique_name(technique)):
+            return True
+    return False
