@@ -28,9 +28,16 @@ What it states, and nothing else:
     the program's own code with the bytes read of each, ``function_names``
     names the functions that are no row, ``named_by`` says what named them, and
     ``functions_without_owner`` counts those whose owner the file does not state.
+    A name of more than ``NAME_KEPT`` characters is kept as its first ones and
+    its length, and all of them together are no longer than twice the file;
+    ``functions_with_unread_names`` counts those that stand without the name
+    the table gives them, because it cannot be read or for that bound.
   * **Starts after padding** (``tools.padded_starts``), in a file with neither
     an exception directory nor a table of its own, and only in code no function
     from another source covers. Each is walked on from as any other start is.
+    Padding only suggests a start, so it ends no other function's reading: a
+    function is read past it, and one that a branch of another function leads
+    to is that function's code and no start.
 * **What a function calls.** Every function start is collected first (a walk
   that adds each direct call target it reaches), then each function is read
   from its start with all of them known. A function in the exception
@@ -426,6 +433,8 @@ class _Reader:
         self.queue: list[int] = []
         self.sorted_starts: list[int] = []
         self.known: set[int] = set()
+        # The known starts a branch of another function leads to.
+        self.branched_to: set[int] = set()
         self.ranges_of: dict[int, list[tuple[int, int]]] = {}
         # Each code section's bytes as a view of the file, never a copy; where
         # two sections start at one address the later one's bytes answer for
@@ -494,14 +503,30 @@ class _Reader:
             self._starts_after_padding()
         # The second walk: every start known before any function is read.
         self.attributing = True
-        self.sorted_starts = sorted(self.known)
+        padded = {s for s, f in self.graph.functions.items() if f.sources == [_AFTER_PADDING]}
+        self.sorted_starts = sorted(self.known - padded)
+        # Padding alone suggests these, and a function branches to them: its code, no starts.
+        dropped = sorted(padded & self.branched_to)
+        for start in dropped:
+            self.known.remove(start)
+            del self.graph.functions[start]
         stated = sorted(self.ranges_of)
-        others = [start for start in self.sorted_starts if start not in self.ranges_of]
+        others = sorted(self.known.difference(self.ranges_of))
         self.queue = [*stated, *others]
         for function in self.graph.functions.values():
             function.callees.clear()
         self._walk()
+        # With every start known the branch may lie in no function's reach any more.
+        for start in dropped:
+            if not self._was_read(start):
+                self.add(start, _AFTER_PADDING)
+                self._read_queued(len(self.queue) - 1)
         return self.graph
+
+    def _was_read(self, rva: int) -> bool:
+        """Whether this walk decoded an instruction at ``rva``."""
+        found = self._section(rva)
+        return found is not None and bool(self.read[self.placed[found[0]] + rva - found[0]])
 
     def _walk(self) -> None:
         self.read = _Marks(self.shared)
@@ -988,6 +1013,8 @@ class _Reader:
         pending = [function.start]
         while pending:
             rva = pending.pop()
+            if rva != function.start and rva in self.known:
+                self.branched_to.add(rva)
             self._end_run()
             while base <= rva < base + len(code):
                 if rva != function.start and rva in self.known:
@@ -1851,6 +1878,8 @@ class _Program:
     ownerless: int = 0
     # Starts another source states inside one of the table's functions.
     starts_inside: int = 0
+    # Functions of the table that stand without the name it gives them.
+    unread_names: int = 0
 
     def of_row(self, start: int) -> dict[str, Any]:
         """What a row of the function at ``start`` states beside its artefacts."""
@@ -1881,6 +1910,8 @@ class _Program:
             out[OWNERLESS] = self.ownerless
         if self.starts_inside:
             out[STARTS_INSIDE] = self.starts_inside
+        if self.unread_names:
+            out[UNREAD_NAMES] = self.unread_names
         return out
 
 
@@ -1895,20 +1926,46 @@ def _program(image: Image, graph: _Graph, table: function_table.FunctionTable | 
     modules = function_table.build_modules(image)
     own: set[int] = set()
     ownerless = 0
+    # Many functions may share one name: whose it is, is read from it once.
+    owners: dict[str, str] = {}
     for start, name in zip(table.starts, table.names, strict=True):
-        owner = function_table.owner_of(name, modules)
+        owner = owners.get(name)
+        if owner is None:
+            owner = owners[name] = function_table.owner_of(name, modules)
         if owner == function_table.OWN:
             own.add(start)
         elif owner == function_table.NOT_STATED:
             ownerless += 1
+    names, past = _kept_names(table, 2 * len(image.data))
     return _Program(
         sizes,
-        dict(zip(table.starts, table.names, strict=True)),
+        names,
         frozenset(own),
         function_table.NAMED_BY if modules is None else function_table.NAMED_BY_WITH_BUILD,
         ownerless,
         graph.starts_inside,
+        table.unread + past,
     )
+
+
+def _kept_names(table: function_table.FunctionTable, room: int) -> tuple[dict[int, str], int]:
+    """Each function's name as the answer states it, and how many did not fit ``room``.
+
+    Every function's name is counted, also one it shares with others: the answer
+    writes it once for each.
+    """
+    kept: dict[int, str] = {}
+    past = 0
+    for start, name in zip(table.starts, table.names, strict=True):
+        if len(name) > NAME_KEPT:
+            name = f"{name[:NAME_KEPT]}… ({len(name)} characters)"
+        room -= len(name)
+        if room >= 0:
+            kept[start] = name
+        else:
+            past += 1
+            room += len(name)
+    return kept, past
 
 
 def _owned_ranges(image: Image, table: function_table.FunctionTable) -> Image:
@@ -2284,12 +2341,17 @@ OWN_FUNCTIONS = "own_functions"
 OWNERLESS = "functions_without_owner"
 # How many starts another source states inside a function of that table.
 STARTS_INSIDE = "starts_inside_functions"
+# How many functions of that table stand without the name it gives them.
+UNREAD_NAMES = "functions_with_unread_names"
 # A row's flag for a function of the program's own code, and how its line says it.
 OWN_CODE = "own_code"
 OWN_CODE_SAID = "own code"
 # What a line writes before the name the table gives a function, and how much of it.
 NAMED = "named"
 _NAME_SHOWN = 120
+# How much of a name the answer keeps; a longer one is stated with its length.
+NAME_KEPT = 1000
+_KEPT_LENGTH = re.compile(r"… \((\d+) characters\)$")
 # Why no function of the image was read; such an answer has no rows at all.
 NOT_READ = "not_read"
 COVERAGE_FIELDS = (
@@ -2382,6 +2444,13 @@ def _own_code_said(data: Mapping[str, Any]) -> str:
             f"; {inside} {starts} another source states {lie} inside one of the table's "
             "functions, and no function is counted there"
         )
+    unread = int(data.get(UNREAD_NAMES) or 0)
+    if unread:
+        noun, stand = ("function", "stands") if unread == 1 else ("functions", "stand")
+        said += (
+            f"; {unread} {noun} {stand} without the name the table gives, which cannot be read "
+            "or is past the room for names"
+        )
     return said
 
 
@@ -2421,7 +2490,9 @@ def _short_name(name: str) -> str:
     """A function's name as a line shows it: a longer one cut, with its length."""
     if len(name) <= _NAME_SHOWN:
         return name
-    return f"{name[:_NAME_SHOWN]}… ({len(name)} characters)"
+    # A name the answer did not keep whole states its length itself.
+    cut = _KEPT_LENGTH.search(name) if len(name) > NAME_KEPT else None
+    return f"{name[:_NAME_SHOWN]}… ({cut[1] if cut else len(name)} characters)"
 
 
 # What a row calls rules whose entry ``labels`` does not name.
@@ -2683,7 +2754,7 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     data["joined"] = sorted(answers)
     rows = rows_of(data)
     out = {key: data[key] for key in _SERVED_KEYS}
-    for key in (SHARED_BYTES, IMPORTS_CUT, NAMED_BY, OWNERLESS, STARTS_INSIDE):
+    for key in (SHARED_BYTES, IMPORTS_CUT, NAMED_BY, OWNERLESS, STARTS_INSIDE, UNREAD_NAMES):
         if data.get(key):
             out[key] = data[key]
     if not readings:

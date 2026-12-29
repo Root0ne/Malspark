@@ -20,6 +20,7 @@ from malspark.tools import artefact_index, function_table, pe_image
 from tests.linear_cost import assert_scales
 
 from .synthetic_function_table import (
+    BUILD_AT,
     LAYOUTS,
     MIDDLE,
     MODULE_AT,
@@ -28,6 +29,7 @@ from .synthetic_function_table import (
     RETURN,
     TABLE_AT,
     Program,
+    build_information,
     table_bytes,
 )
 from .synthetic_pe import DATA_RVA, RDATA_RVA, TEXT_RVA, SyntheticPE
@@ -159,10 +161,15 @@ BROKEN = {
     "entries past the section": _in_pairs(2 * len(NAMES), 0x7FFFFFFF),
     "a record past the file": _in_pairs(2 * len(NAMES) - 1, 0x7FFFFFFF),
     "records that overlap": _in_pairs(3, 0xA9),
+}
+UNREAD = {
     "a name place below the names": _name_place(-4),
     "a name place past the names": _name_place(0x10000),
     "a name that is no text": _name(b"\xff\xfe"),
     "a name with a control byte": _name(b"a\x07"),
+    "a name with a line break": _name("a\u2028".encode()),
+    "a name that turns the text around": _name("\u202e".encode()),
+    "a name inside another": _name_place(len(NAMES[0]) + 3),
 }
 
 
@@ -186,12 +193,14 @@ class TestATableThatDoesNotHoldUpIsNone:
 
     def test_names_that_overlap(self) -> None:
         # Every record names a place inside one long name: read one by one they
-        # would cost the name once per function.
-        program = Program([("a" * 400, RETURN), *_functions(["b"] * 8)])
+        # would cost the name once per function. No record of the module points here.
+        program = Program([("a" * 400, RETURN), *_functions(["b"] * 8)], module=False)
+        assert _read(program) is not None
         for index in range(1, 9):
             (record,) = struct.unpack_from("<I", program.table, _pairs(program) + 8 * index + 4)
             _break(_pairs(program) + record + 4, struct.pack("<i", index))(program)
-        assert _read(program) is None
+        read = function_table.table_of(pe_image.parse(program.bytes()))
+        assert read == (None, function_table.TABLE_WITHOUT_NAMES)
 
     @pytest.mark.parametrize("cut", [1, 9, 40, 72, 200, 600])
     def test_a_file_that_ends_inside_it(self, cut: int) -> None:
@@ -199,6 +208,161 @@ class TestATableThatDoesNotHoldUpIsNone:
         data = program.bytes()
         at = data.index(struct.pack("<I", 0xFFFFFFF1))
         assert function_table.table_of(pe_image.parse(data[: at + cut]))[0] is None
+
+
+class TestANameThatCannotBeReadCostsThatNameOnly:
+    @pytest.mark.parametrize("module", [True, False], ids=["the record", "the code"])
+    @pytest.mark.parametrize("change", UNREAD.values(), ids=UNREAD.keys())
+    def test_the_function_stays_without_a_name(
+        self, change: Callable[[Program], None], module: bool
+    ) -> None:
+        program = Program(_functions(), module=module)
+        change(program)
+        read = _read(program)
+        assert read is not None and read.unread == 1
+        assert read.names == ("", *NAMES[1:])
+        answer = _index(program)
+        assert answer["functions_with_unread_names"] == 1
+        assert answer["functions_without_owner"] == 4
+        assert len(answer["own_functions"]) == 3
+        assert (
+            "; 1 function stands without the name the table gives, which cannot be read or is "
+            "past the room for names" in artefact_index.head_text(answer, 0)
+        )
+
+    def test_a_table_the_record_points_at_is_kept_without_any_name(self) -> None:
+        names = [f"main.f{i}\x07" for i in range(9)]
+        read = _read(Program(_functions(names)))
+        assert read is not None and read.unread == 9 and len(read.starts) == 9
+        # Agreement with the code alone does not carry it, and the answer says so.
+        answer = _index(Program(_functions(names), module=False))
+        said = answer["absent"]["the file's own function table"]
+        assert said == function_table.TABLE_WITHOUT_NAMES
+
+
+def _with_a_payload(
+    program: Program, theirs: list[int], *, record: bool = True
+) -> tuple[bytes, int]:
+    """``program`` with another program's table, whose entries are ``theirs``, before its own.
+
+    The payload's table takes the place in ``.rdata``; the program's own moves to a later
+    section, where the module's record (unless ``record`` is false) points at it.
+    """
+    base = program.image.image_base
+    names = [b"main.theirs%d" % i for i in range(len(theirs) - 1)]
+    table, _ = table_bytes(NEW, 8, theirs, names, text=base + TEXT_RVA)
+    program.image.rdata = bytearray(0x400)
+    program.image.put("rdata", TABLE_AT, table)
+    program.image.extra_sections = [(b".own", program.table, 0x40000040)]
+    at = pe_image.parse(program.bytes()).sections[-1].rva
+    if record:
+        program.image.put("data", MODULE_AT, struct.pack("<Q", base + at))
+        pairs = base + at + _pairs(program)
+        program.image.put("data", MODULE_AT + 16 * 8, struct.pack("<Q", pairs))
+    return program.bytes(), at
+
+
+class TestTheTableIsTheOneTheProgramUses:
+    SAME = tuple(0x20 * i for i in range(10))
+
+    def test_the_one_the_record_points_at_wins_over_one_that_agrees(self) -> None:
+        program = Program(_functions())
+        program.image.functions = [(TEXT_RVA + at, TEXT_RVA + at + 3) for at in self.SAME[:-1]]
+        data, own = _with_a_payload(program, list(self.SAME))
+        image = pe_image.parse(data)
+        read, said = function_table.table_of(image)
+        assert read is not None and not said
+        assert image.rva_of_offset(read.offset) == own
+        assert list(read.names) == NAMES
+
+    def test_two_that_agree_and_differ_are_none_and_said(self) -> None:
+        program = Program(_functions(), module=False)
+        data, _ = _with_a_payload(program, list(self.SAME), record=False)
+        read = function_table.table_of(pe_image.parse(data))
+        assert read == (None, function_table.TABLES_DISAGREE)
+
+    def test_two_copies_of_one_table_are_that_table(self) -> None:
+        program = Program(_functions(), module=False)
+        program.image.extra_sections = [(b".x", program.table, 0x40000040)]
+        read = _read(program)
+        assert read is not None and list(read.names) == NAMES
+
+    def test_a_table_that_shares_most_starts_but_cuts_a_stated_range_is_another_program_s(
+        self,
+    ) -> None:
+        program = Program(_functions(), module=False)
+        starts = self.SAME[:-1]
+        program.image.functions = [(TEXT_RVA + at, TEXT_RVA + at + 0x18) for at in starts]
+        assert _read(program) is not None
+        # The last function starts elsewhere: a stated range runs over an entry.
+        program.image.functions[-1] = (TEXT_RVA + 0xF8, TEXT_RVA + 0x118)
+        assert _read(program) is None
+
+    def test_a_table_whose_entries_mostly_follow_padding_is_not_enough(self) -> None:
+        program = Program(_functions() * 3, module=False, is64=False)
+        assert _read(program) is not None
+        # One in four of the entries stands in the middle of the code.
+        for index in range(4, 27, 4):
+            program.image.put("text", 0x20 * index - 8, b"\x90" * 8)
+        assert _read(program) is None
+
+
+class TestTheBuildInformationIsTheProgramsOwn:
+    THEIRS = "path\ttheirs.test/x\nmod\ttheirs.test/x\t(devel)\t\n"
+
+    @staticmethod
+    def _main(program: Program) -> str | None:
+        modules = function_table.build_modules(pe_image.parse(program.bytes()))
+        return None if modules is None else modules.main
+
+    def test_another_program_s_record_before_it_is_passed_over(self) -> None:
+        program = Program(_functions(), build=MODULES)
+        theirs = build_information(self.THEIRS)
+        # Aligned and unaligned in constants, and unaligned in the section it is read from.
+        program.image.put("rdata", 0x600, theirs)
+        program.image.put("rdata", 0x804, theirs)
+        program.image.put("data", 0x8, theirs)
+        assert self._main(program) == "example.test/tool"
+        own = _index(program)["own_functions"]
+        store = "example.test/tool/store.(*Box[go.shape.struct { a/b.C }]).Put"
+        assert hex(program.image.image_base + program.start(store)) in own
+
+    def test_one_among_the_program_s_variables_is_a_value_it_holds(self) -> None:
+        program = Program(_functions())
+        base = program.image.image_base + DATA_RVA
+        program.image.put("data", BUILD_AT, build_information(self.THEIRS))
+        assert self._main(program) == "theirs.test/x"
+        ends = [base + BUILD_AT - 0x10, base + 0x180, base + 0x180, base + 0x1C0]
+        program.image.put("data", MODULE_AT + 24 * 8, struct.pack("<4Q", *ends))
+        assert self._main(program) is None
+        program.image.put("data", 0x700, build_information(MODULES))
+        assert self._main(program) == "example.test/tool"
+
+    @pytest.mark.parametrize(
+        ("text", "main", "unsettled"),
+        [
+            ("dep\ta.test/m\t(devel)\t\ndep\tb.test/n\tv1.0.0\th1:x=\n", "a.test/m", set()),
+            ("dep\tm\t(devel)\t\n", "m", set()),
+            ("dep\ta.test/m\t(devel)\n=>\t../m\t(devel)\t\n", "", set()),
+            ("dep\ta.test/m\t(devel)\ndep\ta.test/n\t(devel)\n", "", {"a.test/m", "a.test/n"}),
+            ("mod\ta.test/m\tv1\th1:x=\ndep\ta.test/n\t(devel)\n", "a.test/m", set()),
+        ],
+        ids=["built from files", "no dot", "replaced", "two at no version", "a main module"],
+    )
+    def test_the_main_module(self, text: str, main: str, unsettled: set[str]) -> None:
+        modules = function_table._modules(f"path\tcommand-line-arguments\n{text}".encode())
+        assert modules is not None
+        assert (modules.main, modules.unsettled) == (main, unsettled)
+        for package in ("a.test/n/x", "m/x", "net/http"):
+            if not main:
+                assert modules.owner(package) == function_table.NOT_STATED
+
+    def test_a_program_built_from_files_has_its_own_packages(self) -> None:
+        build = "path\tcommand-line-arguments\ndep\texample.test/tool\t(devel)\t\n"
+        program = Program(_functions(["example.test/tool/util.Run", "main.main"]), build=build)
+        answer = _index(program)
+        assert len(answer["own_functions"]) == 2
+        assert "functions_without_owner" not in answer
 
 
 class TestWhoseTheFunctionsAre:
@@ -327,6 +491,19 @@ class TestWhatTheAnswerSays:
         assert "(507 characters)" in line and len(line) < 260
         assert table_row(line) is not None
 
+    def test_a_name_past_what_is_kept_states_its_whole_length(self) -> None:
+        body = b"\x48\x8d\x0d" + struct.pack("<i", DATA_RVA + 0x20 - (TEXT_RVA + 7)) + b"\xc3"
+        # The package lies past what is kept: it is read from the whole name.
+        long = "main." + "y" * 2000 + "/b.f"
+        program = Program([(long, body), ("main.g", RETURN)])
+        program.image.put("data", 0x20, b"a plain setting\0")
+        answer = _index(program)
+        (row,) = answer["rows"]
+        assert row["name"] == f"{long[:1000]}… ({len(long)} characters)"
+        assert "own_code" not in row and len(answer["own_functions"]) == 1
+        line = artefact_index.row_line(row, "ev_0009")
+        assert f"… ({len(long)} characters)" in line and len(line) < 260
+
     def test_the_table_s_functions_are_read_over_their_whole_range(self) -> None:
         """Code after a return the decoder cannot get past is the function's too."""
         body = b"\xff\xe0" + RETURN  # jmp rax, then a block only that jump reaches
@@ -418,6 +595,52 @@ class TestTheCostStaysLinear:
 
         assert scan(100)() == (None, function_table.TABLE_NOT_SETTLED)
         assert_scales(scan, 60_000, factor=4)
+
+    def test_a_name_many_functions_share_is_written_in_a_bounded_answer(self) -> None:
+        def answer(count: int) -> tuple[int, dict[str, Any]]:
+            table = Program([("runtime.a", RETURN)] * count, stride=4)
+            name = b"n" * 200 * count
+            blob, pairs = table_bytes(
+                NEW,
+                8,
+                [4 * i for i in range(count + 1)],
+                [name] * count,
+                text=table.image.image_base + TEXT_RVA,
+            )
+            # Every record names the first function's name.
+            (header,) = struct.unpack_from("<Q", blob, 8 + 3 * 8)
+            (after,) = struct.unpack_from("<Q", blob, 8 + 4 * 8)
+            assert after - header > len(name) * count
+            kept = header + len(name) + 1
+            moved = after - kept
+            heads = [struct.unpack_from("<Q", blob, 8 + 8 * k)[0] for k in range(3, 8)]
+            blob = blob[:kept] + blob[after:]
+            heads = [heads[0], *(place - moved for place in heads[1:])]
+            blob = blob[:32] + struct.pack("<5Q", *heads) + blob[72:]
+            pairs -= moved
+            for index in range(count):
+                (record,) = struct.unpack_from("<I", blob, pairs + 8 * index + 4)
+                at = pairs + record + 4
+                blob = blob[:at] + struct.pack("<i", 0) + blob[at + 4 :]
+            image = SyntheticPE(text=table.image.text)
+            image.extra_sections = [(b".tab", blob, 0x40000040)]
+            image.functions = [(TEXT_RVA + 4 * i, TEXT_RVA + 4 * i + 3) for i in range(count)]
+            data = image.build()
+            return len(data), artefact_index.index_image(pe_image.parse(data))
+
+        size, held = answer(500)
+        assert held["functions_with_unread_names"] == 500 - len(held["function_names"]) > 0
+        assert sum(map(len, held["function_names"].values())) <= 2 * size
+        assert all(n.endswith("(100000 characters)") for n in held["function_names"].values())
+
+    def test_no_more_places_in_code_are_kept_than_can_be_read(self) -> None:
+        head = struct.pack("<IHBB8Q", 1, 0, 1, 8, 2, 1, 0, 72, 80, 88, 96, 104)
+        image = SyntheticPE()
+        image.extra_sections = [(b".x", head * 3000, 0x60000020)]
+        parsed = pe_image.parse(image.build())
+        assert len(list(function_table._places(parsed, 10**9))) > 2000
+        assert len(list(function_table._places(parsed, 40))) == 41
+        assert function_table._find(parsed) == (None, function_table.TABLE_NOT_SETTLED)
 
     def test_whole_tables_that_are_not_this_program_s_are_counted_and_said(self) -> None:
         program = Program(_functions(), module=False)

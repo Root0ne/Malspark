@@ -242,23 +242,30 @@ Two sources are there only for some files. A Go program carries a complete table
 of its functions, also when it was stripped (`tools.function_table`). It is
 found by its structure, whatever its magic number, and used only when it holds
 up as a whole and is shown to be this program's: the runtime's record of the
-module points at it, or its entries agree with the exception directory, or with
-the entry point and the padding between functions. It gives each function's
+module points at it, or, where no record points at one, its entries agree with
+the exception directory, or with the entry point and the ends of the functions
+before them. Another program's table among the data is not taken, and where two
+tables could be the program's none is, which the entry says. It gives each function's
 start, end and name, said as `the file's own function table`; a start or a call
 target inside one of its functions is that function's, and starts another
 source states there are counted (`starts_inside_functions`). The entry lists the
 functions of the program's own code with the bytes read of each
 (`own_functions`): package `main` and the packages of the main module the file's
-build information names. A function whose owner the file does not state is
+build information names, read where the go command reads it. A function whose owner the file does not state is
 counted (`functions_without_owner`) and never taken for the program's own.
 `function_names` names the functions that are no row, and `named_by` says what
-named them. In a file with neither an exception directory nor such a table, the
+named them. A name that cannot be read leaves its function without one, and all
+names together are kept up to twice the file's size; the functions without
+their name for either reason are counted (`functions_with_unread_names`). A name
+over 1,000 characters is kept as its first ones and its length. In a file with neither an exception directory nor such a table, the
 code no other source covers is searched for starts after padding
 (`tools.padded_starts`, said as `starts after padding, in code no other source
 covers`): an aligned place after interrupts or no-operations that follow the end
 of a path, from which every path reads to a return or a jump, and which is no
 jump table and no part of a function already read. A block reached only through
-a computed jump can still read as one, so these starts are a source apart.
+a computed jump can still read as one, so these starts are a source apart, and
+they end no other function's reading: a block a function branches to stays that
+function's.
 
 Its rules come from every `capability_rules` answer, said under the matcher's display name and held in
 each row under `capa` when the shipped capa answered them, else under `rules`
