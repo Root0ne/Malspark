@@ -10,12 +10,14 @@ too (:func:`note_read`). The notes stand on the claim (``ClaimEvidence.written_b
 again is a new one without them. A claim nothing is noted on is a claim nothing is said of: one
 of an answer still being written when the detonation reported, or of a run stored without notes.
 
-The bundle prints what each claim is older than. The mediator, the judge, the writers of the
-report and a revising analyst are told of the claims whose analyst never had such a turn
-(:func:`unread`), once for each group of claims and by number (:func:`answer_mark`,
-:func:`list_mark`). What the mark says holds whatever the claim states: that the claim is
-older, and that anything it says the run's sandbox showed or did not show is of an earlier
-detonation; what is read from the file itself is said to be tied to none.
+The bundle prints what each claim is older than. The judge and the writers of the report are
+told the same of every such claim; the mediator and a revising analyst only of those whose
+analyst never had such a turn (:func:`unread`): a claim left standing after its analyst read
+the detonation is one the debate may hold against it. Each is told once for each group of
+claims (:func:`answer_mark`, :func:`list_mark`). What the mark says holds whatever the claim
+states and whatever the detonations before returned: that the claim is older, and that nothing
+it says the run's sandbox showed or did not show can be of the later detonation; what is read
+from the file itself is said to be tied to none.
 """
 
 from __future__ import annotations
@@ -32,9 +34,12 @@ MEDIATION_SCOPE_NOTE = (
 )
 # Added to the mark for a writer of the report.
 WRITER_SCOPE_NOTE = (
-    "Write such an observation as one of that earlier run, never as true of the file or of "
-    "every run."
+    "Write such an observation as one of an earlier run, never as true of the file or of every run."
 )
+# Closes what a mark says, once: a claim about the file's own code or strings is not dated by it.
+FILE_SCOPE_NOTE = "What is read from the file itself is tied to no detonation."
+# In place of what a mark means, where the same prompt said it over the claims in force.
+MARKED_ABOVE = "(see the mark at the claims in force)"
 
 
 def _claims(isr: Any) -> list[Any]:
@@ -100,17 +105,23 @@ def _ranges(numbers: Iterable[int]) -> str:
     return _joined(parts)
 
 
-def _said(who: str, one: bool, names: Sequence[str]) -> str:
-    """The mark: ``who`` was written before ``names`` reported, and what that means."""
+def _said(who: str, one: bool, names: Sequence[str], *, above: bool = False) -> str:
+    """``who`` was written before ``names`` reported, and what that means.
+
+    With ``above`` the prompt has said what it means, and is referred to.
+    """
     ordered = sorted(names, key=_ordinal)
     listed = _joined([str(name).removeprefix("d") for name in ordered])
     several, it = len(ordered) > 1, "it says" if one else "they say"
-    before = "detonation" if _ordinal(ordered[0]) == 2 else "detonations"
-    return (
+    older = (
         f"{who} {'was' if one else 'were'} written before detonation{'s' if several else ''} "
-        f"{listed} {'were' if several else 'was'} reported: what {it} was or was not observed in "
-        f"this run's sandbox is of the {before} before {'those' if several else 'that one'}. "
-        "What is read from the file itself is tied to no detonation."
+        f"{listed} {'were' if several else 'was'} reported"
+    )
+    if above:
+        return f"{older} {MARKED_ABOVE}."
+    return (
+        f"{older}: what {it} was or was not observed in this run's sandbox cannot be of "
+        f"{'those detonations' if several else 'that detonation'}."
     )
 
 
@@ -123,18 +134,22 @@ def _groups(rows: Iterable[tuple[Any, tuple[str, ...]]]) -> dict[tuple[str, ...]
     return out
 
 
-def answer_mark(isr: Any, shown: Collection[int] | None = None) -> str:
+def answer_mark(isr: Any, shown: Collection[int] | None = None, *, read_too: bool = False) -> str:
     """The mark that heads one answer, or ``""`` where none of its claims carries one.
 
     One sentence for each group of claims older than the same detonations, naming them by their
     number in the answer in force, or saying that every claim is. ``shown`` are the numbers an
-    excerpt quotes: the others are not named.
+    excerpt quotes: the others are not named. With ``read_too`` a claim its analyst left
+    standing after reading the detonation is named as well.
     """
-    if not any(map(unread, _claims(isr))):
+    if not any(getattr(claim, "written_before", None) for claim in _claims(isr)):
         return ""
     from malspark.reporting.claim_coverage import claims_in_force
 
-    held = {c.number: c.unread_detonations for c in claims_in_force({"": isr})}
+    held = {
+        c.number: c.written_before if read_too else c.unread_detonations
+        for c in claims_in_force({"": isr})
+    }
     if shown is not None:
         held = {n: names for n, names in held.items() if n in shown}
     said = []
@@ -145,20 +160,27 @@ def answer_mark(isr: Any, shown: Collection[int] | None = None) -> str:
             one = len(numbers) == 1
             who = f"Claim{'' if one else 's'} {_ranges(numbers)}"
         said.append(_said(who, one, names))
-    return " ".join(said)
+    return " ".join([*said, FILE_SCOPE_NOTE]) if said else ""
 
 
-def list_mark(rows: Iterable[tuple[str, int, tuple[str, ...]]]) -> str:
+def list_mark(rows: Iterable[tuple[str, int, tuple[str, ...]]], *, above: bool = False) -> str:
     """The mark of a list of several analysts' claims for a writer of the report, or ``""``.
 
-    ``rows`` are the claims listed: the analyst, the claim's number and :func:`unread`. Each
-    group is named by analyst and number, as the list labels its claims.
+    ``rows`` are all the claims listed: the analyst, the claim's number and the detonations it
+    was written before. Each group is named by analyst and number, as the list labels its
+    claims; one that is the whole list is named as that. With ``above`` the list is a part of
+    the claims in force and the prompt has shown their mark: what it means is not said again.
     """
-    groups = _groups(((agent, number), names) for agent, number, names in rows)
+    listed = list(rows)
+    groups = _groups(((agent, number), names) for agent, number, names in listed)
     if not groups:
         return ""
     said = []
     for names, claims in groups.items():
+        if len(claims) == len(listed) > 1:
+            who = f"Every claim {'listed here' if above else 'in force'}"
+            said.append(_said(who, True, names, above=above))
+            continue
         by_agent: dict[str, list[int]] = {}
         for agent, number in claims:
             by_agent.setdefault(agent, []).append(number)
@@ -168,5 +190,5 @@ def list_mark(rows: Iterable[tuple[str, int, tuple[str, ...]]]) -> str:
                 for agent, numbers in by_agent.items()
             ]
         )
-        said.append(_said(who, len(set(claims)) == 1, names))
-    return " ".join([*said, WRITER_SCOPE_NOTE])
+        said.append(_said(who, len(set(claims)) == 1, names, above=above))
+    return " ".join(said if above else [*said, FILE_SCOPE_NOTE, WRITER_SCOPE_NOTE])

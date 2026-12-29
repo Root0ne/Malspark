@@ -68,15 +68,15 @@ def claims_list_lines(isr_reports: Mapping[str, Any] | None) -> list[str]:
 
 
 def claims_scope_line(isr_reports: Mapping[str, Any] | None) -> str:
-    """Which claims the list holds were written before a detonation their analyst never read
-    reported (``detonation_scope.list_mark``), or ``""``."""
+    """Which claims the list holds were written before a further detonation reported
+    (``detonation_scope.list_mark``), or ``""``."""
     from malspark.pipeline.detonation_scope import list_mark
     from malspark.reporting.claim_coverage import claims_in_force, earlier_wordings
 
     claims = claims_in_force(isr_reports)
     earlier = earlier_wordings(claims)
     return list_mark(
-        (claim.agent, claim.number, claim.unread_detonations)
+        (claim.agent, claim.number, claim.written_before)
         for claim in claims
         if (claim.agent, claim.number) not in earlier
     )

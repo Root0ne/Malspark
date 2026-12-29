@@ -1396,14 +1396,16 @@ PROMPT_SHORTENED_NOTICE = (
 )
 
 
-def _scope_line(isr: Any) -> str:
+def _scope_line(isr: Any, *, read_too: bool = False) -> str:
     """The line that heads an answer a later detonation reported after, or ``""``.
 
     ``detonation_scope.answer_mark``: the platform's words, under the analyst's heading.
+    The mediator is told of the claims whose analyst never read the detonation, the
+    judge (``read_too``) of every claim older than it.
     """
     from malspark.pipeline.detonation_scope import answer_mark
 
-    mark = answer_mark(isr)
+    mark = answer_mark(isr, read_too=read_too)
     return f"{mark}\n" if mark else ""
 
 
@@ -1431,7 +1433,8 @@ def verdict_report_parts(
         isr = (isr_reports or {}).get(name)
         shown = report_rendered_again(report, isr)
         parts[f"{name} report"] = (
-            f"--- {name.upper()} ANALYST ---\n{_scope_line(isr)}{markers_written_out(shown)}"
+            f"--- {name.upper()} ANALYST ---\n{_scope_line(isr, read_too=True)}"
+            f"{markers_written_out(shown)}"
         )
     if isr_reports:
         isr_block = "\n".join(

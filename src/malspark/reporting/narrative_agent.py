@@ -539,7 +539,7 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     if not claims:
         return []
     lines = [CLAIMS_IN_FORCE_HEADING]
-    if mark := list_mark((c.agent, c.number, c.unread_detonations) for c in claims):
+    if mark := list_mark((c.agent, c.number, c.written_before) for c in claims):
         lines.append(f"  {mark}")
     for claim in claims:
         # Another model's words, which may carry the sample's text: each

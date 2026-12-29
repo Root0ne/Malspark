@@ -1,5 +1,8 @@
 """The readers of a claim are told, once a group, which detonation it was written before.
 
+The sentence says what holds whatever the detonations before returned: an observation the
+claim states cannot be of the later one.
+
 The mediator and the judge under an answer's heading, a revising analyst over a peer's report
 or the claims quoted of it, a writer of the report over the list of claims and over its
 section's own. Without such a claim every one of these inputs is what it was. Every value is
@@ -20,7 +23,10 @@ from malspark.agents.judge_agent import (
     mediation_reports_text,
     verdict_reports_text,
 )
+from malspark.pipeline import detonations as dt
 from malspark.pipeline.detonation_scope import (
+    FILE_SCOPE_NOTE,
+    MARKED_ABOVE,
     MEDIATION_SCOPE_NOTE,
     WRITER_SCOPE_NOTE,
     answer_mark,
@@ -29,11 +35,14 @@ from malspark.pipeline.detonation_scope import (
     note_reported,
 )
 from malspark.pipeline.state import AgentArgument
+from malspark.providers.detonation_requests import ACCEPTED
 from malspark.reporting.claims_head import claims_list_lines, claims_scope_line
+from malspark.reporting.composer import _SYSTEM, _bundle_text
 from malspark.reporting.narrative_agent import claims_in_force_lines
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.linear_cost import assert_scales_grown
 from tests.unit.agents.test_a_first_mediation_asks_for_every_contradiction_now import _judge
+from tests.unit.pipeline.test_further_detonations_run_between_steps import _container, _request
 from tests.unit.pipeline.test_the_judge_and_the_peers_read_the_answer_in_force import (
     _Analyst,
     _round,
@@ -48,8 +57,8 @@ from tests.unit.reporting.test_every_claim_in_force_is_printed_and_every_writer_
 
 ALL = (
     "Every claim of this answer was written before detonation 2 was reported: what it says was "
-    "or was not observed in this run's sandbox is of the detonation before that one. What is "
-    "read from the file itself is tied to no detonation."
+    "or was not observed in this run's sandbox cannot be of that detonation. What is read from "
+    "the file itself is tied to no detonation."
 )
 SOME = ALL.replace("Every claim of this answer was", "Claims 1-3 and 5 were").replace(
     "what it says", "what they say"
@@ -84,17 +93,19 @@ class TestTheMark:
         assert answer_mark(_isr("static", [], [])) == ""
         assert answer_mark(_isr("static")) == "" == answer_mark(None)
 
-    def test_one_its_analyst_had_a_turn_to_read_is_not_named(self) -> None:
+    def test_one_its_analyst_had_a_turn_to_read_is_named_only_where_it_is_asked_for(self) -> None:
         isr = _isr("dynamic", D2, D2)
         note_read(isr, D2)
         assert answer_mark(isr) == ""
+        assert answer_mark(isr, read_too=True) == ALL
 
     def test_each_group_names_its_detonations(self) -> None:
         said = answer_mark(_isr("static", ["d2", "d3"], ["d2", "d3"], ["d3"], []))
         assert said.startswith("Claims 1 and 2 were written before detonations 2 and 3 were ")
-        assert "is of the detonation before those. " in said
+        assert "this run's sandbox cannot be of those detonations. " in said
         assert "Claim 3 was written before detonation 3 was reported: what it says " in said
-        assert "is of the detonations before that one. " in said
+        assert "this run's sandbox cannot be of that detonation. " in said
+        assert said.count(FILE_SCOPE_NOTE) == 1 and said.endswith(FILE_SCOPE_NOTE)
 
     def test_only_the_claims_an_excerpt_quotes_are_named(self) -> None:
         isr = _isr("static", D2, D2, D2)
@@ -115,10 +126,61 @@ class TestTheMark:
         said = list_mark([("static", 1, ("d2",)), ("static", 2, ()), ("triage", 4, ("d2",))])
         assert said.startswith("static claim 1 and triage claim 4 were written before detonation 2")
         assert said.endswith(WRITER_SCOPE_NOTE)
+        assert said.count(FILE_SCOPE_NOTE) == 1
         assert list_mark([("static", 2, ())]) == "" == list_mark([])
+
+    def test_a_list_all_older_is_named_whole_without_numbers(self) -> None:
+        rows = [("static", 1, ("d2",)), ("triage", 4, ("d2",))]
+        said = list_mark(rows)
+        assert said == f"{ALL.replace('of this answer', 'in force')} {WRITER_SCOPE_NOTE}"
+
+    def test_a_list_under_the_mark_of_the_claims_in_force_only_names_its_own(self) -> None:
+        rows = [("static", 1, ("d2",)), ("triage", 4, ("d2",))]
+        older = "written before detonation 2 was reported"
+        assert list_mark(rows, above=True) == f"Every claim listed here was {older} {MARKED_ABOVE}."
+        assert list_mark([*rows, ("triage", 5, ())], above=True) == (
+            f"static claim 1 and triage claim 4 were {older} {MARKED_ABOVE}."
+        )
 
     def test_its_cost_is_linear_in_the_claims(self) -> None:
         assert_scales_grown(lambda n: _isr("static", *([D2, []] * n)), 50, answer_mark)
+
+
+class TestWhatTheDetonationsBeforeReturned:
+    """The sentence counts no detonation before: any of them may have returned nothing."""
+
+    def _mark(self, container: Any) -> str:
+        isr = _isr("static", [], [])
+        asyncio.run(dt.carry_out(container, {"isr_reports": {"static": isr}}, "negotiation"))
+        return answer_mark(isr)
+
+    def test_one_between_that_returned_nothing(self) -> None:
+        container = _container()
+        _request(container, 1, "dynamic", "-unknown", "d2", ACCEPTED)
+        _request(container, 2, "dynamic", "-a", "d3", ACCEPTED)
+        assert self._mark(container) == ALL.replace("detonation 2", "detonation 3")
+        assert [r.reported for r in container.detonations] == [True, False, True]
+
+    def test_the_job_s_own_that_returned_nothing(self) -> None:
+        container = _container()
+        container.detonations[0].report = None
+        _request(container, 1, "dynamic", "-a", "d2", ACCEPTED)
+        assert self._mark(container) == ALL
+        assert [r.reported for r in container.detonations] == [False, True]
+
+    def test_three_that_all_reported(self) -> None:
+        container = _container()
+        _request(container, 1, "dynamic", "-a", "d2", ACCEPTED)
+        _request(container, 2, "dynamic", "-b", "d3", ACCEPTED)
+        assert self._mark(container) == ALL.replace(
+            "detonation 2 was", "detonations 2 and 3 were"
+        ).replace("that detonation", "those detonations")
+
+    def test_a_report_the_user_supplied_says_nothing(self) -> None:
+        # Its record is the job's own detonation; its provider makes no other.
+        container = _container()
+        container.detonations[0].report = {"supplied": True}
+        assert self._mark(container) == ""
 
 
 class TestTheMediatorAndTheJudge:
@@ -134,6 +196,16 @@ class TestTheMediatorAndTheJudge:
         assert "--- DYNAMIC ANALYST ---\nThe dynamic text." in said
         assert said.count(ALL) == 1
         assert said.replace(f"{ALL}\n", "") == text(self.REPORTS, self._isrs([]))
+
+    def test_a_claim_left_standing_after_its_analyst_read_it_is_marked_for_the_judge(self) -> None:
+        isrs = self._isrs(D2)
+        note_read(isrs["static"], D2)
+        assert mediation_reports_text(self.REPORTS, isrs) == mediation_reports_text(
+            self.REPORTS, self._isrs([])
+        )
+        assert verdict_reports_text(self.REPORTS, isrs) == verdict_reports_text(
+            self.REPORTS, self._isrs(D2)
+        )
 
     def test_the_mediator_is_told_what_it_means_only_where_it_reads_one(self) -> None:
         def _asked(older: list[str]) -> list[str]:
@@ -203,10 +275,45 @@ class TestAWriterOfTheReport:
 
     def test_a_section_reads_it_over_the_list_and_over_its_own_claims(self) -> None:
         head, _, bundle = self._prompt(D2).partition("The evidence for the cli_flags section")
-        assert head.count("static claims 1 and 2 were written before detonation 2") == 1
-        assert bundle.count("static claim 1 was written before detonation 2") == 1
-        assert head.count(WRITER_SCOPE_NOTE) == bundle.count(WRITER_SCOPE_NOTE) == 1
+        assert head.count("Every claim in force was written before detonation 2") == 1
+        assert head.count(WRITER_SCOPE_NOTE) == 1 and WRITER_SCOPE_NOTE not in bundle
+        named = "static claim 1 was written before detonation 2 was reported"
+        assert bundle.count(f"{named} {MARKED_ABOVE}.") == 1
         assert "written before detonation" not in self._prompt([])
+
+    def test_every_writer_is_told_of_a_claim_left_standing_after_its_analyst_read_it(self) -> None:
+        unread, read = self._isrs(D2), self._isrs(D2)
+        note_read(read["static"], D2)
+        assert claims_scope_line(read) == claims_scope_line(unread) != ""
+        assert claims_in_force_lines(read) == claims_in_force_lines(unread)
+        prompts = []
+        for isrs in (read, unread):
+            llm = _Model(FLAG)
+            _author(llm, isrs)
+            prompts.append(str(llm.sent[0][1].content))
+        assert prompts[0] == prompts[1]
+
+    def test_the_mark_stands_whole_where_the_head_says_none(self) -> None:
+        bundle = {"claims": [{"claim": "x", "written_before": ("static", 1, ("d2",))}]}
+        assert WRITER_SCOPE_NOTE in _bundle_text("cli_flags", bundle)
+        assert WRITER_SCOPE_NOTE not in _bundle_text("cli_flags", bundle, marked_above=True)
+
+    # The mark takes its room from the list, and what the list leaves is counted with it.
+    @pytest.mark.parametrize("long", [False, True])
+    def test_a_small_window_holds_the_prompt_with_the_mark_in_it(self, long: bool) -> None:
+        isrs = self._isrs(D2)
+        if long:
+            isrs["static"].claims[0].claim = FLAGS + " It reads the value." * 2_000
+        isrs["static"].claims.extend(_isr("static", *([D2, []] * 200)).claims)
+        llm = _Model(FLAG)
+        _answer, composer = _author(llm, isrs, window_tokens=8_000, output_cap=1000)
+        prompt = str(llm.sent[0][1].content)
+        assert len(claims_scope_line(isrs)) > 500 and claims_scope_line(isrs) in prompt
+        room = composer._room_chars()
+        assert room is not None and len(_SYSTEM) + len(prompt) <= room
+        if not long:
+            # The list gives way, never the section's own claim.
+            assert FLAGS in prompt.partition("section follows.")[2]
 
     def test_a_small_window_keeps_it_where_the_list_gives_way(self) -> None:
         isrs = self._isrs(D2)
@@ -215,11 +322,11 @@ class TestAWriterOfTheReport:
         _author(llm, isrs, window_tokens=8_000, output_cap=1000)
         prompt = str(llm.sent[0][1].content)
         assert "claims the analysts state in this run are not listed here" in prompt
-        assert "static claims 1-402 were written before detonation 2" in prompt
+        assert "Every claim in force was written before detonation 2" in prompt
 
     def test_the_narrative_round_reads_it_over_its_claims(self) -> None:
         marked, plain = (claims_in_force_lines(self._isrs(older)) for older in (D2, []))
-        assert "static claims 1 and 2 were written before detonation 2" in marked[1]
+        assert "Every claim in force was written before detonation 2" in marked[1]
         assert [marked[0], *marked[2:]] == plain
 
     def test_a_claim_the_list_leaves_out_is_not_named(self) -> None:
@@ -234,4 +341,4 @@ def test_a_note_on_the_state_reaches_every_reader() -> None:
     note_reported(isrs, "d2")
     texts = {"static": "s", "triage": "t"}
     assert mediation_reports_text(texts, isrs).count(ALL) == 2
-    assert "static claim 1 and triage claim 1 were" in claims_scope_line(isrs)
+    assert claims_scope_line(isrs).startswith("Every claim in force was ")

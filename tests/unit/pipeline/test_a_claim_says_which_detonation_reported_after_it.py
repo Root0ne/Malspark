@@ -127,6 +127,17 @@ class TestTheFurtherTurn:
         ]
         assert [unread(c) for c in isrs["static"].claims] == [("d2",), ("d2",)]
 
+    def test_one_that_decided_nothing_read_it_and_left_every_claim(self) -> None:
+        empty = AgentISR(agent_id="dynamic", domain="dynamic")
+        empty.note_revision_wrote_no_claim()
+        analyst = _Analyst("", [])
+        analyst.safe_revise_isr = lambda *_a, **_k: ("I looked at it.", empty)  # type: ignore[method-assign]
+
+        container, isrs, _out = self._run(analyst)
+
+        assert container.further_turns[0]["outcome"].startswith("it decided nothing")
+        assert _notes(isrs["dynamic"]) == [(KEY, ["d2"], ()), (HOST, ["d2"], ())]
+
     def test_one_that_failed_read_nothing(self) -> None:
         def _fails(*_a: Any, **_k: Any) -> Any:
             raise RuntimeError("the model went away")
@@ -140,7 +151,9 @@ class TestTheFurtherTurn:
 class TestARevision:
     """A round's revision writes one claim again and leaves the other."""
 
-    def _round(self, isr: AgentISR, number: int, answer: str, reads: bool) -> AgentISR:
+    def _round(
+        self, isr: AgentISR, number: int, answer: str, reads: bool, absent: str = ""
+    ) -> AgentISR:
         container = _revision_container({"static": _Analyst(answer, [])})  # type: ignore[dict-item]
         container.detonations = [
             DetonationRecord(report={}),
@@ -153,10 +166,9 @@ class TestARevision:
             "isr_reports": {"static": isr},
             "discussion_history": [AgentArgument(agent_name="Mediator", finding="revise")],
         }
+        given = RevisionInput(absent=absent) if absent else RevisionInput(text="data")
         with (
-            patch(
-                "malspark.pipeline.nodes._revision_input", lambda *_a: RevisionInput(text="data")
-            ),
+            patch("malspark.pipeline.nodes._revision_input", lambda *_a: given),
             patch("malspark.pipeline.nodes.brief_agent", lambda *_a: None),
             patch("malspark.pipeline.detonations.reads_the_sandbox", lambda *_a: reads),
             patch("malspark.agents.base_agent.validity_check_available", return_value=True),
@@ -181,3 +193,11 @@ class TestARevision:
         after = self._round(isr, 1, _block(ADDED, 3), reads=True)
 
         assert _notes(after)[0] == (KEY, ["d2"], ())
+
+    def test_one_that_was_not_asked_had_none(self) -> None:
+        isr = _isr("static")
+        note_reported({"static": isr}, "d2")
+
+        after = self._round(isr, 1, _block(ADDED, 3), reads=True, absent="no data to revise")
+
+        assert _notes(after) == [(KEY, ["d2"], ("d2",)), (HOST, ["d2"], ("d2",))]
