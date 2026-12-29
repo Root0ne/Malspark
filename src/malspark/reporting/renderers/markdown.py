@@ -5873,7 +5873,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
                 _row(
                     ctx.value(table.address),
                     f"{table.entries:,}"
-                    + (f", read {ctx.plain(table.entries_read)}" if table.entries_read else ""),
+                    + (f", read {ctx.value(table.entries_read)}" if table.entries_read else ""),
                     ", ".join(ctx.value(f) for f in table.functions[:8])
                     + (f" and {more:,} more" if more > 0 else ""),
                     _quoted_texts(table.texts, table.entries, ctx),

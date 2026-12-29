@@ -92,8 +92,8 @@ NAMED_BY_WITH_BUILD = "the file's own function table and its build information"
 
 # Said when the file holds more places that look like a table than are read.
 TABLE_NOT_SETTLED = (
-    "no: more places in the file look like a function table than are read, and none of those "
-    "read is shown to be this program's"
+    "no: more places in the file look like a function table than are read, so none of them is "
+    "taken as this program's"
 )
 # Said when the reader itself failed on what the file states.
 TABLE_NOT_READ = (
