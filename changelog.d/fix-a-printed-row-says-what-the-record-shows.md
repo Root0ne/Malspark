@@ -6,4 +6,4 @@
 - **A claim written before a further detonation is marked so in the bundle's list of claims in force**, where the record settles it.
 - **The report says how many of the program's own functions an agent opened the code of**, in place of "listed by an agent".
 - **A command the report model copied with escaped quotes and backslashes is printed as the sandbox recorded it**, where the run holds that command line.
-- **An encryption field whose text was left out says so in its cell**, with where the reason stands, in place of a bare dash.
+- **A cell of the report whose text was left out says so**, with where the reason stands, in place of a bare dash: a field of the encryption scheme, a channel's protocol, encryption or message format.

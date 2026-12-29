@@ -1147,12 +1147,14 @@ def _stands_as_written(count: int) -> str:
     written on a quote its check did not confirm (``KEPT_ON_ITS_QUOTE_CODE``)."""
     if count == 1:
         return (
-            "_1 sentence of this section stands as the report model wrote it, without a "
-            "confirmed source; the bundle lists it with the reason._"
+            "_1 sentence of this section that denies something stands as the report model wrote "
+            "it: the quote given for it names too little of what it denies; the bundle lists it "
+            "with its quote._"
         )
     return (
-        f"_{count} sentences of this section stand as the report model wrote them, without a "
-        "confirmed source; the bundle lists each with the reason._"
+        f"_{count} sentences of this section that deny something stand as the report model wrote "
+        "them: the quote given for each names too little of what it denies; the bundle lists "
+        "each with its quote._"
     )
 
 
@@ -1697,6 +1699,13 @@ class _Analyst:
 
     def _cell(self, text: Any, *, cell: Iterable[str] = ()) -> str:
         return self._line(text, cell=cell) if str(text or "").strip() else "-"
+
+    def _answered_cell(self, text: Any, cell: tuple[str, ...]) -> str:
+        """:meth:`_cell` for a value cell the agreement round answers, by its passage ``cell``:
+        an empty one says where the round left out what it said (``_Context.or_left_out``)."""
+        if str(text or "").strip():
+            return self._line(text, cell=cell)
+        return self.ctx.or_left_out("", *cell)
 
     def _verdict(self) -> str:
         report = self.report
@@ -2487,10 +2496,10 @@ class _Analyst:
             lines.append(
                 _row(
                     self._cell(ch.name) + self.notes.marker(refs),
-                    self._cell(ch.protocol, cell=cells["protocol"]),
+                    self._answered_cell(ch.protocol, cells["protocol"]),
                     "; ".join(_endpoint(e) for e in ch.endpoints) or "-",
-                    self._cell(ch.encryption, cell=cells["encryption"]),
-                    self._cell(fmt, cell=cells["packet_layout"]),
+                    self._answered_cell(ch.encryption, cells["encryption"]),
+                    self._answered_cell(fmt, cells["packet_layout"]),
                 )
             )
         return [*lines, ""]

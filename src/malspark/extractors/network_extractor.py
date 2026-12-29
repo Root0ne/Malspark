@@ -1226,21 +1226,25 @@ def no_host_by_its_form(text: Any) -> str:
     an address, with a port or in brackets, is one. A dot in brackets (``[.]``)
     reads as the dot it stands for.
     """
-    read = str(text or "").strip().replace("[.]", ".")
-    if address_as_a_host(read):
-        return ""
+    read = str(text or "").replace("[.]", ".")
     words = [word.strip("()<>") for word in _WORDS_APART_RE.split(read)]
     words = [word for word in words if word]
     if len(words) > 1:
-        named = any(
-            (url_failure(word) if "://" in word else host_failure(without_port(word.split("/")[0])))
-            == ""
-            for word in words
-        )
-        return MORE_THAN_A_HOST if named else NO_HOST_BY_ITS_FORM
+        return MORE_THAN_A_HOST if any(map(_names_a_host, words)) else NO_HOST_BY_ITS_FORM
+    if address_as_a_host("".join(words)):
+        return ""
     name = without_port("".join(words).split("/")[0]).lower()
     a_machine = len(name) <= _MACHINE_NAME_LIMIT and _LABEL_RE.fullmatch(name) is not None
     return "" if a_machine or "." in "".join(words) else NO_HOST_BY_ITS_FORM
+
+
+def _names_a_host(word: str) -> bool:
+    """Whether one word of a text is a host, an address or a URL; a bare number is none."""
+    if "://" in word:
+        return url_failure(word) == ""
+    if not word.isdigit() and address_as_a_host(word):
+        return True
+    return host_failure(without_port(word.split("/")[0])) == ""
 
 
 def _quoted_suffix(suffix: str, name: str, written: str) -> str:

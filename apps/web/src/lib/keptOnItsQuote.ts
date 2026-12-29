@@ -23,7 +23,8 @@ export const KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote";
 
 /** The mark's words (`section_agreement.KEPT_ON_ITS_QUOTE_MARK`). */
 export const KEPT_ON_ITS_QUOTE_MARK =
-  "as the report model wrote it, without a confirmed source; the bundle lists it with the reason";
+  "stands as the report model wrote it: the quote given for it names too little of what it " +
+  "denies; the bundle lists the quote";
 
 /** The longest text a record holds uncut (`events.FINDING_VALUE_LIMIT`), in code points. */
 export const FINDING_VALUE_LIMIT = 200;

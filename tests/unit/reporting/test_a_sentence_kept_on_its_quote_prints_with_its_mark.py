@@ -129,13 +129,17 @@ def test_a_section_says_once_at_its_end_how_many_kept_sentences_it_prints() -> N
     assert MARK not in analyst and f"[{KEPT_ON_ITS_QUOTE_MARK}]" not in shown["analyst.html"]
     assert analyst.count(ONE) == 4
     assert ONE == (
-        "_1 sentence of this section stands as the report model wrote it, without a confirmed "
-        "source; the bundle lists it with the reason._"
+        "_1 sentence of this section that denies something stands as the report model wrote it: "
+        "the quote given for it names too little of what it denies; the bundle lists it with its "
+        "quote._"
     )
     for said in ("was not seen during the detonation", "without its options", CELL):
         section = next(part for part in analyst.split("\n## ") if said in part)
         assert section.count(ONE) == 1 and section.index(said) < section.index(ONE)
-    assert shown["analyst.html"].count("<em>1 sentence of this section stands") == 4
+    assert (
+        shown["analyst.html"].count("<em>1 sentence of this section that denies something stands")
+        == 4
+    )
     # The single-file report, which the bundle prints, marks the value cell itself.
     for name in ("full", "bundle"):
         assert shown[name].count(MARK) == 1 and f"{CELL} {MARK}" in shown[name]
@@ -157,8 +161,9 @@ def test_two_kept_sentences_of_a_section_are_one_line_after_those_left_out() -> 
     analyst = MarkdownRenderer(layout=ANALYST).render(report)
     assert analyst.count(_stands_as_written(2)) == 1
     assert _stands_as_written(2) == (
-        "_2 sentences of this section stand as the report model wrote them, without a confirmed "
-        "source; the bundle lists each with the reason._"
+        "_2 sentences of this section that deny something stand as the report model wrote them: "
+        "the quote given for each names too little of what it denies; the bundle lists each with "
+        "its quote._"
     )
     left = "_1 sentence of this section was left out; the bundle lists each with the reason._"
     assert f"{left} {ONE}" in analyst
@@ -177,7 +182,7 @@ def test_no_other_end_prints_the_mark() -> None:
         "validation": {"unresolved": [r for r in rows if r["code"] != KEPT_ON_ITS_QUOTE_CODE]}
     }
     for text in _surfaces(unmarked).values():
-        assert KEPT_ON_ITS_QUOTE_MARK not in text and "of this section stand" not in text
+        assert KEPT_ON_ITS_QUOTE_MARK not in text and "as the report model wrote" not in text
 
 
 def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() -> None:
@@ -213,7 +218,7 @@ def test_a_record_naming_a_sentence_the_text_no_longer_holds_prints_nothing() ->
     }
     assert section_agreement.kept_on_its_quote(report) == {}
     for text in _surfaces(report).values():
-        assert KEPT_ON_ITS_QUOTE_MARK not in text and "of this section stand" not in text
+        assert KEPT_ON_ITS_QUOTE_MARK not in text and "as the report model wrote" not in text
 
 
 def test_the_report_document_gains_nothing_and_a_stored_report_prints_the_mark() -> None:
@@ -240,3 +245,33 @@ def test_the_module_says_what_it_does() -> None:
     said = " ".join(str(section_agreement.__doc__).split())
     assert "one line at the end of the section that prints them" in said
     assert "``KEPT_ON_ITS_QUOTE_MARK``" in said
+
+
+def test_a_kept_sentence_with_an_escaped_command_is_counted_and_printed_as_recorded() -> None:
+    from malspark.reporting.models import DynamicBehavior, ProcessNode
+
+    command = 'cmd.exe /c copy "C:\\Lab\\a.txt" C:\\Lab\\b.txt'
+    escaped = command.replace("\\", "\\\\").replace('"', '\\"')
+    said = f"The collector named by `{escaped}` was not seen during the detonation [ev_0032]."
+    report = _report(said)
+    report.dynamic = DynamicBehavior(
+        process_tree=[ProcessNode(pid=1, ppid=0, name="cmd.exe", command_line=command)]
+    )
+    rows = [_keep("limitations", said)]
+    _counts, found = apply_rows({"sentences": rows}, passages_of(report))
+    assert KEPT_ON_ITS_QUOTE_CODE in [violation.code for violation in found]
+    tally = ValidationTally()
+    tally.record_unresolved(AGREEMENT_PRODUCER, found)
+    report.run_summary = {"validation": tally.to_dict()}
+
+    analyst = _surfaces(report)["analyst"]
+    section = next(part for part in analyst.split("\n## ") if "The collector named by" in part)
+    assert f"`{command}`" in section and escaped not in section
+    assert ONE in section
+
+
+def test_the_line_is_true_of_a_quote_that_names_nothing_the_sentence_denies() -> None:
+    """The record says only that the quote named too little of it, never that it says the same."""
+    for words in (_stands_as_written(1), _stands_as_written(2), KEPT_ON_ITS_QUOTE_MARK):
+        assert "names too little of what" in words
+        assert "source" not in words and "section 5" not in words and "not shown" not in words

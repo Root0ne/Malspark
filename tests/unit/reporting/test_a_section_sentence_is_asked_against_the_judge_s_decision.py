@@ -867,7 +867,9 @@ def test_an_empty_field_left_out_on_the_judge_s_decision_prints_as_written_empty
     report.run_summary = {
         "validation": {"unresolved": [{**rows, "subject": "encryption_scheme.cipher"}]}
     }
-    assert "| Cipher | - (left out; the bundle says why) |" in analyst.render(report)
+    assert "| Cipher | - (left out; the evidence bundle gives the reason) |" in analyst.render(
+        report
+    )
 
 
 def test_a_closing_source_refusal_names_the_judge_s_drop_where_the_decision_is_shown() -> None:

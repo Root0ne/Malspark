@@ -220,7 +220,7 @@ class TestASettingOfWindowsIsNoSign:
             "HKLM\\SYSTEM\\ControlSet001\\Control\\Lsa\\EveryoneIncludesAnonymous",
             "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters\\NullSessionShares",
             # Every service's parameters have this one.
-            "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ServiceDll",
+            "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ServiceDllUnloadOnStop",
         ],
     )
     def test_a_setting_of_windows_is_refused_whoever_names_it(self, value: str) -> None:
@@ -245,6 +245,13 @@ class TestASettingOfWindowsIsNoSign:
                 "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows Defender\\Exclusions\\Paths"
                 "\\C:\\x7731",
             ),
+            # What Windows loads from here is a sign, whoever named the value.
+            ("registry value", "HKLM\\SYSTEM\\ControlSet001\\Control\\Lsa\\Security Packages"),
+            (
+                "registry value",
+                "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\BootExecute",
+            ),
+            ("registry value", "HKCU\\Control Panel\\Desktop\\SCRNSAVE.EXE"),
             # A key made under a settings key is named by who made it.
             ("registry key", "HKCU\\Control Panel\\Desktop\\Key7731"),
         ],

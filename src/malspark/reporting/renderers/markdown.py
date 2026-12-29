@@ -1316,10 +1316,19 @@ class MarkdownRenderer:
                 measured.append(
                     _row(
                         ctx.cell(ch.name),
-                        ctx.cell(ch.protocol or "-", kept=answered["protocol"]),
+                        ctx.cell(
+                            ctx.or_left_out(ch.protocol, *answered["protocol"]),
+                            kept=answered["protocol"],
+                        ),
                         "; ".join(_endpoint_with_state(e, ctx) for e in ch.endpoints) or "-",
-                        ctx.cell(ch.encryption or "-", kept=answered["encryption"]),
-                        ctx.cell(fmt or "-", kept=answered["packet_layout"]),
+                        ctx.cell(
+                            ctx.or_left_out(ch.encryption, *answered["encryption"]),
+                            kept=answered["encryption"],
+                        ),
+                        ctx.cell(
+                            ctx.or_left_out(fmt, *answered["packet_layout"]),
+                            kept=answered["packet_layout"],
+                        ),
                         (", ".join(dict.fromkeys(refs)) or "no evidence cited")
                         + ctx.cited_row_mark(ch),
                     )
@@ -3020,6 +3029,11 @@ _ESCAPED_WHOLE = re.compile(r"(?:[^\\\"]|\\[\"\\])*")
 _ESCAPED_MARK = re.compile(r"\\([\"\\])")
 
 
+# What a value cell prints where the agreement question left out all it said: a dash alone
+# would read as nothing found.
+FIELD_LEFT_OUT = "- (left out; the evidence bundle gives the reason)"
+
+
 class _Context:
     """What several sections read, computed once per render."""
 
@@ -3251,6 +3265,11 @@ class _Context:
             row.get("code") in LEFT_OUT_CODES and str(row.get("subject") or "") == subject
             for row in self.unresolved
         )
+
+    def or_left_out(self, value: str | None, subject: str) -> str:
+        """``value``, or what its cell prints where it is empty: "-", with where the reason
+        stands when the agreement question left out all the cell said (:meth:`left_out`)."""
+        return value or (FIELD_LEFT_OUT if self.left_out(subject) else "-")
 
     def left_out_clause(self, *subjects: str, on: str = "") -> str:
         """The clause a line saying nothing was written for a passage says instead where the
@@ -7243,10 +7262,6 @@ def _encrypts_files(enc: Any) -> bool:
     )
 
 
-# What a field of the scheme prints where the agreement question left out all it said.
-FIELD_LEFT_OUT = "- (left out; the bundle says why)"
-
-
 def _encryption_table(enc: Any, ctx: _Context) -> list[str]:
     """The scheme the model wrote, the fields it filled only, or nothing. A field the
     agreement question left no sentence of prints "-" and where the reason stands, not
@@ -7810,12 +7825,14 @@ def _endpoint(value: str) -> str:
             head = text[:start] + defang(text[start:end], "ip" if _is_address(host) else "domain")
         written = _code_span(head + text[end:])
     else:
-        if "://" in text:
-            kind, host, url = "url", url_host(text), text
-        elif _is_address(text):
-            kind, host = "ip", text
+        # A dot the model wrote in brackets is the dot it stands for in every test.
+        read = text.replace("[.]", ".")
+        if "://" in read:
+            kind, host, url = "url", url_host(read), read
+        elif _is_address(read):
+            kind, host = "ip", read
         else:
-            kind, host = "domain", text.split("/", 1)[0].split(":", 1)[0]
+            kind, host = "domain", read.split("/", 1)[0].split(":", 1)[0]
         written = _code_span(defang(_whole(text), kind))
     if _is_address(host):
         # The publish rule's own question, asked of an address a model wrote:

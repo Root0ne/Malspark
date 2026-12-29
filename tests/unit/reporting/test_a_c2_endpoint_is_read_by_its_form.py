@@ -223,15 +223,42 @@ def test_one_short_label_may_be_a_machine_s_name_and_keeps_the_host_test() -> No
         "example7731.com,example8842.net",
         "panel (example7731.com:8443)",
         "example7731[.]com port 443",
+        "[2606:4700::1111]:443, example7731.com",
+        "[2606:4700::1111] example7731.com",
+        "[2606:4700::1111]:443 (backup)",
     ],
 )
 def test_a_host_beside_other_words_is_not_said_to_be_none(value: str) -> None:
     assert _endpoint(value).endswith(f" ({MORE_THAN_A_HOST})")
 
 
+@pytest.mark.parametrize(
+    ("value", "printed"),
+    [
+        ("example7731[.]com", "`example7731[.]com`"),
+        ("example7731[.]com:8443", "`example7731[.]com:8443`"),
+        ("8[.]8[.]8[.]8:443", "`8[.]8[.]8[.]8:443`"),
+    ],
+)
+def test_a_dot_in_brackets_is_read_as_the_dot(value: str, printed: str) -> None:
+    assert _endpoint(value) == printed
+
+
 @pytest.mark.parametrize("value", ["[fe80::1]:443", "fe80::1", "[fe80::1]"])
 def test_an_address_is_not_said_to_be_none(value: str) -> None:
     assert no_host_by_its_form(value) == ""
+
+
+@pytest.mark.parametrize(
+    ("value", "said"),
+    [
+        ("[8.8.8.8]:443 and [1.1.1.1]:443", MORE_THAN_A_HOST),
+        ("[2606:4700::1111]:443 (backup)", MORE_THAN_A_HOST),
+        ("ID 1234567890", NO_HOST_BY_ITS_FORM),
+    ],
+)
+def test_several_words_are_read_word_by_word(value: str, said: str) -> None:
+    assert no_host_by_its_form(value) == said
 
 
 def test_a_mailbox_no_host_stands_behind_says_so_of_its_domain() -> None:

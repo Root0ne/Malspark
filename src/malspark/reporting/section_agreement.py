@@ -9713,7 +9713,8 @@ def _holding(text: str, quote: str) -> list[str]:
 # bundle prints. The analyst report says the same once at the end of the section
 # (``analyst._stands_as_written``).
 KEPT_ON_ITS_QUOTE_MARK = (
-    "as the report model wrote it, without a confirmed source; the bundle lists it with the reason"
+    "stands as the report model wrote it: the quote given for it names too little of what it "
+    "denies; the bundle lists the quote"
 )
 # How the record of such a sentence opens, names its source and ends: the one writer of the
 # record (:func:`_kept_on_its_quote`) and its one reader (:func:`kept_on_its_quote_named`).
