@@ -957,6 +957,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
         for command in (
             *("o 3 0x401000", "oba 0x10000000", "|1s", "target select 1", "print(open_next())"),
             *("list(switch_program(0x2))", "x = 1\nopen_database(x)", "f('/work/dropped.exe')"),
+            *(". x.r2", "!r2 x", "e bin.baddr=0x10000000"),
         )
     ),
     # A harmless call leaves the source as it was (finding 25).
