@@ -531,6 +531,7 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     entry holds carries the platform's note of what holds it
     (``validation.absence_holders_note``).
     """
+    from malspark.pipeline.detonation_scope import list_mark
     from malspark.reporting.claim_coverage import claims_in_force
     from malspark.schemas.isr_models import with_beside_note
 
@@ -538,6 +539,8 @@ def claims_in_force_lines(isr_reports: Any, entries: EntryTexts | None = None) -
     if not claims:
         return []
     lines = [CLAIMS_IN_FORCE_HEADING]
+    if mark := list_mark((c.agent, c.number, c.written_before) for c in claims):
+        lines.append(f"  {mark}")
     for claim in claims:
         # Another model's words, which may carry the sample's text: each
         # quoted and escaped, one value on one line.

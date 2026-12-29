@@ -79,6 +79,7 @@ from malspark.llm.answer_text import structured_answer_text, tool_call_arguments
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.llm.transient import TimeLost, fault_for_log
+from malspark.pipeline.detonation_scope import list_mark
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     CHANNEL_BINDING_CODE,
@@ -131,7 +132,7 @@ from malspark.pipeline.validation import (
     with_calls_said,
     wrong_entry_citations,
 )
-from malspark.reporting.claims_head import claims_list_lines, claims_list_text
+from malspark.reporting.claims_head import claims_list_lines, claims_list_text, claims_scope_line
 from malspark.reporting.composer_pro import (
     ANALYST_SECTIONS,
     ConclusionOut,
@@ -169,6 +170,7 @@ from malspark.reporting.evidence_bundles import (
     RULE_DECISIONS,
     RULE_FACTS,
     VALUE_HOLDERS_FACT,
+    WRITTEN_BEFORE,
     bundle_for,
     is_empty,
     opens_section,
@@ -799,6 +801,7 @@ def _bundle_text(
     entries: EntryTexts | None = None,
     item_chars: int | None = None,
     started: Callable[[str], bool] | None = None,
+    marked_above: bool = False,
 ) -> str:
     """Render an evidence bundle into a compact prompt body.
 
@@ -808,6 +811,8 @@ def _bundle_text(
     composer that knows no window and shows each whole; ``0`` shows the
     sentence saying there was no room; a negative value shows each empty,
     which is how the rest of the prompt is measured. The facts enter whole.
+    ``marked_above``: the prompt's head says what it means that a claim is older
+    than a detonation (``claims_scope_line``), so here the claims are only named.
 
     The heading used to be the bare line ``SECTION: <name>``, which is a key
     with a value next to it: both models answered with ``{"SECTION": ...,
@@ -858,6 +863,10 @@ def _bundle_text(
     claims = bundle.get("claims") or []
     if claims or bundle.get(CLAIMS_LEFT_OUT):
         lines.append(ANALYST_CLAIMS_HEADING)
+        # Which of them were written before a detonation that reported later.
+        older = [c.get(WRITTEN_BEFORE) or ("", 0, ()) for c in claims]
+        if mark := list_mark(older, above=marked_above):
+            lines.append(mark)
         for c in claims:
             claim = f"{c.get('claim', '')} — {c.get('evidence_ref', '')}"
             label = f"[{c['label']}] " if c.get("label") else ""
@@ -2562,9 +2571,9 @@ class ReportComposer:
         entries = getattr(self, "_entries", None)
         contract = section_contract(section, schema)
         started = sandbox_start_matcher(report)
-        without = "\n\n".join(
-            [*head, instruction, contract, _bundle_text(section, bundle, entries, -1, started)]
-        )
+        scope = claims_scope_line(isr_reports)
+        measured_bundle = _bundle_text(section, bundle, entries, -1, started, bool(scope))
+        without = "\n\n".join([*head, instruction, contract, measured_bundle])
         prompt_chars = len(_SYSTEM) + len(without)
         lines = claims_list_lines(isr_reports)
         room = self._room_chars()
@@ -2573,6 +2582,12 @@ class ReportComposer:
             code = "\n".join(_function_lines(bundle))
             measured = "\n".join(_function_lines(bundle, measuring=True))
             room -= prompt_chars + sum(claims) + sum(tools) + len(code) - len(measured) + 2
+        # Said before the list, and kept where the list gives way: the section's own
+        # claims are named by the same labels.
+        if scope:
+            head.append(scope)
+            prompt_chars += len(scope) + 2
+            room = None if room is None else room - len(scope) - 2
         listing, listed = claims_list_text(lines, room)
         if listing:
             head.append(listing)
@@ -2633,12 +2648,13 @@ class ReportComposer:
                 "window leaves after the reply."
             )
         bundle, item_chars = _fitted(bundle, entries, self._items_room(prompt_chars))
+        marked = bool(claims_scope_line(isr_reports))
         human = "\n\n".join(
             [
                 *head,
                 instruction,
                 contract,
-                _bundle_text(section, bundle, entries, item_chars, started),
+                _bundle_text(section, bundle, entries, item_chars, started, marked),
             ]
         )
         # The sample's own evidence the section is shown, for the style check

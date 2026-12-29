@@ -139,6 +139,7 @@ from malspark.pipeline.debate_facts import (
     with_ledger_facts,
     with_ledger_stated,
 )
+from malspark.pipeline.detonation_scope import MEDIATION_SCOPE_NOTE
 from malspark.pipeline.events import (
     emit_judge_question,
     safe_answer_text,
@@ -1395,6 +1396,19 @@ PROMPT_SHORTENED_NOTICE = (
 )
 
 
+def _scope_line(isr: Any, *, read_too: bool = False) -> str:
+    """The line that heads an answer a later detonation reported after, or ``""``.
+
+    ``detonation_scope.answer_mark``: the platform's words, under the analyst's heading.
+    The mediator is told of the claims whose analyst never read the detonation, the
+    judge (``read_too``) of every claim older than it.
+    """
+    from malspark.pipeline.detonation_scope import answer_mark
+
+    mark = answer_mark(isr, read_too=read_too)
+    return f"{mark}\n" if mark else ""
+
+
 def verdict_report_parts(
     reports: Mapping[str, str],
     isr_reports: Mapping[str, AgentISR] | None,
@@ -1416,8 +1430,12 @@ def verdict_report_parts(
         # A report is what a model wrote: a run-state marker in it is written
         # out, so the judge never reads one as the platform's block. A claims
         # summary is rendered again from its ISR, with every mark set since.
-        shown = report_rendered_again(report, (isr_reports or {}).get(name))
-        parts[f"{name} report"] = f"--- {name.upper()} ANALYST ---\n{markers_written_out(shown)}"
+        isr = (isr_reports or {}).get(name)
+        shown = report_rendered_again(report, isr)
+        parts[f"{name} report"] = (
+            f"--- {name.upper()} ANALYST ---\n{_scope_line(isr, read_too=True)}"
+            f"{markers_written_out(shown)}"
+        )
     if isr_reports:
         isr_block = "\n".join(
             f"[{name}] domain={isr.domain} | "
@@ -3282,7 +3300,8 @@ def mediation_reports_text(
     mediation: each claim summary, at a report's head or in the ISR block,
     states for each claim an earlier mediation read the round its text was
     last written (``AgentISR.to_text_summary``). ``None``, a first
-    mediation, shows the reports as they are.
+    mediation, shows the reports as they are. An answer with claims a later
+    detonation reported after says so once, under its heading.
     """
     from malspark.agents.base_agent import report_rendered_again
     from malspark.utils.written_forms import markers_written_out
@@ -3307,7 +3326,7 @@ def mediation_reports_text(
     # in them is written out, so the mediator never reads one as the
     # platform's block.
     reports_text = "\n\n".join(
-        f"--- {name.upper()} ANALYST ---\n{markers_written_out(report)}"
+        f"--- {name.upper()} ANALYST ---\n{_scope_line(isrs.get(name))}{markers_written_out(report)}"
         for name, report in reports.items()
     )
     if not isr_reports:
@@ -5128,6 +5147,9 @@ class JudgeAgent(BudgetMeter):
         # later one costs a round; a later mediation is asked as before.
         if last_revision_round is None:
             closing = f"{FIRST_MEDIATION_QUESTION} {closing}"
+        # Where an answer is headed by the detonation it was written before.
+        if any(_scope_line((isr_reports or {}).get(name)) for name in reports):
+            closing = f"{MEDIATION_SCOPE_NOTE} {closing}"
 
         def _mediation_human(
             reports_shown: str, history_shown: str, notice: str, entries_shown: str = ""

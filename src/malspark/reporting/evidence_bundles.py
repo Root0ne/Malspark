@@ -261,6 +261,9 @@ ROUTED_REF = "routed_ref"
 # The key of a claim that is an earlier wording of one beside it: the label of the later one.
 # A claim that is none has no such key.
 LATER_LABEL = "later_label"
+# On a claim a later detonation reported after: the analyst, the claim's number and those
+# detonations, a row of ``detonation_scope.list_mark``.
+WRITTEN_BEFORE = "written_before"
 # How many of a section's claims are left out because the later wording of each is shown.
 EARLIER_LEFT_OUT = "earlier_left_out"
 
@@ -297,7 +300,9 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     later wording of it, or one an objection of the debate names, also holds
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
     ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
-    of its later one (:data:`LATER_LABEL`). The composer renders the fields above alone.
+    of its later one (:data:`LATER_LABEL`), and one a later detonation reported after says
+    which (:data:`WRITTEN_BEFORE`). The composer renders the fields above, and says the last
+    once over the claims.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -331,6 +336,8 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         }
         if claim.technique_ids:
             row[TECHNIQUES] = claim.technique_ids
+        if claim.written_before:
+            row[WRITTEN_BEFORE] = (claim.agent, claim.number, claim.written_before)
         if (claim.agent, claim.number) in earlier:
             row[LATER_LABEL] = claim_label(claim.agent, earlier[(claim.agent, claim.number)])
         if claim.limit_rulings or claim.carried_beside or claim.carried_contested_by:

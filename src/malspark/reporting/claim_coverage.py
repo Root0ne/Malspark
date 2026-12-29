@@ -45,7 +45,7 @@ own words and is not a discussion of it.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
@@ -125,6 +125,10 @@ class ClaimInForce:
     # The mediator's rulings at the round limit on the lines that named it
     # (``ClaimEvidence.limit_rulings``), noted beside its evidence.
     limit_rulings: tuple[str, ...] = ()
+    # The further detonations that reported after it was written, and those of them
+    # its analyst never read (``pipeline.detonation_scope``).
+    written_before: tuple[str, ...] = ()
+    unread_detonations: tuple[str, ...] = ()
 
     @property
     def label(self) -> str:
@@ -143,6 +147,7 @@ def claims_in_force(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForce]
     several ids is read as one claim per id (``validation.claim_block_indexes``),
     and here it is one claim again, numbered once, with all of its ids.
     """
+    from malspark.pipeline.detonation_scope import unread
     from malspark.pipeline.validation import claim_block_indexes
 
     out: list[ClaimInForce] = []
@@ -182,6 +187,8 @@ def claims_in_force(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForce]
                     limit_rulings=tuple(
                         r for r in getattr(claim, "limit_rulings", None) or () if isinstance(r, str)
                     ),
+                    written_before=tuple(getattr(claim, "written_before", None) or ()),
+                    unread_detonations=unread(claim),
                 )
             )
     return out
@@ -348,45 +355,16 @@ def claims_not_discussed(
     return [row for row in rows if row is not None]
 
 
-def record_claims(
-    report: MalwareReport,
-    isr_reports: Mapping[str, Any] | None,
-    later: Mapping[str, Collection[str]] | None = None,
-) -> None:
-    """Put on ``report`` every claim in force, and those its body does not discuss.
-
-    ``later`` are the further detonations made in the debate, each with the
-    agents that wrote their answer again for it
-    (``pipeline.detonations.revised_after``).
-    """
+def record_claims(report: MalwareReport, isr_reports: Mapping[str, Any] | None) -> None:
+    """Put on ``report`` every claim in force, and those its body does not discuss."""
     body = _Body.of(body_text(report))
     claims = claims_in_force(isr_reports)
     rows = [coverage_of(claim, body) for claim in claims]
     report.claims_not_discussed = [row for row in rows if row is not None]
-    # A turn is recorded under its analyst's key, a claim under the id its answer states.
-    ids = {
-        name: str(getattr(isr, "agent_id", "") or name) for name, isr in (isr_reports or {}).items()
-    }
-    wrote = {name: {ids.get(a, a) for a in agents} for name, agents in (later or {}).items()}
-    report.claims_in_force = [_in_force_row(claim, wrote) for claim in claims]
+    report.claims_in_force = [_in_force_row(claim) for claim in claims]
 
 
-def _written_before(claim: ClaimInForce, later: Mapping[str, Collection[str]]) -> list[str]:
-    """The detonations of ``later`` made after ``claim`` was last written, where that is settled.
-
-    A claim no revision round wrote again (``carried_since_round`` 1) stands as
-    its analyst's own turn wrote it, before the debate, or as the turn the
-    detonation gave that analyst did; one that turn left unwritten (0) is
-    older than every one of them. A claim written in a round is not placed:
-    the record does not tell the round a detonation was made in.
-    """
-    since = claim.carried_since_round
-    if since not in (0, 1):
-        return []
-    return [name for name, wrote in later.items() if since == 0 or claim.agent not in wrote]
-
-
-def _in_force_row(claim: ClaimInForce, later: Mapping[str, Collection[str]]) -> ClaimInForceRow:
+def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
     return ClaimInForceRow(
         agent=claim.agent,
         claim_number=claim.number,
@@ -395,7 +373,7 @@ def _in_force_row(claim: ClaimInForce, later: Mapping[str, Collection[str]]) -> 
         confidence=claim.confidence,
         added_by_retry_in_round=claim.added_by_retry_in_round,
         carried_since_round=claim.carried_since_round,
-        written_before=_written_before(claim, later),
+        written_before=list(claim.written_before),
         carried_beside=claim.carried_beside,
         carried_contested_by=list(claim.carried_contested_by),
         limit_rulings=list(claim.limit_rulings),

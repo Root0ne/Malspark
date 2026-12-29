@@ -6680,7 +6680,12 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
     """Factory: the revision node, where the analysts the mediation names revise."""
 
     async def node_fn(state: AnalysisState) -> dict[str, Any]:
+        from malspark.pipeline.detonation_scope import note_read, reported_now
+        from malspark.pipeline.detonations import reads_the_sandbox
+
         started = time.monotonic()
+        # The further detonations a turn of this round can read.
+        reported = reported_now(container)
         agent_names = _debate_participants(container, stage, state)
         iteration = state.get("iteration_count", 0)
 
@@ -6847,16 +6852,21 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
             # written out, so the debate never shows one as the platform's
             # block. One character for one: every length read of them holds.
             from malspark.pipeline.debate_facts import ShownReport
+            from malspark.pipeline.detonation_scope import answer_mark
             from malspark.pipeline.taken_back import with_claims_taken_back, with_take_out_rule
             from malspark.utils.written_forms import markers_written_out
 
-            def _written(text: Any) -> Any:
+            def _written(peer: str, text: Any) -> Any:
                 # An excerpt keeps the claims it quotes, which head it in the
                 # prompt; a whole report is passed as a plain text, as before.
+                # Either is headed by which of the claims shown a later
+                # detonation reported after (``detonation_scope``).
                 if not isinstance(text, str):
                     return text
-                out = markers_written_out(str(text))
-                if isinstance(text, ShownReport) and text.claims:
+                quoted = text.claims if isinstance(text, ShownReport) else ()
+                mark = answer_mark(kept_isrs.get(peer), quoted or None)
+                out = (f"{mark}\n" if mark else "") + markers_written_out(str(text))
+                if isinstance(text, ShownReport) and quoted:
                     return text.written(out)
                 return out
 
@@ -6871,7 +6881,7 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                 agent.safe_revise_isr,
                 data,
                 markers_written_out(own_report) if isinstance(own_report, str) else own_report,
-                {peer: _written(text) for peer, text in peer_reports.items()},
+                {peer: _written(peer, text) for peer, text in peer_reports.items()},
                 # The ledger counts of the lines that name this analyst, and how
                 # a claim in force is taken out.
                 with_take_out_rule(
@@ -6965,6 +6975,8 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         # The entries of the contested lines each revision was shown, and the
         # peers' entries it read by their id.
         entries_shown: dict[str, list[str]] = {}
+        # The analysts whose revision wrote an answer, whatever became of it.
+        had_a_turn: list[str] = []
 
         def _keep_the_answer_in_force(
             name: str, why: str, status: str = "", report: str = "", *, was_asked: bool = True
@@ -7063,6 +7075,8 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
                     # ceiling), or the call was refused before it was made.
                     _keep_the_answer_in_force(name, "no answer was written")
                     continue
+                if name not in not_asked:
+                    had_a_turn.append(name)
                 in_force_isr = kept_isrs.get(name)
                 if revision_decided_nothing(isr) and (
                     list(getattr(in_force_isr, "claims", None) or []) or list(isr.claims or [])
@@ -7279,6 +7293,12 @@ def make_revision_node(container: ServiceContainer, *, stage: Any = None) -> Any
         _mark_claims_on_shown_entries(
             state, revised_isrs, revised_names, entries_shown, revision_ledger
         )
+        # An analyst that reads the sandbox could read in its revision every
+        # detonation reported by then: a claim it left as it was is not one it
+        # never held against them.
+        for name in had_a_turn:
+            if reported and reads_the_sandbox(container, name):
+                note_read(revised_isrs.get(name), reported)
         out: dict[str, Any] = {"revised_reports": revised, "isr_reports": revised_isrs}
         # What the named revisions were shown of their peers: excerpts against
         # the whole reports, and why each report shown whole was, said.
@@ -9494,10 +9514,9 @@ def make_report_node(
         # nor discusses: the bundle lists each rather than losing one with nothing
         # saying so (``reporting.claim_coverage``). Read once the body is written.
         try:
-            from malspark.pipeline.detonations import revised_after
             from malspark.reporting.claim_coverage import record_claims
 
-            record_claims(report, state.get("isr_reports"), revised_after(container))
+            record_claims(report, state.get("isr_reports"))
             report.run_summary = {
                 **(report.run_summary or {}),
                 "claims_not_discussed": len(report.claims_not_discussed),

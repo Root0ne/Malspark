@@ -30,7 +30,9 @@ would never be read by it. So, on the debate's first negotiation entry,
 after any request still pending was carried out, each such analyst whose own
 turn began before a detonation returned its report gets one further turn
 (:func:`further_turns`): its answer in force is revised with the new
-detonations named, through the revision call a debate round makes. The turn
+detonations named, through the revision call a debate round makes. The
+claims of every other answer are noted as older than the detonation
+(``pipeline.detonation_scope``). The turn
 is recorded (``container.further_turns``) and announced
 (``further_turn_started`` and ``further_turn_finished``).
 
@@ -65,6 +67,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from malspark.core.logger import logger
+from malspark.pipeline.detonation_scope import note_read, note_reported
 from malspark.pipeline.events import emit
 from malspark.providers.detonation import AGENT_ORIGIN, DetonationRecord
 from malspark.providers.detonation_requests import ACCEPTED, JOINED, REQUEST_KIND
@@ -665,6 +668,8 @@ async def carry_out(
             try:
                 await _detonate(container, state, step, record)
                 if record.reported:
+                    # Every answer in force was written before this report.
+                    note_reported((state or {}).get("isr_reports"), record.name)
                     record.platform_rows = platform_reads(container, record, step)
             finally:
                 _release(container, record, done)
@@ -1056,13 +1061,15 @@ async def further_turns(container: Any, state: Any, step: str) -> dict[str, Any]
                 mode = _nudge_mode(agent)
                 if mode:
                     own["nudge_retry_modes"] = {agent_name: mode}
+                in_force = ((state or {}).get("isr_reports") or {}).get(agent_name)
                 if not str(text or "").strip():
                     outcome = "no answer was written; the answer in force stands"
                 elif revision_decided_nothing(isr):
                     outcome = "it decided nothing; the answer in force stands"
+                    note_read(in_force, names)
                 else:
-                    in_force = ((state or {}).get("isr_reports") or {}).get(agent_name)
                     merged = merged_further_answer(agent_name, in_force, isr, text)
+                    note_read(merged["isr_reports"][agent_name], names)
                     outcome = _merged_outcome(agent_name, in_force, isr, merged)
                     own = _merge(own, merged)
                 update = _merge(update, own)
@@ -1341,28 +1348,6 @@ def later_sections(container: Any) -> dict[str, Any]:
         record.name: Sections(record.report, record.normalised_by, record.name)
         for record in getattr(container, "detonations", None) or ()
         if record.ordinal > 1 and record.reported
-    }
-
-
-def revised_after(container: Any) -> dict[str, frozenset[str]]:
-    """Each further detonation the debate carried out, with the agents given a turn to read it.
-
-    A turn given for the detonation, or an analyst's own turn that began after
-    it (a second analysis step). Any other analyst's own turn was over by
-    then, so its answer in force that no later round wrote again is older. One
-    carried out on entry of an analysis step is left out: which claims
-    were written before it is not known here.
-    """
-    debate = {step.name for step in steps_of(container) if step.negotiation}
-    turns = getattr(container, "further_turns", None) or ()
-    seen = getattr(container, "detonations_seen", None) or {}
-    return {
-        record.name: frozenset(
-            [str(t.get("agent")) for t in turns if record.name in t.get("detonations", ())]
-            + [agent for agent, names in seen.items() if record.name in names]
-        )
-        for record in getattr(container, "detonations", None) or ()
-        if record.ordinal > 1 and record.reported and record.step in debate
     }
 
 

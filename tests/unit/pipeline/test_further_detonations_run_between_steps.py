@@ -14,7 +14,6 @@ import asyncio
 import time
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import patch
 
 import pytest
 
@@ -30,8 +29,6 @@ from malspark.providers.detonation_requests import (
     REQUEST_TOOL,
     DetonationRequest,
 )
-from malspark.reporting.claim_coverage import record_claims
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 REPORTS = {
     "-a": {"behavior": {"processes": [{"pid": 7, "process_name": "x.exe"}]}},
@@ -795,43 +792,3 @@ def test_the_family_note_is_printed_where_the_family_s_source_is_worded() -> Non
     assert _family_words(report) == (  # type: ignore[arg-type]
         "somefam (named by the sandbox's own classification; the judge named none)"
     )
-
-
-class TestWhatWasWrittenBeforeADetonation:
-    def test_only_a_reported_one_the_debate_carried_out_is_named_with_its_readers(self) -> None:
-        container = _container()
-        container.detonations += [
-            DetonationRecord(ordinal=2, report={}, step="network_analyst"),
-            DetonationRecord(ordinal=3, report={}, step="negotiation"),
-            DetonationRecord(ordinal=4, report=None, step="negotiation"),
-        ]
-        container.further_turns = [{"agent": "dynamic", "detonations": ["d3"]}]
-        assert dt.revised_after(container) == {"d3": frozenset({"dynamic"})}
-
-    def test_an_analyst_whose_own_turn_began_after_it_has_read_it(self) -> None:
-        # A second analysis step after a debate whose entry carried the detonation out.
-        container = _container()
-        dt._note_seen(container, ("static",))
-        container.detonations.append(DetonationRecord(ordinal=2, report={}, step="negotiation"))
-        dt._note_seen(container, ("dynamic",))
-        later = dt.revised_after(container)
-        assert later == {"d2": frozenset({"dynamic"})}
-        report: Any = SimpleNamespace()
-        isrs = {
-            name: AgentISR(
-                agent_id=name,
-                domain=name,
-                claims=[
-                    ClaimEvidence(
-                        claim="It runs.", evidence_ref="", confidence=0.5, carried_since_round=1
-                    )
-                ],
-            )
-            for name in ("static", "dynamic")
-        }
-        with patch("malspark.reporting.claim_coverage.body_text", return_value=""):
-            record_claims(report, isrs, later)
-        assert {row.agent: row.written_before for row in report.claims_in_force} == {
-            "static": ["d2"],
-            "dynamic": [],
-        }
