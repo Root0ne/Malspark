@@ -99,6 +99,13 @@ def test_the_sample_s_own_digests_name_the_entries_that_give_them() -> None:
         # This one was given the digest and repeats it.
         _entry("ev_0002", "strings", {**by_digest, "strings": []}, args=by_digest),
         _entry("ev_0003", "strings", f"import hash {digests['imphash']}"),
+        # A tool handed the digest itself gives it back.
+        _entry(
+            "ev_0004",
+            "identify_file",
+            {"sha256": digests["sha256"], "file_type": "PE"},
+            args={"sha256": digests["sha256"].upper()},
+        ),
     )
     stored = MalwareReport.model_validate(report.model_dump(mode="json"))
 

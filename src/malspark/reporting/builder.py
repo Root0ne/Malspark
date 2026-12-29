@@ -1290,7 +1290,7 @@ def _build_consolidated_iocs(
             shared = "written under a key every host has"
         elif kind == "registry_value" and (why := catalogue_registry_reason(kind, wrote.path)):
             shared = (
-                "written under a key Windows keeps its own settings in"
+                "written to a setting of Windows itself"
                 if why == SETTING_REASON
                 else "written to a value every host has"
             )

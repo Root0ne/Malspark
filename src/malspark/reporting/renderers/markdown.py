@@ -7694,11 +7694,11 @@ def _endpoint_with_state(value: str, ctx: _Context) -> str:
     An endpoint already marked as no host outside could answer keeps that
     mark alone; a mailbox has the state of its own row.
     """
-    from malspark.reporting.renderers.stix_renderer import is_a_mailbox
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox
 
     written = _endpoint(value)
-    if is_a_mailbox(value):
-        return written + ctx.mailbox_state(value) if written.endswith("`") else written
+    if mailbox := bare_mailbox(value):
+        return written + ctx.mailbox_state(mailbox) if written.endswith("`") else written
     return written + ctx.publish_state(value) if written.endswith("`") else written
 
 
@@ -7716,16 +7716,17 @@ def _endpoint(value: str) -> str:
     from malspark.extractors.network_extractor import (
         address_is_publishable,
         host_failure,
+        no_host_by_its_form,
         url_failure,
         url_host,
     )
-    from malspark.reporting.renderers.stix_renderer import email_failure, is_a_mailbox
+    from malspark.reporting.renderers.stix_renderer import bare_mailbox, email_failure
 
     text = str(value or "").strip()
     if not text:
         return ""
-    if is_a_mailbox(text):
-        written, failure = _code_span(defang(_whole(text), "email")), email_failure(text)
+    if mailbox := bare_mailbox(text):
+        written, failure = _code_span(defang(_whole(text), "email")), email_failure(mailbox)
         return f"{written} ({_inline_safe(failure, pipes=False)})" if failure else written
     form = path_or_host_form(text)
     if form.form in NO_HOST_FORMS:
@@ -7765,21 +7766,10 @@ def _endpoint(value: str) -> str:
     failure = url_failure(url) if url else host_failure(host)
     if not failure:
         return written
-    if not url and _no_host_is_written_so(text):
-        return f"{written} ({NO_HOST_BY_ITS_FORM})"
+    if not (url or form.host) and (by_its_form := no_host_by_its_form(text)):
+        return f"{written} ({by_its_form})"
     mark = failure if url else f"fails the host test: {failure}"
     return f"{written} ({_inline_safe(mark, pipes=False)})"
-
-
-# The mark of an endpoint whose text is no host name, address or URL: a messenger's id.
-NO_HOST_BY_ITS_FORM = "not a host name, an address or a URL"
-# The longest a label of a host name may be.
-_LABEL_CHARS = 63
-
-
-def _no_host_is_written_so(text: str) -> bool:
-    """Whether a text is written as no host is: words apart, or one label too long for a name."""
-    return len(text.split()) > 1 or ("." not in text and len(text) > _LABEL_CHARS)
 
 
 # What the purpose cell says when the report model gave none. A dash read as a

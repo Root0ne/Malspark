@@ -259,7 +259,7 @@ def hive_names(key: Any) -> tuple[list[str], str]:
 # directly under ``SYSTEM``, in the machine's hive or with none written.
 _CONTROL_SET_RE = re.compile(
     r"([\\/]*(?:(?:hkey_local_machine|hklm|registry[\\/]+machine|unknown)[\\/]+)*system[\\/]+)"
-    r"(controlset\d+|currentcontrolset)(?=[\\/]|$)",
+    r"(controlset[0-9]+|currentcontrolset)(?=[\\/]|$)",
     re.IGNORECASE,
 )
 # The selected set's name, which programs and event logs write.

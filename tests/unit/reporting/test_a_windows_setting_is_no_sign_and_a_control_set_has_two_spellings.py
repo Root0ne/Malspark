@@ -6,9 +6,9 @@ Two rules:
   (``SYSTEM\\ControlSet001``) are one key: one row, one answer of the catalogue
   and one Sigma selection, written as an event log writes it; a drafted YARA
   string matches either;
-* a value right under a key Windows keeps its own settings in is no indicator
+* a value Windows itself names, under the key it keeps it in, is no indicator
   and no selection by its name: the declared catalogue lists the keys
-  (``settings_keys``). Under a key whose value names the writer chooses, a Run
+  (``settings_values``). Under a key whose value names the writer chooses, a Run
   key or a program's own, it stays one, and so does a key.
 """
 
@@ -124,6 +124,7 @@ class TestAControlSetHasTwoSpellings:
             "HKCU\\SYSTEM\\ControlSet001\\Services",
             "\\REGISTRY\\USER\\S-1-5-21-1-2-3-1000\\SYSTEM\\ControlSet001\\X",
             "ControlSet001\\Services",
+            "HKLM\\SYSTEM\\ControlSet\u0661\\X",
             "",
         ],
     )
@@ -178,15 +179,38 @@ class TestAControlSetHasTwoSpellings:
 
 
 class TestASettingOfWindowsIsNoSign:
-    def test_the_keys_are_the_catalogue_s_and_none_holds_names_of_its_writer(self) -> None:
-        catalogue = benign_catalogue()
+    def test_the_names_are_the_catalogue_s_and_none_stands_under_a_key_of_its_writer(self) -> None:
+        settings = benign_catalogue().settings_values
 
-        assert catalogue.settings_keys
+        assert settings
         assert not [
-            key
-            for key in catalogue.settings_keys
+            path
+            for path in settings
+            for key in [path.rpartition("\\")[0]]
             if key.rpartition("\\")[2].startswith("run") or "exclusions" in key
         ]
+
+    @pytest.mark.parametrize(
+        "key",
+        [
+            "HKCU\\Control Panel\\Desktop",
+            "HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Winlogon",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+            "HKLM\\SYSTEM\\ControlSet001\\Services\\LanmanServer\\Parameters",
+            "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters",
+        ],
+    )
+    def test_a_name_no_windows_setting_has_takes_its_normal_route(self, key: str) -> None:
+        report = _report(("registry value", f"{key}\\Qzx7731"))
+
+        ((_, answer),) = identifier_answers(report)
+        assert publishes(answer)
+        assert _selected(report)
+
+    def test_the_reason_is_true_of_the_name_it_refuses(self) -> None:
+        assert SETTING_REASON == (
+            "a setting of Windows itself, so its name says nothing of the sample"
+        )
 
     @pytest.mark.parametrize(
         "value",
@@ -195,9 +219,11 @@ class TestASettingOfWindowsIsNoSign:
             "\\REGISTRY\\USER\\S-1-5-21-1-2-3-1000\\Control Panel\\Desktop\\Wallpaper",
             "HKLM\\SYSTEM\\ControlSet001\\Control\\Lsa\\EveryoneIncludesAnonymous",
             "HKLM\\SYSTEM\\CurrentControlSet\\Services\\LanmanServer\\Parameters\\NullSessionShares",
+            # Every service's parameters have this one.
+            "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ServiceDll",
         ],
     )
-    def test_a_value_under_a_settings_key_is_refused_whoever_names_it(self, value: str) -> None:
+    def test_a_setting_of_windows_is_refused_whoever_names_it(self, value: str) -> None:
         report = _report(("registry value", value))
 
         ((_, answer),) = identifier_answers(report)
@@ -252,15 +278,15 @@ class TestASettingOfWindowsIsNoSign:
         # The write stays in the table, with the data that can be the sample's.
         (row,) = [r for r in report.consolidated_iocs if r.kind == "registry_value"]
         assert "C:\\Stage\\x7731.bmp" in row.context
-        assert "Windows keeps its own settings in" in row.context
+        assert "a setting of Windows itself" in row.context
 
     def test_a_name_with_no_key_is_read_under_the_key_the_record_gives_it(self) -> None:
-        write = "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa /v Mode7731 /d 1 /f"
+        write = "reg add HKLM\\SYSTEM\\CurrentControlSet\\Control\\Lsa /v NoLMHash /d 1 /f"
         answers = [
-            identifier_answers(_report(("registry value", "Mode7731"), lines=lines))[0][1]
+            identifier_answers(_report(("registry value", "NoLMHash"), lines=lines))[0][1]
             for lines in (
                 (write,),
-                (write, "reg add HKCU\\Software\\Vendor7731 /v Mode7731 /d 1 /f"),
+                (write, "reg add HKCU\\Software\\Vendor7731 /v NoLMHash /d 1 /f"),
                 (),
             )
         ]

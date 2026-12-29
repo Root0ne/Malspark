@@ -2831,6 +2831,16 @@ def is_a_mailbox(value: Any) -> bool:
     )
 
 
+def bare_mailbox(value: Any) -> str:
+    """The mailbox a text writes, its angle brackets or its ``mailto:`` off, or ``""``."""
+    text = str(value or "").strip()
+    if text.startswith("<") and text.endswith(">"):
+        text = text[1:-1].strip()
+    if text[:7].lower() == "mailto:":
+        text = text[7:].partition("?")[0]
+    return text if is_a_mailbox(text) else ""
+
+
 def email_failure(value: Any) -> str:
     """Why this literal is no mailbox that could exist, ``""`` when it is one.
 

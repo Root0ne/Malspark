@@ -102,15 +102,19 @@ def _identity_holders(entries: Iterable[Any], digest: str) -> set[str]:
     """The entries of the identity tools whose answer gives ``digest`` as a field of its own.
 
     Such a tool computes the digest from the file, so its answer is a record of
-    it also where the call's path names the file by it.
+    it also where the call's path names the file by it; a call given the digest
+    alone as an argument may only repeat it.
     """
+    from malspark.pipeline.validation import _string_leaves
     from malspark.reporting.ledger_projection import identity_digests
 
-    return {
-        entry_id
-        for entry_id, held in identity_digests(list(entries))
-        if digest.strip().lower() in held
-    }
+    asked = digest.strip().lower()
+    computed = [
+        entry
+        for entry in entries
+        if asked not in {leaf.strip().lower() for leaf in _string_leaves(entry.args)}
+    ]
+    return {entry_id for entry_id, held in identity_digests(computed) if asked in held}
 
 
 def _with_its_answer(entry: Any) -> Any:

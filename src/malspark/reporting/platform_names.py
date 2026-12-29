@@ -285,7 +285,7 @@ def _refusal_words(rows: list[PlatformGivenName], relation: str) -> str:
     and for which detonations."""
     from malspark.reporting.detonation_marks import launch_text
 
-    its = "its file name is" if relation == "is" else "its file name begins with"
+    its = f"its file name, read without case, {'is' if relation == 'is' else 'begins with'}"
     given: list[str] = []
     for given_to, whom in _WHOM.items():
         listed, count = _listed(row.detonation for row in rows if row.given_to == given_to)

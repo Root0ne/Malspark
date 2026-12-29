@@ -36,7 +36,7 @@ one of these holds:
   ``{0}``) is a pattern the code fills in, which no log records whole.
 * **Not every host's.** Not a path made only of drives, names Windows gives
   its own folders and a profile name, a file Windows ships, a key or value
-  every installation has, a value under a key Windows keeps its own settings in,
+  every installation has, a setting of Windows by its key and name,
   a service's settings subkey, Windows' own service,
   pipe or stream, an object namespace or a word of a task definition
   (``data/host_benign_locations_v1.json``, declared data about Windows itself,
@@ -210,8 +210,8 @@ class Catalogue:
     windows_pipes: frozenset[str]
     registry_keys: frozenset[str]
     registry_values: frozenset[str]
-    # The keys whose values are settings Windows names.
-    settings_keys: frozenset[str]
+    # The settings Windows names, each as its key and its name.
+    settings_values: frozenset[str]
     # The names Windows gives the subkeys it keeps a service's settings in.
     service_settings_subkeys: frozenset[str]
     submission_roots: frozenset[str]
@@ -262,7 +262,11 @@ def benign_catalogue(path: str = DEFAULT_CATALOGUE) -> Catalogue:
         windows_pipes=_set("windows_pipes"),
         registry_keys=_set("registry_keys"),
         registry_values=_set("registry_values"),
-        settings_keys=_set("settings_keys"),
+        settings_values=frozenset(
+            f"{key}\\{name}".lower()
+            for key, names in document.get("settings_values", {}).get("entries", {}).items()
+            for name in names
+        ),
         service_settings_subkeys=_set("service_settings_subkeys"),
         submission_roots=_set("submission_roots"),
         task_definition_words=_set("task_definition_words"),
@@ -548,13 +552,9 @@ SHIPPED_SUBKEY_REASON = {
     "contains": f"{SERVICE_SUBKEY_REASON}, holds it",
     "": f"it is {SERVICE_SUBKEY_REASON}",
 }
-# Why a value is refused that stands right under a key whose value names Windows
-# defines: the catalogue's ``settings_keys`` and a service's settings subkey. True
-# of the key alone: the catalogue does not list the names.
-SETTING_REASON = (
-    "a value under a key Windows keeps its own settings in, so its name alone says nothing "
-    "of the sample"
-)
+# Why a value is refused whose name Windows defines under its key: the catalogue's
+# ``settings_values``. Another name under such a key is its writer's.
+SETTING_REASON = "a setting of Windows itself, so its name says nothing of the sample"
 # Why a path is every host's whose every component the catalogue reads by its
 # name (:func:`_all_known`): a drive, a name Windows gives one of its own
 # folders (a known folder, a folder of the system chain, its environment form,
@@ -584,9 +584,9 @@ def benign_reason(
     a key or value every installation has (a key under the Services key named
     after a Windows service among them), and a key exactly one level below
     such a service's key named as the catalogue's ``service_settings_subkeys``
-    (:data:`SERVICE_SUBKEY_REASON`; a key below it is not one), for a
-    registry key or value; for a value alone, one right under a key Windows
-    keeps its own settings in (:data:`SETTING_REASON`); an object namespace,
+    (:data:`SERVICE_SUBKEY_REASON`; a key or value below it is not one), for a
+    registry key or value; for a value alone, one Windows names itself
+    (:data:`SETTING_REASON`); an object namespace,
     a word of a task definition, and Windows' own stream, service or pipe for a name; a path every
     component of which is a name the catalogue reads (:data:`KNOWN_NAMES_REASON`),
     or a program Windows ships written bare or in its system folders, for a
@@ -606,9 +606,7 @@ def benign_reason(
             return SERVICE_KEY_REASON
         if _a_service_settings_subkey(key, catalogue):
             return SERVICE_SUBKEY_REASON
-        if kind.table_kind == "registry_value" and (
-            parent in catalogue.settings_keys or _a_service_settings_subkey(parent, catalogue)
-        ):
+        if kind.table_kind == "registry_value" and _a_windows_setting(key, catalogue):
             return SETTING_REASON
         return ""
     unknown = ""
@@ -850,6 +848,19 @@ def _a_submission_place(folders: Sequence[str], catalogue: Catalogue) -> bool:
 
 # The Services key, under which each service has a key of its own name.
 _SERVICES_KEY = "system\\currentcontrolset\\services"
+
+
+def _a_windows_setting(path: str, catalogue: Catalogue) -> bool:
+    """Whether a value, by its key and name as the catalogue writes them, is one Windows
+    names: under that key, or under the settings subkey of each of its services."""
+    if path in catalogue.settings_values:
+        return True
+    parent, _, name = path.rpartition("\\")
+    subkey = parent.rpartition("\\")[2]
+    return (
+        f"{_SERVICES_KEY}\\*\\{subkey}\\{name}" in catalogue.settings_values
+        and _a_service_settings_subkey(parent, catalogue)
+    )
 
 
 def _a_service_settings_subkey(key: str, catalogue: Catalogue) -> bool:

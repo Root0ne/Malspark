@@ -5,8 +5,7 @@ Three rules of the declared catalogue (``data/host_benign_locations_v1.json``):
 * a key exactly one level below the registry key of a service Windows installs,
   named as Windows names the subkeys it keeps a service's settings in (the
   catalogue's own list, with its criterion and source), is every host's for
-  both registry kinds, and a value right under it is a setting of Windows; a
-  deeper key, a value right under the service's key,
+  both registry kinds; a deeper path, a value right under the service's key,
   such a subkey under a service the catalogue does not list, and a subkey of
   another name are not;
 * a path the string sweep holds, and a judge's path asked as the sweep's, is
@@ -52,7 +51,6 @@ from malspark.reporting.renderers.stix_renderer import (
 from malspark.reporting.stated_host_values import (
     KNOWN_NAMES_REASON,
     SERVICE_SUBKEY_REASON,
-    SETTING_REASON,
     SHIPPED_SUBKEY_REASON,
     benign_catalogue,
     benign_reason,
@@ -118,8 +116,10 @@ class TestAServiceSubkey:
     @pytest.mark.parametrize(
         "value",
         [
+            # A value below the subkey: the sample's own setting.
+            f"{SUBKEY}\\ExampleValue7731",
             # A key two levels below.
-            f"{SUBKEY}\\Linkage7731\\Key7731",
+            f"{SUBKEY}\\Linkage7731",
             # A value right under the service's key.
             "HKLM\\SYSTEM\\CurrentControlSet\\Services\\WinDefend\\Start",
             # A listed subkey under a service the catalogue does not list.
@@ -132,12 +132,6 @@ class TestAServiceSubkey:
     )
     def test_keeps_today_s_answer(self, kind: str, value: str) -> None:
         assert benign_reason(typed_kind(kind), value) == ""
-
-    def test_a_value_right_under_it_is_a_setting_and_a_key_is_not(self) -> None:
-        below = f"{SUBKEY}\\Example7731"
-
-        assert benign_reason(typed_kind("registry value"), below) == SETTING_REASON
-        assert benign_reason(typed_kind("registry key"), below) == ""
 
     def test_the_service_s_own_key_keeps_its_reason(self) -> None:
         assert benign_reason(
@@ -178,12 +172,12 @@ class TestTheAnalysisRoute:
         assert stated.held_in == ("ev_0001",)
         assert answer == f"no: {SERVICE_SUBKEY_REASON}"
 
-    def test_a_stated_value_right_under_it_is_refused_as_a_setting(self) -> None:
+    def test_a_stated_value_below_it_is_published(self) -> None:
         value = f"{SUBKEY}\\ExampleValue7731"
         report = _stated([("registry value", value)], json.dumps([value]))
 
         ((_, answer),) = identifier_answers(report)
-        assert answer == f"no: {SETTING_REASON}"
+        assert publishes(answer)
 
 
 def _sandbox(mods: list[RegistryMod]) -> MalwareReport:
@@ -220,14 +214,12 @@ class TestTheSigmaBuilderFollows:
         (item,) = report.drafts_not_built
         assert SERVICE_SUBKEY_REASON in item.why
 
-    def test_a_write_under_a_key_below_it_is_selected_as_the_key_and_the_value_s_name(
-        self,
-    ) -> None:
+    def test_a_write_under_it_is_selected_as_the_key_and_the_value_s_name(self) -> None:
         report = _sandbox(
             [
                 RegistryMod(
                     hive="HKLM",
-                    key="SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\Key7731",
+                    key="SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters",
                     value_name="ExampleValue7731",
                     operation="modify",
                     pids=["1"],
@@ -238,8 +230,7 @@ class TestTheSigmaBuilderFollows:
         (body,) = _sigma(report)
         assert body["detection"]["selection_registry"] == {
             "TargetObject|contains": [
-                "\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\Key7731"
-                "\\ExampleValue7731"
+                "\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ExampleValue7731"
             ]
         }
 
@@ -276,13 +267,11 @@ class TestTheSigmaBuilderFollows:
             "names the subkeys it keeps a service's settings in, ends with it"
         )
 
-    def test_a_selection_of_a_path_below_it_is_kept_unless_it_names_a_value(self) -> None:
+    def test_a_selection_of_a_value_below_it_is_kept(self) -> None:
         from malspark.reporting.detection_signatures import _why_not_specific
 
         value = "\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ExampleValue7731"
-        asked = ("selection_registry", "TargetObject|contains", value, value)
-        assert _why_not_specific(*asked) == ""
-        assert _why_not_specific(*asked, names_a_value=True) == SETTING_REASON
+        assert _why_not_specific("selection_registry", "TargetObject|contains", value, value) == ""
 
 
 # A folder every host's catalogue knows by its components' names, and a

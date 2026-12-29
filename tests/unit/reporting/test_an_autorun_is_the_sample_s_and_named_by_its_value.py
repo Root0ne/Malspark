@@ -440,7 +440,7 @@ class TestAKeyEveryHostHas:
         )
 
     def test_the_judge_naming_the_key_keeps_what_the_tree_wrote_under_it(self) -> None:
-        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Cryptography"
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
         mods = [_write("ExampleValue7731", "200", key=key)]
         value = f"{key}\\ExampleValue7731"
 
@@ -452,7 +452,7 @@ class TestAKeyEveryHostHas:
         )
         assert not publishes(_rows(kept)[key].published)
 
-    def test_the_judge_naming_a_settings_key_keeps_no_setting_under_it(self) -> None:
+    def test_the_judge_naming_the_key_keeps_no_setting_of_windows_under_it(self) -> None:
         key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System"
         report = _report(
             [_write("DisableTaskMgr", "200", key=key)],

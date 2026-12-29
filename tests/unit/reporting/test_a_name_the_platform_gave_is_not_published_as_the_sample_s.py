@@ -67,8 +67,8 @@ DIGEST_NAME = f"{SHA256}.exe"
 OTHER = static("ev_0001", {"strings": ["unrelated text"]})
 
 SINGULAR = (
-    "no: a name the platform gave is not published as the sample's: its file name is "
-    '"ExampleMember.exe", the name the platform gave the sample for detonation 2'
+    "no: a name the platform gave is not published as the sample's: its file name, read "
+    'without case, is "ExampleMember.exe", the name the platform gave the sample for detonation 2'
 )
 
 
@@ -239,8 +239,9 @@ class TestAStreamRowNamesAFileToo:
     def test_a_stream_of_the_member_name_is_refused_on_every_surface(self, value: str) -> None:
         report = _copy_run(value, kind="alternate data stream")
         assert _answer(report, value) == (
-            "no: a name the platform gave is not published as the sample's: its file name begins "
-            'with "ExampleMember.exe", the name the platform gave the sample for detonation 2'
+            "no: a name the platform gave is not published as the sample's: its file name, read "
+            'without case, begins with "ExampleMember.exe", the name the platform gave the sample '
+            "for detonation 2"
         )
         assert _on_no_surface(report, value)
 
@@ -397,8 +398,9 @@ class TestWhichDetonations:
             [_upload(), _upload("d3", launch=third)],
         )
         assert _answer(report, COPY) == (
-            "no: a name the platform gave is not published as the sample's: its file name is "
-            '"ExampleMember.exe", the name the platform gave the sample for detonations 2 and 3'
+            "no: a name the platform gave is not published as the sample's: its file name, read "
+            'without case, is "ExampleMember.exe", the name the platform gave the sample for '
+            "detonations 2 and 3"
         )
 
 
