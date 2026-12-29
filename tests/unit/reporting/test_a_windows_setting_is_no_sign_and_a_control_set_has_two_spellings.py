@@ -252,6 +252,16 @@ class TestASettingOfWindowsIsNoSign:
                 "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\BootExecute",
             ),
             ("registry value", "HKCU\\Control Panel\\Desktop\\SCRNSAVE.EXE"),
+            (
+                "registry value",
+                "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders"
+                "\\Startup",
+            ),
+            (
+                "registry value",
+                "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"
+                "\\Common Startup",
+            ),
             # A key made under a settings key is named by who made it.
             ("registry key", "HKCU\\Control Panel\\Desktop\\Key7731"),
         ],

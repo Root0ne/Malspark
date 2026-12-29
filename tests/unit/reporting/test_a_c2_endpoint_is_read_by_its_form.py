@@ -151,12 +151,11 @@ def test_a_network_path_keeps_its_host_defanged_and_asks_the_mark_of_it(
         (r"http:\\evil.com\gate.php", r"`hxxp:\\evil[.]com\gate.php`"),
         (r"https:/\evil.com/a", r"`hxxps:/\evil[.]com/a`"),
         (r"http:\\10.1.2.3\gate.php", r"`hxxp:\\10[.]1[.]2[.]3\gate.php`" + ADDRESS_MARK),
+        # A dot in brackets is the dot it stands for, so its host is read.
+        (r"hxxp:\\evil[.]com\a", r"`hxxp:\\evil[.]com\a`"),
         # Its slash twin is a URL the parser cannot read a host from, and the
         # mark says so rather than that it names no host.
-        (
-            r"hxxp:\\evil[.]com\a",
-            r"`hxxp:\\evil[.]com\a` (the URL parser could not read its host)",
-        ),
+        (r"http:\\[evil.com\a", r"`hxxp:\\[evil[.]com\a` (the URL parser could not read its host)"),
     ],
 )
 def test_a_url_written_with_backslashes_prints_as_written_with_its_host_read(
@@ -238,6 +237,7 @@ def test_a_host_beside_other_words_is_not_said_to_be_none(value: str) -> None:
         ("example7731[.]com", "`example7731[.]com`"),
         ("example7731[.]com:8443", "`example7731[.]com:8443`"),
         ("8[.]8[.]8[.]8:443", "`8[.]8[.]8[.]8:443`"),
+        ("\\\\example7731[.]com\\share", "`\\\\example7731[.]com\\share`"),
     ],
 )
 def test_a_dot_in_brackets_is_read_as_the_dot(value: str, printed: str) -> None:

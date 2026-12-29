@@ -3022,13 +3022,6 @@ def _inconclusive_reasons() -> tuple[str, ...]:
 _INCONCLUSIVE = _inconclusive_reasons()
 
 
-# A code span on one line, the text of one written whole as an escaped string,
-# and a quote or a backslash escaped in one.
-_ESCAPED_SPAN = re.compile(r"`([^`\n]*)`")
-_ESCAPED_WHOLE = re.compile(r"(?:[^\\\"]|\\[\"\\])*")
-_ESCAPED_MARK = re.compile(r"\\([\"\\])")
-
-
 # What a value cell prints where the agreement question left out all it said: a dash alone
 # would read as nothing found.
 FIELD_LEFT_OUT = "- (left out; the evidence bundle gives the reason)"
@@ -4506,6 +4499,11 @@ _PIPE = chr(124)
 # wherever it starts: no word boundary before it, since GFM starts a link after
 # a digit or "_" as readily as after a space.
 _URL_IN_TEXT = re.compile(r"(?i)[a-z][a-z0-9+.-]{0,31}://[^\s<>()\[\]`'\"" + _PIPE + r"]+")
+# A code span on one line, the text of one written whole as an escaped string,
+# and a quote or a backslash escaped in one.
+_ESCAPED_SPAN = re.compile(r"`([^`\n]*)`")
+_ESCAPED_WHOLE = re.compile(r"(?:[^\\\"]" + _PIPE + r"\\[\"\\])*")
+_ESCAPED_MARK = re.compile(r"\\([\"\\])")
 # A host after an "@" no mailbox name stands before.
 _BARE_AT_HOST = re.compile(r"(?<![\w.+-])@([A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+)")
 # A "www." host, which a forge links whatever its top-level label, after any
@@ -7812,9 +7810,11 @@ def _endpoint(value: str) -> str:
     if form.form in NO_HOST_FORMS:
         return _code_span(text)
     url = ""
+    # A dot the model wrote in brackets is the dot it stands for in every test.
+    read = text.replace("[.]", ".")
     if form.host or form.form == FORM_URL:
-        host = form.host
-        url = text.replace("\\", "/") if form.form == FORM_URL else ""
+        host = form.host.replace("[.]", ".")
+        url = read.replace("\\", "/") if form.form == FORM_URL else ""
         start, end = form.at
         if form.form == FORM_URL:
             # The scheme renamed and the authority's dots bracketed, as the URL
@@ -7825,8 +7825,6 @@ def _endpoint(value: str) -> str:
             head = text[:start] + defang(text[start:end], "ip" if _is_address(host) else "domain")
         written = _code_span(head + text[end:])
     else:
-        # A dot the model wrote in brackets is the dot it stands for in every test.
-        read = text.replace("[.]", ".")
         if "://" in read:
             kind, host, url = "url", url_host(read), read
         elif _is_address(read):
