@@ -95,8 +95,8 @@ _C = """void FUN_004fee40(void)
 
 def test_a_decompiled_function_is_told_its_texts_tables_and_callees() -> None:
     assert _note(_C) == (
-        "The function index [ev_0024] states what stands at addresses this listing names, read "
-        "from the file; cite [ev_0024] for it. "
+        "The function index [ev_0024], read from the sample, states what stands at addresses "
+        "this listing names; cite [ev_0024] for it. "
         f'Texts: 0x53d593 "{_LONG}". '
         'Tables of texts: 0x6be770 24 texts: "service number 0", "service number 1", '
         '"service number 2", "service number 3", "service number 4", "service number 5" '
@@ -303,7 +303,7 @@ def test_the_map_is_read_once_for_an_index_entry() -> None:
 
 
 _NOTHING = '{"references": []}'
-_HEAD = "The function index [ev_0024] states, read from the file; cite [ev_0024] for it: "
+_HEAD = "The function index [ev_0024], read from the sample, states this; cite [ev_0024] for it: "
 _REFERS = "0x4fee40 main.worker (the program's own code) refers to it."
 
 
@@ -391,8 +391,8 @@ def test_many_referring_functions_and_addresses_are_counted() -> None:
     index = _index(rows=rows, own_functions={}, function_names={})
     said = _note("", "find_references", index, address="0x53d594")
     assert "0x410000, 0x410010" in said and "and 34 more functions refer to it" in said
-    short = _notes(index).note(_listing("find", address="0x53d594"), "", 600)
-    assert len(short) <= 600 and "and 34 more functions refer to it" in short
+    short = _notes(index).note(_listing("find", address="0x53d594"), "", 660)
+    assert len(short) <= 660 and "and 34 more functions refer to it" in short
     tight = _notes(index).note(_listing("find", address="0x53d594"), "", 540)
     assert len(tight) <= 540 and "; 40 functions refer to it" in tight
     index, _ = _many(200)
@@ -452,7 +452,7 @@ def _search(answer: str, tool: str = "find_text", ok: bool = True, **args: Any) 
 
 def test_a_search_that_found_nothing_is_told_what_the_index_holds() -> None:
     assert _search(_EMPTY, search_term="Set-Example", limit=10) == (
-        "The function index [ev_0024] holds what this search did not find, read from the file; "
+        "The function index [ev_0024], read from the sample, holds what this search did not find; "
         'cite [ev_0024] for it: "Set-Example" in 2 texts: 0x53d000 "Set-Example -Off $true" '
         "(used by 0x4fee40 main.worker (the program's own code)), "
         '0x53c000 "usage of Set-Example" (used by 0x410000 runtime.start).'
@@ -710,7 +710,7 @@ def test_a_failed_call_that_searched_for_nothing_is_told_nothing(
 
 
 def test_a_failed_search_is_told_as_one_that_failed() -> None:
-    held = "the function index [ev_0024] holds, read from the file; cite [ev_0024] for it: "
+    held = "the function index [ev_0024], read from the sample, holds this; cite [ev_0024] for it: "
     assert _search("range restricted", ok=False, query="Set-Example").startswith(
         f'This call failed; {held}"Set-Example" in 2 texts: '
     )
@@ -782,6 +782,14 @@ def _with(**args: Any) -> list[tuple[Any, ...]]:
     return [("decompile_function", {"address": "0x401000", **args})]
 
 
+# Names of things a server may hold a file by, and calls that take one up without a word on it.
+_UNKNOWN = (
+    *("ref", "project", "workspace", "document", "view", "tab", "context", "container"),
+    *("component", "child", "stage", "layer", "analysis_id", "task_id", "job_id", "snapshot"),
+)
+_TAKE_UP = ("next_program", "open_next", "open_program", "select_program", "switch_database")
+
+
 # The calls of a run in order, the last one asked about; whether it is told something; why.
 _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     # Nothing speaks against the sample.
@@ -850,6 +858,84 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     (_with(dll_name="payload.dll"), False, "a library the sample does not import"),
     (_with(command="o /work/dropped.exe; pdf"), False, "a command that opens a file"),
     (_with(programs=[_SAMPLE, "dropped.exe"]), False, "the sample beside another"),
+    # A name for a thing the reader does not know says nothing certain (finding 20).
+    (_with(hash=f"sha256:{_SAMPLE}"), True, "the sample's digest behind its kind"),
+    (_with(hash=f"sha256:{_OTHER}"), False, "another digest behind its kind"),
+    (_with(checksum=f"sha256={_OTHER}"), False, "with an equals sign"),
+    (_with(anything="ef" * 64), False, "a digest of 128 digits"),
+    (_with(sha="cdcdcdcdcdcd"), False, "the start of a digest"),
+    (_with(checksum="cdcdcdcdcdcdcdcd"), False, "a longer one"),
+    (_with(target="cdcdcdcd"), False, "digits that are no address of the index"),
+    (_with(target="0053d593"), True, "digits that are one"),
+    *((_with(**{name: "stage2"}), False, f"an unknown thing by its {name}") for name in _UNKNOWN),
+    *((_with(**{name: 2}), False, f"an unknown {name}'s number") for name in _UNKNOWN),
+    (_with(port=8081), False, "the port of an instance"),
+    (_with(**{"in": "a"}), False, "where to look, in a word"),
+    (_with(dll="payload"), False, "a library without its extension"),
+    (_with(library="kernel32"), True, "one the sample imports"),
+    (_with(search_in="dropped.exe"), False, "where to look"),
+    ([("search", {"query": "concatstrings3", "scope": "stage2"})], False, "a search's scope"),
+    # So does a call that takes up a program and does not say which (finding 21).
+    *(([(name, {}), _READ], False, f"{name} says of nothing which") for name in _TAKE_UP),
+    ([("connect_instance", {"port": 8081}), _READ], False, "another instance"),
+    ([("instances_use", {"port": 8081}), _READ], False, "whatever the words' order"),
+    ([("activate_view", {"view": "stage2"}), _READ], False, "a view"),
+    ([("analyze_binary", {"name": "stage2"}), _READ], False, "an analysis of another"),
+    ([("use", {"name": "stage2"}), _READ], False, "a bare verb"),
+    ([("run_command", {"command": "o ./stage2"}), _READ], False, "a command that opens"),
+    ([("run_command", {"command": "oo 3"}), _READ], False, "that selects by a number"),
+    ([("run_command", {"command": "o--"}), _READ], False, "that closes all"),
+    ([("run_command", {"command": "pdf; o ./stage2"}), _READ], False, "beside a harmless one"),
+    ([("run_command", {"command": "e io.cache=0"}), _READ], False, "a command nobody knows"),
+    ([("run_command", {"command": "pdf @ main"}), _READ], True, "a listing"),
+    ([("run_command", {"command": "px 64 @ 0x401000; pdf"}), _READ], True, "with an address"),
+    ([("rebase_program", {"address": "0x10000000"}), _READ], False, "moved to another base"),
+    (_with(baddr="0x10000000"), False, "or loaded there"),
+    # A harmless call takes nothing up.
+    ([("list_open_programs", {}), _READ], True, "a list of what is open"),
+    ([("get_current_program", {}), _READ], True, "a question"),
+    ([("use_decompiler", {"name": "ghidra"}), _READ], True, "a setting is used"),
+    ([("open_function", {"address": "0x401000"}), _READ], True, "a function is opened"),
+    ([("goto", {"address": "0x401000"}), _READ], True, "a place is gone to"),
+    ([("open_recent", {"count": 1}), _READ], False, "a number says not what was opened"),
+    ([("upload", {"content": "TVqQ"}), _READ], False, "nor does the content"),
+    ([("close_all", {}), _READ], False, "all is closed"),
+    ([("run_analysis", {}), _READ], True, "an analysis of what is open"),
+    ([("run_analysis", {"analyzer": "deep"}), _READ], True, "with an argument nobody knows"),
+    ([("run_tool", {"anything": "stage2"}), _READ], False, "but not a tool that is run"),
+    # A tool that does several things is read by what it is told to do.
+    ([("program", {"operation": "next"}), _READ], False, "an operation that moves on"),
+    ([("files", {"action": "open", "which": "second"}), _READ], False, "an action that opens"),
+    ([("view", {"action": "list functions"}), _READ], True, "one that lists"),
+    ([("call", {"action": "rename", "name": "f"}), _READ], True, "one that changes a name"),
+    ([("execute", {"query": "oo 3"}), _READ], False, "a text that is carried out"),
+    ([("invoke", {"method": "open_next"}), _READ], False, "a method that is called"),
+    ([("run_search", {"query": "open stage2.exe"}), _READ], True, "a search that is run"),
+    ([("set_option", {"name": "current", "value": "/x/dropped.exe"}), _READ], False, "a value set"),
+    ([("set_comment", {"address": "0x401000", "comment": "drops a.exe"}), _READ], True, "a remark"),
+    ([("swap_program", {}), _READ], False, "another program without its name"),
+    ([("relocate_program", {"by": 4096}), _READ], False, "another place"),
+    ([("run_command", {"command": "/ dropped.exe"}), _READ], True, "a command that searches"),
+    ([("run_command", {"command": "disassemble main"}), _READ], True, "one that lists by a name"),
+    ([("run_command", {"command": "disassemble payload.exe"}), _READ], False, "by a file's name"),
+    # A name or an address may say which module it is in.
+    (_with(function="payload!Start"), False, "a function of another module"),
+    (_with(function=f"{_SAMPLE}!Start"), True, "of the sample"),
+    (_with(target="payload.dll:00401000"), False, "an address in another module"),
+    (_with(target=".text:00401000"), True, "in a section"),
+    (_with(target="payload+0x1000"), False, "beside another module's start"),
+    (_with(address="EXTERNAL:00000002"), True, "in a space of the tool's own"),
+    (_with(symbol_file="x.map"), False, "a file beside the program"),
+    ([("load_symbols", {"symbol_file": "x.map"}), _READ], True, "which only its call reads"),
+    (_with(version=2), False, "a version"),
+    (_with(mode="/work/dropped.exe"), False, "a setting that is a path"),
+    # What a call says for itself only.
+    ([("strings", {"carved_path": "ev_0007.bin"}), _READ], True, "one call read a carved file"),
+    ([_OPEN_OTHER, *_with(program=_SAMPLE), _READ], False, "one call named the sample"),
+    # A file named after the sample is another (finding 22).
+    (_with(program=f"{_SAMPLE}.unpacked.exe"), False, "the sample unpacked"),
+    (_with(program=f"{_SAMPLE}.dll"), False, "another extension"),
+    (_with(program=f"/data/{_SAMPLE}.0a1b.exe"), True, "a server's own copy"),
 ]
 
 
@@ -894,48 +980,6 @@ def test_a_call_is_told_only_while_it_is_certain_which_file_it_reads(
     answer = "[]" if run[-1].tool == "search" else _ONE
     offered = OfferedArguments(beside_code=True)
     assert bool(notes.note(run[-1], answer, offered=offered)) is told, why
-
-
-def test_a_listing_that_agrees_with_the_index_is_the_sample_s_whatever_its_call_names() -> None:
-    held = program_map([_index()])
-
-    def said(text: str, *calls: tuple[Any, ...]) -> str:
-        run = _run(list(calls))
-        return ListingNotes(lambda: held, lambda: run).note(run[-1], text)
-
-    # Its first address or the one asked for is a function's, and two places agree.
-    for call in (_with(session="s2")[0], ("show", {"id": 3})):
-        assert _LONG in said(_C, call)
-    asked = ("show", {"address": "0x4fee40", "id": 3})
-    two = "void f(void)\n{\n  g(&DAT_0053d593, &PTR_DAT_006be770);\n}"
-    assert _LONG in said(two, asked)
-    # What the call asked for is not said, though the listing is.
-    assert "asked for" not in said(two, asked)
-    # One place, another function and a function the index does not know prove nothing.
-    assert said(_ONE, asked) == ""
-    assert said(two, ("show", {"address": "0x4ff000", "id": 3})) == ""
-    assert said(two, ("show", {"address": "0x401000", "id": 3})) == ""
-    # An address the call gave may only be repeated by its answer.
-    given = ("show", {"functions": "0x4fee40,0x53d593,0x6be770", "id": 3})
-    assert said(two, given) == ""
-    # It proves nothing for the next call.
-    run = _run([_OPEN_OTHER, _READ, _READ])
-    notes = ListingNotes(lambda: held, lambda: run)
-    assert notes.note(run[-2], _C) != ""
-    assert notes.note(run[-1], "void f(void)\n{\n  g(&DAT_0053d700);\n}") == ""
-
-
-@pytest.mark.parametrize("header", [None, "0x6be1c0"])
-def test_one_place_proves_a_function_that_leads_to_one(header: str | None) -> None:
-    cell = {"text": _LONG, "at": "0x53d593", **({"header": header} if header else {})}
-    index = _index(rows=[{"function": "0x4fee40", "plain_strings": [cell]}])
-    named = int(header or "0x53d593", 16)
-    text = f"void FUN_004fee40(void)\n{{\n  g(&DAT_{named:08x}, FUN_0045f2a0());\n}}"
-    assert _note(text, index=index, session="s2") != ""
-    row = {"function": "0x4fee40", "callees": ["0x45f2a0", "0x410000"]}
-    assert _note(text, index=_index(rows=[row]), session="s2") == ""
-    row["takes_address_of"] = [hex(named)]
-    assert _note(text, index=_index(rows=[row]), session="s2") != ""
 
 
 @pytest.mark.parametrize("piece", ["/a", "a.", "[", "a_", "(|", "[x", "0x1,", "s_a_", " ", '{"a":'])
@@ -1056,7 +1100,7 @@ def test_the_index_is_introduced_once_until_an_answer_is_cleared() -> None:
     cleared = [0]
     notes = _notes(cleared=lambda: cleared[0])
     first = notes.note(_listing(), "f(&DAT_0053d593);")
-    assert first.startswith("The function index [ev_0024] states")
+    assert first.startswith("The function index [ev_0024], read from the sample, states what")
     assert (
         notes.note(_listing(), "f(&DAT_0053d700);")
         == '[ev_0024] also states: Texts: 0x53d700 "net".'
