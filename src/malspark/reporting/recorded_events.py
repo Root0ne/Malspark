@@ -8,7 +8,11 @@ test for every kind of rule (:meth:`RunEvents.standing`):
 * an event of the sample's own processes selects it;
 * a record of another act only (a key opened, a file renamed), or of another
   process only, leaves it out, with the reason;
-* a value the run's records name and state no act of is kept and said to be so;
+* a name or an address of the network the file's own code is cited for is kept
+  where only another process's traffic to it was recorded, and said to be so:
+  the system's resolver asks for the names a program wants;
+* a value the run's records name and state no act of is kept and said to be so,
+  as is a key they name only as what a path lies under;
 * a value only a text or read code holds is kept and said to be not seen in a
   run, where a run of the file was recorded; without one the draft says that;
 * a value nothing the run holds names is left out, with the reason.
@@ -42,7 +46,7 @@ _NOT_DONE = frozenset({"not", "no", "never", "failed", "fails", "denied", "attem
                        "attempted", "tries", "tried", "without", "cannot"})  # fmt: skip
 _SAID_ACTS: tuple[tuple[RegistryAct, frozenset[str]], ...] = (
     ("deleted", frozenset({"delete", "deleted", "deletes", "remove", "removed", "removes"})),
-    ("set", frozenset({"set", "sets", "write", "writes", "written", "wrote", "modified",
+    ("set", frozenset({"set", "sets", "write", "writes", "writing", "written", "wrote", "modified",
                        "modifies", "changed", "changes"})),
     ("created", frozenset({"create", "created", "creates", "add", "added", "adds"})),
     ("opened", frozenset({"open", "opened", "opens"})),
@@ -57,10 +61,15 @@ NOTHING_HOLDS_IT = "held by no record, text or code the run names"
 # What a draft says beside an element it keeps without an event of a run.
 NOT_SEEN = "not seen in a run"
 NAMED_ONLY = "named in a run's records, which state no such event"
+ANOTHER_S_TRAFFIC = "recorded only of another process, and cited from the file's own code"
 NO_RUN = "no run of the file was recorded"
 
-Basis = Literal["event", "named", "text"]
-WITHOUT_EVENT: dict[Basis, str] = {"text": NOT_SEEN, "named": NAMED_ONLY}
+Basis = Literal["event", "named", "text", "another"]
+WITHOUT_EVENT: dict[Basis, str] = {
+    "text": NOT_SEEN,
+    "named": NAMED_ONLY,
+    "another": ANOTHER_S_TRAFFIC,
+}
 
 
 class Standing(NamedTuple):
@@ -88,8 +97,12 @@ def registry_act(*said: Any) -> RegistryAct | None:
 
 # The name a command gives the scheduled task it makes: the task tool's own
 # switch, or a script's parameter, with the word that says the task is made.
+# Folded, a switch's slash is a backslash; the tool takes a hyphen too.
 _MAKES_A_TASK_RE = re.compile(r"\bschtasks(?:\.exe)?\b|\bregister-scheduledtask\b")
-_TASK_NAME_RE = re.compile(r"(?:/tn|-taskname)[\s:]+(?:\"([^\"]*)\"|'([^']*)'|([^\s\"']+))")
+_CREATES_RE = re.compile(r"(?:\\|(?<![\w-])-)create\b")
+_TASK_NAME_RE = re.compile(
+    r"(?:(?:\\|(?<![\w-])-)tn|-taskname)[\s:]+(?:\"([^\"]*)\"|'([^']*)'|([^\s\"']+))"
+)
 _TASK_FOLDER = "\\system32\\tasks"
 
 
@@ -98,13 +111,22 @@ def _folded(text: Any) -> str:
 
 
 def _tasks_made(command: str) -> list[str]:
-    """The name of the scheduled task a folded command line makes, if it makes one."""
-    text = command.replace("\\create", "/create").replace("\\tn", "/tn")
-    tool = _MAKES_A_TASK_RE.search(text)
-    if tool is None or (tool.group().startswith("sch") and "/create" not in text[tool.end() :]):
-        return []
-    found = _TASK_NAME_RE.search(text, tool.end())
-    return [next(name for name in found.groups() if name is not None).strip("\\ ")] if found else []
+    """The names of the scheduled tasks a folded command line makes, one a call of the tool."""
+    made: list[str] = []
+    calls = list(_MAKES_A_TASK_RE.finditer(command))
+    ends = [call.start() for call in calls[1:]] + [len(command)]
+    for call, end in zip(calls, ends, strict=False):
+        said = command[call.end() : end]
+        found = _TASK_NAME_RE.search(said)
+        if found and (not call.group().startswith("sch") or _CREATES_RE.search(said)):
+            made.append(next(name for name in found.groups() if name is not None).strip("\\ "))
+    return made
+
+
+def _registry_path(text: str) -> str:
+    """A folded path without the node Windows keeps a 32-bit program's software under
+    (as ``stated_host_values`` reads a key of the catalogue)."""
+    return re.sub(r"^\\software\\wow6432node(?=\\)", r"\\software", text)
 
 
 def _walk(nodes: Iterable[Any]) -> Iterator[Any]:
@@ -157,6 +179,11 @@ class RunEvents:
                 row.observed_in or row.source == "sandbox"
                 for row in getattr(report, "consolidated_iocs", None) or ()
             )
+            or any(
+                row.source == "sandbox"
+                for name in ("domains", "ips", "urls")
+                for row in getattr(self._network, name, None) or ()
+            )
         )
 
     def _registry_acts(self, dynamic: Any) -> Iterator[tuple[str, bool, bool]]:
@@ -168,7 +195,8 @@ class RunEvents:
 
         def _row(path: str, logged: bool, record: Any) -> tuple[str, bool, bool]:
             other = is_another_process_s(self._report, record)
-            return "\\" + _folded(hiveless_key(path, value_suffix=False)), logged, other
+            held = "\\" + _folded(hiveless_key(path, value_suffix=False))
+            return _registry_path(held), logged, other
 
         for row in getattr(dynamic, "registry_mods", None) or ():
             path = registry_record(row.key, row.value_name)[2]
@@ -185,6 +213,20 @@ class RunEvents:
         from malspark.analysis.detonation_reads import own_detonation_read
 
         return bool(entry.observed_in or own_detonation_read(entry))
+
+    def _code_is_cited(self, refs: Iterable[str]) -> bool:
+        """Whether an entry behind a value shows the file's code, or lists what it refers to."""
+        from malspark.analysis.program_map import INDEX_KIND
+        from malspark.core.undeclared_tools import entry_lists_any_code
+        from malspark.reporting.tool_kinds import kind_of
+
+        behind = [self._entries[ref] for ref in refs if ref in self._entries]
+        return any(
+            entry.ok
+            and not self._reads_a_run(entry)
+            and (kind_of(entry) == INDEX_KIND or entry_lists_any_code(entry))
+            for entry in behind
+        )
 
     def _held(self, refs: Iterable[str], source: str, recorded: bool) -> Standing:
         """What a value no event is recorded of rests on: the entries behind it, else its source.
@@ -232,13 +274,14 @@ class RunEvents:
                 self.files, value or element, element, inside=kind == "folder"
             )
         elif kind in ("registry", "registry_value"):
-            seen, only_looked, only_another = self._registry_seen(wanted)
-            if only_looked:
-                return Standing(KEY_ONLY_LOOKED_AT)
-            if only_another:
-                return Standing(ANOTHER_PROCESS_S)
+            on_it = self._registry_seen(_registry_path(wanted))
+            if on_it in (KEY_ONLY_LOOKED_AT, ANOTHER_PROCESS_S):
+                return Standing(on_it)
+            seen, recorded = on_it == "event", recorded or on_it == "named"
         elif kind == "scheduled_task":
-            seen = wanted.strip("\\") in self._tasks or recorded_file_event(
+            # As the rule matches it: a task of that name in any folder.
+            name = "\\" + wanted.strip("\\")
+            seen = any(f"\\{task}".endswith(name) for task in self._tasks) or recorded_file_event(
                 self.files, _TASK_FOLDER + element, _TASK_FOLDER + element
             )
         elif kind == "image":
@@ -248,24 +291,39 @@ class RunEvents:
         elif kind == "data":
             seen = any(wanted in data for data in self._data)
         else:
-            whose = self._traffic(kind, element)
+            whose, refs = self._traffic(kind, element), list(refs)
             if whose is False:
+                if kind != "user_agent" and self._code_is_cited(refs):
+                    return Standing(basis="another")
                 return Standing(ANOTHER_PROCESS_S)
             seen = bool(whose)
         return Standing() if seen else self._held(refs, source, recorded)
 
-    def _registry_seen(self, wanted: str) -> tuple[bool, bool, bool]:
-        """Whether a log would record the path, and whether only a look or another process did."""
+    def _registry_seen(self, wanted: str) -> str:
+        """``event`` where a log would record the path of the sample; else why nothing but a
+        look or another process did; ``named`` where a record names only what lies under it,
+        which says nothing done with the path itself; ``""`` without a record."""
         under = wanted.rstrip("\\") + "\\"
-        on_it = [
-            (logged, other)
-            for path, logged, other in self._registry
-            if path.endswith(wanted) or under in path
-        ]
-        if any(logged and not other for logged, other in on_it):
-            return True, False, False
-        looked = any(not other for _logged, other in on_it)
-        return False, looked, bool(on_it) and not looked
+        on_it: list[bool] = []
+        beneath = False
+        for path, logged, other in self._registry:
+            itself = path.endswith(wanted)
+            if not itself and under not in path:
+                continue
+            if logged and not other:
+                return "event"
+            if itself:
+                on_it.append(other)
+            beneath = beneath or not itself
+        if on_it:
+            return ANOTHER_PROCESS_S if all(on_it) else KEY_ONLY_LOOKED_AT
+        return "named" if beneath else ""
+
+    def request_in_the_clear(self, url: str) -> bool:
+        """Whether a sandbox recorded the HTTP request to ``url`` itself, as a gateway or an
+        HTTP proxy gets it: a sensor on that way reads the host and the path."""
+        clear = url.strip().lower().startswith("http://")
+        return clear and self._traffic("url", url) is not None
 
     def _traffic(self, kind: str, element: str) -> bool | None:
         """Whether a run recorded the traffic a rule over ``element`` matches.
@@ -329,5 +387,7 @@ def not_seen_words(without_event: Collection[Basis], values: int, ran: bool) -> 
         count = sum(1 for one in without_event if one == basis)
         if count:
             whole = "its one value" if values == 1 else f"{count} of its {values} values"
+            if count == values > 1:
+                whole = f"each of its {values} values"
             parts.append(f"{whole} {words}")
     return "; ".join(parts)

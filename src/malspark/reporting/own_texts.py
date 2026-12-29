@@ -13,22 +13,29 @@ Two readings, one where the ledger is and one where the draft is made:
 * :func:`own_texts` keeps the texts that say something of this program: long
   enough, with letters of their own once format directives are taken out, no
   function name Windows exports, and referred to by no other function the
-  index lists, nor part of a text one refers to.
+  index lists, nor part of a text one refers to. An index the evidence budget
+  cut lists the program's own functions first, so what else refers to a text is
+  then not known, and none is given.
 * :func:`usable_texts` leaves out, and counts by why, each text that holds what
-  belongs to one run or one victim: an address or a mailbox, a long identifier,
-  a credential or a value shaped like one, an argument the run launched the
-  sample with, a name the record gives an account, a victim or a signer, and a
-  note the sandbox extracted; and a key or a path every Windows host has. The
-  reasons name no value.
+  belongs to one run or one victim, by its written form or by the record: an
+  address, a host's name under an ending of a private network, a mailbox, a
+  handle or a long identifier; a credential, by its form, by the switch or the
+  word before it or by its shape; an account's name or a user's folder; an
+  argument the run launched the sample with; a name the record gives an account,
+  a victim or a signer; and a note the sandbox extracted; and a key or a path
+  every Windows host has. The reasons name no value.
 
-What this cannot see: a victim's name that no record of the run calls one, a
-password written as an ordinary word, and a text the index does not list.
-Linear in the index's texts, of which the longest :data:`TEXTS_KEPT` are kept.
+What this cannot see: a name no record of the run calls a person's or a
+victim's and no form marks as one (a company in a sentence, a host's bare name,
+a folder outside the users' own), a password or an identifier written as an
+ordinary word or a short number, and a text the index does not list. Linear in
+the index's texts, of which the longest :data:`TEXTS_KEPT` are kept.
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -46,10 +53,11 @@ TEXTS_KEPT = 200
 MATCHED_CHARS = 200
 
 # Why a text is in no rule, as a draft counts it.
-HOLDS_AN_ADDRESS = "holding an address, a mailbox or a long identifier"
+HOLDS_AN_ADDRESS = "holding an address, a mailbox, a handle or a long identifier"
 HOLDS_A_CREDENTIAL = "holding a credential or a value shaped like one"
 HOLDS_A_LAUNCH_ARGUMENT = "holding an argument the run launched the sample with"
 HOLDS_A_NAME = "holding a name the record gives an account, a victim or a signer"
+NAMES_AN_ACCOUNT = "naming an account or a user's folder"
 ON_EVERY_HOST = "naming a key or a path every Windows host has"
 OF_A_NOTE = "standing in a note the sandbox extracted"
 
@@ -64,6 +72,42 @@ _ONION_RE = re.compile(r"[a-z2-7]{16,56}\.onion", re.IGNORECASE)
 # A host's name before a share: ``\\host\``.
 _SHARE_RE = re.compile(r"\\\\[A-Za-z0-9][A-Za-z0-9._-]*\\")
 _TOKEN_RE = re.compile(r"[^\s\"'`,;()<>\[\]{}]+")
+# A dotted name, and the endings private networks use beside those no export carries
+# (``network_extractor.host_is_private_use``).
+_DOTTED_RE = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
+_PRIVATE_ENDINGS = frozenset({"localdomain", "intra", "private"})
+# An account written behind its domain, one separator and no path: ``DOMAIN\\name``.
+_ACCOUNT_RE = re.compile(
+    r"(?<![\w\\/.:%$*?-])([A-Za-z0-9][\w-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/:%*?])"
+)
+# The folder of one user, by the folder that holds them. Behind a slash it stands at a path's
+# start, written as the systems with such paths write it: ``/users/list`` is an address's part.
+_USER_FOLDER_RE = re.compile(
+    r"(?:(?<![\w.-])(?i:users|documents and settings)\\{1,4}|(?<![\w.-])/(?:Users|home)/)"
+    r"([^\\/\s\"'<>|:*?]+)"
+)
+# What holds the place of a value a user gives: a directive, a variable, a bracket, or a
+# word of capitals alone, as a usage text names it (``--password PASS``).
+_PLACE_HELD_RE = re.compile(r"[%$<\[{*]|[A-Z][A-Z_-]*(?![\w!@#$^&*?+=~])")
+# A mark before a name, ``@name``, and what follows it on its line. At the start of a
+# line with more behind it, it is a command's own (``@echo off``).
+_HANDLE_RE = re.compile(
+    r"(^[ \t]*)?(?<![\w@./\[<])@[A-Za-z]\w{3,31}(?![\w.@(])([ \t]*\S)?", re.MULTILINE
+)
+# Groups of capitals or of hexadecimal digits joined by hyphens, as one person's number is
+# written; in braces it is a class or an interface of the system.
+_GROUPS_RE = re.compile(
+    r"(?<![\w{-])(?:[0-9A-Z]{4,12}(?:-[0-9A-Z]{4,12}){2,}|[0-9a-f]{4,12}(?:-[0-9a-f]{4,12}){2,})"
+    r"(?![\w}-])"
+)
+# 32 bytes or more in base64, either alphabet.
+_BASE64_RE = re.compile(r"[A-Za-z0-9+/]{43,}|[A-Za-z0-9_-]{43,}")
+# A switch or a word that names a value, and the value: ``--name value``, ``/name:value``,
+# ``name: value``.
+_SWITCH_RE = re.compile(r"(?<!\S)(?:--?|/)([A-Za-z][\w-]*)(?:[ \t]+|[:=][ \t]*)([^\s\"'`,;()]+)")
+_NAMED_RE = re.compile(r"(?<![\w-])([A-Za-z][\w-]*)[ \t]*:[ \t]*([^\s\"'`,;()]+)")
+# A name and a value written together: ``account:secret``.
+_PAIR_RE = re.compile(r"[A-Za-z][\w.@$\\-]*:([^\s:/\\]{6,})")
 _WORD_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+")
 # The words of a kind or a field that names one person, account, victim or signer.
 _NAMES_SOMEBODY = frozenset(
@@ -75,6 +119,19 @@ _NAMES_SOMEBODY = frozenset(
 # The IOC-table kinds the catalogue of every host's places is asked for.
 _PLACES = frozenset({"registry", "path", "folder"})
 _NOTE_WORDS = frozenset({"note", "notes", "ransomnote"})
+# The first component of a path or a key, and the authorities every Windows host has: what
+# follows one is no account of somebody's.
+_NO_DOMAIN = frozenset(
+    {
+        "software", "system", "sam", "security", "hardware", "classes", "microsoft", "windows",
+        "system32", "syswow64", "programdata", "appdata", "users", "temp", "tasks", "drivers",
+        "currentversion", "currentcontrolset", "services", "policies", "global", "local",
+        "session", "pipe", "device", "bin", "authority", "service", "builtin",
+        "hklm", "hkcu", "hkcr", "hku", "hkcc", "root", "cimv2",
+    }
+)  # fmt: skip
+# The user folders every Windows host has.
+_EVERY_HOST_S_USER = frozenset({"public", "default", "all", "defaultuser0"})
 # The fewest characters of a recorded value a text is searched for; a shorter
 # one stands in ordinary words.
 _LEAST_VALUE = 3
@@ -131,13 +188,14 @@ class OwnRows:
 
 def own_rows(entries: Iterable[Any]) -> OwnRows:
     """The rows of the program's own functions, a decoded text among a row's; empty where
-    nothing says which functions those are."""
+    nothing says which functions those are, or the index left rows out: a text of an own
+    function may then be another's too."""
     from malspark.analysis.program_map import index_rows, program_map, row_texts
 
     held = list(entries)
     known = program_map(held)
     own = set(known.own())
-    if not own:
+    if not own or known.rows_left_out:
         return OwnRows()
     rows: dict[int, set[str]] = {}
     others: set[str] = set()
@@ -150,9 +208,55 @@ def own_rows(entries: Iterable[Any]) -> OwnRows:
     return OwnRows(known.entry, {at: frozenset(texts - others) for at, texts in rows.items()})
 
 
+def _held_in_others(heads: list[str], others: Iterable[str]) -> set[str]:
+    """Those of ``heads`` that stand anywhere in one of the texts ``others``.
+
+    The texts are read once. At each place whose first characters open a head, the last
+    head not after the text there in the alphabet is the longest that can stand there, or
+    is itself opened by the one that does: every head that opens another is listed with
+    it, so each place costs a search by halves and no walk over the heads.
+    """
+    ordered = sorted({head for head in heads if len(head) >= LEAST_CHARS})
+    opening = {head[:LEAST_CHARS] for head in ordered}
+    if not ordered:
+        return set()
+    # For each head, the longest other head that opens it.
+    within: dict[str, str] = {}
+    chains: dict[str, tuple[str, ...]] = {}
+    open_now: list[str] = []
+    for head in ordered:
+        while open_now and not head.startswith(open_now[-1]):
+            open_now.pop()
+        if open_now:
+            within[head] = open_now[-1]
+        open_now.append(head)
+        chains[head] = tuple(open_now)
+    found: set[str] = set()
+    for text in others:
+        for at in range(len(text) - LEAST_CHARS + 1):
+            if text[at : at + LEAST_CHARS] not in opening:
+                continue
+            here = text[at : at + MATCHED_CHARS]
+            place = bisect_right(ordered, here)
+            if not place:
+                continue
+            chain = chains[ordered[place - 1]]
+            low, high = 0, len(chain)
+            while low < high:  # the heads of a chain open one another, shortest first
+                middle = (low + high) // 2
+                low, high = (middle + 1, high) if here.startswith(chain[middle]) else (low, middle)
+            if low:
+                found.add(chain[low - 1])
+    for head in list(found):
+        while (shorter := within.get(head)) is not None and shorter not in found:
+            found.add(shorter)
+            head = shorter
+    return found
+
+
 def own_texts(entries: Iterable[Any], launches: Iterable[str] = ()) -> OwnTexts | None:
     """The texts only the program's own functions refer to; ``None`` where nothing says which
-    functions those are, or none is left.
+    functions those are, where the index left rows out, or where none is left.
 
     ``launches`` are the arguments each detonation of the run was started with.
     """
@@ -161,7 +265,7 @@ def own_texts(entries: Iterable[Any], launches: Iterable[str] = ()) -> OwnTexts 
     held = list(entries)
     known = program_map(held)
     own = set(known.own())
-    if not own:
+    if not own or known.rows_left_out:
         return None
     mine: dict[str, str] = {}
     others: dict[str, None] = {}
@@ -171,7 +275,7 @@ def own_texts(entries: Iterable[Any], launches: Iterable[str] = ()) -> OwnTexts 
                 others[text] = None
             elif key != "decoded_strings":  # which the file holds encoded
                 mine.setdefault(text, hex(address))
-    elsewhere = "\0".join(others)
+    elsewhere = _held_in_others([text[:MATCHED_CHARS] for text in mine], others)
     kept: list[OwnText] = []
     for text in sorted(mine, key=lambda text: (-len(text), text)):
         if len(kept) == TEXTS_KEPT or len(text) < LEAST_CHARS:
@@ -274,14 +378,94 @@ def _folded(text: str) -> str:
 
 
 def _holds_an_address(text: str) -> bool:
+    """Whether a text holds an address, a host's private name, a handle or an identifier."""
     from malspark.tools.strings import iocs_from_text
 
     if "://" in text or _LONG_HEX_RE.search(text) or _ONION_RE.search(text):
         return True
-    if _SHARE_RE.search(text):
+    if _SHARE_RE.search(text) or _names_a_private_host(text) or _holds_a_handle(text):
+        return True
+    if any(any(c.isdigit() for c in found.group()) for found in _GROUPS_RE.finditer(text)):
         return True
     answer = iocs_from_text(text, ["url", "domain", "ip", "email"])
     return bool(answer["iocs"])
+
+
+def _names_a_private_host(text: str) -> bool:
+    from malspark.extractors.network_extractor import host_is_private_use
+
+    return any(
+        name.rpartition(".")[2].lower() in _PRIVATE_ENDINGS or host_is_private_use(name)
+        for name in _DOTTED_RE.findall(text)
+    )
+
+
+def _holds_a_handle(text: str) -> bool:
+    return any(
+        found.group(1) is None or found.group(2) is None for found in _HANDLE_RE.finditer(text)
+    )
+
+
+def _names_an_account(text: str) -> bool:
+    """Whether a text writes an account behind its domain, or the folder of one user."""
+    from malspark.agents._indicator_denylists import IOC_FILE_EXTENSIONS
+
+    for found in _USER_FOLDER_RE.finditer(text):
+        name = found.group(1).lower()
+        if name not in _EVERY_HOST_S_USER and not _PLACE_HELD_RE.match(name):
+            return True
+    return any(
+        domain.lower() not in _NO_DOMAIN
+        and "." + name.rpartition(".")[2].lower() not in IOC_FILE_EXTENSIONS
+        for domain, name in _ACCOUNT_RE.findall(text)
+    )
+
+
+def _mixed(value: str) -> bool:
+    """Whether a value has letters and, among them, a digit or a mark no word has."""
+    value = _DIRECTIVE_RE.sub("", value).rstrip(".,!?:")
+    return (
+        len(value) >= LEAST_LETTERS
+        and any(c.isalpha() for c in value)
+        and any(c.isdigit() or c in "!@#$%^&*?+=~" for c in value)
+    )
+
+
+def _states_a_credential(text: str) -> bool:
+    """Whether a text gives the value of a credential behind its name, or behind an account's.
+
+    A switch takes the word after it, whatever it is; a word before a colon may open a
+    sentence (``invalid password: too short``), so its value has to look like one.
+    """
+    from malspark.core.settings_catalog import names_a_credential_value
+
+    for name, value in _SWITCH_RE.findall(text):
+        held = not _PLACE_HELD_RE.match(value) and not value.startswith(("-", "/"))
+        if held and names_a_credential_value(name):
+            return True
+    if any(
+        _mixed(value) and names_a_credential_value(name) for name, value in _NAMED_RE.findall(text)
+    ):
+        return True
+    return any(
+        (found := _PAIR_RE.fullmatch(token)) is not None and _mixed(found.group(1))
+        for token in _TOKEN_RE.findall(text)
+    )
+
+
+def _holds_encoded_bytes(text: str) -> bool:
+    """Whether a text holds a run of base64 of 32 bytes or more: both cases and a digit, which
+    turn too often for words or the parts of a path."""
+    for run in _BASE64_RE.findall(text):
+        letters = "".join(c for c in run if c.isalpha())
+        if (
+            any(c.isdigit() for c in run)
+            and any(c.islower() for c in letters)
+            and any(c.isupper() for c in letters)
+            and len(letters) < 3 * len(_WORD_RE.findall(run))
+        ):
+            return True
+    return False
 
 
 def _holds_a_credential(text: str) -> bool:
@@ -292,6 +476,8 @@ def _holds_a_credential(text: str) -> bool:
     return (
         masked_written_credentials(text) != text
         or mask_configured_values(text) != text
+        or _states_a_credential(text)
+        or _holds_encoded_bytes(text)
         or any(
             reads_as_a_key(token) and not _made_of_words(token) for token in _TOKEN_RE.findall(text)
         )
@@ -333,6 +519,8 @@ def usable_texts(report: Any) -> tuple[list[OwnText], Counter[str]]:
             left_out[HOLDS_A_CREDENTIAL] += 1
         elif somebody.held_by(folded):
             left_out[HOLDS_A_NAME] += 1
+        elif _names_an_account(text.text):
+            left_out[NAMES_AN_ACCOUNT] += 1
         elif _holds_an_address(text.text):
             left_out[HOLDS_AN_ADDRESS] += 1
         elif any(" ".join(text.matched.split()) in note for note in notes):

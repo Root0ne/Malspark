@@ -946,7 +946,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   whole text no other function's row holds (`own_texts.own_rows`): the answer
   then reads `found whole in` the index's entry. A piece of a longer text is no
   such value, nor is a text a library's function refers to, and a file whose own
-  functions are not known gives none.
+  functions are not known gives none, as does an index the evidence budget cut:
+  what else refers to a text is then not known.
   A text the string sweep cut out of a longer token stays refused: nobody read
   its ends. A registry key or value written as a piece of a
   command is no value of its kind. A registry key or value written the way
@@ -1213,12 +1214,21 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a second group (`$t…`, a count of its own) holds texts only those functions
   refer to, the longest first, 20 at most (`reporting.own_texts`): never one a
   library's function refers to, one every Windows host has, or one that is a
-  format and little else, and never one that holds a credential, an address, an
-  argument the run was started with, or the name of a user, a host or a signer
-  the run recorded. Those are counted by reason and never quoted. A victim's
-  name no record calls one, and a password written as an ordinary word, are not
-  recognised, so read these texts before you share the rule. The group is made
-  where at least nine texts are left. A DNS alert matches the published name and the
+  format and little else. Texts that hold what belongs to one run or one victim
+  are left out by their written form, counted by reason and never quoted: a
+  public address, a host under a private network's ending (`.local`, `.corp`), a
+  mailbox, an `@` handle, an identifier in groups or of 32 hexadecimal digits; a
+  credential behind its name, its switch or an account (`NAME:secret`), or with a
+  key's shape, base64 of 32 bytes among them; an account behind its domain
+  (`DOMAIN\name`) and the folder of a user; and, from the record, an argument the
+  run was started with, the name of a user, a host, a victim or a signer, and a
+  text of an extracted note. **What still passes** is what no form marks and no
+  record names: a victim's or a person's name inside a sentence, a host's bare
+  name, a folder outside the users' own that names somebody, a password written as an
+  ordinary word or in capitals alone behind its switch, a short number or
+  identifier. So read these texts before you share the rule. The group is made
+  where at least nine texts are left, and not where the evidence budget cut rows
+  off the index. A DNS alert matches the published name and the
   names under it, not a name that only holds its letters (`dotprefix`,
   `endswith`). A URL alert matches the host alone, whole, without port, user or
   fragment; an `https` URL's request is encrypted, so its alert matches the name
@@ -1268,20 +1278,26 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `HKCU` selection would match no event: a value by its end
   (`TargetObject|endswith: '\Run\r'`, which `\Run\reader` does not match), a key
   by its end and, for what lies under it, with its closing separator
-  (`TargetObject|contains: '\Software\Example\'`).
+  (`TargetObject|contains: '\Software\Example\'`). One the run holds only inside a
+  longer text, which does not mark where it ends, is matched anywhere in the path.
   **Every element of a Sigma or Suricata draft is asked what a run recorded of
   it** (`reporting.recorded_events`), by what the rule matches: a file written, a
   value set, a key or a task made, a process started, a name asked, a connection
   made. An event of the sample's own processes selects it. A record of another
   act only (a key opened, a file renamed), or of a process outside the sample's
-  tree only, leaves it out, counted with the reason. A value only a text or read
+  tree only, leaves it out, counted with the reason; a record of what lies under a
+  key says nothing done with the key itself. A name or an address on the network
+  that an entry of the file's own code is cited for stays where only another process's
+  traffic to it was recorded (the system's resolver often asks for the sample), and the rule
+  and the Precision line say so. A value only a text or read
   code holds stays, and the rule and the report's Precision line say it was not
   seen in a run; one a run's records name without such an act says that. Where
   no run of the file is recorded, the draft says so instead. What a sandbox's
   words say was done with a registry path is read from the signature's indicator
   when the report is built and is in no stored field. A name of an anonymity
   network (`.onion`, `.i2p`) is drafted as its look-up, never as a host of an
-  HTTP or TLS rule: such a request travels encrypted inside that network. A YARA
+  HTTP or TLS rule: such a request travels encrypted inside that network. Only one
+  the sandbox recorded as an HTTP request in the clear keeps its HTTP rule. A YARA
   rule's name ends in the first eight digits of the sample's SHA-256, so the
   drafts of two samples of one family load together. A
   Benign verdict publishes no malicious indicator, so it gets no draft, and

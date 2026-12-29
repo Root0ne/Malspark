@@ -5773,7 +5773,7 @@ class JudgeAgent(BudgetMeter):
         ``sandbox_report`` is the state's, ``None`` where it holds none: one a
         sandbox produced is the sample's behaviour read, whether or not an
         entry of the ledger holds it (``outcome.nothing_read_the_sample``).
-        ``outstanding_files`` offers the files the sample wrote that stand out and
+        ``outstanding_files`` offers the files recorded as written that stand out and
         whose digest no analyst named (``reporting.outstanding_files``), ``""`` for none.
 
         The answer is validated (``pipeline.validation.validate_verdict_bundle``)
@@ -5786,7 +5786,7 @@ class JudgeAgent(BudgetMeter):
 
         parts = verdict_report_parts(reports, isr_reports, evidence_summary, degradation_note)
         if outstanding_files:
-            parts["files the sample wrote"] = outstanding_files
+            parts["written files"] = outstanding_files
 
         # Long-term memory — inject top-K similar past cases as weighted
         # priors, each case's summary whole. Degrades gracefully to an empty

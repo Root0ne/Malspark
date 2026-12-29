@@ -33,6 +33,7 @@ from malspark.reporting.models import (
     MalwareReport,
     NetworkDomain,
     NetworkIOCs,
+    NetworkIP,
     NetworkURL,
     ObservedIn,
     ProcessNode,
@@ -41,13 +42,16 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.recorded_events import (
     ANOTHER_PROCESS_S,
+    ANOTHER_S_TRAFFIC,
     KEY_ONLY_LOOKED_AT,
     NAMED_ONLY,
     NO_RUN,
     NOT_SEEN,
     RunEvents,
+    not_seen_words,
     registry_act,
 )
+from malspark.reporting.stated_host_values import ENDS_NOT_MARKED
 from malspark.schemas.evidence import build_entry
 from tests.linear_cost import assert_scales
 
@@ -169,6 +173,45 @@ class TestARegistryValue:
         assert f"Values left out: 1 {ANOTHER_PROCESS_S}." in body["description"]
         assert [item.why for item in rule.values_left_out] == [ANOTHER_PROCESS_S]
 
+    @pytest.mark.parametrize(("act", "by"), [("set", "40"), ("opened", "10")])
+    def test_a_record_of_what_lies_under_a_key_is_none_of_the_key(self, act: str, by: str) -> None:
+        body, _rule = _sigma(
+            _report(_row("registry", VENDOR_KEY), acts=(_acted(f"{VENDOR_KEY}\\Seen", act, by=by),))
+        )
+        assert "ExampleVendor7731" in str(body["detection"])
+        assert NAMED_ONLY in body["description"] and "left out" not in body["description"]
+
+    def test_a_value_the_sample_set_under_a_key_selects_the_key(self) -> None:
+        body, rule = _sigma(
+            _report(_row("registry", VENDOR_KEY), acts=(_acted(f"{VENDOR_KEY}\\Seen", "set"),))
+        )
+        assert rule.seen_in_no_run == "" and NAMED_ONLY not in body["description"]
+
+    @pytest.mark.parametrize("recorded_as_32_bit", [True, False])
+    def test_the_32_bit_view_of_a_key_is_the_key(self, recorded_as_32_bit: bool) -> None:
+        plain = "HKLM\\Software\\ExampleVendor7731\\Seen"
+        node = plain.replace("Software", "Software\\Wow6432Node")
+        recorded, stated = (node, plain) if recorded_as_32_bit else (plain, node)
+        report = _report(_row("registry_value", stated), acts=(_acted(recorded, "set"),))
+        assert _sigma(report)[1].seen_in_no_run == ""
+
+    def test_one_whose_end_is_not_known_is_matched_anywhere(self) -> None:
+        value = f"{RUN_KEY}\\ExampleVal"
+        row = _row("registry_value", value)
+        row.published = f"yes: stated by the analysis, found in {CODE} {ENDS_NOT_MARKED}"
+        whole = _row("registry_value", f"{RUN_KEY}\\Example77")
+        tail = "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\"
+        alone, _rule = _sigma(_report(row))
+        assert alone["detection"]["selection_registry"] == {
+            "TargetObject|contains": [f"{tail}ExampleVal"]
+        }
+        both, _rule = _sigma(_report(row, whole))
+        assert both["detection"] == {
+            "selection_registry": {"TargetObject|endswith": [f"{tail}Example77"]},
+            "selection_registry_open": {"TargetObject|contains": [f"{tail}ExampleVal"]},
+            "condition": "1 of selection_*",
+        }
+
     def test_one_only_code_states_stays_and_is_marked_in_the_rule_and_the_report(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, rule = _sigma(_report(_row("registry_value", value)))
@@ -223,6 +266,7 @@ class TestARegistryValue:
         ("Failed to set value", None),
         ("File created", None),
         ("Key opened or created", None),
+        ("Key opened for writing", None),
     ],
 )
 def test_a_sandbox_s_words_say_one_act_or_none(said: str, act: str | None) -> None:
@@ -260,6 +304,9 @@ class TestATask:
             'schtasks /create /sc onstart /tn "ExampleTask7731" /tr C:\\x.exe',
             "cmd.exe /c schtasks.exe /Create /TN ExampleTask7731 /TR C:\\x.exe",
             "powershell Register-ScheduledTask -TaskName 'ExampleTask7731' -Action $a",
+            "schtasks.exe -create -tn ExampleTask7731 -tr C:\\x.exe",
+            'schtasks /create /tn "\\Folder\\ExampleTask7731" /tr C:\\x.exe',
+            "cmd /c schtasks /create /tn Other7731 /tr a & schtasks /create /tn ExampleTask7731",
         ],
     )
     def test_one_a_command_of_the_run_made_has_its_event(self, command: str) -> None:
@@ -268,7 +315,14 @@ class TestATask:
         assert rule.seen_in_no_run == ""
 
     @pytest.mark.parametrize(
-        "command", ["", "schtasks /delete /tn ExampleTask7731", "schtasks /create /tn Another7731"]
+        "command",
+        [
+            "",
+            "schtasks /delete /tn ExampleTask7731",
+            "schtasks /create /tn Another7731",
+            "schtasks /create /tn AnotherExampleTask7731",
+            "schtasks /delete /tn ExampleTask7731 & schtasks /create /tn Another7731",
+        ],
     )
     def test_one_no_command_made_is_not_seen_in_a_run(self, command: str) -> None:
         _body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
@@ -295,10 +349,47 @@ class TestTraffic:
         other = NetworkDomain(
             fqdn="c2.example7731.net", source="sandbox", sample_process_tree=False
         )
-        report = _report(_row("domain", "c2.example7731.net"), network=NetworkIOCs(domains=[other]))
+        row = _row("domain", "c2.example7731.net", ref="ev_0003")
+        report = _report(row, network=NetworkIOCs(domains=[other]))
+        # A sweep of the file's strings is no read of its code.
+        report.evidence_index.append(
+            EvidenceIndexRow(id="ev_0003", tool="iocs_from_file", agent="pipeline", source="pack")
+        )
         assert _drafts(report, "suricata") == []
         (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "suricata"]
         assert ANOTHER_PROCESS_S in why
+
+    @pytest.mark.parametrize("kind", ["domain", "url", "ip"])
+    def test_one_the_file_s_code_is_cited_for_stays_and_says_whose_traffic_it_was(
+        self, kind: str
+    ) -> None:
+        host = "203.0.113.77" if kind == "ip" else "c2.example7731.net"
+        value = f"http://{host}/gate" if kind == "url" else host
+        side: dict[str, Any] = {"source": "sandbox", "sample_process_tree": False}
+        seen = {
+            "domain": {"domains": [NetworkDomain(fqdn=host, **side)]},
+            "url": {"urls": [NetworkURL(url=value, **side)]},
+            "ip": {"ips": [NetworkIP(address=host, **side)]},
+        }[kind]
+        report = _report(_row(kind, value, ref=CODE), network=NetworkIOCs(**seen))
+        (rule,) = _drafts(report, "suricata")
+        assert rule.compile_error is None
+        assert f"# R{ANOTHER_S_TRAFFIC[1:]}.\nalert" in rule.body
+        assert "Not seen in a run" not in rule.body
+        assert rule.standing is not None and f"its one value {ANOTHER_S_TRAFFIC}" in rule.standing
+
+    def test_the_request_to_a_hidden_name_recorded_in_the_clear_keeps_its_rule(self) -> None:
+        url = f"http://{HIDDEN}.onion/chat"
+        seen = NetworkURL(url=url, source="sandbox", sample_process_tree=True)
+        body = self._body(
+            _report(
+                _row("url", url),
+                _row("domain", f"{HIDDEN}.onion"),
+                network=NetworkIOCs(urls=[seen]),
+            )
+        )
+        assert f'http.host; content:"{HIDDEN}.onion"' in body
+        assert "no sensor reads" not in body
 
     def test_without_a_run_the_draft_says_so_once(self) -> None:
         report = _report(
@@ -357,6 +448,24 @@ def test_reading_the_record_is_linear() -> None:
     assert_scales(
         _built, 200, lambda report: RunEvents(report).standing("registry", "\\Example\\none")
     )
+
+
+@pytest.mark.parametrize("name", ["domains", "urls", "ips"])
+def test_traffic_a_sandbox_recorded_is_a_record_of_a_run(name: str) -> None:
+    row = {
+        "domains": NetworkDomain(fqdn="c2.example7731.net", source="sandbox"),
+        "urls": NetworkURL(url="http://c2.example7731.net/", source="sandbox"),
+        "ips": NetworkIP(address="203.0.113.77", source="sandbox"),
+    }[name]
+    assert RunEvents(_report(ran=False, network=NetworkIOCs(**{name: [row]}))).ran
+    held = row.model_copy(update={"source": "strings"})
+    assert not RunEvents(_report(ran=False, network=NetworkIOCs(**{name: [held]}))).ran
+
+
+def test_a_count_of_every_value_says_each() -> None:
+    assert not_seen_words(["text"] * 3, 3, True) == f"each of its 3 values {NOT_SEEN}"
+    assert not_seen_words(["text"], 1, True) == f"its one value {NOT_SEEN}"
+    assert not_seen_words(["text"], 3, True) == f"1 of its 3 values {NOT_SEEN}"
 
 
 def test_a_value_a_row_places_in_a_detonation_is_never_said_to_have_no_run() -> None:

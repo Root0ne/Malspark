@@ -135,6 +135,19 @@ class TestTheFilesOffered:
         assert PICTURE in block and "the same content in 3 folders" in block
         assert WORK not in block and "once.tmp" not in block
 
+    def test_the_block_says_no_more_than_the_rows_do(self) -> None:
+        # Rows of a sandbox that names no process, each in an entry of its own.
+        rows = [
+            _wrote(f"C:\\f{side}\\part{n}.bin", f"{n:064x}") for n in range(1, 12) for side in "ab"
+        ]
+        entries = [
+            _listing(entry_id=f"ev_{n:04d}").model_copy(update={"output": f"{n:064x}"})
+            for n in range(1, 12)
+        ]
+        block = outstanding_files_block(rows, entries, [])
+        assert "the sample writ" not in block.lower() and "THE SAMPLE WROTE" not in block
+        assert block.endswith("files are not listed here; the first of them is in ev_0009.")
+
     def test_a_name_the_program_s_code_holds_is_offered(self) -> None:
         row = _wrote("C:\\a\\example7731.bmp", PICTURE)
         block = outstanding_files_block([row], [_index(["\\example7731.bmp"])], [])

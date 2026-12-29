@@ -1,4 +1,4 @@
-"""The files a run saw the sample write that stand out and whose digest no analyst named.
+"""The files a run recorded as written that stand out and whose digest no analyst named.
 
 The publish rule takes a file the sandbox recorded only as an indicator the judge
 names, and a digest no analyst wrote never comes before the judge, also where one
@@ -28,15 +28,15 @@ OFFERED = 8
 # How much of one path a line shows.
 _PATH_CHARS = 200
 
-HEAD = "=== FILES THE SAMPLE WROTE WHOSE DIGEST NO ANALYST NAMED ==="
+HEAD = "=== WRITTEN FILES WHOSE DIGEST NO ANALYST NAMED ==="
 INTRO = (
-    "The sandbox recorded the sample writing these files, and each stands out for the reason "
-    "given. An Indicator may name one by its digest or its name where it marks this sample; "
-    "none of them needs one."
+    "The sandbox recorded these files as written, and each stands out for the reason given. "
+    "An Indicator may name one by its digest or its name where it marks this sample; none of "
+    "them needs one."
 )
 SEVERAL_FOLDERS = "the same content in {count} folders"
 NAME_IN_CODE = "its name is a text of the program's own code"
-LEFT_OUT = "{count} more such {files} not listed here; {entry} lists every file written."
+LEFT_OUT = "{count} more such {files} not listed here; the first of them is in {entry}."
 LEFT_OUT_UNLISTED = "{count} more such {files} not listed here."
 
 

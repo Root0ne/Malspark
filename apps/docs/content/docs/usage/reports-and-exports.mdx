@@ -433,23 +433,29 @@ Every value of a Sigma or Suricata draft is asked what a run recorded of it. An
 event of the sample's own processes (a file written, a registry value set, a task
 made, a process started, a name asked) selects it. A value the run recorded only
 in another act (a key opened, a file renamed) or only of a process outside the
-sample's tree is left out, and the draft counts it with the reason. A value only
+sample's tree is left out, and the draft counts it with the reason. A name or an
+address on the network that the file's own code is cited for stays in that case, and
+the rule says that the traffic was another process's. A value only
 the file's text or code holds stays, marked "not seen in a run" in the rule and
 in the report's Precision line; without a recorded run the draft says that. A
 registry value is matched by its end and a key with its closing separator, so
-`\Run\r` does not match `\Run\reader`. A URL on a name only an anonymity network
+`\Run\r` does not match `\Run\reader`; a path whose end the run does not know is
+matched anywhere. A URL on a name only an anonymity network
 resolves (`.onion`) is drafted as the look-up of that name, since no sensor reads
-the request itself.
+the request itself, unless the sandbox recorded the request in the clear.
 
 A YARA draft declares only what the scan of the sample finds in it. A published
 value the file does not hold, and one that stands inside another string of the
 draft, are left out and counted in a comment. Where the run knows which
 functions are the program's own, the draft also matches on up to 20 texts only
-those functions refer to, as a group with its own count. Texts that hold a
-credential, an address, a launch argument, or the name of a user, a host or a
-signer the run recorded are left out and counted by reason. The platform cannot
-recognise a victim's name no record calls one, or a password written as an
-ordinary word, so read the texts before you share the rule.
+those functions refer to, as a group with its own count. Texts written like an
+address, a private host's name, a handle, an identifier, a credential, an account
+or a user's folder, and texts with a launch argument or a name of a user, a host, a
+victim or a signer the run recorded, are left out and counted by reason. The forms
+are not complete. A person's or a victim's name inside a sentence, a host's bare
+name, a password written as an ordinary word and a short number can still stand in a
+draft, so read the texts before you share the rule. An index the evidence budget
+cut gives no such group.
 
 `signatures/{kind}` serves the drafts the report prints — each compiles and,
 for YARA, matched its sample by its content — as one file of the kind: each

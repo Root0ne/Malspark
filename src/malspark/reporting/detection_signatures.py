@@ -1732,6 +1732,7 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
             files_left_out=draft.files_left_out,
             events_left_out=draft.events_left_out,
             registry_values=draft.registry_values,
+            registry_open=draft.registry_open,
             without_event=list(draft.without_event.values()),
             values=draft.values,
             a_run_is_recorded=draft.a_run_is_recorded,
@@ -1754,6 +1755,7 @@ def _sigma_rule(
     files_left_out: list[tuple[str, str]] | None = None,
     events_left_out: list[tuple[str, str]] | None = None,
     registry_values: Collection[str] = (),
+    registry_open: Collection[str] = (),
     without_event: list[tuple[str, Basis]] | None = None,
     values: int = 0,
     a_run_is_recorded: bool = True,
@@ -1781,7 +1783,7 @@ def _sigma_rule(
 
     # The techniques that name a value selected, read before it is escaped.
     tags = _sigma_tags(report, _selected_values(selections))
-    selections = _registry_as_logged(selections, registry_values)
+    selections = _registry_as_logged(selections, registry_values, registry_open)
     # Every value is matched as the literal it is: Sigma's wildcards escaped.
     selections = {
         name: {
@@ -1849,14 +1851,17 @@ def _sigma_rule(
 
 
 def _registry_as_logged(
-    selections: dict[str, dict[str, Any]], values_named: Collection[str]
+    selections: dict[str, dict[str, Any]],
+    values_named: Collection[str],
+    unended: Collection[str] = (),
 ) -> dict[str, dict[str, Any]]:
     """``selections`` with each registry path matched as a log ends it.
 
     An event of a value ends in the value's name and one of a key in the key's, so
     ``\\Run\\r`` is no part of ``\\Run\\reader``; what lies under a selected key follows
     it behind a separator. ``values_named`` are the folded paths that name a value,
-    under which nothing lies.
+    under which nothing lies. ``unended`` are the ones no read marks the end of: the name
+    may go on, so an event is only known to hold them.
     """
     paths = selections.get("selection_registry", {}).get("TargetObject|contains")
     if not paths:
@@ -1866,8 +1871,14 @@ def _registry_as_logged(
         if name != "selection_registry":
             out[name] = selection
             continue
-        out[name] = {"TargetObject|endswith": list(paths)}
-        keys = [f"{path}\\" for path in paths if path.lower() not in values_named]
+        ended = [path for path in paths if path.lower() not in unended]
+        held = [path for path in paths if path.lower() in unended]
+        if ended:
+            out[name] = {"TargetObject|endswith": ended}
+        if held:
+            open_name = "selection_registry_open" if ended else name
+            out[open_name] = {"TargetObject|contains": held}
+        keys = [f"{path}\\" for path in ended if path.lower() not in values_named]
         if keys:
             out["selection_registry_key"] = {"TargetObject|contains": keys}
     return out
@@ -1924,6 +1935,9 @@ class _SigmaDraft:
     stated: dict[tuple[str, str], str] = field(default_factory=dict)
     # The selected registry paths that name a value, folded.
     registry_values: set[str] = field(default_factory=set)
+    # The selected registry paths the run holds only inside a longer text, folded: where
+    # they end is not known.
+    registry_open: set[str] = field(default_factory=set)
     # Each value but a file's name that the record gives a reason against, with why
     # (``recorded_events``), and what each value kept without an event of a run rests on, by
     # its selection and folded value, with the value as shown.
@@ -2992,6 +3006,11 @@ def _sigma_drafts(report: MalwareReport) -> tuple[list[_SigmaDraft], int, list[s
                 left_out=left_out,
                 files_left_out=draft.files_left_out,
                 registry_values=draft.registry_values,
+                registry_open={
+                    value
+                    for (name, value), (shown, _) in draft.held.items()
+                    if name == "selection_registry" and shown in open_ended
+                },
                 events_left_out=draft.events_left_out,
                 without_event={k: v for k, v in draft.without_event.items() if k in kept},
                 values=len(kept),
@@ -3420,14 +3439,17 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     ips = [NetworkIP(address=row.value) for row in published if row.kind == "ip"]
     urls = []
     # A request to a name of an anonymity network reaches no sensor in the clear:
-    # what one can see is the look-up of the name.
+    # what one can see is the look-up of the name. One the sandbox recorded in the
+    # clear went another way, where a sensor reads it.
     names = {domain.fqdn.strip(". ").lower() for domain in domains}
+    in_the_clear: set[str] = set()
     for row in published:
         if row.kind != "url":
             continue
         host = _anonymity_host(row.value)
-        if not host:
+        if not host or events.request_in_the_clear(row.value):
             urls.append(NetworkURL(url=row.value))
+            in_the_clear.add(host)
         elif host not in names:
             names.add(host)
             domains.append(NetworkDomain(fqdn=host))
@@ -3484,7 +3506,8 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         rule = _suricata_dns_rule(domain, sid, sha256, family)
         if rule is not None:
             lines.extend(_says("domain", domain.fqdn))
-            if domain.fqdn.strip(". ").lower().endswith(_ANONYMITY_ENDINGS):
+            name = domain.fqdn.strip(". ").lower()
+            if name.endswith(_ANONYMITY_ENDINGS) and name not in in_the_clear:
                 lines.append(_comment(_LOOK_UP_RULE))
             lines.append(rule)
             sources.append(f"domain:{domain.fqdn}")
@@ -3610,7 +3633,7 @@ def _recorded_traffic(
                 host = (parts.hostname or "").lower()
             except ValueError:
                 host = ""
-            if host and _anonymity_host(element):
+            if host and _anonymity_host(element) and not events.request_in_the_clear(element):
                 kind, element = "domain", host
             elif host and parts.scheme.lower() in _TLS_SCHEMES:
                 kind, element = "host", host

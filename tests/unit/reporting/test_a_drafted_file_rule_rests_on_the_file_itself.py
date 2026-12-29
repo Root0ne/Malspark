@@ -9,6 +9,7 @@ left out and counted, and never named.
 from __future__ import annotations
 
 import json
+import random
 import re
 from pathlib import Path
 from typing import Any
@@ -27,8 +28,9 @@ from malspark.reporting.models import (
     SampleIdentity,
     SignatureInfo,
 )
-from malspark.reporting.own_texts import own_texts, usable_texts
+from malspark.reporting.own_texts import own_rows, own_texts, usable_texts
 from malspark.schemas.evidence import LedgerEntry
+from malspark.tools.index_answer import kept_within
 from tests.linear_cost import assert_scales
 
 KIND = {"v": 1, "kind": "function_index", "reader": "function_table"}
@@ -225,6 +227,70 @@ class TestWhatBelongsToOneRunIsLeftOut:
     def test_an_address_or_a_long_identifier(self, text: str) -> None:
         assert self._left_out(text)[0] in (reader.HOLDS_AN_ADDRESS, reader.HOLDS_A_CREDENTIAL)
 
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "nas7.fernhollow.lan holds the copies",
+            "ask ns1.Alder-Brook.internal first",
+            "the first host is db.site4.fernhollow.corp",
+            "write to @greywren_desk about it",
+            "@greywren_desk",
+            "your case has the number 7Q3K-01ZX-88PM",
+            "case 0f3a22b1-77c0-4d21-9e1b-aa01bb02cc03 is yours",
+        ],
+    )
+    def test_a_private_host_a_handle_or_a_grouped_identifier(self, text: str) -> None:
+        assert self._left_out(text) == [reader.HOLDS_AN_ADDRESS]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "FERNHOLLOW\\backup.operator",
+            "sign in as ALDER-7\\svc_copy first",
+            "D:\\Users\\kim.lee\\work\\greywren.pdb",
+            "/home/kimlee/work/greywren/main.go",
+            "open C:/Users/kimlee/Desktop first",
+        ],
+    )
+    def test_an_account_or_a_user_s_folder(self, text: str) -> None:
+        assert self._left_out(text) == [reader.NAMES_AN_ACCOUNT]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "operator:" + "Spring" + "2031!",
+            "--passphrase " + "orchidfield",
+            "tool /secret:" + "orchidfield",
+            "Password: " + "orch1dfield",
+            "/" + "q0Zr8Lk/" * 5 + "Ab4=",
+            "and " + "aB3d_-Xy9Q" * 5 + " opens it",
+        ],
+    )
+    def test_a_credential_behind_its_name_or_in_base64(self, text: str) -> None:
+        assert self._left_out(text) == [reader.HOLDS_A_CREDENTIAL]
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "Usage: %s --password PASS [--path DIR1,DIR2]",
+            "--password <word> is needed to begin",
+            "invalid password: too short to be used",
+            "@echo off and wait for the end",
+            "Software\\ExampleVendor7731",
+            "NT AUTHORITY\\SYSTEM may read it",
+            "tools\\greywren.exe",
+            "C:\\Users\\Public\\greywren.txt",
+            "C:\\Users\\%s\\Desktop\\greywren",
+            "GET /users/list of the server",
+            "{20D04FE0-3AEA-1069-A2D8-08002B30309D}",
+            "the program is at version 1.2.3-beta",
+            "vssadmin delete shadows /all /quiet",
+            "it took 12:30:45 to read [@listfile]",
+        ],
+    )
+    def test_what_only_looks_alike_stays(self, text: str) -> None:
+        assert self._left_out(text) == []
+
     def test_a_credential_by_its_form_its_shape_and_as_a_configured_one(self) -> None:
         value = "Zq7" + "kLm9" * 7
         assert self._left_out(f"connect with {value} first") == [reader.HOLDS_A_CREDENTIAL]
@@ -281,6 +347,63 @@ class TestWhatBelongsToOneRunIsLeftOut:
     def test_a_piece_of_a_librarys_text_is_none_of_the_programs(self) -> None:
         library = ["runtime: the heap was not large enough"]
         assert own_texts([_entry(["the heap was not large"], library)]) is None
+
+
+class TestAnIndexTheBudgetCut:
+    LIBRARY = [f"the runtime could not start thread number {n}" for n in range(200)]
+
+    def _cut(self) -> LedgerEntry:
+        whole = _entry([*TEXTS, self.LIBRARY[3]], self.LIBRARY).structured
+        assert isinstance(whole, dict)
+        kept = kept_within(whole, len(json.dumps(whole)) // 2)
+        assert kept is not None and len(kept["rows"]) == 1
+        entry = _entry([])
+        return entry.model_copy(update={"structured": kept, "output": json.dumps(kept)})
+
+    def test_gives_no_text_and_holds_no_value_whole(self) -> None:
+        assert own_texts([_entry([*TEXTS, self.LIBRARY[3]], self.LIBRARY)]) is not None
+        assert own_texts([self._cut()]) is None
+        assert not own_rows([self._cut()]).texts
+
+    @needs_engine
+    def test_drafts_as_a_file_of_unknown_functions(self, tmp_path: Path) -> None:
+        rule = _drafted(tmp_path, _report(entries=[self._cut()]), *(t.encode() for t in TEXTS))
+        assert "$t" not in rule.body and "own function" not in rule.body
+
+
+def test_a_text_inside_a_library_s_is_found_as_a_plain_search_finds_it() -> None:
+    chosen = random.Random(7)
+    library = ["".join(chosen.choices("ab", k=60)) for _ in range(40)]
+    heads = ["".join(chosen.choices("ab", k=chosen.randint(8, 14))) for _ in range(600)]
+    expected = {head for head in heads if any(head in text for text in library)}
+    assert 0 < len(expected) < len(set(heads))
+    assert reader._held_in_others(heads, library) == expected
+
+
+def test_texts_that_are_all_refused_cost_what_the_index_is_long() -> None:
+    def entries(size: int) -> list[LedgerEntry]:
+        own = [f"Greywren speaks of matter {n:06d} at" for n in range(size)]
+        return [_entry(own, [f"the library: {text} length" for text in own])]
+
+    assert own_texts(entries(50)) is None
+    assert_scales(entries, 2_000, own_texts)
+
+
+def test_the_guards_cost_what_a_text_is_long() -> None:
+    def texts(size: int) -> list[str]:
+        parts = ("ab-", "a.", "A1B2-", "x\\", "/home/", "@a ", "--key ", "k: ", "a:b", "\t")
+        return [part * size for part in parts]
+
+    def _read(held: list[str]) -> None:
+        for text in held:
+            reader._states_a_credential(text)
+            reader._holds_encoded_bytes(text)
+            reader._names_an_account(text)
+            reader._holds_a_handle(text)
+            reader._names_a_private_host(text)
+            reader._GROUPS_RE.findall(text)
+
+    assert_scales(texts, 10_000, _read)
 
 
 def test_the_reading_costs_what_the_index_is_long() -> None:
