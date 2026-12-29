@@ -1281,6 +1281,11 @@ class CapabilityCell(BaseModel):
     # what it was seen doing; ``unobserved`` when no source is behaviour and
     # one is an external assessment or none is placed. Empty otherwise.
     support: str = ""
+    # The ``sources`` placed nowhere (``unplaced``), and the entries among them whose rows of
+    # the processes the sample started hold a value a statement names
+    # (``validation.shown_not_counted``): no word on whether the act was observed.
+    unplaced_sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
 
 
 class TTPMapping(BaseModel):
@@ -1314,8 +1319,8 @@ class TTPMapping(BaseModel):
     independent_sources: int = 0
     source_kinds: dict[str, int] = Field(default_factory=dict)
     support: str = ""
-    # The entries among ``sources`` that are counted nowhere and whose rows of the sample's
-    # own processes hold what a statement says (``validation.shown_not_counted``).
+    # See ``CapabilityCell.unplaced_sources`` and ``shown_in``.
+    unplaced_sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The layers in ``contributing_layers`` that named it only in claims a
     # tool-less retry added and nothing of their own backs

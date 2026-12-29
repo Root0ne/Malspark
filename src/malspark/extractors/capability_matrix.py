@@ -509,6 +509,8 @@ def build_capability_matrix(
                 is_corroborated=corroborated,
                 source_kinds=dict(row.get("source_kinds") or {}),
                 support=support,
+                unplaced_sources=list(row.get("unplaced_sources") or []),
+                shown_in=list(row.get("shown_in") or []),
             )
         )
         if not_published:
@@ -540,6 +542,7 @@ def build_capability_matrix(
                 independent_sources=int(row.get("independent_sources", 0) or 0),
                 source_kinds=dict(row.get("source_kinds") or {}),
                 support=support,
+                unplaced_sources=list(row.get("unplaced_sources") or []),
                 shown_in=list(row.get("shown_in") or []),
                 retry_only_layers=retry_only,
             )

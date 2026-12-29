@@ -945,7 +945,9 @@ NOT_PRINTED = frozenset(
         "capability_matrix[].independent_layers[]",
         "capability_matrix[].platforms[]",
         "capability_matrix[].roots_not_read[]",
+        "capability_matrix[].shown_in[]",
         "capability_matrix[].support",
+        "capability_matrix[].unplaced_sources[]",
         "code_constants[].entry",
         "code_constants[].first_offset",
         "code_constants[].meaning",
@@ -1094,6 +1096,7 @@ NOT_PRINTED = frozenset(
         "ttp_mappings[].retry_only_layers[]",
         "ttp_mappings[].roots_not_read[]",
         "ttp_mappings[].shown_in[]",
+        "ttp_mappings[].unplaced_sources[]",
         "ttp_mappings[].support",
     )
 )

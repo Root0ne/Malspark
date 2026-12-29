@@ -190,7 +190,6 @@ from malspark.reporting.rule_matches_said import (
 )
 from malspark.reporting.technique_evidence import (
     evidence_words,
-    technique_absence_ids,
     technique_evidence_ids,
     technique_sandbox_items,
 )
@@ -3014,8 +3013,10 @@ def _inconclusive_reasons() -> tuple[str, ...]:
 _INCONCLUSIVE = _inconclusive_reasons()
 
 
-# A code span on one line, and a quote or a backslash escaped in one.
+# A code span on one line, the text of one written whole as an escaped string,
+# and a quote or a backslash escaped in one.
 _ESCAPED_SPAN = re.compile(r"`([^`\n]*)`")
+_ESCAPED_WHOLE = re.compile(r"(?:[^\\\"]|\\[\"\\])*")
 _ESCAPED_MARK = re.compile(r"\\([\"\\])")
 
 
@@ -3543,11 +3544,13 @@ class _Context:
         return self._defang(text)
 
     def commands_unescaped(self, text: str) -> str:
-        """Model prose with each recorded command its code spans hold escaped, as recorded.
+        r"""Model prose with each recorded command its code spans hold escaped, as recorded.
 
         A model that copies a command out of a JSON answer may leave its quotes
-        and backslashes escaped. Only a span that no recorded command line
-        holds as written, and one holds with the escapes read once, is changed.
+        and backslashes escaped. Only a span written whole as an escaped string
+        is changed, where no recorded command line holds it as written and one
+        holds it with the escapes read once, from its start or after white
+        space or a quote: ``\\host\share`` is never cut to a path of the machine.
         """
         if not _ESCAPED_SPAN.search(text):
             return text
@@ -3565,9 +3568,12 @@ class _Context:
 
         def _read_once(span: re.Match[str]) -> str:
             once = _ESCAPED_MARK.sub(r"\1", span[1])
-            if once == span[1] or not any(map(str.isalnum, once)):
+            if once == span[1] or not any(map(str.isalnum, once)) or span[1] in lines:
                 return span[0]
-            return f"`{once}`" if once in lines and span[1] not in lines else span[0]
+            if not _ESCAPED_WHOLE.fullmatch(span[1]):
+                return span[0]
+            held = re.search(rf"(?<![^\s\"']){re.escape(once)}", lines)
+            return f"`{once}`" if held else span[0]
 
         return _ESCAPED_SPAN.sub(_read_once, text)
 
@@ -8272,18 +8278,18 @@ def support_words(
     named: int,
     listed: str = "",
     *,
-    denied: int = 0,
+    unsettled: bool | None = None,
     shown: Sequence[str] = (),
 ) -> str:
     """The status words of a technique no source of which is behaviour.
 
     ``as a capability, not observed (…)``, ``as not observed (…)``, or, with a
-    source placed nowhere, ``with its support not settled (…)`` or ``as
-    observed in ev_… (…)`` (``corroboration.support_label``): its sources
-    counted by kind (each one ledger entry or sandbox item however many
-    analysts cite it), that no sandbox observation, code listing or rule match
-    stands behind it or, with a source placed nowhere, that what such a
-    citation shows is not counted, and how many analyst layers named it.
+    source placed nowhere, ``as a capability (…)`` or ``with its support not
+    settled (…)`` (``corroboration.support_label``): its sources counted by
+    kind (each one ledger entry or sandbox item however many analysts cite
+    it), that no sandbox observation, code listing or rule match stands behind
+    it or, with a source placed nowhere, what is known of it
+    (``corroboration.behind_it``), and how many analyst layers named it.
     """
     from malspark.analysis.corroboration import (
         behind_it,
@@ -8291,7 +8297,7 @@ def support_words(
         support_label,
     )
 
-    label = support_label(support, kinds, denied, shown)
+    label = support_label(support, kinds, unsettled)
     if not label:
         return ""
     parts = [f"{sources_phrase(kinds, sources)}; {behind_it(kinds, shown)}"]
@@ -8334,6 +8340,8 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
         if identical
         else ""
     )
+    from malspark.analysis.corroboration import support_unsettled
+
     listed = rules and all(map(_no_import, rules))
     said = support_words(
         str(getattr(mapping, "support", "") or ""),
@@ -8341,7 +8349,7 @@ def _layer_words(mapping: Any, rules: list[dict[str, Any]]) -> str:
         len(getattr(mapping, "sources", None) or []),
         named,
         "their statements are listed below the table" if listed else "",
-        denied=len(technique_absence_ids(mapping)),
+        unsettled=support_unsettled(mapping),
         shown=[str(entry) for entry in getattr(mapping, "shown_in", None) or []],
     )
     if said:

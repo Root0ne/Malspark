@@ -10,7 +10,13 @@
 
 import type { JobDTO, ReportDetailDTO } from "@/lib/api";
 import { listedSignatures } from "@/components/analysis/behaviourView";
-import { tacticNames } from "@/components/analysis/capabilityHeatmap";
+import {
+  supportUnsettled,
+  supportWords,
+  tacticNames,
+  type SupportFields,
+  type SupportWords,
+} from "@/components/analysis/capabilityHeatmap";
 import { decisionOf } from "@/components/analysis/indicators";
 import { runSignatureScale, signatureScore } from "@/lib/severity";
 import { jobStopNote } from "@/lib/runFailure";
@@ -431,35 +437,52 @@ export function kpis(mr: MalwareReport | null | undefined): Kpi[] {
  * A sandbox signature is what the sandbox saw the sample do. A technique
  * carries the report's own basis: `support` ("capability" when every source
  * is an artefact of the file, "unobserved" when no behaviour source stands
- * behind it, which says nothing of a source tied to no row, `unplaced`) and `source_kinds`, its sources counted by what each is
+ * behind it), read with whether a source of it was tied to no row of the
+ * record (`supportUnsettled`), and `source_kinds`, its sources counted by what each is
  * (`run`, `code`, `rule`, `artefact`, `report`, `unplaced`). Which analyst
  * named it says nothing about how it is known, so it is never read: an
  * analyst of the dynamic layer may well name a technique only the code shows.
  * A technique whose report states neither is "Not stated", never a guess.
  */
-export type Voice = "observed" | "code" | "rule" | "capability" | "unobserved" | "unstated";
+export type Voice =
+  | "observed"
+  | "code"
+  | "rule"
+  | "capability"
+  | "capability-open"
+  | "unobserved"
+  | "unsettled"
+  | "unstated";
 
 export const VOICE_TEXT: Record<Voice, string> = {
   observed: "Observed when the sample ran",
   code: "Read from the code, not observed running",
   rule: "Matched by a detection rule, not observed running",
   capability: "A capability in the file, not observed",
+  "capability-open": "A capability in the file; whether it was observed is not settled",
   unobserved: "Not observed",
+  unsettled: "Support not settled: a source was tied to no row of the record",
   unstated: "Not stated",
+};
+
+/** How each of the report's words for a support is known. */
+const SUPPORT_VOICE: Record<Exclude<SupportWords, "">, Voice> = {
+  "capability, not observed": "capability",
+  capability: "capability-open",
+  "not observed": "unobserved",
+  "support not settled": "unsettled",
 };
 
 /** The basis of one technique, from its published row and its matrix cell. */
 export function techniqueVoice(
-  row: { support?: string; source_kinds?: Record<string, number>; shown_in?: string[] } | null | undefined,
-  cell?: { support?: string; source_kinds?: Record<string, number> } | null,
+  row: SupportFields | null | undefined,
+  cell?: SupportFields | null,
 ): Voice {
   const support = (row?.support || cell?.support || "").trim().toLowerCase();
-  if (support === "capability") return "capability";
-  const kinds = row?.source_kinds && Object.keys(row.source_kinds).length > 0 ? row.source_kinds : cell?.source_kinds;
-  if (support === "unobserved") {
-    if (row?.shown_in?.length) return "observed";
-    return (kinds?.unplaced ?? 0) > 0 ? "unstated" : "unobserved";
-  }
+  const stated = row?.source_kinds && Object.keys(row.source_kinds).length > 0 ? row : cell;
+  const words = supportWords(support, supportUnsettled(stated));
+  if (words) return SUPPORT_VOICE[words];
+  const kinds = stated?.source_kinds;
   if (!kinds) return "unstated";
   if ((kinds.run ?? 0) > 0) return "observed";
   if ((kinds.code ?? 0) > 0) return "code";
@@ -480,7 +503,9 @@ export const VOICE_BASIS: Record<Voice, { basis: Basis; label: string }> = {
   code: { basis: "not-seen", label: "Code only" },
   rule: { basis: "not-seen", label: "Rule match only" },
   capability: { basis: "not-seen", label: "In the file only" },
+  "capability-open": { basis: "unstated", label: "In the file" },
   unobserved: { basis: "not-seen", label: "Not seen" },
+  unsettled: { basis: "unstated", label: "Support not settled" },
   unstated: { basis: "unstated", label: "Basis not stated" },
 };
 
@@ -517,7 +542,7 @@ export function claimBasis(techniques: readonly string[], voices: ReadonlyMap<st
   const named = [...new Set(techniques)];
   const known = named
     .map((t) => voices.get(t))
-    .filter((v): v is Voice => v !== undefined && v !== "unstated");
+    .filter((v): v is Voice => v !== undefined && VOICE_BASIS[v].basis !== "unstated");
   if (known.length === 0) return null;
   const seen = known.filter((v) => v === "observed").length;
   // Seen only when every technique it names was seen: one the report does

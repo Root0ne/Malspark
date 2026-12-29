@@ -172,6 +172,11 @@ class TestACommandCopiedWithItsEscapes:
         said = 'It holds `other.exe \\\\\\\\host \\"b\\"` and `\\\\\\\\`.'
         assert said in _printed(_report(_child(), prose=said))
 
+    @pytest.mark.parametrize("span", [r"\\host\share", r"\\share\\old", r"\\share"])
+    def test_a_network_path_is_never_cut_to_one_of_the_machine(self, span: str) -> None:
+        held = _child(command_line=r"tool.exe D:\host\share\old E:\new")
+        assert f"It names `{span}`." in _printed(_report(held, prose=f"It names `{span}`."))
+
     def test_a_span_recorded_as_written_stays(self) -> None:
         held = _child(command_line='tool.exe \\"a\\" "a"')
         said = 'It runs `tool.exe \\"a\\"`.'

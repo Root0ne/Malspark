@@ -52,7 +52,7 @@ from malspark.agents._indicator_denylists import (
 )
 from malspark.agents.answer_blocks import read_apart, texts_in
 from malspark.agents.run_evidence_corpus import read_apart_of_entry
-from malspark.analysis.corroboration import support_sentence
+from malspark.analysis.corroboration import support_sentence, support_unsettled
 from malspark.analysis.technique_ids import written_technique_id
 from malspark.core.builtin_declarations import OBSERVING_KINDS
 from malspark.core.logger import logger
@@ -119,7 +119,6 @@ from malspark.reporting.stated_host_values import ANALYSIS_SOURCE as ANALYSIS_ST
 from malspark.reporting.stated_host_values import listed_only
 from malspark.reporting.technique_evidence import (
     evidence_note,
-    technique_absence_ids,
     technique_evidence_ids,
     technique_sandbox_items,
 )
@@ -2261,7 +2260,7 @@ def _support_by_pattern(report: Any) -> dict[str, tuple[str, str]]:
             support,
             getattr(mapping, "source_kinds", None),
             len(getattr(mapping, "sources", None) or []),
-            denied=len(technique_absence_ids(mapping)),
+            unsettled=support_unsettled(mapping),
             shown=[str(entry) for entry in getattr(mapping, "shown_in", None) or []],
         )
         tid = str(getattr(mapping, "technique_id", "") or "").strip().upper()

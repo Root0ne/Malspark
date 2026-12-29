@@ -1,0 +1,240 @@
+[
+  {
+    "name": "a behaviour source",
+    "row": {
+      "support": "",
+      "source_kinds": {
+        "run": 1
+      },
+      "sources": [
+        "ev_0001"
+      ]
+    },
+    "label": "",
+    "shown": ""
+  },
+  {
+    "name": "artefacts alone",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 2
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002"
+      ]
+    },
+    "label": "capability, not observed",
+    "shown": ""
+  },
+  {
+    "name": "an external assessment alone",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "report": 1
+      },
+      "sources": [
+        "ev_0001"
+      ]
+    },
+    "label": "not observed",
+    "shown": ""
+  },
+  {
+    "name": "a source tied to no row",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001"
+      ],
+      "unplaced_sources": [
+        "ev_0001"
+      ]
+    },
+    "label": "support not settled",
+    "shown": ""
+  },
+  {
+    "name": "an artefact beside a source tied to no row",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 1,
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002"
+      ],
+      "unplaced_sources": [
+        "ev_0002"
+      ]
+    },
+    "label": "capability",
+    "shown": ""
+  },
+  {
+    "name": "a command line with a value the claim names settles nothing",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001"
+      ],
+      "unplaced_sources": [
+        "ev_0001"
+      ],
+      "shown_in": [
+        "ev_0001"
+      ]
+    },
+    "label": "support not settled",
+    "shown": "ev_0001 records a command line with a value its claim names"
+  },
+  {
+    "name": "two entries with such a command line",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 1,
+        "unplaced": 2
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002",
+        "ev_0003"
+      ],
+      "unplaced_sources": [
+        "ev_0002",
+        "ev_0003"
+      ],
+      "shown_in": [
+        "ev_0002",
+        "ev_0003"
+      ]
+    },
+    "label": "capability",
+    "shown": "ev_0002, ev_0003 each record a command line with a value its claim names"
+  },
+  {
+    "name": "every source tied to no row is cited for an absence",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "unplaced": 1
+      },
+      "sources": [
+        "EV_0001"
+      ],
+      "absence_sources": [
+        "ev_0001"
+      ],
+      "unplaced_sources": [
+        "EV_0001"
+      ]
+    },
+    "label": "not observed",
+    "shown": ""
+  },
+  {
+    "name": "an artefact beside one cited for an absence",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 1,
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002"
+      ],
+      "absence_sources": [
+        "ev_0002"
+      ],
+      "unplaced_sources": [
+        "ev_0002"
+      ]
+    },
+    "label": "capability, not observed",
+    "shown": ""
+  },
+  {
+    "name": "the source cited for an absence is an artefact, not the one tied to no row",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 2,
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002",
+        "ev_0003"
+      ],
+      "absence_sources": [
+        "ev_0001"
+      ],
+      "unplaced_sources": [
+        "ev_0003"
+      ]
+    },
+    "label": "capability",
+    "shown": ""
+  },
+  {
+    "name": "stored before they were named, one source not cited for an absence",
+    "row": {
+      "support": "capability",
+      "source_kinds": {
+        "artefact": 1,
+        "unplaced": 1
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002"
+      ],
+      "absence_sources": [
+        "ev_0002"
+      ]
+    },
+    "label": "capability",
+    "shown": ""
+  },
+  {
+    "name": "stored before they were named, every source cited for an absence",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "unplaced": 2
+      },
+      "sources": [
+        "ev_0001",
+        "ev_0002"
+      ],
+      "absence_sources": [
+        "ev_0001",
+        "ev_0002"
+      ]
+    },
+    "label": "not observed",
+    "shown": ""
+  },
+  {
+    "name": "stored with the count alone",
+    "row": {
+      "support": "unobserved",
+      "source_kinds": {
+        "unplaced": 1
+      }
+    },
+    "label": "support not settled",
+    "shown": ""
+  }
+]

@@ -1,9 +1,9 @@
-"""A cited search of the sample's processes is named where its rows show the act.
+"""A cited search of the sample's processes is named where a command line holds the claim's value.
 
-A source that gives no evidence root is not counted, and the note beside the technique
-said only that. The search may still hold the very command the claim states, in a row the
-platform marked as of the sample's process tree: the note names the entry, and the count,
-the support and the corroboration stay as they were.
+A source that gives no evidence root is not counted. The search may still hold a value the
+claim names, in the command line of a process the sample started: the note names the entry
+and says that much, never that the act was observed, and the count, the support and the
+corroboration stay as they were.
 """
 
 from __future__ import annotations
@@ -16,8 +16,10 @@ import pytest
 
 from malspark.analysis.corroboration import corroborated, corroboration_row
 from malspark.pipeline.evidence_summary import _source_facts
-from malspark.pipeline.validation import corroboration
+from malspark.pipeline.validation import corroboration, shown_not_counted
 from malspark.reporting.narrative_agent import support_note
+from malspark.reporting.navigator_layer import build_layer
+from malspark.reporting.renderers.stix_renderer import _support_by_pattern
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
@@ -36,8 +38,11 @@ def _entry(entry_id: str, items: list[dict[str, Any]]) -> LedgerEntry:
     )
 
 
-def _item(item: str, command: str, name: str = "tool.exe", in_tree: bool = True) -> dict[str, Any]:
-    fields = {"pid": item.rpartition(":")[2], "name": name, "command_line": command}
+def _item(
+    item: str, command: str, name: str = "tool.exe", in_tree: bool = True, parent: str = "90"
+) -> dict[str, Any]:
+    pid = item.rpartition(":")[2]
+    fields: dict[str, Any] = {"pid": pid, "ppid": parent, "name": name, "command_line": command}
     if in_tree:
         fields["sample_process_tree"] = True
     return {"id": item, "kind": "processes", "fields": fields}
@@ -57,7 +62,9 @@ def _row(claim: str, items: list[dict[str, Any]]) -> dict[str, Any]:
     return corroboration({"dynamic": isr}, [_entry("ev_0001", items)])["T1070"]
 
 
-SHOWN = [_item("d2/proc:97", COMMAND), _item("d2/proc:98", "tool.exe clear Other")]
+# The submitted file as it was launched: the platform wrote its arguments.
+LAUNCH = _item("d2/proc:90", "sample.exe --pass x1y2", name="sample.exe", parent="80")
+SHOWN = [LAUNCH, _item("d2/proc:97", COMMAND), _item("d2/proc:98", "tool.exe clear Other")]
 
 
 def test_the_entry_is_named_and_nothing_is_counted_for_it() -> None:
@@ -68,14 +75,15 @@ def test_the_entry_is_named_and_nothing_is_counted_for_it() -> None:
     assert not corroborated(row)
     note = support_note(SimpleNamespace(**row))
     assert note == (
-        "published as observed in ev_0001: 1 source: 1 citation not tied to a row of the "
-        "record; not counted as a separate source"
+        "published with its support not settled: 1 source: 1 citation not tied to a row of the "
+        "record; ev_0001 records a command line with a value its claim names, not counted as a "
+        "separate source"
     )
-    assert "observed in ev_0001: 1 source" in _source_facts(row)
+    assert note.removeprefix("published with its ") in _source_facts(row)
 
 
 def test_a_later_detonation_s_item_says_why_it_gives_no_root() -> None:
-    row = _row(f"The sample clears a journal with `{COMMAND}`.", SHOWN[:1])
+    row = _row(f"The sample clears a journal with `{COMMAND}`.", SHOWN[1:2])
     assert row["roots_not_read"] == [
         "ev_0001: no: d2/proc:97 is an item of a further detonation, whose rows are given no root"
     ]
@@ -85,7 +93,11 @@ def test_a_later_detonation_s_item_says_why_it_gives_no_root() -> None:
     ("claim", "items"),
     [
         # The rows are of a process that is not the sample's.
-        (f"It runs `{COMMAND}`.", [_item("d2/proc:97", COMMAND, in_tree=False)]),
+        (f"It runs `{COMMAND}`.", [LAUNCH, _item("d2/proc:97", COMMAND, in_tree=False)]),
+        # The sample's own launch, whose arguments are the platform's.
+        ("The sample checks its key with `sample.exe --pass x1y2`.", SHOWN),
+        # A process whose parent is not listed as of the sample's tree.
+        (f"It runs `{COMMAND}`.", [_item("d2/proc:97", COMMAND)]),
         # The statement denies the command.
         (f"No process ran `{COMMAND}`.", SHOWN),
         # It names what no row holds.
@@ -93,13 +105,42 @@ def test_a_later_detonation_s_item_says_why_it_gives_no_root() -> None:
         # It names the process alone, which every row of it holds.
         (
             r"The process C:\Temp\Alpha.exe cleared a journal.",
-            [_item("d2/proc:97", r"C:\Temp\Alpha.exe /q", name=r"C:\Temp\Alpha.exe")],
+            [LAUNCH, _item("d2/proc:97", r"C:\Temp\Alpha.exe /q", name=r"C:\Temp\Alpha.exe")],
         ),
     ],
 )
-def test_an_entry_that_shows_no_such_act_is_not_named(
+def test_an_entry_that_holds_no_such_value_is_not_named(
     claim: str, items: list[dict[str, Any]]
 ) -> None:
     row = _row(claim, items)
     assert "shown_in" not in row
     assert "observed" not in support_note(SimpleNamespace(**row))
+
+
+def test_a_value_the_sample_passes_on_from_its_launch_is_the_platform_s() -> None:
+    items = [LAUNCH, _item("d2/proc:97", "sample.exe --pass x1y2 --all", name="sample.exe")]
+    entry = _entry("ev_0001", items)
+    claim = "It starts itself again with `--pass x1y2`."
+    isr = SimpleNamespace(
+        claims=[SimpleNamespace(claim=claim, evidence_ref="[ev_0001]", technique_id="T1070")]
+    )
+    held, tree = ["ev_0001"], {("", "", "90")}
+    assert shown_not_counted("T1070", held, {"dynamic": isr}, {"ev_0001": entry}, tree) == held
+    entry.structured["launched_with"] = "--pass x1y2"
+    assert shown_not_counted("T1070", held, {"dynamic": isr}, {"ev_0001": entry}, tree) == []
+
+
+def test_a_command_line_with_the_claim_s_path_is_no_observation_of_the_act() -> None:
+    path = r"C:\Temp\note.txt"
+    items = [LAUNCH, _item("d2/proc:97", f"notepad.exe {path}", name="notepad.exe")]
+    row = _row(f"The binary contains a routine that would write `{path}`.", items)
+    mapping = SimpleNamespace(**row)
+    note = support_note(mapping)
+    assert "ev_0001 records a command line with a value its claim names" in note
+    assert "observed" not in note
+    report = SimpleNamespace(ttp_mappings=[SimpleNamespace(technique_id="T1070", **row)])
+    [(_support, stix)] = _support_by_pattern(report).values()
+    [technique] = build_layer({"ttp_mappings": [{"technique_id": "T1070", **row}]})["techniques"]
+    said = {one["name"]: one["value"] for one in technique["metadata"]}
+    assert said["support"] == "support not settled"
+    assert said["support note"] == stix == note.removeprefix("published with its ")

@@ -1347,16 +1347,19 @@ def later_sections(container: Any) -> dict[str, Any]:
 def revised_after(container: Any) -> dict[str, frozenset[str]]:
     """Each further detonation the debate carried out, with the agents given a turn to read it.
 
-    Every analyst's own turn was over by then, so an answer in force no such
-    turn and no later round wrote again is older than the detonation. One
+    A turn given for the detonation, or an analyst's own turn that began after
+    it (a second analysis step). Any other analyst's own turn was over by
+    then, so its answer in force that no later round wrote again is older. One
     carried out on entry of an analysis step is left out: which claims
     were written before it is not known here.
     """
     debate = {step.name for step in steps_of(container) if step.negotiation}
     turns = getattr(container, "further_turns", None) or ()
+    seen = getattr(container, "detonations_seen", None) or {}
     return {
         record.name: frozenset(
-            str(turn.get("agent")) for turn in turns if record.name in turn.get("detonations", ())
+            [str(t.get("agent")) for t in turns if record.name in t.get("detonations", ())]
+            + [agent for agent, names in seen.items() if record.name in names]
         )
         for record in getattr(container, "detonations", None) or ()
         if record.ordinal > 1 and record.reported and record.step in debate

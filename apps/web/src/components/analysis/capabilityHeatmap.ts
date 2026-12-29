@@ -98,9 +98,12 @@ export interface Technique {
   /** "capability" or "unobserved" when no source of the technique is a
    *  sandbox observation, a code listing or a rule match; "" otherwise. */
   support: string;
-  /** Whether a source of it was tied to no row of the record, so what it shows
-   *  is not known here. */
+  /** Whether what a source of it shows is not known here (`supportUnsettled`). */
+  unsettled?: boolean;
+  /** Whether a source of it was tied to no row of the record. */
   unplaced?: boolean;
+  /** The entries with a command line that holds a value its claim names. */
+  shownIn?: string[];
   /** How many ledger entries and sandbox items it cites, each once. */
   sourceCount: number;
   /** How many of them are independent (`independent_sources`), or `null` on a
@@ -131,11 +134,59 @@ export function sourceWords(technique: Technique): string {
     : `${cited}, ${technique.independentCount} independent`;
 }
 
-/** The badge words for a technique no source of which is behaviour, or "". */
-export function supportLabel(technique: Technique): string {
-  if (technique.support === "capability") return "capability, not observed";
-  if (technique.support === "unobserved") return technique.unplaced ? "support not settled" : "not observed";
+/** What a technique's row or matrix cell records of its sources. */
+export interface SupportFields {
+  support?: string;
+  source_kinds?: Record<string, number>;
+  sources?: string[];
+  absence_sources?: string[];
+  unplaced_sources?: string[];
+  shown_in?: string[];
+}
+
+/** The words `supportWords` answers with. */
+export type SupportWords = "" | "capability" | "capability, not observed" | "support not settled" | "not observed";
+
+/**
+ * Whether what a source of the row shows is not known: one tied to no row of
+ * the record that is not itself cited for an absence. A row stored before
+ * those sources were named is settled where every source is cited for an
+ * absence. The report reads it so too (`corroboration.support_unsettled`), on
+ * the cases of `support_label_cases.json`.
+ */
+export function supportUnsettled(row: SupportFields | null | undefined): boolean {
+  if (!((row?.source_kinds?.unplaced ?? 0) > 0)) return false;
+  const denied = new Set((row?.absence_sources ?? []).map((source) => source.toLowerCase()));
+  const held = row?.unplaced_sources?.length ? row.unplaced_sources : (row?.sources ?? []);
+  return held.length === 0 || held.some((source) => !denied.has(source.toLowerCase()));
+}
+
+/** The report's words for such a support (`corroboration.support_label`), or "". */
+export function supportWords(support: string | undefined, unsettled: boolean): SupportWords {
+  if (support === "capability") return unsettled ? "capability" : "capability, not observed";
+  if (support === "unobserved") return unsettled ? "support not settled" : "not observed";
   return "";
+}
+
+/** What was matched in those entries, in the report's words (`corroboration.shown_words`), or "". */
+export function shownWords(shown: readonly string[] | undefined): string {
+  if (!shown?.length) return "";
+  const each = shown.length > 1 ? "each record" : "records";
+  return `${shown.join(", ")} ${each} a command line with a value its claim names`;
+}
+
+/** The badge words for a technique no source of which is behaviour, or "". */
+export function supportLabel(technique: Technique): SupportWords {
+  return supportWords(technique.support, technique.unsettled ?? false);
+}
+
+/** What stands behind such a technique, for its badge's description. */
+export function supportNote(technique: Technique): string {
+  const shown = shownWords(technique.shownIn);
+  if (shown) return `${shown}, not counted as a separate source`;
+  return technique.unplaced
+    ? "what a source tied to no row of the record shows is not counted"
+    : "none of them a sandbox observation, a code listing or a rule match";
 }
 
 /**
@@ -215,7 +266,10 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
       : [];
     const corroborated = typeof t.is_corroborated === "boolean" ? t.is_corroborated : null;
     const support = String(t.support ?? "");
-    const unplaced = Number((t.source_kinds as Record<string, unknown> | undefined)?.unplaced ?? 0) > 0;
+    const fields = item as SupportFields;
+    const unplaced = (fields.source_kinds?.unplaced ?? 0) > 0;
+    const unsettled = supportUnsettled(fields);
+    const shownIn = fields.shown_in ?? [];
     const sourceCount =
       Array.isArray(t.contributing_layers) && Array.isArray(t.sources) ? t.sources.length : 0;
     const independentCount =
@@ -265,7 +319,9 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
       existing.corroborated =
         existing.corroborated === null ? corroborated : existing.corroborated && corroborated !== false;
       existing.support = existing.support || support;
+      existing.unsettled = existing.unsettled || unsettled;
       existing.unplaced = existing.unplaced || unplaced;
+      if (shownIn.length) existing.shownIn = [...new Set([...(existing.shownIn ?? []), ...shownIn])];
       existing.sourceCount = Math.max(existing.sourceCount, sourceCount);
       existing.independentCount =
         existing.independentCount === null
@@ -283,7 +339,9 @@ export function parseTechniques(raw: unknown[]): Tactic[] {
         note,
         corroborated,
         support,
+        ...(unsettled ? { unsettled } : {}),
         ...(unplaced ? { unplaced } : {}),
+        ...(shownIn.length ? { shownIn } : {}),
         sourceCount,
         independentCount,
       });

@@ -50,8 +50,11 @@ def corroboration_row(row: Mapping[str, Any] | Sequence[str] | None) -> dict[str
             )
         if row.get("absence_sources"):
             out["absence_sources"] = [str(x) for x in row["absence_sources"]]
-        # The entries among them that give no root and whose rows of the sample's own
-        # processes hold what a statement says (``validation.shown_not_counted``).
+        # The sources placed nowhere, and the entries among them whose rows of the
+        # processes the sample started hold a value a statement names
+        # (``validation.shown_not_counted``).
+        if row.get("unplaced_sources"):
+            out["unplaced_sources"] = [str(x) for x in row["unplaced_sources"]]
         if row.get("shown_in"):
             out["shown_in"] = [str(x) for x in row["shown_in"]]
         if isinstance(row.get("source_kinds"), Mapping):
@@ -239,7 +242,16 @@ _KIND_WORDS: dict[str, tuple[str, str]] = {
 _KIND_ORDER = ("artefact", "report", "unplaced")
 NO_BEHAVIOUR_SOURCE = "no sandbox observation, code listing or rule match stands behind it"
 UNPLACED_NOT_COUNTED = "what such a citation shows is not counted"
-SHOWN_NOT_COUNTED = "not counted as a separate source"
+
+
+def shown_words(shown: Sequence[str]) -> str:
+    """What was matched in the entries of ``validation.shown_not_counted``, and no more.
+
+    ``ev_0068 records a command line with a value its claim names``: that is no
+    word on whether the act was observed.
+    """
+    each = "each record" if len(shown) > 1 else "records"
+    return f"{', '.join(shown)} {each} a command line with a value its claim names"
 
 
 def behind_it(kinds: Mapping[str, int] | None, shown: Sequence[str] = ()) -> str:
@@ -249,39 +261,53 @@ def behind_it(kinds: Mapping[str, int] | None, shown: Sequence[str] = ()) -> str
     ``unplaced`` when the statement's root could not be read, when it is cited
     for an absence, or when a rule entry's rows do not name the technique: with
     any, the clause says that what such a citation shows is not counted, which
-    holds for all three. Where one of them is ``shown`` to hold the act
-    (:func:`support_label`), it says that it is no separate source.
+    holds for all three. Where the rows of one hold a value the statement
+    names, the clause says that and that it is no separate source
+    (:func:`shown_words`).
     """
     if shown:
-        return SHOWN_NOT_COUNTED
+        return f"{shown_words(shown)}, not counted as a separate source"
     if int((kinds or {}).get("unplaced") or 0) <= 0:
         return NO_BEHAVIOUR_SOURCE
     return UNPLACED_NOT_COUNTED
 
 
+def support_unsettled(row: Any) -> bool:
+    """Whether what a source of a technique row shows is not known here.
+
+    So for a source placed nowhere (``unplaced_sources``) that is not itself
+    cited for an absence. A row stored before those were named only counts
+    them: it is settled where every source is cited for an absence.
+    """
+
+    def _field(name: str) -> Any:
+        return row.get(name) if isinstance(row, Mapping) else getattr(row, name, None)
+
+    if int((_field("source_kinds") or {}).get("unplaced") or 0) <= 0:
+        return False
+    denied = {str(source).lower() for source in _field("absence_sources") or ()}
+    held = _field("unplaced_sources") or _field("sources") or ()
+    return not held or any(str(source).lower() not in denied for source in held)
+
+
 def support_label(
-    support: str,
-    kinds: Mapping[str, int] | None = None,
-    denied: int = 0,
-    shown: Sequence[str] = (),
+    support: str, kinds: Mapping[str, int] | None = None, unsettled: bool | None = None
 ) -> str:
     """The words a published technique's support is named by: ``capability, not observed``.
 
-    "Not observed" is said only where every source was placed, or cited for an
-    absence (``denied`` of them): what a citation placed nowhere (``unplaced``
-    in ``kinds``) shows is not known here, so the support is then "not
-    settled", and a capability is only that. ``shown`` are the entries placed
-    nowhere whose rows of the sample's own processes hold what a statement
-    says (``validation.shown_not_counted``): there it was observed.
+    "Not observed" is said only where every source was placed or cited for an
+    absence. Otherwise (``unsettled``, :func:`support_unsettled`; without it, any
+    source of ``kinds`` placed nowhere) the support is "not settled", and a
+    capability is only that. The console reads a row the same way
+    (``supportStanding``), on the cases of ``support_label_cases.json``.
     """
     if support not in NOT_OBSERVED_SUPPORTS:
         return ""
-    if shown:
-        return f"observed in {', '.join(shown)}"
-    settled = int((kinds or {}).get("unplaced") or 0) <= denied
+    if unsettled is None:
+        unsettled = int((kinds or {}).get("unplaced") or 0) > 0
     if support == "capability":
-        return "capability, not observed" if settled else "capability"
-    return "not observed" if settled else "support not settled"
+        return "capability" if unsettled else "capability, not observed"
+    return "support not settled" if unsettled else "not observed"
 
 
 def sources_phrase(kinds: Mapping[str, int] | None, total: int, absent: int = 0) -> str:
@@ -311,7 +337,7 @@ def support_sentence(
     total: int,
     absent: int = 0,
     *,
-    denied: int = 0,
+    unsettled: bool | None = None,
     shown: Sequence[str] = (),
 ) -> str:
     """One sentence on a technique no source of which is behaviour, or ``""``.
@@ -322,10 +348,9 @@ def support_sentence(
     not counted (:func:`behind_it`): the facts the judge, the report models,
     the ATT&CK table and the export are told alike.
     ``absent``: how many of the total are cited only to state an absence, said
-    beside the total (:func:`sources_phrase`); ``denied`` is the same number
-    where the sentence does not say it.
+    beside the total (:func:`sources_phrase`).
     """
-    label = support_label(support, kinds, max(absent, denied), shown)
+    label = support_label(support, kinds, unsettled)
     if not label:
         return ""
     return f"{label}: {sources_phrase(kinds, total, absent)}; {behind_it(kinds, shown)}"

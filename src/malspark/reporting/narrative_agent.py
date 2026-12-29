@@ -424,20 +424,16 @@ def support_note(mapping: Any) -> str:
     observed``, or, with a source placed nowhere, ``with its support not settled:
     …; what such a citation shows is not counted``), from
     ``corroboration.support_sentence``; ``""`` for any other. An entry whose rows of the
-    sample's own processes hold what a statement says is named: the act was recorded there,
-    and the count alone would tell a writer it was not.
+    processes the sample started hold a value a statement names is named with that.
     """
-    from malspark.analysis.corroboration import support_sentence
-    from malspark.reporting.technique_evidence import technique_absence_ids
-
-    shown = [str(entry) for entry in getattr(mapping, "shown_in", None) or []]
+    from malspark.analysis.corroboration import support_sentence, support_unsettled
 
     sentence = support_sentence(
         str(getattr(mapping, "support", "") or ""),
         getattr(mapping, "source_kinds", None),
         len(getattr(mapping, "sources", None) or []),
-        denied=len(technique_absence_ids(mapping)),
-        shown=shown,
+        unsettled=support_unsettled(mapping),
+        shown=[str(entry) for entry in getattr(mapping, "shown_in", None) or []],
     )
     if not sentence:
         return ""
