@@ -101,7 +101,7 @@ def test_the_inventory_counts_it_apart_and_leaves_its_question_open() -> None:
 
     assert (inventory.listed, inventory.listed_in_part) == (2, 1)
     (row,) = _code_row(inventory)
-    assert "2 routines have listed code (1 of them only in part)" in row.text
+    assert "1 routine has listed code, 1 more is not listed whole" in row.text
 
 
 def test_an_inventory_with_none_in_part_is_stored_as_before() -> None:
@@ -110,7 +110,7 @@ def test_an_inventory_with_none_in_part_is_stored_as_before() -> None:
     inventory = build_inventory(report, [_single("ev_0001", FIRST, 3)])
 
     assert "listed_in_part" not in inventory.model_dump()
-    assert "only in part" not in _code_row(inventory)[0].text
+    assert "not listed whole" not in _code_row(inventory)[0].text
 
 
 def test_the_clause_says_how_much_of_the_code_is_kept() -> None:

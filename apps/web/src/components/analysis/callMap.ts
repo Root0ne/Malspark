@@ -142,7 +142,7 @@ export function readCounts(functions: readonly CallMapFunction[]): Record<Return
  * (`limitation_inventory._code_row`): how many routines the listed ones call
  * have no listed code, and the first of them on the start path; where the file's
  * own table states the program's own functions, how many of those have none
- * and how many are listed in part only instead. `null` where there is none.
+ * and how many are not listed whole instead. `null` where there is none.
  */
 export function unreadCodeText(inventory: LimitationInventory | null | undefined): string | null {
   const none = inventory?.own_unread ?? 0;
@@ -152,7 +152,7 @@ export function unreadCodeText(inventory: LimitationInventory | null | undefined
   if (!own && !unread) return null;
   const count = (value: number) => value.toLocaleString("en-US");
   const have = (own || unread) === 1 ? "has" : "have";
-  const partly = `${inPart === 1 ? "is" : "are"} listed in part only`;
+  const partly = `${inPart === 1 ? "is" : "are"} not listed whole`;
   const said = own
     ? `${count(own)} of the ${count(inventory?.own_stated ?? own)} functions of the program's own code ${none ? `${have} no listed code` : partly}`
     : `${count(unread)} ${unread === 1 ? "routine" : "routines"} the listed code calls ${have} no listed code`;

@@ -1165,12 +1165,64 @@ def _joined_strings(document: Any) -> str:
     return "\n".join(out)
 
 
-def rows_as_lines(document: Any) -> str:
-    """The texts of a JSON document, one per line, the texts and numbers of one row on one line.
+# A field that says a call failed, and the ones a row shows its code or an instruction in.
+_ERROR_KEY_RE = re.compile(
+    r"(?:\w+_)?err(?:or)?s?(?:_?(?:message|msg|text|code|reason|detail)s?)?", re.IGNORECASE
+)
+_SHOWN_KEY_RE = re.compile(
+    _CODE_KEY_RE.pattern + r"|instr|insn|mnem|text|line|body|content|result|out", re.IGNORECASE
+)
+
+
+# The counts a document gives of what it returns and of what there is.
+_RETURNED_KEY_RE = re.compile(r"(?:\w+_)?(?:returned|shown|displayed)(?:_\w+)?", re.IGNORECASE)
+_TOTAL_KEY_RE = re.compile(r"(?:\w+_)?total(?:_\w+)?", re.IGNORECASE)
+
+
+def _holds_something(value: Any) -> bool:
+    return bool(value.strip() if isinstance(value, str) else value)
+
+
+def _states_an_error(held: Mapping[str, Any]) -> bool:
+    return any(
+        _holds_something(value) and _ERROR_KEY_RE.fullmatch(str(key)) for key, value in held.items()
+    )
+
+
+def _shows_none(held: Mapping[str, Any]) -> bool:
+    """Whether an object's own fields say it shows no code: an error and no code beside it, or
+    a field for its code with nothing in it and none in any other."""
+    fields = {str(k): v for k, v in held.items() if not _ERROR_KEY_RE.fullmatch(str(k))}
+    shown = [v for key, v in fields.items() if _SHOWN_KEY_RE.search(key) and isinstance(v, str)]
+    if _states_an_error(held):
+        # A word there (a server's name, a state) is no code beside the error.
+        return not any(re.search(r"\S\s+\S", value) for value in shown)
+    code = [v for k, v in fields.items() if _CODE_KEY_RE.search(k) and not isinstance(v, int)]
+    return any(not _holds_something(v) for v in code) and not any(map(_holds_something, shown))
+
+
+def _returns_less(document: Mapping[str, Any]) -> bool:
+    """Whether a document's own counts say it returns less than there is."""
+    counts = [
+        (str(key), value)
+        for held in (document, *(v for v in document.values() if isinstance(v, Mapping)))
+        for key, value in held.items()
+        if isinstance(value, int) and not isinstance(value, bool)
+    ]
+    returned = [value for key, value in counts if _RETURNED_KEY_RE.fullmatch(key)]
+    total = [value for key, value in counts if _TOTAL_KEY_RE.fullmatch(key)]
+    return bool(returned and total) and min(returned) < max(total)
+
+
+def rows_as_lines(document: Any) -> tuple[str, bool]:
+    """The texts of a JSON document, one per line, the texts and numbers of one row on one line,
+    and whether it says itself that they are not all: an error beside them, or its counts.
 
     A row is an object or a list in a list that holds no further object and no text of several
     lines; its cells stand in its order. A number is written as an address where its key says
     it is one (:func:`named_as_address`); another long number is marked, so none is read as one.
+    An object that shows no code (:func:`_shows_none`) gives no line; a document of such objects
+    and single values alone gives ``""``.
     """
 
     def cell(key: str, value: Any) -> str:
@@ -1192,18 +1244,35 @@ def rows_as_lines(document: Any) -> str:
         return " ".join(filter(None, cells))
 
     out: list[str] = []
+    rows = none = False
+    less = isinstance(document, Mapping) and _returns_less(document)
     stack: list[tuple[str, Any, bool]] = [("", document, False)]
     while stack:
         key, value, listed = stack.pop()
+        if isinstance(value, Mapping):
+            if _shows_none(value):
+                none = True
+                inner = [
+                    (str(k), v, False)
+                    for k, v in value.items()
+                    if v and isinstance(v, (Mapping, list)) and not _ERROR_KEY_RE.fullmatch(str(k))
+                ]
+                less = less or (bool(inner) and _states_an_error(value))
+                stack.extend(reversed(inner))
+                continue
+            less = less or _states_an_error(value)
         if not isinstance(value, (Mapping, list)):
-            out.append(cell(key, value))
+            said = cell(key, value)
+            rows = rows or bool(said) and (listed or "\n" in said)
+            out.append(said)
         elif listed and (line := row(value)) is not None:
+            rows = rows or bool(line)
             out.append(line)
         elif isinstance(value, Mapping):
             stack.extend(reversed([(str(k), v, False) for k, v in value.items()]))
         else:
             stack.extend(reversed([(key, v, True) for v in value]))
-    return "\n".join(filter(None, out))
+    return ("" if none and not rows else "\n".join(filter(None, out))), less
 
 
 def code_text(answer: Any, path: str = "", rows: str = "") -> str:

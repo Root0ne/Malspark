@@ -5827,7 +5827,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         f"running. {own.total:,} function{'' if own.total == 1 else 's'} of the program's own "
         "code"
         + (f", {own.listed:,} listed by an agent" if asked else "")
-        + (f", {own.listed_in_part:,} in part" if own.listed_in_part else "")
+        + (f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else "")
         + ". Calls counts the different functions and names a function calls, and is a dash "
         "where the index states none"
         + (
@@ -5852,7 +5852,9 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         ]
         if asked:
             ids = _ids(ctx.value(i) for i in row.listed_in or ())
-            cells.append(ids + (" (in part)" if row.in_part else "") or "not listed by any agent")
+            cells.append(
+                ids + (" (not listed whole)" if row.in_part else "") or "not listed by any agent"
+            )
         lines.append(_row(*cells))
     left = own.total - len(own.rows)
     if left > 0:

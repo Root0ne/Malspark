@@ -1236,28 +1236,25 @@ turn, each once, and what the analyst answers stands.
     index states for them, texts among them, compared by power of two, then
     by size, then by address. A function around a routine read that the table
     names as not the program's (the runtime's, a library's) is left out and
-    counted; one it does not name follows the program's own. A function is *listed* when
-    the answer the ledger keeps shows its code to the end: a call that reads
-    whole functions, at an address in it or by its name, with nothing in the call
-    or the answer against it; or pages, or instructions, that run together from
-    its start to its end. It is *listed in part* when only some of its code is
-    shown: a listing the platform cut, a page that ends inside it, a body opened
-    and not closed, a number of instructions or bytes that covers less than the
-    index states or of a function whose size it does not state, a listing that
-    starts inside it, one whose last line says that more follows, one with too few
-    lines for the stated size, one in a form the reading does not know. An answer
-    that says itself that it shows no code (a status, an error, bytes that are no
-    instruction), an empty one and a listing of a function that calls it list
-    nothing of it. A line's address is read wherever it stands before the
-    instruction (in brackets, behind an index column, a bar or jump marks), and a
-    row of a JSON answer is one line. The question, its answered row, the run state, the limitations
-    and the console say the same of each. Where the index states no such
+    counted; one it does not name follows the program's own. A function is *listed
+    whole* only where the answers the ledger keeps prove it: the addresses of a
+    disassembly run from its start to its last byte by the size the index states,
+    without a gap but what aligns code (for a function without a stated size, to an
+    instruction nothing runs on from); or a decompiled text starts at its first line, closes every
+    body it opens and carries no mark of a cut (in a language without braces: two
+    lines of code under the signature, and fewer lines than the call allowed); or
+    its pages run on from each other to such an end. It is *not listed* where
+    nothing asked for it, or the entry failed, is empty, holds an error or an empty
+    field for the code, or shows only data or bytes. Every other answer to a call
+    for it is *not listed whole*, with the entries to look at: a part, a page, a
+    form the reading does not know, an error in plain words. The question, its
+    answered row, the run state, the limitations and the console say the same of each. Where the index states no such
     functions and no call is known, the functions the index lists with an
     artefact or a size stand in, ranked the same way. In both lists what
     another analyst of the job was already asked about stands last, and the
     question says how many those are. The run state every agent reads and the
     report's limitations say how many of the program's own functions have no
-    listed code and how many are listed in part, and name the first, only while
+    listed code and how many are not listed whole, and name the first, only while
     some is not listed whole. The run state counts what the other analysts have
     listed up to now, from the same listings the question reads.
   - *Heads.* Where the index states no own functions, a routine called through

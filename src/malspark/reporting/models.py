@@ -1568,7 +1568,7 @@ class OwnFunctions(BaseModel):
     Read from the file, not observed (``reporting.program_functions``).
     ``total`` and ``tables_total`` count what ``entry`` states; ``listed`` how
     many of the functions an agent had listed to their end, ``None`` where not
-    asked, and ``listed_in_part`` how many in part only.
+    asked, and ``listed_in_part`` how many it asked for that no entry lists whole.
     """
 
     model_config = _STRICT_CONFIG
@@ -2044,7 +2044,7 @@ class LimitationInventory(BaseModel):
     unread_first: list[int] = Field(default_factory=list)
     # The functions the file's own table places in the program's own code, how many
     # of them no entry lists, and the first of those by what the index ties to them;
-    # and the same of those the entries list in part only.
+    # and the same of those the entries do not list whole.
     own_stated: int = Field(default=0, exclude_if=lambda value: not value)
     own_unread: int = Field(default=0, exclude_if=lambda value: not value)
     own_unread_first: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)

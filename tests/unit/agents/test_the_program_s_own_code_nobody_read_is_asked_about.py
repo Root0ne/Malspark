@@ -187,14 +187,14 @@ class TestTheList:
         assert _addresses(found)[:2] == [BIG, SMALL]
         assert {c.address: c.artefacts for c in found.ranked}[SMALL] == 92
 
-    def test_one_listed_in_part_is_said_so_and_never_not_listed(self) -> None:
+    def test_one_not_listed_whole_is_said_so_and_never_not_listed(self) -> None:
         found = _found(_decompile("ev_0003", MAIN), _shown("ev_0004", BIG, BIG + 0x40))
 
         assert _addresses(found) == [BIG, WIDE, SMALL, PLAIN]
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
         assert message.startswith("No listing of this run holds 3 of the 5 functions")
-        assert "program's own code; 1 more is listed in part. Ranked" in message
-        assert "0x402000 (20 artefact(s); 256 bytes; listed in part in [ev_0004])" in message
+        assert "program's own code; 1 more is not listed whole. Ranked" in message
+        assert "0x402000 (20 artefact(s); 256 bytes; not listed whole, see [ev_0004])" in message
 
     def test_with_only_parts_left_nothing_is_called_not_listed(self) -> None:
         read = [_decompile(f"ev_{n:04}", a) for n, a in enumerate(OWN, 3) if a != BIG]
@@ -285,7 +285,8 @@ class TestWhatAListingHolds:
         def asked(tool: str, output: str) -> LedgerEntry:
             return LedgerEntry(id="ev_0003", tool=tool, args={"address": written}, output=output)
 
-        assert self._listed(asked("disassemble_function", "push rbp\n" * 20)) == {BIG}
+        ended = _asm(BIG, *["mov eax, ebx"] * 63, "ret")
+        assert self._listed(asked("disassemble_function", ended)) == {BIG}
         assert self._listed(asked("decompile_function", "void x(void)\n{\n}\n")) == {BIG}
         assert self._in_part(asked("acme_disassembly", "push rbp")) == {BIG}
 
@@ -381,8 +382,9 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         assert page(self.PSEUDO, page_size=8) == "listed"
         assert page(self.PSEUDO, page_size=500, cursor="") == "listed"
         assert page("a = 1;\nb = 2;\n", max_lines=2) == "in part"
-        assert page("a = 1;\nb = 2;\n", max_lines=30) == "listed"
-        assert page("a = 1;\nb = 2;\n", cursor="abc") == "in part"
+        assert page("int f(int x)\n    a = 1\n    return a\n", max_lines=3) == "in part"
+        assert page("int f(int x)\n    a = 1\n    return a\n", max_lines=30) == "listed"
+        assert page(self.PSEUDO, cursor="abc") == "in part"
 
     def test_pages_that_run_on_from_each_other_to_the_end_are_the_whole_listing(self) -> None:
         lines = self.PSEUDO.splitlines(keepends=True)
@@ -428,23 +430,27 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         assert self._state(_answered("disassemble_function", ended, SMALL), at=SMALL) == "listed"
 
     @pytest.mark.parametrize(
-        "row",
+        ("row", "all_of_it"),
         [
-            lambda at: {"address": at, "opcode": "mov eax, ebx"},
-            lambda at: {"segment": ".text", "address": hex(at), "instruction": "mov eax, ebx"},
-            lambda at: {"instruction": "mov eax, ebx", "address": hex(at)},
-            lambda at: f"mov eax, ebx ; {at}",
+            (lambda at: {"address": at, "opcode": "mov eax, ebx"}, "listed"),
+            (
+                lambda at: {"segment": ".text", "address": hex(at), "instruction": "mov eax, ebx"},
+                "listed",
+            ),
+            # No address is read at the head of the line, so nothing proves the end.
+            (lambda at: {"instruction": "mov eax, ebx", "address": hex(at)}, "in part"),
+            (lambda at: f"mov eax, ebx ; {at}", "in part"),
         ],
     )
-    def test_too_few_lines_for_the_stated_size_are_a_part_with_or_without_addresses(
-        self, row: Any
+    def test_a_disassembly_is_whole_only_by_the_addresses_it_shows(
+        self, row: Any, all_of_it: str
     ) -> None:
         def listed(count: int) -> str:
             rows = json.dumps({"lines": [row(WIDE + 4 * n) for n in range(count)]})
             return self._state(_answered("acme_disassemble_function", rows, WIDE), at=WIDE)
 
         assert listed(16) == "in part"
-        assert listed(0x900 // 4) == "listed"
+        assert listed(0x900 // 4) == all_of_it
 
     @pytest.mark.parametrize(
         ("last", "state"),
@@ -465,8 +471,8 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         # No size is stated for the function, so nothing else tells.
         at = UNNAMED
         for tool, text in (
-            ("acme_disassemble_function", _asm(at, *["mov eax, ebx"] * 8)),
-            ("acme_decompile_function", "a = 1;\nb = 2;"),
+            ("acme_disassemble_function", _asm(at, *["mov eax, ebx"] * 8, "ret")),
+            ("acme_decompile_function", "int f(int x)\n    a = 1\n    return a"),
             ("acme_decompile_function", self.PSEUDO),
         ):
             assert self._state(_answered(tool, f"{text}\n{last}\n", at), at=at) == state
@@ -511,20 +517,197 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
     @pytest.mark.parametrize(
         "output",
         [
-            '{"success": true, "start_address": "00402000", "message": "Disassembled 24 byte(s)"}',
-            "<log>\n[ERROR] Cannot find function in 0x00402000\n</log>\n",
             "Failed to read 0x402000",
-            "0x402000: no function here",
-            "This call was made already, with the same answer; see ev_0007",
+            '{"success": true}',
+            '{"error": "function not found", "address": "0x402000"}',
+            '{"success": false, "address": "0x402000", "code": null}',
+            '{"results": [{"address": "0x402000", "name": "main", "code": null, "error": "x y"}]}',
+            '{"status": "ok", "count": 1, "results": [{"address": "0x402000", "error": "late"}]}',
+            '[{"address": "0x402000", "error": "timeout"}]',
+            '[{"address": "0x402000", "name": "main", "code": ""}]',
+            '{"0x402000": {"error": "timeout"}}',
         ],
     )
-    def test_an_answer_without_code_lists_nothing(self, output: str) -> None:
+    def test_an_answer_that_proves_it_shows_no_code_lists_nothing(self, output: str) -> None:
         for tool in ("disassemble", "disassemble_function", "decompile_function"):
             assert self._state(_answered(tool, output)) == "not"
         question = unread_callees_violation(
             _found(_decompile("ev_0009", MAIN), _answered("disassemble", output))
         )
         assert question is not None and "ev_0003" not in question.message
+
+    @pytest.mark.parametrize(
+        "output",
+        [
+            '{"success": true, "start_address": "00402000", "message": "Disassembled 24 byte(s)"}',
+            "<log>\n[ERROR] Cannot find function in 0x00402000\n</log>\n",
+            "0x402000: no function here",
+            "This call was made already, with the same answer; see ev_0007",
+            "decompilation failed",
+            "HTTP 500",
+            "status=error",
+            "429 Too Many Requests",
+            "rate limit exceeded; try again later;",
+            "Error in FUN_00403000 (bad)",
+            '[{"address": "0x402000", "name": "main", "size": 120}]',
+            "\n".join(f"{hex(BIG + n)}  Push ebx" for n in range(20)),
+            "0: iload_0\n1: iload_1\n2: iadd\n3: ireturn",
+            "IL_0000: ldarg.0\nIL_0001: ldarg.1\nIL_0005: ret",
+            "error_handler:\n  push ebx\n  ret",
+            "push rbp\n" * 400,
+        ],
+    )
+    def test_any_other_answer_is_not_listed_whole_whatever_it_says(self, output: str) -> None:
+        for tool in ("disassemble", "disassemble_function", "decompile_function"):
+            assert self._state(_answered(tool, output)) == "in part"
+            assert self._state(_answered(tool, output), at=WIDE) == "not"
+        question = unread_callees_violation(
+            _found(_decompile("ev_0009", MAIN), _answered("disassemble", output))
+        )
+        assert question is not None and "not listed whole, see [ev_0003]" in question.message
+
+    @pytest.mark.parametrize(
+        "page",
+        [
+            "  iVar1 = FUN_00403000(param_1);\n  if (iVar1) {\n    g();\n  }\n",
+            "  FUN_00403000(param_1);\n  if (a) {\n    g();\n  }\n",
+            "  return FUN_00403000(param_1);\n",
+            "00402000    int32_t rax = sub_403000(arg1)\n00402004    return rax\n",
+            "00402000    int32_t sub_403000(int32_t a)\n00402004        a = 1\n"
+            "00402008        return a\n",
+        ],
+    )
+    def test_a_call_in_a_body_is_not_the_function_listed(self, page: str) -> None:
+        for args in ({"offset": 40}, {}):
+            entry = _answered("decompile_function", page, **args)
+            assert self._state(entry, at=WIDE) == "not"
+            assert self._state(entry) != "not"
+        by_name = LedgerEntry(
+            id="ev_0003", tool="decompile_function", args={"name": "q", "offset": 40}, output=page
+        )
+        assert self._state(by_name, at=WIDE) == "not"
+
+    def test_pages_whose_first_line_is_a_call_make_the_whole_listing(self) -> None:
+        text = "void f(void)\n{\n  a = FUN_00403000(b);\n  FUN_00403000(a);\n  return;\n}\n"
+        lines = text.splitlines(keepends=True)
+        pages = [
+            _answered(
+                "decompile_function", "".join(lines[at : at + 2]), offset=at, limit=2
+            ).model_copy(update={"id": f"ev_{at + 3:04}"})
+            for at in (0, 2, 4)
+        ]
+
+        listed = functions_listed(program_map([_index()]), pages)
+
+        assert set(listed.whole) == {BIG} and not listed.in_part
+
+    @pytest.mark.parametrize(
+        ("first", "start"),
+        [
+            ("void FUN_00403000(int a,\n                  int b)\n", WIDE),
+            ("/* 0x3000 f */\nundefined8 * __fastcall\nFUN_00403000(void)\n\n", WIDE),
+            ("function fcn.00403000 () ", WIDE),
+            ("FUN_00403000(void)\n", BIG),
+            ("else if (FUN_00403000(x)) ", BIG),
+        ],
+    )
+    def test_the_start_is_read_from_a_signature_alone(self, first: str, start: int) -> None:
+        entry = _answered("decompile_function", first + "{\n  return;\n}\n")
+
+        assert self._state(entry, at=start) != "not"
+        assert self._state(entry, at=BIG if start == WIDE else WIDE) == "not"
+
+    def test_a_listing_with_a_gap_or_a_mark_of_a_cut_is_not_whole(self) -> None:
+        said = ["mov eax, ebx"] * 63 + ["ret"]
+        lines = _asm(BIG, *said).splitlines()
+
+        def shown(*text: str, at: int = BIG, **args: Any) -> str:
+            return self._state(
+                _answered("disassemble_function", "\n".join(text), at, **args), at=at
+            )
+
+        assert shown(*lines) == "listed"
+        assert shown(*lines[:10], *lines[-10:]) == "in part"
+        assert shown(*lines[:10], "... 40 lines omitted ...", *lines[-10:]) == "in part"
+        # What aligns the code behind a jump may be left out, behind any other line it is code.
+        aligned = [*lines[:4], f"{hex(BIG + 0x10)}  jmp 0x402024", *lines[8:]]
+        assert shown(*aligned) == "listed"
+        assert shown(*aligned[:4], f"{hex(BIG + 0x10)}  mov eax, ebx", *lines[8:]) == "in part"
+        assert shown(*aligned[:5], *lines[9:]) == "in part"
+        # Without a stated size nothing but the lines themselves tells.
+        unsized = _asm(UNNAMED, *said).splitlines()
+        assert shown(*unsized, at=UNNAMED) == "listed"
+        assert shown(*unsized[:-1], at=UNNAMED) == "in part"
+        assert shown(*unsized[:20], *unsized[30:], at=UNNAMED) == "in part"
+        assert shown(*unsized[:20], "...", *unsized[20:], at=UNNAMED) == "in part"
+        assert shown(*unsized, at=UNNAMED, limit=64) == "in part"
+        assert shown(*unsized[:-1], f"{hex(UNNAMED + 252)}  call 0x1", at=UNNAMED) == "in part"
+
+    @pytest.mark.parametrize(
+        ("change", "state"),
+        [
+            (lambda t: t.replace("  if", "[... 1200 characters truncated ...]\n  if"), "in part"),
+            (lambda t: t.replace("  if", "  // ...\n  if"), "in part"),
+            (lambda t: "Showing lines 1-40 of 120; next page: offset=40\n" + t, "in part"),
+            (lambda t: t + "Next page: offset=40\nTotal: 120 lines\n", "in part"),
+            (lambda t: json.dumps({"code": t, "total_lines": 120, "returned": 40}), "in part"),
+            (lambda t: json.dumps({"code": t, "total_lines": 8, "returned": 8}), "listed"),
+            (lambda t: json.dumps({"code": t, "error": "timed out in a callee"}), "in part"),
+            (lambda t: json.dumps({"code": t, "error": None}), "listed"),
+            (lambda t: json.dumps(t), "listed"),
+            # What the program itself says is no mark.
+            (lambda t: t.replace("  return;", '  g("next page: 3");  // 12 more lines'), "listed"),
+            (lambda t: t.replace("{\n  a", "{\n  /* truncated */\n  a", 1), "listed"),
+            (lambda t: t.replace("void f(void)", "int f(int next_page, ...)"), "listed"),
+        ],
+    )
+    def test_a_mark_of_a_cut_is_read_where_a_tool_writes_it(self, change: Any, state: str) -> None:
+        assert self._state(_answered("decompile_function", change(self.PSEUDO))) == state
+
+    def test_a_body_that_closes_what_it_did_not_open_is_no_whole_one(self) -> None:
+        for text in ("  }\n  if (a) {\n    g();\n", "if (a) {\n  g();\n}\n", "g(); }\n{ h();"):
+            assert self._state(_answered("decompile_function", text)) == "in part"
+        assert self._state(_answered("decompile_function", "int f(void) { return 1; }")) == "listed"
+
+    def test_a_language_without_braces_is_whole_with_its_signature_and_code(self) -> None:
+        led = (
+            "00402000    int32_t sub_402000(int32_t arg1)\n\n"
+            "00402004        int32_t rax = sub_403000(arg1)\n00402009        return rax\n"
+        )
+        assert self._state(_answered("decompile_function", led)) == "listed"
+        assert self._state(_answered("decompile_function", led[:100])) == "in part"
+        in_words = "int f(int x)\nThe rest timed out\nTry again\n"
+        assert self._state(_answered("decompile_function", in_words)) == "in part"
+
+    def test_a_batch_the_guardrail_shortened_is_read_member_by_member(self) -> None:
+        answer: dict[str, Any] = {hex(BIG): "Error: Function not found", hex(WIDE): self.PSEUDO}
+        answer |= {hex(MAIN): self.PSEUDO[:30], "truncated": True}
+        answer["shortened"] = {f"/{hex(MAIN)}": {"kept_chars": 30, "omitted_chars": 900}}
+        batch = LedgerEntry(
+            id="ev_0003",
+            tool="batch_decompile",
+            args={"functions": f"{hex(BIG)},{hex(WIDE)},{hex(MAIN)}"},
+            output=json.dumps(answer),
+            truncated=True,
+            chars_dropped=900,
+        )
+
+        assert [self._state(batch, at=at) for at in (BIG, WIDE, MAIN)] == [
+            "not",
+            "listed",
+            "in part",
+        ]
+
+    @pytest.mark.parametrize("opening", ["[", '{"a":', '{"0x402000":'])
+    def test_an_answer_nested_past_the_decoder_raises_nothing(self, opening: str) -> None:
+        for depth in (900, 10_000, 100_000):
+            entry = _answered("decompile_function", opening * depth)
+            assert self._state(entry) in ("in part", "not")
+            closed = opening * depth + "1" + {"[": "]"}.get(opening, "}") * depth
+            entry = _answered("decompile_function", closed)
+            assert self._state(entry) in ("in part", "not")
+            assert unread_callees_violation(_found(_decompile("ev_0009", MAIN), entry))
+            assert own_code_line(own_code_of_ledger([_index(), entry]))
 
     def test_an_answer_that_says_there_is_a_next_page_is_in_part(self) -> None:
         answer = {"code": self.PSEUDO, "truncated": True, "next_offset": 40}
@@ -572,8 +755,10 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             return own_code_line(own_code_of_ledger([*rows, entry])), row.text
 
         line, text = said(_answered("decompile_function", self.PSEUDO[:40]))
-        assert line.endswith("4 listed by an agent; listed in part: 0x402000")
-        assert text.startswith("Code read: 5 routines have listed code (1 of them only in part);")
+        assert line.endswith("4 listed by an agent; not listed whole: 0x402000")
+        assert text.startswith(
+            "Code read: 4 routines have listed code, 1 more is not listed whole; 1 of the 5"
+        )
         line, text = said(_answered("disassemble", _asm(BIG, *["invalid"] * 64)))
         assert line.endswith("4 listed by an agent; not listed: 0x402000")
         assert text.startswith("Code read: 4 routines have listed code; 1 of the 5 functions")
@@ -646,9 +831,9 @@ class TestAListingInAFormOfItsOwn:
             listed = functions_listed(program_map([_index()]), [entry])
             assert (listed.whole, listed.in_part) == ({}, {SMALL: ("ev_0004",)})
             message = unread_callees_violation(_found(entry)).message  # type: ignore[union-attr]
-            assert "listed in part in [ev_0004]" in message
+            assert "not listed whole, see [ev_0004]" in message
             line = own_code_line(own_code_of_ledger([_index(), entry]))
-            assert "listed in part: 0x404000; not listed: " in line
+            assert "not listed whole: 0x404000; not listed: " in line
 
     @pytest.mark.parametrize("form", [*ADDRESSED, *UNADDRESSED])
     def test_the_functions_it_calls_are_asked_about(self, form: str) -> None:
@@ -774,9 +959,11 @@ class TestTheQuestion:
         assert record["in_part_after"] == [hex(BIG)]
         assert record["own_functions"]["in_part_after"] == 1
         assert answered is not None
-        assert "read 0 of those listed (none), 1 are listed in part (0x402000)" in answered.message
+        assert (
+            "read 0 of those listed (none), 1 are not listed whole (0x402000)" in answered.message
+        )
         assert "left 3 unread by its own choice" in answered.message
-        assert "1 after it, and 1 more in part." in answered.message
+        assert "1 after it, and 1 more not listed whole." in answered.message
 
 
 class _Analyst(BaseAnalyst):
@@ -945,17 +1132,17 @@ class TestWhatTheRunSays:
         line, text = said(*self._ledger(MAIN, WIDE), _shown("ev_0009", BIG, BIG + 48))
         assert line == (
             "program's own functions: 5 stated by [ev_0002], 2 listed by an agent; "
-            "listed in part: 0x402000; not listed: 0x404000, 0x405000"
+            "not listed whole: 0x402000; not listed: 0x404000, 0x405000"
         )
         assert text == (
-            "Code read: 3 routines have listed code (1 of them only in part); 2 of the 5 functions "
-            "of the program's own code have none, first by what they hold: offsets 0x4000, "
-            "0x5000; 1 more is listed in part only."
+            "Code read: 2 routines have listed code, 1 more is not listed whole; 2 of the 5 "
+            "functions of the program's own code have none, first by what they hold: offsets "
+            "0x4000, 0x5000; 1 more is not listed whole."
         )
         line, text = said(*self._ledger(MAIN, WIDE, SMALL, PLAIN), _shown("ev_0009", BIG, BIG + 48))
-        assert line.endswith("4 listed by an agent; listed in part: 0x402000")
+        assert line.endswith("4 listed by an agent; not listed whole: 0x402000")
         assert text.endswith(
-            "1 of the 5 functions of the program's own code is listed in part only, first by "
+            "1 of the 5 functions of the program's own code is not listed whole, first by "
             "what they hold: offset 0x2000."
         )
 
@@ -1227,9 +1414,9 @@ class TestTheHeadsOfCodeNobodyReaches:
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
         assert message.startswith(
             "3 function(s) around the routines you read have code none of your listings holds "
-            "whole (1 of them listed in part): callees"
+            "whole (1 of them not listed whole, see the entries named): callees"
         )
-        assert "0x402000 (5 artefact(s); listed in part in [ev_0004]; called by" in message
+        assert "0x402000 (5 artefact(s); not listed whole, see [ev_0004]; called by" in message
 
     def test_the_row_says_which_were_read_in_part_or_by_another_since(self) -> None:
         own = [_decompile("ev_0003", MAIN)]
@@ -1317,6 +1504,16 @@ def test_the_cost_of_ranges_grows_with_what_they_show() -> None:
         "next ",
         "use ",
         "\n1 .a ",
+        ")",
+        "a) ",
+        "a\n",
+        "a<",
+        "... ",
+        "[... ",
+        "] ",
+        "void f(\n",
+        "}",
+        "{\n",
     ],
 )
 def test_a_hostile_listing_is_read_in_linear_time(piece: str) -> None:
