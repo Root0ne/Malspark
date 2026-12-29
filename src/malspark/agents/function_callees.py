@@ -479,9 +479,18 @@ def unread_callees(
     otherwise it is built here with no pack artefacts and no claims, which a
     read routine does not depend on. An offset and its virtual address are one
     routine when exactly one image base was read, and are spelled by the
-    virtual address.
+    virtual address. Where the pack's index states the program's own functions,
+    a routine its table names as another's (the runtime's, a library's) is not
+    one of them (``own_code.library_functions``).
     """
+    from malspark.agents.own_code import library_functions
+    from malspark.analysis.program_map import program_map
+    from malspark.pipeline.triage_pack import PIPELINE
+
     entries = list(entries)
+    library = library_functions(
+        program_map(e for e in entries if getattr(e, "agent", "") == PIPELINE)
+    )
     if found is None:
         found = build_function_map(entries, None, ())
     bases = tuple(found.image_bases)
@@ -503,6 +512,8 @@ def unread_callees(
             if _read_as(callee) is not None or same_function(caller, callee, bases):
                 continue
             key = one_spelling(callee, bases)
+            if key in library:
+                continue
             callers, read_in, stated_in = out.setdefault(key, ([], [], []))
             shown = one_spelling(caller_read, bases)
             if shown not in callers:

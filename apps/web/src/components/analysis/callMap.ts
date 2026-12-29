@@ -140,19 +140,24 @@ export function readCounts(functions: readonly CallMapFunction[]): Record<Return
 /**
  * The code the run did not read, in the words of the report's limitations
  * (`limitation_inventory._code_row`): how many routines the listed ones call
- * have no listed code, and the first of them on the start path. `null` where
- * there is none.
+ * have no listed code, and the first of them on the start path; where the file's
+ * own table states the program's own functions, how many of those have none
+ * instead. `null` where there is none.
  */
 export function unreadCodeText(inventory: LimitationInventory | null | undefined): string | null {
+  const own = inventory?.own_unread ?? 0;
   const unread = inventory?.unread ?? 0;
-  if (!unread) return null;
-  const first = inventory?.unread_first ?? [];
+  if (!own && !unread) return null;
+  const count = (value: number) => value.toLocaleString("en-US");
+  const have = (own || unread) === 1 ? "has" : "have";
+  const said = own
+    ? `${count(own)} of the ${count(inventory?.own_stated ?? own)} functions of the program's own code ${have} no listed code`
+    : `${count(unread)} ${unread === 1 ? "routine" : "routines"} the listed code calls ${have} no listed code`;
+  const first = (own ? inventory?.own_unread_first : inventory?.unread_first) ?? [];
   const bases = inventory?.image_bases ?? [];
-  const count = `${unread.toLocaleString("en-US")} ${unread === 1 ? "routine" : "routines"}`;
-  const said = `${count} the listed code calls ${unread === 1 ? "has" : "have"} no listed code`;
   if (first.length === 0) return `${said}.`;
   const offsets = bases.length === 1 && first.every((at) => at >= bases[0]);
   const hexes = first.map((at) => `0x${(offsets ? at - bases[0] : at).toString(16)}`).join(", ");
   const spelled = offsets ? `${first.length === 1 ? "offset" : "offsets"} ${hexes}` : hexes;
-  return `${said}, first on the start path: ${spelled}.`;
+  return `${said}, ${own ? "first by what they hold" : "first on the start path"}: ${spelled}.`;
 }

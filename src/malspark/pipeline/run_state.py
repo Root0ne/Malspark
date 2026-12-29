@@ -30,6 +30,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from malspark.agents.own_code import own_code_line, own_code_of_ledger
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
 from malspark.pipeline.triage_pack import (
@@ -346,6 +347,11 @@ def _lines(
                 read_again="" if _index_rows_held(index) else index_read_again(rows, pack, index),
             )
         )
+    # What was read of the program's own code, where the index states it and a
+    # part is unread: who decides on the code reads what no listing holds.
+    unread_code = own_code_line(own_code_of_ledger(rows, pack))
+    if unread_code:
+        lines.append(unread_code)
     # A call that was never made — a skipped lookup, a step after the budget,
     # a call a guard answered with no tool run — is not a failed tool; the
     # pack line says "not done" for it, and so does this one by leaving it out.

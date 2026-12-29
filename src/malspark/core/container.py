@@ -1754,6 +1754,11 @@ class ServiceContainer:
         """Return the per-job counter that issues evidence-ledger ids."""
         return self._evidence_counter
 
+    def analysts_built(self) -> list[Any]:
+        """The analysts this job has built up to now, for a reader of what each one read."""
+        with self._lock:
+            return list(self._agent_cache.values())
+
     def register_evidence_holder(self, holder: Callable[[], Iterable[Any]]) -> None:
         """Name something that may hold ledger entries no node has written yet.
 
