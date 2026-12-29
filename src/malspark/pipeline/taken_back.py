@@ -11,7 +11,8 @@ stand, and its ``WITHDRAW`` lines are read as any are. A claim it does not
 name stands.
 
 :func:`take_out_rule` is what a debate round tells an analyst beforehand, so
-that a claim it takes back is named where it is written.
+that a claim it takes back is named where it is written, and a claim it does
+not change is not written again.
 """
 
 from __future__ import annotations
@@ -28,8 +29,11 @@ from malspark.pipeline.retry_merge import read_withdrawals
 
 logger = logging.getLogger(__name__)
 
-# The rule a revision answers under, told with the mediator's feedback.
+# The rule a revision answers under, told with the mediator's feedback. A claim
+# written again only in other words replaces the one in force, and what the
+# new words leave out goes with it.
 _KEEPS = (
+    "Write a claim only where you change it, add it or answer a blocking line with it. "
     "Your answer keeps every claim of your original report that you do not write again, as it is"
 )
 # Said where the round's lines can take a claim out by rule (``revision_merge``).

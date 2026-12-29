@@ -268,6 +268,16 @@ class TestAClaimABlockingLineNames:
         agent.claims_it_takes_back.assert_not_called()
 
 
+def test_the_rule_asks_for_the_claims_that_change_and_says_once_that_the_others_stay() -> None:
+    for said in (take_out_rule(), take_out_rule([2]), take_out_rule([2, 5])):
+        assert said.startswith(
+            "Write a claim only where you change it, add it or answer a blocking line with it. "
+            "Your answer keeps every claim of your original report that you do not write again"
+        )
+        assert said.count("do not write again") == 1
+        assert said.count("WITHDRAW CLAIM <n>: <reason>") == 1
+
+
 def test_the_rule_names_every_claim_a_line_may_take_out() -> None:
     said = take_out_rule([2, 5, 7])
 

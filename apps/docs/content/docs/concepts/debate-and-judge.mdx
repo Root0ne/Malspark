@@ -83,6 +83,9 @@ name it and the stored text of the entries those lines cite. It may call its
 tools again and read any other ledger entry by its id. Every other analyst keeps
 its answer.
 
+A revision writes only the claims it changes, adds or answers a line with. A
+claim it does not write again stays in force as it was.
+
 The code watches each revision but never rewrites it:
 
 - A value a revision silently drops is recorded, so a claim cannot vanish
