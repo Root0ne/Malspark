@@ -65,6 +65,14 @@ from malspark.agents.claim_headings import (
 )
 from malspark.agents.ledger_reads import index_reader
 from malspark.agents.listing_notes import ProgramMapReader
+from malspark.agents.open_looks import OPEN_LOOKS_CODE, OpenLooks, open_looks, reads_sandbox
+from malspark.agents.open_looks_turn import (
+    JobLooks,
+    LooksTurn,
+    claims_of_the_others,
+    looks_of,
+    put_to_the_others,
+)
 from malspark.agents.own_question import OWN_QUESTION_CALL
 from malspark.agents.prompt_fragments import (
     CLAIM_FORMAT_FRAGMENT,
@@ -4908,6 +4916,8 @@ def _settle_an_unanswered_turn(
     it could keep: it is worded with ``asked_detail``, and recorded as not
     asked (``asked=False``), since no answer to it stands to be read.
     """
+    # The list of open looks is an offer, not a finding: its record says it was not put.
+    initial = [v for v in initial if v.code != OPEN_LOOKS_CODE]
     unasked = _not_asked(initial, detail)
     settle_validation_marks(isr, unasked)
     put: set[Violation] | list[Violation]
@@ -7169,15 +7179,58 @@ class BaseAnalyst(BudgetMeter, ABC):
                 )
         return ""
 
-    def _state_callees_not_run(self, reason: str, job: str) -> None:
-        """Say why the unread-functions question was not put, once per job. Never raises."""
+    def _looks_turn(
+        self,
+        isr: AgentISR,
+        own: Sequence[Any],
+        entries: Callable[[], Sequence[Any]],
+        found: CalleesFound | None,
+        job: str,
+    ) -> LooksTurn:
+        """The list of what this analyst read and no claim states, for one validation turn.
+
+        ``own`` are this loop's entries, ``entries`` every one of the job the map
+        kept, read only for an analyst that reads code; ``found`` the functions
+        nobody opened, where this turn asks about them (:meth:`_callees_to_ask`).
+        """
+        definition = getattr(self, "_resolved", None)
+        pack = list(getattr(self, "pack_entries", None) or ())
+
+        def _list(state: JobLooks) -> OpenLooks:
+            code, _why = reads_code(definition, own)
+            sandbox = reads_sandbox(definition, own)
+            if not code and not sandbox:
+                return OpenLooks()
+            others = BaseAnalyst._other_analysts(self)
+            return open_looks(
+                isr,
+                entries() if code else own,
+                pack,
+                others=claims_of_the_others(self, others, job),
+                job=BaseAnalyst._others_code_entries(self) if code else (),
+                code_reader=code,
+                sandbox_reader=sandbox,
+                found=found,
+                known=state.known,
+                put_to_others=put_to_the_others(others, job),
+            )
+
+        return LooksTurn(looks_of(self, job), isr, _list, entries, pack, self.logger, self.name)
+
+    def _state_callees_not_run(self, reason: str, job: str, listed: bool = False) -> None:
+        """Say why the unread-functions question was not put, once per job. Never raises.
+
+        ``listed``: the list of open looks held no function, and it is what was not put;
+        its own record says so.
+        """
         if getattr(self, "_callees_stated_job", None) == job:
             return
         self._callees_stated_job = job
         try:
             from malspark.pipeline.events import emit_agent_message
 
-            BaseAnalyst._note_on_last_loop(self, "callees_question", {"not_run": reason})
+            if not listed:
+                BaseAnalyst._note_on_last_loop(self, "callees_question", {"not_run": reason})
             emit_agent_message(
                 BaseAnalyst._event_sink(self),
                 speaker=str(self.name),
@@ -7185,7 +7238,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                 kind="system",
                 stage=str(getattr(self, "pipeline_stage", "") or "analysis"),
                 text=(
-                    "The platform did not ask about the unread functions around the routines "
+                    "The platform did not put the list of what this analyst read and no claim "
+                    f"states: {reason}."
+                    if listed
+                    else "The platform did not ask about the unread functions around the routines "
                     f"this analyst read: {reason}."
                 ),
             )
@@ -11684,6 +11740,17 @@ class BaseAnalyst(BudgetMeter, ABC):
             else None
         )
 
+        # What the analyst read and no claim states, put to it as one list; the
+        # question about unread functions is an item of it where it holds more.
+        # Asked in no mode that asks nothing (``agents.open_looks_turn``).
+        looks = (
+            BaseAnalyst._looks_turn(  # type: ignore[arg-type]
+                self, isr, _ledger().own, _code_entries, callees_to_ask, job
+            )
+            if feeding and not only_cut
+            else None
+        )
+
         def _callees_answered() -> list[Violation]:
             if not callees_asked_here:
                 return []
@@ -11751,6 +11818,8 @@ class BaseAnalyst(BudgetMeter, ABC):
             # question lists, and whether this turn put them.
             if only_cut:
                 return kept
+            if looks is not None and (looked := looks.settle(kept)):
+                BaseAnalyst._note_on_last_loop(self, "open_looks", looked)  # type: ignore[arg-type]
             try:
                 listings = _ledger().exits
                 if listings.listings:
@@ -11797,10 +11866,13 @@ class BaseAnalyst(BudgetMeter, ABC):
             ]
             if not (exits_state["open"] and candidate is isr):
                 return found
+            if looks is not None:
+                found = looks.joined(found)
             joined = _joined(found, inputs)
             exits_state["carried"] = joined != found
             put_with[:] = [inputs]
-            return _with_absences(joined)
+            joined = _with_absences(joined)
+            return joined if looks is None else looks.beside(joined)
 
         if nudged and not only_cut:
             unasked = parse_violations(isr, techniques=techniques)
@@ -11911,6 +11983,9 @@ class BaseAnalyst(BudgetMeter, ABC):
         left = BaseAnalyst._seconds_the_last_loop_left(self, timeout)  # type: ignore[arg-type]
         needs = BaseAnalyst.seconds_an_answer_needs(self)  # type: ignore[arg-type]
         if left is not None and left < needs:
+            if all(v.code == OPEN_LOOKS_CODE for v in _left_out(initial)):
+                # Only the list opened the turn: an offer not made leaves nothing to record.
+                return _settled(isr)
             detail = (
                 f"not asked: {max(0.0, left):.0f}s of the loop's time were left, and an answer "
                 f"needs {needs:.0f}s at the pace this agent's loop measured"
@@ -11932,20 +12007,33 @@ class BaseAnalyst(BudgetMeter, ABC):
         tooled = BaseAnalyst._turns_carry_tools(self, VALIDATION_RETRY_CALL)  # type: ignore[arg-type]
         self._questions_carry_tools = tooled
         # The unread-functions question asks the analyst to read: a turn that
-        # cannot carry its tools does not put it, and says why.
-        if callees_to_ask is not None and any(v.code == UNREAD_CALLEES_CODE for v in initial):
+        # cannot carry its tools does not put it, and says why. The list of open
+        # looks is held to the same.
+        if any(v.code in (UNREAD_CALLEES_CODE, OPEN_LOOKS_CODE) for v in initial):
             no_tools = BaseAnalyst._callees_without_tools(self, tooled)  # type: ignore[arg-type]
             if no_tools:
+                no_function = callees_to_ask is None
                 callees_to_ask = None
-                initial = [v for v in initial if v.code != UNREAD_CALLEES_CODE]
+                if looks is not None:
+                    looks.without_tools(no_tools)
+                initial = [
+                    v for v in initial if v.code not in (UNREAD_CALLEES_CODE, OPEN_LOOKS_CODE)
+                ]
                 # The branches and the absence questions stay only beside a
                 # question still asked.
                 asked_still = _left_out(initial)
                 if exits_state["carried"]:
                     asked_still = _joined(asked_still, put_with[-1])
                 initial = _with_absences(asked_still)
+                if looks is not None:
+                    initial = looks.beside(initial)
                 BaseAnalyst._state_callees_not_run(  # type: ignore[arg-type]
-                    self, NOT_RUN_NO_TOOLS.format(why=no_tools), job
+                    self,
+                    f"the turn after its loop carries no tools ({no_tools})"
+                    if no_function
+                    else NOT_RUN_NO_TOOLS.format(why=no_tools),
+                    job,
+                    listed=no_function,
                 )
                 alone = _describe_alone(initial)
                 if alone is not None:
@@ -12162,6 +12250,8 @@ class BaseAnalyst(BudgetMeter, ABC):
         # Each retry answer's own text, by the ISR it parsed to: a retry the
         # first answer is kept over is kept in the run record whole.
         raw_answers: dict[int, str] = {}
+        # The retries that declined an item of the list, by the ISR each parsed to.
+        declined_in: set[int] = set()
         # The findings of the round being asked, from its feedback until its
         # answer returns, and those of each round that returned an answer.
         # ``on_feedback`` runs before the round's call, so a round is counted
@@ -12276,6 +12366,8 @@ class BaseAnalyst(BudgetMeter, ABC):
                 )
                 if continued is not None:
                     exits_state["asked"] = False
+                    if looks is not None:
+                        looks.sent_without_what_stands_beside()
                     plain = bare_plain
             if continued is None:
                 held_closing.clear()
@@ -12313,11 +12405,15 @@ class BaseAnalyst(BudgetMeter, ABC):
             f_mark = len(findings) if isinstance(findings, list) else 0
             a_mark = len(artifacts) if isinstance(artifacts, list) else 0
             q_mark = len(questions) if isinstance(questions, list) else 0
-            prose = self._capture_findings(text)
+            # The lines that decline an item of the list are read and taken out first.
+            answered, declined = (text, False) if looks is None else looks.read_answer(text)
+            prose = self._capture_findings(answered)
             parsed = self._text_to_isr(prose, isr.revision_round)
             # Whether it writes again an open question or the disputes the turn
-            # asked about: that is an answer with no claim block in it.
-            written_aside = False
+            # asked about, or declines an item: that is an answer with no claim block in it.
+            written_aside = declined
+            if declined:
+                declined_in.add(id(parsed))
             # The retry fixes the answer it was shown; its disputes section is
             # read only where the turn asked about it, else the dissent the
             # answer stated stands. A fresh ISR without it would read as a
@@ -12326,7 +12422,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 from malspark.agents.static_analyst import _parse_disputes
 
                 again = _parse_disputes(prose)
-                written_aside = bool(again)
+                written_aside = written_aside or bool(again)
                 parsed.dissent_items = (
                     disputes_after_retry(isr.dissent_items, again, disputes_asked) if again else []
                 )
@@ -12410,6 +12506,7 @@ class BaseAnalyst(BudgetMeter, ABC):
                 asked=_asked_blocks(first_answer),
                 asked_about=[v.subject for v in shown if v.subject],
                 asked_paths=[v.path for v in shown],
+                answered_aside=id(retried) in declined_in,
             )
             if merge.merged is not None and cuts.get(id(retried)):
                 return RetryMerge(
@@ -12832,8 +12929,10 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if exits_state["open"]:
                     exits_state["asked"] = exits_state["carried"]
                     exits_state["open"] = False
+                if looks is not None:
+                    looks.fed_back(violations)
                 if callees_to_ask is not None and any(
-                    v.code == UNREAD_CALLEES_CODE for v in violations
+                    v.code in (UNREAD_CALLEES_CODE, OPEN_LOOKS_CODE) for v in violations
                 ):
                     self._callees_put = tuple(
                         c.address for c in callees_to_ask.ranked[:CALLEES_SHOWN]

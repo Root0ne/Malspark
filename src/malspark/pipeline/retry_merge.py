@@ -1174,6 +1174,7 @@ def merge_retry(
     asked: Iterable[int] = (),
     asked_about: Iterable[str] = (),
     asked_paths: Iterable[str] = (),
+    answered_aside: bool = False,
 ) -> RetryMerge:
     """``retried`` merged into ``first`` by claim block number (:class:`RetryMerge`).
 
@@ -1182,8 +1183,9 @@ def merge_retry(
     names them) the question was about; ``asked_about`` the technique ids it
     asked about, which a claim the retry left as it was does not count as
     values the retry dropped; ``asked_paths`` the flags' paths, which name the
-    findings and open questions it asked about. Linear in the size of both
-    answers.
+    findings and open questions it asked about; ``answered_aside`` whether the
+    retry declined an item of a list in a line of its own, which is an answer
+    with no claim in it. Linear in the size of both answers.
     """
     asked, asked_paths = list(asked), list(asked_paths)
     why = numbering_unsettled(first)
@@ -1226,7 +1228,9 @@ def merge_retry(
     disputes = list(getattr(first, "dissent_items", None) or [])
     disputes_again = list(getattr(retried, "dissent_items", None) or []) or disputes
     # A question about neither a claim nor a finding is answered where it was asked.
-    elsewhere = not asked and (questions_again != questions or disputes_again != disputes)
+    elsewhere = not asked and (
+        answered_aside or questions_again != questions or disputes_again != disputes
+    )
     if not retry_blocks and not read and not retry_findings and not elsewhere:
         return _not_merged("the retry wrote no claim block, finding or withdrawal")
 

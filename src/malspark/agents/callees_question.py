@@ -138,6 +138,7 @@ __all__ = [
     "CalleesFound",
     "callees_asked_record",
     "callees_to_read",
+    "functions_asked_about",
     "reads_code",
     "states_why",
     "unread_callees_violation",
@@ -1170,6 +1171,16 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
         ),
         advisory=True,
     )
+
+
+# What the question asks after what it lists.
+_DECIDE = " Decide whether any"
+
+
+def functions_asked_about(found: CalleesFound) -> str:
+    """What the question lists of ``found``, without what it asks: an item of a longer list."""
+    question = unread_callees_violation(found)
+    return question.message.partition(_DECIDE)[0] if question is not None else ""
 
 
 def _in_part_said(found: CalleesFound) -> str:
