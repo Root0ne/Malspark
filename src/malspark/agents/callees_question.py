@@ -127,6 +127,7 @@ from malspark.pipeline.validation import (
     generic_function_name,
 )
 from malspark.tools.index_answer import left_out_of
+from malspark.utils.answer_fields import cells
 
 __all__ = [
     "CALLEES_SHOWN",
@@ -191,7 +192,7 @@ STARTS_NONE = "no answer states where the code starts and no claim names such a 
 # index (``tools.index_answer``).
 INDEX_IN_PART = (
     " The function index's entry keeps only a part of the index, so a function may have callers "
-    "and calls not counted here, and a start may reach one that none is said to reach."
+    "and calls not counted here, and a start may reach one that none is known to reach."
 )
 
 
@@ -315,7 +316,7 @@ class CalleeToRead:
         if self.depth is not None and self.start is not None:
             said.append(f"{self.depth} call(s) from the start {hex(self.start)}")
         else:
-            said.append("no stated start reaches it")
+            said.append("no start is known to reach it")
         return "; ".join(said)
 
 
@@ -459,8 +460,7 @@ def _int_of(value: Any) -> int | None:
 
 def _rows_at(data: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     """The readable rows an answer lists under ``key``; none where it holds no list."""
-    rows = data.get(key)
-    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+    return cells(data, key)
 
 
 def _stated_starts(entries: Iterable[Any], bases: Sequence[int]) -> list[int]:

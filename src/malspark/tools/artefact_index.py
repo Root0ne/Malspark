@@ -151,6 +151,8 @@ from malspark.tools.data_texts import (
 )
 from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
+from malspark.utils.answer_fields import cells as _cells_at
+from malspark.utils.answer_fields import listed, mapped
 
 __all__ = [
     "CALLS_UNNAMED",
@@ -1559,7 +1561,7 @@ def rule_cells(row: Mapping[str, Any]) -> list[Mapping[str, Any]]:
     from malspark.core.pack_steps import read_answer_field
 
     held = read_answer_field(row, "{}", RULES_KIND, RULES_FIELD_NEUTRAL)
-    return [cell for cell in held or [] if isinstance(cell, Mapping)]
+    return _cells_at({RULES_FIELD_NEUTRAL: held}, RULES_FIELD_NEUTRAL)
 
 
 # A function start list from an answer that lists starts: ``(the source's
@@ -2427,6 +2429,24 @@ def sample_text(value: Any) -> str:
     return f'"{pack_escaped(str(value or ""), ids=True)}"'
 
 
+def one_line(value: Any) -> str:
+    """A sentence or a count an answer states, as a line holds it: as it is where it is one
+    line of plain characters, else quoted as :func:`sample_text` writes it."""
+    from malspark.utils.written_forms import markers_written_out
+
+    text = str(value)
+    return text if text.isprintable() and markers_written_out(text) == text else sample_text(text)
+
+
+def plain_name(value: Any) -> str:
+    """A name or an address an answer states: as it is where it is a plain one-line name that
+    writes no ledger id, else quoted as :func:`sample_text` writes it."""
+    from malspark.utils.written_forms import ids_written_out
+
+    text = str(value)
+    return one_line(text) if ids_written_out(text) == text else sample_text(text)
+
+
 # What the index says it does not cover: the sources it did not join, how many
 # functions the decoder stopped in, the places no function holds, the cut of the
 # import table, and per function the calls that name nothing. Read by the head
@@ -2512,17 +2532,19 @@ def _not_decoded(image: Image) -> dict[str, Any] | None:
 def head_text(data: Mapping[str, Any], rows: int) -> str:
     """What the index is: how many functions hold artefacts, where the functions come from."""
     if data.get(NOT_READ):
-        return str(data[NOT_READ])
-    known = int(data.get("functions_known") or 0)
-    sources = data.get("function_sources") or {}
-    listed = ", ".join(f"{name} {count}" for name, count in sources.items())
+        return one_line(data[NOT_READ])
+    known = _number(data, "functions_known")
+    sources = ", ".join(
+        f"{one_line(name)} {one_line(count)}"
+        for name, count in mapped(data, "function_sources").items()
+    )
     said = f"{rows} of the {known} functions the run knows hold artefacts of their own"
-    said += f" (functions from {listed}; " if listed else " ("
-    said += f"{data.get('function_lists') or FUNCTION_LISTS_ABSENT})"
-    for source, reason in (data.get(NOT_JOINED) or {}).items():
-        said += f"; {source}: {reason}"
-    undecoded = int(data.get(UNDECODED_FUNCTIONS) or 0)
-    shared = int(data.get(SHARED_BYTES) or 0)
+    said += f" (functions from {sources}; " if sources else " ("
+    said += f"{one_line(data.get('function_lists') or FUNCTION_LISTS_ABSENT)})"
+    for source, reason in mapped(data, NOT_JOINED).items():
+        said += f"; {one_line(source)}: {one_line(reason)}"
+    undecoded = _number(data, UNDECODED_FUNCTIONS)
+    shared = _number(data, SHARED_BYTES)
     if shared:
         said += (
             f"; in {undecoded} functions the decoder stopped early, so their calls and strings "
@@ -2535,46 +2557,46 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
             f"; in {undecoded} functions the decoder stopped at a byte it does not read, so "
             "their calls and strings past it are absent"
         )
-    unplaced = data.get(UNPLACED) or {}
+    unplaced = mapped(data, UNPLACED)
     if unplaced:
-        counted = ", ".join(f"{tool} {n}" for tool, n in unplaced.items())
+        counted = ", ".join(f"{one_line(tool)} {one_line(n)}" for tool, n in unplaced.items())
         said += f"; places no function holds, not counted: {counted}"
-    if data.get(TEXTS_UNREAD):
+    if texts_unread := _number(data, TEXTS_UNREAD):
         said += (
-            f"; {data[TEXTS_UNREAD]} texts or tables of texts whose length the file states were "
+            f"; {texts_unread} texts or tables of texts whose length the file states were "
             "not read or not listed whole: together they are far larger than the file"
         )
     if data.get(NAMED_BY):
         said += f"; {_own_code_said(data)}"
     if data.get(IMPORTS_CUT):
-        said += f"; imports: {data[IMPORTS_CUT]}"
+        said += f"; imports: {one_line(data[IMPORTS_CUT])}"
     if not rows:
         return said
     return (
-        f"{said}; address = image base {data.get('image_base')} + offset, as a disassembler "
-        "takes it; ranked by distinct artefacts of their own, then by address:"
+        f"{said}; address = image base {one_line(data.get('image_base'))} + offset, as a "
+        "disassembler takes it; ranked by distinct artefacts of their own, then by address:"
     )
 
 
 def _own_code_said(data: Mapping[str, Any]) -> str:
     """How many functions the program's own code has, what named them, and what is not placed."""
-    count = len(data.get(OWN_FUNCTIONS) or {})
+    count = len(mapped(data, OWN_FUNCTIONS))
     noun = "function" if count == 1 else "functions"
-    said = f"the program's own code has {count} {noun}, named by {data[NAMED_BY]}"
-    ownerless = int(data.get(OWNERLESS) or 0)
+    said = f"the program's own code has {count} {noun}, named by {plain_name(data[NAMED_BY])}"
+    ownerless = _number(data, OWNERLESS)
     if ownerless:
         said += (
             f"; {ownerless} more are in packages whose owner the file does not state, "
             "or have no name, and are not counted as its own"
         )
-    inside = int(data.get(STARTS_INSIDE) or 0)
+    inside = _number(data, STARTS_INSIDE)
     if inside:
         starts, lie = ("start", "lies") if inside == 1 else ("starts", "lie")
         said += (
             f"; {inside} {starts} another source states {lie} inside one of the table's "
             "functions, and no function is counted there"
         )
-    unread = int(data.get(UNREAD_NAMES) or 0)
+    unread = _number(data, UNREAD_NAMES)
     if unread:
         noun, stand = ("function", "stands") if unread == 1 else ("functions", "stand")
         said += (
@@ -2588,8 +2610,8 @@ def _ids(cells: Any, entry_id: str) -> list[str]:
     """The entries that state ``cells``; a cell that names no source is this answer's own."""
     ids: list[str] = []
     for cell in cells or []:
-        for source in cell.get("sources") or [SELF] if isinstance(cell, Mapping) else []:
-            said = entry_id if source == SELF else str(source)
+        for source in listed(cell, "sources") or [SELF] if isinstance(cell, Mapping) else []:
+            said = entry_id if source == SELF else one_line(source)
             if said and said not in ids:
                 ids.append(said)
     return ids
@@ -2603,7 +2625,7 @@ def row_line(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str] | 
     the strings a function refers to are counted, never shown. ``labels``
     names the entries the rules come from (:func:`row_parts`).
     """
-    said = [f"export {sample_text(n)}" for n in row.get("names") or []]
+    said = [f"export {sample_text(n)}" for n in listed(row, "names")]
     if row.get("name"):
         said.append(f"{NAMED} {sample_text(_short_name(str(row['name'])))}")
     if row.get(OWN_CODE):
@@ -2651,7 +2673,7 @@ def row_parts(
     parts: list[str] = []
 
     def named(key: str, verb: str, field: str) -> None:
-        cells = [c for c in row.get(key) or [] if isinstance(c, Mapping)]
+        cells = _cells_at(row, key)
         if cells:
             names = ", ".join(sample_text(c.get(field)) for c in cells)
             parts.append(f"{verb} {names} ({', '.join(_ids(cells, entry_id))})")
@@ -2664,11 +2686,11 @@ def row_parts(
         ("decoded_strings", "decoded string", "decoded strings"),
         ("plain_strings", "plain string", "plain strings"),
     ):
-        cells = [c for c in row.get(key) or [] if isinstance(c, Mapping)]
+        cells = _cells_at(row, key)
         if cells:
             noun = one if len(cells) == 1 else many
             texts.append(f"{len(cells)} {noun} ({', '.join(_ids(cells, entry_id))})")
-    tables = [t for t in row.get("text_tables") or [] if isinstance(t, Mapping)]
+    tables = _cells_at(row, "text_tables")
     if tables:
         by_end: dict[str, list[Mapping[str, Any]]] = {
             "": [],
@@ -2692,19 +2714,19 @@ def row_parts(
     named_by = dict(labels or {})
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for cell in rule_cells(row):
-        cited = [str(source) for source in cell.get("sources") or []]
+        cited = [str(source) for source in listed(cell, "sources")]
         label = next((named_by[s] for s in cited if s in named_by), RULES_UNLABELLED)
         grouped.setdefault(label, []).append(cell)
     for label, cells in grouped.items():
-        rules = ", ".join(str(c.get("rule") or "") for c in cells)
+        rules = ", ".join(plain_name(c.get("rule") or "") for c in cells)
         parts.append(f"{label}: {rules} ({', '.join(_ids(cells, entry_id))})")
-    callers, callees = len(row.get("callers") or []), len(row.get("callees") or [])
+    callers, callees = len(listed(row, "callers")), len(listed(row, "callees"))
     parts.append(
         f"called by {callers}, calls {callees} {'function' if callees == 1 else 'functions'}"
     )
     parts.extend(relation_parts(row))
-    indirect = row.get("indirect") or {}
-    reached, through = int(indirect.get("artefacts") or 0), int(indirect.get("through") or 0)
+    indirect = mapped(row, "indirect")
+    reached, through = _number(indirect, "artefacts"), _number(indirect, "through")
     if reached:
         parts.append(
             f"{through} {'callee holds' if through == 1 else 'callees hold'} {reached} "
@@ -2717,10 +2739,10 @@ def _threads_said(cells: Any, verb: str, remote_verb: str) -> str | None:
     """The thread starts of one direction, each with its own verb: a thread an API
     starts in another process (``REMOTE_THREAD_APIS``) is said as such."""
     said = [
-        f"{remote_verb if c.get('through') in REMOTE_THREAD_APIS else verb} {c.get('function')} "
-        f"through {sample_text(c.get('through'))} (call at {c.get('call')})"
-        for c in cells or []
-        if isinstance(c, Mapping)
+        f"{remote_verb if str(c.get('through')) in REMOTE_THREAD_APIS else verb} "
+        f"{plain_name(c.get('function'))} through {sample_text(c.get('through'))} "
+        f"(call at {plain_name(c.get('call'))})"
+        for c in cells
     ]
     return f"{', '.join(said)} {NOT_A_CALL}" if said else None
 
@@ -2735,12 +2757,12 @@ def relation_parts(row: Mapping[str, Any]) -> list[str]:
         said
         for said in (
             _threads_said(
-                row.get("started_as_thread_by"),
+                _cells_at(row, "started_as_thread_by"),
                 "started as a thread by",
                 "started as a thread in another process by",
             ),
             _threads_said(
-                row.get("starts_threads"),
+                _cells_at(row, "starts_threads"),
                 "starts a thread at",
                 "starts a thread in another process at",
             ),
@@ -2751,9 +2773,9 @@ def relation_parts(row: Mapping[str, Any]) -> list[str]:
         ("address_taken_by", "its address is taken as a value by"),
         ("takes_address_of", "takes as a value the address of"),
     ):
-        listed = [str(a) for a in row.get(key) or [] if isinstance(a, str)]
-        if listed:
-            parts.append(f"{verb} {', '.join(listed)} {NOT_A_CALL}")
+        taken = [plain_name(a) for a in listed(row, key) if isinstance(a, str)]
+        if taken:
+            parts.append(f"{verb} {', '.join(taken)} {NOT_A_CALL}")
     return parts
 
 

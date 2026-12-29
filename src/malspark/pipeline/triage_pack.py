@@ -4417,6 +4417,11 @@ def _rule_labels() -> dict[str, str]:
     return dict(view.labels) if view is not None else {}
 
 
+def rule_labels(rows: Any) -> dict[str, str]:
+    """Every rule matcher's pack entry among the ledger's ``rows``, by id, with its display name."""
+    return dict(_View.of(pack_entries(rows)).labels)
+
+
 # Why a pass entry is in neither the pack nor its trailer, as the pack record says it.
 NO_PACK_ROOM = "no pack room"
 

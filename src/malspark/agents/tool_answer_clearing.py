@@ -709,11 +709,34 @@ def read_evidence_narrowing() -> tuple[str, ...]:
     return narrowing_arguments(getattr(tool, "args", None) or ())
 
 
+# What a read of a function index that names no page answers at most
+# (``pipeline.index_shown``), and the least it is built for in a smaller room.
+INDEX_READ_CHARS = 60_000
+_LEAST_INDEX_CHARS = 2_000
+
+
+def _room_of(sizer: Any, wanted: str) -> tuple[int | None, Callable[[str], int]]:
+    """The room the conversation has for one answer now, and what an answer under ``wanted``
+    takes of it once the recorder shows it: its id and the fence, and the line a cut answer
+    carries under it. No room without a guardrail. Reading the room keeps it back."""
+    from malspark.agents.tool_fence import fenced
+    from malspark.llm.context_window import output_limit
+    from malspark.schemas.answer_completeness import cut_line_room
+
+    room = None
+    if sizer is not None:
+        room = output_limit(
+            getattr(sizer, "_max_output_chars", 0), getattr(sizer, "_context_budget", None)
+        )
+    return room, lambda text: len(f"[{wanted}]\n{fenced(wanted, text)}") + cut_line_room(room or 0)
+
+
 def read_evidence_tool(
     lookup: Callable[[str], str | None],
     sizer: Any = None,
     stored_copy: Callable[[str], StoredCopy | None] | None = None,
     holds: str = THIS_ANALYSIS,
+    by_rows: Callable[[str, int], str | None] | None = None,
 ) -> Any:
     """The read-again tool: a stored answer by its evidence id, sized like any tool answer.
 
@@ -732,6 +755,10 @@ def read_evidence_tool(
     (:func:`paged_answer`) from the full copy the job's store holds
     (``stored_copy``, by the id; ``None`` for an entry with none), else from
     the stored answer.
+
+    ``by_rows`` answers a read that names no page of a function index longer
+    than a bound: its rows in that many characters, saying how to read on
+    (``pipeline.index_shown``), and ``None`` for every other entry.
     """
     from langchain_core.tools import StructuredTool
 
@@ -773,30 +800,27 @@ def read_evidence_tool(
                 )
             )
         if offset or limit is not None:
-            from malspark.agents.tool_fence import fenced
-            from malspark.llm.context_window import output_limit
-            from malspark.schemas.answer_completeness import cut_line_room
-
             copy = stored_copy(wanted) if stored_copy is not None else None
             if found == ANSWER_NOT_KEPT and (copy is None or copy.read(0, 1) is None):
                 return found
-            room = None
-            if sizer is not None:
-                room = output_limit(
-                    getattr(sizer, "_max_output_chars", 0), getattr(sizer, "_context_budget", None)
-                )
-
-            def shown(page: str) -> int:
-                # What the page takes once the recorder shows it: its id and the
-                # fence, and the line a cut answer carries under it.
-                return len(f"[{wanted}]\n{fenced(wanted, page)}") + cut_line_room(room or 0)
-
+            room, shown = _room_of(sizer, wanted)
             found = paged_answer(found, copy, offset, limit, room=room, shown=shown)
             if sizer is None:
                 return found
             # Held to the room the page was built for: reading the room keeps it
             # back, so a second reading would be of what is left beside it.
             return str(sizer._apply_output_guardrail(found, (), room))
+        rows = by_rows(wanted, INDEX_READ_CHARS) if by_rows is not None else None
+        if by_rows is not None and rows is not None:
+            if sizer is None:
+                return rows
+            room, shown = _room_of(sizer, wanted)
+            want = INDEX_READ_CHARS
+            while room is not None and shown(rows) > room and want > _LEAST_INDEX_CHARS:
+                # Built again for the room, so the line saying how to read on is never cut.
+                want = min(int(want * 0.8), room)
+                rows = by_rows(wanted, want) or rows
+            return str(sizer._apply_output_guardrail(rows, (), room))
         if sizer is None:
             return found
         return str(sizer._apply_output_guardrail(found, ()))

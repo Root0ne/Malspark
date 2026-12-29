@@ -646,7 +646,14 @@ async def answer(prepared: Prepared, question: str) -> Answered:
                 )
             except Exception as exc:  # noqa: BLE001 — asked without the pack, and said
                 notes.append(f"the triage pack could not be shown ({type(exc).__name__})")
-        done = await answer_follow_up(reporter, prepared.run, question, facts_block=facts)
+        try:
+            sizer = container.get_server_registry().answer_sizer()
+        except Exception as exc:  # noqa: BLE001 — an entry read unsized is still read
+            logger.debug("follow-up: no answer guardrail (%s).", type(exc).__name__)
+            sizer = None
+        done = await answer_follow_up(
+            reporter, prepared.run, question, facts_block=facts, sizer=sizer
+        )
         refused = meter.last_refusal() if meter is not None else None
         if refused is not None and not usage:
             raise _refused_for_spend(prepared, refused)

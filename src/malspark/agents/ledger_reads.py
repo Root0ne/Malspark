@@ -74,6 +74,17 @@ def say_once(reasons: list[Any] | None, reason: str) -> bool:
     return True
 
 
+def index_reader(reads: Any, tool: str = "") -> Callable[[str, int], str | None] | None:
+    """How ``read_evidence`` over ``reads`` answers a function index by its rows, or ``None``.
+
+    ``reads`` is the run's ledger (:class:`LedgerReads`), which holds the pack's
+    index; a loop's own entries hold none.
+    """
+    if not isinstance(reads, LedgerReads):
+        return None
+    return lambda entry_id, room: reads.index_rows(entry_id, room, tool)
+
+
 class LedgerReads:
     """``read_evidence`` over one run's ledger, for the calls made outside a tool loop.
 
@@ -115,7 +126,11 @@ class LedgerReads:
         a tool of its own never builds it.
         """
         return read_evidence_tool(
-            self._stored_answer, self._sizer, self._stored_copy, holds=THE_RUNS_LEDGER
+            self._stored_answer,
+            self._sizer,
+            self._stored_copy,
+            holds=THE_RUNS_LEDGER,
+            by_rows=index_reader(self),
         )
 
     def __len__(self) -> int:
@@ -146,6 +161,25 @@ class LedgerReads:
     def lookup(self, entry_id: str) -> str | None:
         """The stored answer ``entry_id`` reads, or ``None`` for an id the ledger does not hold."""
         return self._stored_answer(entry_id)
+
+    def index_rows(self, entry_id: str, room: int, tool: str = "") -> str | None:
+        """What a read of ``entry_id`` that names no page answers in ``room`` characters where it
+        is a function index longer than that (``pipeline.index_shown``), else ``None``.
+
+        ``tool`` is the reader's own tool that answers a function by its address.
+        """
+        from malspark.pipeline.index_shown import index_read_of
+
+        row = self.row(entry_id)
+        if row is None:
+            return None
+        return index_read_of(
+            row,
+            lambda: self._stored_answer(entry_id) or "",
+            list(self._rows.values()),
+            tool=tool,
+            room=room,
+        )
 
     def stored_copy(self, entry_id: str) -> StoredCopy | None:
         """The whole answer the job's store keeps for ``entry_id``, or ``None``."""

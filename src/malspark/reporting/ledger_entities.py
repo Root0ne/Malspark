@@ -58,6 +58,8 @@ from malspark.analysis.function_index_reads import (
 )
 from malspark.analysis.program_map import row_texts
 from malspark.tools.artefact_index import rows_of
+from malspark.utils.answer_fields import cells
+from malspark.utils.answer_fields import listed as list_of
 
 __all__ = [
     "RELATION_KEYS",
@@ -305,11 +307,9 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             continue
         routine = one_spelling(start, spell)
         rows.add(routine)
-        callees = [one_spelling(a, spell) for a in map(_hex, row.get("callees") or []) if a]
+        callees = [one_spelling(a, spell) for a in map(_hex, list_of(row, "callees")) if a]
         names.callees[routine] = tuple(dict.fromkeys(callees))
-        for cell in row.get("slot_calls") or []:
-            if not isinstance(cell, Mapping):
-                continue
+        for cell in cells(row, "slot_calls"):
             held = _api(names, str(cell.get("name") or ""))
             slot = _hex(cell.get("slot"))
             if held is None:
@@ -319,13 +319,13 @@ def _index(names: RunNames, data: Mapping[str, Any], entry_id: str) -> None:
             held.resolved.update(dict.fromkeys([entry_id, *_sources(cell)]))
             if at is not None:
                 names.slots.setdefault(at, held.name)
-        for cell in row.get("imports") or []:
-            held = _api(names, str(cell.get("name") or "")) if isinstance(cell, Mapping) else None
+        for cell in cells(row, "imports"):
+            held = _api(names, str(cell.get("name") or ""))
             if held is not None:
                 held.calls.append(ApiCall(routine, None, tuple(_sources(cell)), entry_id))
                 held.imported[entry_id] = None
-        for cell in row.get("resolved") or []:
-            held = _api(names, str(cell.get("name") or "")) if isinstance(cell, Mapping) else None
+        for cell in cells(row, "resolved"):
+            held = _api(names, str(cell.get("name") or ""))
             if held is not None:
                 held.resolved.update(dict.fromkeys([entry_id, *_sources(cell)]))
                 held.resolved_in[routine] = None

@@ -6459,7 +6459,9 @@ def _contested_entries(
     try:
         from malspark.agents.base_agent import cited_entry_texts
 
-        return cited_entry_texts(reader, ids, [h for h in held if h], summary_lines=False)
+        return cited_entry_texts(
+            reader, ids, [h for h in held if h], said=[*lines, *facts], summary_lines=False
+        )
     except Exception as exc:  # noqa: BLE001 — an entry not read is no entry shown
         logger.debug("debate: the entries of the contested lines were not read (%s).", exc)
         return {}
