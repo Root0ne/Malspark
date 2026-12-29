@@ -104,9 +104,10 @@ def _ids(ids: tuple[str, ...]) -> str:
 
 @dataclass(frozen=True)
 class Piece:
-    """One part of the record: an entry whole, the head of one, a row of one, or a claim."""
+    """One part of the record: an entry whole, the head of one, a line the platform says of the
+    whole of one, a row of one, or a claim."""
 
-    kind: Literal["entry", "head", "row", "claim"]
+    kind: Literal["entry", "head", "counted", "row", "claim"]
     # "" for a claim.
     entry: str
     text: str
@@ -128,6 +129,8 @@ class _Shown:
     count: int = 0
     chars: int = 0
     rows: dict[int, str] = field(default_factory=dict)
+    # What the platform says of the whole entry, each line once.
+    counted: dict[str, None] = field(default_factory=dict)
 
     def header(self) -> str:
         said = f"ENTRY {self.entry}"
@@ -142,8 +145,13 @@ class _Shown:
     def size(self) -> int:
         """The characters of its lines, the break after the last included."""
         head = len(self.head) + 1 if self.head else 0
+        head += sum(len(line) + 1 for line in self.counted)
         body = head + self.chars if self.whole is None else len(self.whole) + 1
         return len(self.header()) + 1 + body
+
+
+# What a piece is found by: an entry's row by its number, a line said of it by itself.
+type _Key = tuple[str, int | str] | NearClaim
 
 
 @dataclass
@@ -195,6 +203,7 @@ class Together:
             shown.remark = one.remark or shown.remark
             if one.rows_in_all:
                 shown.head = one.head
+                shown.counted = {**shown.counted, **dict.fromkeys(one.counted)}
                 for number, text in one.rows:
                     _row(shown, number, text)
             else:
@@ -219,15 +228,17 @@ class Together:
     def _ordered(self) -> list[_Shown]:
         return sorted(self._entries.values(), key=lambda one: (one.order, one.entry))
 
-    def _pieces(self) -> dict[tuple[str, int] | NearClaim, Piece]:
+    def _pieces(self) -> dict[_Key, Piece]:
         """The pieces in order, each under what a statement's own are found by."""
-        out: dict[tuple[str, int] | NearClaim, Piece] = {}
+        out: dict[_Key, Piece] = {}
         for one in self._ordered():
             if one.whole is not None:
                 out[one.entry, _WHOLE] = Piece("entry", one.entry, one.whole)
                 continue
             if one.head:
                 out[one.entry, _HEAD] = Piece("head", one.entry, one.head)
+            for line in one.counted:
+                out[one.entry, line] = Piece("counted", one.entry, line)
             for number in sorted(one.rows):
                 out[one.entry, number] = Piece("row", one.entry, one.rows[number])
         for claim in self._claims:
@@ -243,9 +254,10 @@ class Together:
         at = {key: number for number, key in enumerate(self._pieces())}
         out = []
         for reading in self.readings:
-            keys: list[tuple[str, int] | NearClaim] = list(reading.rows.claims)
+            keys: list[_Key] = list(reading.rows.claims)
             for one in reading.rows.entries:
                 keys += [(one.entry, number) for number in (_WHOLE, _HEAD)]
+                keys += [(one.entry, line) for line in one.counted]
                 keys += [(one.entry, number) for number, _text in one.rows]
             for found in reading.rows.found:
                 keys += [(found.entry, _WHOLE), (found.entry, found.number)]
@@ -261,6 +273,7 @@ class Together:
                 said.append(one.whole)
                 continue
             said += [one.head] if one.head else []
+            said += one.counted
             said += [one.rows[number] for number in sorted(one.rows)]
         return "\n".join([*said, *(claim.lines() for claim in self._claims)])
 
@@ -272,7 +285,9 @@ class Together:
                 one.entry: _Plain.of(
                     one.whole
                     if one.whole is not None
-                    else "\n".join([one.head, *(one.rows[n] for n in sorted(one.rows))])
+                    else "\n".join(
+                        [one.head, *one.counted, *(one.rows[n] for n in sorted(one.rows))]
+                    )
                 )
                 for one in self._ordered()
             }
@@ -297,14 +312,18 @@ _LEFT_OUT = re.compile(r"\.\.\.+|…")
 _BARE_NUMBER = re.compile(
     r"[\W_]*(?:0x[0-9a-f]+|\d+(?:[,_ ]\d{3})*(?:\.\d+)?)[\W_]*", re.IGNORECASE
 )
-# What a number goes on with: its decimals, or its next three figures.
-_GOES_ON = re.compile(r"\.\d|,\d{3}(?!\d)")
+# One number: the parts of a version or an address and the thousands of a figure are its own,
+# and so is every letter of a hexadecimal one, told by its "0x" or by its length and a digit.
+_NUMBER = re.compile(r"\d+(?:(?:\.|\[\.\])\d+|,\d{3}(?!\d))*")
+_HEX_NUMBER = re.compile(r"(?<!\d)0x[0-9a-f]+|[0-9a-f]{8,}")
 _DIGIT = re.compile(r"\d")
+# What stands around a copy and is none of its text: the quotes and the spaces.
+_AROUND = re.compile(r"[\s\"'`]+")
+# How a row of an entry nothing names is introduced (``FoundRow.lines``).
+_ROW_OF = re.compile(r"\s*ROW of [^:\"]{1,200}: ")
 # The letters and digits a row has at least, and each part of one with something left out.
 _ROW_LEAST = 5
 _PART_LEAST = 4
-# How far to either side of a cut a word is looked at for a digit.
-_NUMBER_LOOK = 64
 
 
 @dataclass
@@ -314,7 +333,7 @@ class _Plain:
 
     low: str
     said: str
-    _begins: bytes | None = None
+    _goes_on: bytes | None = None
 
     @classmethod
     def of(cls, text: str) -> _Plain:
@@ -326,32 +345,30 @@ class _Plain:
         return cls(low, _NO_LETTER.sub("", low))
 
     @property
-    def begins(self) -> bytes:
-        """For each letter of ``said`` 1 where a word or a number begins with it, else 0."""
-        if self._begins is None:
-            marks, before = bytearray(), 0
-            for word in _WORD.finditer(self.low):
-                at = word.start()
-                same = (
-                    at == before + 1
-                    and at > 1
-                    and self.low[at - 2].isdigit()
-                    and _GOES_ON.match(self.low, at - 1) is not None
-                )
-                marks += b"\0" if same else b"\1"
-                marks += bytes(word.end() - at - 1)
-                before = word.end()
-            self._begins = bytes(marks)
-        return self._begins
+    def bare(self) -> str:
+        """The text without quotes and spaces: what is left of an answer with no letter."""
+        return _AROUND.sub("", self.low)
+
+    @property
+    def goes_on(self) -> bytes:
+        """For each letter of ``said`` 1 where the number before it goes on with it, else 0."""
+        if self._goes_on is None:
+            marks = bytearray(len(self.low))
+            for pattern in (_NUMBER, _HEX_NUMBER):
+                for match in pattern.finditer(self.low):
+                    if _DIGIT.search(match.group()):
+                        begin, end = match.span()
+                        marks[begin + 1 : end] = b"\1" * (end - begin - 1)
+            self._goes_on = b"".join(
+                bytes(marks[word.start() : word.end()]) for word in _WORD.finditer(self.low)
+            )
+        return self._goes_on
 
     def parts_a_number(self, at: int) -> bool:
-        """Whether a copy that begins or ends at ``at`` parts a number, or a word with a digit
-        in it: "12" of "123", "0x40" of "0x4000", "12" of "12.5"."""
-        if not 0 < at < len(self.said) or self.begins[at]:
-            return False
-        low, high = max(0, at - _NUMBER_LOOK), min(len(self.said), at + _NUMBER_LOOK)
-        start, end = self.begins.rfind(1, low, at), self.begins.find(1, at, high)
-        return _DIGIT.search(self.said, max(start, low), end if end >= 0 else high) is not None
+        """Whether a copy that begins or ends at ``at`` parts a number: "12" of "123", "0x40"
+        of "0x4000", "12" of "12.5". Letters that run on into a digit are parted freely, as in
+        a table of texts with nothing between them."""
+        return 0 < at < len(self.said) and self.goes_on[at] == 1
 
     def end_of(self, part: str, at: int, *, cut_before: bool, cut_after: bool) -> int:
         """Where ``part`` ends in it, looked for from ``at`` on, -1 for nowhere. It parts no
@@ -360,7 +377,7 @@ class _Plain:
             end = at + len(part)
             if not cut_before and self.parts_a_number(at):
                 # Nor does it begin anywhere else in the same number.
-                at = self.begins.find(1, at + 1)
+                at = self.goes_on.find(0, at + 1)
                 if at < 0:
                     return -1
             elif not cut_after and self.parts_a_number(end):
@@ -375,14 +392,17 @@ class _Copy:
     """A row as a reader copied it: the ways it is looked for, as one, since a text may hold
     "..." itself, and in the parts left where the copy left something out; and whether it says
     that something stood before and after it. No way for a text too short to be a row and for a
-    number alone."""
+    number alone. One without a letter or digit ("[]") is ``bare``, and held to a whole answer."""
 
     ways: tuple[tuple[str, ...], ...] = ()
+    bare: str = ""
     cut_before: bool = False
     cut_after: bool = False
 
     @classmethod
     def of(cls, row: str) -> _Copy:
+        if not (plain := _Plain.of(row)).said:
+            return cls(bare=plain.bare)
         all_parts = [_Plain.of(part).said for part in _LEFT_OUT.split(row)]
         parts = tuple(part for part in all_parts if part)
         if sum(map(len, parts)) < _ROW_LEAST or _BARE_NUMBER.fullmatch(row):
@@ -393,6 +413,8 @@ class _Copy:
         return cls(tuple(ways), cut_before=not all_parts[0], cut_after=not all_parts[-1])
 
     def stands_in(self, shown: _Plain) -> bool:
+        if self.bare:
+            return self.bare == shown.bare
         return any(self._in_order(parts, shown) for parts in self.ways)
 
     def _in_order(self, parts: tuple[str, ...], shown: _Plain) -> bool:
@@ -413,12 +435,13 @@ def row_stands(row: str, shown: str) -> bool:
     """Whether ``row``, as a reader copied it, stands in the text it was ``shown``: quotes,
     spaces, escapes and letter case aside, and the parts of one with "..." in it in order. A copy
     may end inside a word; one that ends inside a number states another number and stands only
-    where it says with "..." that it was cut there."""
+    where it says with "..." that it was cut there. One without a letter or digit ("[]") stands
+    only as the whole of what was shown."""
     return _Copy.of(row).stands_in(_Plain.of(shown))
 
 
 def _entry_of_row(row: str, named: str, plain: Mapping[str, _Plain]) -> str:
-    copy = _Copy.of(row)
+    copy = _Copy.of(_ROW_OF.sub("", row, count=1) if _ROW_OF.match(row) else row)
     found = ENTRY_ID_RE.search(named)
     first = found.group().lower() if found else named.strip().lower()
     for key in (first, *plain):

@@ -163,6 +163,21 @@ def test_what_is_shown_of_an_entry_is_said_for_all_statements_together() -> None
     assert _all(_reader())[0].text() == ""
 
 
+def test_what_the_platform_says_of_an_entry_is_given_once_and_can_be_copied() -> None:
+    reader = _reader(_entry(1, _listing(400)))
+    said = _statement("It opens no Zorp_9.", "ev_0001")
+    other = _statement("It opens no Zorp_8.", "ev_0001")
+    together, (known, *_) = _all(reader, said, said, other)
+    (line,) = known.rows.entries[0].counted
+    assert line.endswith('"Zorp_9" in no row') and together.text().count(line) == 1
+    assert [p.text for p in together.pieces() if p.kind == "counted"][0] == line
+    for shown in (known, together):
+        assert shown.entry_of_row('"Zorp_9" in no row') == "ev_0001"
+        assert shown.entry_of_row(line, "ev_0001") == "ev_0001"
+    first, second, third = map(set, together.own())
+    assert first == second != third
+
+
 # -- a copied row ----------------------------------------------------------------
 
 
@@ -202,6 +217,15 @@ def test_what_is_shown_of_an_entry_is_said_for_all_statements_together() -> None
         ('"n": "1,234"', False),
         ('"n": "1,234,567"', True),
         ("ev_0009 and \u0444\u0430\u0439\u043b2", False),
+        ('"total": 12.', True),
+        # Letters that run on into a digit are no number; a hexadecimal one is one to its end.
+        ('"table": "KEY_NAMEstart=onceTask9', True),
+        ('Task9fork/run"', True),
+        ("LOCKED0123", False),
+        ("LOCKED0123...", True),
+        ('"id": "ab12cd', False),
+        ('ef01"', False),
+        ("host: 10[.]20[.]30", False),
         # "2" stands whole further on.
         ('"first": 2', True),
     ],
@@ -216,6 +240,9 @@ def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
         "said": "to be read ... by us",
         "at": "0x401000",
         "host": "10.20.30.40",
+        "peer host": "10[.]20[.]30[.]40",
+        "table": "KEY_NAMEstart=onceTask9fork/runLOCKED0123456789zend",
+        "id": "ab12cd34ef01",
         "rows": [{"first": 25}, {"first": 2}],
     }
     known = _reader(_entry(1, answer)).of_statement(_statement("It runs.", "ev_0001"))
@@ -223,6 +250,42 @@ def test_a_row_stands_where_it_was_copied_from(row: str, stands: bool) -> None:
     assert "ev_0009" not in shown.text
     assert row_stands(row, shown.text) is stands
     assert known.entry_of_row(row) == ("ev_0001" if stands else "")
+
+
+def test_a_row_stands_with_the_label_it_was_shown_with() -> None:
+    parts = [{"offset": n, "string": f"Thing{n} " + "s" * 60} for n in range(200)]
+    reader = _reader(_entry(1, {"strings": parts}), _entry(2, {"a": 1}))
+    said = _statement("It holds Thing2.")
+    known, (together, _readings) = reader.of_statement(said), _all(reader, said)
+    row = next(one for one in known.rows.found if "Thing2 " in one.text)
+    inner = json.dumps(parts[2])
+    assert row.text.startswith('"strings[2]": ')
+    for copied in (
+        row.text,
+        row.lines(),
+        f"strings[2]: {inner}",
+        f'"strings[2]": {json.dumps(inner)}',
+        'strings[2]: {"offset": 2, ...}',
+        inner,
+    ):
+        assert known.entry_of_row(copied) == together.entry_of_row(copied) == "ev_0001"
+        assert row_stands(copied, known.rows.text())
+    # Of another place it was not shown.
+    assert known.entry_of_row(f"strings[20]: {inner}") == ""
+
+
+@pytest.mark.parametrize("answer", ["[]", "{ }", '""'])
+def test_an_empty_answer_is_a_row_only_as_the_whole_answer(answer: str) -> None:
+    reader = _reader(_entry(1, answer), _entry(2, {"rows": [], "more": {}, "none": ""}))
+    said = _statement("Nothing is listed.", "ev_0001", "ev_0002")
+    known, (together, _readings) = reader.of_statement(said), _all(reader, said)
+    stands = "ev_0001" if answer != '""' else ""
+    for shown in (known, together):
+        assert shown.entry_of_row(answer, "ev_0002") == stands
+        assert shown.entry_of_row(f" {answer}\n", "ev_0001") == stands
+        assert shown.entry_of_row("[ {}", "ev_0001") == ""
+    assert row_stands(answer, answer) is bool(stands)
+    assert not row_stands(answer, f'{{"rows": {answer}}}') and not row_stands("...", '"x"')
 
 
 def test_every_row_shown_stands_as_it_is_shown() -> None:

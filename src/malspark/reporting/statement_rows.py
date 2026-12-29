@@ -4,8 +4,9 @@
 (``reporting.statements``) what to put beside it, in :class:`StatementRows`:
 
 - the entries named for it (cited by it, listed on its record, cited in its paragraph): a
-  short one whole, of a longer one its head (the totals and the lengths of its lists) and the
-  rows nearest to the statement, with a line saying what is left out;
+  short one whole, of a longer one its head (the totals and the lengths of its lists), what the
+  platform counts and searches in all of it (:class:`_Counted`, :meth:`RunRows._searched`) and
+  the rows nearest to the statement, with a line saying what is left out;
 - the claims in force nearest to it with their entries: a claim shows where to look and proves
   nothing;
 - the nearest rows of every other entry of the run, more of them where it has no entry at all.
@@ -29,15 +30,17 @@ import math
 import re
 from array import array
 from bisect import bisect_left
+from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
-from itertools import zip_longest
+from itertools import combinations, zip_longest
 from typing import TYPE_CHECKING, Any, Literal
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
 from malspark.analysis.sandbox_sections import split_qualifier
 from malspark.pipeline.events import safe_finding_value
+from malspark.reporting.entry_denials import _as_number, checkable_values
 from malspark.reporting.entry_fields import _answer
 from malspark.reporting.statements import RECORD, Statement, cited_in
 from malspark.schemas.evidence import ENTRY_ID_RE
@@ -78,9 +81,32 @@ _PLACE_CHARS = 300
 _CUT = "[…]"
 # How deep an answer is read as rows; what stands deeper is read as text.
 _DEEPEST = 12
+# The rows of an entry, and the words of a statement, read for two words that share a row.
+_PAIRED = 400
+_PAIRED_WORDS = 32
+# The characters of the totals of one entry's lists, and of those of one field.
+_TOTALS_CHARS = 600
+_FIELD_CHARS = 250
+# A field spoken of this many times less than the nearest one is left out.
+_FAR_FIELD = 4
+# A field is counted that has at most so many different values, each at most so long.
+_VALUES_MOST = 20
+_VALUE_CHARS = 60
+# The fields counted of one list, and the lists of one entry.
+_FIELDS_MOST = 100
+_LISTS_MOST = 200
+# The names of a statement searched for in each entry, and the length of one.
+_NAMES_MOST = 12
+_NAME_CHARS = 120
+# The rows looked through for the one of another entry that holds a name.
+_NAME_ROWS = 200
+# The characters of folded entries kept, and the names whose places in them are.
+_FOLDED_KEPT = 30_000_000
+_PLACES_KEPT = 50_000
 
 _WORD = re.compile(r"[^\W_]+(?:_+[^\W_]+)*")
 _WORD_PART = re.compile(r"[A-Z]?[a-z]{3,}|[A-Z]{3,}")
+_ENDS_IN_S = re.compile(r"[^s]s$")
 _ADDRESS = re.compile(r"(?:.*_)?(?:0x)?0*([0-9a-f]{4,})")
 _GROUPED = re.compile(r"\d{1,3}(?:,\d{3})+")
 # The digits an address is known by whatever base it is written from.
@@ -105,7 +131,10 @@ def _forms(word: str) -> tuple[str, ...]:
         return ()
     out = {low}
     if len(word) <= _WORD_CHARS:
-        out.update(part.lower()[:_PART_CHARS] for part in _WORD_PART.findall(word))
+        parts = [part.lower() for part in _WORD_PART.findall(word)]
+        out.update(part[:_PART_CHARS] for part in parts)
+        # A short word's stem is the word without its plural or verb ending ("stops").
+        out.update(p[:-1] for p in parts if 4 <= len(p) <= _PART_CHARS and _ENDS_IN_S.search(p))
         if low.isascii() and any(ch.isdigit() for ch in low):
             if (found := _ADDRESS.fullmatch(low)) is not None:
                 out.add("#" + found.group(1)[-_ADDRESS_TAIL:])
@@ -292,6 +321,194 @@ def _of_json(node: Any, head: list[str], at: str = "", depth: int = 0) -> Iterat
         yield from _of_text(str(node), at)
 
 
+# ---------------------------------------------------------------------------
+# What is counted of a whole entry
+# ---------------------------------------------------------------------------
+
+_NUMBERED = re.compile(r"\[\d+\]$")
+
+
+def _object(node: Any) -> dict[str, Any] | None:
+    """``node`` as an object: itself, or the one a text writes."""
+    if isinstance(node, str) and node.startswith("{"):
+        node = _parsed(node)
+    return node if isinstance(node, dict) else None
+
+
+def _values_of(row: dict[str, Any]) -> Iterator[tuple[str, list[Any]]]:
+    """The plain fields of a row with their values: a list of plain values has several, and an
+    object in it gives its own plain fields."""
+    for key, value in row.items():
+        if isinstance(value, dict):
+            for inner, held in value.items():
+                if not isinstance(held, (dict, list)):
+                    yield f"{key} > {inner}", [held]
+        elif not isinstance(value, list):
+            yield str(key), [value]
+        elif value and not any(isinstance(one, (dict, list)) for one in value):
+            yield str(key), value
+
+
+@dataclass
+class _Counted:
+    """The rows of one list of objects, counted whole: how many hold each value of each field
+    with few different values."""
+
+    at: str
+    count: int = 0
+    # Each field's values, as JSON, with the rows holding them, None for a field with too many.
+    fields: dict[str, Counter[str] | None] = field(default_factory=dict)
+    # The rows that hold the field at all.
+    stated: Counter[str] = field(default_factory=Counter)
+
+    def add(self, row: dict[str, Any]) -> None:
+        self.count += 1
+        for key, values in _values_of(row):
+            if key not in self.fields:
+                if len(self.fields) >= _FIELDS_MOST or len(key) > _KEY_CHARS:
+                    continue
+                self.fields[key] = Counter()
+            if (counts := self.fields[key]) is None:
+                continue
+            said = {_dumped(one) for one in values}
+            counts.update(said)
+            self.stated[key] += 1
+            if len(counts) > _VALUES_MOST or any(len(one) > _VALUE_CHARS for one in said):
+                self.fields[key] = None
+
+    def repeating(self) -> dict[str, Counter[str]]:
+        """The fields whose values repeat: half as many of them as rows, or fewer."""
+        return {
+            key: counts
+            for key, counts in self.fields.items()
+            if counts and 2 * len(counts) <= self.stated[key]
+        }
+
+
+def _lists_of(data: Any) -> list[_Counted]:
+    """The lists of objects of an answer, each counted whole, the lists the rows of a list hold
+    as one. Objects a text writes and those under numbered keys ("rows[3]") are rows too."""
+    out: dict[str, _Counted] = {}
+    stack: list[tuple[str, Any, int]] = [("", data, 0)]
+    while stack:
+        at, node, depth = stack.pop()
+        if depth > _DEEPEST:
+            continue
+        lists: dict[str, list[dict[str, Any]]] = {}
+        if isinstance(node, dict):
+            alike = len(node) > 2
+            for key, value in node.items():
+                if (row := _object(value)) is not None:
+                    base = _NUMBERED.sub("", str(key))
+                    if base != key:
+                        lists.setdefault(_under(at, base), []).append(row)
+                        continue
+                alike = alike and row is not None
+                if row is not None or isinstance(value, list):
+                    stack.append((_under(at, key), value if row is None else row, depth + 1))
+            if alike and not lists:
+                # Rows under names of their own, as a listing by address has them.
+                rows = [row for value in node.values() if (row := _object(value)) is not None]
+                lists[at] = rows
+                del stack[-len(rows) :]
+        elif isinstance(node, list):
+            rows = [row for value in node if (row := _object(value)) is not None]
+            if rows:
+                lists[at] = rows
+        for name, rows in lists.items():
+            if name not in out:
+                if len(out) >= _LISTS_MOST:
+                    continue
+                out[name] = _Counted(name)
+            for row in rows:
+                out[name].add(row)
+                for key, value in row.items():
+                    if isinstance(value, (dict, list)):
+                        stack.append((_under(f"{name}[]", key), value, depth + 1))
+    return [one for one in out.values() if one.count > 1]
+
+
+# ---------------------------------------------------------------------------
+# Names looked for in a whole entry
+# ---------------------------------------------------------------------------
+
+_SPACE = re.compile(r"\s+")
+_NUMBER_IN_LIST = re.compile(r"\[\d+\]")
+_QUOTE_MARK = re.compile(r"\\*[\"'`]")
+_SLASHES = re.compile(r"[\\/]+")
+
+
+def _told(text: str) -> str:
+    """``text`` as names are looked for in it: refanged, on one line, in lower case, however its
+    path separators and its quotes are written and escaped."""
+    low = text.lower()
+    for written, value in (("[.]", "."), ("[@]", "@"), ("[:]", ":"), ("hxxp", "http")):
+        low = low.replace(written, value)
+    return _SPACE.sub(" ", _SLASHES.sub("/", _QUOTE_MARK.sub("'", low)))
+
+
+def _row_told(row: Row) -> str:
+    """A row with the keys of its place; its number in a list is the platform's, not the entry's."""
+    return _told(f"{_NUMBER_IN_LIST.sub('', row.at)} {row.text}")
+
+
+# A figure with decimals or a sign, and plain words joined ("run-key").
+_NO_NAME = re.compile(r"[^\w.]*\d*(?:[.,-]\d*)?[^\w.]*|[a-z]{3,}(?:-[a-z]{3,})+")
+
+
+@dataclass(frozen=True)
+class _Name:
+    """A name or a value of a statement, as written and as it is looked for."""
+
+    written: str
+    pattern: re.Pattern[str]
+
+    @classmethod
+    def of(cls, written: str) -> _Name | None:
+        """``None`` for what is no name: a number in words, of one or two digits, or with
+        decimals, which an entry may round otherwise."""
+        number = _as_number(written)
+        told = _told(written).strip(" '=")
+        if number is None:
+            told = told.removesuffix("'s")
+            if not 2 <= len(told) <= _NAME_CHARS or _NO_NAME.fullmatch(told):
+                return None
+            begin = r"(?<!\d)" if told[0].isdigit() else ""
+            end = r"(?!\d)" if told[-1].isdigit() else ""
+            return cls(written, re.compile(f"{begin}{re.escape(told)}{end}"))
+        if not written[0].isdigit() or len(written) < 3 or number.bit_length() > 64:
+            return None
+        # A number is found in either base, an address also as a name bears it ("sub_00401c68").
+        forms = [rf"(?<!\d){form}(?!\d)" for form in dict.fromkeys((str(number), f"{number:,}"))]
+        forms.append(rf"0x0*{number:x}(?![0-9a-f])")
+        if told.startswith("0x"):
+            zeros = "0*" if number > 0xFFFFF else "0+"
+            forms.append(rf"(?:_0*|(?<![0-9a-f]){zeros}){number:x}(?![0-9a-f])")
+        return cls(written, re.compile("|".join(forms)))
+
+
+@dataclass(frozen=True)
+class _Asked:
+    """A statement as it is asked of an entry: its words, its names, and its numbers."""
+
+    words: set[str]
+    names: tuple[_Name, ...]
+    numbers: frozenset[int]
+    # The names past :data:`_NAMES_MOST`, counted.
+    left: int = 0
+
+    @classmethod
+    def of(cls, text: str, words: set[str]) -> _Asked:
+        values = checkable_values(text)
+        found: dict[str, _Name] = {}
+        for value in values:
+            if (name := _Name.of(value)) is not None:
+                found.setdefault(name.pattern.pattern, name)
+        names = list(found.values())
+        numbers = frozenset(n for value in values if (n := _as_number(value)) is not None)
+        return cls(words, tuple(names[:_NAMES_MOST]), numbers, max(0, len(names) - _NAMES_MOST))
+
+
 @dataclass(frozen=True)
 class _Read:
     """One entry read: the text it answered, its head, and which rows of the run are its own."""
@@ -302,6 +519,37 @@ class _Read:
     last: int
     # Whether the entry was read to its end (:data:`_READ_CHARS`).
     to_its_end: bool
+
+
+def _covered(holds: dict[int, int], weights: list[float]) -> list[int]:
+    """Of the rows in ``holds``, each with a bit for everything it holds, the nearest first,
+    those that cover it all: next comes the row whose things not yet covered weigh the most, of
+    two alike the nearer one."""
+
+    def _gain(held: int) -> float:
+        total = 0.0
+        while held:
+            low = held & -held
+            total += weights[low.bit_length() - 1]
+            held ^= low
+        return total
+
+    # A row only ever adds less than it did, so the first that still adds what it was weighed
+    # at adds the most.
+    heap = [(-_gain(held), at, row) for at, (row, held) in enumerate(holds.items()) if held]
+    heapq.heapify(heap)
+    covered = 0
+    out: list[int] = []
+    while heap:
+        gain, at, row = heapq.heappop(heap)
+        if not (new := holds[row] & ~covered):
+            continue
+        if (now := -_gain(new)) > gain:
+            heapq.heappush(heap, (now, at, row))
+            continue
+        out.append(row)
+        covered |= new
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +571,8 @@ class ShownEntry:
     # The parts of an excerpt, for a text several statements share: its head and its rows, as
     # quoted in ``text``, each row under its number in the run.
     head: str = ""
+    # What the platform itself says of the whole entry, a line each: totals, and names searched.
+    counted: tuple[str, ...] = ()
     rows: tuple[tuple[int, str], ...] = ()
     # Its rows in all, what is to be said of it whatever is shown, and its place in the run.
     rows_in_all: int = 0
@@ -459,6 +709,16 @@ class RunRows:
     _claim_words: list[set[str]] = field(default_factory=list, repr=False)
     # The texts quoted for a reader so far, by entry and by row.
     _quotes: dict[str | int, str] = field(default_factory=dict, repr=False)
+    # The lists of the entries shown in part, counted, and the entries as names are looked for
+    # in them: a line for each row, and the whole text.
+    _lists: dict[str, list[_Counted]] = field(default_factory=dict, repr=False)
+    _folded: dict[str, tuple[str, str]] = field(default_factory=dict, repr=False)
+    _folded_chars: int = field(default=0, repr=False)
+    # For an entry and a name how many rows hold it, -1 where only the text does, and the first
+    # :data:`_NAME_ROWS` of them.
+    _places: dict[tuple[str, str], tuple[int, tuple[int, ...]]] = field(
+        default_factory=dict, repr=False
+    )
 
     @classmethod
     def of(cls, entries: EntryTexts, claims: Iterable[ClaimInForceRow] = ()) -> RunRows:
@@ -532,21 +792,52 @@ class RunRows:
                     shared[row] = shared.get(row, 0.0) + weight
         return {row: weight / self._long[row] for row, weight in shared.items()}
 
-    def _near_in(self, words: Iterable[str], keys: Iterable[str]) -> dict[int, float]:
+    def _near_in(
+        self, words: Iterable[str], keys: Iterable[str]
+    ) -> tuple[dict[int, float], dict[int, int], list[float]]:
         """:meth:`_near` over the rows of the entries ``keys`` alone, by every word: a word's
-        rows are in order, so an entry's are found without walking the others."""
+        rows are in order, so an entry's are found without walking the others. With it which of
+        the words each row holds, a bit for each, and the words' weights."""
         spans = [(self._read[key].first, self._read[key].last) for key in keys]
         shared: dict[int, float] = {}
+        holds: dict[int, int] = {}
+        weights: list[float] = []
         for word in sorted(words):
             held = self._rows_with(word)
             if not held or (weight := self._weight(word)) <= 0:
                 continue
+            bit = 1 << len(weights)
+            weights.append(weight)
             for first, last in spans:
                 for at in range(bisect_left(held, first), len(held)):
                     if (row := held[at]) >= last:
                         break
                     shared[row] = shared.get(row, 0.0) + weight
-        return {row: weight / self._long[row] for row, weight in shared.items()}
+                    holds[row] = holds.get(row, 0) | bit
+        near = {row: weight / self._long[row] for row, weight in shared.items()}
+        return near, holds, weights
+
+    def _covering(
+        self, rows: Sequence[int], holds: dict[int, int], weights: list[float]
+    ) -> list[int]:
+        """Of ``rows``, the nearest first, those that give every word a row before any gets a
+        second one, and then, of the :data:`_PAIRED` nearest, those that do so for every two
+        words that share a row (the :data:`_PAIRED_WORDS` rarest): of "net stop" for five names
+        each name's own."""
+        words = {row: holds[row] for row in rows}
+        out = _covered(words, weights)
+        rarest = sorted(range(len(weights)), key=lambda n: (-weights[n], n))[:_PAIRED_WORDS]
+        place = {pair: n for n, pair in enumerate(combinations(sorted(rarest), 2))}
+        pairs: dict[int, int] = {}
+        for row in rows[:_PAIRED]:
+            held = [n for n in sorted(rarest) if holds[row] >> n & 1]
+            pairs[row] = sum(1 << place[pair] for pair in combinations(held, 2))
+        # The rows taken for a word have given their pairs a row.
+        had = 0
+        for row in out:
+            had |= pairs.get(row, 0)
+        both = [min(weights[a], weights[b]) for a, b in place]
+        return out + _covered({row: held & ~had for row, held in pairs.items()}, both)
 
     def _near_claims(self, words: set[str]) -> tuple[list[ClaimInForceRow], int]:
         """The claims nearest to ``words``, and how many share one of them."""
@@ -578,7 +869,9 @@ class RunRows:
                     items.setdefault(one, why)
                 elif one not in not_read:
                     not_read.append(one)
-        said = self._words.asked(f"{statement.subject} {statement.text}")
+        text = f"{statement.subject} {statement.text}"
+        said = self._words.asked(text)
+        asked = _Asked.of(text, said)
         looked_for, left = self._looked_for(said)
         near = self._near(looked_for)
         claims, claims_near = self._near_claims(said)
@@ -590,7 +883,7 @@ class RunRows:
         # An entry shown whole needs no row of it.
         cut = [key for key in shown if len(self._read[key].text) > WHOLE_CHARS]
         before = self._words.asked(statement.before) if own else set()
-        by_entry = self._nearest_in(cut, said, before)
+        by_entry = self._nearest_in(cut, asked, before)
         nearest_to = "the statement" + (" and the sentence before it" if before - said else "")
         out: list[ShownEntry] = []
         not_shown: list[str] = []
@@ -599,7 +892,7 @@ class RunRows:
             entry = (
                 self._show_item(key, why)
                 if key in items
-                else self._show(key, why, by_entry.get(key, ()), nearest_to)
+                else self._show(key, why, by_entry.get(key, ()), nearest_to, asked)
             )
             if used and used + len(entry.text) > ROOM:
                 not_shown.append(key)
@@ -608,6 +901,8 @@ class RunRows:
             out.append(entry)
         rest = [(score, -row) for row, score in near.items() if self._of[row] not in shown]
         most = LEDGER_ROWS if own or items else LEDGER_ROWS_ALONE
+        found = self._holding_names(asked, shown, near)
+        found += [-row for _score, row in heapq.nlargest(most, rest)]
         return StatementRows(
             entries=tuple(out),
             claims=tuple(
@@ -617,7 +912,7 @@ class RunRows:
                 )
                 for claim in claims
             ),
-            found=tuple(self._found(-row) for _score, row in heapq.nlargest(most, rest)),
+            found=tuple(self._found(row) for row in list(dict.fromkeys(found))[:most]),
             not_shown=tuple(not_shown),
             not_read=tuple(not_read),
             claims_near=claims_near,
@@ -629,30 +924,177 @@ class RunRows:
         )
 
     def _nearest_in(
-        self, keys: Sequence[str], said: set[str], before: set[str]
+        self, keys: Sequence[str], asked: _Asked, before: set[str]
     ) -> dict[str, list[int]]:
-        """The rows of each of ``keys``, the nearest first: in turn one nearest to the
-        statement's words and those of the sentence before it, and one to the statement's own,
-        so the sentence before it never takes all the room."""
-        orders = [self._near_in(said, keys)]
+        """The rows of each of ``keys``: first one for each name of the statement
+        (:meth:`_naming`), then those that give every word of it one (:meth:`_covering`), then
+        the nearest: in turn one nearest to the statement's words and those of the sentence
+        before it, and one to the statement's own, so the sentence before it never takes all
+        the room."""
+        said = asked.words
+        own, holds, weights = self._near_in(said, keys)
+        orders = [own]
         if before - said:
-            orders.insert(0, self._near_in(said | before, keys))
+            orders.insert(0, self._near_in(said | before, keys)[0])
         ranked: list[dict[str, list[int]]] = []
         for near in orders:
             ranked.append({key: [] for key in keys})
             for row in sorted(near, key=lambda row: (-near[row], row)):
                 ranked[-1][self._of[row]].append(row)
-        return {
-            key: list(
-                dict.fromkeys(
-                    row
-                    for rows in zip_longest(*(order[key] for order in ranked))
-                    for row in rows
-                    if row is not None
-                )
+        out: dict[str, list[int]] = {}
+        for key in keys:
+            covering = self._covering(ranked[-1][key], holds, weights)
+            rows = dict.fromkeys([*self._naming(key, asked.names, covering), *covering])
+            for both in zip_longest(*(order[key] for order in ranked)):
+                rows.update((row, None) for row in both if row is not None)
+            out[key] = list(rows)
+        return out
+
+    # -- what is said of a whole entry -------------------------------------
+
+    def _fold(self, key: str) -> tuple[str, str]:
+        """An entry as names are looked for in it: its rows, a line each, and its whole text."""
+        if key not in self._folded:
+            read = self._read[key]
+            if self._folded_chars > _FOLDED_KEPT:
+                self._folded.clear()
+                self._folded_chars = 0
+            self._folded_chars += 2 * len(read.text)
+            rows = map(_row_told, self._rows[read.first : read.last])
+            self._folded[key] = ("\n".join(rows), _told(read.text))
+        return self._folded[key]
+
+    def _rows_holding(self, key: str, name: _Name) -> tuple[int, tuple[int, ...]]:
+        """How many rows of an entry hold ``name``, and the first of them; -1 where its text does
+        and no row: written across the end of a row, or in a key too long for a row's place."""
+        at = (key, name.pattern.pattern)
+        if at not in self._places:
+            if len(self._places) >= _PLACES_KEPT:
+                self._places.clear()
+            rows, text = self._fold(key)
+            count = end = 0
+            row = self._read[key].first
+            held: list[int] = []
+            while end >= 0 and (match := name.pattern.search(rows, end)) is not None:
+                count += 1
+                if len(held) < _NAME_ROWS:
+                    row += rows.count("\n", end, match.start())
+                    held.append(row)
+                    row += 1
+                end = rows.find("\n", match.end()) + 1 or -1
+            self._places[at] = (
+                count or (-1 if name.pattern.search(text) else 0),
+                tuple(held),
             )
-            for key in keys
-        }
+        return self._places[at]
+
+    def _naming(self, key: str, names: Iterable[_Name], covering: Sequence[int]) -> list[int]:
+        """A row of an entry for each of ``names`` it holds, as written: one that covers the
+        words, else the nearest. In a table of texts with nothing between them a name is no word."""
+        place = {row: n for n, row in enumerate(covering)}
+        out: list[int] = []
+        for name in names:
+            _count, held = self._rows_holding(key, name)
+            if held and not set(held) & set(out):
+                out.append(min(held, key=lambda row: (place.get(row, len(place)), row)))
+        return out
+
+    def _part(self, key: str) -> str:
+        """How much of an entry can be read here, in words."""
+        if not self._read[key].to_its_end:
+            return "the part read of the entry"
+        if getattr(self.entries.entries.get(key), "truncated", False):
+            return "the stored part of the entry, which was cut"
+        return "the whole entry"
+
+    def _searched(self, key: str, asked: _Asked) -> list[str]:
+        """The line that says which names of a statement stand in no row of an entry, and in how
+        many the others."""
+        said: list[str] = []
+        for name in asked.names:
+            count, _rows = self._rows_holding(key, name)
+            where = f"in {count} row{'s' if count > 1 else ''}" if count > 0 else "in no row"
+            said.append(f"{_quoted(name.written)} {'in its text' if count < 0 else where}")
+        if not said:
+            return []
+        more = f"; {asked.left} further names not searched" if asked.left else ""
+        return [f"searched by the platform through {self._part(key)}: {'; '.join(said)}{more}"]
+
+    def _totals(self, key: str, asked: _Asked) -> list[str]:
+        """The totals of an entry's lists of objects, a line for each list: those of the fields
+        the statement speaks of, by a word or a number, the nearest first."""
+        if key not in self._lists:
+            self._lists[key] = _lists_of(_parsed(self._read[key].text))
+        scored: list[tuple[float, int, str]] = []
+        for number, one in enumerate(self._lists[key]):
+            for name, counts in one.repeating().items():
+                score = self._spoken_of(name, asked) / 2
+                for value, count in counts.items():
+                    score += self._spoken_of(value, asked) * (2 if count in asked.numbers else 1)
+                if score > 0:
+                    scored.append((-score, number, name))
+        lines: dict[int, list[str]] = {}
+        room = _TOTALS_CHARS
+        for score, number, name in sorted(scored):
+            if score * _FAR_FIELD > min(scored)[0]:
+                break
+            one = self._lists[key][number]
+            said = self._field(one, name, asked)
+            room -= len(said) + (0 if number in lines else 60 + len(one.at))
+            if room < 0:
+                break
+            lines.setdefault(number, []).append(said)
+        out = []
+        for number, fields in lines.items():
+            one = self._lists[key][number]
+            of = f" of {_quoted(one.at)}" if one.at else ""
+            left = len(one.repeating()) - len(fields)
+            more = f"; and {left} further field{'s' if left > 1 else ''}" if left else ""
+            out.append(
+                f"counted by the platform over {self._part(key)}, all {one.count} rows{of}: "
+                f"{'; '.join(fields)}{more}"
+            )
+        return out
+
+    def _spoken_of(self, text: str, asked: _Asked) -> float:
+        return sum(self._weight(word) for word in sorted(self._words.of(text) & asked.words))
+
+    def _field(self, one: _Counted, name: str, asked: _Asked) -> str:
+        """A field's values with their rows, those the statement speaks of first."""
+        counts = one.fields[name] or Counter()
+        order = sorted(counts, key=lambda v: (-self._spoken_of(v, asked), -counts[v], v))
+        said: list[str] = []
+        room = _FIELD_CHARS
+        for value in order:
+            text = json.loads(value) if value else ""
+            shown = f"{_quoted(text) if isinstance(text, str) else value} in {counts[value]}"
+            room -= len(shown) + 2
+            if said and room < 0:
+                left = len(order) - len(said)
+                said.append(f"{left} further value{'s' if left > 1 else ''}")
+                break
+            said.append(shown)
+        if (none := one.count - one.stated[name]) > 0:
+            said.append(f"not stated in {none}")
+        return f"{_quoted(name)}: {', '.join(said)}"
+
+    def _holding_names(
+        self, asked: _Asked, shown: Iterable[str], near: dict[int, float]
+    ) -> list[int]:
+        """For each name of a statement that stands in no entry shown, its nearest row."""
+        shown = list(shown)
+        out: list[int] = []
+        for name in asked.names:
+            if any(self._rows_holding(key, name)[0] for key in shown):
+                continue
+            words = self._words.asked(name.written)
+            held = min((self._rows_with(word) for word in sorted(words)), key=len, default=())
+            rows = [row for row in held if row in near and self._of[row] not in shown]
+            for row in heapq.nsmallest(_NAME_ROWS, rows, key=lambda row: (-near[row], row)):
+                if name.pattern.search(_row_told(self._rows[row])):
+                    out.append(row)
+                    break
+        return out
 
     def _key(self, one: str) -> str | None:
         """The entry an id is read in: itself, the first with its answer, ``None`` for an id
@@ -710,7 +1152,9 @@ class RunRows:
             remark=left if len(text) > WHOLE_CHARS else "",
         )
 
-    def _show(self, key: str, why: Why, near: Sequence[int], nearest_to: str) -> ShownEntry:
+    def _show(
+        self, key: str, why: Why, near: Sequence[int], nearest_to: str, asked: _Asked
+    ) -> ShownEntry:
         read = self._read[key]
         detonation = self._detonation(key)
         failed = "its call failed" if key in self.entries.failed else ""
@@ -719,7 +1163,12 @@ class RunRows:
             return ShownEntry(
                 key, why, text, True, failed, detonation, remark=failed, order=read.first
             )
+        # The rows of an entry only a claim cites need all its room.
+        counted: list[str] = []
+        if why != "a claim":
+            counted = [*self._totals(key, asked), *self._searched(key, asked)]
         room = (CLAIM_ROWS_CHARS if why == "a claim" else ROWS_CHARS) - len(read.head)
+        room -= sum(map(len, counted))
         kept: list[int] = []
         for row in near:
             room -= len(self._rows[row].text)
@@ -737,11 +1186,12 @@ class RunRows:
         return ShownEntry(
             key,
             why,
-            "\n".join([*([head] if head else []), *(said for _row, said in rows)]),
+            "\n".join([*([head] if head else []), *counted, *(said for _row, said in rows)]),
             False,
             f"{len(kept)} of {in_all} rows shown, those nearest to {nearest_to}; {remark}",
             detonation,
             head,
+            tuple(counted),
             rows,
             in_all,
             remark,

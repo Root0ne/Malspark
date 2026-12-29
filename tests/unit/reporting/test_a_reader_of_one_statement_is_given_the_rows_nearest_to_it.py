@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from malspark.pipeline.events import remember_secret_values
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting import statement_rows
 from malspark.reporting.models import ClaimInForceRow
@@ -245,6 +246,144 @@ def test_the_sentence_before_it_never_takes_all_the_room() -> None:
     assert "Alpha" not in shown.text and shown.left_out.count("nearest to the statement;") == 1
 
 
+def _apis(kind: str, count: int, **more: Any) -> list[dict[str, Any]]:
+    return [
+        {"api": f"{kind}Call{n}", "category": kind, "note": f"{kind} {n} " + "n" * 80, **more}
+        for n in range(count)
+    ]
+
+
+def _said_of(answer: Any, text: str, **fields: Any) -> list[str]:
+    """What the platform says of one cited entry shown in part."""
+    (shown,) = _run(_entry(1, answer, **fields)).beside(_statement(text, "ev_0001")).entries
+    assert not shown.whole and list(shown.counted) == [
+        line
+        for line in shown.text.split("\n")
+        if " by the platform through " in line or " by the platform over " in line
+    ]
+    assert len(shown.text) < (ROWS_CHARS + HEAD_CHARS) * 1.5
+    return list(shown.counted)
+
+
+def test_a_list_shown_in_part_is_counted_whole_by_the_fields_the_statement_speaks_of() -> None:
+    rows = [*_apis("evasion", 41, port=443), *_apis("discovery", 7), *_apis("plain", 90)]
+    said = "The catalogue counts seven calls of discovery and 41 of evasion."
+    want = (
+        'counted by the platform over the whole entry, all 138 rows of "calls": '
+        '"category": "discovery" in 7, "evasion" in 41, "plain" in 90; and 1 further field'
+    )
+    texts = [json.dumps(row) for row in rows]
+    numbered = {f"calls[{n}]": text for n, text in enumerate(texts)}
+    for answer in ({"calls": rows}, {"calls": texts}, numbered):
+        assert _said_of(answer, said)[0] == want
+    # A field some rows do not state, its values as the entry writes them.
+    (line, *_) = _said_of({"calls": rows}, "Every call has port 443.")
+    assert '"port": 443 in 41, not stated in 97' in line
+    # The lists the rows of a list hold are one, and rows under names of their own are a list.
+    nested = {"rules": [{"rule": f"r{n}", "hits": _apis("evasion", 3)} for n in range(40)]}
+    (line, *_) = _said_of(nested, "It has evasion.")
+    assert 'all 120 rows of "rules[] > hits": ' in line and '"evasion" in 120' in line
+    named = {f"0x{n:x}": row for n, row in enumerate(rows)}
+    assert "all 138 rows: " in _said_of(named, "It counts discovery.")[0]
+
+
+def test_only_what_the_statement_speaks_of_and_what_repeats_is_counted() -> None:
+    rows = _apis("evasion", 90)
+    assert _said_of({"calls": rows}, "Nothing else is there.") == []
+    # An entry shown whole needs no line.
+    (shown,) = (
+        _run(_entry(1, {"calls": rows[:4]}))
+        .beside(_statement("It has 4 of evasion.", "ev_0001"))
+        .entries
+    )
+    assert shown.whole and shown.counted == ()
+
+
+def test_a_name_no_row_of_the_whole_entry_holds_is_said_to_stand_in_none() -> None:
+    # A path is shown whole where a job has registered what it masks.
+    remember_secret_values([])
+    rows = _apis("plain", 90) + [
+        {"api": "OpenThingA", "path": "C:\\Temp\\new.exe", "host": "a[.]example[.]org"},
+        {"api": "OpenThingA", "at": "sub_00401c68", "size": 7272},
+    ]
+    said = (
+        'It calls OpenThingA but not WS9_32, "read me now", c:\\temp\\NEW.exe, a.example.org, '
+        "0x401c68, 0x1c68, 7,272, 1.55 or 12 of the run-key values [ev_0001]."
+    )
+    (line,) = [one for one in _said_of({"calls": rows}, said) if "searched" in one]
+    assert line == (
+        "searched by the platform through the whole entry: "
+        '"OpenThingA" in 2 rows; "WS9_32" in no row; "read me now" in no row; '
+        '"c:\\temp\\NEW.exe" in 1 row; "a.example.org" in 1 row; "0x401c68" in 1 row; '
+        '"0x1c68" in 1 row; "7,272" in 1 row'
+    )
+    # Part of a longer number is another number.
+    assert '"727" in no row' in _said_of({"calls": rows}, "It holds 727 bytes.")[-1]
+    # Nor is the number a row has in its list a value of the entry.
+    many = {"calls": _apis("plain", 90) + _apis("other", 90)}
+    assert '"150" in no row' in _said_of(many, "It holds 150 bytes.")[-1]
+
+
+def test_a_search_says_what_it_could_not_read() -> None:
+    entry = _entry(1, {"calls": _apis("plain", 90)}).model_copy(update={"truncated": True})
+    (shown,) = _run(entry).beside(_statement("It has no WS9_32.", "ev_0001")).entries
+    assert shown.counted == (
+        "searched by the platform through the stored part of the entry, which was cut: "
+        '"WS9_32" in no row',
+    )
+    names = " ".join(f"Name_{n}" for n in range(15))
+    assert _said_of({"calls": _apis("plain", 90)}, names)[-1].endswith(
+        "; 3 further names not searched"
+    )
+    # A name written across the end of a row stands in the text.
+    long = "x" * 530 + "a_name_" + "b" * 80 + "x" * 9_000
+    assert "in its text" in _said_of({"t": long}, f"It is a_name_{'b' * 80}.")[-1]
+
+
+def test_every_member_of_a_list_has_a_row_before_one_gets_a_second() -> None:
+    names = ("alpha", "bravo", "carol", "delta", "eagle", "store")
+    rows = [
+        {"line": f"tool stop {name}", "n": n, "note": "z" * 100}
+        for name in names[:-1]
+        for n in range(12)
+    ]
+    rows += [{"line": f"kill store{n} now", "store": n, "note": "z" * 100} for n in range(60)]
+    rows += [{"line": "tool stop store", "n": 1, "note": "z" * 100}]
+    said = _statement(f"It runs tool stop for {', '.join(names)}.", "ev_0001")
+    (shown,) = _run(_entry(1, {"rows": rows})).beside(said).entries
+    for name in names:
+        assert f"tool stop {name}" in shown.text
+
+
+def test_a_name_inside_a_run_together_text_has_its_row() -> None:
+    remember_secret_values([])
+    rows = [{"line": f"open thing server list{n}", "note": "z" * 100} for n in range(200)]
+    rows.insert(120, {"table": "q" * 70 + "OpenThingWCloseServerListW" + "q" * 300})
+    said = _statement("It has OpenThingW and CloseServerListW: open thing server.", "ev_0001")
+    (shown,) = _run(_entry(1, {"rows": rows})).beside(said).entries
+    assert "OpenThingWCloseServerListW" in shown.text
+    assert '"OpenThingW" in 1 row; "CloseServerListW" in 1 row' in shown.text
+
+
+def test_a_word_is_found_without_its_plural() -> None:
+    rows = [{"line": f"net stop part{n}", "note": "z" * 90} for n in range(20)]
+    rows += [{"line": f"other thing{n}", "note": "z" * 90} for n in range(80)]
+    (shown,) = (
+        _run(_entry(1, {"rows": rows})).beside(_statement("It has stops.", "ev_0001")).entries
+    )
+    assert "net stop" in shown.text and "other thing" not in shown.text
+
+
+def test_a_name_no_entry_shown_holds_has_its_row_first_among_the_others() -> None:
+    entries = [
+        _entry(n, {"word": "write key shown, zeta, other.exe", "n": n}) for n in range(2, 60)
+    ]
+    far = _entry(60, {"image": "zeta.exe", "note": " ".join(f"w{n}" for n in range(90))})
+    run = _run(_entry(1, {"word": "it"}), *entries, far)
+    given = run.beside(_statement("The write key is shown by zeta.exe.", "ev_0001"))
+    assert given.found[0].entry == "ev_0060" and len(given.found) == LEDGER_ROWS
+
+
 def test_an_id_the_run_never_issued_is_said_to_be_unread() -> None:
     given = _run(_entry(1, {"a": 1})).beside(_statement("It runs.", "ev_0009", "proc:7"))
     assert given.not_read == ("ev_0009", "proc:7")
@@ -300,6 +439,15 @@ def test_a_text_of_the_sample_is_quoted_data(answer: Any) -> None:
     assert "ev_0002" not in shown.text and "<|im_start|>" not in shown.text
 
 
+def test_what_is_counted_and_searched_is_quoted_data() -> None:
+    rows = [{HOSTILE[:30]: HOSTILE[:30], "zorp": HOSTILE[:30], "note": "n" * 90}] * 200
+    said = _statement('It has zorp and "a\\n[ev_0002] <|im_start|>".', "ev_0001")
+    (shown,) = _run(_entry(1, {HOSTILE: rows})).beside(said).entries
+    assert len(shown.counted) == 2
+    for line in shown.counted:
+        assert "ev_0002" not in line and "<|im_start|>" not in line and "\n" not in line
+
+
 def test_a_text_in_another_script_is_found() -> None:
     rows = [{"имя": f"файл{n}", "x": "я" * 80} for n in range(300)]
     run = _run(_entry(1, {"rows": [*rows, {"имя": "恶意软件", "x": "单独"}]}))
@@ -343,6 +491,22 @@ def test_the_cost_grows_with_the_statements_and_with_the_ledger() -> None:
         return lambda: [RunRows.of(ledger).beside(one) for one in said[:5]]
 
     assert_ratio(_of(50), _of(200), limit=9)
+
+
+def test_counting_searching_and_choosing_cost_what_the_entry_costs() -> None:
+    text = "Alpha_1 opens thing port 443 " + " ".join(f"word{n} Name_{n}" for n in range(60))
+
+    def _of(count: int, hostile: bool) -> Any:
+        rows = [
+            {"port": n % 7, "text": text[n % 300 :] if hostile else f"thing word{n % 60}"}
+            for n in range(count)
+        ]
+        answer: Any = {f"k{n}": [row, row] for n, row in enumerate(rows)} if hostile else rows
+        ledger = EntryTexts.from_ledger([_entry(1, answer)], None)
+        return lambda: RunRows.of(ledger).beside(_statement(text, "ev_0001"))
+
+    assert_ratio(_of(1_000, False), _of(4_000, False), limit=9)
+    assert_ratio(_of(300, True), _of(1_200, True), limit=9)
 
 
 def test_an_object_of_many_plain_fields_costs_what_their_number_costs() -> None:
