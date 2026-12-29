@@ -206,7 +206,11 @@ class _Quoted:
         # none says any more which part of the record it stood in.
         self.is_loose = not self.said
         if self.is_loose:
-            self.said = [((m[1].lower(),), m[2] or m[3] or "") for m in _FIELD_RE.finditer(text)]
+            self.said = [
+                ((m[1].lower(),), m[2] or m[3] or "")
+                for m in _FIELD_RE.finditer(text)
+                if not _is_flag(m[3])
+            ]
             self.fields = {keys[0]: held for keys, held in self.said}
 
     def in_text(self, answer: str, *, pieces: bool = False) -> bool:
@@ -306,6 +310,17 @@ class _Quoted:
         return all(any(t in label for label in labels) for t in given) and not any(
             t in other for t in given for other in others
         )
+
+
+def _is_flag(bare: str | None) -> bool:
+    """Whether a bare value of a copied field is a yes, a no, a nought or a one, which no
+    record is compared by (:func:`_leaves`, :func:`_records`)."""
+    if bare is None:
+        return False
+    try:
+        return float(bare) in (0, 1)
+    except ValueError:
+        return bare in ("true", "false")
 
 
 def _pieces(text: str) -> list[str]:

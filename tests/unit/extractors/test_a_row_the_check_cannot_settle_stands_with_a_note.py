@@ -497,6 +497,17 @@ class TestASmallChangeInTheCopy:
 
         assert _check(entry, row).refused == "the row it quoted is not in ev_0001"
 
+    @pytest.mark.parametrize("flag", ['"started": true', '"exit_code": 0', '"marked": false'])
+    def test_a_copy_with_a_lost_escape_and_a_flag_is_found(self, flag: str) -> None:
+        # The path's backslash written once is no JSON, so the fields are read one by one.
+        first, _, last = flag.partition(": ")
+        row = {"pid": 7, "name": "C:\\Windows\\a.exe", first.strip('"'): json.loads(last)}
+        entry = _entry({"processes": [row, {"pid": 8, "name": "b.exe"}]}, "sandbox_processes")
+
+        assert _check(entry, f'{{{flag}, "name": "C:\\Windows\\a.exe"}}') == STANDS
+        other = _check(entry, f'{{{flag}, "name": "C:\\Windows\\c.exe"}}')
+        assert other == RowCheck("", False, ROW_NOT_FOUND)
+
     def test_two_copies_of_one_text_fold_alike(self) -> None:
         assert folded("caf\u00e9 \U0001f600") == folded("cafe\u0301 \\ud83d\\ude00")
         assert folded("a [...] b") == folded("a ... b") == folded("ab")
