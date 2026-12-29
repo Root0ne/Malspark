@@ -148,6 +148,78 @@ class TestPaddingEndsNoOtherFunctionSReading:
         }
         assert self._rows(pieces) == {0x40: ["a plain setting"]}
 
+    @pytest.mark.parametrize("is64", [False, True], ids=["x86", "x64"])
+    def test_a_call_target_found_from_a_padded_start_bounds_no_other_function(
+        self, is64: bool
+    ) -> None:
+        # The entry function branches past 0x25, which only the padded 0x60 calls, to 0x40.
+        take = _taking(0x40, 0x40)
+        if is64:
+            take = (
+                b"\x48\x8d\x0d" + struct.pack("<i", DATA_RVA + 0x40 - (TEXT_RVA + 0x47)) + b"\xc3"
+            )
+        pieces = {
+            0: b"\x85\xc0\x74\x3c\xff\xe0",
+            0x25: RETURN,
+            0x40: take,
+            0x60: _calling(0x60, 0x25) + b"\xc3",
+        }
+        image = _image(pieces, is64=is64)
+        image.put("data", 0x40, b"a plain setting\0")
+        answer = _index(image)
+        assert answer["function_sources"][SOURCE] == 1 and answer["functions_known"] == 3
+        (row,) = answer["rows"]
+        assert row["offset"] == hex(TEXT_RVA)
+        assert [text["text"] for text in row["plain_strings"]] == ["a plain setting"]
+
+
+class TestABlockAStartCutsOffIsNotLost:
+    """What the first walk read, some function has: the first that branches to it."""
+
+    _rows = TestPaddingEndsNoOtherFunctionSReading._rows
+
+    def test_a_block_past_a_called_function(self) -> None:
+        # The entry function branches past 0x25, which it calls itself, to 0x40.
+        stub = b"\x85\xc0\x74\x3c" + _calling(4, 0x25) + b"\xc3"
+        rows = self._rows({0: stub, 0x25: RETURN, 0x40: _taking(0x40, 0x40)})
+        assert rows == {0: ["a plain setting"]}
+
+    def test_a_block_before_a_called_function_only_that_one_branches_back_to(self) -> None:
+        # test eax, eax; je 0x45; call 0x45; ret, and 0x45 branches back to 0x25.
+        stub = b"\x85\xc0\x74\x41" + _calling(4, 0x45) + b"\xc3"
+        back = b"\x85\xc0\x74" + struct.pack("<b", 0x25 - 0x49) + b"\xc3"
+        rows = self._rows({0: stub, 0x25: _taking(0x25, 0x40), 0x45: back})
+        assert rows == {0x45: ["a plain setting"]}
+
+    def test_a_block_led_to_by_a_block_that_was_cut_off(self) -> None:
+        # The entry function branches past 0x25 to 0x40, which branches back to 0x33.
+        stub = b"\x85\xc0\x74\x3c" + _calling(4, 0x25) + b"\xc3"
+        back = b"\x85\xc0\x74" + struct.pack("<b", 0x33 - 0x44) + _taking(0x44, 0x80)
+        pieces = {0: stub, 0x25: RETURN, 0x33: _taking(0x33, 0x40), 0x40: back}
+        assert self._rows(pieces) == {0: ["a plain setting", "another setting"]}
+
+    def test_a_place_outside_every_reading_is_still_left_out(self) -> None:
+        # A jump past the next stated function: another function's code, which none names.
+        image = _image({0: b"\xe9" + struct.pack("<i", 0x60 - 5), 0x60: _taking(0x60, 0x40)})
+        image.functions = [(TEXT_RVA + 0x20, TEXT_RVA + 0x23)]
+        image.put("data", 0x40, b"a plain setting\0")
+        assert _index(image)["rows"] == []
+
+    def test_many_blocks_cut_off_cost_no_more_than_their_code(self) -> None:
+        def index(count: int) -> Callable[[], Any]:
+            # A chain: each piece calls the function after it and branches past it.
+            text = bytearray()
+            for _ in range(count):
+                at = len(text)
+                text += b"\x85\xc0\x74\x0a" + _calling(at + 4, at + 9) + RETURN + b"\xcc\xcc"
+            image = SyntheticPE(is64=False, image_base=0x400000, text=text + STUB)
+            parsed = pe_image.parse(image.build())
+            return lambda: artefact_index.index_image(
+                parsed, pe_info=("ev_0001", {"entry_point": TEXT_RVA})
+            )
+
+        assert_scales(index, 4_000)
+
 
 JUMP_TABLES = {
     "distances from the table": struct.pack("<4i", -0x20, -0x1C, -0x20, -0x10),
