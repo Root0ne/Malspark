@@ -92,9 +92,9 @@ A rewrite of a limitations sentence that still says a call failed, or a reading 
 
 ### `agreement.held_kept`
 
-A sentence of the conclusion or the limitations, of a record's value cell or of a capability bullet, or a held absence of the body, that the answer kept on no source with its reason, or on a source a check refused (a body absence stands then too): it stands, and is recorded where a reader finds it. One kept on a source whose quote passed every check is counted, not recorded. One whose quote the checks refused while the entries it cites hold what it states stands too (`_borne_out`), each value none of them holds named at its end.
+A sentence of the conclusion or the limitations, of a record's value cell or of a capability bullet, or a held absence of the body, that the answer kept on no source with its reason, or on a source a check refused (a body absence stands then too): it stands, and is recorded where a reader finds it. One kept on a source whose quote passed every check is counted, not recorded. One whose quote the checks refused stands too where a section 5 statement or a fact says the same (`_said_elsewhere`), or where it is a cell of values its entries hold (`_cell_held`).
 
-- **Raised at** `malspark.reporting.section_agreement:apply_rows`
+- **Raised at** `malspark.reporting.section_agreement:_kept_without_its_quote`, `malspark.reporting.section_agreement:apply_rows`
 - **Constant** `malspark.reporting.section_agreement:HELD_KEPT_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -180,7 +180,7 @@ A rewrite that leaves out an id the sentence it replaces cites.
 
 ### `agreement.rewrite_loses_held_value`
 
-A rewrite that adds a denial and no longer states a value of its sentence that an entry the passage cites holds: the entry decides, however many sections call the value not shown.
+A rewrite that calls a value of its sentence, or the noun it stands under, not shown while an entry of the run holds it: the entry decides, however many sections say so.
 
 - **Raised at** `malspark.reporting.section_agreement:_loses_a_held_value`
 - **Constant** `malspark.reporting.section_agreement:REWRITE_LOSES_HELD_VALUE_CODE`

@@ -490,18 +490,26 @@ Two producers use it:
   and the question opens no turn of its own. The rows are part of an entry, so the
   entry is no source an answer may name.
 
-  A value an entry holds is not taken out on another section's word. A rewrite that
-  denies what its sentence did not, and no longer states a named value of it that an
-  entry holds (one the passage cites, else any of the run's), or writes it only to call
-  it not shown, is refused (`agreement.rewrite_loses_held_value`): the model
-  may keep the value and say what its entry shows of it, or keep the sentence, and one
-  refused twice stands as it was written. A rewrite that names the value and denies what
-  was done with it is asked about beside the entry's rows, as above. A rewrite that puts another value in its place and denies nothing is a
-  correction and is applied. A sentence of the summary, the conclusion or a value
-  cell that the model keeps on a quote the checks refuse loses the quote, not its
-  place, where the entries it cites hold at least half of the values it states and no
-  section 5 passage or fact says what it denies: it stands, recorded
-  (`agreement.held_kept`), with any value none of them holds named at its end.
+  A value an entry holds is not taken out because another section calls it not shown. A
+  rewrite is refused (`agreement.rewrite_loses_held_value`) where it newly says "not", or
+  "no … is", with "shown", "named", "given", "stated", "listed", or "confirmed in" a listing,
+  entry or other record, of a value the sentence states ("ONLOGON is not shown"), or of the
+  noun it stands under ("the value names are not shown", "no trigger is named" for "the trigger
+  ONLOGON"), where the rewrite writes the value nowhere else and an entry holds it (one the
+  passage cites, else any of the run's) other than as a launch argument or a submitted name.
+  The model may keep the value and say what its entry shows of it, or keep the sentence, and
+  one refused twice stands as it was written. Every other denial ("no execution of X was
+  recorded", "X is not shown as executed", a denial in other words) is applied, or asked about
+  beside the entry's rows, as above; so is a rewrite that puts another value in its place.
+
+  A sentence of the summary, the conclusion or a value cell that the model keeps on a quote
+  the checks refuse is left out, with two exceptions, in which it stands as written, recorded
+  (`agreement.held_kept`). One is a statement of a section 5 passage or a fact, no check or row
+  of the round against it, that says the same: it writes every value of the sentence and every
+  other word of it but the report's generic ones, no word for what was done is missing from
+  it, and neither it nor any section denies what the sentence says. The other is a value cell of values alone,
+  no act among them, whose cited entries hold each value and each word, again other than as
+  the platform gave it. A sentence the ledger's own lines hold has neither exception.
 
   A rewrite that denies the family the judge decided on a debate round, an earlier
   step, is refused (`agreement.rewrite_denies_judge`), and a sentence it was refused

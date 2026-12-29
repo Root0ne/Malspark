@@ -1293,14 +1293,15 @@ def _runs_keeping_answers() -> list[Path]:
 
 # The refusal of a rewrite resting on an open question alone, in its own words.
 _ON_A_QUESTION = "an open question says what an analyst did not settle"
-# The record of a sentence kept on the entries it cites, its quote refused.
-_ON_ITS_ENTRIES = "on a quote the checks refused"
+# The record of a sentence kept though its quote was refused.
+_QUOTE_REFUSED = "on a quote the checks refused"
 
 
 def _newly_ended(record: dict[str, Any]) -> set[str]:
     """The passages a rule newer than the stored runs ended a sentence of: a rewrite the
     judge's decision or an entry's value says otherwise of, one resting on an open question or
-    copying its label, and a keep refused for its quote whose cited entries bear it out."""
+    copying its label, and a keep refused for its quote that another passage says or whose
+    cited entries hold it."""
     codes = section_agreement._STANDS_CODES
     label = section_agreement._OPEN_LABEL
     said = [str(row["message"]) for row in record["records"]]
@@ -1313,7 +1314,7 @@ def _newly_ended(record: dict[str, Any]) -> set[str]:
         row["passage"]
         for row in record["rows"]
         if row["decision"] == "keep"
-        and any(_ON_ITS_ENTRIES in m and row["sentence"][:60] in m for m in said)
+        and any(_QUOTE_REFUSED in m and row["sentence"][:60] in m for m in said)
     }
     told = [row["message"] for row in record["records"] if _ON_A_QUESTION in str(row["message"])]
     return ended | {
@@ -1327,9 +1328,14 @@ def _newly_ended(record: dict[str, Any]) -> set[str]:
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
 )
-def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report() -> None:
+def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_report(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     """Every end but the wording of a refusal: a stored run keeps the message its own build
     wrote, and a later build may say the same refusal in other words."""
+    # The stored runs were asked before the question said when a sentence of a field answered
+    # whole stands on a refused quote.
+    monkeypatch.setattr(section_agreement, "_WHOLE_LEFT_OUT_END", section_agreement._LEFT_OUT_END)
     checked = 0
     wrong: dict[str, Any] = {}
     for run in _runs_keeping_answers():
