@@ -25,6 +25,7 @@ from malspark.pipeline.validation import EntryTexts, ValidationTally
 from malspark.reporting import statement_questions as questions
 from malspark.reporting.models import (
     ConfigItem,
+    DefensiveRecommendation,
     FileHashes,
     FlaggedStatement,
     HostIdentifier,
@@ -42,6 +43,7 @@ from malspark.reporting.statement_round import StatementRound, check_statements
 from malspark.reporting.statements import statements_of
 from malspark.schemas.evidence import LedgerEntry, build_entry
 from tests.linear_cost import assert_ratio
+from tests.unit.reporting.test_one_verbatim_text_is_one_passage_wherever_it_prints import _twice
 
 CALLS = {"calls": [{"name": "OpenThing", "at": "0x4021"}, {"name": "ReadThing", "at": "0x4055"}]}
 OPENS = {"entry": "ev_0001", "row": '"name": "OpenThing", "at": "0x4021"'}
@@ -71,7 +73,9 @@ ENTRIES = (_entry(1, CALLS, args={"path": "a.bin"}), _entry(2, {"port": 4443, "h
 
 
 def _report(body: str = "", findings: tuple[KeyFinding, ...] = (), **fields: Any) -> MalwareReport:
+    advice = fields.pop("defensive_recommendations", [])
     return MalwareReport(
+        defensive_recommendations=advice,
         generated_at=datetime(2026, 1, 2, tzinfo=UTC),
         identity=SampleIdentity(
             hashes=FileHashes(sha256="a" * 64, md5="b" * 32, sha1="c" * 40),
@@ -289,16 +293,35 @@ def test_a_line_of_the_platform_shows_a_count_or_a_denial_and_never_a_name() -> 
     def _copies_the_platform(_sentence: str, text: str) -> dict[str, Any]:
         line = next(one for one in text.splitlines() if "by the platform" in one)
         seen.append(text)
-        return {"answer": "holds", "entry": "ev_0001", "row": line[:200]}
+        return {"answer": "holds", "entry": "ev_0001", "row": line}
 
     for sentence, named in (
         ('It holds "Item3" of kind a [ev_0001].', "not read"),
         ("It holds 45 items of kind a [ev_0001].", "holds"),
+        ("It holds 44 items of kind a [ev_0001].", "not read"),
         ('It holds no "ItemOther" of kind a [ev_0001].', "holds"),
     ):
         done = _check(_report(sentence), _Reporter(_copies_the_platform), entries=entries)
         assert done.summary[named] == 1, sentence
     assert "the row is a line of the platform" in seen[1]
+
+
+def test_the_head_of_an_entry_is_a_row_of_it_beside_the_totals_of_its_lists() -> None:
+    items = [{"name": f"Item{n}", "note": "n" * 90} for n in range(90)]
+    entries = (_entry(1, {"packer": "OtherPack", "items": items}),)
+    seen: list[str] = []
+
+    def _copies_the_head(_sentence: str, text: str) -> dict[str, Any]:
+        head = next(one for one in text.splitlines() if one.startswith("head: "))
+        seen.append(head)
+        return {"answer": "holds", "entry": "ev_0001", "row": head}
+
+    done = _check(
+        _report("It is packed with OtherPack [ev_0001]."),
+        _Reporter(_copies_the_head),
+        entries=entries,
+    )
+    assert "holds 90" in seen[0] and done.summary["holds"] == 1
 
 
 # -- the question ----------------------------------------------------------------
@@ -497,6 +520,28 @@ def test_a_failed_call_changes_nothing_and_is_not_made_again() -> None:
     assert "(a call failed: TimeoutError); they stand as written" in done.degradations[0]
 
 
+def test_no_further_call_is_made_after_three_that_failed() -> None:
+    class _Fails(_Reporter):
+        async def ask(self, turns: list[Any], *, call: str, what: str) -> AIMessage:
+            self.asked.append((call, turns[1].content))
+            raise TimeoutError("late")
+
+    names = ("persistence_detail", "evasion_antiforensics", "payloads", "command_and_control")
+
+    def _of_five() -> MalwareReport:
+        said = {n: TechnicalSubsection(title=n, body="It calls OpenThing.") for n in names}
+        return _report("It calls OpenThing.", **said)
+
+    stands = _Reporter(write=_by())
+    _check(_of_five(), stands, "question")
+    # Each section is asked apart, and the refused answers of all once more.
+    assert len(stands.asked) > 5
+    report, reporter = _of_five(), _Fails()
+    done = _check(report, reporter, "question")
+    assert _body(report) == "It calls OpenThing." and len(reporter.asked) == 3
+    assert _codes(done) == ["statement.not_settled"] * 5
+
+
 def test_nothing_is_asked_after_the_price_limit() -> None:
     class _Stops(_Reporter):
         async def ask(self, turns: list[Any], *, call: str, what: str) -> AIMessage:
@@ -579,6 +624,28 @@ def test_a_cell_its_row_cannot_stand_without_is_only_recorded() -> None:
 
 
 # -- the question alone, and the switch --------------------------------------------
+
+
+def test_a_text_printed_in_its_writer_s_words_is_left_out_whole_and_never_rewritten() -> None:
+    report = _twice()
+    cut = {"decision": "cut", "text": "Routine 0x5b20 returns -1."}
+    read = _by(**{"0x5b20 returns": {"answer": "not_in_entry", "words": "returns -1"}})
+    reporter = _Reporter(read, _by(**{"0x5b20 returns": [cut, {"decision": "withdrawn"}]}))
+    done = _check(report, reporter)
+    question, again = reporter.calls("statement question")
+    assert question.count("SENTENCE:") == 1 and "cannot be written anew" in again
+    assert _codes(done) == ["statement.left_out"]
+    (row,) = report.flagged_statements
+    assert row.left_out == ["attack_claim.T1497.001", "attack_claim.T1622"]
+
+
+def test_a_recommendation_is_advice_and_not_asked_about() -> None:
+    advice = DefensiveRecommendation(
+        category="firewall", action="Block port 4443.", rationale="It listens there.", priority="P1"
+    )
+    reporter = _Reporter()
+    done = _check(_report(defensive_recommendations=[advice]), reporter)
+    assert reporter.asked == [] and done.summary["statements"] == 0
 
 
 def test_without_a_reading_only_what_names_no_entry_is_asked_about() -> None:

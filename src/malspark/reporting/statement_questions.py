@@ -29,7 +29,7 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
 from malspark.reporting.absence_answers import carries_negation, content_words
-from malspark.reporting.composer_pro import _NUMBER
+from malspark.reporting.composer_pro import _NUMBER, _number_value
 from malspark.reporting.entry_denials import new_hedge
 from malspark.reporting.section_agreement import (
     _UNSETTLED_ABSENCE,
@@ -479,7 +479,15 @@ def stands_by_nature(sentence: str) -> bool:
     )
 
 
-_STATES_A_NUMBER = re.compile(rf"(?<!\w)(?:{_NUMBER})", re.IGNORECASE)
+_STATED_NUMBER = re.compile(rf"(?<!\w)(?:{_NUMBER})", re.IGNORECASE)
+_TOTALS = re.compile(r"\}\s*;.*", re.DOTALL)
+_THOUSANDS = re.compile(r"(?<=\d),(?=\d{3}\b)")
+
+
+def _numbers(text: str) -> set[int]:
+    """The numbers ``text`` states, in digits or as a word, none of them inside a name."""
+    found = map(_number_value, _STATED_NUMBER.findall(_THOUSANDS.sub("", text)))
+    return {value for value in found if value is not None}
 
 
 @dataclass(frozen=True)
@@ -506,23 +514,24 @@ class Rules:
         return key if key and row_stands(row, self.entries.texts.get(key, "")) else ""
 
     def _shown_by(
-        self, said: str, answer: Mapping[str, Any], unit: Unit, record: Together
+        self, said: str, sentence: str, answer: Mapping[str, Any], record: Together
     ) -> tuple[str, str]:
-        """The entry whose row shows what an answer says, or why none does. A line that stands
-        only in what the platform says of an entry shows a number, or that something was not
-        found: never that the entry holds a name, and so against a sentence a number alone."""
+        """The entry whose row shows what an answer says of ``sentence``, or why none does. A
+        line the platform says of an entry shows a count the sentence states, or that something
+        was not found: never that the entry holds a thing, and so it speaks against a sentence
+        by a number alone."""
         entry = self.entry_of(answer, record)
         if not entry:
             return "", "the row does not stand in the entry; copy one that does"
-        row, pieces = str(answer.get("row") or ""), record.pieces()
-        lines = [one.text for one in pieces if one.entry == entry and one.kind == "counted"]
-        if not any(row_stands(row, line) for line in lines):
+        row = str(answer.get("row") or "")
+        # The head of an entry is its own fields and, after them, the totals of its lists.
+        own = _TOTALS.sub("}", row)
+        if not all(record.platform_says(one, entry) for one in (row, own)):
             return entry, ""
-        own = "\n".join(one.text for one in pieces if one.entry == entry and one.kind != "counted")
+        stated = _numbers(sentence)
         if (
-            _STATES_A_NUMBER.search(unit.sentence)
-            or (said != OTHERWISE and carries_negation(unit.sentence))
-            or row_stands(row, own)
+            (stated if said == OTHERWISE else stated & _numbers(row))
+            or (said != OTHERWISE and carries_negation(sentence))
             or row_stands(row, self.entries.texts.get(entry, ""))
         ):
             return entry, ""
@@ -544,7 +553,7 @@ class Rules:
             return Held(void="the words do not stand in the sentence")
         if said not in (HOLDS, OTHERWISE):
             return Held(void="the answer is none of the four")
-        entry, void = self._shown_by(said, answer, unit, record)
+        entry, void = self._shown_by(said, unit.sentence, answer, record)
         if void:
             return Held(void=f"{void}, or choose another answer")
         return Held(said, entry, words=row, why=why)
@@ -576,7 +585,8 @@ class Rules:
         if said == CUT:
             void = _cut_wrongly(unit.sentence, text) or self._refused(unit, text, "")
             return Held(said, text=text, why=why, void=void)
-        entry, void = self._shown_by(said, answer, unit, record)
+        stated = plain(text) if said == CORRECTED else unit.sentence
+        entry, void = self._shown_by(said, stated, answer, record)
         if void:
             return Held(said, void=f"{void}, or choose another decision")
         if said == OTHER_ROW:
