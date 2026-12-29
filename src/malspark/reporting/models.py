@@ -1979,10 +1979,13 @@ class LimitationInventory(BaseModel):
     unread: int = 0
     unread_first: list[int] = Field(default_factory=list)
     # The functions the file's own table places in the program's own code, how many
-    # of them no entry lists, and the first of those by what the index ties to them.
+    # of them no entry lists, and the first of those by what the index ties to them;
+    # and the same of those the entries list in part only.
     own_stated: int = Field(default=0, exclude_if=lambda value: not value)
     own_unread: int = Field(default=0, exclude_if=lambda value: not value)
     own_unread_first: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
+    own_in_part: int = Field(default=0, exclude_if=lambda value: not value)
+    own_in_part_first: list[int] = Field(default_factory=list, exclude_if=lambda value: not value)
     not_offered: list[InventoryTool] = Field(default_factory=list)
     withheld: int = 0
     recorded: list[str] = Field(default_factory=list)

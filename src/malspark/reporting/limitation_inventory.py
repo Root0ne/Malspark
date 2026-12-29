@@ -18,9 +18,9 @@ before the report's prose is written, and stored on the report
   the path from a start the run's answers state, by the rank the analysts'
   unread-callees question uses (``callees_question.callees_to_read``), never by
   how many routines call one. Where the file's own function table states the
-  program's own functions, how many of those have no listed code instead, and
-  the first by what the index ties to them (``agents.own_code``), as the run
-  state says it.
+  program's own functions, how many of those have no listed code instead, how
+  many are listed in part only, and the first by what the index ties to them
+  (``agents.own_code``), as the run state says it.
 * **Recorded limitations**: the tools the run could not offer with the reason
   it recorded, the tools the job's configuration withheld (the operator's
   choice), and every other limitation the run recorded, split by
@@ -214,6 +214,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
     whole = {address: ids for address, ids in listed.items() if address not in in_part}
     code = own_code_of_ledger(entries)
     own_unread = [function.address for function in code.unread()]
+    own_in_part = [function.address for function in code.read_in_part()]
     return LimitationInventory(
         entries=len(entries),
         trimmed=_count(evidence.get("trimmed")) or 0,
@@ -233,10 +234,14 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
         listed_in_part=len(in_part),
         unread=len(unread),
         # Where a part of the program's own code is unread, the row names that instead.
-        unread_first=[] if own_unread else _first_on_the_start_path(entries, unread, bases),
+        unread_first=[]
+        if own_unread or own_in_part
+        else _first_on_the_start_path(entries, unread, bases),
         own_stated=len(code.functions),
         own_unread=len(own_unread),
         own_unread_first=own_unread[:_FIRST_UNREAD],
+        own_in_part=len(own_in_part),
+        own_in_part_first=own_in_part[:_FIRST_UNREAD],
         **_reasons(report),
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
@@ -295,7 +300,7 @@ def _first_on_the_start_path(
 
     try:
         # No claim is read: the starts are the ones the answers state.
-        found = callees_to_read((), entries, pack_entries(entries))
+        found = callees_to_read((), entries, pack_entries(entries), heads=False)
     except Exception as exc:  # noqa: BLE001 — the count stands without the rank
         logger.warning("limitation inventory: the start path was not read (%s).", exc)
         return []
@@ -550,26 +555,35 @@ def _failed_rows(
 
 def _own_code_row(inv: LimitationInventory, listed: str) -> InventoryRow:
     """The code row where the file's own table states the program's own functions: how many of
-    them have no listed code, as the run state says it, in place of the routines called."""
+    them have no listed code and how many are listed in part only, each counted once, as the
+    run state says it, in place of the routines called."""
     of = f"of the {_number(inv.own_stated)} functions of the program's own code"
-    if not inv.own_unread:
+    unread, in_part = inv.own_unread, inv.own_in_part
+    if not unread and not in_part:
         return InventoryRow(CODE, f"{listed}; none {of} is without one.")
-    text = (
-        f"{listed}; {_number(inv.own_unread)} {of} {_plural(inv.own_unread, 'has', 'have')} "
-        f"none, first by what they hold: {_hexes(inv.own_unread_first, inv.image_bases)}."
-    )
-    return InventoryRow(CODE, text, printed=True)
+    partly = f"{_plural(in_part, 'is', 'are')} listed in part only"
+    if unread:
+        text = (
+            f"{_number(unread)} {of} {_plural(unread, 'has', 'have')} none, first by what they "
+            f"hold: {_hexes(inv.own_unread_first, inv.image_bases)}"
+        ) + (f"; {_number(in_part)} more {partly}" if in_part else "")
+    else:
+        text = (
+            f"{_number(in_part)} {of} {partly}, first by what they hold: "
+            f"{_hexes(inv.own_in_part_first, inv.image_bases)}"
+        )
+    return InventoryRow(CODE, f"{listed}; {text}.", printed=True)
 
 
 def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
-    if not inv.listed and not inv.unread and not inv.own_unread:
+    if not inv.listed and not inv.unread and not inv.own_unread and not inv.own_in_part:
         return []
     listed = (
         f"Code read: {_number(inv.listed)} {_plural(inv.listed, 'routine has', 'routines have')} "
         "listed code"
         + (f" ({_number(inv.listed_in_part)} of them only in part)" if inv.listed_in_part else "")
     )
-    if inv.own_stated and (inv.own_unread or not inv.unread):
+    if inv.own_stated and (inv.own_unread or inv.own_in_part or not inv.unread):
         return [_own_code_row(inv, listed)]
     if not inv.unread:
         text = f"{listed}; no routine they call is without one."

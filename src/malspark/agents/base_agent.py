@@ -4297,7 +4297,9 @@ def current_run_state(agent: Any) -> str:
     ledger as it stands at that turn: a claim citing an entry the agent filed
     is never told the ledger ends before it. An agent briefed without the
     state (``run_state_source``), or with no entry of its own yet, reads the
-    block it was briefed with.
+    block it was briefed with. The line on the program's own functions counts
+    what the job's other agents have listed up to now as well, as the question
+    about unread code does (``BaseAnalyst._listings_now``).
 
     An agent holding a tool of the request kind reads the job's detonations
     as they stand at that turn too (:func:`_with_detonations`).
@@ -4350,6 +4352,14 @@ def _with_detonations(agent: Any, body: str) -> str:
     return f"{body}\n{line}" if body else line
 
 
+def _filed_since(agent: Any) -> list[Any]:
+    """The entries ``agent`` filed since it was briefed: its finished calls', its running loop's."""
+    return [
+        *(getattr(agent, "_evidence_entries", None) or ()),
+        *(getattr(agent, "_live_map_entries", None) or ()),
+    ]
+
+
 def _ledger_run_state(agent: Any) -> str:
     """:func:`current_run_state`'s ledger lines: the block briefed, with the agent's own entries."""
     body = str(getattr(agent, "run_state_block", "") or "")
@@ -4357,25 +4367,26 @@ def _ledger_run_state(agent: Any) -> str:
     if not body or not isinstance(source, Mapping):
         return body
     try:
-        own = [
-            *(getattr(agent, "_evidence_entries", None) or ()),
-            *(getattr(agent, "_live_map_entries", None) or ()),
-        ]
-        if not own:
-            return body
         rows = list(source.get("evidence_ledger") or [])
         held = {_row_id(row) for row in rows}
         added: list[Any] = []
-        for entry in own:
+        for entry in _filed_since(agent):
             entry_id = _row_id(entry)
             if entry_id and entry_id not in held:
                 held.add(entry_id)
                 added.append(entry)
-        if not added:
+        listings = [e for e in BaseAnalyst._listings_now(agent) if _row_id(e) not in held]
+        if not added and not listings:
             return body
+        from malspark.agents.own_code import own_code_line, own_code_of_ledger
         from malspark.pipeline.run_state import render_run_state
 
-        return render_run_state({**source, "evidence_ledger": [*rows, *added]}) or body
+        if not added and own_code_line(own_code_of_ledger(rows)) == own_code_line(
+            own_code_of_ledger([*rows, *listings])
+        ):
+            return body
+        state = {**source, "evidence_ledger": [*rows, *added]}
+        return render_run_state(state, listings=listings) or body
     except Exception:  # noqa: BLE001 — the block the agent was briefed with still holds
         return body
 
@@ -6992,12 +7003,19 @@ class BaseAnalyst(BudgetMeter, ABC):
                 if states_why(why):
                     BaseAnalyst._state_callees_not_run(self, why, job)
                 return None
+            running = BaseAnalyst._others_listings(self)
+            # The run state of the request that asks reads the same listings.
+            self._listings_asked_with = (
+                getattr(self, "run_state_source", None),
+                {_row_id(entry) for entry in _filed_since(self)},
+                running,
+            )
             found = callees_to_read(
                 isr.claims,
                 entries(),
                 list(getattr(self, "pack_entries", None) or ()),
                 definition=definition,
-                job=BaseAnalyst._others_code_entries(self),
+                job=BaseAnalyst._others_code_entries(self, running),
                 put_to_others=BaseAnalyst._callees_put_to_others(self, job),
             )
         except Exception as exc:  # noqa: BLE001 — a fact left out never costs the turn
@@ -7018,13 +7036,11 @@ class BaseAnalyst(BudgetMeter, ABC):
         found = built() if callable(built) else None
         return [a for a in found if a is not self] if isinstance(found, list) else []
 
-    def _others_code_entries(self) -> list[Any]:
-        """What the job's other agents read of the code up to now, once per entry.
+    def _others_listings(self) -> list[Any]:
+        """What the job's other analysts read of the code up to now.
 
-        The entries each analyst of the job keeps for its map and its running
-        loop's as they stand, so one of a parallel stage counts what another
-        has read, then the run's ledger this analyst was briefed with (an
-        earlier stage's, or one a resumed run stored).
+        The entries each keeps for its map and its running loop's as they
+        stand, so one of a parallel stage counts what another has read.
         """
         from malspark.agents.function_map import keeps_for_the_map
 
@@ -7035,6 +7051,18 @@ class BaseAnalyst(BudgetMeter, ABC):
             if getattr(other, "_function_map_job", "") == job:
                 rows.extend(list(getattr(other, "_function_map_rows", None) or ()))
             rows.extend(list(getattr(other, "_live_map_entries", None) or ()))
+        return [entry for entry in rows if keeps_for_the_map(entry)]
+
+    def _others_code_entries(self, running: Sequence[Any] | None = None) -> list[Any]:
+        """What the job's other agents read of the code up to now, once per entry.
+
+        ``running`` (:meth:`_others_listings`, read now when not given), then
+        the run's ledger this analyst was briefed with (an earlier stage's, or
+        one a resumed run stored).
+        """
+        from malspark.agents.function_map import keeps_for_the_map
+
+        rows = list(BaseAnalyst._others_listings(self) if running is None else running)
         source = getattr(self, "run_state_source", None)
         for row in (source.get("evidence_ledger") if isinstance(source, Mapping) else None) or ():
             with contextlib.suppress(ValidationError):
@@ -7046,6 +7074,26 @@ class BaseAnalyst(BudgetMeter, ABC):
             if keeps_for_the_map(entry):
                 held.setdefault(str(entry.id), entry)
         return list(held.values())
+
+    def _listings_now(self) -> list[Any]:
+        """The job's code listings the ledger of the run state may not hold yet.
+
+        This agent's own kept ones and the other analysts'. After the question
+        about unread code, and until this agent files an entry of its own, the
+        others' are the ones the question was put with: a listing filed
+        between the two would make one request say two things.
+        """
+        job = str(getattr(self, "_job_id", None) or "job")
+        kept = getattr(self, "_function_map_job", "") == job
+        own = list(getattr(self, "_function_map_rows", None) or ()) if kept else []
+        asked = getattr(self, "_listings_asked_with", None)
+        if asked is not None:
+            source, filed, running = asked
+            if source is getattr(self, "run_state_source", None) and filed == {
+                _row_id(entry) for entry in _filed_since(self)
+            }:
+                return [*own, *running]
+        return [*own, *BaseAnalyst._others_listings(self)]
 
     def _callees_put_to_others(self, job: str) -> frozenset[int]:
         """The functions the job's other analysts were asked about with a reason already."""
