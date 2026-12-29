@@ -73,7 +73,7 @@ from malspark.core.pack_servers import (  # noqa: F401 - re-read by tests as nod
     _step_server_key,
 )
 from malspark.core.platform_sources import PIPELINE_AGENT
-from malspark.core.spend import SpendCeilingStop
+from malspark.core.spend import SpendCeilingStop, spend_plan_ended
 from malspark.llm.context_window import (
     CallAnswer,
     answering_for,
@@ -391,6 +391,9 @@ async def _check_statements(
         if said not in report.degradation_reasons:
             report.degradation_reasons.append(said)
         return
+    finally:
+        # What was planned and not asked is not kept from the calls after it.
+        spend_plan_ended(getattr(narrative_agent, "token_ledger", None), "statement")
     tally.merge(done.tally)
     for reason in done.degradations:
         if reason not in report.degradation_reasons:
