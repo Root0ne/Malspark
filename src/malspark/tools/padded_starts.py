@@ -44,7 +44,7 @@ import numpy as np
 from malspark.tools.call_sites import _LEGACY_PREFIXES, Instruction, decode
 from malspark.tools.pe_image import Code
 
-__all__ = ["ALIGNMENT", "NOT_ALL_READ", "PaddedStarts"]
+__all__ = ["ALIGNMENT", "NOT_ALL_READ", "PaddedStarts", "path_ends"]
 
 ALIGNMENT = 16
 
@@ -123,23 +123,9 @@ class PaddedStarts:
             interrupts = padding.count(_INTERRUPT) == length
             if not interrupts and _NO_OPERATIONS.fullmatch(padding) is None:
                 continue
-            if self._path_ends(code, at - length, calls=interrupts):
+            if path_ends(code, at - length, calls=interrupts):
                 return True
         return False
-
-    def _path_ends(self, code: Code, end: int, *, calls: bool) -> bool:
-        """Whether an instruction that ends a path ends at ``end``, read from its last bytes."""
-        tail = bytes(code[max(0, end - 6) : end]).rjust(6, b"\0")
-        if tail[-1] in (0xC3, 0xCB) or tail[-3] == 0xC2 or tail[-2:] == b"\x0f\x0b":
-            return True
-        if tail[-2] == 0xEB or tail[-5] == 0xE9 or tail[-6:-4] == b"\xff\x25":
-            return True
-        if tail[-2] == 0xFF and 0xE0 <= tail[-1] <= 0xE7:
-            return True
-        if not calls:
-            return False
-        through = tail[-2] == 0xFF and 0xD0 <= tail[-1] <= 0xD7
-        return through or tail[-5] == 0xE8 or tail[-6:-4] == b"\xff\x15"
 
     def _inside_read(self, code: Code, at: int, covered: Callable[[int], bool]) -> bool:
         """Whether an instruction already read starts at the place or runs over it."""
@@ -302,3 +288,18 @@ def _leaves(code: Code, at: int, called: bool) -> bool:
     if op in (0xCC, 0xF4):
         return called
     return op in (0x0F, 0xC2, 0xC3, 0xCA, 0xCB, 0xCD, 0xFF)
+
+
+def path_ends(code: Code, end: int, *, calls: bool) -> bool:
+    """Whether an instruction that ends a path ends at ``end``, read from its last bytes."""
+    tail = bytes(code[max(0, end - 6) : end]).rjust(6, b"\0")
+    if tail[-1] in (0xC3, 0xCB) or tail[-3] == 0xC2 or tail[-2:] == b"\x0f\x0b":
+        return True
+    if tail[-2] == 0xEB or tail[-5] == 0xE9 or tail[-6:-4] == b"\xff\x25":
+        return True
+    if tail[-2] == 0xFF and 0xE0 <= tail[-1] <= 0xE7:
+        return True
+    if not calls:
+        return False
+    through = tail[-2] == 0xFF and 0xD0 <= tail[-1] <= 0xD7
+    return through or tail[-5] == 0xE8 or tail[-6:-4] == b"\xff\x15"

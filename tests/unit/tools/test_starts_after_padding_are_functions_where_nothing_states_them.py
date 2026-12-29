@@ -94,6 +94,61 @@ class TestAFunctionAfterPaddingIsOne:
         assert _padded(_image({0x40: body, 0x80: RETURN})) == 1  # 0x80 is a call target
 
 
+def _taking(at: int, text: int) -> bytes:
+    """``push`` the address of the text at ``text`` of the data, then return (32-bit)."""
+    return b"\x68" + struct.pack("<I", 0x400000 + DATA_RVA + text) + b"\xc3"
+
+
+def _calling(at: int, target: int) -> bytes:
+    return b"\xe8" + struct.pack("<i", target - at - 5)
+
+
+class TestPaddingEndsNoOtherFunctionSReading:
+    """A start only padding suggests is weaker than a branch: no code goes to nobody for it."""
+
+    def _rows(self, pieces: dict[int, bytes]) -> dict[int, list[str]]:
+        image = _image(pieces, is64=False)
+        image.put("data", 0x40, b"a plain setting\0")
+        image.put("data", 0x80, b"another setting\0")
+        rows = _index(image)["rows"]
+        return {
+            int(row["offset"], 16) - TEXT_RVA: [text["text"] for text in row["plain_strings"]]
+            for row in rows
+        }
+
+    def test_a_block_past_a_padded_start_stays_the_function_s_that_branches_to_it(self) -> None:
+        # test eax, eax; je 0x40; jmp eax | padding | xor eax, eax; ret | padding | push; ret
+        stub = b"\x85\xc0\x74\x3c\xff\xe0"
+        rows = self._rows({0: stub, 0x20: RETURN, 0x40: _taking(0x40, 0x40)})
+        assert rows == {0: ["a plain setting"]}
+
+    def test_a_padded_start_another_function_branches_to_is_its_code(self) -> None:
+        # 0x80 is found by its padding and calls 0x185, which branches to 0x1C0.
+        caller = _calling(0x80, 0x185) + b"\xc3"
+        called = b"\x85\xc0\x74" + struct.pack("<b", 0x1C0 - 0x189) + b"\xc3"
+        pieces = {0x80: caller, 0x185: called, 0x1C0: _taking(0x1C0, 0x40)}
+        assert self._rows(pieces) == {0x185: ["a plain setting"]}
+        # Found first, the same block is taken for a start until the branch is read.
+        pieces = {
+            0x40: _taking(0x40, 0x40),
+            0x80: _calling(0x80, 0x25) + b"\xc3",
+            0x25: b"\x85\xc0\x74" + struct.pack("<b", 0x40 - 0x29) + b"\xc3",
+        }
+        assert self._rows(pieces) == {0x25: ["a plain setting"]}
+
+    def test_one_no_function_reads_in_the_end_is_a_start_again(self) -> None:
+        # 0x25 jumps to 0xA5, which branches back to 0x40. Once 0xE5 shows 0xA5 to be a
+        # function, 0x25 ends at it, and a function is not read before its own start.
+        pieces = {
+            0x40: _taking(0x40, 0x40),
+            0x80: _calling(0x80, 0x25) + _calling(0x85, 0xE5) + b"\xc3",
+            0x25: b"\xe9" + struct.pack("<i", 0xA5 - 0x2A),
+            0xA5: b"\x85\xc0\x74" + struct.pack("<b", 0x40 - 0xA9) + b"\xc3",
+            0xE5: _calling(0xE5, 0xA5) + b"\xc3",
+        }
+        assert self._rows(pieces) == {0x40: ["a plain setting"]}
+
+
 JUMP_TABLES = {
     "distances from the table": struct.pack("<4i", -0x20, -0x1C, -0x20, -0x10),
     "offsets from the image base": struct.pack("<4I", *[TEXT_RVA + 0x20 + i for i in range(4)]),
