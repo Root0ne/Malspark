@@ -148,6 +148,27 @@ def test_a_network_path_keeps_its_host_defanged_and_asks_the_mark_of_it(
 @pytest.mark.parametrize(
     ("value", "printed"),
     [
+        ("[2606:4700::1111]", "`[2606[:]4700::1111]`"),
+        ("[2606:4700::1111]:443", "`[2606[:]4700::1111]:443`"),
+        ("[2606:4700::1111]:443/a", "`[2606[:]4700::1111]:443/a`"),
+        ("[2001:db8::1]:443", "`[2001[:]db8::1]:443`" + ADDRESS_MARK),
+        # An IPv4 address in brackets is defanged at its dots.
+        ("[8.8.8.8]:443", "`[8[.]8[.]8[.]8]:443`"),
+        ("[8[.]8[.]8[.]8]:443", "`[8[.]8[.]8[.]8]:443`"),
+        # A mailbox whose dot is written in brackets is the mailbox.
+        ("reach_us@example7731[.]com", "`reach_us[@]example7731[.]com`"),
+        ("reach_us@example7731.com", "`reach_us[@]example7731[.]com`"),
+    ],
+)
+def test_an_address_in_brackets_and_a_mailbox_print_defanged_with_their_own_reason(
+    value: str, printed: str
+) -> None:
+    assert _endpoint(value) == printed
+
+
+@pytest.mark.parametrize(
+    ("value", "printed"),
+    [
         (r"http:\\evil.com\gate.php", r"`hxxp:\\evil[.]com\gate.php`"),
         (r"https:/\evil.com/a", r"`hxxps:/\evil[.]com/a`"),
         (r"http:\\10.1.2.3\gate.php", r"`hxxp:\\10[.]1[.]2[.]3\gate.php`" + ADDRESS_MARK),

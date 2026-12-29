@@ -7,3 +7,4 @@
 - **The report says how many of the program's own functions an agent opened the code of**, in place of "listed by an agent".
 - **A command the report model copied with escaped quotes and backslashes is printed as the sandbox recorded it**, where the run holds that command line.
 - **A cell of the report whose text was left out says so**, with where the reason stands, in place of a bare dash: a field of the encryption scheme, a channel's protocol, encryption or message format.
+- **A command-and-control endpoint is read as it is written.** An address in brackets with a port, and a host or mailbox whose dot is written `[.]`, print defanged, and a mark beside them names their own reason only.

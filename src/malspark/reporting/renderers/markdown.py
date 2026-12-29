@@ -7753,6 +7753,10 @@ def _model_line(snapshot: Any) -> str:
     return f"{provider} {model}".strip()
 
 
+# An IPv6 address in brackets, as one with a port or a path after it is written.
+_BRACKETED_IPV6 = re.compile(r"(\[[0-9A-Fa-f.]*:[0-9A-Fa-f:.]*\])(?::[0-9]{1,5})?(?:/\S*)?")
+
+
 def _is_address(text: str) -> bool:
     try:
         ipaddress.ip_address(text.strip("[]"))
@@ -7803,15 +7807,15 @@ def _endpoint(value: str) -> str:
     text = str(value or "").strip()
     if not text:
         return ""
-    if mailbox := bare_mailbox(text):
+    # A dot the model wrote in brackets is the dot it stands for in every test.
+    read = text.replace("[.]", ".")
+    if mailbox := bare_mailbox(read):
         written, failure = _code_span(defang(_whole(text), "email")), email_failure(mailbox)
         return f"{written} ({_inline_safe(failure, pipes=False)})" if failure else written
     form = path_or_host_form(text)
     if form.form in NO_HOST_FORMS:
         return _code_span(text)
     url = ""
-    # A dot the model wrote in brackets is the dot it stands for in every test.
-    read = text.replace("[.]", ".")
     if form.host or form.form == FORM_URL:
         host = form.host.replace("[.]", ".")
         url = read.replace("\\", "/") if form.form == FORM_URL else ""
@@ -7829,6 +7833,9 @@ def _endpoint(value: str) -> str:
             kind, host, url = "url", url_host(read), read
         elif _is_address(read):
             kind, host = "ip", read
+        elif (bracketed := _BRACKETED_IPV6.fullmatch(read)) and _is_address(bracketed[1]):
+            # The colons inside the brackets are the address's own, and separate no port.
+            kind, host = "ip", bracketed[1]
         else:
             kind, host = "domain", read.split("/", 1)[0].split(":", 1)[0]
         written = _code_span(defang(_whole(text), kind))
