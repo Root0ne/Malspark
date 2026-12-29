@@ -223,7 +223,8 @@ Limits:
 * functions of the report node build mode does not run (:data:`NOT_REBUILT`,
   every function the node names that neither the replay's build nor the
   render calls, read from the node's code by :func:`report_node_stages`): the
-  section agreement round (``_ask_section_agreement``), the analyst question
+  section agreement round (``_ask_section_agreement``), the statement check
+  (``_check_statements``), the analyst question
   round (``answer_questions``, ``asked_questions``), the verbatim record
   (``record_verbatim_unseen``), the limitations inventory
   (``build_inventory``), the amended validation block
@@ -423,6 +424,7 @@ RERUN_BY_THE_RENDER: tuple[str, ...] = ("build_figures", "_written_report")
 # are meant: ``_written_report`` makes its own of three of them.
 NOT_REBUILT: tuple[str, ...] = (
     "_ask_section_agreement",
+    "_check_statements",
     "answer_questions",
     "asked_questions",
     "record_verbatim_unseen",

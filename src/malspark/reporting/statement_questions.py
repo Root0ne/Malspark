@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
@@ -169,8 +169,10 @@ _REQUEST_TOKENS = 6_000
 _OUTPUT_TOKENS = 40_000
 # The characters of an entry's call shown beside its id.
 _CALL_CHARS = 200
+# The line over an entry at most, without what it says of the entry's call.
+_HEAD_CHARS = 120
 # The paragraphs looked through for the one that adds the least to a request.
-_LOOKED_THROUGH = 120
+_LOOKED_THROUGH = 400
 
 
 # ---------------------------------------------------------------------------
@@ -248,11 +250,6 @@ def calls_of(entries: EntryTexts) -> dict[str, str]:
     return out
 
 
-def _entries_of(reading: Reading) -> set[str]:
-    named = {one.entry for one in reading.rows.entries}
-    return named | {one.entry for one in reading.rows.found}
-
-
 @dataclass
 class Request:
     """Statements asked about together, with the parts of the record they need."""
@@ -260,29 +257,9 @@ class Request:
     calls: Mapping[str, str]
     units: list[Unit] = field(default_factory=list)
     record: Together = field(default_factory=Together)
-    # The characters of its text, the heads of its two parts left out.
-    size: int = 0
-    _named: set[str] = field(default_factory=set)
-
-    def _heads(self, entries: Iterable[str]) -> int:
-        return sum(len(self.calls.get(key, "")) + 1 for key in entries)
-
-    def adds(self, units: Sequence[Unit]) -> int:
-        """The characters ``units`` add, counted a little high: a part of the record several of
-        them share and the request does not hold is counted for each."""
-        entries: set[str] = set()
-        more = 0
-        for unit in units:
-            more += max(self.record.adds(unit.reading), 0) + len(unit.text()) + 2
-            entries |= _entries_of(unit.reading)
-        return more + self._heads(entries - self._named)
 
     def add(self, unit: Unit) -> None:
-        before = self.record.size
         self.record.add(unit.reading)
-        entries = _entries_of(unit.reading) - self._named
-        self._named |= entries
-        self.size += self.record.size - before + self._heads(entries) + len(unit.text()) + 2
         self.units.append(unit)
 
     def text(self) -> str:
@@ -304,6 +281,31 @@ def answers_at_most(output_cap: int) -> int:
     return max(1, (room - _REQUEST_TOKENS) // _ANSWER_TOKENS)
 
 
+def _parts(unit: Unit, calls: Mapping[str, str]) -> dict[Any, int]:
+    """The characters of each part of a request ``unit`` needs, by what tells one that others
+    need, too: the lines of an entry, its rows, the claims, and the statement's own text."""
+    rows = unit.reading.rows
+    out: dict[Any, int] = {id(unit): len(unit.text()) + 2}
+
+    def _head(entry: str, more: int) -> None:
+        # The line over an entry: its id, its call, its detonation and how much is shown.
+        out[entry, "head"] = max(out.get((entry, "head"), 0), _HEAD_CHARS + more)
+
+    for one in rows.entries:
+        _head(one.entry, len(calls.get(one.entry, "")) + len(one.detonation) + len(one.remark))
+        if not one.rows_in_all:
+            out[one.entry, "whole"] = len(one.text) + 1
+            continue
+        out[one.entry, "own"] = len(one.head) + 1
+        out.update({(one.entry, line): len(line) + 1 for line in one.counted})
+        out.update({(one.entry, number): len(text) + 1 for number, text in one.rows})
+    for found in rows.found:
+        _head(found.entry, len(calls.get(found.entry, "")) + len(found.detonation))
+        out[found.entry, found.number] = len(found.text) + 1
+    out.update({claim: len(claim.lines()) + 1 for claim in rows.claims})
+    return out
+
+
 def fitted(unit: Unit, calls: Mapping[str, str], room: int) -> Unit:
     """``unit`` with the parts of the record that fit in ``room`` characters: what only a claim
     or its paragraph names is left out first, each entry named, then the rows of other entries
@@ -311,7 +313,8 @@ def fitted(unit: Unit, calls: Mapping[str, str], room: int) -> Unit:
     rows = unit.reading.rows
     while True:
         alone = replace(unit, reading=replace(unit.reading, rows=rows))
-        if Request(calls).adds([alone]) <= room or not (rows.entries or rows.found or rows.claims):
+        held = rows.entries or rows.found or rows.claims
+        if not held or sum(_parts(alone, calls).values()) <= room:
             return alone
         if len(rows.entries) > 1 or (rows.entries and not (rows.found or rows.claims)):
             left = (*rows.not_shown, rows.entries[-1].entry)
@@ -326,36 +329,44 @@ def packed(
     units: Sequence[Unit], calls: Mapping[str, str], room: int, at_most: int
 ) -> list[Request]:
     """``units`` in requests of at most ``room`` characters and ``at_most`` statements, a
-    paragraph's together. The next paragraph of a request is the one of the following that adds
-    the least to it, so an entry is sent as few times as may be."""
-    left: list[list[Unit]] = []
+    paragraph's together where they fit in one. The next paragraph of a request is the one of
+    the following that adds the fewest characters a statement, so an entry is sent as few times
+    as may be."""
+    left: list[tuple[list[Unit], dict[Any, int]]] = []
     last: tuple[str, int] | None = None
     for unit in units:
+        parts = _parts(unit, calls)
+        if sum(parts.values()) > room:
+            unit = fitted(unit, calls, room)
+            parts = _parts(unit, calls)
         key = (unit.statement.place, unit.paragraph)
-        if key != last or len(left[-1]) >= at_most:
-            left.append([])
-        left[-1].append(unit)
+        together = {**left[-1][1], **parts} if key == last else {}
+        if key == last and len(left[-1][0]) < at_most and sum(together.values()) <= room:
+            left[-1] = ([*left[-1][0], unit], together)
+        else:
+            left.append(([unit], parts))
         last = key
     out: list[Request] = []
     while left:
-        request = Request(calls)
+        request, held, used = Request(calls), dict[Any, int](), 0
         while left:
-            sizes = [
-                (request.adds(paragraph), at)
-                for at, paragraph in enumerate(left[:_LOOKED_THROUGH])
-                if len(request.units) + len(paragraph) <= at_most
-            ]
-            if not sizes or request.size + min(sizes)[0] > room:
+            best: tuple[float, int, int] | None = None
+            for at, (paragraph, parts) in enumerate(left[:_LOOKED_THROUGH]):
+                if len(request.units) + len(paragraph) > at_most:
+                    continue
+                more = sum(size for part, size in parts.items() if part not in held)
+                if used + more <= room and (best is None or more / len(paragraph) < best[0]):
+                    best = (more / len(paragraph), at, more)
+            if best is None:
                 break
-            for unit in left.pop(min(sizes)[1]):
+            paragraph, parts = left.pop(best[1])
+            held |= parts
+            used += best[2]
+            for unit in paragraph:
                 request.add(unit)
         if not request.units:
-            # A paragraph too long for one request: its statements one by one.
-            first = left.pop(0)
-            if len(first) > 1:
-                left[:0] = [[unit] for unit in first]
-                continue
-            request.add(fitted(first[0], calls, room))
+            # Not even its own words fit: asked alone, over the room.
+            request.add(left.pop(0)[0][0])
         out.append(request)
     return out
 

@@ -17,10 +17,12 @@ from typing import Any
 import pytest
 from langchain_core.messages import AIMessage
 
+from malspark.core.settings_overrides import build_settings
 from malspark.core.spend import SpendCeilingStop
 from malspark.pipeline.events import remember_secret_values
 from malspark.pipeline.nodes import _check_statements
 from malspark.pipeline.validation import EntryTexts, ValidationTally
+from malspark.reporting import statement_questions as questions
 from malspark.reporting.models import (
     ConfigItem,
     FileHashes,
@@ -28,12 +30,16 @@ from malspark.reporting.models import (
     HostIdentifier,
     KeyFinding,
     MalwareReport,
+    RansomNote,
     SampleIdentity,
     TechnicalAnalysis,
     TechnicalSubsection,
 )
+from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.section_agreement import LEFT_OUT_CODES
+from malspark.reporting.statement_reading import Reader
 from malspark.reporting.statement_round import StatementRound, check_statements
+from malspark.reporting.statements import statements_of
 from malspark.schemas.evidence import LedgerEntry, build_entry
 from tests.linear_cost import assert_ratio
 
@@ -151,7 +157,7 @@ def _body(report: MalwareReport) -> str:
 
 
 def _codes(done: StatementRound) -> list[str]:
-    return [row["code"].removeprefix("statement.") for row in done.tally.unresolved]
+    return [row["code"] for row in done.tally.unresolved]
 
 
 HOLDS = {"answer": "holds", **OPENS}
@@ -175,7 +181,7 @@ def test_a_statement_that_names_no_entry_is_given_the_one_its_row_stands_in() ->
     read = _by(OpenThing=HOLDS, listens={"answer": "holds", **PORT})
     done = _check(report, _Reporter(read))
     assert _body(report) == "It calls OpenThing [ev_0001]. It listens on 4443 [ev_0001, ev_0002]."
-    assert _codes(done) == ["entry_named", "entry_named"]
+    assert _codes(done) == ["statement.entry_named", "statement.entry_named"]
     assert all(row["answered"] == "true" for row in done.tally.unresolved)
     assert "now cites ev_0001, as named by the reading" in done.tally.unresolved[0]["message"]
     assert done.tally.unresolved[0]["stood"] == "It calls OpenThing."
@@ -187,7 +193,7 @@ def test_a_record_s_statement_is_given_its_entry_in_the_record_s_list() -> None:
     done = _check(report, _Reporter(_by(OpenThing=HOLDS, port={"answer": "holds", **PORT})))
     assert (row.value, row.evidence_refs) == ("4443", ["ev_0002"])
     assert report.key_findings[0].evidence_ids == ["ev_0001"]
-    assert _codes(done) == ["entry_named"] * 2
+    assert _codes(done) == ["statement.entry_named"] * 2
 
 
 def test_a_marked_sentence_keeps_its_mark_when_it_gains_a_citation() -> None:
@@ -229,7 +235,7 @@ def test_a_row_that_stands_nowhere_is_asked_about_once_more_with_its_reason() ->
         "your last answer could not be used: the row does not stand in the entry; copy one that "
         "does, or choose another answer" in second
     )
-    assert _codes(done) == ["entry_named"] and done.tally.retries == 1
+    assert _codes(done) == ["statement.entry_named"] and done.tally.retries == 1
 
 
 def test_a_statement_answered_twice_with_no_row_that_stands_is_not_read_and_stays() -> None:
@@ -270,7 +276,7 @@ def test_words_no_row_was_shown_for_are_searched_for_in_the_whole_record() -> No
     done = _check(_report(said), reporter, entries=entries)
     second = reporter.calls("statement reading")[1]
     assert 'A first reading found nothing for: "OpenThing". Rows were added since.' in second
-    assert _codes(done) == ["entry_named"]
+    assert _codes(done) == ["statement.entry_named"]
 
 
 def test_a_line_of_the_platform_shows_a_count_or_a_denial_and_never_a_name() -> None:
@@ -323,14 +329,14 @@ def test_the_writer_is_told_what_the_check_found_and_what_stands_beside_it() -> 
 def test_the_writer_names_the_row_the_reading_missed() -> None:
     report, done, _ = _asked("It calls OpenThing.", {"decision": "other_row", **OPENS})
     assert _body(report) == "It calls OpenThing [ev_0001]."
-    assert _codes(done) == ["entry_named"]
+    assert _codes(done) == ["statement.entry_named"]
     assert "as named by its writer" in done.tally.unresolved[0]["message"]
 
 
 def test_a_statement_without_a_row_by_its_nature_stands() -> None:
     body = "No call of OpenThing was observed."
     report, done, reporter = _asked(body, {"decision": "stands"})
-    assert _body(report) == body and _codes(done) == ["kept"]
+    assert _body(report) == body and _codes(done) == ["statement.kept"]
     assert len(reporter.calls("statement question")) == 1
 
 
@@ -339,7 +345,7 @@ def test_a_statement_of_the_file_does_not_stand_on_its_writer_s_word() -> None:
         f"It calls OpenThing. {STAYS}", {"decision": "stands"}, {"decision": "stands"}
     )
     assert "the sentence states something of the file" in reporter.calls("statement question")[1]
-    assert _body(report) == STAYS and _codes(done) == ["left_out"]
+    assert _body(report) == STAYS and _codes(done) == ["statement.left_out"]
 
 
 def test_a_corrected_statement_says_what_the_row_holds() -> None:
@@ -368,13 +374,17 @@ def test_a_decision_that_breaks_a_rule_is_asked_again(answer: dict[str, Any], re
     void = {"decision": "corrected", **OPENS, **answer}
     report, done, reporter = _asked("It calls OpenThing.", void, {"decision": "other_row", **OPENS})
     assert reason in reporter.calls("statement question")[1]
-    assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == ["entry_named"]
+    assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == [
+        "statement.entry_named"
+    ]
 
 
 def test_a_cut_takes_a_part_out_and_keeps_the_citation() -> None:
     cut = {"decision": "cut", "text": "It calls OpenThing."}
     report, done, _ = _asked("It calls OpenThing and stops the printer [ev_0001].", cut)
-    assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == ["changed"]
+    assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == [
+        "statement.changed"
+    ]
 
 
 @pytest.mark.parametrize(
@@ -400,11 +410,30 @@ def test_two_refused_answers_leave_the_statement_out_and_silence_does_not() -> N
     for answers in ((bad, None), (None, None), (None, bad)):
         report, done, _ = _asked(f"It calls OpenThing. {STAYS}", *answers)
         assert _body(report) == f"It calls OpenThing. {STAYS}"
-        assert _codes(done) == ["not_settled"] and "answered" not in done.tally.unresolved[0]
+        assert (
+            _codes(done) == ["statement.not_settled"] and "answered" not in done.tally.unresolved[0]
+        )
         assert "got no answer from the writer on 1 statements" in done.degradations[0]
 
 
 # -- answers that cannot be trusted ----------------------------------------------
+
+
+@pytest.mark.parametrize(("feedback", "requests"), [("feed_back", 2), ("record_only", 1)])
+def test_a_refused_answer_is_asked_again_only_where_findings_are_fed_back(
+    feedback: str, requests: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    built = build_settings({"validation": {"feedback": feedback}})
+    monkeypatch.setattr("malspark.core.config.get_settings", lambda: built)
+    report = _report("It calls OpenThing.")
+    reporter = _Reporter(write=_by(OpenThing={"decision": "stands"}))
+    done = _check(report, reporter, "question")
+    assert len(reporter.asked) == requests
+    assert _codes(done) == ["statement.left_out" if requests == 2 else "statement.not_settled"]
+    # An answer that cannot be read is asked for again in both.
+    reporter = _Reporter(write=_by(OpenThing=None))  # type: ignore[arg-type]
+    _check(_report("It calls OpenThing."), reporter, "question")
+    assert len(reporter.asked) == 2
 
 
 def test_ids_are_read_by_their_number_and_two_unlike_answers_are_none() -> None:
@@ -482,7 +511,7 @@ def test_nothing_is_asked_after_the_price_limit() -> None:
     done = _check(report, reporter)
     assert len(reporter.calls("statement question")) == 1
     assert _body(report) == "It calls OpenThing." and finding.text == "It calls OpenThing twice."
-    assert _codes(done) == ["not_settled"] * 2
+    assert _codes(done) == ["statement.not_settled"] * 2
     assert "2 statements it objects to (the limit is reached)" in done.degradations[0]
 
 
@@ -518,6 +547,26 @@ def test_a_section_left_with_no_statement_is_empty() -> None:
     assert _body(report) == "" and done.summary["left out"] == 1
 
 
+def test_the_report_counts_what_was_left_out_and_the_bundle_lists_it() -> None:
+    note = RansomNote(filename="note.txt", sections=["Pay.", "Write to us."])
+    finding = KeyFinding(text="It calls OpenThing twice.")
+    report = _report(f"It calls OpenThing. {STAYS}", findings=(finding,), ransom_note=note)
+    report.technical_analysis.discovery.evidence_refs = ["ev_0001"]
+    done = _all_out(report)
+    assert (note.filename, note.sections, _body(report)) == ("", [], "")
+    assert report.technical_analysis.discovery.evidence_refs == []
+    report.run_summary = {"validation": {"unresolved": done.tally.unresolved}}
+    products = render_products(report)
+    sections = products.report_markdown.split("\n## ")
+    counted = {
+        section.split("\n")[0]: re.findall(r"_(\d+) sentences? of this section w", section)
+        for section in sections
+    }
+    assert counted["1. Executive summary"] == ["1"] and counted["5. Functionality"] == ["5"]
+    assert "OpenThing" not in products.report_markdown
+    assert "It read: 'It calls OpenThing twice.'" in products.bundle_markdown
+
+
 def test_a_cell_its_row_cannot_stand_without_is_only_recorded() -> None:
     row = ConfigItem(key="port", value="4443")
     host = HostIdentifier(kind="mutex", value="OneThing", purpose="Marks a run.")
@@ -526,7 +575,7 @@ def test_a_cell_its_row_cannot_stand_without_is_only_recorded() -> None:
     done = _all_out(report)
     assert (row.value, host.value, host.purpose) == ("4443", "OneThing", "")
     assert report.attribution.family == "SomeFamily"
-    assert sorted(_codes(done)) == ["left_out", *["not_settled"] * 3]
+    assert sorted(_codes(done)) == ["statement.left_out", *["statement.not_settled"] * 3]
 
 
 # -- the question alone, and the switch --------------------------------------------
@@ -604,6 +653,34 @@ def test_the_sections_requests_run_together_and_each_section_is_asked_apart() ->
     _check(report, reporter, mode="question", at_once=None)
     assert len(reporter.asked) == 2 and running[1] == 2
     assert finding.text == ""
+
+
+def test_a_request_never_passes_its_room_and_a_paragraph_stays_together() -> None:
+    texts = {"rows": [{"name": f"Thing{n}", "note": f"note {n} " * 12} for n in range(900)]}
+    entries = (_entry(1, texts), *(_entry(n, {"other": f"Thing{n} " * 90}) for n in range(2, 40)))
+    body = "\n\n".join(
+        f"It calls Thing{n} [ev_0001]. It holds Thing{n + 1} [ev_{n % 38 + 2:04d}]."
+        for n in range(60)
+    )
+    statements = [one for one in statements_of(_report(body)) if one.states]
+    reader = Reader.of(EntryTexts.from_ledger(list(entries), None))
+    units = [
+        questions.Unit(reader.of_statement(one), f"u{n:03d}", n // 2)
+        for n, one in enumerate(statements)
+    ]
+    calls = questions.calls_of(reader.run.entries)
+    for room in (60_000, 20_000, 3_000):
+        requests = questions.packed(units, calls, room, 28)
+        asked = [unit.id for request in requests for unit in request.units]
+        assert sorted(asked) == [unit.id for unit in units]
+        assert max(len(request.text()) for request in requests) <= room + 40
+    requests = questions.packed(units, calls, 60_000, 28)
+    where = {unit.id: n for n, request in enumerate(requests) for unit in request.units}
+    assert all(where[units[n].id] == where[units[n + 1].id] for n in range(0, len(units), 2))
+    assert all(
+        "Not shown, for want of room: " in unit.text()
+        for unit in (questions.fitted(units[0], calls, 700),)
+    )
 
 
 def test_the_round_s_own_cost_grows_with_the_report() -> None:

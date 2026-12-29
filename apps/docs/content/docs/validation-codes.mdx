@@ -46,7 +46,7 @@ not prove the test makes the platform raise it. The tests are not listed here:
 one nothing raises and stored runs carry; the comment on that
 name says what reads it.
 
-**148 codes in 14 families:** [agreement](#agreement) 24 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 18 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [section](#section) 2 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
+**153 codes in 15 families:** [agreement](#agreement) 24 · [attck](#attck) 8 · [attribution](#attribution) 1 · [composer](#composer) 4 · [isr](#isr) 18 · [narrative](#narrative) 6 · [question](#question) 9 · [report](#report) 24 · [section](#section) 2 · [statement](#statement) 5 · [stix](#stix) 32 · [technique](#technique) 1 · [tool](#tool) 1 · [validation](#validation) 1 · [verdict](#verdict) 17. 15 code positions the register could not resolve are [listed at the end](#unresolved-code-positions).
 
 ## agreement
 
@@ -833,6 +833,48 @@ A section shown claims of its own subject that answers with nothing in any field
 
 - **Raised at** `malspark.pipeline.validation:empty_section_violation`
 - **Constant** `malspark.pipeline.validation:EMPTY_BESIDE_CLAIMS_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+## statement
+
+### `statement.changed`
+
+A statement written anew, or with a part of it cut out.
+
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Constant** `malspark.reporting.statement_round:CHANGED_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+### `statement.entry_named`
+
+A statement stands and has an entry named for it that it did not name.
+
+- **Raised at** `malspark.reporting.statement_round:_Round._named`, `malspark.reporting.statement_round:_row`
+- **Constant** `malspark.reporting.statement_round:ENTRY_NAMED_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+### `statement.kept`
+
+A statement stands without a row: it denies something, leaves it open or speaks of the report.
+
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Constant** `malspark.reporting.statement_round:KEPT_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+### `statement.left_out`
+
+A sentence the statement check left out for want of evidence (`reporting.statement_round`).
+
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Constant** `malspark.reporting.section_agreement:STATEMENT_LEFT_OUT_CODE`
+- **Docs** [Validation loops](/docs/architecture/validation-loops/)
+
+### `statement.not_settled`
+
+A statement the check objects to that stands as written, unanswered or in a fixed place.
+
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Constant** `malspark.reporting.statement_round:NOT_SETTLED_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ## stix

@@ -534,6 +534,45 @@ Two producers use it:
   block with a claim it did not add (`added_by_retry_in_round` is compared). The
   ATT&CK table, the matrix and `ttp_mappings` keep one row per technique.
 
+  The statement check (`reporting.statement_round`, its two questions and the
+  rules that hold their answers in `reporting.statement_questions`) runs before
+  the section agreement round where `core.reporting.statement_check` is
+  `question` or `reading`; it ships `off`. In `reading`, the report model is
+  shown each statement a model wrote with its rows of the ledger, and says that a
+  row carries it, that a row says otherwise, that one part is carried by no row,
+  or that it states no fact. A row counts only where it stands word for word in
+  the entry. A line the platform counted or searched shows a number, or that
+  something was not found, and never that the entry holds a name. A statement
+  carried by an entry it did not name gets that entry
+  (`statement.entry_named`). For a part no row carries, the whole ledger is
+  searched and the statement read once more. In `question` nothing is read, and
+  the open statements are those that name no entry.
+
+  The writer is then asked about the open statements of a section together, away
+  from the agreement question. It names the row, corrects the sentence on a row,
+  cuts the part that is not carried, withdraws the sentence, or lets it stand.
+  Without a row a sentence stands only where it denies something, leaves
+  something open or speaks of the report (`statement.kept`). A corrected
+  sentence states no number or name with a digit that neither the first one nor
+  its entry holds; a cut takes words out and changes none, and never takes out a
+  denial or a doubt alone; both pass the checks of a section's text
+  (`statement.changed`). An answer that breaks a rule is asked for once more
+  with the reason; with `core.validation.feedback` on `record_only` it is not,
+  and its statement stands. Left out is what the writer withdraws, and what it answered
+  twice with nothing that holds (`statement.left_out`).
+
+  Never left out, only recorded (`statement.not_settled`): the family, the
+  category, the reasons the judge kept a technique for, and a cell its row
+  cannot stand without. The verdict, the severity and the recommendations are
+  not asked about. A statement no usable answer came for stands as written, and
+  a request answered for fewer than half of its statements counts as not
+  answered; the report's degradation reasons say how many and why. The report is
+  written once, when every answer is in. Three failed calls, or the spend
+  ceiling, end the round. Under a spend ceiling its requests are sent one after
+  another, else as many at once as the composer's sections.
+  `run_summary.statement_check` holds the mode, the statements, the requests and
+  how many statements ended in which way.
+
   The section agreement round (`reporting.section_agreement`) reads every
   passage the report models wrote against the platform's facts, section 5, the
   debate's mediations and the judge's decision as the run records it

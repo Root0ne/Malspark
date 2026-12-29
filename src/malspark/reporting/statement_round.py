@@ -35,6 +35,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from malspark.core.spend import SpendCeilingStop, agent_ceiling_set, spend_ceiling_set
 from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import safe_finding_value
+from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import EntryTexts, ValidationTally, Violation
 from malspark.reporting import statement_questions as asked
 from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE, _procedure_check
@@ -48,6 +49,7 @@ from malspark.reporting.statements import (
     _TABLE_ROW,
     ADVICE,
     RECORD,
+    SECTION,
     Statement,
     _paragraphs,
     _record_of,
@@ -72,10 +74,13 @@ QUESTION_CALL = "statement question"
 
 # A statement stands and has an entry named for it that it did not name.
 ENTRY_NAMED_CODE = "statement.entry_named"
+
 # A statement stands without a row: it denies something, leaves it open or speaks of the report.
 KEPT_CODE = "statement.kept"
+
 # A statement written anew, or with a part of it cut out.
 CHANGED_CODE = "statement.changed"
+
 # A statement the check objects to that stands as written, unanswered or in a fixed place.
 NOT_SETTLED_CODE = "statement.not_settled"
 
@@ -314,7 +319,10 @@ class _Round:
                     if held.void:
                         refused[unit.id] += bool(held.status)
                         unit.void = held.void
-                        todo.append(unit)
+                        # A finding on an answer is asked where findings are fed back, an answer
+                        # that could not be read in every mode (``validation.feedback``).
+                        if said is None or feeds_back():
+                            todo.append(unit)
         return out, refused
 
     def _packed(self, units: Sequence[Unit], prompt: int, by_section: bool) -> list[Request]:
@@ -634,6 +642,11 @@ class _Writing:
             _with_what_opens_them(held, said)
             left = any(one.states and said.get(one.number) != "" for one in held)
             stands_in.write(written_back(stands_in, said) if left else "")
+            if not left and stands_in.kind == SECTION:
+                # What a section left with nothing to say listed carries no sentence of it.
+                rests_on = getattr(_record(self.report, place), "evidence_refs", None)
+                if isinstance(rests_on, list):
+                    rests_on.clear()
         # A sentence a check marked is known by its words, so it is marked as it now reads.
         for row in self.report.flagged_statements:
             row.sentence = self.cited.get(" ".join(row.sentence.split()), row.sentence)

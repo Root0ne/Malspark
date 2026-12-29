@@ -1305,6 +1305,25 @@ largest cap the run used. A run that landed on `fallback` is the one to act on
 — set `core.llm.openai.context_size` to the window the server was started with,
 and the cap is derived from then on.
 
+### Holding every statement of the report to the evidence
+
+`core.reporting.statement_check` decides what happens to a statement of the
+report that no evidence entry carries. It runs once the composer has written the
+sections, on the report's own models.
+
+| Value | What it does | What it adds |
+| :-- | :-- | :-- |
+| `off` (default) | nothing | nothing |
+| `question` | the writer is asked about the statements that name no entry | one request a section, or a few |
+| `reading` | every statement is first read against its rows of the ledger, then the writer is asked about those no row carries | tens of requests, over a hundred on a long report, each of up to 124,000 characters |
+
+A statement left without evidence is left out of the report and listed in the
+evidence bundle with the reason. `python scripts/replay/statement_round.py <run
+dir>` counts and prices the requests for a stored run and sends nothing; see
+[Replay](/docs/replay/#the-statement-check-over-a-stored-run). What the check may
+and may not do is under [validation
+loops](/docs/architecture/validation-loops/).
+
 ### A call waits as long as its answer takes at the model's pace
 
 Two calls have an output budget of their own: the judge's verdict
@@ -2998,8 +3017,8 @@ question about what a kept retry left out of the first answer; the judge's
 verdict retry; in the judge's technique question, the describe check's
 questions, the question about a technique only processes outside the sample's
 tree did, and the text of either on a claimed technique; and the correction turn
-of the composer, the narrative, the question round and the section agreement.
-What continues: the rest of the judge's technique question (a technique an
+of the composer, the narrative, the question round, the statement check and the
+section agreement. What continues: the rest of the judge's technique question (a technique an
 analyst claimed that the bundle does not carry, one named only on a finding,
 one a call or a tool answer named), and every stage's own question, since
 these are not findings. A code is asked again in both modes when, left
