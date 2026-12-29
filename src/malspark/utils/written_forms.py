@@ -368,7 +368,7 @@ _NAMED_PART_RE = re.compile(
 # with the character that sets it off from the rest.
 _SUMMARY_HEADING_RE = re.compile(r"^([^\S\n]*+evidence[^\S\n]++summary[^\S\n]++)—", re.I | re.M)
 _PACK_HEADING_RE = re.compile(
-    r"^([^\S\n]*+read[^\S\n]++before[^\S\n]++analysis[^\S\n]*+):",
+    r"^([^\S\n]*+facts[^\S\n]++read[^\S\n]++before[^\S\n]++analysis[^\S\n]++)\(",
     re.IGNORECASE | re.MULTILINE,
 )
 
@@ -392,10 +392,9 @@ def _headings_written_out(text: str) -> str:
         text = _DASHED_HEADING_RE.sub(_tilded, text)
     if "—" in text:
         text = _SUMMARY_HEADING_RE.sub(r"\1-", text)
-    if ":" in text:
-        text = _PACK_HEADING_RE.sub(r"\1;", text)
-        text = _NAMED_PART_RE.sub(r"\1;", text)
-    return text
+    if "(" in text:
+        text = _PACK_HEADING_RE.sub(r"\1[", text)
+    return _NAMED_PART_RE.sub(r"\1;", text) if ":" in text else text
 
 
 def hint_escaped(text: str) -> str:
@@ -423,8 +422,8 @@ def markers_written_out(text: str) -> str:
     it writes over a prompt's parts (another analyst's report, the negotiation
     history) are written out the same way: a string an analyst quotes from a
     sample never reads as another analyst's section. A rule's ``=`` becomes
-    ``-``, a dashed heading's ``-`` becomes ``~``, the colon of a part's name
-    and of the pack's heading ``;`` and the summary's dash ``-``, one character for
+    ``-``, a dashed heading's ``-`` becomes ``~``, a part name's colon ``;``,
+    the summary's dash ``-`` and the pack heading's bracket ``[``, one character for
     one, so a text's length and every offset in it are unchanged; text with
     none of them comes back as it was. Idempotent.
     """

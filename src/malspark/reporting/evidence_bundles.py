@@ -1220,17 +1220,25 @@ def _tags_a_claim_carries(
     """``facts`` with, of the techniques rules are tagged with, those the run itself speaks of.
 
     A tag is the rule author's word for a pattern, and ordinary code matches many
-    rules: a section is handed one only where a claim in force names the technique,
-    its parent or a part of it, or the run stands by it. The rest stay in the table
+    rules: a section is handed one only where a claim or a finding in force names the
+    technique, its parent or a part of it, or the run stands by it. The rest stay in the table
     of the rule hits. Without an answer in force there is nothing to hold them to.
     """
     from malspark.reporting.claim_coverage import claims_in_force
     from malspark.reporting.judge_decision import standing_techniques
 
     claims = claims_in_force(isr_reports)
-    if not claims or not any(facts.get(key) for key in RULE_FACTS):
+    findings = [
+        finding
+        for isr in (isr_reports or {}).values()
+        for finding in getattr(isr, "findings", None) or []
+    ]
+    if not (claims or findings) or not any(facts.get(key) for key in RULE_FACTS):
         return facts
-    named = [*standing_techniques(report), *(t for claim in claims for t in claim.technique_ids)]
+    named = [
+        *standing_techniques(report),
+        *(tid for held in (*claims, *findings) for tid in held.technique_ids),
+    ]
     carried = {str(tid).strip().upper().partition(".")[0] for tid in named}
     return {
         key: [tid for tid in value if tid.upper().partition(".")[0] in carried]

@@ -3542,7 +3542,7 @@ def _capture_path(report: dict[str, Any]) -> str:
 # The heading every agent sees above the rendered pack. It says what the block
 # is and what to do with it, and nothing else: a digest to start from, whose lines
 # an analyst states in a claim where they matter to a finding.
-PACK_HEADING = "Read before analysis: cite them by id, claim what matters with values"
+PACK_HEADING = "Facts read before analysis (cite by id; claim what matters, with values)"
 
 # The tail of a cut block. It names what was left out and where the rest is,
 # so a model that wants more than the head knows the head is not all there is.

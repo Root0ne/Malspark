@@ -427,7 +427,7 @@ class TestTheCut:
     def test_the_block_has_its_heading_and_none_without_entries(self) -> None:
         block = pack_block(self._many(1), 1000)
         assert block.startswith(PACK_HEADING + "\n[ev_0001] yara: ")
-        assert "cite them" in PACK_HEADING
+        assert "cite by id" in PACK_HEADING
         assert pack_block([], 1000) == ""
 
 

@@ -29,7 +29,7 @@ from malspark.reporting.ledger_report import (
     section_key_of_kind,
 )
 from malspark.reporting.models import MalwareReport
-from malspark.reporting.reported_matches import only_reported
+from malspark.reporting.reported_matches import concludes, only_reported
 
 # Said once above the lines of a detection section that lists matched rules.
 WHAT_A_MATCH_IS = (
@@ -87,7 +87,8 @@ def _stated_and_denied(
 
     The first are named in a sentence that denies nothing
     (``coverage.states_a_negative``) and does more than report the match of one
-    of ``engines`` (``reported_matches.only_reported``).
+    of ``engines`` (``reported_matches.only_reported``), or that a
+    sentence beside it may rest on.
     """
     wanted, tools = list(names), list(engines)
     findings, body = "\n".join(_finding_texts(report)), body_text(report)
@@ -97,16 +98,25 @@ def _stated_and_denied(
     stated: set[str] = set()
     denied: set[str] = set()
     for text, a_list_reports in ((findings, False), (body, True)):
-        for sentence in sentences_of(text):
-            named = names_in(sentence, held)
-            if not named:
-                continue
-            if states_a_negative(sentence):
-                denied |= named
-            else:
-                stated |= named - only_reported(
-                    sentence, named, tools, a_list_reports=a_list_reports
-                )
+        for line in text.split("\n"):
+            said = sentences_of(line)
+            for sentence, before, after in zip(said, ["", *said], [*said[1:], ""], strict=False):
+                named = names_in(sentence, held)
+                if not named:
+                    continue
+                if states_a_negative(sentence):
+                    denied |= named
+                elif concludes(after):
+                    stated |= named
+                else:
+                    stated |= named - only_reported(
+                        sentence,
+                        named,
+                        tools,
+                        a_list_reports=a_list_reports,
+                        rules=wanted,
+                        before="" if states_a_negative(before) else before,
+                    )
     return stated, denied - stated
 
 
@@ -166,22 +176,22 @@ def matches_sentence(engine: str, names: Sequence[str], others: int, *, where: s
     """The line of one engine; ``engine`` and ``names`` come as the surface prints them.
 
     ``where`` names the place that lists every matched rule, as the subject of
-    "lists".
+    "lists". The rules that are not named are counted and nothing more is said of
+    them: a finding may rest on one in words this module does not read.
     """
     if not names:
         rules = "rule matched" if others == 1 else "rules matched"
         what = "it" if others == 1 else "them"
         return (
-            f"{engine}: {others} {rules} and no finding of this report rests on "
-            f"{'it' if others == 1 else 'any of them'}; {where} lists {what}."
+            f"{engine}: {others} {rules}, {'not' if others == 1 else 'none'} named here; "
+            f"{where} lists {what}."
         )
     said = f"{engine}, matched rules a finding or a published technique names: {', '.join(names)}."
     if others:
         plural = "rule" if others == 1 else "rules"
-        verb = "carries" if others == 1 else "carry"
         what = "it" if others == 1 else "them"
         said += (
-            f" {others} further {plural} of this engine matched and {verb} no finding of this "
-            f"report; {where} lists {what}."
+            f" {others} further {plural} of this engine matched, "
+            f"{'not' if others == 1 else 'none'} named here; {where} lists {what}."
         )
     return said

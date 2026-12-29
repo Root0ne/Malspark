@@ -41,6 +41,31 @@ SHAPES = {
     "[ev_0002] “typographic”, `code`": "[ev_0002]  ,  ",
     '"first" [ev_0002]': "  [ev_0002]",
     "`ev_0002`, a 5 inch disk": "`ev_0002`, a 5 inch disk",
+    # A line of code ends in any character, and the sentence goes on after its mark.
+    '[ev_0002] "return 0;"; the file was not found': "[ev_0002]  ; the file was not found",
+    '[ev_0002] "if (x) {", not seen in the trace': "[ev_0002]  , not seen in the trace",
+    '[ev_0002] "if (x) {". It was not found.': "[ev_0002]  . It was not found.",
+    '[ev_0002] "if (x) {"—not seen': "[ev_0002]  —not seen",
+    '[ev_0002] "return 0;";not seen': "[ev_0002]  ;not seen",
+    '[ev_0002] "x =",not seen': "[ev_0002]  ,not seen",
+    '[ev_0002] ("a = (b,") and not seen': "[ev_0002] ( ) and not seen",
+    '[ev_0002] **"y;"** not seen': "[ev_0002] ** ** not seen",
+    '[ev_0002] "a", "return;", "b {"; not seen': "[ev_0002]  ,  ,  ; not seen",
+    # Literals: with a prefix, empty, of punctuation, or first in the quotation.
+    '[ev_0002] "x = f(L"");"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "wsprintfW(b, L"%s not found", n)"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "wcscat(b, L", ");", not seen': "[ev_0002]  , not seen",
+    '[ev_0002] "split(s, ",")"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "printf("; not found")"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] ""%s" -k "a b""; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002]"%s not found"; not seen': "[ev_0002] ; not seen",
+    '[ev_0002] "{"a": "not found", "b": ""}", not seen': "[ev_0002]  , not seen",
+    # One kind of mark inside another, and a line cut at its end.
+    '[ev_0002] "a`n"; not seen in `b`': "[ev_0002]  ; not seen in  ",
+    '[ev_0002] `printf("%d` and not seen': "[ev_0002]   and not seen",
+    '[ev_0002] "x “y"; not seen': "[ev_0002]  ; not seen",
+    '[ev_0002] "puts("not found\nIt was not seen': "[ev_0002]  \nIt was not seen",
+    'a 5" disk, not seen, "x"': 'a 5" disk, not seen,  ',
 }
 
 
@@ -95,6 +120,17 @@ def test_a_negation_of_the_analyst_s_own_is_still_read() -> None:
     assert _cites_to_negate(said, "ev_0002", "It injects.")
 
 
+@pytest.mark.parametrize("line", [line for line in SHAPES if "not seen" in line])
+def test_a_negation_after_a_quoted_line_of_code_is_the_analyst_s(line: str) -> None:
+    assert _holds_a_negation(line)
+
+
+def test_an_entry_cited_for_an_absence_after_its_quoted_code_supports_nothing() -> None:
+    claim = "It opens the file."
+    said = f'{claim} [ev_0002] "if (x) {{", not seen in the trace'
+    assert _cites_to_negate(said, "ev_0002", claim)
+
+
 def test_a_label_inside_a_long_quotation_is_the_entry_s() -> None:
     assert stated_absences(f'[ev_0002] "{LONG}, NOT IN: [x]" [ev_0003]') is None
     assert stated_absences(f'[ev_0002] "{LONG}"; NOT IN: [ev_0007]') == {"ev_0007"}
@@ -106,7 +142,8 @@ def test_the_text_of_a_failed_call_is_no_reference_beside_it() -> None:
 
 
 def test_a_quotation_costs_time_linear_in_its_line() -> None:
-    for unit in ('"a ', 'a" ', '"a [ev_0002] ', '"a\n', '("', "“`", '" '):
+    units = ('"a ', 'a" ', '"a [ev_0002] ', '"a\n', '("', "“`", '" ')
+    for unit in (*units, '"";', '(";', 'L", ', "`", '",x'):
         assert_scales_grown(lambda n, unit=unit: unit * n, 2_000, quotations)
 
 
@@ -114,6 +151,6 @@ def test_the_format_asks_for_the_line_and_its_values() -> None:
     for text in (CLAIM_FORMAT_FRAGMENT, CLAIM_FORMAT_WITHOUT_TECHNIQUE_FRAGMENT):
         assert EVIDENCE_LINE_FORMAT in text
         assert text.count(CLAIM_VALUES_RULE) == text.count(EVIDENCE_LINE_RULE) == 1
-    example = EVIDENCE_LINE_RULE.partition("for example: ")[2]
+    example = EVIDENCE_LINE_RULE.partition("before it: ")[2]
     assert stated_absences(example) == {"ev_0007"}
     assert without_quotations(example) == "[ev_0002]  ; NOT IN: [ev_0007]."

@@ -46,7 +46,7 @@ from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.renderers.html import _FIGURE_ANCHORS
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, FULL
 from malspark.reporting.renderers.markdown import BENIGN_HEADINGS, MarkdownRenderer
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence, judge_dropped_reason
+from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding, judge_dropped_reason
 
 _COUNTED = StaticAnalysis(
     api_capabilities={"evasion": 4, "anti_debug": 2, "discovery": 9, "persistence": 1},
@@ -403,6 +403,12 @@ def test_a_section_is_handed_only_the_tags_the_run_itself_speaks_of() -> None:
     assert _tags({}) == list(tags), "no answer in force to hold them to"
     assert _tags(_isrs(None)) == ["T1622"]
     assert _tags(_isrs("T1497.003")) == ["T1622", "T1497"]
+    # A conclusion no claim states stands in a finding, with its technique.
+    held = _isrs(None)
+    held["static"].findings = [Finding(title="It decodes its strings.", technique_ids=["T1140"])]
+    assert _tags(held) == ["T1622", "T1140"]
+    held["static"].claims = []
+    assert _tags(held) == ["T1622", "T1140"]
 
 
 def test_a_section_s_title_names_no_malicious_purpose_under_benign() -> None:

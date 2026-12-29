@@ -220,25 +220,23 @@ TECHNIQUE_LINE_RULE = (
 # says that an entry is cited for what is not in it (``analysis.stated_absence``),
 # stated wherever the format is given.
 EVIDENCE_LINE_RULE = (
-    "After an entry's id, quote its line that decides the claim. "
-    "An entry you cite to say that something is not in it goes last on the EVIDENCE line, "
-    "after NOT IN:. One that also shows something you claim stays before NOT IN:, "
-    'for example: [ev_0002] "MaxRetries (REG_DWORD) = 5"; NOT IN: [ev_0007].'
+    "Quote the deciding line after its entry's id. An entry cited because something is not "
+    "in it goes last on the EVIDENCE line, after NOT IN:; one that also shows something you "
+    'claim stays before it: [ev_0002] "..."; NOT IN: [ev_0007].'
 )
 
 # What a claim holds. The digest an analyst starts from and the answers of its
 # own tools reach nobody else as such: a value no claim states is lost to them.
 CLAIM_VALUES_RULE = (
-    "The other agents, the judge and the report get what you read from your claims. State "
-    "each finding with its values whole: names, paths, command lines with switches, "
-    "registry values with type and data, addresses, constants, limits, counts. Give like "
-    "items in one claim, all of them, and say once what findings share. Claim only what "
+    "Your claims carry what you read to the other agents, the judge and the report. State "
+    "values whole: names, paths, command lines, registry type and data, addresses, "
+    "constants, limits, counts. Give like items in one claim, all of them. Claim only what "
     "an entry shows; what you did not read is an open question."
 )
 
 # The evidence line of the claim format, the same in every text that gives it.
 EVIDENCE_LINE_FORMAT = (
-    "EVIDENCE: <naming the tool result you read it from, "
+    "EVIDENCE: <entry id and its deciding line, "
     'for example [ev_0002] "MaxRetries (REG_DWORD) = 5">\n'
 )
 

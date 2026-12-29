@@ -8110,12 +8110,12 @@ def _capability_owner(report: MalwareReport) -> str:
     return f"{tool}'s" if tool else "a capability rule tool's"
 
 
-# The column that says which claims in force deny a rule's match.
-DENIED_BY = "Denied by"
+# The column that says which claims in force doubt or deny a rule's match.
+DENIED_BY = "Doubted or denied by"
 
 
 def _with_denials(section: Any, report: MalwareReport) -> Any:
-    """A rule table with the claims that deny a row's match beside it, where there are any."""
+    """A rule table with the claims that doubt or deny a row's match beside it, if there are any."""
     denied = report.denied_rule_matches
     if not denied or section.key not in _RULE_SECTIONS:
         return section
@@ -8140,8 +8140,8 @@ def _capability_table(
     """The capability rules one subsection prints, as a Measured table, or nothing.
 
     Headed by the tool the table's title names (:func:`_capability_tool`),
-    else as capability rules. ``denied`` are the claims that deny a rule's
-    match, a column of their own where a rule printed here has any.
+    else as capability rules. ``denied`` are the claims that doubt or
+    deny a rule's match, a column of their own where a rule printed here has any.
     """
     chosen = [(rule, ids) for rule, ids in rules if wanted(rule)]
     if not chosen:

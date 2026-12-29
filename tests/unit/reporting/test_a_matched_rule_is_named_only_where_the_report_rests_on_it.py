@@ -5,10 +5,10 @@ is called. What is held here, for every engine whose rows a rule table holds:
 
 * a rule a kept finding or the body states without denying it, and one behind a
   published technique, is named; every other matched rule is counted, one a
-  sentence only repeats the match of among them;
+  sentence certainly only repeats the match of among them;
 * a rule a finding names only to deny it is counted, whatever its row asserts;
 * the words say what a match is and call nothing a capability;
-* the table of the rule hits keeps every row, and says which claims deny it.
+* the table of the rule hits keeps every row, and says which claims doubt or deny it.
 """
 
 from __future__ import annotations
@@ -103,8 +103,8 @@ def test_rules_no_finding_names_are_counted_in_one_sentence() -> None:
     assert _named(report) == {"Matcher": ((), 5), "Bytes": ((), 1)}
     said = _section(report, ANALYST, "### 8.2 Detection rules")
     assert WHAT_A_MATCH_IS in said
-    assert "5 rules matched and no finding of this report rests on any of them" in said
-    assert "1 rule matched and no finding of this report rests on it" in said
+    assert "Matcher: 5 rules matched, none named here; " in said
+    assert "Bytes: 1 rule matched, not named here; " in said
     assert "contain loop" not in said and "open remote shell" not in said
     assert "capabilit" not in said.lower()
 
@@ -116,9 +116,7 @@ def test_a_rule_a_finding_or_the_body_names_is_named() -> None:
     )
     assert _named(report) == {"Matcher": (("encode data twice",), 4), "Bytes": (("file_apis",), 0)}
     said = _section(report, ANALYST, "### 8.2 Detection rules")
-    assert (
-        "`encode data twice`. 4 further rules of this engine matched and carry no finding" in said
-    )
+    assert "`encode data twice`. 4 further rules of this engine matched, none named here; " in said
     assert "`file_apis`." in said
 
 
@@ -168,6 +166,61 @@ def test_a_sentence_that_says_what_the_code_does_names_its_rule(said: str) -> No
     assert _named(_report([], key=said))["Matcher"] == (("open remote shell",), 4)
 
 
+@pytest.mark.parametrize(
+    "said",
+    [
+        # The writer concludes from the match, before it, after it or in the next sentence.
+        "It is a shell program, as Matcher's open remote shell match shows.",
+        "Matcher reports open remote shell at 0x4760, so the program is a backdoor.",
+        "Matcher reports open remote shell at 0x4760, which marks a backdoor.",
+        "Matcher reports open remote shell because the routine starts cmd.exe.",
+        "The rule open remote shell matched at 0x4760, where CreateProcessW starts cmd.exe.",
+        "The rule open remote shell matched at 0x4760 where CreateProcessW starts cmd.exe.",
+        "Matcher reports open remote shell at 0x4760, giving the operator a console.",
+        "Matcher reports open remote shell at 0x4760, and this makes it a backdoor.",
+        "Matcher reports open remote shell (the routine starts cmd.exe).",
+        "The program takes orders: Matcher reports open remote shell at 0x4760.",
+        "Matcher reports open remote shell at 0x4760. Thus the program is a backdoor.",
+        # What stands beside the match, or right before it, speaks of the same thing.
+        "Shells: the import is CreateProcessW, and the rule open remote shell matches.",
+        "The file imports the shells' calls, and Matcher reports open remote shell.",
+        "The program opens a console. Matcher reports open remote shell at 0x4760.",
+        "Matcher's match open remote shell at 0x4760 is the same routine.",
+    ],
+)
+def test_a_match_the_report_may_rest_on_is_named(said: str) -> None:
+    assert _named(_report([], key=said))["Matcher"] == (("open remote shell",), 4)
+
+
+@pytest.mark.parametrize(
+    ("rule", "said"),
+    [
+        ("compiled with Go", "It is a Go binary, and Matcher matches 'compiled with Go'."),
+        ("compiled with Go", "Go wrote its symbols, and Matcher reports compiled with Go."),
+        ("registry_run_keys", "The Run key is stored, and the rule registry_run_keys matches."),
+    ],
+)
+def test_a_short_word_and_a_plural_join_a_match_to_what_is_said(rule: str, said: str) -> None:
+    assert only_reported(said, [rule], ["Matcher"]) == set()
+    beside = said.replace("Go binary", "console program").replace("Go wrote", "It wrote")
+    beside = beside.replace("The Run key is", "The path is")
+    assert only_reported(beside, [rule], ["Matcher"]) == {rule}
+
+
+def test_a_name_without_its_end_is_still_a_report() -> None:
+    rules = ["get system information on Windows", "list files"]
+    said = "Matcher reports list files, get system information and list files again."
+    assert only_reported(said, ["list files"], ["Matcher"], rules=rules) == set()
+    said = said.replace(" again", "")
+    assert only_reported(said, ["list files"], ["Matcher"], rules=rules) == {"list files"}
+    assert only_reported(said, ["list files"], ["Matcher"]) == set()
+
+
+def test_a_denial_beside_a_repeated_match_rests_nothing_on_it() -> None:
+    said = "No shell was seen in the runs. Matcher reports open remote shell at 0x4760."
+    assert _named(_report([], key=said))["Matcher"] == ((), 5)
+
+
 def test_a_finding_titled_as_the_rule_states_it() -> None:
     assert _named(_report(["Encode data twice"]))["Matcher"] == (("encode data twice",), 4)
 
@@ -177,17 +230,18 @@ def test_the_reading_of_a_report_is_linear() -> None:
         assert_scales_grown(
             lambda n, unit=unit: unit * n + "list files",
             500,
-            lambda text: only_reported(text, ["list files"], ["Matcher"]),
+            lambda text: only_reported(text, ["list files"], ["Matcher"], before=text),
         )
 
 
 def test_a_row_says_which_claims_deny_its_match() -> None:
     report = _report([])
     plain = MarkdownRenderer(layout=BUNDLE).render(report)
-    assert "Denied by" not in plain
+    assert "Doubted or denied by" not in plain
     assert "denied_rule_matches" not in report.model_dump()
     report.denied_rule_matches = {"open remote shell": "a_b claim 5, dynamic claim 6 (disputed)"}
     text = MarkdownRenderer(layout=BUNDLE).render(report)
+    assert "| Doubted or denied by |" in text
     rows = [line for line in text.splitlines() if "open remote shell" in line and "|" in line]
     assert rows and all("claim 5, dynamic claim 6 (disputed) |" in row for row in rows)
     others = [line for line in text.splitlines() if "encode data twice" in line and "|" in line]

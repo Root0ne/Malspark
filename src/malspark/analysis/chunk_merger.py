@@ -43,6 +43,7 @@ from collections.abc import Iterable
 
 from pydantic import BaseModel
 
+from malspark.analysis.evidence_quotes import without_quotations
 from malspark.analysis.sandbox_sections import ITEM_ID_RE
 from malspark.analysis.stated_absence import (
     holds_label,
@@ -74,9 +75,14 @@ def _ids(text: str) -> dict[str, None]:
 
 
 def _denies_in_words(words: str) -> bool:
-    """Whether ``words`` hold a negation, a quoted denial too, as the support reader reads one."""
+    """Whether ``words`` hold a negation, as the support reader reads one.
+
+    What is quoted after an entry's id is the entry's text and denies nothing;
+    marks elsewhere may stand around a denial of the analyst's own.
+    """
     from malspark.pipeline.validation import _holds_a_negation, _negates
 
+    words = without_quotations(words, of_an_entry=True)
     return _holds_a_negation(words) or _negates(words)
 
 
