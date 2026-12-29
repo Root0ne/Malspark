@@ -18,14 +18,17 @@ from typing import Any
 
 import httpx
 import pytest
+from langchain_core.tools import StructuredTool
 from mcp.shared.exceptions import McpError
 from mcp.types import CONNECTION_CLOSED, ErrorData
 
 from malspark.agents import mcp_client
+from malspark.agents.evidence_recorder import EvidenceRecorder, RepeatGuard, record_tools
 from malspark.agents.mcp_client import MCPLangChainToolkit
 from malspark.providers import server_guard
 from malspark.providers.server_guard import ServerGuard, guarded_http
 from malspark.providers.static.ghidra.http_client import LISTING_PATH, GhidraHTTPClient
+from malspark.schemas.evidence import EvidenceCounter
 from malspark.tools.errors import SERVER_RESTING, TIMEOUT, error_parts
 
 HEAVY = "decompile_function"
@@ -313,6 +316,30 @@ def test_the_answer_says_how_many_calls_in_a_row_were_not_finished(transport: An
     assert f"just after; 3 {in_a_row}" in third
     assert "in a row" not in first + after_an_answer
     assert server.sent(HEAVY) == 5
+
+
+@BOTH
+def test_the_growing_count_makes_no_new_answer_of_a_repeated_call(transport: Any) -> None:
+    guard, _clock = _guard()
+    server, repeats = transport(guard), RepeatGuard()
+
+    async def heavy() -> str:
+        return str(await server.call(HEAVY))
+
+    tool = StructuredTool.from_function(coroutine=heavy, name=HEAVY, description=HEAVY)
+    recorder = EvidenceRecorder("static", counter=EvidenceCounter())
+    recorded = record_tools([tool], recorder, repeats)[0]
+
+    async def main() -> list[str]:
+        return [str(await recorded.ainvoke({})) for _ in range(4)]
+
+    _first, second, third, fourth = asyncio.run(main())
+
+    assert "2 calls of this tool in a row" in second and "the same answer" not in second
+    assert "has given the same answer 3 times in a row" in third
+    assert "4 calls of this tool in a row" in fourth
+    assert "has given the same answer 4 times in a row" in fourth
+    assert server.sent(HEAVY) == 4
 
 
 @BOTH

@@ -1605,7 +1605,11 @@ class RepeatGuard:
 
 
 def _digest(text: str) -> str:
-    return hashlib.sha256(str(text or "").encode("utf-8", "replace")).hexdigest()
+    """What two answers are compared by: their text, but for a count of calls the platform adds."""
+    from malspark.providers.server_guard import without_the_count
+
+    said = without_the_count(str(text or ""))
+    return hashlib.sha256(said.encode("utf-8", "replace")).hexdigest()
 
 
 # A structured answer's fields that explain an outcome: a reason, an error or

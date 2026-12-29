@@ -47,6 +47,7 @@ import contextlib
 import itertools
 import json
 import math
+import re
 import threading
 import time
 import weakref
@@ -72,6 +73,8 @@ LOOK_SECONDS = 10.0
 # what is left to it besides a longer time.
 STILL_ANSWERS = "the server is up: it answered a short request just after"
 SMALLER_PARTS = "What was asked for can be read in smaller parts where the tools allow it."
+_AGAIN = "; {} calls of this tool in a row in this job were not finished in their time"
+_AGAIN_SAID = re.compile(r"\d+".join(map(re.escape, _AGAIN.split("{}"))))
 
 
 def unfinished_said(times: int) -> str:
@@ -80,8 +83,16 @@ def unfinished_said(times: int) -> str:
     ``times`` is how many calls of the tool in a row ended so
     (:meth:`ServerGuard.ran_out`), said from the second on.
     """
-    again = f"; {times} calls of this tool in a row in this job were not finished in their time"
-    return f"{STILL_ANSWERS}{again if times > 1 else ''}. {SMALLER_PARTS}"
+    return f"{STILL_ANSWERS}{_AGAIN.format(times) if times > 1 else ''}. {SMALLER_PARTS}"
+
+
+def without_the_count(answer: str) -> str:
+    """``answer`` without the count :func:`unfinished_said` adds to it.
+
+    The count grows with every such call, so two answers that differ in it
+    alone say the same of the call itself.
+    """
+    return _AGAIN_SAID.sub("", answer)
 
 
 # What :func:`transport_failure` says of a call whose answer did not come in time.
