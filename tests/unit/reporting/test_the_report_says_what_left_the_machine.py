@@ -354,11 +354,13 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # haiku4 re-pinned when a technique one of whose citations is tied to no row of the record came to
 # be called a capability without the words "not observed", and such a citation to be described so:
 # those words, in the technique table, are the only change.
+# local8 re-pinned when the mark on an address the run did not publish came to name the indicator
+# table, where the reason stands in full, and no longer repeated it: that mark is the only change.
 STORED_RENDERS = {
     "run7": ("374cf40a12ad7118", "e7f21e6780fad443"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
     "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47"),
-    "local8": ("37cb9787984269a7", "97ac007823cea8b1"),
+    "local8": ("38dddb879a1b17c9", "0b4b0c45199bcb71"),
     "haiku4": ("660b62feea4bdb12", "814b962db06f574d"),
 }
 
