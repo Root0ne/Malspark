@@ -3724,8 +3724,9 @@ A short form takes at most 100,000 characters, or your number:
 
 The agent then holds the job's sandbox tools (`sandbox_items`,
 `sandbox_report_section` and the views), also where its definition does not ask
-for them. It then reads the sandbox like any analyst that holds these tools: a
-further detonation gives it a further turn. A profile with
+for them. They read the rest of its input: like an agent handed the report
+whole, it gets no further turn after a further detonation unless its definition
+asks for the sandbox tools. A profile with
 `exclude_sandbox_tools` hands the report whole. The run summary records per agent
 how long the report was, how much was handed and which parts were shortened
 (`truncation.sandbox_document`), and the report's methodology says so. For a

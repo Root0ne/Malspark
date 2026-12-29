@@ -16,14 +16,20 @@ from typing import Any
 import pytest
 
 from malspark.agents.composition import resolve_agent
-from malspark.agents.sandbox_input import READING_CHARS, handed_short, sandbox_document_room
+from malspark.agents.prompt_fragments import SANDBOX_FAMILY, stamp_source
+from malspark.agents.sandbox_input import (
+    READING_CHARS,
+    handed_short,
+    only_for_the_input,
+    sandbox_document_room,
+)
 from malspark.analysis.run_summary import RunSummaryBuilder, sandbox_short_form_sentence
 from malspark.analysis.sandbox_short_form import SHORT_FORM_KEY, compact, short_form
 from malspark.core.config import ChunkingConfig, Settings
 from malspark.core.container import ServiceContainer
 from malspark.core.truncation_ledger import TruncationLedger
 from malspark.llm.context_window import DECLARED, ContextBudget, WindowFact
-from malspark.providers.sandbox_tools import sandbox_items, sandbox_report_section
+from malspark.providers.sandbox_tools import sandbox_items, sandbox_report_section, sandbox_tools
 from malspark.reporting.evidence_bundles import _answers_about_the_network
 from malspark.reporting.ledger_projection import _listed_writes
 from malspark.reporting.models import MalwareReport
@@ -575,10 +581,23 @@ class TestWhoReadsTheSandbox:
         return reads_the_sandbox(container, "reader")
 
     @pytest.mark.parametrize("large", [True, False])
-    def test_a_generic_agent_reads_it_where_it_is_handed_the_short_form(self, large: bool) -> None:
-        container = _container(_large() if large else _report())
-        assert self._asked(container) is large
-        assert self._asked(container, resolve_agent("reader", container).tools) is large
+    @pytest.mark.parametrize("asks", [True, False])
+    def test_an_agent_handed_the_report_is_a_reader_only_where_it_asks_for_the_tools(
+        self, asks: bool, large: bool
+    ) -> None:
+        over = {"agent": {"tools": [{"kind": "sandbox"}]}} if asks else {}
+        container = _container(_large() if large else _report(), **over)
+        assert self._asked(container) is asks
+        tools = resolve_agent("reader", container).tools
+        assert ("sandbox_items" in {tool.name for tool in tools}) is (asks or large)
+        assert self._asked(container, tools) is asks
+
+    def test_a_tool_a_class_attached_itself_counts_beside_those_for_the_input(self) -> None:
+        container = _container(_large())
+        tools = resolve_agent("reader", container).tools
+        assert tools and all(only_for_the_input(tool) for tool in tools)
+        own = stamp_source(sandbox_tools(container), SANDBOX_FAMILY, declared="sandbox")
+        assert self._asked(container, [*tools, *own])
 
     @pytest.mark.parametrize("report", [None, _report()])
     def test_the_network_analyst_reads_it_where_a_sandbox_made_one(self, report: Any) -> None:
@@ -590,9 +609,10 @@ class TestWhoReadsTheSandbox:
     def test_a_static_analyst_of_the_whole_report_attaches_the_tools(self) -> None:
         over = {"role": "static", "prompt": "", "data_sources": ["sandbox.full"]}
         container = _container(_large(), agent=over)
-        assert self._asked(container)
         agent = container.get_agent("reader")
-        assert "sandbox_items" in {tool.name for tool in agent._short_report_tools()}
+        short = agent._short_report_tools()
+        assert "sandbox_items" in {tool.name for tool in short}
+        assert not self._asked(container) and not self._asked(container, short)
         small = _container(_report(), agent=over)
         assert not self._asked(small)
         assert small.get_agent("reader")._short_report_tools() == []

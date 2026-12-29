@@ -19,7 +19,7 @@ the report, no sandbox produced it, or the profile withholds the sandbox tools.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from malspark.analysis.sandbox_short_form import ANSWER_CHARS, ShortForm, compact, short_form
@@ -29,8 +29,10 @@ from malspark.core.logger import logger
 __all__ = [
     "READING_CHARS",
     "WHOLE_REPORT",
+    "for_the_input",
     "handed_short",
     "note_handed",
+    "only_for_the_input",
     "reads_whole_report",
     "sandbox_document_room",
 ]
@@ -150,6 +152,28 @@ def handed_short(container: Any, definition: Any) -> ShortForm | None:
     if not reads_whole_report(definition) or active_profile(container.config).exclude_sandbox_tools:
         return None
     return _written(container)
+
+
+# The mark of a sandbox tool an agent holds for nothing but the rest of its input.
+_FOR_THE_INPUT = "malspark_for_the_input"
+
+
+def for_the_input(tools: Sequence[Any]) -> list[Any]:
+    """``tools`` marked as held to read the rest of an input handed in short form.
+
+    Who is handed the whole report is no reader of the sandbox by that: a
+    further detonation owes it no further turn, and carries out nothing on
+    entry of its step. The mark keeps it so where the report goes in short form.
+    """
+    return [
+        tool.model_copy(update={"metadata": {**(tool.metadata or {}), _FOR_THE_INPUT: True}})
+        for tool in tools
+    ]
+
+
+def only_for_the_input(tool: Any) -> bool:
+    """Whether ``tool`` carries the mark of :func:`for_the_input`."""
+    return (getattr(tool, "metadata", None) or {}).get(_FOR_THE_INPUT) is True
 
 
 def handed_text(container: Any, agent: str, report: Mapping[str, Any]) -> str:
