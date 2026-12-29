@@ -98,6 +98,8 @@ class TestWhichTextNamesAnOption:
             ("it takes --log=FILE, -q and /quiet.", {"log", "q", "quiet"}),
             ("(--log)", {"log"}),
             ('{"text": "usage\\n--log\\t/quiet"}', {"log", "quiet"}),
+            ('{"text": "/quiet\\n/?\\r\\n"}', {"?", "quiet"}),
+            ('{"path": "/quiet\\\\new"}', set()),
             ("prog /?", {"?"}),
             ("""the words "log" and 'place' and `quiet`""", {"log", "place", "quiet"}),
             ('{\\"value\\": \\"place\\"}', {"place"}),
@@ -110,6 +112,19 @@ class TestWhichTextNamesAnOption:
     )
     def test_with_its_sign_as_a_whole_token_or_quoted(self, text: str, named: set[str]) -> None:
         assert self.NAMES.named_in(text) == named
+
+    @pytest.mark.parametrize(
+        ("output", "held"),
+        [
+            ('{"scope": "log", "type": "quiet"}', set()),
+            ('{"kinds": ["log", "quiet", "place"]}', {"place"}),
+            ('{"text": "--log\\n/quiet", "kind": "place"}', {"log", "place", "quiet"}),
+        ],
+    )
+    def test_the_quotes_of_a_structured_answer_mark_no_option(
+        self, output: str, held: set[str]
+    ) -> None:
+        assert self.NAMES.named_in_answer(output) == held
 
     @pytest.mark.parametrize("piece", ["--log", "/a", "/a ", '"a', '"log" ', "-", "\\n--log ", " "])
     def test_the_cost_is_linear(self, piece: str) -> None:

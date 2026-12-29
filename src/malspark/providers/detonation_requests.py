@@ -616,17 +616,24 @@ def operator_gives_arguments(container: Any) -> bool:
     block = getattr(sandbox, str(getattr(sandbox, "provider", "") or "-"), None)
     submit = getattr(block, "submit", None)
     named = {*_ARGUMENT_SETTINGS, str(getattr(submit, "launch_arguments_field", "") or "arguments")}
-    return any(
-        str(value).strip()
-        and (
-            str(name).lower().replace("-", "_") in named
-            or str(name) in named
-            or _ARGUMENT_ENTRY.search(str(value)) is not None
-        )
-        for fields in _sent_fields(block)
-        for name, value in fields.items()
-        if value is not None
-    )
+    return any(_gives_arguments(fields, named) for fields in _sent_fields(block))
+
+
+def _gives_arguments(fields: dict[Any, Any], named: set[str]) -> bool:
+    """Whether a map of fields, or a map inside one, holds a value for a name of ``named``."""
+    for name, value in fields.items():
+        told = str(name) in named or str(name).lower().replace("-", "_") in named
+        if isinstance(value, dict):
+            given = any(map(_is_given, value.values())) if told else _gives_arguments(value, named)
+        else:
+            given = _is_given(value) and (told or _ARGUMENT_ENTRY.search(str(value)) is not None)
+        if given:
+            return True
+    return False
+
+
+def _is_given(value: Any) -> bool:
+    return value is not None and bool(str(value).strip())
 
 
 def _sent_fields(block: Any) -> list[dict[str, Any]]:

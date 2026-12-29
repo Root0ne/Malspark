@@ -25,7 +25,8 @@ takes arguments shows little when it is started with none:
   platform's nor any the operator's submit options state, and reported;
 * no request of any agent is accepted or joined on the job's record;
 * the platform's reading of the file's type is no document and no archive,
-  which take no command line (a script does, and an unknown type is asked);
+  which the sandbox opens with another program (a script takes a command line,
+  and an unknown type is asked);
 * the file holds texts that read like options (``analysis.option_texts``).
 
 For both, the answer holds a claim or a written answer, and the agent was not
@@ -257,7 +258,7 @@ def _held_by_others(state: Any, agent: str, texts: OptionTexts) -> tuple[str, ..
         if held.get("ok") is False or str(held.get("agent") or "") in ("", PIPELINE, agent):
             continue
         output = str(held.get("output") or "")
-        if held.get("id") and len(wanted.named_in(output)) >= needs:
+        if held.get("id") and len(wanted.named_in_answer(output)) >= needs:
             out.append(str(held["id"]))
             if len(out) == PLACES_SHOWN:
                 break

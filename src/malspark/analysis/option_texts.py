@@ -66,7 +66,7 @@ _PHRASE = re.compile(r"[a-z][\w,.()'%!/:;+-]*(?: +[\w,.()'%!/:;+-]+)+", re.IGNOR
 # A line break a structured answer writes as ``\\n`` ends the token before it.
 _SIGNED = re.compile(
     r"(?:(?<![\w-])|(?<=\\[nrt]))--?[a-z][\w-]*"
-    r"|(?:(?<![\w/\\.:-])|(?<=\\[nrt]))/(?:\?|[a-z][\w-]*)(?![\w/\\-])",
+    r"|(?:(?<![\w/\\.:-])|(?<=\\[nrt]))/(?:\?|[a-z][\w-]*)(?![\w/-]|\\(?![nrt]))",
     re.IGNORECASE,
 )
 # A word the text quotes, in quotes of any kind or escaped ones; the key of a
@@ -82,12 +82,15 @@ class OptionNames:
     An option with a sign is named where the text holds it whole, sign
     included. A bare word (a name a parser declares, or an option without its
     sign) is an ordinary word of any text, so it counts only where the text
-    quotes it.
+    quotes it. In a tool's answer the quotes are no mark, since a structured
+    answer quotes every value: an option the file writes with a sign counts
+    there only with it (:meth:`named_in_answer`).
     """
 
     def __init__(self, names: Iterable[str]) -> None:
         kept = tuple(names)
         self._signed = {name for name in kept if name[:1] in ("-", "/")}
+        self._unsigned = {name for name in kept if name not in self._signed}
         self._bare = {
             bare
             for name in kept
@@ -98,11 +101,18 @@ class OptionNames:
         return len(self._bare | {name.lstrip("-/") for name in self._signed})
 
     def named_in(self, text: str) -> set[str]:
-        """The options ``text`` names, each without its sign."""
+        """The options a sentence names, each without its sign."""
+        return self._named(text, self._bare)
+
+    def named_in_answer(self, output: str) -> set[str]:
+        """The options a tool's answer holds, each without its sign."""
+        return self._named(output, self._unsigned)
+
+    def _named(self, text: str, quoted: set[str]) -> set[str]:
         signed = {
             m.group().lstrip("-/") for m in _SIGNED.finditer(text) if m.group() in self._signed
         }
-        return signed | {m.group(2) for m in _QUOTED.finditer(text) if m.group(2) in self._bare}
+        return signed | {m.group(2) for m in _QUOTED.finditer(text) if m.group(2) in quoted}
 
 
 @dataclass(frozen=True)

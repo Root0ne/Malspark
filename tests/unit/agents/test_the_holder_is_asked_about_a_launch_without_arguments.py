@@ -201,10 +201,18 @@ class TestAsked:
         _ask(agent, answer())
         assert len(agent.llm.seen) == 1
 
-    def test_submit_options_without_arguments_leave_it_open(self) -> None:
+    @pytest.mark.parametrize(
+        "options",
+        [
+            {"options": "user-args-seen=1,arguments=,free=yes", "note": "args"},
+            {"options": {"arguments": None, "free": "yes"}, "arguments": {}},
+            {"options": {"arguments": " "}, "command-line": {"value": ""}},
+        ],
+    )
+    def test_submit_options_without_arguments_leave_it_open(self, options: dict[str, Any]) -> None:
         agent = _holder()
         block = getattr(agent._container.config.sandbox, "sbx-any")
-        block.submit_options = {"options": "user-args-seen=1,arguments=,free=yes", "note": "args"}
+        block.submit_options = options
         _ask(agent, answer())
         assert len(agent.llm.seen) == 1
 
@@ -302,6 +310,7 @@ class TestWhatItSays:
         outputs = [
             "x --logger --allocate y; dialog called; recall; allocation",
             '{"all": 1, "log": 2}',
+            '{"scope": "all", "type": "log"}',
             "all of the log",
             '{"text": "--all\\n--log FILE"}',
         ]
@@ -311,7 +320,7 @@ class TestWhatItSays:
                 for n, output in enumerate(outputs, start=6)
             ]
         }
-        assert "these options, at most 5 named: ev_0009.\n" in self._said(agent)
+        assert "these options, at most 5 named: ev_0010.\n" in self._said(agent)
 
     def test_a_later_detonation_s_entry_is_not_the_job_s(self) -> None:
         agent = _holder()
@@ -340,6 +349,7 @@ class TestNothingAskedNothingRecorded:
             "paths of a file that is not for Windows",
             "the operator's option string holds arguments",
             "the operator's own field holds arguments",
+            "a field inside the operator's options holds arguments",
             "no tool of the kind",
             "the sandbox withheld",
             "no claim and no written answer",
@@ -379,6 +389,9 @@ class TestNothingAskedNothingRecorded:
             block.submit = SimpleNamespace(
                 launch_arguments_field="cmd", extra_fields={}, submit_fields={"cmd": "/quiet"}
             )
+        elif shape == "a field inside the operator's options holds arguments":
+            block = getattr(job.config.sandbox, "sbx-any")
+            block.submit_options = {"options": {"free": "yes", "Command-Line": ["/quiet"]}}
         elif shape == "no tool of the kind":
             agent.tools = [a_tool_named(REQUEST_TOOL)]
         elif shape == "the sandbox withheld":
