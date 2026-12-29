@@ -18,7 +18,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 
 from malspark.agents.tool_fence import quoted_value
-from malspark.utils.marked_cut import CUT_MARK
+from malspark.utils.marked_cut import CUT_MARK, cut_at_word
 
 # The characters of a claim the list shows, cut at a word.
 OPENING_CHARS = 200
@@ -80,9 +80,11 @@ def opening(text: str, width: int = OPENING_CHARS) -> str:
 
 def _quoted_reason(text: str) -> str:
     """A ruling's reason, the mediator's words, as one quoted value; a cut one says how much is
-    left out."""
+    left out, and only that something is where the note it is read from was cut already."""
     whole = " ".join(text.split())
-    shown = opening(whole, REASON_CHARS)
+    shown = cut_at_word(whole, REASON_CHARS)
+    if whole.endswith(CUT_MARK):
+        return f"{quoted_value(shown)} (more not shown)"
     if shown == whole:
         return quoted_value(whole)
     left = len(whole) - len(shown) + len(CUT_MARK)

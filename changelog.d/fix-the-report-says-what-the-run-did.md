@@ -5,7 +5,7 @@
   where a round of debate was held. Where the run read several detonations, each
   one's processes, signatures and files are counted for itself. How many steps
   of the execution flow are marked observed and how many assessed is counted
-  from the steps. A claim carried forward that was contested and not answered
+  from the steps. A claim carried forward that an objection of the debate names
   says so in the ATT&CK table, the list of claims not discussed and the text the
   report's writer reads.
 - **Whose traffic a value is stands beside it.** The writers of the sections on

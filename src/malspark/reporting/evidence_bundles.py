@@ -294,7 +294,7 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
     A claim the mediator ruled on at the round limit, one that stands beside a
-    later wording of it, or one contested and not answered, also holds
+    later wording of it, or one an objection of the debate names, also holds
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
     ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
     of its later one (:data:`LATER_LABEL`). The composer renders the fields above alone.

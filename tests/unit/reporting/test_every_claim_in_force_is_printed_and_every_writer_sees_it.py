@@ -17,7 +17,7 @@ import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from malspark.llm.anthropic_history import SHARED_HEAD
-from malspark.pipeline.limit_rulings import Ruling, ruling_note
+from malspark.pipeline.limit_rulings import Ruling, read_rulings, ruling_note
 from malspark.reporting.claim_coverage import (
     claims_in_force,
     earlier_wordings,
@@ -255,8 +255,8 @@ class TestAClaimAnObjectionNamesSaysSo:
                     "carried_since_round": 2,
                     "carried_contested_by": ["L3 (round 2)", "L5 (round 2)", "L3 (round 2)"],
                 },
-                "objections L3 (round 2), L5 (round 2) name it",
-                "objections L3 (round 2), L5 (round 2) name it",
+                "objections L3 (round 2) and L5 (round 2) name it",
+                "objections L3 (round 2) and L5 (round 2) name it",
             ),
             # The ruling is the last word: it confirms the claim, or goes against it.
             ({"limit_rulings": _ruled((1, False))}, "", ""),
@@ -355,6 +355,48 @@ class TestAClaimAnObjectionNamesSaysSo:
         assert line.endswith(f'…" ({left} more characters of the reason not shown))')
         # The bundle's note holds it whole, once.
         assert _section(_report(isrs)).count(long) == 1
+
+    @pytest.mark.parametrize(
+        ("value", "tail"),
+        [
+            ("0x00401E00", ""),
+            ("(ev_0012345)", ""),
+            ("hxxps://example.com/a/b", ""),
+            ("185.0.2.10", " and more words"),
+        ],
+    )
+    def test_a_cut_reason_shows_no_shorter_address_or_entry(self, value: str, tail: str) -> None:
+        # The value stands across the last character a ruling's note keeps, at every place in it.
+        for inside in range(1, len(value)):
+            head = "a claim of " + "w" * (REASON_CHARS - 13 - inside)
+            answer = f"L1: UPHELD: {head} {value}{tail or ' ' + 'x' * 20}"
+            (ruling,) = read_rulings(answer, 1).values()
+            isrs = _isrs(_claim("It waits.", limit_rulings=[ruling_note(3, ruling)]))
+
+            (line,) = claims_list_lines(isrs)
+
+            assert ruling.reason == f"{head}…"
+            assert line.endswith(f'{UPHELD_MARK}: "{head}…" (more not shown))')
+            assert f"{head}… (the mediator's ruling)" in _section(_report(isrs))
+
+    def test_a_cut_reason_that_defanging_lengthens_gives_no_count(self) -> None:
+        (ruling,) = read_rulings("L1: UPHELD: " + "see 198.51.100.7 " * 40, 1).values()
+        assert len(ruling.reason) > REASON_CHARS and ruling.reason.endswith(" see…")
+        isrs = _isrs(_claim("It waits.", limit_rulings=[ruling_note(3, ruling)]))
+
+        (line,) = claims_list_lines(isrs)
+
+        assert line.endswith('…" (more not shown))') and "more characters" not in line
+        shown = line.partition(f'{UPHELD_MARK}: "')[2].partition('…"')[0]
+        assert set(shown.split()) == {"see", "198[.]51[.]100[.]7"}
+
+    def test_a_whole_reason_that_ends_in_three_dots_is_not_called_cut(self) -> None:
+        (ruling,) = read_rulings("L1: UPHELD: ev_0001 shows it, and so on…", 1).values()
+        isrs = _isrs(_claim("It waits.", limit_rulings=[ruling_note(3, ruling)]))
+
+        (line,) = claims_list_lines(isrs)
+
+        assert line.endswith('"ev_0001 shows it, and so on...")')
 
     def test_an_earlier_wording_a_ruled_line_names_is_counted_as_named(self) -> None:
         isrs = _reworded()
@@ -599,6 +641,11 @@ class TestAnEmptySectionIsAskedOnce:
             _Cut("Nothing belongs"),
             _Cut('{"flags": [{"flag": '),
             _Cut({"flags": []}),
+            {"flags": {"--path": ""}},
+            {"flags": [[], [" ", None, {}]]},
+            _Cut('{"flags": [["", '),
+            _Cut('{"flags": [], "--pa'),
+            "Nothing belongs here, see [1].",
             TimeoutError(),
         ],
     )
@@ -630,6 +677,14 @@ class TestAnEmptySectionIsAskedOnce:
             ({"flags": 7, "note": "x"}, UNFIT),
             # Never ended, and the provider does not say that it was cut.
             (json.dumps(FLAG)[:-20], UNFIT),
+            # The names as keys, rows without theirs, a bare list: whole and cut.
+            ({"flags": {"--path": "The folder."}}, UNFIT),
+            (_Cut({"flags": {"--path": "The folder."}}), CUT),
+            (_Cut('{"flags": {"--path": "The fol'), CUT),
+            ({"flags": [["--path", "x"]]}, UNFIT),
+            (_Cut('{"flags": [["--path", "x'), CUT),
+            (_Cut('{"flags": [["", "x'), CUT),
+            ({"flags": {"a b": [None, {"c": [[0]]}]}}, UNFIT),
         ],
     )
     def test_a_second_answer_with_content_that_is_not_used_is_said(
@@ -681,3 +736,15 @@ class TestAnEmptySectionIsAskedOnce:
         ):
             asyncio.run(composer._invoke([HumanMessage(content="x")], _CliFlagsOut))
         assert len(llm.sent) == 1
+
+
+def test_a_section_s_own_claim_and_the_list_say_the_same_of_an_objection() -> None:
+    marks = {"carried_since_round": 2, "carried_contested_by": ["L2 (round 2)", "L5 (round 3)"]}
+    isrs = _isrs(_claim(FLAGS, **marks))
+    llm = _Model(FLAG)
+    _author(llm, isrs)
+
+    prompt = str(llm.sent[0][1].content)
+
+    assert prompt.count("objections L2 (round 2) and L5 (round 3) name it") == 2
+    assert not [said for said in SIDES if said in prompt] and "contested by" not in prompt

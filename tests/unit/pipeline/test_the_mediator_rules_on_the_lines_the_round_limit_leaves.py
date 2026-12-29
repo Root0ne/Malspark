@@ -135,7 +135,7 @@ class TestTheAnswerIsRead:
         reason = clean_quote("[ev_0017] | <b>`x`</b>\n" + "y" * 1000, REASON_LIMIT)
 
         assert "[" not in reason and "|" not in reason and "<" not in reason
-        assert "\n" not in reason and len(reason) == REASON_LIMIT
+        assert reason == "(ev_0017) / b 'x' /b…"
 
     def test_the_question_lists_the_lines_as_the_block_numbered_them(self) -> None:
         assert lines_text([LINE_1, "two\nlines"]) == f"Blocking lines:\nL1: {LINE_1}\nL2: two lines"

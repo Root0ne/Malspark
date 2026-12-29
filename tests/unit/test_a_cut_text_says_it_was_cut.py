@@ -16,7 +16,7 @@ from unittest.mock import patch
 from malspark.agents.base_agent import evidence_ref_text
 from malspark.pipeline.events import claims_to_payload
 from malspark.reporting.composer import _bundle_text
-from malspark.utils.marked_cut import CUT_MARK, marked_cut
+from malspark.utils.marked_cut import CUT_MARK, cut_at_word, marked_cut
 
 # The shape of the stored evidence that was printed as prose: a line longer
 # than the field, the model's own next sentence starting just before the cut.
@@ -95,3 +95,14 @@ class TestWhereItIsShown:
 
         assert cells[0].evidence == ["w" * 400]
         assert not any(quote.endswith(CUT_MARK) for quote in cells[0].evidence)
+
+
+def test_a_cut_at_a_word_leaves_no_part_of_one() -> None:
+    assert cut_at_word("short", 5) == "short"
+    assert cut_at_word("at 0x401000 and 0x401E00", 22) == "at 0x401000 and…"
+    # The word that ends where the width does is whole.
+    assert cut_at_word("at 0x401000 and 0x401E00", 12) == "at 0x401000…"
+    assert cut_at_word("0x401000,0x401E00,0x402000", 12) == "…"
+    # A script without spaces is cut between its characters, never inside an address in it.
+    assert cut_at_word("该函数位于0x401E00处并且等待", 9) == "该函数位于…"
+    assert cut_at_word("该函数位于0x401E00处并且等待", 16) == "该函数位于0x401E00处并…"
