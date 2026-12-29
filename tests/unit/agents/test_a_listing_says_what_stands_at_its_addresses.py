@@ -886,7 +886,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     ([("run_command", {"command": "oo 3"}), _READ], False, "that selects by a number"),
     ([("run_command", {"command": "o--"}), _READ], False, "that closes all"),
     ([("run_command", {"command": "pdf; o ./stage2"}), _READ], False, "beside a harmless one"),
-    ([("run_command", {"command": "e io.cache=0"}), _READ], False, "a command nobody knows"),
+    ([("run_command", {"command": "e io.cache=0"}), _READ], True, "one nobody knows"),
     ([("run_command", {"command": "pdf @ main"}), _READ], True, "a listing"),
     ([("run_command", {"command": "px 64 @ 0x401000; pdf"}), _READ], True, "with an address"),
     ([("rebase_program", {"address": "0x10000000"}), _READ], False, "moved to another base"),
@@ -929,6 +929,64 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     ([("load_symbols", {"symbol_file": "x.map"}), _READ], True, "which only its call reads"),
     (_with(version=2), False, "a version"),
     (_with(mode="/work/dropped.exe"), False, "a setting that is a path"),
+    # A call that makes another program the open one (finding 24).
+    ([("set_active", {"index": 1}), _READ], False, "an index made the active one"),
+    ([("set_active", {"name": "payload"}), _READ], False, "a name"),
+    ([("make_active", {"index": 1}), _READ], False, "in other words"),
+    ([("files", {"action": "set_active", "index": 1}), _READ], False, "as an action"),
+    ([("set_current", {"address": "0x401000"}), _READ], True, "a place made the current one"),
+    ([("switch", {"to": 2}), _READ], False, "a number to switch to"),
+    ([("switch", {"to": "0x401000"}), _READ], True, "an address to switch to"),
+    *(
+        ([("batch", {"calls": [{key: "open_program", "arguments": {"index": 2}}]}), _READ],)
+        + (False, f"a call in a call, by {key}")
+        for key in ("tool", "name", "function")
+    ),
+    ([("batch", {"steps": '[{"tool": "open_next"}]'}), _READ], False, "without arguments"),
+    ([("batch", {"calls": [{"tool": "get_xrefs", "arguments": {"name": "open_file"}}]}), _READ],)
+    + (True, "a call in a call that reads"),
+    ([("ida", {"tool_name": "switch_program", "index": 2}), _READ], False, "a tool of a tool"),
+    ([("ida", {"method": "open_next"}), _READ], False, "a method of a tool"),
+    ([("get_method", {"method": "open_next"}), _READ], True, "a method of the program"),
+    *(
+        ([(tool, {given: "o 3"}), _READ], False, f"{tool} runs its {given}")
+        for tool, given in (("cmd", "text"), ("r2_cmd", "query"), ("send_command", "text"))
+    ),
+    *(
+        ([("run_command", {"command": command}), _READ], False, f"it opens: {command}")
+        for command in (
+            *("o 3 0x401000", "oba 0x10000000", "|1s", "target select 1", "print(open_next())"),
+            *("list(switch_program(0x2))", "x = 1\nopen_database(x)", "f('/work/dropped.exe')"),
+        )
+    ),
+    # A harmless call leaves the source as it was (finding 25).
+    *(
+        ([(tool, args), _READ], True, f"harmless: {tool} {next(iter(args))}")
+        for tool, args in (
+            ("emulate_hash_batch", {"candidates": "kernel32.dll,ntdll.dll"}),
+            ("resolve", {"candidates": ["kernel32.dll", "ntdll.dll"]}),
+            ("set_comments", {"items": [{"addr": "0x401000", "comment": "opens a.exe"}]}),
+            ("patch_asm", {"items": [{"addr": "0x401000", "asm": "nop"}]}),
+            ("rename", {"items": [{"addr": "0x401000", "name": "open_file"}]}),
+            ("find", {"targets": ["abc"], "type": "string"}),
+            ("decompile", {"target": "main"}),
+            ("get_xrefs_to", {"target": "CreateFileW"}),
+            ("base64_decode", {"input": "aGVs/bG8gd29y+bGQ="}),
+            ("lookup_hash", {"hash": "0x1b2c3d4e"}),
+            ("list_functions", {"source": "USER"}),
+            ("open_file", {"file_path": f"/data/{_SAMPLE}.exe", "baddr": hex(_BASE)}),
+        )
+    ),
+    *(
+        ([("run_command", {"command": command}), _READ], True, f"harmless: {command}")
+        for command in (
+            *("1+1", "pd 20", "s main", "axt sym.main", "af- 0x401000"),
+            "import struct\nout = b''\nfor c in data:\n    out += bytes([next(c) ^ 3])\n",
+        )
+    ),
+    ([("open_file", {"file_path": f"/data/{_SAMPLE}.exe", "baddr": "0x10000000"}), _READ],)
+    + (False, "the sample at another base"),
+    (_with(input="dropped.exe"), False, "an input that is a file"),
     # What a call says for itself only.
     ([("strings", {"carved_path": "ev_0007.bin"}), _READ], True, "one call read a carved file"),
     ([_OPEN_OTHER, *_with(program=_SAMPLE), _READ], False, "one call named the sample"),

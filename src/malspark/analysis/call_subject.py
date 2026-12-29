@@ -17,11 +17,12 @@ file. Understood is
 
 Any other value (a port, a tab, a scope, a word under a name nobody knows) may say
 which file is meant: that one call is not certain, and what its source holds stays as
-it was. A source no longer certainly holds the sample once a call of it named another
-file, ran a command that may have opened one, closed a program, moved it to another
-base, or took one up (opened, selected, switched to the next) without naming the
-sample; and does again once a call that takes one up names the sample, or its server
-states that it holds it.
+it was. So does a word under a name that need not mean a file (``target``, ``input``),
+and a command or a script in which nothing speaks of a program. A source no longer
+certainly holds the sample once a call of it named another file, ran a command that
+opens, selects or closes one, closed a program, moved it to another base, or took one
+up (opened, selected, switched to the next) without naming the sample; and does again
+once a call that takes one up names the sample, or its server states that it holds it.
 
 Read by the words of names and the form of values alone, the same for every server.
 Linear in the arguments, of which one call's first :data:`_MOST_VALUES` values are read.
@@ -66,6 +67,13 @@ _FILES = frozenset(
         *("sha1", "sha256", "sha512"),
     }
 )
+# Of these the ones a thing in a program or a value to work on may stand under as well.
+_LOOSE = frozenset(
+    {
+        *("target", "source", "input", "hash", "checksum", "digest", "md5", "sha", "sha1"),
+        *("sha256", "sha512"),
+    }
+)
 _NUMBERED = frozenset(
     {"process", "pid", "session", "database", "db", "item", "instance", "detonation"}
 )
@@ -94,6 +102,7 @@ _COUNTS = frozenset(
         *("count", "cnt", "limit", "max", "maximum", "min", "minimum", "length", "len", "size"),
         *("timeout", "page", "level", "depth", "n", "num", "top", "line", "byte", "second"),
         *("sec", "ms", "step", "width", "threshold", "batch", "chunk", "delay", "interval"),
+        *("skip", "before", "after", "retry"),
     }
 )
 _SETTINGS = frozenset(
@@ -101,15 +110,20 @@ _SETTINGS = frozenset(
         *("type", "kind", "format", "mode", "arch", "architecture", "cpu", "bit", "language"),
         *("lang", "encoding", "charset", "endian", "endianness", "syntax", "direction", "order"),
         *("sort", "style", "cursor", "backend", "engine", "decompiler", "scheme", "platform"),
-        *("disassembler", "detail", "verbosity", "algorithm"),
+        *("disassembler", "detail", "verbosity", "algorithm", "il", "include"),
     }
 )
 # What a call is to do, said by a value that reads like a tool's name.
-_DOINGS = frozenset({"op", "operation", "action", "act", "verb", "task", "subcommand"})
+_DOINGS = frozenset({"op", "operation", "action", "act", "verb", "task", "subcommand", "tool"})
+# A call in a call (``{"name": "open_program", "arguments": {...}}``): what it calls, and
+# the word its arguments stand under.
+_CALLED_BY = frozenset({"tool", "name", "method", "function"})
+_GIVEN_TO = frozenset({"argument", "arg", "param", "parameter", "kwarg", "input"})
 # What a program is made of, named or listed.
 _THINGS = frozenset(
     {
-        *("function", "func", "symbol", "label", "routine", "method", "class", "api", "export"),
+        *("function", "func", "fn", "symbol", "label", "routine", "method", "class", "api"),
+        *("export", "mnem"),
         *("section", "segment", "variable", "var", "struct", "structure", "enum", "field"),
         *("member", "operand", "opcode", "mnemonic", "instruction", "insn", "block", "xref"),
         *("prototype", "signature", "namespace", "caller", "callee", "import"),
@@ -124,6 +138,7 @@ _SOUGHT = frozenset(
         *("regexp", "term", "keyword", "substring", "literal", "text", "string", "match"),
         *("criteria", "criterion", "like", "prefix", "suffix", "mask", "hex", "byte", "value"),
         *("comment", "description", "reason", "question", "prompt", "explanation"),
+        *("note", "purpose", "thought"),
     }
 )
 _NAMES = frozenset({"name", "identifier", "ident"})
@@ -147,7 +162,7 @@ _LINKS = frozenset(
 _CONTAINERS = frozenset(
     {
         *("param", "parameter", "arg", "argument", "kwarg", "option", "setting", "config"),
-        *("request", "region", "range", "entry", "list", "row"),
+        *("request", "region", "range", "entry", "list", "row", "call"),
     }
 )
 # A property of a file, no file: its type, a place or a thing in it.
@@ -168,7 +183,7 @@ _TURNING = frozenset(
         *("cycle", "toggle", "next", "previous", "prev", "import", "upload"),
     }
 )
-_MAKING = frozenset({"set", "change", "start", "create", "new", "restore", "add"})
+_MAKING = frozenset({"set", "make", "change", "start", "create", "new", "restore", "add"})
 _MOVING = frozenset({"next", "previous", "prev"})
 _LEAVING = frozenset(
     {
@@ -187,7 +202,7 @@ _READING = frozenset(
 # beside a word for what is carried out (``run_command``, but not ``run_analysis``).
 _RUNNING = frozenset({"run", "exec", "execute", "eval", "evaluate", "invoke", "call", "interpret"})
 _CARRIED_OUT = (
-    _COMMANDS | _EXPRESSIONS | _DOINGS | {"method", "tool", "macro", "plugin", "query", "statement"}
+    _COMMANDS | _EXPRESSIONS | _DOINGS | {"method", "macro", "plugin", "query", "statement"}
 )
 # What a tool that lets go speaks of where it does not say: whatever is open.
 _WHAT_IS_OPEN = frozenset({"all", "current", "active", "this", "last"})
@@ -254,6 +269,17 @@ _COMMAND_SEARCH = re.compile(r"/[a-z]{0,3}", re.IGNORECASE)
 _COMMANDS_THAT_READ = frozenset(
     {*("disassemble", "disasm", "disas", "decompile", "hexdump", "info", "print", "show"), "list"}
 )
+# A command's word for opening, cut short as command languages do (``o``, ``oo``, ``oba``).
+_OPEN_CUT_SHORT = re.compile(r"o[a-z]{0,2}(?:[^a-z].*)?", re.IGNORECASE)
+_SUM = re.compile(r"(?:0x[0-9a-f]+|\d+)(?:\s*[-+*/%&|^]\s*(?:0x[0-9a-f]+|\d+))+", re.IGNORECASE)
+# What a script calls by name, and the names of everyday methods that say nothing of a program.
+_CALLED = re.compile(r"(?<!\w)([A-Za-z_]\w*)\s*\(")
+_EVERYDAY = frozenset(
+    {
+        *("next", "enter", "use", "pick", "choose", "import", "select", "goto", "close", "end"),
+        *("stop", "clear", "remove", "delete", "reset", "exit", "quit", "previous", "prev"),
+    }
+)
 _TOKEN_END = re.compile(r"[\s,()\[\]{}+*=]+")
 # ``o--``, ``o-3``, ``o-*``: a command that lets something go.
 _TAKES_AWAY = re.compile(r".*-(?:[\d*-].*)?")
@@ -313,10 +339,17 @@ def _values(args: Any, schema: Mapping[str, str]) -> Iterator[_Value]:
                 pass
         if isinstance(value, Mapping):
             under = above.union(words)
+            named = {key: argument_words(str(key)) for key in value}
+            calls = any(
+                isinstance(value[key], Mapping) and not _GIVEN_TO.isdisjoint(said)
+                for key, said in named.items()
+            )
             for key, held in value.items():
-                said = argument_words(str(key))
+                said = named[key]
                 if not depth and str(key) in schema and _READ_BY_NAME.isdisjoint(said):
                     said = (schema[str(key)],)
+                elif calls and said and _CALLED_BY.issuperset(said):
+                    said = ("tool",)
                 stack.append((said, under, held, depth + 1))
         elif isinstance(value, list | tuple | set | frozenset):
             stack.extend((words, above, held, depth + 1) for held in value)
@@ -337,8 +370,9 @@ class _Turn(NamedTuple):
     # Closes one, or moves it to another base.
     leaves: bool
     runs: bool
-    # The words after the verb.
+    # The words after the verb, and whether there is one.
     of: frozenset[str]
+    says: bool
 
 
 @lru_cache(maxsize=1_024)
@@ -358,11 +392,14 @@ def _turn(tool: str) -> _Turn:
         inside = _THINGS | _PLACES | _COUNTS | _SETTINGS | _SOUGHT | _EMULATED
         takes = True if held else None if of.isdisjoint(inside) else False
     elif verb in _MAKING:
-        takes = held
+        # ``set_active``: whatever is made the open one.
+        takes = True if held else None if of and of <= _WHAT_IS_OPEN else False
     leaves = verb in _LEAVING and (held or of <= _WHAT_IS_OPEN)
     leaves = leaves or not _SHIFTING.isdisjoint(words) or (verb in _MAKING and "base" in of)
     runs = verb in _RUNNING and (not of or not of.isdisjoint(_CARRIED_OUT))
-    return _Turn(takes, leaves, runs, of)
+    # ``r2_cmd``, ``send_command``: what a tool for commands is given is carried out.
+    runs = runs or (verb not in _READING and not of.isdisjoint(_COMMANDS - {"code"}))
+    return _Turn(takes, leaves, runs, of, bool(verb))
 
 
 def _turn_of(entry: Any) -> _Turn:
@@ -546,21 +583,31 @@ class CallSubject:
             if turn.runs and given.words and "query" not in turn.of:
                 # What it is given is no text looked for, but one that is carried out.
                 given = given._replace(words=tuple(_done(word) for word in given.words))
+            elif given.words == ("method",) and not (
+                turn.says or listed or turn.of & _READ_BY_NAME
+            ):
+                # The name of a tool that says nothing of itself: what the call is to do.
+                given = given._replace(words=("tool",))
             of = self._of(given, said.strip(), turn.of, turn.takes is not False, listed)
             if changes and "value" in given.words and _written_as_one(said.strip()):
                 of = OTHER
+            # A command in which nothing speaks of a program says what the call does, too.
             told = told or (of == CLEAR and not _DOINGS.isdisjoint(given.words))
-            placed = placed or (of == CLEAR and self._gives_a_place(given.words, said.strip()))
+            told = told or (of != OTHER and not _COMMANDS.isdisjoint(given.words))
+            placed = placed or (of == CLEAR and self._a_place(given.words, said.strip()))
             found.add(UNCLEAR if of == OTHER and given.words == once else of)
         # What nobody understands may open a file where it is carried out, unless what the call
         # is to do says otherwise.
         opens = turn.runs and UNCLEAR in found and not told
         return _Said(placed, OWN in found, opens or OTHER in found, found <= {OWN, CLEAR})
 
-    @staticmethod
-    def _gives_a_place(words: tuple[str, ...], said: str) -> bool:
-        named = not (_PLACES | _POINTS | _THINGS | _NAMES).isdisjoint(words)
-        return named or bool(_digits_of_places(said))
+    def _a_place(self, words: tuple[str, ...], said: str) -> bool:
+        """Whether a value understood gives a place in the program: ``to=2`` gives none."""
+        if not (_PLACES | _THINGS | _NAMES).isdisjoint(words):
+            return True
+        if _WHOLE.fullmatch(said) and self._is_a_place(int(said, 0)):
+            return True
+        return min(_digits_of_places(said), default=0) >= _FAR_DIGITS
 
     def _of(self, given: _Value, said: str, tool: frozenset[str], takes: bool, listed: bool) -> str:
         """What one value says: :data:`OWN`, :data:`OTHER`, :data:`CLEAR` or :data:`UNCLEAR`.
@@ -569,9 +616,13 @@ class CallSubject:
         up a program, and ``listed`` whether it lists code, which is a function's.
         """
         words = frozenset(given.words)
-        every = words | given.above
+        # A list's name (``items``) says nothing of what stands in it.
+        above = given.above - {"item"}
+        every = words | above
         held = bool(every & (_FILES | _NUMBERED)) or (bool(words) and words <= _IDS)
         named = held and not words & _ABOUT
+        # A word that can only mean a file, or a thing a server numbers.
+        sure = bool(every & (_FILES | _NUMBERED) - _LOOSE) or words <= _IDS
         # ``symbol_file``: a file beside the program, where ``file_type`` is a property of one.
         beside = held and not named and given.words[-1:] and given.words[-1] in _FILES
         inside = bool(words & (_PLACES | _THINGS))
@@ -579,11 +630,12 @@ class CallSubject:
         if words & _NAMES and words <= _NAMES | _LINKS:
             # A bare name is of what the name above it, else the tool's name, speaks of.
             decides = _HOLDERS | _THINGS | _SETTINGS
-            near = given.above if given.above & decides else tool
+            near = above if above & decides else tool
             a_thing = bool(near & (_THINGS | _SETTINGS)) or (listed and near is tool)
             if near & _HOLDERS:
                 named, a_thing = not a_thing, False
-        understood = CLEAR if given.above <= _KNOWN else UNCLEAR
+                sure = sure or bool(near & _HOLDERS - _LOOSE)
+        understood = CLEAR if above <= _KNOWN else UNCLEAR
         if every & _EMULATED and not named and not _ROOTED.match(said):
             return understood
         if words & _DOINGS and words <= _DOINGS | _NAMES | _LINKS:
@@ -607,9 +659,9 @@ class CallSubject:
             return OWN
         if words & _BASES:
             # Another base than the index's places lie at moves each address of the answer.
-            if takes:
-                return OTHER
             at = int(said, 0) if _WHOLE.fullmatch(said) else -1
+            if takes:
+                return understood if not at % 0x10000 and self._is_a_place(at) else OTHER
             radix = words == {"base"} and 0 <= at <= _LARGEST_RADIX
             return understood if radix or self._is_a_place(at) else UNCLEAR
         if not words & _IDS and not every & _NUMBERED:
@@ -626,15 +678,18 @@ class CallSubject:
         if words & _LIBRARIES and not words & _FILES:
             return understood if said.lower() in self._libraries else UNCLEAR
         if named:
-            return OTHER
+            return OTHER if sure or takes or _written_as_one(said) else UNCLEAR
         if words & _COMMANDS:
-            return understood if _names_no_file(said) else OTHER
+            of = _command_says(said)
+            return understood if of == CLEAR else of
         if words & _EXPRESSIONS:
             return understood if _ARITHMETIC.fullmatch(said) else UNCLEAR
         if words & _ASIDE:
             return UNCLEAR
         if written:
-            return OTHER
+            # A file's name alone under a word nobody knows (``candidates``) may be looked for.
+            whole = bool(_DIGEST.fullmatch(said) or _ROOTED.match(said))
+            return OTHER if takes or whole or words & _KNOWN else UNCLEAR
         number = not isinstance(given.value, str) or _NUMBER.fullmatch(said) is not None
         space, _colon, digits = said.rpartition(":")
         if "." in space[1:] and _BARE_DIGITS.fullmatch(digits.lower().removeprefix("0x")):
@@ -697,40 +752,61 @@ def _reads_as_a_file(value: str, inside: bool, placed: bool) -> bool:
     return not placed and bool(_RELATIVE.fullmatch(value) or _ANY_FILE_NAME.fullmatch(value))
 
 
-def _names_no_file(command: str) -> bool:
-    """Whether a command certainly opens, selects and closes nothing.
+def _command_says(command: str) -> str:
+    """What a command or a script says of the program its server holds.
 
-    Each of its parts is a word that says none of it, then addresses, names behind an ``@``,
+    :data:`OTHER` where one of its parts opens, selects or closes one or names a file,
+    :data:`CLEAR` where every part certainly does none of it, else :data:`UNCLEAR`.
+    """
+    if _SUM.fullmatch(command):
+        return CLEAR
+    called = set(_CALLED.findall(command))
+    if command.startswith("|") or any(map(_turns_a_program, called)):
+        return OTHER
+    said = {_part_says(part, bool(called)) for part in _COMMAND_END.split(command)}
+    return next((of for of in (OTHER, UNCLEAR) if of in said), CLEAR)
+
+
+def _turns_a_program(called: str) -> bool:
+    """Whether what a script calls opens, selects or closes a program, by its name."""
+    if len(called) > _LONGEST_NAME:
+        return False
+    turn = _turn(called)
+    return (turn.takes is not False or turn.leaves) and not _EVERYDAY.issuperset(_words(called))
+
+
+def _part_says(part: str, script: bool) -> str:
+    """What one part of a command says (:func:`_command_says`).
+
+    Certain is a word that says nothing of a program, then addresses, names behind an ``@``,
     switches, and numbers only beside an address: a number alone may be a file's.
     """
-    for part in _COMMAND_END.split(command):
-        before, at, behind = part.partition("@")
-        words = [word for word in _TOKEN_END.split(before) if word]
-        places = [word for word in _TOKEN_END.split(behind) if word]
-        if any(map(_written_as_one, places)):
-            return False
-        if not words:
-            continue
-        first, rest = words[0], words[1:]
-        if _COMMAND_SEARCH.fullmatch(first):
-            continue
-        if len(first) > _LONGEST_NAME or not _COMMAND_WORD.fullmatch(first):
-            return False
-        if _TAKES_AWAY.fullmatch(first):
-            return False
+    before, at, behind = part.partition("@")
+    words = [word for one in _TOKEN_END.split(before) if (word := one.strip("'\""))]
+    places = [word for one in _TOKEN_END.split(behind) if (word := one.strip("'\""))]
+    if words and _COMMAND_SEARCH.fullmatch(words[0]):
+        words = []
+    if any(map(_written_as_one, [*words, *places])):
+        return OTHER
+    if not words:
+        return CLEAR
+    first, rest = words[0], words[1:]
+    if len(first) > _LONGEST_NAME or not _COMMAND_WORD.fullmatch(first):
+        return UNCLEAR
+    if not script:
         turn = _turn(first)
-        if turn.takes is not False or turn.leaves:
-            return False
-        if _written_as_one(first):
-            return False
-        placed = bool(at) or any(_PLACE_VALUE.fullmatch(word) for word in words)
-        for word in rest:
-            if _PLACE_VALUE.fullmatch(word) or _SWITCH.fullmatch(word):
-                continue
-            reads = first.lower() in _COMMANDS_THAT_READ and _NAMED_PLACE.fullmatch(word)
-            if _written_as_one(word) or not (reads or (placed and _NUMBER.fullmatch(word))):
-                return False
-    return True
+        if turn.takes is not False or turn.leaves or _OPEN_CUT_SHORT.fullmatch(first):
+            return OTHER
+        if any(word.lower() in _TURNING - _EVERYDAY | {"select"} for word in rest):
+            return OTHER
+    reads = first.lower() in _COMMANDS_THAT_READ
+    placed = reads or bool(at)
+    for word in rest:
+        if _PLACE_VALUE.fullmatch(word) or _SWITCH.fullmatch(word):
+            continue
+        if not (reads and _NAMED_PLACE.fullmatch(word) or placed and _NUMBER.fullmatch(word)):
+            return UNCLEAR
+    return UNCLEAR if script or _TAKES_AWAY.fullmatch(first) else CLEAR
 
 
 def surely_of_the_sample(
