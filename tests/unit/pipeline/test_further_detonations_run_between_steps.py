@@ -90,6 +90,13 @@ class TestWhereARequestCanStillRun:
         assert dt.later_reading_step(container, "revision") == "negotiation"
         assert dt.later_reading_step(container, "negotiation") == "judge"
 
+    def test_a_report_on_the_container_names_no_earlier_step(self) -> None:
+        """An agent not built yet is read by its definition, whatever report the job holds."""
+        container = _container()
+        container.sandbox_report = REPORTS["-a"]
+        assert not dt.reads_the_sandbox(container, "network")
+        assert dt.later_reading_step(container, "dynamic_analyst") == "negotiation"
+
     def test_after_the_last_reading_step_nothing_can_run(self) -> None:
         container = _container()
         assert dt.later_reading_step(container, "judge") == ""

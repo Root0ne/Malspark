@@ -209,6 +209,18 @@ class TestALongerDocument:
         assert set(part["digests_left_out"]) == {"md5", "sha1", "sha512", "ssdeep"}
         assert "sha256" in part["rows_shown"][1]["row"]
 
+    def test_forms_of_names_past_the_tenth_are_counted(self) -> None:
+        rows = [
+            {**row, "path": f"C:\\Data\\report{n}.{_digest(n, 60)[: 12 + n % 20]}"}
+            for n, row in enumerate(_dropped(1200))
+        ]
+        head = json.loads(short_form(_report(dropped=rows), None, READING_CHARS).text)
+        (part,) = head[SHORT_FORM_KEY]["parts"]
+        *said, others = part["counted"]["path"]["names_ending_by_form"]
+        assert len(said) == 10
+        assert sum(int(one.partition(" ")[0]) for one in said) == 600
+        assert others == "other forms: 10, in 600 names"
+
     def test_every_row_not_shown_is_returned_by_the_calls_it_names(self) -> None:
         report = _large()
         document = json.loads(short_form(report, None, READING_CHARS).text)
@@ -502,6 +514,27 @@ class TestEveryWrittenCallReturnsWhatItNames:
         missing = [key for key in report if key not in read and len(key) < 1000]
         assert unnamed["parts"] - 1 <= len(missing) <= unnamed["parts"]
 
+    def test_an_unnamed_text_beside_unnamed_rows_has_a_limit_of_its_own(self) -> None:
+        made: dict[str, Any] = {
+            **{f"rows{n}": ["w" * 30_000] * 2 for n in range(90)},
+            **{f"text{n}": "w" * 45_000 for n in range(20)},
+        }
+        report = _report(**made)
+        head = json.loads(short_form(report, None, READING_CHARS).text)[SHORT_FORM_KEY]
+        (said,) = head["also_not_shown"]["not_named"]["read"]
+        call, _, rest = said.partition("), <n>")
+        (limit,) = re.findall(r"limit=(\d+)", call)
+        (of_a_text,) = re.findall(r"; limit=(\d+) for a text", rest)
+        for n, (key, value) in enumerate(report.items()):
+            if key not in made:
+                continue
+            written = call.replace("<n>", str(n)) + ")"
+            if isinstance(value, str):
+                written = written.replace(f"limit={limit}", f"limit={of_a_text}")
+                assert len(value) / int(of_a_text) <= 2
+            found = _CALL.fullmatch(written)
+            assert found and _followed(report, found, 50_000) == value
+
     def test_a_key_no_call_can_write_is_read_by_its_position(self) -> None:
         rows = [{"text": "r" * 90, "n": n} for n in range(3_000)]
         report = _report(channels={key: [*rows, key] for key in _ODD_KEYS})
@@ -570,7 +603,7 @@ class TestEveryWrittenCallReturnsWhatItNames:
 
 
 class TestWhoReadsTheSandbox:
-    """One answer to whether an agent reads the job's report, before it is built and after."""
+    """Whether an agent reads the job's report: by its definition, and by its tools once built."""
 
     @staticmethod
     def _asked(container: Any, tools: list[Any] | None = None) -> bool:
@@ -600,9 +633,9 @@ class TestWhoReadsTheSandbox:
         assert self._asked(container, [*tools, *own])
 
     @pytest.mark.parametrize("report", [None, _report()])
-    def test_the_network_analyst_reads_it_where_a_sandbox_made_one(self, report: Any) -> None:
+    def test_the_network_analyst_reads_it_by_the_tool_its_class_adds(self, report: Any) -> None:
         container = _container(report, agent={"role": "network", "prompt": ""})
-        assert self._asked(container) is (report is not None)
+        assert not self._asked(container), "its definition names no sandbox source"
         agent = container.get_agent("reader")
         assert self._asked(container, agent._sandbox_items_tool()) is (report is not None)
 

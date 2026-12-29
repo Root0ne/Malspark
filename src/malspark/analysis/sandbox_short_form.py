@@ -521,18 +521,24 @@ class _Counted:
                 for key, rows in _top(directories).items()
             }
         endings: list[str] = []
+        names: list[int] = []
         for length, held in sorted(formed.items(), key=lambda one: -sum(one[1].values())):
             if len(held) <= 3:
                 literal.update({f".{ending}": rows for ending, rows in held.items()})
                 continue
+            names.append(sum(held.values()))
             endings.append(
-                f"{sum(held.values()):,} names end in a dot and {length} {_written_in(held)}, "
+                f"{names[-1]:,} names end in a dot and {length} {_written_in(held)}, "
                 f"{len(held):,} different ones"
             )
         if literal:
             said["names_ending_in"] = _top(literal)
         if endings:
             said["names_ending_by_form"] = endings[:_VALUES_COUNTED]
+            if left := names[_VALUES_COUNTED:]:
+                said["names_ending_by_form"].append(
+                    f"other forms: {len(left):,}, in {sum(left):,} names"
+                )
         self.said[name] = said
         roots: Counter[str] = Counter()
         forms: Counter[str] = Counter()
@@ -834,7 +840,12 @@ def _by_position(
     name = ".".join((*inside, f"#{zeros}<n>"))
     long = [leaf.held for leaf in left if leaf.size > page]
     rows = [_limit(held, _costs(held), page) for held in long if not isinstance(held, str)]
-    texts = [_limit(held, (), page) for held in long if isinstance(held, str)]
+    # A call with the rows' limit cuts a text of any length, so its own stands beside theirs.
+    texts = [
+        _limit(leaf.held, (), page)
+        for leaf in left
+        if isinstance(leaf.held, str) and (rows or leaf.size > page)
+    ]
     paged = ""
     if rows:
         paged = f", offset=0, limit={min(rows)}"
