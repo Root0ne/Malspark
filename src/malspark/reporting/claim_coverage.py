@@ -406,6 +406,29 @@ def earlier_wordings(claims: Sequence[Any]) -> dict[tuple[str, int], int]:
     return {key: number for key, number in last.items() if number is not None}
 
 
+def doubt_mark(claim: Any) -> str:
+    """The short mark of a claim the debate left in doubt, or ``""``; for claims and rows alike.
+
+    A line that names it and that the mediator upheld at the round limit, else the lines that
+    contested it and were not answered. The mediator's ruling is the last word on a claim: one
+    that upheld no line naming it leaves no mark, whatever contested the claim before. The mark
+    says who, not why: a line can name the claims on both of its sides
+    (``limit_rulings.ruling_note``), and the note on the claim holds the reason.
+    """
+    from malspark.pipeline.limit_rulings import line_upheld
+
+    ruled = [read for note in claim.limit_rulings if (read := line_upheld(note)) is not None]
+    if ruled:
+        upheld = list(dict.fromkeys(line for line, held in ruled if held))
+        if not upheld:
+            return ""
+        said, names = ("objections", "name") if len(upheld) > 1 else ("objection", "names")
+        return f"in doubt: the mediator upheld {said} {', '.join(upheld)}, which {names} it"
+    if claim.carried_contested_by:
+        return f"in doubt: contested by {', '.join(claim.carried_contested_by)} and not answered"
+    return ""
+
+
 def claim_number(claim: Any) -> int:
     """A claim's number in its answer, of a :class:`ClaimInForce` or a stored row."""
     return int(claim.number if isinstance(claim, ClaimInForce) else claim.claim_number)

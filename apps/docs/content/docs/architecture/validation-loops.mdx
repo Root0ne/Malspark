@@ -409,15 +409,21 @@ Two producers use it:
   the first 200 characters of its text cut at a word, and the entries it cites.
   The list asks a section that is about to say something was not found, not read
   or not established to look there first and to state what the claim states with
-  its entries. It takes only the room the section's own claims, tool answers and
+  its entries. A claim is marked "in doubt" where the mediator upheld an objection
+  that names it, or where it was contested and not answered; a ruling that upheld
+  none leaves no mark. The section states a marked claim only with that doubt, or not
+  at all, and §13.1 prints the same mark. The list takes only the room the section's own claims, tool answers and
   code leave; a line counts the claims it does not list. An earlier wording of a
   claim is in neither the list nor a section's claims where its later wording is
   shown; a line beside the section's claims counts those left out.
 
   A section shown claims of its own subject that answers with every field empty
   is asked once more in the same conversation, with the numbers of those claims
-  (`section.empty_beside_claims`). An empty answer given again stands and is
-  recorded as answered.
+  (`section.empty_beside_claims`); an empty object, or one that is null or empty in
+  every field, is such an answer on the structured and the manual path alike. An
+  empty answer given again stands and is recorded as answered. Where no answer that
+  can be read comes back, the first one stands and the row says so; neither is a
+  gap in the report.
 
   Every claim in force reaches the report. Each composer section's claims and
   the narrative round's prompt show each claim under its label, the analyst
@@ -445,7 +451,7 @@ Two producers use it:
   (`run_summary.claims_not_discussed`). The evidence bundle prints every claim in
   force whole (`MalwareReport.claims_in_force`) under §13.1 "Claims in force,
   analyst by analyst", with its evidence, its confidence, its techniques, a mark
-  where a revision carried it forward or left a line contesting it unanswered,
+  where a revision carried it forward or the debate left it in doubt,
   and the names the body lacks where it lacks any. A claim whose words the ATT&CK
   table prints whole names that row instead; an earlier wording of a listed claim
   is counted per analyst with the number of its later one, and the JSON report

@@ -280,8 +280,9 @@ def analyst_bundle(
     verdict in words (and the verdict's rationale for the conclusion); the
     limitations the run's recorded limitations and open questions; the
     procedures the published techniques with their first claims. The claims in
-    force are not shown again: the findings were written from them, and every
-    claim beside them would put each of these calls over a price tier.
+    force are not shown whole again: the findings were written from them, and
+    the head every section's prompt opens with lists each by its opening
+    (``claims_head``).
     """
     from malspark.reporting.evidence_bundles import (
         REDONE_CALLS_FACT,

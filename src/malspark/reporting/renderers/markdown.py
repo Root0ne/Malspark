@@ -6198,7 +6198,7 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         "",
         _subheading("13.1", CLAIMS_IN_FORCE_TITLE, ASSESSED),
         "",
-        f"What each analyst states in its last answer, claim by claim in its own numbering, with "
+        f"What each analyst's answer in force states, claim by claim in its own numbering, with "
         f"the entries it cites. These are the analysts' statements, not this report's "
         f"conclusion. {count} claim{'s' if count != 1 else ''} "
         f"{'are' if count != 1 else 'is'} in force, and the body does not discuss {left} of "
@@ -6248,15 +6248,13 @@ def _claims_in_the_table(report: MalwareReport) -> dict[str, str]:
 
 
 def _carried_words(row: Any, ctx: _Context) -> str:
-    """The short mark of a claim a later turn left unwritten, with the lines that contested it."""
+    """The short marks of a claim in force: carried forward unwritten, left in doubt."""
+    from malspark.reporting.claim_coverage import doubt_mark
+
     since = row.carried_since_round
-    if since is None:
-        return ""
-    said = f"carried forward unwritten since round {since}" if since > 0 else ""
-    if row.carried_contested_by:
-        by = ", ".join(_inline_safe(line, plain=ctx.plain) for line in row.carried_contested_by)
-        said += f"{', ' if said else ''}contested by {by} and not answered"
-    return said
+    said = f"carried forward unwritten since round {since}" if since else ""
+    doubt = _inline_safe(doubt_mark(row), plain=ctx.plain)
+    return "; ".join(mark for mark in (said, doubt) if mark)
 
 
 def _claim_item(

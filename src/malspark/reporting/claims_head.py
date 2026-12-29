@@ -2,8 +2,9 @@
 
 A section is shown whole the claims of its own subject, and writes for the whole run. This
 list lets it see what the others state: each claim in force by its label, its opening and
-the entries it cites, an earlier wording of a claim listed beside it left out. It stands in
-the head the sections share, so a provider that caches a prefix reads it once.
+the entries it cites, an earlier wording of a claim listed beside it left out. A claim the
+debate left in doubt says so (``claim_coverage.doubt_mark``). The list stands in the head the
+sections share, so a provider that caches a prefix reads it once.
 
 Where the model's window is small the list gives way before the section's own claims and
 tool answers do: the first claims that fit are listed, and a line counts the rest
@@ -26,18 +27,20 @@ CLAIMS_LIST_HEADING = (
     "[analyst claim number], its opening, the entries it cites; a parser's fact outranks it). "
     "Before this section says that something was not found, not read or not established, look "
     "for it here: where a claim states it, write what that claim states and cite its entries, "
-    "without the claim's label."
+    'without the claim\'s label. State a claim marked "in doubt" only with that doubt, or not '
+    "at all."
 )
 
 
 def claims_list_lines(isr_reports: Mapping[str, Any] | None) -> list[str]:
     """One line per claim in force, in the answers' order; empty for a run with none."""
-    from malspark.reporting.claim_coverage import claims_in_force, earlier_wordings
+    from malspark.reporting.claim_coverage import claims_in_force, doubt_mark, earlier_wordings
 
     claims = claims_in_force(isr_reports)
     earlier = earlier_wordings(claims)
     return [
         f"- [{claim.label}] {quoted_value(opening(claim.claim))}{_cited(claim)}"
+        + (f" ({mark})" if (mark := doubt_mark(claim)) else "")
         for claim in claims
         if (claim.agent, claim.number) not in earlier
     ]

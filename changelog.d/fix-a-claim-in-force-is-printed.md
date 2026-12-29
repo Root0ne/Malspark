@@ -8,7 +8,9 @@
 - **Every section of the report is written with the claims of the whole run in view.**
   A list of them, each by its opening and its entries, stands in the part of the prompt
   the sections share, so that a section does not deny what an analyst established. In a
-  small context window it gives way first, and a line says how many are not listed.
+  small context window it gives way first, and a line says how many are not listed. A
+  claim the mediator's ruling went against, or one contested and not answered, is marked
+  in doubt there and in the evidence bundle.
 - **A section is shown a claim once**, not in each wording it had.
 - **A section that comes back empty beside claims of its own subject is asked once
   more** (`section.empty_beside_claims`); an empty answer given again stands.

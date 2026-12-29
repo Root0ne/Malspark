@@ -591,7 +591,8 @@ class TestAgainstTheSequentialBase:
     when the identifier table's footer came to say a row is published where the platform found
     it in an entry it cites, whole or inside a longer run: that line is the only change.
     The request bodies were re-pinned when the shared head came to end with the list of the
-    claims in force: that block is the only change.
+    claims in force: that block is the only change. They were re-pinned when its heading
+    came to say what a claim marked in doubt is good for: that sentence is the only change.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

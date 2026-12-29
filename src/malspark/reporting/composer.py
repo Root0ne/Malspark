@@ -74,7 +74,7 @@ from malspark.core.spend import (
 )
 from malspark.core.token_ledger import read_structured_reply, say_structured_reply
 from malspark.core.truncation_ledger import ended_at_the_window, limit_reached
-from malspark.llm.answer_text import structured_answer_text
+from malspark.llm.answer_text import structured_answer_text, tool_call_arguments
 from malspark.llm.anthropic_history import SENT_AGAIN, SHARED_HEAD
 from malspark.llm.registry import schema_tool_worth_offering, structured_output_supported_for_llm
 from malspark.llm.transient import TimeLost, fault_for_log
@@ -631,12 +631,17 @@ _PLACEHOLDER_BY_TYPE: dict[Any, str] = {
 }
 
 
-def _raw_with_object(raw: Any) -> Any:
-    """The raw answer of a structured request when it holds an object, else ``None``."""
+def _raw_with_object(raw: Any, *, empty: bool = False) -> Any:
+    """The raw answer of a structured request when it holds an object, else ``None``.
+
+    An object with nothing in it counts only with ``empty``: where that is the finding.
+    """
     if raw is None:
         return None
     text = structured_answer_text(raw)
     payload = safe_parse_json(text) if text.strip() else None
+    if empty and (payload == {} or tool_call_arguments(raw) == {}):
+        return raw
     return raw if isinstance(payload, dict | list) and payload else None
 
 
@@ -2987,8 +2992,9 @@ class ReportComposer:
         place once the structured path is not taken or holds nothing to read.
 
         ``subject`` are the labels of the claims of its own subject the section is
-        shown: an answer empty beside them is asked about once, on either path, and
-        an empty answer to that question stands.
+        shown: an answer empty beside them (``{}``, null or empty in every field, the
+        section declined) is asked about once, on either path. An empty answer to that
+        question stands, and so does the first where none that can be read comes.
         """
         # Skipped outright on endpoints where structured output does not work
         # — see ``structured_output_supported``. The per-section timeout below
@@ -3080,7 +3086,9 @@ class ReportComposer:
                 found = self._section_findings(
                     answer, schema, prose, entries, citable, answers, validators
                 )
-                held = _raw_with_object(read.raw)
+                held = _raw_with_object(
+                    read.raw, empty=any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in found)
+                )
                 # In ``record_only`` (``validation.feedback``) that question is
                 # not asked either: the answer is recorded here as it stands.
                 if (
@@ -3220,15 +3228,29 @@ class ReportComposer:
         # The text the latest answer was read from: an answer that gives the
         # reader nothing is told why (``schema_violations``' ``answer``).
         answer_read = ""
+        # What a correction's answer dropped, noted once that answer is the one that stands.
+        dropped_again = ""
+
+        def _asked_about_empty() -> bool:
+            return any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in shown)
 
         def _parse(answer: Any) -> Any:
-            nonlocal declined, answer_read
+            nonlocal declined, answer_read, dropped_again
             # Here and not in the call: an empty reply to a correction is never
             # parsed, and leaves what is known of the answer before it.
             _read_cut(answer, *held_to)
             answer_read = structured_answer_text(answer)
             payload = safe_parse_json(answer_read)
             declined = bool(payload) and _section_declined(payload, schema)
+            if subject and not cut and (not shown or _asked_about_empty()):
+                # Beside claims of its subject an object with nothing in it is the
+                # section left empty, whichever way it is written. To any other
+                # question it is no answer.
+                if payload is None and kept_raw is not None and tool_call_arguments(answer) == {}:
+                    payload = {}
+                declined = declined or _says_nothing(_unwrap_section_envelope(payload, schema))
+                if declined:
+                    return {}
             if not payload or declined:
                 return None
             opened = _unwrap_section_envelope(payload, schema)
@@ -3248,10 +3270,14 @@ class ReportComposer:
                 named = ", ".join(dropped[:_MAX_NAMED_KEYS])
                 if len(dropped) > _MAX_NAMED_KEYS:
                     named += f" and {len(dropped) - _MAX_NAMED_KEYS} more"
-                self._note_degradation(
+                said = (
                     f"report section '{section or schema.__name__}' dropped the keys "
                     f"{named}, which its schema does not declare"
                 )
+                if _asked_about_empty():
+                    dropped_again = said
+                else:
+                    self._note_degradation(said)
             return without_copied_notes(kept, prose)
 
         def _validate(payload: Any) -> list[Violation]:
@@ -3315,22 +3341,30 @@ class ReportComposer:
         # raises for the first time was never put to the model, and is
         # recorded as not asked rather than as a question it left unfixed.
         shown: list[Violation] = []
+        # What was read of the first answer, noted before the second is parsed.
+        opening: list[Any] = [False, ""]
+        # Whether the question about an empty answer brought one that could not be read.
+        unread_again = False
 
         def _on_feedback(found: Sequence[Violation]) -> None:
+            opening[:] = [declined, answer_read]
             shown.extend(found)
             self._tally().count(found)
 
         def _keep_first_unless_better(first: Any, last: Any) -> Any:
             # The first answer was published on this path before the question
             # was asked, with its mark: a retry that is declined, cut, broken
-            # or empty never replaces it.
-            nonlocal declined, cut, cut_at, cut_text, answer_read
-            if not parsed_kept or first is None:
+            # or empty never replaces it. An answer asked about for being empty
+            # had answered: one that is cut or broken never replaces it either,
+            # on both paths, and one that is empty again is the answer.
+            nonlocal declined, cut, cut_at, cut_text, answer_read, unread_again
+            about_empty = _asked_about_empty()
+            if not (parsed_kept or about_empty) or first is None or (about_empty and declined):
                 return last
             worse = declined or cut or last is None
             if not worse:
                 worse = any(v.code not in KEPT_WITH_A_FINDING for v in _validate(last))
-            if not worse:
+            if not worse and not about_empty:
                 try:
                     worse = _has_content(schema.model_validate(first)) and not _has_content(
                         schema.model_validate(last)
@@ -3339,12 +3373,27 @@ class ReportComposer:
                     worse = True
             if not worse:
                 return last
-            declined = False
+            unread_again = about_empty
+            declined, answer_read = opening
             cut = False
             cut_at = 0
             cut_text = ""
-            answer_read = structured_answer_text(kept_raw)
             return first
+
+        def _empty_again(left: list[Violation], asked: list[Violation]) -> list[Violation]:
+            # Empty given again is one of the answers the question names. Where no
+            # answer came, or none that could be read, the row says that instead.
+            if not any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in asked):
+                return left
+            unread = unread_again or bool(uncorrected)
+            return [
+                v
+                if v.code != EMPTY_BESIDE_CLAIMS_CODE
+                else replace(v, message=f"{v.message} {_EMPTY_STANDS_UNREAD}")
+                if unread
+                else replace(v, answered=True)
+                for v in left
+            ]
 
         kept_raw = kept
         # Why the section's correction brought no answer, where it brought none.
@@ -3363,6 +3412,8 @@ class ReportComposer:
             on_uncorrected=uncorrected.append,
             answered=_empty_again,
         )
+        if dropped_again and not unread_again:
+            self._note_degradation(dropped_again)
         self._tally().retries += retries
         self._tally().count(violations)
         if declined:
@@ -3375,6 +3426,8 @@ class ReportComposer:
             self._record_ungrounded(
                 section or schema.__name__,
                 [v for v in violations if v.code == EMPTY_BESIDE_CLAIMS_CODE],
+                # Empty only in the answer to another question: never asked about.
+                asked=not retries or _asked_about_empty(),
             )
             return None
         # A section whose shape is wrong cannot be published; a section that
@@ -3436,8 +3489,9 @@ class ReportComposer:
                 f"report section '{section or schema.__name__}' kept its findings unasked: "
                 f"{_UNFIT_QUESTION}"
             )
-        if uncorrected:
-            # The answer was made and charged; only its correction brought none.
+        if uncorrected and not any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in ungrounded):
+            # The answer was made and charged; only its correction brought none. An empty
+            # section has nothing written: its row alone says what became of the question.
             self._note_degradation(
                 f"report section '{section or schema.__name__}' is written with its findings; "
                 f"{uncorrected[0]}"
@@ -3882,14 +3936,19 @@ def _empty_beside(payload: Any, schema: type[BaseModel], subject: Sequence[str])
     return [] if filled else [empty_section_violation(subject)]
 
 
-def _empty_again(left: list[Violation], shown: list[Violation]) -> list[Violation]:
-    """``left`` with the question about an empty answer marked answered where it was asked:
-    empty given again is one of the answers it names."""
-    asked = any(v.code == EMPTY_BESIDE_CLAIMS_CODE for v in shown)
-    return [
-        replace(v, answered=True) if asked and v.code == EMPTY_BESIDE_CLAIMS_CODE else v
-        for v in left
-    ]
+# Said on the row of an empty answer whose question brought nothing to read.
+_EMPTY_STANDS_UNREAD = (
+    "(asked once; no answer that could be read came back, so the empty answer stands)"
+)
+
+
+def _says_nothing(payload: Any) -> bool:
+    """Whether ``payload`` is an object with nothing in it: ``{}``, or null in a field and
+    null or empty in every other. One empty in the schema's own types is left to the schema."""
+    if not isinstance(payload, dict):
+        return False
+    held = list(payload.values())
+    return (not held or None in held) and all(v in (None, "", [], {}) for v in held)
 
 
 def _has_content(model: BaseModel) -> bool:

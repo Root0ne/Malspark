@@ -17,7 +17,13 @@ import pytest
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 
 from malspark.llm.anthropic_history import SHARED_HEAD
-from malspark.reporting.claim_coverage import earlier_wordings, record_claims
+from malspark.pipeline.limit_rulings import Ruling, ruling_note
+from malspark.reporting.claim_coverage import (
+    claims_in_force,
+    doubt_mark,
+    earlier_wordings,
+    record_claims,
+)
 from malspark.reporting.claims_head import (
     CLAIMS_LIST_HEADING,
     OPENING_CHARS,
@@ -114,7 +120,8 @@ class TestTheBundleListsEveryClaimInForce:
         section = _section(_report(_isrs(contested, ruled)))
 
         assert (
-            "carried forward unwritten since round 1, contested by L3 and not answered" in section
+            "carried forward unwritten since round 1; in doubt: contested by L3 and not answered"
+            in section
         )
         assert "Evidence: [ev_0001] (the mediator ruled it NOT UPHELD)" in section
 
@@ -215,16 +222,80 @@ class TestTheListInTheHead:
         assert_scales(_of, 625, claims_list_lines)
 
 
+def _ruled(*rulings: tuple[int, bool]) -> list[str]:
+    return [ruling_note(3, Ruling(n, upheld, "It was UPHELD before.")) for n, upheld in rulings]
+
+
+UPHELD_MARK = "in doubt: the mediator upheld objection L1 (round 3), which names it"
+
+
+class TestAClaimLeftInDoubtSaysSo:
+    @pytest.mark.parametrize(
+        ("marks", "said"),
+        [
+            ({"limit_rulings": _ruled((1, True))}, UPHELD_MARK),
+            (
+                {"limit_rulings": _ruled((1, True), (2, False), (4, True))},
+                "in doubt: the mediator upheld objections L1 (round 3), L4 (round 3), which name "
+                "it",
+            ),
+            (
+                {"carried_since_round": 2, "carried_contested_by": ["L3 (round 2)"]},
+                "in doubt: contested by L3 (round 2) and not answered",
+            ),
+            # The ruling is the last word: it confirms the claim, or goes against it.
+            ({"limit_rulings": _ruled((1, False))}, ""),
+            (
+                {"limit_rulings": _ruled((1, False)), "carried_contested_by": ["L3 (round 2)"]},
+                "",
+            ),
+            (
+                {"limit_rulings": _ruled((1, True)), "carried_contested_by": ["L3 (round 2)"]},
+                UPHELD_MARK,
+            ),
+            ({}, ""),
+        ],
+    )
+    def test_the_list_and_the_bundle_carry_the_same_mark(
+        self, marks: dict[str, Any], said: str
+    ) -> None:
+        isrs = _isrs(_claim("It waits.", **marks))
+        report = _report(isrs)
+        (claim,), (row,) = claims_in_force(isrs), report.claims_in_force
+        (line,) = claims_list_lines(isrs)
+
+        assert doubt_mark(claim) == doubt_mark(row) == said
+        assert line == '- [static claim 1] "It waits." [ev_0001]' + (f" ({said})" if said else "")
+        section = _section(report)
+        assert section.count("in doubt") == bool(said) and said in section
+        # The ruling stands whole beside the evidence, upheld or not.
+        assert section.count("It was UPHELD before.") == len(marks.get("limit_rulings", []))
+
+    def test_the_heading_says_what_a_marked_claim_is_good_for(self) -> None:
+        assert (
+            'State a claim marked "in doubt" only with that doubt, or not at all.'
+            in CLAIMS_LIST_HEADING
+        )
+
+    def test_a_carried_claim_s_words_are_not_called_its_last_answer(self) -> None:
+        section = _section(_report(_reworded()))
+        assert "What each analyst's answer in force states, claim by claim" in section
+
+
 class _Model:
-    """Answers each request in turn and keeps what it was sent."""
+    """Answers each request in turn and keeps what it was sent. A text is answered as it is,
+    an error raised."""
 
     def __init__(self, *answers: Any) -> None:
-        self.answers = [json.dumps(a) for a in answers]
+        self.answers = [a if isinstance(a, str | Exception) else json.dumps(a) for a in answers]
         self.sent: list[list[BaseMessage]] = []
 
     async def ainvoke(self, turns: list[BaseMessage], **_: Any) -> AIMessage:
         self.sent.append(list(turns))
-        return AIMessage(content=self.answers.pop(0) if self.answers else "{}")
+        given = self.answers.pop(0) if self.answers else "{}"
+        if isinstance(given, Exception):
+            raise given
+        return AIMessage(content=given)
 
 
 class _StructuredModel(_Model):
@@ -234,10 +305,25 @@ class _StructuredModel(_Model):
         class _Bound:
             async def ainvoke(self, turns: list[BaseMessage], **_: Any) -> dict[str, Any]:
                 raw = await outer.ainvoke(turns)
-                parsed = schema.model_validate(json.loads(str(raw.content)))
-                return {"raw": raw, "parsed": parsed, "parsing_error": None}
+                try:
+                    held = json.loads(str(raw.content))
+                    parsed = schema.model_validate(held)
+                except ValueError as exc:
+                    return {"raw": raw, "parsed": None, "parsing_error": exc}
+                return {"raw": outer.wire(raw, held), "parsed": parsed, "parsing_error": None}
 
         return _Bound()
+
+    def wire(self, raw: AIMessage, held: Any) -> AIMessage:
+        return raw
+
+
+class _CallingModel(_StructuredModel):
+    """Answers a schema by a call of its tool, the text left empty."""
+
+    def wire(self, raw: AIMessage, held: Any) -> AIMessage:
+        call = {"name": "answer", "args": held, "id": f"call_{len(self.sent)}"}
+        return AIMessage(content="", tool_calls=[call])
 
 
 def _author(
@@ -366,6 +452,75 @@ class TestAnEmptySectionIsAskedOnce:
         (row,) = composer.validation_tally.unresolved
         assert row["code"] == "section.empty_beside_claims" and row["answered"] == "true"
         assert composer.degradations == []
+
+    @pytest.mark.parametrize("model", [_Model, _StructuredModel, _CallingModel])
+    @pytest.mark.parametrize(
+        "empty", [{}, {"flags": []}, {"flags": None}, {"cli_flags": None}, {"cli_flags": {}}]
+    )
+    def test_every_way_to_write_it_is_asked_once_on_both_paths(
+        self, model: Any, empty: Any
+    ) -> None:
+        llm = model(empty, FLAG)
+        answer, composer = _author(llm, _isrs(_claim(FLAGS)))
+
+        assert len(llm.sent) == 2
+        assert "empty is an answer" in str(llm.sent[1][-1].content)
+        assert answer is not None and answer.flags[0].flag == "--path"
+        assert composer.validation_tally.unresolved == [] and composer.degradations == []
+
+        llm = model(empty, {})
+        answer, composer = _author(llm, _isrs(_claim(FLAGS)))
+
+        assert len(llm.sent) == 2 and (answer is None or answer.flags == [])
+        (row,) = composer.validation_tally.unresolved
+        assert row["answered"] == "true" and "asked" not in row
+        assert composer.degradations == []
+
+    @pytest.mark.parametrize("model", [_Model, _StructuredModel, _CallingModel])
+    @pytest.mark.parametrize("empty", [{}, {"flags": []}, {"cli_flags": None}])
+    @pytest.mark.parametrize(
+        "second",
+        [
+            "",
+            "Nothing belongs here.",
+            '{"flags": [{"flag": ',
+            {"flags": 7, "note": "x"},
+            TimeoutError(),
+        ],
+    )
+    def test_a_second_answer_nobody_can_read_leaves_the_first(
+        self, model: Any, empty: Any, second: Any
+    ) -> None:
+        llm = model(empty, second)
+        answer, composer = _author(llm, _isrs(_claim(FLAGS)))
+
+        assert len(llm.sent) == 2 and (answer is None or answer.flags == [])
+        (row,) = composer.validation_tally.unresolved
+        assert row["code"] == "section.empty_beside_claims"
+        assert "answered" not in row and "asked" not in row
+        assert row["message"].endswith(
+            "(asked once; no answer that could be read came back, so the empty answer stands)"
+        )
+        assert composer.degradations == []
+
+    def test_empty_only_after_another_question_was_never_asked_about(self) -> None:
+        llm = _Model({"flags": 7}, {"cli_flags": None})
+        _answer, composer = _author(llm, _isrs(_claim(FLAGS)))
+
+        assert len(llm.sent) == 2
+        (row,) = composer.validation_tally.unresolved
+        assert row["asked"] == "false" and "answered" not in row
+
+    def test_without_claims_of_its_subject_an_empty_object_is_what_it_was(self) -> None:
+        for model, sent in ((_Model, 2), (_StructuredModel, 1)):
+            llm = model({}, FLAG)
+            composer = ReportComposer(llm=llm, per_section_timeout=5)
+            with patch(
+                "malspark.reporting.composer.structured_output_supported_for_llm",
+                return_value=model is _StructuredModel,
+            ):
+                asyncio.run(composer._invoke([HumanMessage(content="x")], _CliFlagsOut))
+            assert len(llm.sent) == sent
 
     def test_a_section_with_an_answer_or_shown_no_claim_of_its_own_is_not_asked(self) -> None:
         llm = _Model(FLAG)
