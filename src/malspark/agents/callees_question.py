@@ -341,6 +341,12 @@ def _int_of(value: Any) -> int | None:
     return _hex(value)
 
 
+def _rows_at(data: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    """The readable rows an answer lists under ``key``; none where it holds no list."""
+    rows = data.get(key)
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+
+
 def _stated_starts(entries: Iterable[Any], bases: Sequence[int]) -> list[int]:
     """The starts the run's answers state: entry point, exports, thread starts, entry rows."""
     starts: dict[int, None] = {}
@@ -354,18 +360,16 @@ def _stated_starts(entries: Iterable[Any], bases: Sequence[int]) -> list[int]:
             point = _int_of(data.get("entry_point"))
             if point is not None:
                 starts[one_spelling(point, bases)] = None
-            for row in data.get("export_rows") or []:
-                rva = _int_of(row.get("rva")) if isinstance(row, Mapping) else None
+            for row in _rows_at(data, "export_rows"):
+                rva = _int_of(row.get("rva"))
                 if rva is not None:
                     starts[one_spelling(rva, bases)] = None
         elif _map_kind(entry) == _INDEX_KIND:
-            for row in data.get("thread_starts") or []:
-                started = _hex(row.get("started")) if isinstance(row, Mapping) else None
+            for row in _rows_at(data, "thread_starts"):
+                started = _hex(row.get("started"))
                 if started is not None:
                     starts[one_spelling(started, bases)] = None
-            for row in data.get("rows") or []:
-                if not isinstance(row, Mapping):
-                    continue
+            for row in _rows_at(data, "rows"):
                 function = _hex(row.get("function")) or _hex(row.get("offset"))
                 if function is not None and (row.get("entry_point") or row.get("names")):
                     starts[one_spelling(function, bases)] = None
