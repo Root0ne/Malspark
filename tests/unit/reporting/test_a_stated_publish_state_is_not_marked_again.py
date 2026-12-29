@@ -373,7 +373,8 @@ class TestTheRenderer:
         text = MarkdownRenderer().render(_report(sentence, f"{ADDRESS} (no: a stored reason)"))
 
         line = next(line for line in text.splitlines() if "every minute" in line)
-        assert "not published by this run" in line and "not asked" in line
+        # The platform writes this mark itself; nobody is ever asked about it.
+        assert "not published by this run" in line and "not asked" not in line
 
 
 class _RawLLM:

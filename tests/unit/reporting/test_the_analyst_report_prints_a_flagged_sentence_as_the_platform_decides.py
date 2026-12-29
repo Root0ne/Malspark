@@ -118,6 +118,45 @@ def test_a_bracket_not_on_publication_stays_with_the_state_after_it() -> None:
 STATE = f"({UNPUBLISHED_STATE})"
 
 
+def test_a_paragraph_gives_a_value_the_state_once() -> None:
+    first, second = "It reaches 192.0.2.7 first.", "Then 192.0.2.7 and 192.0.2.8 answer."
+    third = "Last, 192.0.2.7 (a published indicator) closes."
+    report = _report(
+        command_and_control=TechnicalSubsection(
+            title="C2", body=f"{first} {second} {third}\n\n{first}"
+        )
+    )
+    report.flagged_statements = [
+        FlaggedStatement(sentence=sentence, code="report.unpublished_value", label="x")
+        for sentence in (first, second, third)
+    ]
+
+    c2 = _section(_analyst(report), "## 6. Command and control")
+
+    a, b = "192[.]0[.]2[.]7", "192[.]0[.]2[.]8"
+    # A bracket of the model's on publication gives way to the state all the same.
+    assert (
+        f"It reaches {a} {STATE} first. Then {a} and {b} {STATE} answer. Last, {a} {STATE} closes."
+    ) in c2
+    assert c2.count(f"It reaches {a} {STATE} first.") == 2
+
+
+def test_a_sentence_with_a_numeric_confidence_too_is_written_with_both() -> None:
+    sentence = "It reaches 192.0.2.7 with confidence 0.95."
+    report = _report(
+        command_and_control=TechnicalSubsection(title="C2", body=f"It beacons. {sentence}")
+    )
+    report.flagged_statements = [
+        FlaggedStatement(sentence=sentence, code=code, label="x")
+        for code in ("report.unpublished_value", "report.numeric_confidence")
+    ]
+
+    c2 = _section(_analyst(report), "## 6. Command and control")
+
+    assert f"It beacons. It reaches 192[.]0[.]2[.]7 {STATE} with high confidence." in c2
+    assert "left out" not in c2
+
+
 # Each value is placed as a whole token, in any case, after its enclosing token.
 @pytest.mark.parametrize(
     ("sentence", "printed"),

@@ -2546,7 +2546,7 @@ class ClaimInForceRow(BaseModel):
 
 
 class FlaggedStatement(BaseModel):
-    """A sentence of the report model's that a check asked about and that survived the retry.
+    """A sentence of the report model's that a check flagged and that stands as written.
 
     The sentence as the model wrote it, the finding's code, and what the check
     found in a few words (``credential theft``, ``T1003``). The renderers mark
@@ -2559,7 +2559,9 @@ class FlaggedStatement(BaseModel):
     code: str
     label: str = ""
     # False where the answer came by a path with no turn to ask on (structured
-    # output): the mark then says the model was not asked.
+    # output): the mark then says the model was not asked. False too for a finding no
+    # writer is ever asked about (``validation.RECORDED_ONLY_CODES``), whose mark says
+    # only what the platform found.
     asked: bool = True
     # A sentence the agreement round left out of the analyst report, a state of its own: the
     # places of that report it is left out of (``section_agreement.passages_of``), each that

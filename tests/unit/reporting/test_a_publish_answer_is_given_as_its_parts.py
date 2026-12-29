@@ -636,7 +636,7 @@ class TestTheStateReaders:
     def _answers(self, kind: str, value: str) -> str:
         return self.LONG if value == "45.77.10.20" else ""
 
-    def test_the_writer_is_told_every_refusing_part_whole(self) -> None:
+    def test_the_finding_tells_every_refusing_part_whole_and_the_mark_names_the_table(self) -> None:
         (found,) = unpublished_value_violations(
             {"body": "It connects to 45.77.10.20 on port 443."}, self._answers
         )
@@ -645,7 +645,7 @@ class TestTheStateReaders:
         assert len(state) > FINDING_VALUE_LIMIT
         assert f"({state})" in found.message
         assert "(lists it" not in found.message
-        assert found.labels == (f"45.77.10.20 ({state})",)
+        assert found.labels == ("45.77.10.20 (reason in the indicator table)",)
 
     def test_a_stored_answer_is_told_its_first_clause_bounded_as_before(self) -> None:
         stored = str(self.LONG)
@@ -911,7 +911,7 @@ class TestTheMarks:
 
         assert sentence == self.SENTENCE
         label = f"8[.]8[.]8[.]8 (no: {S.PUBLIC_RESOLVER})"
-        assert mark == f"**[not published by this run: {label}; not asked]**"
+        assert mark == f"**[not published by this run: {label}]**"
         assert "procid" not in mark
 
     def test_the_label_is_composed_as_validation_composes_the_stored_label(
@@ -930,14 +930,14 @@ class TestTheMarks:
             mark == f"**[not published by this run: {markdown._defanged_text(found.labels[0])}]**"
         )
 
-    def test_asked_stays_the_stored_fact(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_the_mark_says_nothing_of_asking(self, monkeypatch: pytest.MonkeyPatch) -> None:
         answer = S.public_resolver_reason(FACT)
 
         for asked in (True, False):
             ((_sentence, mark),) = self._context(
                 monkeypatch, answer, self._mark(asked=asked)
             ).flagged
-            assert mark.endswith("; not asked]**") is not asked
+            assert "not asked" not in mark
 
     def test_a_sentence_whose_state_the_render_s_table_agrees_with_is_not_marked(
         self, monkeypatch: pytest.MonkeyPatch

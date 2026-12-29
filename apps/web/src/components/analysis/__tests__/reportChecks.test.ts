@@ -140,7 +140,7 @@ describe("a sentence the agreement round left out (T-613)", () => {
     );
     expect(headings).toEqual([
       "What the report&#x27;s checks recorded",
-      "Flagged statements, asked about and left standing",
+      "Flagged statements, left standing",
       "Left out of the analyst report",
     ]);
   });

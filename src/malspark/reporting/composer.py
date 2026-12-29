@@ -91,7 +91,6 @@ from malspark.pipeline.validation import (
     PROCESS_WORDS_CODE,
     PROSE_SHAPE_CODE,
     SECTION_CUT_CODE,
-    UNPUBLISHED_VALUE_CODE,
     VALUE_NOT_CARRIED_CODE,
     CapabilityGrounding,
     ComparedValues,
@@ -1436,13 +1435,12 @@ def _quoted_part(part: str, whole: str) -> str:
 # loop gives an answer that breaks its schema.
 SECTION_ATTEMPTS = 2
 # The findings a parsed structured answer is asked once about, its raw answer
-# standing for the validation loop's first: a value it does not publish, and
-# the analyst report's style, shape and channel findings, and an answer that is
+# standing for the validation loop's first: the analyst report's style, shape and
+# channel findings, a value the text leaves out, a denial without a reading, and an answer that is
 # empty beside claims of the section's subject. Every other finding on that path
 # is only checked and recorded.
 ASKED_ON_A_PARSED_ANSWER: frozenset[str] = frozenset(
     {
-        UNPUBLISHED_VALUE_CODE,
         NUMERIC_CONFIDENCE_CODE,
         PROCESS_WORDS_CODE,
         PROSE_SHAPE_CODE,
@@ -3144,14 +3142,14 @@ class ReportComposer:
         validators = [*(validators or []), lambda p: _empty_beside(p, schema, subject)]
         # The structured attempt's answer when it carries no object the schema
         # reads but does carry text or a tool call's arguments (or a parsed one
-        # with an unpublished-value finding, ``parsed_kept``): the model was
+        # with a finding of ``ASKED_ON_A_PARSED_ANSWER``, ``parsed_kept``): the model was
         # asked for the object in the prompt as well, so that answer is the
         # validation loop's first answer and the section is not asked again.
         # ``structured`` then sends the loop's retry, so the retry's request
         # is the kept answer's own plus its new turns.
         kept: Any = None
         # Whether ``kept`` is an answer the schema parsed and that was kept only
-        # to be asked about an unpublished value: the retry may not replace it
+        # to be asked about such a finding: the retry may not replace it
         # with something worse.
         parsed_kept = False
         structured: Any = None
@@ -3212,8 +3210,8 @@ class ReportComposer:
                 result = read.parsed
             if isinstance(result, schema):
                 # ``with_structured_output`` owns the conversation, so a
-                # finding is asked on this path only as the one question the
-                # report asks once (``report.unpublished_value``): the raw
+                # finding is asked on this path only as one of the questions the
+                # report asks once (``ASKED_ON_A_PARSED_ANSWER``): the raw
                 # answer then stands for the validation loop's first answer
                 # below and its retry turn is sent. Every other finding is
                 # only checked: a section that over-claims is no better for

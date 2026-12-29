@@ -9762,8 +9762,10 @@ STATED_VALUE_INSIDE_A_TOKEN_CODE = "report.value_inside_a_longer_token"
 # its evidence.
 ID_NOT_IN_CITED_ENTRY_CODE = "report.id_not_in_cited_entry"
 # Technical prose naming a network value this run does not publish without
-# that value's publish state (``unpublished_value_violations``). Asked once; a
-# sentence kept after it is marked where it stands with the state.
+# that value's publish state (``unpublished_value_violations``). The platform
+# computes the state, so it writes the mark itself: the sentence is recorded and
+# marked where it stands, and no writer is asked to copy the state
+# (``RECORDED_ONLY_CODES``).
 UNPUBLISHED_VALUE_CODE = "report.unpublished_value"
 TECHNIQUE_NAME_CODE = "report.technique_name"
 # A report sentence that says a routine was not read (or its decompile not
@@ -9816,8 +9818,12 @@ ASKED_BY_VALUE: frozenset[str] = frozenset(
     }
 )
 # The findings no producer is ever asked about (``_askable``): recorded as not
-# asked, and no sentence or row of the report is marked for one.
-RECORDED_ONLY_CODES: frozenset[str] = frozenset({STATED_VALUE_INSIDE_A_TOKEN_CODE})
+# asked, neither alone nor beside a finding that opens a turn. A sentence or row
+# of the report is marked for one only where its code is ``MARKED_IN_PLACE``
+# too: a value the run does not publish, whose mark the platform writes.
+RECORDED_ONLY_CODES: frozenset[str] = frozenset(
+    {STATED_VALUE_INSIDE_A_TOKEN_CODE, UNPUBLISHED_VALUE_CODE}
+)
 
 
 def raised_only_in_retry(violation: Violation, shown: Sequence[Violation]) -> bool:
@@ -10942,18 +10948,50 @@ def _unstated_values(
     return out
 
 
+# The longest state a mark in running text prints whole. A longer one is the
+# answer of the value's own row, which the indicator table prints whole; the mark
+# says so.
+MARKED_STATE_CHARS = 100
+STATE_IN_THE_TABLE = "reason in the indicator table"
+
+
+def _names_no_other_host(kind: str, value: str) -> bool:
+    """Whether ``value`` is an address of the machine it is written on (loopback or
+    unspecified, ``127.0.0.1``, ``0.0.0.0``, ``::1``): no indicator to publish."""
+    if kind == "domain":
+        return False
+    try:
+        address = ipaddress.ip_address(value.strip().strip("[]"))
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def unstated_in_prose(found: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The values of :func:`_unstated_values` a sentence of prose is marked for: all but an
+    address of the machine itself no row of the table holds (:func:`_names_no_other_host`)."""
+    return [
+        (kind, value, state)
+        for kind, value, state in found
+        if not (NO_TABLE_ROW in state and _names_no_other_host(kind, value))
+    ]
+
+
 def unpublished_value_label(found: Iterable[tuple[str, str, str]]) -> str:
     """The label of a sentence's mark: each state once, with the values it refuses.
 
     ``found`` is :func:`_unstated_values` of the sentence. The values are as
-    written: the renderer escapes and defangs the label. The mark recorded
-    for a sentence and the one a render labels from its own table are both
-    written here (``renderers.markdown._Context``).
+    written: the renderer escapes and defangs the label. A state longer than
+    :data:`MARKED_STATE_CHARS` is not repeated in the text: the label says the
+    indicator table prints it. The mark recorded for a sentence and the one a
+    render labels from its own table are both written here
+    (``renderers.markdown._Context``).
     """
     by_state: dict[str, list[str]] = {}
     for _kind, value, state in found:
-        if value not in by_state.setdefault(state, []):
-            by_state[state].append(value)
+        said = state if len(state) <= MARKED_STATE_CHARS else STATE_IN_THE_TABLE
+        if value not in by_state.setdefault(said, []):
+            by_state[said].append(value)
     return "; ".join(f"{', '.join(values)} ({state})" for state, values in by_state.items())
 
 
@@ -10972,13 +11010,15 @@ def unpublished_value_violations(
     value no row holds (``narrative_agent.published_answers``). The section's
     prose (:func:`_prose_of_a_section`) is read sentence by sentence; a value
     the table does not answer ``yes`` for, with no ``no: <reason>`` between it
-    and the next value its sentence names, is listed. One question per
+    and the next value its sentence names, is listed. One finding per
     section names each value with its state — every test that refused it,
     each whole (``publish_parts.answer_state``) — and the sentences that name it, numbered in the
     section's order. A reference host no row holds is a place to read, not an
-    indicator, and raises nothing. Nothing is removed: what the model answers
-    stands, and each sentence it keeps is marked where it stands with its own
-    values' states (``labels``, ``MARKED_IN_PLACE``).
+    indicator, and raises nothing; neither does an address of the machine
+    itself (:func:`unstated_in_prose`). Nobody is asked: the platform knows the
+    state, so the text stands as written, and each sentence is marked where it
+    stands with its own values' states (``labels``, ``MARKED_IN_PLACE``,
+    ``RECORDED_ONLY_CODES``).
     """
 
     from malspark.reporting.publish_parts import told
@@ -10987,7 +11027,7 @@ def unpublished_value_violations(
     named: dict[tuple[str, str], list[int]] = {}
     quoted: list[str] = []
     labels: list[str] = []
-    # Each sentence by its number, to name it by its start in the question.
+    # Each sentence by its number, to name it by its start in the finding.
     written_as: dict[int, str] = {}
     number = 0
     stated_at: list[Span] = []
@@ -10998,7 +11038,7 @@ def unpublished_value_violations(
                 continue
             number += 1
             written_as[number] = written
-            found = _unstated_values(written, answers)
+            found = unstated_in_prose(_unstated_values(written, answers))
             if not found:
                 continue
             for _kind, value, state in found:
@@ -11028,11 +11068,10 @@ def unpublished_value_violations(
             code=UNPUBLISHED_VALUE_CODE,
             message=(
                 f"the text names values this run does not publish, without their state: "
-                f"{said}. A value this run does not publish is written only with its publish "
-                "state beside it. Write the state beside each value, or write the text "
-                "without the value."
+                f"{said}. Each sentence is marked where it stands."
             ),
             path="unpublished values",
+            asked=False,
             quoted=tuple(quoted),
             labels=tuple(labels),
             about=tuple(stated_at),

@@ -63,6 +63,7 @@ const RECORDED_NOT_LISTED: ReadonlySet<string> = new Set([
  */
 const RECORDED_ONLY: ReadonlySet<string> = new Set([
   "report.value_inside_a_longer_token",
+  "report.unpublished_value",
 ]);
 
 export interface ValidationRow {

@@ -27,7 +27,7 @@ prose are printed as written, defanged, with only the citations moved.
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -75,6 +75,7 @@ from malspark.reporting.renderers.markdown import (
     _EV_RE,
     _NETWORK_KINDS,
     _NOTE_LIMIT,
+    _PARAGRAPH_BREAK_RE,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
     EXTRACTED_NOTE,
@@ -1292,13 +1293,17 @@ def _token_end(sentence: str, end: int) -> int:
     return stop
 
 
-def _with_unpublished_state(sentence: str, values: Iterable[str]) -> str | None:
+def _with_unpublished_state(
+    sentence: str, values: Iterable[str], said: frozenset[str] = frozenset()
+) -> str | None:
     """``sentence`` with the platform's state written after the first place each value
     stands as a whole token (:func:`_whole_value`) that no earlier value's place
     overlaps, or else as a URL's or a path's host (:func:`_url_host`), at the end of
     its token and past a code span or a quotation it stands in: a bracket right after
     it that speaks of publication is replaced, any other is kept with the state after
-    it. Deterministic: the words are fixed, whatever the model wrote. ``None`` where a
+    it. A value of ``said``, whose state its paragraph has given already, gets none
+    again; a bracket of the model's on publication is replaced all the same.
+    Deterministic: the words are fixed, whatever the model wrote. ``None`` where a
     value stands nowhere: the sentence is then left out."""
     edits: list[tuple[int, int, str]] = []
     claimed: list[tuple[int, int]] = []
@@ -1330,9 +1335,10 @@ def _with_unpublished_state(sentence: str, values: Iterable[str]) -> str | None:
             end = close
         else:
             claimed.append((begin, end))
-        edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
-    for begin, stop, said in sorted(edits, reverse=True):
-        sentence = sentence[:begin] + said + sentence[stop:]
+        if value not in said:
+            edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
+    for begin, stop, put in sorted(edits, reverse=True):
+        sentence = sentence[:begin] + put + sentence[stop:]
     return sentence
 
 
@@ -1416,9 +1422,11 @@ class _Analyst:
         prints no mark. A sentence flagged only for a value the run does not
         publish stands with the platform's fixed state after each such value,
         in place of any bracket of the model's on publication, and is left out
-        where such a value stands nowhere as a whole token; one flagged only
+        where such a value stands nowhere as a whole token; the state is written
+        once a value and paragraph, at the first of its sentences. One flagged
         for a confidence written as
-        a number stands with the confidence in words; any other is left out,
+        a number stands with the confidence in words, and one flagged for both
+        with both; any other is left out,
         with the spaces ``left_out_span`` takes, and counted where ``count``.
         A sentence is found as written and with its citations taken out, as
         a procedure's first sentence is printed, wherever it stands
@@ -1428,6 +1436,7 @@ class _Analyst:
         One pass over the flagged sentences, the longest first.
         """
         edits: list[tuple[int, int, str | None]] = []
+        stated: dict[int, tuple[str, list[str]]] = {}
         for sentence, _mark in self.ctx.flagged:
             if not sentence:
                 continue
@@ -1440,6 +1449,9 @@ class _Analyst:
                     if rewrite is None and not _stands_whole(text, start, end):
                         continue
                     edits.append((start, end, rewrite))
+                    if rewrite is not None and UNPUBLISHED_VALUE_CODE in codes:
+                        stated[start] = (form, codes)
+        edits = self._stated_once(text, edits, stated)
         for start, end, rewrite in sorted(edits, reverse=True):
             if rewrite is None:
                 start, end = left_out_span(text, start, end)
@@ -1449,22 +1461,51 @@ class _Analyst:
             text = text[:start] + rewrite + text[end:]
         return text
 
-    def _flag_rewrite(self, sentence: str, codes: list[str]) -> str | None:
+    def _stated_once(
+        self,
+        text: str,
+        edits: list[tuple[int, int, str | None]],
+        stated: dict[int, tuple[str, list[str]]],
+    ) -> list[tuple[int, int, str | None]]:
+        """``edits`` with each unpublished value's state written once a paragraph of
+        ``text``: ``stated`` gives the sentence and codes of each edit that writes one, by
+        where it starts."""
+        if len(stated) < 2:
+            return edits
+        breaks = [found.start() for found in _PARAGRAPH_BREAK_RE.finditer(text)]
+        out: list[tuple[int, int, str | None]] = []
+        paragraph, said = -1, frozenset[str]()
+        for start, end, rewrite in sorted(edits, key=lambda edit: edit[0]):
+            if start in stated:
+                if (here := bisect_left(breaks, end)) != paragraph:
+                    paragraph, said = here, frozenset()
+                form, codes = stated[start]
+                rewrite = self._flag_rewrite(form, codes, said)
+                said |= {value for _kind, value, _state in self.ctx._read_again(form) or []}
+            out.append((start, end, rewrite))
+        return out
+
+    def _flag_rewrite(
+        self, sentence: str, codes: list[str], said: frozenset[str] = frozenset()
+    ) -> str | None:
         """What the analyst report prints for one flagged sentence, or ``None`` to leave
         it out (:meth:`_unflagged`): a value the run does not publish given the
-        platform's own state, a confidence written as a number worded."""
-        if codes == [UNPUBLISHED_VALUE_CODE]:
+        platform's own state, but one ``said`` in its paragraph already, and a confidence
+        written as a number worded."""
+        if not codes or not {*codes} <= {UNPUBLISHED_VALUE_CODE, NUMERIC_CONFIDENCE_CODE}:
+            return None
+        if NUMERIC_CONFIDENCE_CODE in codes:
+            sentence = _worded_confidence(sentence)
+        if UNPUBLISHED_VALUE_CODE in codes:
             # The sentence stands with the platform's own state after each value
             # the run does not publish, in place of what the model wrote of it;
             # the mark, with the table's reason, is the bundle's.
-            try:
-                unstated = self.ctx._unstated(sentence)
-            except Exception:  # noqa: BLE001 — a sentence not read is left out
+            unstated = self.ctx._read_again(sentence)
+            if unstated is None:
+                # A sentence not read is left out.
                 return None
-            return _with_unpublished_state(sentence, (value for _kind, value, _ in unstated))
-        if codes == [NUMERIC_CONFIDENCE_CODE]:
-            return _worded_confidence(sentence)
-        return None
+            return _with_unpublished_state(sentence, (value for _kind, value, _ in unstated), said)
+        return sentence
 
     def _as_said(
         self,

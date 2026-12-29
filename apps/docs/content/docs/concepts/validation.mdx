@@ -52,6 +52,12 @@ describes. The check matches terms and does not read the sentence, so its
 finding is a question to the analyst and no doubt about the technique: it is
 recorded and counted, and no reader is given it as an unresolved finding.
 
+Two findings are never sent, alone or beside others, because the run knows the
+answer itself: a value the run does not publish, named in the report's prose
+without that state (`report.unpublished_value`), and a value that stands in its
+entry inside a longer run of text (`report.value_inside_a_longer_token`). They
+are recorded, and the report marks the first where it stands.
+
 The agent answers in its next turn. If the problem is gone, nothing more
 happens. If it is still there, the finding stays on the record as
 **unresolved**. A later turn never silently replaces the agent's answer with a
