@@ -453,7 +453,11 @@ address and the listing does not show, and says it once while it stands in the
 conversation: after answers were cleared it may be said again. An address that
 holds a text's pointer and length is said as that, with where the text stands.
 Where the index states the program's own code, at most eight functions outside it
-are named beside one listing, those of the smallest package first. It holds at
+are named beside one listing, those of the smallest package first. A function the
+listing's code calls that is none of the program's own is said with at most two texts
+its own code refers to, 80 characters of each, as "that function's texts", and goes
+before one that has a name alone: a text of several words first, then the one the
+fewest functions refer to. A format, a number or an alphabet is no such text. It holds at
 most 4,000 characters, 1,000 where the conversation has less room, and 200 of a
 text; what does not fit is counted, with the tool that serves it. It is no part of the entry.
 The lists stand first, whole and in the order of their calls: a decompiler writes
