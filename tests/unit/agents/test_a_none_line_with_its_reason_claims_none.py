@@ -37,12 +37,25 @@ REASONED = (
     "NONE — T1055 and T1106 are not claimed here",
     "NONE (an absence, T1562 not shown). T1562.001 is not asserted.",
     "T1070.004 is not asserted here",
+    # Asserted on another claim, not on this one.
+    "NONE (T1134 is asserted in claim 6, not here)",
+    "NONE (T1055 is already claimed)",
+    "NONE (T1055 is claimed below)",
+    "NONE (T1055 and T1106 are not claimed)",
+    "NONE (T1055 isn't shown)",
 )
 
 ASKED = (
     "NONE (T1568 likely)",
     "NONE (T1497 is not asserted; T1027 may apply)",
     "NONE (T1041 would apply if the upload were shown)",
+    "NONE (T1055 is not asserted; T1106 is asserted)",
+    "NONE (T1055 is asserted and T1106 is not)",
+    "NONE (T1497 is rejected: T1055 fits better)",
+    "NONE (correction: T1055 is asserted)",
+    "NONE (the technique is T1055)",
+    "NONE (only T1055 is supported)",
+    "NONE (T1055 is not only claimed)",
     "NONE (T1027)",
     "NONE (T1027, T1140)",
     "none (At job)",

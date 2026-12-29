@@ -2668,6 +2668,21 @@ _REASON_DOUBTS_RE = re.compile(
     re.IGNORECASE,
 )
 _REASON_DENIES_RE = re.compile(r"\b(?:not|no|never|nor|neither|without|cannot)\b", re.IGNORECASE)
+# What says of the id beside it that it holds, and what takes that back or says that it
+# holds somewhere else than on this claim.
+_REASON_AFFIRMS_RE = re.compile(
+    r"\b(?:asserted|claimed|shown|supported|confirmed|proven|established|demonstrated|fits?"
+    r"|appl(?:y|ies)|holds|correct)\b|\btechniques?\s++(?:is|are)\b",
+    re.IGNORECASE,
+)
+_REASON_TAKES_BACK_RE = re.compile(
+    r"\b(?:(?:not|never)\b(?!\s++(?:only|just|merely)\b)|(?:no|none|nothing|nor|neither|without"
+    r"|cannot|unsupported|negated|withdrawn|refuted|rejected|lacks?|lacking|too)\b"
+    r"|(?:already|elsewhere|above|below|earlier|separately)\b|claims?\s*+#?\d|A\d++\b"
+    r"|(?:other|another|own)\s++claims?\b)|n['’]t\b",
+    re.IGNORECASE,
+)
+_REASON_AND_RE = re.compile(r"\sand\s", re.IGNORECASE)
 _ID_LIST = rf"{ID_BODY}(?:\s*+(?:,|/|and|nor|or)\s*+{ID_BODY})*+"
 # A clause that says of the ids it opens with that they are not asserted.
 _IDS_DENIED_RE = re.compile(
@@ -2703,17 +2718,29 @@ def _bracketed_and_beside(text: str) -> tuple[list[str], str]:
     return held, " ".join(beside)
 
 
+def _affirms_an_id(clause: str) -> bool:
+    """Whether a part of ``clause`` says of an id it names that it holds ("T1106 is
+    asserted", "the technique is T1055"), and neither takes that back nor names another
+    claim it holds on ("T1134 is asserted in claim 6")."""
+    return any(
+        _ANY_TECHNIQUE_ID_RE.search(part) is not None
+        and _REASON_AFFIRMS_RE.search(part) is not None
+        and _REASON_TAKES_BACK_RE.search(part) is None
+        for part in _REASON_AND_RE.split(clause)
+    )
+
+
 def _reason_sets_aside(reason: str) -> bool:
     """Whether what stands in a bracket after "none" is a reason for claiming none.
 
     It is, unless a clause of it names a technique and leaves open whether that
-    applies ("T1568 likely"), or it names techniques and says nothing of them
-    ("T1027", "At job")."""
+    applies ("T1568 likely") or says that it does, on this claim (:func:`_affirms_an_id`),
+    or it names techniques and says nothing of them ("T1027", "At job")."""
     named = False
     for clause in _REASON_CLAUSE_END_RE.split(reason):
         if _ANY_TECHNIQUE_ID_RE.search(clause) or _names_a_technique(clause):
             named = True
-            if _REASON_DOUBTS_RE.search(clause):
+            if _REASON_DOUBTS_RE.search(clause) or _affirms_an_id(clause):
                 return False
     if not named:
         return True
