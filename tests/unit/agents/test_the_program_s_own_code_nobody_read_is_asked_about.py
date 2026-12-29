@@ -27,6 +27,7 @@ from malspark.agents.callees_question import (
     FROM_OWN_CODE,
     HEADS_FOR_IDLE,
     HEADS_KEPT,
+    INDEX_IN_PART,
     NOT_RUN_NO_CALLS,
     UNREAD_CALLEES_CODE,
     CalleesFound,
@@ -354,6 +355,30 @@ class TestTheQuestion:
             "nothing. This is asked once."
         )
         assert SECRET not in question.message
+
+    @pytest.mark.parametrize(
+        ("source", "held"),
+        [
+            (FROM_OWN_CODE, {}),
+            (FROM_INDEX, {"own": {}, "direct": {BIG: 20}}),
+            (FROM_INDEX, {"own": {}, "direct": {}, "calls": {BIG: [WIDE]}}),
+            (FROM_CALLS, {"own": {}, "calls": {MAIN: [WIDE]}}),
+        ],
+        ids=["the program's own", "the index's rows", "heads alone", "calls"],
+    )
+    def test_every_form_of_it_says_when_the_index_is_kept_in_part(
+        self, source: str, held: dict[str, Any]
+    ) -> None:
+        def asked(**more: Any) -> str:
+            found = _found(_decompile("ev_0003", MAIN), pack=_index(**held, **more))
+            assert found.source == source
+            question = unread_callees_violation(found)
+            assert question is not None
+            return question.message
+
+        part = asked(left_out={"rows": 7})
+        assert part.count(INDEX_IN_PART) == 1
+        assert part.replace(INDEX_IN_PART, "") == asked()
 
     @pytest.mark.parametrize("count", [1, CALLEES_SHOWN, 40, 300])
     def test_it_is_no_longer_than_the_question_about_calls(self, count: int) -> None:

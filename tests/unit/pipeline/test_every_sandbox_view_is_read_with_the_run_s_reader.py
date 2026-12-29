@@ -116,6 +116,7 @@ READER_TAKERS: dict[str, tuple[int | None, str]] = {
     "started_positions": (1, "normalised_by"),
     "address_flow_facts": (None, "normalised_by"),
     "pack_block": (None, "normalised_by"),
+    "pack_block_and_index_chars": (None, "normalised_by"),
     "pack_row_heads": (None, "normalised_by"),
 }
 

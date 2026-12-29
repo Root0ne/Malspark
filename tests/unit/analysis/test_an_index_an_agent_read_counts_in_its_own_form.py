@@ -130,8 +130,8 @@ class TestWhatTheWriterIsTold:
         text, printed = _said([_dropped(), _entry(31, _table(ROWS))])
         assert (
             "the function index (ev_0031) lists no call to it; it was read whole by reader, as a "
-            "table (3 routines); it counts a routine's strings without their texts; sources it "
-            "did not include: rule_source; no routine was read from ev_0024: its answer was "
+            "table (3 routines); a routine's line counts its strings without their texts; sources "
+            "it did not include: rule_source; no routine was read from ev_0024: its answer was "
             "dropped (evidence byte budget)" in text
         )
         assert printed == "the function index lists no call to OtherThing"
@@ -230,7 +230,7 @@ class TestWhatTheWriterIsTold:
     def test_strings_a_line_only_counts_are_never_said_absent(self) -> None:
         listed = LedgerEntry(id="ev_0040", tool="x")
         for entries, expected in (
-            ([_entry(31, _table(ROWS))], "counts that routine's strings and does not write them"),
+            ([_entry(31, _table(ROWS))], "counts its strings and does not write them"),
             (
                 [_entry(31, _one(ROWS[2]))],
                 "no row of that routine was read from the function index (ev_0031), so whether it "
@@ -294,7 +294,7 @@ class TestACallAnyAnswerListsIsListed:
     def test_strings_a_second_answer_counts_are_counted(self) -> None:
         bare_of_texts = [_row(0x1000, calls=(CALLED,)), *ROWS[1:]]
         entries = [_entry(31, _table(bare_of_texts)), _entry(32, _table(ROWS), "second")]
-        assert "(ev_0032) counts that routine's strings" in _text_at(entries, 0x1000).text
+        assert "(ev_0032) counts its strings" in _text_at(entries, 0x1000).text
 
     @pytest.mark.parametrize("last", ["the pack's", "an agent's"])
     def test_whole_rows_in_the_pack_s_form_deny_no_call_another_answer_lists(
@@ -763,7 +763,9 @@ class TestTheOtherReaders:
         seen: list[int] = []
         monkeypatch.setattr(nodes, "upstream_chars", lambda *_a, **_k: bound)
         monkeypatch.setattr(
-            nodes, "pack_block", lambda _entries, chars, **_: seen.append(chars) or "PACK"
+            nodes,
+            "pack_block_and_index_chars",
+            lambda _entries, chars, **_: (seen.append(chars) or "PACK", 0),
         )
         container = ServiceContainer(Settings(_env_file=None), mock=True)
         state: Any = self._state(_entry(31, _table(ROWS)))

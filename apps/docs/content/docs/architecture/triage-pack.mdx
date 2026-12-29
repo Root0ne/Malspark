@@ -370,9 +370,9 @@ artefacts, where the functions come from, which sources are missing and why,
 and that each address is the image base plus the offset the other lines state,
 the form a disassembler takes. One row per function follows, ranked by the
 number of its own distinct artefacts, ties by address: `- 0x401000: calls
-"CreateFileW" (ev_0030); refers to 5 decoded strings (ev_0015); capa: …
-(ev_0011); called by 1, calls 3 functions; 1 callee holds 2 artefacts of their
-own, counted per callee`. Every name a row takes from the sample (an import, a
+"CreateFileW"; 5 decoded strings (ev_0015): "…", …; capa: … (ev_0011); called
+by 1, calls 3 (1 of them holds 2 artefacts)`. What a row cites no entry for is
+the index's own, which the head says once. Every name a row takes from the sample (an import, a
 resolved name, an export) is quoted and escaped as the pack writes every
 recovered string, so it reads as data. The same holds wherever a value the
 sample or its submitter wrote reaches a model as free text: the submitted name
@@ -405,20 +405,59 @@ the longest prefix that fits with the fence lines and the escapes inside that
 prefix, never reserving the escapes of the part it drops, and the judge's
 evidence room keeps back the escapes a JSON excerpt cut to text then holds.
 The ledger keeps every answer byte for byte, and only what the prompt
-shows is quoted or fenced. A string a function refers to is
-counted, never shown. A row states what and where and names no behaviour.
-When not every row fits, each row in rank order that fits what is left is
-shown, a row that does not is counted and the next is tried, and a last line
-counts the rows left out, names the entry, which holds every row, and says that
-the analysis server's `function_index` tool serves the index whole or by
-address. With no room for even the head, the index is not shown and the run
+shows is quoted or fenced. A row states what and where and names no behaviour.
+
+The index's lines in the pack (`pipeline.index_lines`) begin with the
+functions of the program's own code, where the file's own function table states
+them (`own_functions`): those holding artefacts first, by how many, then by
+address. Such a line gives the function's name, its size, the imports it calls,
+the texts it refers to (quoted and escaped, at most 160 characters each, and a
+table of texts as how many it holds, where, and its texts at most 60 characters
+each), the rules matched in it and its callers and callees counted, in at most
+about 1,500 characters. The program's own functions with no artefact follow on
+one line, by address and size. One more line names functions that hold no
+artefact, call others and that no call the index knows reaches
+(`program_map.heads`), the ones most code is reached through first: how many each
+calls, how many functions are reached only through it and where its address is
+taken. It names five at most and counts the rest, leaves out where the pack says
+the code starts, and stands for every file; where the file states the program's
+own functions it names only those. An index kept in part has no such line, since
+it lacks calls. Every other function's row comes after them,
+with at most five of its texts, 80 characters each. A text the code refers to
+is read from the file, not from a run, and the head says so. Every cut says how
+much it left out; a function's line that was cut says that the analysis
+server's `function_index` tool gives the function whole.
+
+The index has a room of its own, so it takes none from the pack's other lines:
+they read as they would with no index. Where the file states the program's own
+functions, the head and those functions have as much as the pack's whole room
+again, so they stand in a pack of any size that holds the head, and the other
+rows take what the pack's lines leave. Where it states none, the head and the
+rows take what the pack's lines leave plus a quarter of the room. When not every row fits, each row in
+that order that fits what is left is shown, a row that does not is counted and
+the next is tried, and a last line counts the rows left out, names the entry
+and says that the tool serves the index whole or by address. With no room for
+even the head, the index is not shown and the run
 summary's pack record names it with "no pack room"; it is not counted in the
 "N more pack entries" line, whose growth would be room the other lines did not
 leave. The run-state block carries one line saying the index exists, which
-entry holds it, how many rows it has, and that the analysis server's
-`function_index` tool serves it whole or by address. A count is stated only
-from a readable answer: an entry whose output the evidence byte budget dropped,
-or with no readable rows, says `no:` and why instead.
+entry holds it, how many rows it has, how many functions are the program's own,
+and that the analysis server's `function_index` tool serves it whole or by
+address. A count is stated only from a readable answer: an entry whose output
+the evidence byte budget dropped, or with no readable rows, says `no:` and why
+instead.
+
+In the ledger too the index is counted apart: it may take twice
+`reporting.evidence_budget_bytes` by itself, by its kind, whichever tool
+answered it, and takes no byte of the pack's other answers. Its rows are kept
+without their empty parts, which reads the same. An index larger than that is
+kept in part (`tools.index_answer`; a structure a server returned beside a prose
+text shares the room with that text): its counts and sentences, the program's
+own functions, then the rows in rank order, then the calls and names it states
+beside the rows. `left_out` counts what was left out by its field,
+`left_out_note` says why and where it is, and the job's store keeps the whole
+answer as it keeps any answer the budget cuts. The question about unread
+functions says so too, since a cut index lacks callers and calls.
 
 An index an agent read itself counts beside the pack's. Any server whose tool
 declares the kind `function_index` may answer it as a table of text lines or
@@ -524,7 +563,8 @@ no address it answers the whole table in the pack's row form. An address is
 hexadecimal, with or without `0x` (the pack prints hex, so a bare number is
 never decimal); a value at or above the image base is tried first as a virtual
 address, then as an offset. The answer is the row of the function that starts
-at the address or holds it, with its callers and callees and, where the code
+at the address or holds it, with its callers and callees, the texts it refers to
+(`plain_strings`, `decoded_strings`, `text_tables`) and, where the code
 shows one, its thread starts and addresses taken, and `address_read`
 says which reading answered and whether the address is the start or inside;
 an address no function starts at or holds, or text that is not an address, is

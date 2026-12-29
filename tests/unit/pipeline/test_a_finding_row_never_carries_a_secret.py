@@ -501,10 +501,12 @@ CODE_OWNED_CALLS: frozenset[str] = (
             # row, its priority and its category each through the helper inside it,
             # and its place among the rows that share them in this module's words.
             "_recommendation_named",
-            # The callees question's two sentences on what no listing holds and on
-            # code no known call reaches: counts in that module's own words.
+            # The callees question's sentences on what no listing holds, on code no
+            # known call reaches and on an index kept in part: counts in that
+            # module's own words.
             "_not_listed_whole",
             "_heads_said",
+            "_in_part_said",
         }
     )
     | BUILTIN_ANSWERS

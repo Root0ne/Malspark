@@ -12,6 +12,7 @@ where the exact text is (R6). Offline.
 
 from __future__ import annotations
 
+import json
 import re
 from typing import Any
 
@@ -19,7 +20,13 @@ import pytest
 
 from malspark.analysis import sandbox_sections as ss
 from malspark.pipeline import detonations as dt
-from malspark.pipeline.triage_pack import LAUNCH_SHOWN_ESCAPED, pack_block, pack_entries
+from malspark.pipeline.triage_pack import (
+    INDEX_TOOL,
+    LAUNCH_SHOWN_ESCAPED,
+    pack_block,
+    pack_entries,
+    pack_unsaid,
+)
 from malspark.providers.detonation import DetonationRecord
 from malspark.schemas.evidence import LedgerEntry
 from tests.unit.pipeline.test_a_later_detonation_is_read_by_the_platform import (
@@ -160,3 +167,24 @@ def test_the_hint_is_inert_and_the_exact_text_is_in_the_read() -> None:
         if row["structured"].get("detonation") == "d4"
     }
     assert exact == {LAUNCHES["d4"]}
+
+
+def test_an_index_shown_beside_a_later_detonation_is_not_recorded_as_left_out() -> None:
+    _first, rows = _rows()
+    rows_held = [{"function": hex(0x401000 + 16 * n), "direct": 1} for n in range(30)]
+    index = {"image_base": "0x400000", "functions_known": 40, "total": 30, "rows": rows_held}
+    rows.append(
+        LedgerEntry(
+            id="ev_0900",
+            tool=INDEX_TOOL,
+            agent="pipeline",
+            source="pack",
+            output=json.dumps(index),
+            structured=index,
+        ).model_dump(mode="json")
+    )
+    entries = pack_entries(rows)
+    for bound in (900, 2_000, 4_000):
+        shown = "[ev_0900] function index" in pack_block(entries, bound)
+        assert ("ev_0900" in [entry.id for entry in pack_unsaid(entries, bound)]) != shown, bound
+    assert shown

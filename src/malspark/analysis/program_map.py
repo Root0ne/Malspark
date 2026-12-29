@@ -61,13 +61,16 @@ from malspark.core.declared_reading import kind_of
 __all__ = [
     "INDEX_KIND",
     "NO_INDEX",
+    "ROW_TEXT_KEYS",
     "CodeHead",
     "ProgramFunction",
     "ProgramMap",
     "ProgramText",
     "TextTable",
+    "answer_map",
     "program_map",
     "reached_only_through",
+    "row_texts",
     "stated_calls",
 ]
 
@@ -77,6 +80,10 @@ INDEX_KIND = "function_index"
 NO_INDEX = "the run holds no function index of the file"
 INDEX_FAILED = "[{entry}] the function index failed"
 INDEX_NOT_KEPT = "[{entry}] the function index's answer is not kept"
+
+_TABLES = "text_tables"
+# The keys a row lists the texts it refers to under.
+ROW_TEXT_KEYS = ("decoded_strings", "plain_strings", _TABLES)
 
 _ADDRESS = re.compile(r"\s*0x([0-9a-fA-F]{1,16})\s*")
 
@@ -455,9 +462,26 @@ def _elsewhere(row: Mapping[str, Any]) -> Iterator[ProgramText]:
                 yield text
 
 
+def row_texts(row: Mapping[str, Any]) -> Iterator[tuple[str, str, Mapping[str, Any]]]:
+    """Every text a row refers to, those of its tables too: ``(key, text, cell)``.
+
+    ``key`` is the row's key that lists it (:data:`ROW_TEXT_KEYS`), ``cell``
+    what the row says of it: the text's own cell, or its table's.
+    """
+    for key in ROW_TEXT_KEYS:
+        listed = row.get(key)
+        for cell in listed if isinstance(listed, list) else ():
+            if not isinstance(cell, Mapping):
+                continue
+            held = cell.get("texts") if key == _TABLES else [cell.get("text")]
+            for text in held if isinstance(held, list) else ():
+                if isinstance(text, str) and text:
+                    yield key, text, cell
+
+
 def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
     found = []
-    for cell in row.get("text_tables") or []:
+    for cell in row.get(_TABLES) or []:
         at = _hex(cell.get("at")) if isinstance(cell, Mapping) else None
         if at is None:
             continue
@@ -571,6 +595,13 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         calls=_grouped(stated_calls(data)),
         address_takers=_grouped((function, taker) for taker, function in _taken(data)),
     )
+
+
+def answer_map(entry_id: str, data: Any) -> ProgramMap:
+    """The map of one index answer a caller already holds; empty where it lists no rows."""
+    if isinstance(data, Mapping) and isinstance(data.get("rows"), list):
+        return _read(entry_id, data)
+    return ProgramMap(absent=INDEX_NOT_KEPT.format(entry=entry_id))
 
 
 def program_map(entries: Iterable[Any]) -> ProgramMap:

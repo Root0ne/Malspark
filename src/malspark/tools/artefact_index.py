@@ -2532,9 +2532,10 @@ def _own_code_said(data: Mapping[str, Any]) -> str:
 
 
 def _ids(cells: Any, entry_id: str) -> list[str]:
+    """The entries that state ``cells``; a cell that names no source is this answer's own."""
     ids: list[str] = []
     for cell in cells or []:
-        for source in cell.get("sources") or [] if isinstance(cell, Mapping) else []:
+        for source in cell.get("sources") or [SELF] if isinstance(cell, Mapping) else []:
             said = entry_id if source == SELF else str(source)
             if said and said not in ids:
                 ids.append(said)
@@ -2771,8 +2772,8 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     when it ran on it. Each source not joined is stated with its reason under
     ``absent``; no rule matcher is run here (``RULES_NOT_JOINED``). With no address, the whole
     table in the pack's row form; with one, read as ``address_readings`` says,
-    that function's row with its callers and callees and the reading that
-    answered.
+    that function's row with its callers and callees, the texts it refers to
+    whole, and the reading that answered.
     """
     from malspark.tools import api_hashes, binary, emulated_strings, string_blobs
 
@@ -2884,6 +2885,9 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
         for key in _RELATION_KEYS:
             if asked.get(key):
                 out[key] = list(asked[key])
+        for key in _TEXT_KEYS:
+            if asked.get(key):
+                out[key] = list(asked[key])
     else:
         out["row"] = str(asked)
     return out
@@ -2891,6 +2895,9 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
 
 # A row's relations that are no call, each present only where the code shows one.
 _RELATION_KEYS = ("started_as_thread_by", "starts_threads", "address_taken_by", "takes_address_of")
+
+# The texts a row refers to, which its line counts and an answer for its address gives whole.
+_TEXT_KEYS = ("plain_strings", "decoded_strings", "text_tables")
 
 _SERVED_KEYS = (
     "tool",

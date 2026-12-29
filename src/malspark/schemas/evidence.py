@@ -1159,6 +1159,42 @@ def _spill_before_loss(entry: Any, part: str, value: Any, spill: Any = None) -> 
     spill_into(entry, sink, part, value)
 
 
+def keep_part_of(entry: LedgerEntry, answer: dict[str, Any], *, beside: bool = False) -> None:
+    """Replace the entry's answer with ``answer``, a part of it that says what it leaves out.
+
+    What the entry held is kept whole first, where the job has a store, as an
+    output the budget takes is; the entry is ``truncated``, as any record
+    that is not the whole answer. ``beside``: ``answer`` is a part of the
+    structure the server returned beside a prose text, and the text stays.
+    Without it such a text goes, and the structure is the entry's answer.
+    """
+    if entry.structured_from_server:
+        _spill_before_loss(entry, "structured", entry.structured)
+    if not beside:
+        _spill_before_loss(
+            entry, "output", read_text(entry) if entry.structured_from_server else entry.output
+        )
+        entry.output = json.dumps(answer)
+        if entry.structured_from_server:
+            entry.embedded_text = ""
+            entry.structured_from_server = False
+    entry.structured = answer
+    entry.truncated = True
+
+
+def _has_a_room_of_its_own(entry: Any) -> bool:
+    """Whether the pack holds this answer to a budget of its own, beside its agent's.
+
+    The pack's function index (``pipeline.triage_pack.hold_to_budget``), known
+    by its declared kind: it takes no room of the agent's other answers.
+    """
+    from malspark.analysis.program_map import INDEX_KIND
+    from malspark.core.declared_reading import kind_of
+    from malspark.core.platform_sources import PIPELINE_AGENT
+
+    return _get(entry, "agent") == PIPELINE_AGENT and kind_of(entry) == INDEX_KIND
+
+
 def _drop_beside(entry: LedgerEntry) -> None:
     _spill_before_loss(entry, "structured", entry.structured)
     entry.structured = None
@@ -1206,7 +1242,8 @@ def fit_structures_to_budget(
     structures servers returned beside prose texts (``structured_from_server``)
     are dropped largest first until texts and structures together are within
     ``budget_bytes``. A text is never touched. Nothing happens when no entry
-    carries such a structure (every built-in's ledger) or with no budget.
+    carries such a structure (every built-in's ledger) or with no budget. The
+    pack's function index has a budget of its own and is left out of both counts.
     Returns how many structures were dropped.
 
     ``spill`` is the job's store (``schemas.evidence_spill.EvidenceSpill``)
@@ -1216,12 +1253,12 @@ def fit_structures_to_budget(
     """
     if budget_bytes <= 0:
         return 0
-    flagged = [entry for entry in entries if _beside_cost(entry)]
+    flagged = [e for e in entries if _beside_cost(e) and not _has_a_room_of_its_own(e)]
     if not flagged:
         return 0
     texts: dict[str, int] = {}
     for entry in entries:
-        if _get(entry, "repeated_of"):
+        if _get(entry, "repeated_of") or _has_a_room_of_its_own(entry):
             continue
         agent = str(_get(entry, "agent") or "")
         texts[agent] = texts.get(agent, 0) + _text_cost(entry)

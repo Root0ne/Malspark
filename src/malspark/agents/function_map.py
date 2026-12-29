@@ -34,6 +34,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_free_facts, kind_of, reads_as
 from malspark.core.undeclared_tools import (
     entry_address_arguments,
@@ -51,6 +52,7 @@ from malspark.pipeline.validation import (
     image_bases_in,
 )
 from malspark.schemas.evidence import answer_not_shown
+from malspark.tools.index_answer import left_out_of
 from malspark.utils.written_forms import pack_escaped
 
 if TYPE_CHECKING:
@@ -156,6 +158,10 @@ class FunctionArtefacts:
     index_data: Mapping[str, Any] | None = None
     index_cut: bool = False
     index_unread: str = ""
+    # How many of the index's rows its entry does not keep (``tools.index_answer``), and
+    # the offsets of the rows that are the program's own functions.
+    index_left_out: int = 0
+    index_own: frozenset[int] = frozenset()
 
     def add(self, address: int, artefact: Artefact, *, virtual: bool = False) -> None:
         self.by_function.setdefault(address, []).append(artefact)
@@ -187,6 +193,8 @@ class FunctionMap:
     # How many rows the function index has, and the entry that holds it.
     indexed: int = 0
     index_entry: str = ""
+    index_left_out: int = 0
+    index_own: frozenset[int] = frozenset()
     # The index's rows no visited function is, in the pack's rank order, as
     # ``(offset, distinct artefacts of its own)``.
     index_unvisited: list[tuple[int, int]] = field(default_factory=list)
@@ -216,9 +224,10 @@ class FunctionMap:
         if self.indexed:
             held = sum(1 for e in self.visited if e.indexed)
             verb = "holds" if self.indexed == 1 else "hold"
+            kept = f", which leaves out {self.index_left_out} more" if self.index_left_out else ""
             return (
                 f"{visited}; {_count(self.indexed, 'function', 'functions')} {verb} artefacts "
-                f"in the function index ({self.index_entry}), {held} of them visited"
+                f"in the function index ({self.index_entry}{kept}), {held} of them visited"
             )
         reached_visited = sum(1 for e in self.visited if e.artefacts)
         reaching = reached_visited + len(self.unvisited)
@@ -324,7 +333,10 @@ def function_artefacts(entries: Iterable[Any]) -> FunctionArtefacts:
 def _index_rows(
     found: FunctionArtefacts, data: Mapping[str, Any], entry_id: str, entry: Any = None
 ) -> None:
-    """The function index's rows, by offset and in its rank order; the last index read counts.
+    """The function index's rows, by offset; the last index read counts.
+
+    In the pack's order: the program's own functions first, where the index states
+    them (``analysis.program_map``), then the others, each in the index's rank order.
 
     The index's own ``image_base`` is one of the bases the map joins an
     offset and its virtual address by (``function_artefacts`` adds it).
@@ -340,7 +352,14 @@ def _index_rows(
         if offset is not None:
             direct = row.get("direct")
             ranked.append((offset, int(direct) if isinstance(direct, int) else 0))
+    read = answer_map(entry_id, data)
+    base = read.image_base
+    own = frozenset(at - base for at in read.own())
+    if own:
+        ranked.sort(key=lambda row: row[0] not in own)
     found.index_rows = ranked
+    found.index_own = own
+    found.index_left_out = left_out_of(data).get("rows", 0)
     found.indexed = {offset for offset, _ in ranked}
     found.index_entry = entry_id
     found.index_data = data
@@ -469,6 +488,8 @@ def _merged(pack: FunctionArtefacts | None, own: FunctionArtefacts) -> FunctionA
         index_data=own.index_data if own.index_data is not None else pack.index_data,
         index_cut=own.index_cut if own.index_data is not None else pack.index_cut,
         index_unread=own.index_unread if own.index_data is not None else pack.index_unread,
+        index_left_out=own.index_left_out if own.indexed else pack.index_left_out,
+        index_own=own.index_own if own.indexed else pack.index_own,
     )
     for key, tied in own.by_function.items():
         merged.by_function.setdefault(key, []).extend(tied)
@@ -696,6 +717,8 @@ def build_function_map(
         virtual=frozenset(found.virtual),
         indexed=len(found.indexed),
         index_entry=found.index_entry,
+        index_left_out=found.index_left_out,
+        index_own=found.index_own,
         index_unvisited=[row for row in found.index_rows if row[0] not in held],
         read_from=tuple(entries),
         said=tuple(said),
@@ -1063,4 +1086,5 @@ def _indexed_item(found: FunctionMap, address: int, artefacts: int) -> str:
         if len(found.image_bases) == 1 and address < found.image_bases[0]
         else f"offset {hex(address)}"
     )
-    return f"{where} ({_count(artefacts, 'artefact', 'artefacts')})"
+    own = ", own code" if address in found.index_own else ""
+    return f"{where} ({_count(artefacts, 'artefact', 'artefacts')}{own})"

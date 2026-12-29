@@ -260,9 +260,11 @@ def test_the_block_takes_only_room_the_pack_leaves(
     pack = "PACK"
     rooms: list[int] = []
 
-    def beside(*args: Any, **more: Any) -> str:
+    listed = 0
+
+    def beside(*args: Any, **more: Any) -> tuple[str, int]:
         rooms.append(args[3])
-        return pack
+        return pack, listed
 
     monkeypatch.setattr(nodes, "_pack_and_beside", beside)
     monkeypatch.setattr(nodes, "upstream_chars", lambda *_, **__: 6000)
@@ -279,6 +281,9 @@ def test_the_block_takes_only_room_the_pack_leaves(
     # A pack that fills its bound keeps every line of it.
     pack = "P" * 5900
     assert said(denied) == pack
+    # The function index's lines stand beside the bound, and take none of the block's room.
+    listed = 5000
+    assert said(denied).startswith(f"{pack}\n{HEADING}\n- on ")
     assert set(rooms) == {6000}
 
 

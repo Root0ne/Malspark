@@ -243,9 +243,10 @@ class TestEveryAgentButTheReportWriterIsShownIt:
         later: list[int | None] = []
         monkeypatch.setattr(
             nodes,
-            "pack_block",
+            "pack_block_and_index_chars",
             lambda _entries, chars, later_chars=None, **_: (
-                seen.append(chars) or later.append(later_chars) or ""
+                seen.append(chars) or later.append(later_chars) or "",
+                0,
             ),
         )
 

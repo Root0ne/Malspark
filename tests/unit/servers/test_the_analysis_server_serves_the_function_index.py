@@ -120,6 +120,15 @@ class TestOneFunctionByAddress:
             f"{hex(SECOND)} read as an offset from the image base: the start of"
         )
 
+    def test_the_texts_a_row_counts_are_given_for_its_address(
+        self, server: Any, tmp_path: Path
+    ) -> None:
+        path = _sample(tmp_path)
+        out = server.function_index(path, address=hex(BASE + SECOND))
+        assert "refers to 1 plain string" in out["row"]
+        assert [cell["text"] for cell in out["plain_strings"]] == ["a plain setting"]
+        assert "plain_strings" not in server.function_index(path, address=hex(BASE + FIRST))
+
     def test_a_bare_number_is_hexadecimal(self, server: Any, tmp_path: Path) -> None:
         path = _sample(tmp_path)
         bare = server.function_index(path=path, address=f"{BASE + SECOND:x}")

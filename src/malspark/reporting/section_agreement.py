@@ -3404,7 +3404,8 @@ def _no_text_tied(names: Any, routine: int) -> str:
     that no row of it was read."""
     if counted := names.strings_counted.get(routine):
         return (
-            f"the function index ({counted}) counts that routine's strings and does not write them"
+            f"that routine's line in the function index ({counted}) counts its strings and does "
+            "not write them"
         )
     if routine not in names.rows:
         if bare := names.rows_bare.get(routine):

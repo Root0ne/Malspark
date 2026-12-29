@@ -93,6 +93,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.analysis.launch_ordered import launch_ordered
+from malspark.analysis.program_map import row_texts
 from malspark.analysis.sandbox_sections import (
     NETWORK_KINDS,
     SECTION_OF_PREFIX,
@@ -1522,11 +1523,9 @@ def _read_function_index(found: EntryRoots, data: Any) -> None:
         if rva is None:
             continue
         words = list(row.get("names") or [])
-        values: list[Any] = []
+        values = [text for _, text, _ in row_texts(row)]
         for key in ("imports", "slot_calls", "resolved"):
             words += [c.get("name") for c in _rows(row, key)]
-        for key in ("decoded_strings", "plain_strings"):
-            values += [c.get("text") for c in _rows(row, key)]
         _place(found, rva, words=words, values=values)
     if not isinstance(data, Mapping):
         return

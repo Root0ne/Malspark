@@ -1614,8 +1614,9 @@ ANNOTATIONS: dict[str, Annotation] = {
         "description": (
             "How many bytes of tool output one agent may keep in the evidence ledger. "
             "Entries past the budget still record the call and its outcome but carry no "
-            "output, and the report states how many were trimmed. Zero disables the "
-            "budget and keeps every output."
+            "output, and the report states how many were trimmed. The triage pack's "
+            "function index has twice as much for itself and is kept in part past it. "
+            "Zero disables the budget and keeps every output."
         ),
         "subgroup": "Report content",
         "advanced": True,

@@ -81,7 +81,7 @@ import re
 from bisect import bisect_right
 from collections import deque
 from collections.abc import Collection, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from malspark.agents.function_callees import call_edges, read_routines
@@ -120,6 +120,7 @@ from malspark.pipeline.validation import (
     Violation,
     generic_function_name,
 )
+from malspark.tools.index_answer import left_out_of
 
 __all__ = [
     "CALLEES_SHOWN",
@@ -180,6 +181,11 @@ STARTS_CLAIMED = (
     "start-up or command routine, since no answer states where the code starts"
 )
 STARTS_NONE = "no answer states where the code starts and no claim names such a routine"
+# Said after it where the function index's entry keeps a part of the index (``tools.index_answer``).
+INDEX_IN_PART = (
+    " The function index's entry keeps only a part of the index, so a function may have callers "
+    "and calls not counted here, and a start may reach one that none is said to reach."
+)
 
 
 # A claim that calls a routine one of these is the analyst's own word that it
@@ -358,6 +364,8 @@ class CalleesFound:
     put_before: int = 0
     # How many heads there are; the ones listed are in ``ranked`` (``head``).
     heads: int = 0
+    # Whether the function index's entry keeps only a part of the index.
+    index_in_part: bool = False
 
     def says_why(self) -> bool:
         """Whether its reason is one the run states (:func:`states_why`)."""
@@ -432,6 +440,12 @@ def _int_of(value: Any) -> int | None:
     return _hex(value)
 
 
+def _rows_at(data: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    """The readable rows an answer lists under ``key``; none where it holds no list."""
+    rows = data.get(key)
+    return [row for row in rows if isinstance(row, Mapping)] if isinstance(rows, list) else []
+
+
 def _stated_starts(entries: Iterable[Any], bases: Sequence[int]) -> list[int]:
     """The starts the run's answers state: entry point, exports, thread starts, entry rows."""
     starts: dict[int, None] = {}
@@ -445,18 +459,16 @@ def _stated_starts(entries: Iterable[Any], bases: Sequence[int]) -> list[int]:
             point = _int_of(data.get("entry_point"))
             if point is not None:
                 starts[one_spelling(point, bases)] = None
-            for row in data.get("export_rows") or []:
-                rva = _int_of(row.get("rva")) if isinstance(row, Mapping) else None
+            for row in _rows_at(data, "export_rows"):
+                rva = _int_of(row.get("rva"))
                 if rva is not None:
                     starts[one_spelling(rva, bases)] = None
         elif _map_kind(entry) == _INDEX_KIND:
-            for row in data.get("thread_starts") or []:
-                started = _hex(row.get("started")) if isinstance(row, Mapping) else None
+            for row in _rows_at(data, "thread_starts"):
+                started = _hex(row.get("started"))
                 if started is not None:
                     starts[one_spelling(started, bases)] = None
-            for row in data.get("rows") or []:
-                if not isinstance(row, Mapping):
-                    continue
+            for row in _rows_at(data, "rows"):
                 function = _hex(row.get("function")) or _hex(row.get("offset"))
                 if function is not None and (row.get("entry_point") or row.get("names")):
                     starts[one_spelling(function, bases)] = None
@@ -633,6 +645,21 @@ def callees_to_read(
     the functions no known call reaches are looked for (:func:`_heads`), where
     the index states no own functions.
     """
+    found = _found_to_read(claims, entries, pack, definition, job, put_to_others, heads)
+    in_part = any(_map_kind(e) == _INDEX_KIND and left_out_of(_parsed(e)) for e in _context(pack))
+    return replace(found, index_in_part=in_part)
+
+
+def _found_to_read(
+    claims: Iterable[Any],
+    entries: Sequence[Any],
+    pack: Sequence[Any],
+    definition: Any,
+    job: Sequence[Any],
+    put_to_others: Collection[int],
+    heads: bool,
+) -> CalleesFound:
+    """:func:`callees_to_read`, whether the index is whole aside."""
     own = list(entries)
     code, why = reads_code(definition, own)
     if not code:
@@ -993,8 +1020,9 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
             f"{around} function(s) around the routines you read have code none of your "
             "listings holds: callees of those routines, and functions on the path from where "
             "the code starts down to them. Where the code starts: "
-            f"{safe_finding_value(found.starts)}. Ranked first by whether it lies on the path "
-            "to routines you read, then by the artefacts the function index ties to it and "
+            f"{safe_finding_value(found.starts)}.{_in_part_said(found)} Ranked first by whether it "
+            "lies on the path to routines you read, then by the artefacts the function index ties "
+            "to it and "
             "to the unread functions reached only through it, by power of two, then by "
             "distance from those starts (the calls between, plus one for each further function "
             f"calling it, since a routine called from many places is a shared helper){nearest}. "
@@ -1007,6 +1035,11 @@ def unread_callees_violation(found: CalleesFound) -> Violation | None:
         ),
         advisory=True,
     )
+
+
+def _in_part_said(found: CalleesFound) -> str:
+    """That the counts rest on a part of the index, where its entry keeps no more."""
+    return INDEX_IN_PART if found.index_in_part else ""
 
 
 def _heads_said(found: CalleesFound) -> str:
@@ -1034,7 +1067,8 @@ def _heads_violation(found: CalleesFound) -> Violation:
         code=UNREAD_CALLEES_CODE,
         message=(
             f"{known}, but the function index states functions no listing of this run holds: "
-            f"{listed}.{_heads_said(found)} Decide whether any matters to this analysis: you may "
+            f"{listed}.{_heads_said(found)}{_in_part_said(found)} Decide whether any matters to "
+            "this analysis: you may "
             "read any of them with your tools and add or change claims for what their code does "
             "with its values (names, paths, commands, constants), citing the entries that list "
             "it, or leave them unread and change nothing. This is asked once."
@@ -1073,7 +1107,8 @@ def _code_violation(found: CalleesFound) -> Violation:
         message=(
             f"{_not_listed_whole(found)}. {order} by artefacts and texts, by power of two, then "
             f"size: {listed}."
-            f"{_heads_said(found)}{bound} Decide whether any matters to this analysis: you may read "
+            f"{_heads_said(found)}{bound}{_in_part_said(found)} Decide whether any matters to this "
+            "analysis: you may read "
             "any of them with your tools and add or change claims for what their code does with its "
             "values (names, paths, commands, constants), citing the entries that list it, or "
             "leave them unread and change nothing. This is asked once."
