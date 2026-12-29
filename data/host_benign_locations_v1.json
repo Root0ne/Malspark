@@ -823,7 +823,7 @@
   },
   "settings_values": {
     "criterion": "The value names Windows itself defines under a key it keeps settings in, by that key without its hive; '*' stands for each service in 'windows_services'. Such a value is refused as an indicator by its name: the write may be the sample's, the name is Windows' own. Any other name under the same key is its writer's and is not refused, and no key is listed whose value names the writer chooses (a Run key, a list of exclusions, a program's own key).",
-    "source": "Microsoft's documentation of the settings under each key: the Control Panel settings of a user, the Explorer, Policies and Internet Settings keys, Winlogon, the Control keys of the local security authority, the session manager, the file system and the terminal server, Windows Defender's settings and policies, and the Windows Script Host settings, and the parameters of the services that share files, reach shares, sign in to a domain, keep the time and run the network protocol, with those every shared service has. Only names Microsoft documents are listed.",
+    "source": "Microsoft's documentation of the settings under each key: the Control Panel settings of a user, the Explorer, Policies and Internet Settings keys, Winlogon, the Control keys of the local security authority, the session manager, the file system and the terminal server, Windows Defender's settings and policies, and the Windows Script Host settings, and the parameters of the services that share files, reach shares, sign in to a domain, keep the time and run the network protocol, with those every shared service has. Only names Windows itself defines are listed.",
     "entries": {
       "control panel\\colors": [
         "ActiveBorder",

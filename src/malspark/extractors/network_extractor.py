@@ -1222,9 +1222,14 @@ def no_host_by_its_form(text: Any) -> str:
 
     A messenger's id, a wallet's address and an account's name hold no dot, and
     several words are no host; one of them may be a host, an address or a URL.
-    One short label may be a machine's name, which the host test tells apart.
+    One short label may be a machine's name, which the host test tells apart, and
+    an address, with a port or in brackets, is one. A dot in brackets (``[.]``)
+    reads as the dot it stands for.
     """
-    words = [word.strip("()<>") for word in _WORDS_APART_RE.split(str(text or "").strip())]
+    read = str(text or "").strip().replace("[.]", ".")
+    if address_as_a_host(read):
+        return ""
+    words = [word.strip("()<>") for word in _WORDS_APART_RE.split(read)]
     words = [word for word in words if word]
     if len(words) > 1:
         named = any(

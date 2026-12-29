@@ -16,7 +16,11 @@ from __future__ import annotations
 
 import pytest
 
-from malspark.extractors.network_extractor import MORE_THAN_A_HOST, NO_HOST_BY_ITS_FORM
+from malspark.extractors.network_extractor import (
+    MORE_THAN_A_HOST,
+    NO_HOST_BY_ITS_FORM,
+    no_host_by_its_form,
+)
 from malspark.reporting.ledger_projection import path_or_host_form
 from malspark.reporting.models import MalwareReport
 from malspark.reporting.renderers.markdown import _endpoint
@@ -218,10 +222,16 @@ def test_one_short_label_may_be_a_machine_s_name_and_keeps_the_host_test() -> No
         "example7731.com, example8842.net",
         "example7731.com,example8842.net",
         "panel (example7731.com:8443)",
+        "example7731[.]com port 443",
     ],
 )
 def test_a_host_beside_other_words_is_not_said_to_be_none(value: str) -> None:
     assert _endpoint(value).endswith(f" ({MORE_THAN_A_HOST})")
+
+
+@pytest.mark.parametrize("value", ["[fe80::1]:443", "fe80::1", "[fe80::1]"])
+def test_an_address_is_not_said_to_be_none(value: str) -> None:
+    assert no_host_by_its_form(value) == ""
 
 
 def test_a_mailbox_no_host_stands_behind_says_so_of_its_domain() -> None:

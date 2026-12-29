@@ -384,7 +384,7 @@ def build_capability_matrix(
             )
         elif decided is not None and refused_map:
             not_published = judge_map_refused_reason(
-                _out_of_scope([tid], sample, stated=True).get(tid) or _map_refusal(decided),
+                _map_refusal(decided, sample),
                 checked=decided.declined_by_check != CHECK_NOT_RUN,
             )
         elif (foreign and decided is None) or (asked and left_out):
@@ -1982,15 +1982,24 @@ def mapped_decisions(review: TechniqueReview | None) -> list[Any]:
     ]
 
 
-def _map_refusal(decision: Any) -> str:
+def _map_refusal(decision: Any, sample: dict[str, Any] | None) -> str:
     """Why a check refused the judge's map, as a reader of the matrix is told it.
 
     The absence and the describe check write their finding as a question to the
     analyst who made the claim; here it is said of the judge's reason. The platform
-    check's is stated by :func:`_out_of_scope`. Any other finding is a statement already.
+    check's own is stated by :func:`_out_of_scope`. Any other finding is a statement
+    already.
     """
-    from malspark.pipeline.validation import ABSENCE_CLAIM_CODE, CLAIM_DOES_NOT_DESCRIBE_CODE
+    from malspark.pipeline.validation import (
+        ABSENCE_CLAIM_CODE,
+        CLAIM_DOES_NOT_DESCRIBE_CODE,
+        PLATFORM_MISMATCH_CODE,
+    )
 
+    if decision.declined_by_check == PLATFORM_MISMATCH_CODE:
+        tid = decision.technique_id
+        if stated := _out_of_scope([tid], sample, stated=True).get(tid):
+            return stated
     said = {
         ABSENCE_CLAIM_CODE: "the reason it gave reads as saying the behaviour is absent",
         CLAIM_DOES_NOT_DESCRIBE_CODE: (

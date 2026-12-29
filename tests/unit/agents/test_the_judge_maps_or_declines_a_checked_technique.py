@@ -584,6 +584,15 @@ class TestPublishing:
         assert said.startswith(f"{JUDGE_MAP_REFUSED_MARKER} (the technique belongs to the ATT&CK ")
         assert "drop the technique id" not in said and "Use a technique" not in said
 
+    def test_a_map_no_check_ran_on_names_no_other_check_s_finding(self) -> None:
+        mobile = _mapped(reason="The sample sends text messages", tid="T1582")
+        unread = _settled(mobile, attck=None)
+        cells, _mappings = _matrix(TechniqueReview(asked=["T1582"], checked_decisions=[unread]))
+
+        assert (
+            cells["T1582"].not_published == f"{JUDGE_MAP_UNCHECKED_MARKER} ({NO_CATALOGUE_FINDING})"
+        )
+
     def test_the_mapped_technique_reaches_the_published_list_the_export_reads(self) -> None:
         review, _llm = _ask(_map())
         assert review is not None
