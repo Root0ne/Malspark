@@ -788,6 +788,8 @@ class TestTheValidationTurn:
             "shown": [hex(GATE), hex(STEP), hex(SIDE), hex(HELPER)],
             "shown_at_most": CALLEES_SHOWN,
             "read_after": [hex(STEP)],
+            # They hold nothing and lead to nothing alone, so none stands beside the callees.
+            "heads": {"known": 5, "shown": []},
         }
         (row,) = [v for v in analyst.validation_findings if v.code == UNREAD_CALLEES_CODE]
         assert row.answered

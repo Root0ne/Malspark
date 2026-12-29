@@ -1244,9 +1244,13 @@ turn, each once, and what the analyst answers stands.
     shown: a listing the platform cut, a page that ends inside it, a body opened
     and not closed, a number of instructions or bytes that covers less than the
     index states or of a function whose size it does not state, a listing that
-    starts inside it. An answer that shows no code (a status, an error, bytes
-    that are no instruction) and a listing of a function that calls it list
-    nothing of it. The question, its answered row, the run state, the limitations
+    starts inside it, one whose last line says that more follows, one with too few
+    lines for the stated size, one in a form the reading does not know. An answer
+    that says itself that it shows no code (a status, an error, bytes that are no
+    instruction), an empty one and a listing of a function that calls it list
+    nothing of it. A line's address is read wherever it stands before the
+    instruction (in brackets, behind an index column, a bar or jump marks), and a
+    row of a JSON answer is one line. The question, its answered row, the run state, the limitations
     and the console say the same of each. Where the index states no such
     functions and no call is known, the functions the index lists with an
     artefact or a size stand in, ranked the same way. In both lists what
@@ -1266,12 +1270,12 @@ turn, each once, and what the analyst answers stands.
     many unread functions only they lead to, then by how many they lead to, then
     by size, then by address; those put to another analyst already stand last.
     Beside other functions at most four are listed: in free places and in those of
-    functions on no path with no artefact, else in two, taken from the functions
-    that hold the least, and never while a function left without a reason for it
-    holds more than one of them. One with no artefact that only leads to code
-    something else leads to as well is listed where nothing else is. The question
-    says how many heads there are, what orders them, and where code takes a head's
-    address.
+    functions on no path with no artefact, else in two. The one that holds most goes
+    first, and each takes the place of a function shown that holds less than it. One
+    with no artefact that only leads to code something else leads to as well is
+    listed where nothing else is. The question says how many heads there are, what
+    orders them, and where code takes a head's address; where it lists none, how
+    many there are and which holds most.
   - *The rank.* First the functions on the path from a start down to a
     routine read: the analyst read what lies below each, so its code is a
     gap in a chain it followed. Then what the run already ties to the

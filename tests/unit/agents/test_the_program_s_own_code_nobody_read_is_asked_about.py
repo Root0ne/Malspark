@@ -171,6 +171,8 @@ class TestTheList:
 
         assert _addresses(found) == [WIDE, SMALL, PLAIN, BIG]
         assert found.put_before == 1
+        message = unread_callees_violation(found).message  # type: ignore[union-attr]
+        assert "The last was put to another analyst too." in message
 
     def test_the_texts_of_a_table_are_counted_once(self) -> None:
         # ``direct`` holds the texts of the tables a row lists already.
@@ -283,7 +285,7 @@ class TestWhatAListingHolds:
         def asked(tool: str, output: str) -> LedgerEntry:
             return LedgerEntry(id="ev_0003", tool=tool, args={"address": written}, output=output)
 
-        assert self._listed(asked("disassemble_function", "push rbp")) == {BIG}
+        assert self._listed(asked("disassemble_function", "push rbp\n" * 20)) == {BIG}
         assert self._listed(asked("decompile_function", "void x(void)\n{\n}\n")) == {BIG}
         assert self._in_part(asked("acme_disassembly", "push rbp")) == {BIG}
 
@@ -415,14 +417,90 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             return self._state(_answered("disassemble_function", shown, at), at=SMALL)
 
         assert listing(SMALL, 16) == "listed"
-        # What pads a function to the next one is no code left out.
-        assert listing(SMALL, 10) == "listed"
+        # Code runs on from the last one, so what is left is no padding.
+        assert listing(SMALL, 10) == "in part"
         assert listing(SMALL, 1) == "in part"
         assert listing(SMALL + 0x20, 8, at=SMALL + 0x20) == "in part"
 
+    def test_what_pads_a_function_to_the_next_one_is_no_code_left_out(self) -> None:
+        ended = _asm(SMALL, *["mov eax, ebx"] * 9, "ret")
+
+        assert self._state(_answered("disassemble_function", ended, SMALL), at=SMALL) == "listed"
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            lambda at: {"address": at, "opcode": "mov eax, ebx"},
+            lambda at: {"segment": ".text", "address": hex(at), "instruction": "mov eax, ebx"},
+            lambda at: {"instruction": "mov eax, ebx", "address": hex(at)},
+            lambda at: f"mov eax, ebx ; {at}",
+        ],
+    )
+    def test_too_few_lines_for_the_stated_size_are_a_part_with_or_without_addresses(
+        self, row: Any
+    ) -> None:
+        def listed(count: int) -> str:
+            rows = json.dumps({"lines": [row(WIDE + 4 * n) for n in range(count)]})
+            return self._state(_answered("acme_disassemble_function", rows, WIDE), at=WIDE)
+
+        assert listed(16) == "in part"
+        assert listed(0x900 // 4) == "listed"
+
+    @pytest.mark.parametrize(
+        ("last", "state"),
+        [
+            ("Next page: offset=8", "in part"),
+            ("... (120 more lines, next page: offset=3)", "in part"),
+            ("4 more instructions, use offset=12", "in part"),
+            ("lines 1-40 of 120", "in part"),
+            ("--More--\n```", "in part"),
+            ("next_offset: null", "listed"),
+            ("0 more lines", "listed"),
+            ("lines 81-120 of 120", "listed"),
+        ],
+    )
+    def test_a_last_line_that_says_more_follows_speaks_against_the_whole(
+        self, last: str, state: str
+    ) -> None:
+        # No size is stated for the function, so nothing else tells.
+        at = UNNAMED
+        for tool, text in (
+            ("acme_disassemble_function", _asm(at, *["mov eax, ebx"] * 8)),
+            ("acme_decompile_function", "a = 1;\nb = 2;"),
+            ("acme_decompile_function", self.PSEUDO),
+        ):
+            assert self._state(_answered(tool, f"{text}\n{last}\n", at), at=at) == state
+
+    def test_a_symbol_named_like_a_next_page_says_nothing(self) -> None:
+        body = self.PSEUDO.replace("return;", "return next_offset;")
+
+        assert self._state(_answered("decompile_function", body)) == "listed"
+
+    def test_a_neighbour_s_listing_that_runs_on_shows_this_function_too(self) -> None:
+        # The first function ends where the second one starts.
+        index = _index(own={BIG: 0x20, BIG + 0x20: 0x20}, direct={})
+        through = _answered("disassemble_function", _asm(BIG, *["mov eax, ebx"] * 15, "ret"))
+
+        listed = functions_listed(program_map([index]), [through])
+
+        assert listed.whole == {BIG: ("ev_0003",), BIG + 0x20: ("ev_0003",)}
+
+    @pytest.mark.parametrize("tool", ["acme_disassemble_function", "decompile_function"])
+    def test_an_empty_answer_lists_nothing(self, tool: str) -> None:
+        assert self._state(_answered(tool, "")) == self._state(_answered(tool, " \n")) == "not"
+
     @pytest.mark.parametrize(
         "line",
-        ["invalid", "(bad)", "??", "ff ff      invalid", "fe      (bad)", ".byte 0xff", "db 0ffh"],
+        [
+            "invalid",
+            "(bad)",
+            "??",
+            "ff ff      invalid",
+            "fe      (bad)",
+            ".byte 0xff",
+            "db 0ffh",
+            "ff 25 00 10  |.%..|",
+        ],
     )
     def test_lines_that_show_no_instruction_are_no_code(self, line: str) -> None:
         shown = _asm(SMALL, *[line] * 64, step=1)
@@ -436,6 +514,8 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             '{"success": true, "start_address": "00402000", "message": "Disassembled 24 byte(s)"}',
             "<log>\n[ERROR] Cannot find function in 0x00402000\n</log>\n",
             "Failed to read 0x402000",
+            "0x402000: no function here",
+            "This call was made already, with the same answer; see ev_0007",
         ],
     )
     def test_an_answer_without_code_lists_nothing(self, output: str) -> None:
@@ -497,6 +577,94 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
         line, text = said(_answered("disassemble", _asm(BIG, *["invalid"] * 64)))
         assert line.endswith("4 listed by an agent; not listed: 0x402000")
         assert text.startswith("Code read: 4 routines have listed code; 1 of the 5 functions")
+
+
+def _lines(form: str) -> Any:
+    """A listing with one line of ``form`` per instruction; ``{n}`` counts them."""
+    return lambda at, said: "\n".join(
+        form.format(at=at + 4 * n, n=n, m=line.partition(" ")[0], o=line.partition(" ")[2], i=line)
+        for n, line in enumerate(said)
+    )
+
+
+def _rows(row: Any) -> Any:
+    return lambda at, said: json.dumps([row(at + 4 * n, line) for n, line in enumerate(said)])
+
+
+# Forms a listing's lines are written in: with an address the reading finds.
+ADDRESSED = {
+    "place in the function": _lines("   {at:#018x} <+{n}>:\t{i}"),
+    "named place": _lines("=> {at:#x} <f+{n}>:\t8d 44 24 00\t{i}"),
+    "address in halves": _lines("00000000`{at:08x} 8d442400            {i}"),
+    "brackets": _lines("[{at:#x}] {i}"),
+    "capital mark": _lines("0X{at:X} {i}"),
+    "index column": _lines("{n:4}  {at:#x}  {i}"),
+    "table": _lines("| {at:#x} | 8d442400 | {m} | {o} |"),
+    "commas": _lines('{at:#x},8d442400,{m},"{o}"'),
+    "jump marks": _lines("│  ╭──< {at:#010x}      8d442400           {i}"),
+    "jump marks behind": _lines("{at:#010x}  ,=<  8d442400  {i}"),
+    "rows of cells": _rows(
+        lambda at, i: {"address": hex(at), "mnemonic": i.split(" ")[0], "op_str": i[4:]}
+    ),
+    "a number for the address": _rows(lambda at, i: {"address": at, "opcode": i}),
+    "a list of lines": _rows(lambda at, i: f"{at:#x} {i}"),
+    "a list of lists": _rows(lambda at, i: [hex(at), i]),
+}
+# Forms it does not know, and code with no address to find.
+UNADDRESSED = {
+    "a stack machine": _lines("{n} LOAD_FAST {n} (x)"),
+    "a lifted form": _lines("<{at:#x}> r0 <- r{n}"),
+    "a key of its own": _rows(lambda at, i: {"offset": at, "text": f"r0 <- {i}"}),
+}
+
+
+class TestAListingInAFormOfItsOwn:
+    """Tools nobody declared, each line form through every reader of the listing."""
+
+    CODE = ("mov eax, ebx",) * 15 + ("ret",)
+
+    def _entry(self, tool: str, form: Any) -> LedgerEntry:
+        entry = _answered(tool, form(SMALL, self.CODE), SMALL)
+        return entry.model_copy(update={"id": "ev_0004"})
+
+    @pytest.mark.parametrize("tool", ["acme_disassemble_function", "acme_disassembly"])
+    @pytest.mark.parametrize("form", ADDRESSED)
+    def test_one_whose_addresses_are_read_is_listed(self, form: str, tool: str) -> None:
+        entry = self._entry(tool, ADDRESSED[form])
+
+        assert functions_listed(program_map([_index()]), [entry]).whole == {SMALL: ("ev_0004",)}
+        found = _found(entry)
+        assert found.own_read == 1 and SMALL not in _addresses(found)
+        line = own_code_line(own_code_of_ledger([_index(), entry]))
+        assert "1 listed by an agent; not listed: " in line
+
+    @pytest.mark.parametrize("form", UNADDRESSED)
+    def test_one_it_does_not_know_is_in_part_and_never_not_listed(self, form: str) -> None:
+        for tool in ("acme_disassemble_function", "acme_disassembly", "acme_decompile_function"):
+            entry = self._entry(tool, UNADDRESSED[form])
+
+            listed = functions_listed(program_map([_index()]), [entry])
+            assert (listed.whole, listed.in_part) == ({}, {SMALL: ("ev_0004",)})
+            message = unread_callees_violation(_found(entry)).message  # type: ignore[union-attr]
+            assert "listed in part in [ev_0004]" in message
+            line = own_code_line(own_code_of_ledger([_index(), entry]))
+            assert "listed in part: 0x404000; not listed: " in line
+
+    @pytest.mark.parametrize("form", [*ADDRESSED, *UNADDRESSED])
+    def test_the_functions_it_calls_are_asked_about(self, form: str) -> None:
+        pack = _index(own={}, direct={}, names={}, calls={SMALL: [BIG, WIDE]})
+        shape = {**ADDRESSED, **UNADDRESSED}[form]
+
+        for tool in ("acme_disassemble_function", "acme_disassembly"):
+            found = _found(self._entry(tool, shape), pack=pack)
+
+            assert found.source == FROM_CALLS
+            assert {BIG, WIDE} <= set(_addresses(found))
+
+    def test_a_body_that_opens_with_its_brace_is_a_text(self) -> None:
+        for body in ("{\n  a = 1;\n  return;\n}\n", "{\n  g();\n  return;\n}\n"):
+            entry = _answered("acme_decompile_function", body, SMALL)
+            assert functions_listed(program_map([_index()]), [entry]).whole == {SMALL: ("ev_0003",)}
 
 
 class TestWhereNoCallIsKnown:
@@ -968,6 +1136,57 @@ class TestTheHeadsOfCodeNobodyReaches:
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
         assert "those with no known call take places of the ones holding least" in message
 
+    def _beside(self, held: Iterable[int], heads: Iterable[int]) -> CalleesFound:
+        """Callees that hold ``held`` artefacts each, and heads that hold ``heads``."""
+        callees = {BASE + 0x2000 + 0x100 * n: n_held for n, n_held in enumerate(held)}
+        alone = {HEAD + 0x100 * n: n_held for n, n_held in enumerate(heads)}
+        calls = {MAIN: [*callees], **{at: [at + 0x8000] for at in alone}}
+        return _found(_decompile("ev_0003", MAIN), pack=self._pack(calls, {**callees, **alone}))
+
+    @pytest.mark.parametrize(
+        ("held", "heads", "listed"),
+        [
+            # One that holds more than a function shown takes its place, though another holds more.
+            ([61, *[3] * 19], [60], [0]),
+            # Of as many by power of two, the one that holds more has the place.
+            ([17] * 20, [16, 31], [1]),
+            ([17] * 20, [40, 31], [0, 1]),
+            # It takes the place of none that holds as much.
+            ([17] * 20, [17], []),
+        ],
+    )
+    def test_each_takes_the_place_of_one_that_holds_less(
+        self, held: list[int], heads: list[int], listed: list[int]
+    ) -> None:
+        found = self._beside(held, heads)
+
+        assert self._heads(found) == [HEAD + 0x100 * n for n in listed]
+
+    def test_one_is_listed_beside_a_path_that_holds_nothing(self) -> None:
+        path = [BASE + 0x100 * n for n in range(1, 13)]
+        far = [BASE + 0x2000 + 0x100 * n for n in range(4)]
+        calls = {a: [b] for a, b in zip(path, [*path[1:], MAIN], strict=True)}
+        pack = self._pack(
+            {**calls, MAIN: far, HEAD: [HEAD + 0x100]},
+            {**dict.fromkeys(far, 501), HEAD: 500},
+            thread_starts=[{"started": hex(path[0])}],
+        )
+
+        assert self._heads(_found(_decompile("ev_0003", MAIN), pack=pack)) == [HEAD]
+
+    def test_where_none_is_listed_the_question_names_the_one_that_holds_most(self) -> None:
+        found = self._beside([90] * 20, [9, 12])
+
+        assert self._heads(found) == [] and found.heads == 2
+        message = unread_callees_violation(found).message  # type: ignore[union-attr]
+        assert (
+            " Besides, 2 function(s) that call others are reached by no call the function index or "
+            "a listing states; none is listed for that, and 0x410100 holds most: 12 artefact(s), "
+            "those only through it included." in message
+        )
+        record, _answer = callees_asked_record(found, [_decompile("ev_0003", MAIN)])
+        assert record["heads"] == {"known": 2, "shown": []}
+
     def test_the_ones_put_to_another_analyst_stand_last(self) -> None:
         heads = {HEAD + 0x100 * n: [HEAD + 0x8000 + 0x100 * n] for n in range(5)}
         put = {HEAD, HEAD + 0x100, HEAD + 0x200}
@@ -1077,7 +1296,28 @@ def test_the_cost_of_ranges_grows_with_what_they_show() -> None:
 
 
 @pytest.mark.parametrize(
-    "piece", ["/*", '"', "'", "{", '"\\', "0x401000 ff ", "ff ", "a ", "a = ", "0x401000 invalid\n"]
+    "piece",
+    [
+        "/*",
+        '"',
+        "'",
+        "{",
+        '"\\',
+        "0x401000 ff ",
+        "ff ",
+        "a ",
+        "a = ",
+        "0x401000 invalid\n",
+        " ",
+        "-",
+        "| ",
+        "1 ",
+        "0x401000 <",
+        "[",
+        "next ",
+        "use ",
+        "\n1 .a ",
+    ],
 )
 def test_a_hostile_listing_is_read_in_linear_time(piece: str) -> None:
     index = program_map([_index()])
