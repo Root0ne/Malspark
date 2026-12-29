@@ -19,9 +19,11 @@ on it reads one of three states here:
 * **Listed in part**: some code of it is shown, and not to its end: a cut left a
   part of it, a page ends inside it, a listing of a number of instructions or
   bytes covers less than the bytes the index states or the index states none, a
-  function's listing starts inside it or stops well before its last byte.
+  function's listing starts inside it or stops before its last instruction, its last
+  line says that more follows, or the answer is in a form this reading does not know.
 * **Not listed**: neither. A listing of a function that calls it, an error, an
-  answer that shows no code (a status, bytes that are no instruction), an answer
+  empty answer, one that says itself that it shows no code (a status, a sentence,
+  bytes that are no instruction; :func:`_says_no_code`), an answer
   no model was shown, a listing of a file the run produced, and a member of a
   batch the cut left nothing of say nothing of it. An answer the evidence budget
   blanked was read before it was blanked, and counts by its call.
@@ -64,12 +66,13 @@ from malspark.core.undeclared_tools import (
     DECOMPILE_KINDS,
     FUNCTION_LISTING_KINDS,
     ListedLine,
-    _joined_strings,
     code_text,
     entry_address_arguments,
     entry_code_kind,
     listed_lines,
     prose_error,
+    rows_as_lines,
+    shows_no_instruction,
 )
 from malspark.pipeline.validation import (
     _SUFFIXED_ADDRESS,
@@ -136,6 +139,35 @@ _STATEMENT = re.compile(
     r"[a-z]{2,7}[ \t]+[\w\[$%#-][^ \t\n]*(?:[ \t]*,[^\n]*)?$",
     re.MULTILINE | re.IGNORECASE,
 )
+# What a line of an answer without code is, all of it: a tag, one value, a field with one value.
+_STATUS_LINE = re.compile(
+    r"(?:</?[\w:-]{1,40}>|\W*+|(?:[\w -]{1,40}[:=][ \t]*)?[\"'#]?[\w.:/\\-]{1,128}[\"']?)$"
+)
+# A sentence: an error's label or a word of refusal, or words, the first one's capital first.
+_SAID = re.compile(
+    r"[ \t]*(?:\[?(?:error|err|warn(?:ing)?|info|fail(?:ed|ure)?|note|status|message)\b"
+    r"|(?:no|not|none|cannot|could|unable|unknown|invalid|empty|nothing|done)[ \t]+[a-z]{2,}"
+    r"|(?-i:[A-Z][a-z]+(?:\(s\))?,?[ \t]+(?:[\w\"'.()/-]+[ \t]+){0,4}[a-z]{2,}))",
+    re.IGNORECASE,
+)
+# A line that says more follows: a next page or offset, a number of further lines, a cut.
+_MORE_FOLLOWS = re.compile(
+    r"(?<![\w])next[ _-]?(?:page|offset|cursor|chunk|part|line|address|start)\b"
+    r"(?![\"' \t]*[:=]?[ \t]*(?:none|null|nil|n/a|-|$))"
+    r"|(?<![\w.,])(?!0+\b)\d[\d,]*[ \t]+(?:more|further|additional|remaining|other|omitted)\b"
+    r"|(?<!no )(?<!0 )(?<!\w)(?:more|further|remaining|additional)[ \t]+(?:lines?|instructions?|"
+    r"bytes|rows?|pages?|code|output|results?|characters|items|entries)\b"
+    r"|(?<!\w)(?:continue[sd]?|truncated|omitted|cut (?:off|short|here))\b(?![\"']?[ \t]*[:=][ \t]*(?:false|no|0))"
+    r"|(?<!\w)(?:use|with|at|from|pass|set|try)[ \t]+[^\n]{0,40}?(?:offset|page|cursor|start\w*)[ \t]*[:=]?[ \t]*\d"
+    r"|(?<!-)--+[ \t]*more[ \t]*--+|(?:\.\.\.|\u2026)[)\]]?[ \t]*$",
+    re.IGNORECASE,
+)
+# How far a listing goes of how much, as such a line writes it: ``lines 1-40 of 120``.
+_SO_FAR = re.compile(
+    r"(?<![\w.])(\d{1,18})[ \t]+(?:[a-z]{2,16}[ \t]+)?of[ \t]+(\d{1,18})(?![\w.])", re.I
+)
+# A line of marks alone, which closes no body: a fence, a rule, a tag.
+_MARKS_ONLY = re.compile(r"[ \t`~=_*#>-]*+(?:</[\w:-]{1,40}>)?$")
 
 
 def weight(function: ProgramFunction) -> int:
@@ -290,7 +322,9 @@ def _asked_for(entry: Any) -> list[tuple[int | None, list[str]]]:
     if not kind or not _shown(entry) or not _about_the_sample(entry):
         return []
     blanked = not getattr(entry, "output", "") and bool(getattr(entry, "truncated", False))
-    if not blanked and listing_is_error(entry):
+    if not blanked and (
+        not str(getattr(entry, "output", "") or "").strip() or listing_is_error(entry)
+    ):
         return []
     found = _entry_functions(entry) if kind in DECOMPILE_KINDS else [_listed_at(entry)]
     if len(found) == 1 and found[0][0] is None:
@@ -299,17 +333,20 @@ def _asked_for(entry: Any) -> list[tuple[int | None, list[str]]]:
 
 
 class _Text(NamedTuple):
-    """What one listing's text shows: whether it is code, its lines (all, and the filled
-    ones), the bodies it opens and does not close, whether it opens or closes any, and its
-    instructions."""
+    """What one listing's text shows: whether it says that it shows no code, whether its form
+    is known as code, its lines (all, and the filled ones), the bodies it opens and does not
+    close, whether it opens or closes any, its instructions, and whether its last line says
+    that more follows."""
 
-    shows: bool
+    nothing: bool
+    known: bool
     lines: int
     filled: int
     depth: int
     braces: bool
     at: tuple[ListedLine, ...]
     chars: int
+    more: bool
 
 
 @lru_cache(maxsize=512)
@@ -319,30 +356,62 @@ def _read_text(text: str) -> _Text:
     bodies = _ON_ONE_LINE.sub("", said)
     opened, closed = bodies.count("{"), bodies.count("}")
     lines = text.splitlines()
+    filled = [line for line in lines if line.strip()]
     at = tuple(listed_lines(text))
-    shows = any(not line.data for line in at) or bool(opened or closed or _STATEMENT.search(said))
+    shown = any(not line.data and _SAID.match(line.text) is None for line in at)
+    code = shown or bool(opened or closed or _STATEMENT.search(said))
+    error = prose_error(text) is not None
     return _Text(
-        shows and prose_error(text) is None,
+        error or (not code and _says_no_code(filled)),
+        code,
         len(lines),
-        sum(1 for line in lines if line.strip()),
+        len(filled),
         opened - closed,
         bool(opened or closed),
         at,
         len(text),
+        _more_follows(filled),
+    )
+
+
+def _says_no_code(lines: Iterable[str]) -> bool:
+    """Whether every line is a status, a sentence or an address whose bytes are no instruction.
+
+    One line in any other form may be code this reading does not know.
+    """
+    return all(
+        shows_no_instruction(line)
+        or any(_SAID.match(said) for said in (line, *(at.text for at in listed_lines(line))))
+        or (
+            _STATUS_LINE.match(line.strip()) is not None
+            and _LAST_INSTRUCTION.match(line.strip()) is None
+        )
+        for line in lines
+    )
+
+
+def _more_follows(lines: Sequence[str]) -> bool:
+    """Whether the last line, marks aside, says there is more than the listing shows."""
+    last = next((line for line in reversed(lines) if _MARKS_ONLY.match(line.strip()) is None), "")
+    if listed_lines(last):
+        return False
+    so_far = _SO_FAR.search(last)
+    return _MORE_FOLLOWS.search(last) is not None or (
+        so_far is not None and int(so_far.group(1)) < int(so_far.group(2))
     )
 
 
 def _listing(output: str) -> str:
-    """The listing one answer holds: a text as it is, a document's code, else its texts."""
+    """The listing one answer holds: a text as it is, a document's code, else its rows."""
     if output.lstrip()[:1] not in ("{", "["):
         return output
     code = code_text(output)
-    if code:
-        return code
     try:
-        return _joined_strings(json.loads(output))
+        document = json.loads(output)
     except (ValueError, RecursionError):
-        return ""
+        return code or output
+    # A text of several lines is the listing; a line of one is a row among the others.
+    return code if "\n" in code and code != output.strip() else rows_as_lines(document)
 
 
 def _number(value: Any) -> int | None:
@@ -392,10 +461,10 @@ def _page(entry: Any) -> _Page:
 def _speaks_against(text: _Text, page: _Page) -> bool:
     """Whether a listing of a whole function says itself that it is not all of it.
 
-    It starts after the function's first line, a body it opens is not closed, or, where
-    it closes none, it is as long as the call allowed.
+    It starts after the function's first line, a body it opens is not closed, its last line
+    says that more follows, or, where it closes none, it is as long as the call allowed.
     """
-    if page.start != 0 or text.depth != 0:
+    if page.start != 0 or text.depth != 0 or text.more:
         return True
     return not text.braces and page.filled(text)
 
@@ -428,18 +497,29 @@ class _Shown:
     def add_page(self, start: int, tool: str, page: _Page, text: _Text) -> None:
         if page.start is not None:
             held = self.pages.setdefault((start, tool), [])
-            held.append((page.start, text, page.filled(text)))
+            held.append((page.start, text, text.more or page.filled(text)))
 
     def stops_short(self, start: int, text: _Text) -> bool:
         """Whether a function's disassembly leaves out its start or its last bytes, by the size
-        the index states; not told where it shows no address of the function."""
+        the index states. Where it shows no address of the function, whether its lines are too
+        few for that size."""
         function = self.places.index.functions.get(start)
         size = function.size if function is not None else 0
-        shown = [self.places.virtual(line.address) for line in text.at]
-        inside = [at for at in shown if start <= at < start + size]
-        return bool(inside) and (
-            min(inside) != start or max(inside) + _PADDING_BYTES < start + size
-        )
+        if not size:
+            return False
+        inside = {
+            at: line
+            for line in text.at
+            if start <= (at := self.places.virtual(line.address)) < start + size
+        }
+        if not inside:
+            return text.filled * _INSTRUCTION_BYTES < size
+        last = max(inside)
+        # Only behind an instruction nothing runs on from may the rest be what pads the function.
+        ends = _LAST_INSTRUCTION.match(inside[last].text) is not None
+        shown = inside[last].size
+        most = shown if 0 < shown < _WHOLE_BYTES else _INSTRUCTION_BYTES
+        return start not in inside or last + (_PADDING_BYTES if ends else most) < start + size
 
     def covered(self) -> set[int]:
         """The functions shown from the start to the end, by their bytes or by their pages."""
@@ -470,18 +550,19 @@ class _Shown:
 
 def _to_the_end(pages: Sequence[tuple[int, _Text, bool]]) -> bool:
     """Whether the pages of one listing run from its first line, each on from the last, to its
-    end: every body closed, or, where it has none, a page shorter than the call allowed."""
+    end: every body closed, or, where it has none, a page shorter than the call allowed; none
+    whose last page says that more follows."""
     at = depth = 0
     braces = False
-    full = True
+    full = more = True
     for start, text, filled in sorted(pages, key=lambda page: page[0]):
         if start != at:
             continue
         at += text.lines
         depth += text.depth
         braces = braces or text.braces
-        full = filled
-    return at > 0 and (depth == 0 if braces else not full)
+        full, more = filled, text.more
+    return at > 0 and not more and (depth == 0 if braces else not full)
 
 
 def _texts_of(
@@ -551,8 +632,9 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 part = kept.state != reading.MEMBER_WHOLE
             else:
                 part = cut or not there or (not output and bool(page))
-            if text is not None and not text.shows:
+            if text is not None and text.nothing:
                 continue
+            part = part or (text is not None and not text.known)
             if address is None or in_range:
                 shown.add(entry_id, address, text)
                 continue
@@ -564,6 +646,9 @@ def functions_listed(index: ProgramMap, entries: Iterable[Any]) -> Listed:
                 shown.add(entry_id, address, text if disassembled else None)
             else:
                 whole.setdefault(at, {})[entry_id] = None
+                if disassembled:
+                    # It may run on through a function behind this one.
+                    shown.add(entry_id, address, text)
     for start in shown.covered():
         whole.setdefault(start, {})
     return Listed(

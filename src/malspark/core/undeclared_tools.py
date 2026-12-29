@@ -812,18 +812,46 @@ _ASM_LINE_RE = re.compile(
 )
 
 
-# The address a disassembly line is led by, the bytes it shows, and what stands where a
-# mnemonic does, with or without an operand.
+# What may stand before the address a disassembly line is led by: a gutter (a bar, an arrow,
+# jump marks, a bracket, a quote), an index column or a segment's name; no comment. The first
+# address of the line is the one read.
+_GUTTER = r"(?:[ \t\u2190-\u21ff\u2500-\u257f|<>*+,:`'\"(\[\\/-]|=(?=[<>=-])|\.(?=[-=]))"
+_BEFORE_AN_ADDRESS = (
+    rf"^(?![ \t]*+/[/*]){_GUTTER}{{0,64}}+"
+    rf"(?:(?:\d{{1,9}}[.)]?|\.\w{{1,31}}){_GUTTER}{{1,64}}+){{0,2}}?(?:[\w.]{{1,32}}:)?"
+)
+# The address itself: written 0x…, six or more hex digits, or four before a colon; the high
+# and the low half of a long one may stand apart by a backtick.
+_LINE_ADDRESS = (
+    r"(?:0[xX]([0-9A-Fa-f]{2,16}(?:`[0-9A-Fa-f]{8})?)"
+    r"|([0-9A-Fa-f]{8}`[0-9A-Fa-f]{8}|[0-9A-Fa-f]{6,16})|([0-9A-Fa-f]{4,5})(?=[ \t]*:))h?"
+)
+# What stands between it and what follows: its place in the function (``<+4>``), then
+# blanks, bars, commas, quotes and jump marks.
+_MARKS = r"(?:[ \t\u2190-\u21ff\u2500-\u257f|<>*+,:;`'\"\])-]|=(?=[<>=-])|\.(?=[-=]))"
+_AFTER_AN_ADDRESS = rf"(?:[\])'\"]?[ \t]*+<[^<>\n]{{0,256}}+>)?{_MARKS}{{1,64}}+"
+# The address a disassembly line is led by, the bytes it shows (or their number), and what
+# stands where a mnemonic does, with or without an operand.
 _ASM_ADDRESS_RE = re.compile(
-    r"^[ \t│|>*]{0,16}(?:[\w.]{1,32}:)?"
-    r"(?:0x([0-9A-Fa-f]{2,16})|([0-9A-Fa-f]{6,16})|([0-9A-Fa-f]{4,5})(?=[ \t]*:))h?"
-    r"(?:[ \t]*+:)?[ \t]++((?:(?:[0-9A-Fa-f]{2}[ \t]?){1,16}[ \t]+)?)(\.?[A-Za-z]{2,}[^\n]{0,80})",
+    _BEFORE_AN_ADDRESS
+    + _LINE_ADDRESS
+    + _AFTER_AN_ADDRESS
+    + rf"(?:((?:[0-9A-Fa-f]{{2}}[ \t]?){{1,16}}){_MARKS}{{1,64}}+|\d{{1,5}}{_MARKS}{{1,64}}+)?"
+    + r"(\.?[A-Za-z]{2,}[^\n]{0,80})",
     re.MULTILINE,
+)
+# A line led by an address with nothing behind it but its bytes, one or none.
+_ONLY_BYTES_RE = re.compile(
+    _BEFORE_AN_ADDRESS + _LINE_ADDRESS + rf"(?:{_AFTER_AN_ADDRESS}((?:[0-9A-Fa-f]{{2,32}}[ \t]*+)*+"
+    r"(?:\|[^\n]*|(?:invalid\b|\(bad\)|\?\?)[^\n]*)?))?[ \t]*$"
 )
 # What a disassembler writes for bytes it could not read as an instruction, bytes before it
 # or not, and what it writes for bytes it shows as data.
 _NO_INSTRUCTION_RE = re.compile(
-    r"(?:[0-9A-Fa-f]{2,32}[ \t]+){0,16}(?:invalid\b|\(bad\)|\?\?)", re.I
+    r"(?:[0-9A-Fa-f]{2,32}[ \t]+){0,16}(?:invalid\b|\(bad\)|\?\?)"
+    # Bytes and no mnemonic behind them.
+    r"|(?:(?:[0-9A-Fa-f]{2}){1,8}[ \t]+){2}(?:[0-9A-Fa-f]{2}){1,8}(?!\w)",
+    re.I,
 )
 _DATA_LINE_RE = re.compile(
     r"d[bwdqt]\b|\.?(?:byte|word|long|quad|[dqo]word|ascii|asciz|string|space|zero)\b", re.I
@@ -851,10 +879,21 @@ def listed_lines(text: Any) -> list[ListedLine]:
         said = match.group(5)
         if _NO_INSTRUCTION_RE.match(said):
             continue
-        address = int(match.group(1) or match.group(2) or match.group(3), 16)
-        size = sum(map(len, match.group(4).split())) // 2
+        written = match.group(1) or match.group(2) or match.group(3)
+        address = int(written.replace("`", ""), 16)
+        size = sum(map(len, (match.group(4) or "").split())) // 2
         found.append(ListedLine(address, size, said, _DATA_LINE_RE.match(said) is not None))
     return found
+
+
+def shows_no_instruction(line: str) -> bool:
+    """Whether a line led by an address says its bytes are no instruction, or shows bytes or
+    data and no instruction."""
+    match = _ASM_ADDRESS_RE.match(line)
+    if match is None:
+        return _ONLY_BYTES_RE.match(line) is not None
+    said = match.group(5)
+    return bool(_NO_INSTRUCTION_RE.match(said) or _DATA_LINE_RE.match(said))
 
 
 def holds_code(text: Any) -> bool:
@@ -1124,6 +1163,47 @@ def _joined_strings(document: Any) -> str:
         elif isinstance(value, list):
             stack.extend(reversed(value))
     return "\n".join(out)
+
+
+def rows_as_lines(document: Any) -> str:
+    """The texts of a JSON document, one per line, the texts and numbers of one row on one line.
+
+    A row is an object or a list in a list that holds no further object and no text of several
+    lines; its cells stand in its order. A number is written as an address where its key says
+    it is one (:func:`named_as_address`); another long number is marked, so none is read as one.
+    """
+
+    def cell(key: str, value: Any) -> str:
+        if isinstance(value, bool) or value is None:
+            return ""
+        if isinstance(value, int) and value >= 0 and named_as_address(key):
+            return hex(value)
+        said = str(value)
+        return f"#{said}" if not isinstance(value, str) and len(said) > 5 else said
+
+    def row(value: Any) -> str | None:
+        cells: list[str] = []
+        held = list(value.items()) if isinstance(value, Mapping) else [("", v) for v in value]
+        for key, item in held:
+            for one in item if isinstance(item, list) else (item,):
+                if isinstance(one, (Mapping, list)) or (isinstance(one, str) and "\n" in one):
+                    return None
+                cells.append(cell(str(key), one))
+        return " ".join(filter(None, cells))
+
+    out: list[str] = []
+    stack: list[tuple[str, Any, bool]] = [("", document, False)]
+    while stack:
+        key, value, listed = stack.pop()
+        if not isinstance(value, (Mapping, list)):
+            out.append(cell(key, value))
+        elif listed and (line := row(value)) is not None:
+            out.append(line)
+        elif isinstance(value, Mapping):
+            stack.extend(reversed([(str(k), v, False) for k, v in value.items()]))
+        else:
+            stack.extend(reversed([(key, v, True) for v in value]))
+    return "\n".join(filter(None, out))
 
 
 def code_text(answer: Any, path: str = "", rows: str = "") -> str:

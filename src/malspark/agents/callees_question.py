@@ -62,10 +62,11 @@ only they lead to, then by how many they lead to, then by size, then by
 address; the ones put to another analyst already stand last. Beside other
 functions at most :data:`HEADS_FOR_IDLE` are listed: in free places and in
 those of functions on no path with nothing tied to them, else in
-:data:`HEADS_KEPT` places, taken from the functions that hold the least and never
-while one left without a reason for it holds more than a head does. They stand
+:data:`HEADS_KEPT` places. The one that holds most goes first, and each takes the
+place of a function that would be shown and holds less than it. They stand
 before the first function nothing is tied to. One with no artefact that leads to no unread code alone is
-listed only where nothing else is, and counted.
+listed only where nothing else is. Where none is listed, the question says how many
+there are and names the one that holds most.
 
 The question lists at most :data:`CALLEES_SHOWN` of them, says how many there
 are, and gives each its reason in the platform's own words: addresses and
@@ -381,6 +382,8 @@ class CalleesFound:
     # many of those were put to another analyst of the job already.
     heads: int = 0
     heads_put_before: int = 0
+    # The head that holds most.
+    most: CalleeToRead | None = None
     # Whether the function index's entry keeps only a part of the index.
     index_in_part: bool = False
 
@@ -752,10 +755,19 @@ def _found_by_calls(
     put_to_others: Collection[int],
 ) -> CalleesFound:
     """What the calls around the routines read give, with the heads that have a place."""
-    listed = _with_heads(ranked, heads)
+    listed = _with_heads(ranked, heads, put_to_others)
     return CalleesFound(
-        listed, starts, heads=len(heads), heads_put_before=_heads_put(listed, put_to_others)
+        listed,
+        starts,
+        heads=len(heads),
+        heads_put_before=_heads_put(listed, put_to_others),
+        most=_holding_most(heads),
     )
+
+
+def _holding_most(heads: Sequence[CalleeToRead]) -> CalleeToRead | None:
+    """The head that holds most, the first in rank among those that hold as much."""
+    return max(heads, key=CalleeToRead.tied, default=None)
 
 
 def _heads_put(listed: Iterable[CalleeToRead], put_to_others: Collection[int]) -> int:
@@ -863,29 +875,40 @@ def _heads_listed(
     ranked: Sequence[CalleeToRead],
     heads: Sequence[CalleeToRead],
     making_room: Callable[[Sequence[CalleeToRead], int], Sequence[CalleeToRead]],
+    put_to_others: Collection[int],
 ) -> Sequence[CalleeToRead]:
     """The heads a list of ``ranked`` has places for, at most :data:`HEADS_FOR_IDLE`.
 
     Beside other functions only a head that holds artefacts or leads to unread code
-    nothing else leads to: one that only calls a shared helper is no gap of its own. A
-    head takes no place where a function left without a reason for it would hold more.
+    nothing else leads to: one that only calls a shared helper is no gap of its own. Head
+    by head, the one that holds most first and those another analyst was asked about last,
+    each takes a free place or that of a function shown which holds less than it.
     ``making_room`` orders ``ranked`` for a number of places, the ones that get them first.
     """
     if not ranked:
         return heads[:CALLEES_SHOWN]
-    heads = [head for head in heads if head.alone or head.held()][:HEADS_FOR_IDLE]
-    shown = {c.address for c in making_room(ranked, CALLEES_SHOWN)[:CALLEES_SHOWN]}
-    for places in range(len(heads), 0, -1):
-        listed = heads[:places]
+    most = sorted((h for h in heads if h.alone or h.held()), key=lambda h: -h.tied())
+    put = [h for h in most if h.address in put_to_others][:HEADS_FOR_IDLE]
+    fresh = [h for h in most if h.address not in put_to_others][:HEADS_FOR_IDLE]
+    taken: set[int] = set()
+    shown = making_room(ranked, CALLEES_SHOWN)[:CALLEES_SHOWN]
+    for head in (*fresh, *put):
+        places = len(taken) + 1
+        if places > HEADS_FOR_IDLE:
+            break
         room = CALLEES_SHOWN - places
-        left = making_room(ranked, room)[room:]
-        gives_way = [c for c in left if c.address in shown]
-        least = min(head.tied() for head in listed)
-        if all(c.tied() <= least for c in left) and (
-            places <= HEADS_KEPT or all(_idle(c) for c in gives_way)
+        # A head that is a function of the list too leaves its own place there.
+        others = [c for c in ranked if c.address != head.address]
+        left = making_room(others, room)[:room]
+        kept = {head.address, *(c.address for c in left)}
+        if all(
+            _idle(c) or (places <= HEADS_KEPT and c.tied() < head.tied())
+            for c in shown
+            if c.address not in kept
         ):
-            return listed
-    return []
+            taken.add(head.address)
+            ranked, shown = others, left
+    return [head for head in heads if head.address in taken]
 
 
 def _making_room(ranked: Sequence[CalleeToRead], room: int) -> tuple[CalleeToRead, ...]:
@@ -902,11 +925,11 @@ def _making_room(ranked: Sequence[CalleeToRead], room: int) -> tuple[CalleeToRea
 
 
 def _with_heads(
-    ranked: list[CalleeToRead], heads: Sequence[CalleeToRead]
+    ranked: list[CalleeToRead], heads: Sequence[CalleeToRead], put_to_others: Collection[int]
 ) -> tuple[CalleeToRead, ...]:
     """``ranked`` with its nearest kept (:func:`_with_nearest`) and the heads it has places for,
     before the first function on no path that nothing is tied to."""
-    listed = _heads_listed(ranked, heads, _making_room)
+    listed = _heads_listed(ranked, heads, _making_room, put_to_others)
     room = CALLEES_SHOWN - len(listed)
     rest = _making_room(ranked, room)
     last = len(rest) if len(rest) <= room else room - NEAREST_KEPT
@@ -1001,7 +1024,7 @@ def _index_to_read(
         return None
     # A head that is a row of the index is listed once, as a head where it is one of those listed.
     first = [c for c in _put_last(out, put_to_others)[0] if c.address not in put_to_others]
-    listed_heads = _heads_listed(first or out, heads, lambda ranked, _room: ranked)
+    listed_heads = _heads_listed(first or out, heads, lambda ranked, _room: ranked, put_to_others)
     taken = {c.address for c in listed_heads}
     ranked, put_before = _put_last([c for c in out if c.address not in taken], put_to_others)
     last = min(CALLEES_SHOWN - len(listed_heads), len(ranked) - put_before)
@@ -1011,6 +1034,7 @@ def _index_to_read(
         put_before=put_before,
         heads=len(heads),
         heads_put_before=_heads_put(listed_heads, put_to_others),
+        most=_holding_most(heads),
     )
 
 
@@ -1164,12 +1188,25 @@ def _any_head(ranked: Sequence[CalleeToRead]) -> bool:
 
 
 def _heads_said(found: CalleesFound) -> str:
-    """How many heads there are, what they are and what orders them, where the list holds some."""
+    """How many heads there are, what they are and what orders them; where the list holds none,
+    the one that holds most."""
     listed = sum(1 for c in found.ranked if c.head)
     if not listed:
-        return ""
+        if found.most is None:
+            return ""
+        tied = found.most.tied()
+        held = (
+            f"{hex(found.most.address)} holds most: {tied} artefact(s), those only through it included"
+            if tied
+            else "none holds an artefact"
+        )
+        return (
+            f" Besides, {found.heads} function(s) that call others are reached by no call the "
+            f"function index or a listing states; none is listed for that, and {held}."
+        )
     put = found.heads_put_before
-    last = f"; {put} put to another analyst too stand last among them" if put else ""
+    stand = "stands" if put == 1 else "stand"
+    last = f"; {put} put to another analyst too {stand} last among them" if put else ""
     return (
         f" Those with no known call to them are {listed} of the {found.heads} function(s) that "
         "call others and that no call the function index or a listing states reaches, by their "
@@ -1219,7 +1256,8 @@ def _code_violation(found: CalleesFound) -> Violation:
     mixed = len({c.own for c in ranked}) > 1
     order = "The program's own first, each" if mixed else _order_of(ranked)
     if found.put_before:
-        bound += f" The last {found.put_before} were put to another analyst too."
+        last = "last was" if found.put_before == 1 else f"last {found.put_before} were"
+        bound += f" The {last} put to another analyst too."
     if found.library:
         bound += (
             f" Left out: {found.library} function(s) around the routines you read that the "
@@ -1317,8 +1355,9 @@ def callees_asked_record(
         record["source"] = found.source
         around = "the function index lists"
     listed_heads = [hex(c.address) for c in shown if c.head]
-    if listed_heads:
+    if found.heads:
         record["heads"] = {"known": found.heads, "shown": listed_heads}
+    if listed_heads:
         around += " or that no known call reaches"
     if found.source == FROM_OWN_CODE:
         code = own_code(index, [*now, *job])
