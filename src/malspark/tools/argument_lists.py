@@ -17,9 +17,10 @@ which call is handed which texts, in what order.
   lets no address of a slot outlive the call it is handed to, so a call that is
   handed no address at or below a slot, in a function that keeps none in
   memory, its own frame's or another's, does not write that slot. What no store
-  of the run placed is no list; nor is one whose entries have another shape, one
-  with an address of the image at which no text starts, or one beside which the
-  code hands on a larger number than it has entries, which is counted. An entry
+  of the run placed is no list; nor is one whose entries have another shape, or
+  one with an address of the image at which no text starts. One beside which the
+  code hands on a larger number than it has entries is counted, and so is one
+  behind whose null the same block stores something, as in a structure. An entry
   before the null that was not read may be a null itself (``TextList.to_null``).
 * **Its shape.** Rows of structures begin as lists of texts do. A list is one for
   certain only where the frame has no room for as many rows of a wider kind
@@ -230,7 +231,7 @@ class _Held:
     left there before this block. ``start`` and ``behind``: its first slot and the one
     behind it, or behind the null that ends it (``to_null``); ``None`` where they are not
     counted from the entry's stack pointer. ``short``: the code hands on a larger number
-    beside it than it has entries.
+    beside it than it has entries, or stores something behind the null that ends it.
     """
 
     pairs: bool
@@ -878,6 +879,9 @@ class _Run:
         self.vectors: dict[int, tuple[_Value, _Value]] = {}
         # What the run's stores placed, by the stack pointer the slots are counted from.
         self.slots: dict[int, dict[int, tuple[_Value, int]]] = {}
+        # The words of the frame this block stores something in, by the same pointer; not those
+        # it pushes a value to that is not known, as a function saves its caller's registers.
+        self.touched: set[tuple[int, int]] = set()
         # The calls read so far: a slot holds its value and how many there were when it got it.
         self.run = 0
         self.block = _Block(parts=[start])
@@ -1068,6 +1072,10 @@ class _Run:
             held[place.off] = value, self.run
             if isinstance(value, _Frame) and not (self.function.counted and value == self.base):
                 self._saves(value)
+        if width is not None and width <= _WIDEST and not (pushed and value is None):
+            last = place.off + width - 1
+            for word in range(place.off // self.word, last // self.word + 1):
+                self.touched.add((place.base, word))
         if place.base == 0:
             self.block.stores.append((self._here, place.off, width, value))
 
@@ -1513,6 +1521,8 @@ class _Run:
                 return None
             places = range(place.off, end, word)
             ends = end + word
+        # The null may be a member of a structure that holds more.
+        goes_on = (place.base, ends // word) in self.touched
         held = [slots[off][0] for off in places]
         # A number that leads nowhere is no pointer.
         lead = self.function._place
@@ -1524,7 +1534,7 @@ class _Run:
             start,
             ends,
             to_null=not number,
-            short=not number and stated > len(places),
+            short=not number and (stated > len(places) or goes_on),
         )
 
     def _is_pair(self, value: _Value, length: _Value) -> bool:

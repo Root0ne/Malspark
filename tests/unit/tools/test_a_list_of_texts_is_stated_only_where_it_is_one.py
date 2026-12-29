@@ -189,6 +189,30 @@ class TestAListAnEntryMayEnd:
         assert stated[-1]["items"] == [{"made_from": ["first part", None]}, "program"]
 
 
+@pytest.mark.parametrize(
+    "member",
+    [
+        [_lea(RAX, DATA + E_PROGRAM), _store(RAX, 0x48)],
+        [_store(9, 0x48)],  # a value this reading does not follow
+        [_raw(b"\xc7\x44\x24\x48\x01\x00\x00\x00")],  # mov dword [rsp+0x48], 1
+    ],
+    ids=["a text", "a value not read", "half a word"],
+)
+def test_a_structure_that_holds_more_behind_its_null_is_counted(member: list[Emit]) -> None:
+    texts = _pointers_at([E_FIRST, E_SECOND])
+    hand = [_slot(RCX, 0x30), _call()]
+    assert _read([_room(0x58), *texts, *member, *hand], data=ENDED) == ([], 1)
+    assert _read([_room(0x58), *member, *texts, *hand], data=ENDED) == ([], 1)
+    ((one,), unsure) = _read([_room(0x58), *texts, *hand], data=ENDED)
+    assert (one["items"], unsure) == (["first part", "second part"], 0)
+
+
+def test_a_register_saved_behind_the_null_is_no_member() -> None:
+    body = [_raw(b"\x53"), _room(0x48), *_pointers_at([E_FIRST, E_SECOND])]  # push rbx
+    ((one,), unsure) = _read([*body, _slot(RCX, 0x30), _call()], data=ENDED)
+    assert (one["items"], unsure) == (["first part", "second part"], 0)
+
+
 @pytest.mark.parametrize("number", [3, 0x800])
 def test_a_list_beside_a_larger_number_is_counted(number: int) -> None:
     body = [_room(0x48), *_pointers_at([E_FIRST, E_SECOND]), _slot(RCX, 0x30)]
