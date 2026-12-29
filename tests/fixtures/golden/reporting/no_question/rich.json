@@ -133,6 +133,9 @@
    {
     "context": "the sample",
     "description": "the sample",
+    "evidence_ids": [
+     "ev_0002"
+    ],
     "indicator_type": "malicious-activity",
     "is_network": false,
     "kind": "hash",
@@ -146,6 +149,9 @@
    {
     "context": "the sample",
     "description": "the sample",
+    "evidence_ids": [
+     "ev_0002"
+    ],
     "indicator_type": "malicious-activity",
     "is_network": false,
     "kind": "hash",
@@ -159,6 +165,9 @@
    {
     "context": "the sample",
     "description": "the sample",
+    "evidence_ids": [
+     "ev_0002"
+    ],
     "indicator_type": "malicious-activity",
     "is_network": false,
     "kind": "hash",
@@ -172,6 +181,9 @@
    {
     "context": "the sample",
     "description": "the sample",
+    "evidence_ids": [
+     "ev_0002"
+    ],
     "indicator_type": "anomalous-activity",
     "is_network": false,
     "kind": "hash",
@@ -698,7 +710,7 @@
      }
     ],
     "category": "Payload delivery",
-    "comment": "the sample; published because the sample's own digest",
+    "comment": "the sample; published because the sample's own digest; evidence ev_0002",
     "to_ids": true,
     "type": "sha256",
     "uuid": "f294d2b0-70e2-5c29-ace1-c069c13ab658",
@@ -711,7 +723,7 @@
      }
     ],
     "category": "Payload delivery",
-    "comment": "the sample; published because the sample's own digest",
+    "comment": "the sample; published because the sample's own digest; evidence ev_0002",
     "to_ids": true,
     "type": "sha1",
     "uuid": "f52845cc-a911-5423-99d1-580004180d51",
@@ -724,7 +736,7 @@
      }
     ],
     "category": "Payload delivery",
-    "comment": "the sample; published because the sample's own digest",
+    "comment": "the sample; published because the sample's own digest; evidence ev_0002",
     "to_ids": true,
     "type": "md5",
     "uuid": "3cb19c43-8ca1-55cb-8431-f443d16d024a",
@@ -737,7 +749,7 @@
      }
     ],
     "category": "Payload delivery",
-    "comment": "the sample; published because the sample's own digest",
+    "comment": "the sample; published because the sample's own digest; evidence ev_0002",
     "to_ids": false,
     "type": "imphash",
     "uuid": "e5a9831a-746c-5313-85a0-6d7596353fd0",
@@ -885,6 +897,34 @@
   ],
   "reputation": [],
   "row_entries": [
+   {
+    "held_by": [
+     "ev_0002"
+    ],
+    "kind": "hash",
+    "value": "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+   },
+   {
+    "held_by": [
+     "ev_0002"
+    ],
+    "kind": "hash",
+    "value": "3395856ce81f2b7382dee72602f798b642f14140"
+   },
+   {
+    "held_by": [
+     "ev_0002"
+    ],
+    "kind": "hash",
+    "value": "44d88612fea8a8f36de82e1278abb02f"
+   },
+   {
+    "held_by": [
+     "ev_0002"
+    ],
+    "kind": "hash",
+    "value": "f34d5f2d4577ed6d9ceec516c1f5a744"
+   },
    {
     "held_by": [
      "ev_0004",

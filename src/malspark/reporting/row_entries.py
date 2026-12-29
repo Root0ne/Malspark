@@ -55,9 +55,11 @@ def row_entries(
 ) -> list[RowEntries]:
     """Each row's value that names no entry yet, with the entries whose answers hold it whole.
 
-    Read of the published rows and of every network row, the sample's own
-    digests apart, which the router establishes. A published row nothing
-    holds is recorded with no entry: the search ran and found none.
+    Read of the published rows and of every network row. A published row nothing
+    holds is recorded with no entry: the search ran and found none. The sample's
+    own digests are held by the identity tools' answers as well, whose calls
+    name the file by one of them (:func:`_identity_holders`); one no answer
+    holds is the router's own and is not recorded.
     """
     from malspark.analysis.evidence_roots import reading_branch
     from malspark.pipeline.validation import EntryTexts
@@ -65,11 +67,14 @@ def row_entries(
     from malspark.reporting.renderers.stix_renderer import publishes
 
     asked: dict[tuple[str, str], tuple[str, bool]] = {}
+    own: set[tuple[str, str]] = set()
     for row in rows:
         kind = str(row.kind or "")
         published = publishes(row.published)
-        if row.evidence_ids or row.source == "identity":
+        if row.evidence_ids:
             continue
+        if row.source == "identity":
+            own.add((kind, value_key(kind, row.value)))
         if published or kind in _NETWORK_KINDS:
             asked.setdefault((kind, value_key(kind, row.value)), (row.value, published))
     if not asked:
@@ -83,11 +88,29 @@ def row_entries(
     ]
     entries = EntryTexts.from_ledger(answered, corpus).with_launch_echoes()
     out: list[RowEntries] = []
-    for (kind, _key), (value, published) in asked.items():
+    for (kind, key), (value, published) in asked.items():
         held = _holding(entries, kind, value)
-        if held or published:
+        if (kind, key) in own:
+            found = {*held, *_identity_holders(answered, value)}
+            held = [str(entry.id) for entry in answered if str(entry.id) in found]
+        if held or (published and (kind, key) not in own):
             out.append(RowEntries(kind=kind, value=value, held_by=held))
     return out
+
+
+def _identity_holders(entries: Iterable[Any], digest: str) -> set[str]:
+    """The entries of the identity tools whose answer gives ``digest`` as a field of its own.
+
+    Such a tool computes the digest from the file, so its answer is a record of
+    it also where the call's path names the file by it.
+    """
+    from malspark.reporting.ledger_projection import identity_digests
+
+    return {
+        entry_id
+        for entry_id, held in identity_digests(list(entries))
+        if digest.strip().lower() in held
+    }
 
 
 def _with_its_answer(entry: Any) -> Any:
@@ -252,7 +275,7 @@ def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[Con
             ids = sorted(held_by, key=lambda one: order.get(one, len(order)))
             out.append(row.model_copy(update={"evidence_ids": ids}))
             continue
-        if row.evidence_ids or row.source == "identity" or not publishes(row.published):
+        if row.evidence_ids or not publishes(row.published):
             out.append(row)
             continue
         held = _held(row)

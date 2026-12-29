@@ -200,8 +200,8 @@ def platform_given_refusal(
       whole (``launch_echo.row_detonations``);
     * the record's search found the name in no entry.
 
-    The words say what the file name is, whom the platform gave the name in
-    which archives, and what the search left out.
+    The words say what the file name is, and whom the platform gave the name
+    for which detonations.
     """
     record = list(getattr(report, "platform_given_names", None) or ())
     if not record or kind not in NAMES_A_FILE:
@@ -281,33 +281,17 @@ def _listed(names: Iterable[str]) -> tuple[str, int]:
 
 
 def _refusal_words(rows: list[PlatformGivenName], relation: str) -> str:
-    """What the refusal says: the file name, whom the platform gave the name in which archives,
-    then what the run's search left out and found."""
+    """What the refusal says: the name the file's is or begins with, whom the platform gave it
+    and for which detonations."""
     from malspark.reporting.detonation_marks import launch_text
 
-    shown = f"`{launch_text(rows[0].name)}`"
-    if relation == "is":
-        its = f"its file name, read without case, is {shown}"
-    else:
-        its = f"its file name, read without case, begins with {shown} followed by `{relation}`"
+    its = "its file name is" if relation == "is" else "its file name begins with"
     given: list[str] = []
     for given_to, whom in _WHOM.items():
         listed, count = _listed(row.detonation for row in rows if row.given_to == given_to)
         if count:
-            archive = "the archive" if count == 1 else "the archives"
-            given.append(f"{whom} in {archive} it submitted for {listed}")
-    every, count = _listed(row.detonation for row in rows)
-    launched = any(row.launched_with.strip() for row in rows)
-    if not launched:
-        call = ""
-    elif count == 1:
-        call = "entries whose call was given that detonation's launch text and "
-    else:
-        call = "entries whose call was given one of their launch texts and "
-    searched = (
-        f"outside the reads of {every}, {call}entries holding that name only where their answer "
-        "repeats their own call, the run's search found it whole in no entry"
-    )
+            given.append(f"{whom} for {listed}")
     return (
-        f"{PLATFORM_GAVE}: {its}, the name the platform gave {' and '.join(given)}, and {searched}"
+        f'{PLATFORM_GAVE}: {its} "{launch_text(rows[0].name)}", '
+        f"the name the platform gave {' and '.join(given)}"
     )

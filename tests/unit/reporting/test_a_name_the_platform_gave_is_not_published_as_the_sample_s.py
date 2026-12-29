@@ -67,11 +67,8 @@ DIGEST_NAME = f"{SHA256}.exe"
 OTHER = static("ev_0001", {"strings": ["unrelated text"]})
 
 SINGULAR = (
-    "no: a name the platform gave is not published as the sample's: its file name, read "
-    "without case, is `ExampleMember.exe`, the name the platform gave the sample in the archive "
-    "it submitted for detonation 2, and outside the reads of detonation 2, entries whose call "
-    "was given that detonation's launch text and entries holding that name only where their "
-    "answer repeats their own call, the run's search found it whole in no entry"
+    "no: a name the platform gave is not published as the sample's: its file name is "
+    '"ExampleMember.exe", the name the platform gave the sample for detonation 2'
 )
 
 
@@ -187,13 +184,13 @@ class TestTheNameItsFileNameIsOrBeginsWith:
     def test_the_name_followed_by_an_extension(self) -> None:
         value = "C:\\Stage\\ExampleMember.exe.bat"
         assert _answer(_copy_run(value), value) == SINGULAR.replace(
-            "is `ExampleMember.exe`", "begins with `ExampleMember.exe` followed by `.`"
+            'is "ExampleMember.exe"', 'begins with "ExampleMember.exe"'
         )
 
     def test_the_name_followed_by_a_stream(self) -> None:
         value = "C:\\Stage\\ExampleMember.exe:Zone.Identifier"
         assert _answer(_copy_run(value), value) == SINGULAR.replace(
-            "is `ExampleMember.exe`", "begins with `ExampleMember.exe` followed by `:`"
+            'is "ExampleMember.exe"', 'begins with "ExampleMember.exe"'
         )
 
     @pytest.mark.parametrize(
@@ -209,8 +206,8 @@ class TestTheNameItsFileNameIsOrBeginsWith:
     def test_the_launch_script_s_member_name(self) -> None:
         value = f"C:\\Stage\\{SCRIPT}"
         assert _answer(_copy_run(value), value) == SINGULAR.replace(
-            "`ExampleMember.exe`, the name the platform gave the sample in",
-            "`ExampleLaunch.ps1`, the name the platform gave the sample's launch script in",
+            '"ExampleMember.exe", the name the platform gave the sample for',
+            '"ExampleLaunch.ps1", the name the platform gave the sample\'s launch script for',
         )
 
 
@@ -242,12 +239,8 @@ class TestAStreamRowNamesAFileToo:
     def test_a_stream_of_the_member_name_is_refused_on_every_surface(self, value: str) -> None:
         report = _copy_run(value, kind="alternate data stream")
         assert _answer(report, value) == (
-            "no: a name the platform gave is not published as the sample's: its file name, read "
-            "without case, begins with `ExampleMember.exe` followed by `:`, the name the platform "
-            "gave the sample in the archive it submitted for detonation 2, and outside the reads "
-            "of detonation 2, entries whose call was given that detonation's launch text and "
-            "entries holding that name only where their answer repeats their own call, the run's "
-            "search found it whole in no entry"
+            "no: a name the platform gave is not published as the sample's: its file name begins "
+            'with "ExampleMember.exe", the name the platform gave the sample for detonation 2'
         )
         assert _on_no_surface(report, value)
 
@@ -404,12 +397,8 @@ class TestWhichDetonations:
             [_upload(), _upload("d3", launch=third)],
         )
         assert _answer(report, COPY) == (
-            "no: a name the platform gave is not published as the sample's: its file name, read "
-            "without case, is `ExampleMember.exe`, the name the platform gave the sample in the "
-            "archives it submitted for detonations 2 and 3, and outside the reads of "
-            "detonations 2 and 3, entries whose call was given one of their launch texts and "
-            "entries holding that name only where their answer repeats their own call, the "
-            "run's search found it whole in no entry"
+            "no: a name the platform gave is not published as the sample's: its file name is "
+            '"ExampleMember.exe", the name the platform gave the sample for detonations 2 and 3'
         )
 
 
@@ -468,7 +457,7 @@ class TestTheRecord:
         upload["launch_launcher"] = {"sample_member": odd, "launcher_member": SCRIPT}
         value = f"C:\\Stage\\{odd}"
         assert _answer(_copy_run(value, uploads=[upload]), value) == SINGULAR.replace(
-            "`ExampleMember.exe`", "`Odd\\x60Member.exe`"
+            '"ExampleMember.exe"', '"Odd\\x60Member.exe"'
         )
 
     def test_the_rule_names_no_member_of_its_own(self) -> None:

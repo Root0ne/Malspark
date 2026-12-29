@@ -90,6 +90,33 @@ def test_a_value_of_the_file_s_strings_names_each_entry_that_holds_it() -> None:
     assert _ids(report, HOST) == ["ev_0001", "ev_0002"]
 
 
+def test_the_sample_s_own_digests_name_the_entries_that_give_them() -> None:
+    digests = {"sha256": "a" * 64, "sha1": "b" * 40, "md5": "c" * 32, "imphash": "d" * 32}
+    by_digest = {"path": f"/store/{digests['sha256']}"}
+    report = _built(
+        # The call names the file by its digest; the answer computed it.
+        _entry("ev_0001", "hashes", digests, args=by_digest),
+        # This one was given the digest and repeats it.
+        _entry("ev_0002", "strings", {**by_digest, "strings": []}, args=by_digest),
+        _entry("ev_0003", "strings", f"import hash {digests['imphash']}"),
+    )
+    stored = MalwareReport.model_validate(report.model_dump(mode="json"))
+
+    named = {r.value: r.evidence_ids for r in build_consolidated_iocs(stored)}
+    assert named == {
+        digests["sha256"]: ["ev_0001"],
+        digests["sha1"]: ["ev_0001"],
+        digests["md5"]: ["ev_0001"],
+        digests["imphash"]: ["ev_0001", "ev_0003"],
+    }
+
+
+def test_a_digest_no_answer_gives_is_the_router_s_own() -> None:
+    (row,) = build_consolidated_iocs(_built(_entry("ev_0001", "strings", "nothing of it")))
+
+    assert (row.source, row.evidence_ids, row.context) == ("identity", [], "the sample")
+
+
 def test_every_surface_names_the_same_entries() -> None:
     report = _built(_sweep(("url", URL)))
     stored = MalwareReport.model_validate(report.model_dump(mode="json"))
