@@ -1965,7 +1965,8 @@ def held_text(report: MalwareReport) -> str:
     # The composer's own fields are left out too, so a replay over a stored
     # report reads what the round read before any section was written; and the
     # agreement round's stored answers, a model's words no value stands in. The
-    # table of the program's own functions is printed and read by nothing else.
+    # table of the program's own functions and the tasks of a further detonation
+    # are printed and read by nothing else.
     dumped = report.model_dump(
         mode="json",
         exclude={
@@ -1976,6 +1977,7 @@ def held_text(report: MalwareReport) -> str:
             "intro_background",
             "c2_channels",
             "own_functions",
+            "launch_by_task",
         },
     )
     dumped["run_summary"] = without_stored_answers(dumped.get("run_summary"))

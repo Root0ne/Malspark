@@ -7,7 +7,7 @@ refers to, and the tables of texts those functions refer to. They are read
 from the file by the platform and were not observed running; nothing of the
 report but its printed table reads them.
 
-``read_by`` is the one reading of which of them an analyst had listed, by
+``read_by`` is the one reading of which of them an agent had listed, by
 address: the entries that hold the function's code. Without it the report says
 nothing of who read what. Linear in the index.
 """
@@ -60,7 +60,8 @@ def _row(function: ProgramFunction, read_by: Mapping[int, Sequence[str]] | None)
         size=function.size,
         calls=function.calls,
         texts=_kept_texts(text.text for text in function.texts),
-        texts_total=len(function.texts),
+        # A text without an address is a text all the same: their number is then not stated.
+        texts_total=None if function.unplaced else len(function.texts),
         listed_in=None if read_by is None else list(read_by.get(function.address, ())),
     )
 
@@ -77,7 +78,9 @@ def own_functions(
     own = [held.functions[address] for address in held.own()]
     if not own:
         return None
-    kept = sorted(own, key=lambda function: not (function.texts or function.tables))
+    kept = sorted(
+        own, key=lambda function: not (function.texts or function.unplaced or function.tables)
+    )
     kept = sorted(kept[:FUNCTIONS_KEPT], key=lambda function: function.address)
     users: dict[int, list[str]] = {}
     for function in own:

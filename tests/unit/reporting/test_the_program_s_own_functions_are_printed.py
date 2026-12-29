@@ -104,9 +104,19 @@ def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given(
     own = own_functions([_entry(_index())], {FIRST: ["ev_0050", "ev_0061"]})
     text = _printed(own)
 
-    assert "2 functions of the program's own code, 1 listed by an analyst." in text
+    assert "2 functions of the program's own code, 1 listed by an agent." in text
     assert "| ev_0050, ev_0061 |" in text
-    assert "| not listed by any analyst |" in text
+    assert "| not listed by any agent |" in text
+
+
+def test_texts_without_an_address_are_not_counted_as_none() -> None:
+    cells = [{"text": "alpha text"}, {"text": "beta text"}]
+    row = {"function": hex(FIRST), "direct": 2, "plain_strings": cells}
+    text = _printed(own_functions([_entry(_index(rows=[row]))]))
+
+    assert "| 0x401000 | - | 320 | 0 | - | - |" in text
+    assert "| 0x402000 | - | 48 | - | 0 | - |" in text
+    assert "Texts is a dash where it lists texts without their addresses. Source" in text
 
 
 def test_the_analyst_report_says_how_many_and_where_they_stand() -> None:

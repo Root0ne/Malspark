@@ -91,6 +91,8 @@ class ProgramFunction:
 
     ``calls`` is how many different functions and imported or resolved names
     its row lists as called; ``None`` for a function that is no row.
+    ``unplaced`` is how many texts its row lists without saying where they
+    start, which are none of ``texts``.
     """
 
     address: int
@@ -101,6 +103,7 @@ class ProgramFunction:
     texts: tuple[ProgramText, ...] = ()
     tables: tuple[TextTable, ...] = ()
     calls: int | None = None
+    unplaced: int = 0
 
 
 @dataclass(frozen=True)
@@ -180,6 +183,17 @@ def _texts(row: Mapping[str, Any]) -> tuple[ProgramText, ...]:
     return tuple(found)
 
 
+def _unplaced(row: Mapping[str, Any]) -> int:
+    """How many texts of a row do not say where they start."""
+    return sum(
+        1
+        for cell in row.get("plain_strings") or []
+        if isinstance(cell, Mapping)
+        and isinstance(cell.get("text"), str)
+        and _hex(cell.get("at")) is None
+    )
+
+
 def _tables(row: Mapping[str, Any]) -> tuple[TextTable, ...]:
     found = []
     for cell in row.get("text_tables") or []:
@@ -224,6 +238,7 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
             held,
             listed,
             sum(len(row[key]) for key in _CALLED if isinstance(row.get(key), list)),
+            _unplaced(row),
         )
         for text in held:
             texts.setdefault(text.address, text)

@@ -8,19 +8,28 @@ was launched with, how many processes there were and one line per kind of
 command (:func:`actions_lines`). Both read ``reporting.further_detonations``;
 a report of one detonation prints nothing of either.
 
+"Launched with" is said only of the tasks the record says ran the sample with
+the arguments; where it does not say, they were requested. The bundle prints
+each group of tasks under its own launch; the analyst report lists the commands
+of one group and counts the others in a sentence.
+
 Every bound says how much it left out and which entries hold it.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from malspark.analysis.launch_facts import TASKS_NAMED, WITH, WITHOUT
 from malspark.providers.command_kinds import FEW_VALUES, arguments_of
 from malspark.reporting.further_detonations import (
+    PAGE_CHARS,
     SIDES,
     DetonationRun,
     ImageRun,
+    LaunchGroup,
     PrintedLine,
     detonation_runs,
     entries_of,
@@ -52,10 +61,11 @@ VALUES_SHOWN = 500
 PROCESSES_NAMED = 8
 # What the analyst report prints of all further detonations together, and of one line.
 ACTIONS_SHOWN = 40
-ACTION_CHARS = 200
+ACTION_CHARS = PAGE_CHARS
 # How many images without a command line that report names per detonation.
 IMAGES_NAMED = 20
 
+_A_TASK = "A task is one run of the file in the sandbox"
 _FOLDED = "and {more:,} more that differ only in numbers or paths"
 _KINDS = {
     "path": "file",
@@ -74,25 +84,53 @@ def _number(run: DetonationRun) -> str:
     return run.name.removeprefix("d")
 
 
-def _launch(run: DetonationRun, ctx: _Context) -> str:
-    """``launched with `<arguments>```, as every surface writes them; ``""`` where unstated."""
+def _launch(run: DetonationRun, group: LaunchGroup, ctx: _Context) -> str:
+    """``launched with `<arguments>```, or ``requested with``; ``""`` where unstated.
+
+    The arguments as every surface writes them. Launched only where the record
+    says the group's tasks ran with them.
+    """
     from malspark.reporting.detonation_marks import launch_text
 
-    if run.launched_with is None:
+    if not run.launched_with:
         return ""
-    return f"launched with {_code_span(ctx.plain(launch_text(run.launched_with)))}"
+    said = "launched" if group.how == WITH else "requested"
+    return f"{said} with {_code_span(ctx.plain(launch_text(run.launched_with)))}"
 
 
-def _placed_words(run: DetonationRun) -> str:
-    """The processes of a detonation, and how many stand on each side the report states."""
-    said = _n(run.processes, "process", "processes")
+def _tasks_named(group: LaunchGroup, ctx: _Context) -> str:
+    """`` in 2 tasks (`a`, `b`)``, the names past a bound counted; ``""`` where none is named."""
+    from malspark.reporting.detonation_marks import launch_text
+
+    if not group.tasks:
+        return ""
+    names = [_code_span(ctx.plain(launch_text(task))) for task in group.tasks[:TASKS_NAMED]]
+    left = len(group.tasks) - len(names)
+    more = f" and {left:,} more" if left else ""
+    return f" in {_n(len(group.tasks), 'task', 'tasks')} ({', '.join(names)}{more})"
+
+
+def _not_settled(run: DetonationRun, group: LaunchGroup) -> str:
+    """What the record says of a launch it does not state to have reached the file."""
+    if not run.launched_with or group.how in (WITH, WITHOUT):
+        return ""
+    if run.honoured is False:
+        return " The run's record says the sandbox did not use these arguments."
+    which = "which of these tasks ran" if len(group.tasks) > 1 else "whether the file ran"
+    return f" The record does not say {which} with these arguments."
+
+
+def _placed_words(group: LaunchGroup) -> str:
+    """The processes of a group, and how many stand on each side the report states."""
+    said = _n(group.processes, "process", "processes")
     sides = [
-        f"{sum(image.processes for image in run.on(side)):,} {words}"
+        f"{sum(image.processes for image in group.on(side)):,} {words}"
         for side, words in SIDES
-        if run.on(side)
+        if group.on(side)
     ]
     # A report that places no process says nothing of the tree.
-    return said if len(sides) == 1 and run.on(None) else f"{said} ({', '.join(sides)})"
+    unplaced = not sides or (len(sides) == 1 and group.on(None))
+    return said if unplaced else f"{said} ({', '.join(sides)})"
 
 
 def _held_in(ids: Iterable[str]) -> str:
@@ -109,13 +147,21 @@ def _one_text(text: str, ctx: _Context) -> str:
     return _LINE_ENDING.sub(r"\\n", ctx.plain(marked_cut(text, LINE_CHARS)))
 
 
-def _process_block(run: DetonationRun, ctx: _Context) -> tuple[list[str], int, bool]:
-    """The processes by side and image, the lines left out for room, and whether one is cut."""
+@dataclass
+class _Room:
+    """What is left of a detonation's room, and what found none in it."""
+
+    lines: int = 0
+    chars: int = 0
+    left: int = 0
+    cut: bool = False
+
+
+def _process_block(group: LaunchGroup, room: _Room, ctx: _Context) -> list[str]:
+    """The processes of a group by side and image, as far as ``room`` goes."""
     out: list[str] = []
-    room, left, cut = CHARS_SHOWN, 0, False
-    shown = 0
     for side, words in SIDES:
-        images = run.on(side)
+        images = group.on(side)
         if images:
             out.append(f"{words[0].upper()}{words[1:]}")
         for image in images:
@@ -126,18 +172,33 @@ def _process_block(run: DetonationRun, ctx: _Context) -> tuple[list[str], int, b
             if image.unstated:
                 out.append(f"      no command line recorded ×{image.unstated:,}")
             for line in lines:
-                if shown >= LINES_SHOWN or room <= 0:
-                    left += 1 + line.more
+                if room.lines <= 0 or room.chars <= 0:
+                    room.left += 1 + line.more
                     continue
-                cut = cut or len(line.text) > LINE_CHARS
+                room.cut = room.cut or len(line.text) > LINE_CHARS
                 text = _one_text(line.text, ctx)
                 out.append(f"      {text} ×{line.times:,}")
                 if line.more:
                     second = _one_text(line.second, ctx)
                     out.append(f"        {_FOLDED.format(more=line.more)}: {second}")
-                shown += 1
-                room -= len(text)
-    return out, left, cut
+                room.lines -= 1
+                room.chars -= len(text)
+    return out
+
+
+def _group_lines(run: DetonationRun, group: LaunchGroup, room: _Room, ctx: _Context) -> list[str]:
+    """One group of tasks under its own launch."""
+    launch = _launch(run, group, ctx)
+    if group.how == WITHOUT:
+        # Its own launch had no arguments; the ones asked for are named where nothing before does.
+        launch = "started without these arguments" if group is not run.groups[0] else ""
+        launch = launch or f"{_launch(run, group, ctx)}, started without these arguments"
+    tasks = _tasks_named(group, ctx)
+    opened = f"{launch}{tasks}".strip()
+    said = f"{opened}: {_placed_words(group)}." if opened else f"{_placed_words(group)}."
+    said = f"{said[0].upper()}{said[1:]}{_not_settled(run, group)}"
+    block = _process_block(group, room, ctx)
+    return [said, "", *([*_fenced("\n".join(block)), ""] if block else [])]
 
 
 def _named_values(run: DetonationRun, ids: list[str], ctx: _Context) -> list[str]:
@@ -179,24 +240,28 @@ def further_detonation_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     lines: list[str] = []
     for run in detonation_runs(report):
         ids = entries_of(report, "sandbox_processes", run.name)
-        launch = _launch(run, ctx)
         lines.extend([_plain_heading(f"Detonation {_number(run)}: processes"), ""])
-        opened = f"{launch[0].upper()}{launch[1:]}. " if launch else ""
         if not run.images:
+            launch = next((_launch(run, group, ctx) for group in run.groups), "")
+            opened = f"{launch[0].upper()}{launch[1:]}. " if launch else ""
             lines.extend([f"{opened}The sandbox's process list names no process.", ""])
         else:
+            several = any(len(group.tasks) > 1 for group in run.groups)
             lines.extend(
                 [
-                    f"{opened}{_placed_words(run)}. Each image stands with how many processes "
+                    "Each image stands with how many processes "
                     "ran it and with every different command line and how often it was "
                     f"recorded; more than {FEW_VALUES} lines that differ only in "
-                    "numbers or paths are one line with two of them. Every process is in "
-                    f"{_held_in(ids)}.",
+                    "numbers or paths are one line with two of them."
+                    + (f" {_A_TASK}; the counts add up the tasks named above them." * several)
+                    + f" Every process is in {_held_in(ids)}.",
                     "",
                 ]
             )
-            block, left, cut = _process_block(run, ctx)
-            lines.extend([*_fenced("\n".join(block)), ""])
+            room = _Room(LINES_SHOWN, CHARS_SHOWN)
+            for group in run.groups:
+                lines.extend(_group_lines(run, group, room, ctx))
+            left, cut = room.left, room.cut
             if left:
                 lines.extend(
                     [
@@ -266,29 +331,65 @@ def _action_cell(line: PrintedLine, ctx: _Context) -> str:
     return said
 
 
+def _others_lines(run: DetonationRun, listed: LaunchGroup, ctx: _Context, where: str) -> list[str]:
+    """The tasks whose commands the table does not list, each group counted in one sentence."""
+    out: list[str] = []
+    for group in run.groups:
+        if group is listed:
+            continue
+        ran = _n(group.processes, "process", "processes")
+        tasks = _tasks_named(group, ctx)
+        if group.how == WITHOUT:
+            said = f"The sandbox also ran the file without these arguments{tasks}"
+        elif group.tasks:
+            said = f"The record does not say how the file was started{tasks}"
+        else:
+            said = "The record does not say which task some processes are of"
+        out.extend([f"{said}: {ran}, not counted here and listed in {where}.", ""])
+    return out
+
+
 def actions_lines(report: MalwareReport, ctx: _Context, where: str) -> list[str]:
     """What the sample did in each further detonation, one line per kind of command.
 
-    ``where`` names, as a link, the bundle's section that prints every line.
+    Listed are the tasks the record says ran it with the launch arguments, else
+    those of which it does not say. ``where`` names, as a link, the bundle's
+    section that prints every line.
     """
     runs = [run for run in detonation_runs(report) if run.images]
     lines: list[str] = []
     for run in runs:
-        images = run.on(True) or run.on(None)
-        kinds = kind_lines(images)
+        # The groups stand in this order; the tasks without the arguments are the last.
+        group = run.groups[0]
+        opened = f"Detonation {_number(run)}"
+        launch = _launch(run, group, ctx)
+        opened += f", {launch}" if launch else ""
+        if group.how == WITHOUT:
+            lines.extend(
+                [
+                    f"{opened}: the sandbox ran the file without these arguments"
+                    f"{_tasks_named(group, ctx)}, and recorded {_placed_words(group)}, listed in "
+                    f"{where}.",
+                    "",
+                ]
+            )
+            continue
+        images = group.on(True) or group.on(None)
+        kinds, inside = kind_lines(images)
         picked = _picked(kinds, max(1, ACTIONS_SHOWN // len(runs)))
-        launch = _launch(run, ctx)
+        tasks = len(group.tasks)
+        over = f" in {_n(tasks, 'task', 'tasks')}" if tasks else ""
+        added = f" {_A_TASK}; the counts here add up the {tasks:,}." if tasks > 1 else ""
         lines.append(
-            f"Detonation {_number(run)}{', ' + launch if launch else ''}: the sandbox recorded "
-            f"{_placed_words(run)}."
+            f"{opened}: the sandbox recorded {_placed_words(group)}{over}.{added}"
+            f"{_not_settled(run, group)}"
         )
         if picked:
-            whose = " in the sample's process tree" if run.on(True) else ""
+            whose = " in the sample's process tree" if group.on(True) else ""
             lines.extend(
                 [
                     "",
-                    f"The kinds of command recorded{whose}, each with how many processes ran it; "
-                    "a command its parent's line names whole stands there alone:",
+                    f"The kinds of command recorded{whose}, each with how many processes ran it:",
                     "",
                     _row("Program", "Command line", "Processes"),
                     _divider(3),
@@ -304,6 +405,14 @@ def actions_lines(report: MalwareReport, ctx: _Context, where: str) -> list[str]
             )
         lines.extend(_unstated_line(images, ctx))
         left = len(kinds) - len(picked)
-        rest = f"{_n(left, 'more kind', 'more kinds')} of command and all" if left else "All"
-        lines.extend(["", f"{rest} processes with their command lines: {where}.", ""])
+        out = [f"{_n(left, 'more kind', 'more kinds')} of command"] if left else []
+        if inside:
+            stand = "stands" if inside == 1 else "stand"
+            out.append(
+                f"{_n(inside, 'kind', 'kinds')} of command that {stand} only inside the line of "
+                "the command that started it"
+            )
+        absent = f"Not in the table: {' and '.join(out)}. " if out else ""
+        lines.extend(["", f"{absent}All processes with their command lines: {where}.", ""])
+        lines.extend(_others_lines(run, group, ctx, where))
     return lines

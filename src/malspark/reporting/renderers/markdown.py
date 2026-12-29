@@ -5736,12 +5736,15 @@ DIRECTED_TEXT_NOTE = (
 OWN_FUNCTIONS_TITLE = "The program's own functions"
 
 
-def _quoted_texts(texts: list[str], total: int, ctx: _Context) -> str:
-    """The texts of a row, each quoted as the triage pack quotes it, and how many are left out."""
+def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
+    """The texts of a row, each quoted as the triage pack quotes it, and how many are left out.
+
+    ``total`` is ``None`` where their number is not stated.
+    """
     from malspark.tools.artefact_index import sample_text
 
     said = ", ".join(_code_span(ctx.plain(sample_text(text))) for text in texts)
-    left = total - len(texts)
+    left = 0 if total is None else total - len(texts)
     if left > 0:
         said = f"{said} and {left:,} more" if said else f"{left:,}, not shown here"
     return said or "-"
@@ -5759,9 +5762,15 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         f"The platform read these functions from the file{by}; none of this was observed "
         f"running. {own.total:,} function{'' if own.total == 1 else 's'} of the program's own "
         "code"
-        + (f", {own.listed:,} listed by an analyst" if asked else "")
+        + (f", {own.listed:,} listed by an agent" if asked else "")
         + ". Calls counts the different functions and names a function calls, and is a dash "
-        f"where the index states none. Source: {entry}.",
+        "where the index states none"
+        + (
+            "; Texts is a dash where it lists texts without their addresses"
+            if any(row.texts_total is None for row in own.rows)
+            else ""
+        )
+        + f". Source: {entry}.",
         "",
         _row(*head, *(["Listed in"] if asked else [])),
         _divider(len(head) + asked),
@@ -5772,12 +5781,12 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
             _code_span(ctx.plain(row.name)) if row.name else "-",
             f"{row.size:,}" if row.size else "-",
             "-" if row.calls is None else f"{row.calls:,}",
-            f"{row.texts_total:,}",
+            "-" if row.texts_total is None else f"{row.texts_total:,}",
             _quoted_texts(row.texts, row.texts_total, ctx),
         ]
         if asked:
             cells.append(
-                _ids(ctx.value(i) for i in row.listed_in or ()) or "not listed by any analyst"
+                _ids(ctx.value(i) for i in row.listed_in or ()) or "not listed by any agent"
             )
         lines.append(_row(*cells))
     left = own.total - len(own.rows)

@@ -1996,7 +1996,7 @@ class _Analyst:
         title = "Static properties"
         link = self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
         one = own.total == 1
-        listed = f", {own.listed:,} of them listed by an analyst" if own.listed is not None else ""
+        listed = f", {own.listed:,} of them listed by an agent" if own.listed is not None else ""
         return [
             f"Functions of the program's own code, read from the file: {own.total:,}{listed}; "
             f"the evidence bundle lists {'it' if one else 'them'} with "

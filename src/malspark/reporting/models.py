@@ -1528,7 +1528,8 @@ class OwnFunction(BaseModel):
 
     ``calls`` is ``None`` where the index lists nothing of what it calls;
     ``texts`` holds the first of its ``texts_total`` texts, each the sample's
-    own; ``listed_in`` the entries that hold its code, ``None`` where the
+    own, and the total is ``None`` where the index lists texts of it without
+    their addresses; ``listed_in`` the entries that hold its code, ``None`` where the
     report did not ask who read it.
     """
 
@@ -1539,7 +1540,7 @@ class OwnFunction(BaseModel):
     size: int = 0
     calls: int | None = None
     texts: list[str] = Field(default_factory=list)
-    texts_total: int = 0
+    texts_total: int | None = 0
     listed_in: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
@@ -1559,7 +1560,7 @@ class OwnFunctions(BaseModel):
 
     Read from the file, not observed (``reporting.program_functions``).
     ``total`` and ``tables_total`` count what ``entry`` states; ``listed`` how
-    many of the functions an analyst had listed, ``None`` where not asked.
+    many of the functions an agent had listed, ``None`` where not asked.
     """
 
     model_config = _STRICT_CONFIG
@@ -2875,6 +2876,15 @@ class MalwareReport(BaseModel):
     # ``None``, and left out of the dump, where it states none and on a report
     # stored before the field existed.
     own_functions: OwnFunctions | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    # How each task of a further detonation ran the sample, by the detonation's
+    # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and
+    # ``UNSETTLED``, as the platform's reads of it state them. Printing reads
+    # it. Empty, and left out of the dump, where no read states it and on a
+    # report stored before the field existed.
+    launch_by_task: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
 
     # --- Pipeline observability ---
     run_summary: dict[str, Any] = Field(default_factory=dict)

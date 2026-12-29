@@ -46,6 +46,12 @@ _NAMED = re.compile(r"([A-Za-z_][\w.-]*=)(.*)", re.DOTALL)
 _PATH_START = re.compile(r"[A-Za-z]:[\\/]|\\\\|/|[%$~][^\s\\/]*[\\/]")
 # A path, a host's too (``\\host``, held without its first backslash), or digits alone.
 _COUNTED = re.compile(rf"{_PATH_START.pattern}|\\|\d[\d.]*\Z")
+_DIGITS = re.compile(r"\d+")
+_SEPARATOR = re.compile(r"[\\/]")
+# White space after a name with an extension: a program followed by words.
+_WORDS_AFTER_A_FILE = re.compile(r"\.\w{1,8}[\"']?\s")
+# What may stand after a command inside another's line: its end, or a shell's next command.
+_COMMAND_END = re.compile(r"[\"')]{0,8}\s{0,8}(?:\Z|[&|;<>]|\d>)")
 _OPTION_INSIDE = re.compile(r"\s(?:-|/\w)")
 _EXTENSION_END = re.compile(r"[\\/][^\\/\s]*\.\w{1,8}$")
 
@@ -58,8 +64,9 @@ _RUNS = "\0runs "
 class DifferingPlace:
     """A place where the lines of a kind differ: its first values and how many there are.
 
-    ``counted_through``: every value there is a path or is written in digits
-    alone (an IPv4 address too), so none of them is a name or a mode.
+    ``counted_through``: every value there is a path alone or is written in
+    digits alone (an IPv4 address too), so none of them is a name or a mode,
+    nor a program followed by words (:func:`_counted_through`).
     """
 
     values: tuple[str, ...]
@@ -120,6 +127,64 @@ def arguments_of(line: str) -> str:
     return line[first.end() :].strip() if first else ""
 
 
+def hands_on(line: str, command: str, within: int) -> bool:
+    """Whether ``line`` hands ``command`` on whole in its first ``within`` characters.
+
+    After the line's own program stands the command's program, its folder and
+    ``.exe`` aside, directly followed by the command's arguments and by nothing
+    more of that command. Two folders that are both stated must be the same one.
+    """
+    first, own = _TOKEN.match(command := command.strip()), _TOKEN.match(line, 0, within)
+    if first is None or own is None or own.end() >= within:
+        return False
+    folder, program = _program(_bare(first.group()))
+    arguments = command[first.end() :].strip()
+    if not program or len(arguments) > within:
+        return False
+    ends = re.compile(
+        re.escape(arguments) if arguments else rf"{re.escape(program)}(?:\.exe)?",
+        0 if arguments else re.IGNORECASE,
+    )
+    for found in ends.finditer(line, own.end(), within):
+        end = found.end()
+        if not _COMMAND_END.match(line, end):
+            continue
+        before = line[own.end() : end - len(arguments)]
+        if arguments and not before[-1:].isspace():
+            continue
+        named = before.rstrip().rstrip("\"'").casefold().removesuffix(".exe")
+        if not named.endswith(program):
+            continue
+        stated = named[: -len(program)]
+        if stated and not (stated[-1].isspace() or stated[-1] in "\\/\"'&|;(@"):
+            continue
+        if folder and stated[-1:] in ("\\", "/") and not stated.endswith(folder.casefold()):
+            continue
+        return True
+    return False
+
+
+def _counted_through(values: Iterable[str]) -> bool:
+    """Whether every value is a path alone or digits alone.
+
+    A path with white space in it is one only where nothing can be a word
+    after a program: no name with an extension stands before white space, its
+    last part holds none, and the folders that hold some are the same in every
+    value, numbers aside. What cannot be told from a command is no path.
+    """
+    spaced: set[tuple[str, ...]] = set()
+    for value in values:
+        if not _COUNTED.match(value):
+            return False
+        if not any(map(str.isspace, value)):
+            continue
+        *folders, last = _SEPARATOR.split(value)
+        if _WORDS_AFTER_A_FILE.search(value) or any(map(str.isspace, last)):
+            return False
+        spaced.add(tuple(_DIGITS.sub("0", part) for part in folders if any(map(str.isspace, part))))
+    return len(spaced) <= 1
+
+
 def _differing(lines: Iterable[tuple[str, ...]]) -> tuple[DifferingPlace, ...]:
     """The places at which the values of ``lines``, all of one form, are not all the same."""
     places: list[dict[str, str]] = []
@@ -131,7 +196,7 @@ def _differing(lines: Iterable[tuple[str, ...]]) -> tuple[DifferingPlace, ...]:
         DifferingPlace(
             values=tuple(islice(place.values(), FEW_VALUES)),
             different=len(place),
-            counted_through=all(_COUNTED.match(value) for value in place),
+            counted_through=_counted_through(place),
         )
         for place in places
         if len(place) > 1

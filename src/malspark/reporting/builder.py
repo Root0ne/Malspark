@@ -412,6 +412,10 @@ class MalwareReportBuilder:
         from malspark.reporting.program_functions import own_functions
 
         report.own_functions = own_functions(ledger)
+        # How each task of a further detonation ran the sample, for its printed processes.
+        from malspark.reporting.further_detonations import launches_by_task
+
+        report.launch_by_task = launches_by_task(ledger)
         # The published techniques a further detonation observed, marked with
         # the detonations that did: by the sandbox signatures that tag them and
         # by the reads behind them, which the evidence index marks.

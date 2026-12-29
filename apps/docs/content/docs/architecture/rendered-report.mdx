@@ -70,9 +70,16 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   the files, registry entries, mutexes and digests its signatures name with the
   processes. More than eight lines that differ only in numbers or paths are one
   line with two of them and a count; lines that differ in a switch or a name
-  are never joined. The analyst report's functionality section prints one line
-  per kind of command of the sample's process tree, at most 40 over all further
-  detonations, and links to the bundle
+  are never joined, and nor are quoted programs followed by words. A sandbox can
+  run the file in several tasks and pass the launch arguments in some of them
+  only: the processes stand under "Launched with" for the tasks the record says
+  ran with the arguments (`launch_by_task`), under "Requested with" where it
+  does not say, and apart for the tasks that ran without them. The analyst
+  report's functionality section prints one line per kind of command of the
+  sample's process tree for the first of these groups, at most 40 over all
+  further detonations, counts the other tasks in a sentence, and links to the
+  bundle. A command that the line of the command that started it names whole is
+  left out of that table and counted under it
   (`reporting.further_detonations`, `renderers/detonation_parts.py`). Every
   bound says how much it left out and which entries hold it. Techniques,
   indicators and rules do not read this printing.
