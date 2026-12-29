@@ -47,6 +47,7 @@ _TESTED_APART = (
     "evidence_roots",
     "roots_not_read",
     "sources",
+    "unplaced_sources",
     "independent_sources",
     "source_kinds",
     "support",
