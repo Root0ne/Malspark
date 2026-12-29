@@ -2543,6 +2543,8 @@ class ClaimInForceRow(BaseModel):
     technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     unverified_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     absence_kept_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Why the claim names no technique, as written (``ClaimEvidence.technique_reason``).
+    technique_reason: str = Field(default="", exclude_if=lambda v: not v)
 
 
 class FlaggedStatement(BaseModel):

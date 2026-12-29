@@ -2654,6 +2654,118 @@ def _read_noted_line(bare: str) -> tuple[str, ...] | None:
     return tuple(dict.fromkeys(i for i, reading in readings if reading != _NOTE_NEGATED))
 
 
+# A line that opens with "none" and goes straight on to its reason: a bracket, a
+# full stop, a semicolon, a colon or a dash. "NONE, T1027" is a list and "none for
+# the sample" a statement of its own; neither is one.
+_NONE_AND_REASON_RE = re.compile(r"none\b[*`_]*+\s*+(?:(?=\()|[.;:—–]|-(?=\s))", re.IGNORECASE)
+# Where one clause of a reason ends; the dot inside a sub-technique's id is no end.
+_REASON_CLAUSE_END_RE = re.compile(r"[;:,\n]|\.(?=\s|$)")
+# A word that leaves open whether the id beside it applies.
+_REASON_DOUBTS_RE = re.compile(
+    r"\b(?:candidates?|possibl[ey]|likely|probabl[ey]|plausibl[ey]|perhaps|maybe|may|might|could"
+    r"|would|should|if|unless|until|suspect\w*|potential\w*|tentativ\w*|pending|but|yet"
+    r"|however|instead|except\w*)\b|\?",
+    re.IGNORECASE,
+)
+_REASON_DENIES_RE = re.compile(r"\b(?:not|no|never|nor|neither|without|cannot)\b", re.IGNORECASE)
+_ID_LIST = rf"{ID_BODY}(?:\s*+(?:,|/|and|nor|or)\s*+{ID_BODY})*+"
+# A clause that says of the ids it opens with that they are not asserted.
+_IDS_DENIED_RE = re.compile(
+    rf"\s*+{_ID_LIST}\s++(?:(?:is|are|was|were|does|do)\s++)?"
+    r"(?:(?:not|never)\b(?!\s++(?:only|just|merely)\b)"
+    r"|(?:negated|withdrawn|refuted|rejected|unsupported)\b)(?P<rest>.*)",
+    re.IGNORECASE | re.DOTALL,
+)
+# A whole line that says of its ids that they are not asserted, and nothing else.
+_IDS_NOT_ASSERTED_RE = re.compile(
+    rf"{_ID_LIST}\s++(?:is|are)\s++not\s++(?:asserted|claimed)(?:\s++here)?", re.IGNORECASE
+)
+
+
+def _bracketed_and_beside(text: str) -> tuple[list[str], str]:
+    """What the outermost round brackets of ``text`` hold, and the text beside them, each
+    bracket a space there. A bracket nothing closes runs to the end of the text."""
+    held: list[str] = []
+    beside: list[str] = []
+    depth = at = 0
+    for place, char in enumerate(text):
+        if char == "(":
+            if not depth:
+                beside.append(text[at:place])
+                at = place + 1
+            depth += 1
+        elif char == ")" and depth:
+            depth -= 1
+            if not depth:
+                held.append(text[at:place])
+                at = place + 1
+    (held if depth else beside).append(text[at:])
+    return held, " ".join(beside)
+
+
+def _reason_sets_aside(reason: str) -> bool:
+    """Whether what stands in a bracket after "none" is a reason for claiming none.
+
+    It is, unless a clause of it names a technique and leaves open whether that
+    applies ("T1568 likely"), or it names techniques and says nothing of them
+    ("T1027", "At job")."""
+    named = False
+    for clause in _REASON_CLAUSE_END_RE.split(reason):
+        if _ANY_TECHNIQUE_ID_RE.search(clause) or _names_a_technique(clause):
+            named = True
+            if _REASON_DOUBTS_RE.search(clause):
+                return False
+    if not named:
+        return True
+    if not _ANY_TECHNIQUE_ID_RE.search(reason):
+        return _REASON_DENIES_RE.search(reason) is not None
+    words = _NOTE_WORD_RE.findall(_ANY_TECHNIQUE_ID_RE.sub(" ", reason))
+    return any(word.lower() not in _NAME_JOINING_WORDS for word in words)
+
+
+def _claims_none(bare: str) -> bool:
+    """Whether a TECHNIQUE line that names an id says it claims none.
+
+    One that opens with "none" and gives its reason after it: in brackets
+    (:func:`_reason_sets_aside`), or beside them, where every id it names is
+    denied outright ("NONE. T1547.001 is not asserted."); and one that says of its
+    ids that they are not asserted, and nothing else. An id that stands on such a
+    line with no denial ("NONE (for the loader); T1055") may be claimed: asked."""
+    if _IDS_NOT_ASSERTED_RE.fullmatch(bare):
+        return True
+    opening = _NONE_AND_REASON_RE.match(bare)
+    if opening is None:
+        return False
+    held, beside = _bracketed_and_beside(bare[opening.end() :])
+    if not all(_reason_sets_aside(reason) for reason in held):
+        return False
+    for clause in _REASON_CLAUSE_END_RE.split(beside):
+        if _ANY_TECHNIQUE_ID_RE.search(clause):
+            denied = _IDS_DENIED_RE.fullmatch(clause)
+            if (
+                denied is None
+                or _ANY_TECHNIQUE_ID_RE.search(denied["rest"])
+                or _REASON_DOUBTS_RE.search(denied["rest"])
+            ):
+                return False
+        elif _names_a_technique(clause):
+            return False
+    return True
+
+
+def technique_line_reason(line: str) -> str | None:
+    """A TECHNIQUE line that claims none and says why, as written; ``None`` for any other.
+
+    What the analyst wrote beside its NONE ("NONE (T1497 is not asserted: the code
+    shows no timing check)") is kept beside the claim (``ClaimEvidence.technique_reason``).
+    """
+    ids, unread = read_technique_line(line)
+    if ids or unread is not None:
+        return None
+    text = _TRAILING_BLOCK_SEPARATOR_RE.sub("", str(line or "").strip()).strip()
+    return None if _bare_technique(text).upper() in _NO_TECHNIQUE else text
+
+
 def read_technique_line(line: str) -> tuple[tuple[str, ...], str | None]:
     """``(technique ids, unread line)`` for one claim's TECHNIQUE line as written.
 
@@ -2677,7 +2789,10 @@ def read_technique_line(line: str) -> tuple[tuple[str, ...], str | None]:
     channel)", "(one per command, as listed)") leaves the id read; a note that
     says the id is not asserted, followed only by where or by what ("T1547.001
     (not supported by the traced code)", "none (T1055 withdrawn)"), claims none
-    of it; any other note keeps the line whole and asked about.
+    of it; any other note keeps the line whole and asked about. A line whose
+    first word is "none" and that gives its reason claims none, whatever ids the
+    reason names (``_claims_none``); its words are kept beside the claim
+    (:func:`technique_line_reason`).
     """
     text = str(line or "").strip()
     bare = _bare_technique(_without_catalogue_names(_TRAILING_BLOCK_SEPARATOR_RE.sub("", text)))
@@ -2695,6 +2810,8 @@ def read_technique_line(line: str) -> tuple[tuple[str, ...], str | None]:
     noted = _read_noted_line(bare)
     if noted is not None:
         return noted, None
+    if _claims_none(bare):
+        return (), None
     return (), text
 
 
@@ -3025,9 +3142,9 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
         # what the analyst was asked to rewrite it as — so each id is checked
         # as a technique on its own claim.
         technique_match = _field(tail, _LINE_TECHNIQUE_RE, _BLOCK_TECHNIQUE_LINE_RE)
-        technique_ids, technique_line = read_technique_line(
-            technique_match.group(1) if technique_match else ""
-        )
+        technique_said = technique_match.group(1) if technique_match else ""
+        technique_ids, technique_line = read_technique_line(technique_said)
+        technique_reason = technique_line_reason(technique_said)
 
         for technique_id in technique_ids or (None,):
             read_claim = ClaimEvidence(
@@ -3038,6 +3155,7 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
                 confidence=confidence,
                 technique_id=technique_id,
                 technique_line=technique_line,
+                technique_reason=technique_reason,
                 heading_note=note,
             )
             # The block it was read from, so blocks are counted as written,

@@ -6631,6 +6631,12 @@ def _carried_words(row: Any, ctx: _Context) -> str:
     return "; ".join(mark for mark in (said, before, objection) if mark)
 
 
+def _no_technique_said(row: Any, ctx: _Context) -> str:
+    """Why a claim names no technique, in its analyst's words, or ``""``."""
+    reason = _one_line(str(getattr(row, "technique_reason", "") or ""))
+    return f"technique, as written: {_inline_safe(reason, plain=ctx.plain)}" if reason else ""
+
+
 def _claim_item(
     row: Any,
     ctx: _Context,
@@ -6658,6 +6664,7 @@ def _claim_item(
         retry_added_marker(retried) if isinstance(retried, int) else "",
         carried,
         f"technique{'s' if len(ids) > 1 else ''} {', '.join(written)}" if ids else "",
+        _no_technique_said(row, ctx),
         f"confidence {row.confidence:.2f}" if isinstance(row.confidence, int | float) else "",
         found,
     ]

@@ -122,6 +122,8 @@ class ClaimInForce:
     # (``kept_after_absence_question``): the ATT&CK table's notes, per id.
     unverified_technique_ids: tuple[str, ...] = ()
     absence_kept_technique_ids: tuple[str, ...] = ()
+    # Why it claims no technique, as the analyst wrote it (``ClaimEvidence.technique_reason``).
+    technique_reason: str = ""
     # The mediator's rulings at the round limit on the lines that named it
     # (``ClaimEvidence.limit_rulings``), noted beside its evidence.
     limit_rulings: tuple[str, ...] = ()
@@ -184,6 +186,7 @@ def claims_in_force(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForce]
                     technique_ids=tuple(ids.get(block, ())),
                     unverified_technique_ids=tuple(unverified.get(block, ())),
                     absence_kept_technique_ids=tuple(kept.get(block, ())),
+                    technique_reason=str(getattr(claim, "technique_reason", "") or ""),
                     limit_rulings=tuple(
                         r for r in getattr(claim, "limit_rulings", None) or () if isinstance(r, str)
                     ),
@@ -380,6 +383,7 @@ def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
         technique_ids=list(claim.technique_ids),
         unverified_technique_ids=list(claim.unverified_technique_ids),
         absence_kept_technique_ids=list(claim.absence_kept_technique_ids),
+        technique_reason=claim.technique_reason,
     )
 
 
