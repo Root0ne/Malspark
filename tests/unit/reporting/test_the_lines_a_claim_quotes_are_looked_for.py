@@ -23,6 +23,7 @@ from malspark.reporting.quoted_lines import (
     FOUND_SHORTENED,
     NOT_COMPARED,
     NOT_FOUND,
+    ONLY_IN_THE_PACK,
     LinesRead,
 )
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
@@ -56,10 +57,12 @@ def _entries(**fields: Any) -> EntryTexts:
         ("it says “hello” and stops", FOUND),
         ("iVar1 = Open(a,0x20); if (iVar1 != 0)", FOUND),
         # As the pack words it.
-        ("MaxRetries (REG_DWORD) = 5", FOUND),
+        ("3 values, of which MaxRetries", FOUND + ONLY_IN_THE_PACK),
+        # The entry holds its words, the pack the whole of it: the entry is asked first.
+        ("MaxRetries (REG_DWORD) = 5", FOUND_SHORTENED),
         ("iVar1 = Open(a … Close(a);", FOUND_SHORTENED),
         ("iVar1 = Open(a, 0x20); Close(a);", FOUND_SHORTENED),
-        ("3 values, MaxRetries = 5", FOUND_SHORTENED),
+        ("3 values, MaxRetries = 5", FOUND_SHORTENED + ONLY_IN_THE_PACK),
         # Another value, another order, another line.
         ("MaxRetries (REG_DWORD) = 7", NOT_FOUND),
         ("Close(a); … iVar1 = Open(a", NOT_FOUND),
@@ -69,6 +72,56 @@ def _entries(**fields: Any) -> EntryTexts:
 )
 def test_a_quoted_line_is_read_by_its_letters_and_digits(quoted: str, state: str) -> None:
     assert LinesRead(_entries(), PACK).state_of("ev_0001", quoted) == state
+
+
+def _state(output: str, quoted: str) -> str:
+    entry = LedgerEntry(id="ev_0001", agent="a", server="s", tool="read", output=output)
+    return LinesRead(EntryTexts.from_ledger([entry])).state_of("ev_0001", quoted)
+
+
+@pytest.mark.parametrize(
+    ("output", "quoted"),
+    [
+        ('{"MaxRetries": 50}', "MaxRetries = 5"),
+        ("size 0x4000", "size 0x40"),
+        ("port 4431", "port 443"),
+        ("port 1443 open", "443 open"),
+        ("version 12.3", "version 1.23"),
+        ("version 1.23", "version 1.2"),
+        ("the ratio is 1.5", "the ratio is 1"),
+        ("at 0x400000 it", "400000"),
+        ("tag ab123456cd", "123456"),
+        ("value is 0x40", "value is 0"),
+    ],
+)
+def test_a_number_the_entry_does_not_write_is_not_found(output: str, quoted: str) -> None:
+    assert _state(output, quoted) == NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("output", "quoted", "state"),
+    [
+        ("size 0x4000, done", "size: 0x4000", FOUND),
+        ("size 1,048,576 bytes", "size 1048576", FOUND),
+        ("size 1048576 bytes", "size 1,048,576", FOUND),
+        ("values [5,100]", "values [5, 100]", FOUND),
+        ("10MB of it", "10 MB of it", FOUND),
+        ("version 1.23.", "version 1.23", FOUND),
+        # Cut by the quotation itself, which says so.
+        ("tag a1b2c3d4e5f6", "tag a1b2c3…", FOUND_SHORTENED),
+        ("tag a1b2c3d4e5f6", "…d4e5f6", FOUND_SHORTENED),
+    ],
+)
+def test_a_number_is_read_past_its_spacing_and_grouping(
+    output: str, quoted: str, state: str
+) -> None:
+    assert _state(output, quoted) == state
+
+
+@pytest.mark.parametrize("text", ["Привет мир", "Ärger über", "設定ファイル名", "𠮷野家 Quelle"])
+def test_a_text_the_entry_writes_by_its_characters_numbers_is_found(text: str) -> None:
+    assert "\\u" in json.dumps({"a": text})
+    assert _state(json.dumps({"a": text}), text) == FOUND
 
 
 def test_a_line_only_the_pack_words_so_is_not_found_without_it() -> None:
@@ -104,7 +157,7 @@ def _report(evidence: str, entries: EntryTexts | None) -> MalwareReport:
 
 def test_the_bundle_prints_what_was_found_and_the_analyst_report_does_not() -> None:
     report = _report(
-        '[ev_0001] "MaxRetries (REG_DWORD) = 5"; [ev_0001] "MaxRetries (REG_DWORD) = 7"; '
+        '[ev_0001] "iVar1 = Open(a, 0x20)"; [ev_0001] "MaxRetries (REG_DWORD) = 7"; '
         'NOT IN: [ev_0002] "nothing of it"',
         _entries(),
     )
@@ -119,6 +172,18 @@ def test_the_bundle_prints_what_was_found_and_the_analyst_report_does_not() -> N
         {"entry_id": "ev_0001", "state": "found"},
         {"entry_id": "ev_0001", "state": "not found"},
     ]
+
+
+def test_the_bundle_says_of_a_line_that_only_the_pack_holds_it() -> None:
+    bundle = MarkdownRenderer(layout=BUNDLE).render(
+        _report('[ev_0001] "3 values, of which MaxRetries"; [ev_0001] "= 5"', _entries())
+    )
+
+    assert (
+        "quoted lines: 1 found only in the triage pack (ev_0001), 1 not compared (ev_0001)"
+    ) in bundle
+    assert "only in the triage pack means" in QUOTED_LINES_RULE
+    assert "not compared means" in QUOTED_LINES_RULE
 
 
 @pytest.mark.parametrize("evidence", ["[ev_0001]", 'the row "MaxRetries" of it'])
@@ -145,7 +210,7 @@ def test_the_cost_grows_with_the_quotation(piece: str) -> None:
     )
 
 
-@pytest.mark.parametrize("piece", ["ab ab ", "x\n", "}", "\\u0041"])
+@pytest.mark.parametrize("piece", ["ab ab ", "x\n", "}", "\\u0041", "\\" * 80, "1,234", "ab1 "])
 def test_the_cost_grows_with_the_texts_searched(piece: str) -> None:
     held = _entries()
     assert_scales(

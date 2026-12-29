@@ -6642,8 +6642,11 @@ def _no_technique_said(row: Any, ctx: _Context) -> str:
 QUOTED_LINES_RULE = (
     "A line a claim quotes beside an entry's id was looked for in that entry and in the triage "
     "pack, by its letters and digits: found shortened means that its parts stand there in their "
-    "order with words left out between them; not found speaks of these texts alone, since the "
-    "text as each analyst's prompt held it is not kept."
+    "order with words left out between them; only in the triage pack means that the entry cited, "
+    "as the run holds it, does not hold the line and the pack does, perhaps for another entry; "
+    "not compared means that the line is too short to tell, or that the entry is not held whole; "
+    "not found speaks of these texts alone, since the text as each analyst's prompt held it is "
+    "not kept."
 )
 
 

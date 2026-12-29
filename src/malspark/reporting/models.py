@@ -2515,8 +2515,8 @@ class RuleStanding(BaseModel):
 
 class QuotedLineRow(BaseModel):
     """A line a claim quotes beside an entry's id, and whether that text was found
-    (``reporting.quoted_lines``): ``found``, ``found shortened``, ``not found`` or
-    ``not compared``."""
+    (``reporting.quoted_lines``): ``found`` or ``found shortened``, each also with ``only in
+    the triage pack`` behind it, ``not found`` or ``not compared``."""
 
     model_config = _STRICT_CONFIG
 
