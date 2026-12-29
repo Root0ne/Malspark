@@ -22,9 +22,11 @@ which call is handed which texts, in what order.
   code hands on a larger number than it has entries is counted, and so is one that
   something may stand behind, as in a structure (:meth:`FunctionLists._goes_on`). Three
   stores do not count there: of a register saved for the caller, of the compiler's guard
-  of the stack and, on x86, of the saved chain of handlers. Not seen is a member that a
-  call sets which was handed the structure itself, where a number stands beside it that
-  equals the number of its texts.
+  of the stack and, on x86, of the saved chain of handlers. Not seen is, where a number
+  stands beside it that equals the number of its texts, a member set by a call that was
+  handed the structure itself, or by the function through an address it counts from the
+  structure's start or adds to the stack or the frame pointer. Nor is a buffer behind
+  the texts, with a number or a null, that is filled from its end downwards.
   An entry before the null that was not read may be a null itself (``TextList.to_null``).
 * **Its shape.** Rows of structures begin as lists of texts do. A list is one for
   certain only where the frame has no room for as many rows of a wider kind
@@ -81,7 +83,7 @@ most :data:`ARGUMENTS_READ` lists.
 from __future__ import annotations
 
 from array import array
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -295,6 +297,9 @@ class _Block:
     handed: dict[int, tuple[int, bool]] = field(default_factory=dict)
     along: dict[int, tuple[int, bool]] = field(default_factory=dict)
     named: set[tuple[int, int]] = field(default_factory=set)
+    # The slots a store of no stated extent begins at, by the stack pointer they are counted from,
+    # and whether one ever places anything but null.
+    begun: dict[tuple[int, int], bool] = field(default_factory=dict)
     # The stores at addresses of the image: the place and the width, where it is stated.
     written: list[tuple[int, int | None]] = field(default_factory=list)
     # Where each part between two transfers of control starts, and where paths leave to: from,
@@ -401,6 +406,8 @@ class FunctionLists:
         self._touched: dict[tuple[int, int], bool] = {}
         self._named: set[tuple[int, int]] = set()
         self._named_from: set[int] = set()
+        # Where the stores of no stated extent begin that place more than null, and all of them.
+        self._begun: tuple[list[tuple[int, int]], list[tuple[int, int]]] = [], []
         self._written: list[tuple[int, int]] = []
         # By data section, the lowest place a store of no stated extent begins at.
         self._written_from: dict[int, int] = {}
@@ -449,6 +456,8 @@ class FunctionLists:
         """Mark the lists that may be the beginning of a structure as ``short``."""
         into = self._handed_into()
         self._named_from = {base for base, _word in self._named}
+        begun = sorted({one for block in self.blocks.values() for one in block.begun.items()})
+        self._begun = [at for at, other in begun if other], [at for at, _other in begun]
         for start, block in self.blocks.items():
             lowest = into.get(start)
             for at in sorted(block.calls.keys() | block.handed.keys()):
@@ -466,12 +475,18 @@ class FunctionLists:
         That is what any block stores right behind it: behind a null anything, behind the
         last of a stated number of entries anything but null. The word there is stored in
         too where its own address is ever handed on (:meth:`_Run._hands`), or one counted from
-        another stack pointer, which may be its own. Behind a null it is also what an earlier
-        call may have written, one that was ``handed`` an address at or below the list's
-        start, unless as this list.
+        another stack pointer, which may be its own. A store of no stated extent that begins
+        inside the list may reach it as well. Behind a null it is also what an earlier call
+        may have written, one that was ``handed`` an address at or below the list's
+        start, unless as this list and in no register the call gives back besides.
         """
         behind = held.base, held.behind // self.word
         if behind in self._named or len(self._named_from) > (held.base in self._named_from):
+            return True
+        words = len(held.entries) * (1 + held.pairs) + held.to_null
+        begun = self._begun[held.to_null]
+        first = bisect_left(begun, (held.base, held.behind - words * self.word))
+        if first < bisect_left(begun, (held.base, held.behind + self.word)):
             return True
         stored = self._touched.get(behind)
         if not held.to_null:
@@ -1038,9 +1053,7 @@ class _Run:
         self.away.clear()
         for value in (*self._held(), *self.gone):
             self._hands(self.block.along, at, value)
-        if self.gone:
-            # Their own words are noted; what goes on is the lowest.
-            self.gone = {min(self.gone, key=lambda one: one.off if one.base == 0 else _LOWEST)}
+        self._keeps_lowest()
         lowest = self._lowest_held()
         if lowest is not None:
             self.block.left = _lower(self.block.left, lowest.off if lowest.base == 0 else _LOWEST)
@@ -1124,20 +1137,36 @@ class _Run:
         call may be handed it out of sight. So it is with what registers and memory hold
         where a path leaves, and with a store from a slot on of no stated extent.
         """
+        if place.base == -1:
+            into[at] = _LOWEST, False
+            return
         if place.base == self.pointer.base and place.off < self.pointer.off:
             return
         one = place.off if place.base == 0 else _LOWEST, listed
         into[at] = min(into.get(at, one), one)
         self.block.named.add((place.base, place.off // self.word))
 
-    def _loses(self, value: _Value) -> None:
-        """What is computed from an address of the frame is one too, and is not followed."""
-        if isinstance(value, _Frame):
-            self.gone.add(value)
+    def _loses(self, value: _Value, register: int | None = None) -> None:
+        """What is computed from an address of the frame is one too, and is not followed.
 
-    def _fills(self, where: _Value) -> None:
-        """A store of no stated extent begins at ``where``, or from there on."""
+        From the stack or the frame pointer (``register``) it may be of any slot.
+        """
+        if isinstance(value, _Frame):
+            self.gone.add(_Frame(-1, 0) if register in (_SP, _BP) else value)
+
+    def _keeps_lowest(self) -> None:
+        """Of the addresses that went out of sight and are noted, the lowest goes on."""
+        if self.gone:
+            self.gone = {min(self.gone, key=lambda one: one.off if one.base == 0 else _LOWEST)}
+
+    def _fills(self, where: _Value, displacement: int = 0, other: bool = True) -> None:
+        """A store of no stated extent, of ``other`` than null, begins at ``displacement`` from
+        ``where``, or from there on."""
         if isinstance(where, _Frame):
+            if where.base != -1:
+                where = _Frame(where.base, where.off + displacement)
+                begun, place = self.block.begun, (where.base, where.off)
+                begun[place] = other or begun.get(place, False)
             self._hands(self.block.handed, self._here, where)
 
     def _lowest_held(self) -> _Frame | None:
@@ -1294,7 +1323,14 @@ class _Run:
             if index and base is not None:
                 # The address may be in the other register.
                 for one in self._held():
-                    self._fills(one)
+                    self._hands(self.block.handed, self._here, one)
+                self._fills(self._get(((code[i + 1] >> 3) & 7) | (rex & 2) << 2), displacement)
+            if index or not isinstance(where, int):
+                # Or be one that was computed from an address of the frame.
+                for one in self.gone:
+                    self._hands(self.block.handed, self._here, one)
+                    self._fills(one, displacement)
+                self._keeps_lowest()
             if index or width is None or not isinstance(where, int):
                 self._sweeps(where, displacement)
             else:
@@ -1311,7 +1347,7 @@ class _Run:
         place = _Frame(where.base, where.off + displacement)
         if index:
             self._takes(place)
-            self._fills(place)
+            self._fills(where, displacement)
             self.slots.clear()
             return
         words = exact // self.word
@@ -1379,7 +1415,7 @@ class _Run:
             return None
         if op in (0xA4, 0xA5, 0xAA, 0xAB):
             self._sweeps(self._get(7))
-            self._fills(self._get(7))
+            self._fills(self._get(7), other=op in (0xA4, 0xA5) or self._get(0) != 0)
             self.slots.clear()
         elif op in (0xA2, 0xA3):
             # A store at the address the instruction holds.
@@ -1387,9 +1423,11 @@ class _Run:
         elif self.is64 or not 0x40 <= op <= 0x4F:
             self._written(code, at, after, (None,), 0)
         if op in (0x01, 0x03) and ins.writes:
-            self._loses(self.registers.get(((code[i + 1] >> 3) & 7) | (rex & 4) << 1))
+            added = [((code[i + 1] >> 3) & 7) | (rex & 4) << 1]
             if code[i + 1] >> 6 == 3:
-                self._loses(self.registers.get((code[i + 1] & 7) | (rex & 1) << 3))
+                added.append((code[i + 1] & 7) | (rex & 1) << 3)
+            for register in added:
+                self._loses(self._get(register), register)
         self._written_registers(ins)
         if op in (0x31, 0x33) and code[i + 1] >> 6 == 3 and (rex & 8 or not self.is64):
             # A guard of the stack is mixed with the stack or the frame pointer.
@@ -1420,10 +1458,11 @@ class _Run:
             # What is computed may be an address in the frame too.
             self._saves(_Frame(-1, 0))
         for register in ins.writes:
-            self._loses(self.registers.get(register))
             if register == _SP:
                 self._lost()
-            elif register == _BP:
+                continue
+            self._loses(self._get(register), register)
+            if register == _BP:
                 self._set(_BP, None)
             else:
                 self._forget(register)
@@ -1573,7 +1612,7 @@ class _Run:
             self._forget(2)
         if 0x40 <= op <= 0x4F and code[i + 1] >> 6 == 3:
             # One of two addresses, by a condition.
-            self._loses(self.registers.get((code[i + 1] & 7) | (rex & 1) << 3))
+            self._loses(self._get((code[i + 1] & 7) | (rex & 1) << 3))
         if 0x40 <= op <= 0x4F or 0x80 <= op <= 0xBF or 0xC8 <= op <= 0xCF or op == 0xC7:
             self._written(code, at, after, (None,), 0)
             return self._written_registers(ins)

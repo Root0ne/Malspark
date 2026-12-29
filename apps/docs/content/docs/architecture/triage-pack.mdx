@@ -348,14 +348,18 @@ Each row holds, with the entry id that states each cell:
   that does not count its texts, those right behind whose end the function stores
   something anywhere (behind a stated number of entries, something other than null) or
   hands on the very address of that place (to a call, into memory, or in a register past
-  a branch; an address counted from another stack pointer may be that one), and those
-  ended by a null where an address at or below the list's start was handed on before,
-  unless as this list, or a store of no stated extent began there. Three stores do not
-  count: a register the function saves for its caller, the compiler's guard of the stack
-  and, on x86, the saved chain of exception handlers. Not seen is a member set by a call
-  that was handed the structure itself, where the number beside the structure equals the
-  number of its texts. A structure that is whole with its texts and a null is stated as
-  a list of them: nothing in the code tells the two apart. In x86 code
+  a branch or one the call gives back; an address counted from another stack pointer may
+  be that one), those inside which a store of no stated extent begins (beside a number,
+  not one by a string instruction that is seen to clear), and those ended by a null where
+  an address at or below the list's start was handed on before in one of these ways,
+  unless as this list and in none of those registers besides, or such a store may have
+  begun there. Three stores do not count: a register the function saves for its caller, the compiler's guard of the stack
+  and, on x86, the saved chain of exception handlers. Not seen is, where the number beside
+  the structure equals the number of its texts, a member set by a call that was handed the
+  structure itself, or by the function through an address it counts from the structure's
+  start or adds to the stack or the frame pointer. Nor is a buffer behind the texts, with a
+  number or a null, that is filled from its end downwards. A structure that is whole with
+  its texts and a null is stated as a list of them: nothing in the code tells the two apart. In x86 code
   that does not count its texts, a list whose slots are addressed by `esp` after a call
   is not stated. At most 8 MiB of code are read for
   lists; the functions past that and the bytes of their code are counted

@@ -457,6 +457,71 @@ def test_a_store_of_no_stated_extent_reaches_what_stands_behind_the_null(store: 
     assert _pair(_slot(RDI, 0x50), _raw(store)) == ([STATED], 0)
 
 
+# Ways to store through an address computed from the stack or the frame pointer.
+COMPUTED = {
+    "add rax, rsp": b"\x48\x01\xe0\xc7\x00\x01\x00\x00\x00",  # ...; mov dword [rax], 1
+    "add rax, rsp by its other form": b"\x48\x03\xc4\xc7\x00\x01\x00\x00\x00",
+    "add rax, rbp": b"\x48\x8d\x6c\x24\x20\x48\x01\xe8\xc6\x40\xf0\x01",  # lea rbp, [rsp+0x20]; ...
+    "cmovne rcx, rbp": b"\x48\x8d\x6c\x24\x20\x48\x0f\x45\xcd\xc6\x41\x28\x01",
+}
+NUMBERED = [*TestANumberThatIsNoCount.TEXTS, *TestANumberThatIsNoCount.HAND]
+
+
+class TestAMemberStoredThroughAComputedAddress:
+    @pytest.mark.parametrize("way", list(COMPUTED))
+    def test_one_added_to_the_stack_or_the_frame_pointer(self, way: str) -> None:
+        assert _pair(_raw(COMPUTED[way])) == ([], 1)
+
+    def test_an_address_added_to_and_stored_through_with_no_call_between(self) -> None:
+        # add rax, rcx; mov dword [rax], 1
+        store = _raw(b"\x48\x01\xc8\xc7\x00\x01\x00\x00\x00")
+        assert _pair(_slot(RAX, 0x28), store) == ([], 1)
+        assert _pair(_slot(RAX, 0x48), store) == ([], 1)
+        assert _pair(_slot(RAX, 0x50), store) == ([STATED], 0)
+
+    @pytest.mark.parametrize("slot", [0x30, 0x3F, 0x47, 0x48, 0x4F])
+    def test_an_indexed_store_that_begins_inside_the_list(self, slot: int) -> None:
+        store = _raw(b"\xc6\x44\x04" + bytes([slot, 1]))  # mov byte [rsp+rax+slot], 1
+        assert _pair(store) == ([], 1)
+        assert _pair(pair=[*PAIR, store]) == ([], 1)
+
+    def test_one_that_begins_behind_the_word_there_reaches_nothing(self) -> None:
+        assert _pair(_raw(b"\xc6\x44\x04\x50\x01")) == ([STATED], 0)
+
+    @pytest.mark.parametrize(
+        ("slot", "stated"),
+        [(0x28, True), (0x30, False), (0x3F, False), (0x47, False), (0x48, True)],
+    )
+    def test_the_displacement_beside_a_computed_address_counts(
+        self, slot: int, stated: bool
+    ) -> None:
+        # lea rax, [rsp+rcx*4+0x60]; mov byte [rax+rdx+slot-0x60], 1
+        store = b"\x48\x8d\x44\x8c\x60\xc6\x44\x10" + struct.pack("<bB", slot - 0x60, 1)
+        expected = ([STATED], 0) if stated else ([], 1)
+        assert _pair(_raw(store), room=0x48, pair=NUMBERED) == expected
+
+    @pytest.mark.parametrize(
+        ("slot", "stated"),
+        [(0x28, True), (0x30, False), (0x3F, False), (0x47, False), (0x48, True)],
+    )
+    def test_the_same_beside_a_number(self, slot: int, stated: bool) -> None:
+        store = _raw(b"\xc6\x44\x04" + bytes([slot, 1]))
+        expected = ([STATED], 0) if stated else ([], 1)
+        assert _pair(store, room=0x48, pair=NUMBERED) == expected
+
+    def test_a_list_cleared_first_is_stated_beside_its_number(self) -> None:
+        # lea rdi, [rsp+0x30]; ...; rep stosq
+        clear = [_slot(RDI, 0x30), _raw(b"\x31\xc0\xf3\x48\xab")]  # xor eax, eax
+        assert _pair(*clear, room=0x48, pair=NUMBERED) == ([STATED], 0)
+        fill = [_slot(RDI, 0x30), _raw(b"\xf3\x48\xab")]
+        assert _pair(*fill, room=0x48, pair=NUMBERED) == ([], 1)
+
+    def test_an_address_beside_an_index_begins_no_store_at_the_list(self) -> None:
+        # lea rcx, [rsp+0x30]; mov byte [rdx+rax], 1
+        other = [_slot(RCX, 0x30), _raw(b"\xc6\x04\x02\x01")]
+        assert _pair(*other, room=0x48, pair=NUMBERED) == ([STATED], 0)
+
+
 class TestAnX86CallHandedAnAddress:
     """``{a, b, null}`` from ebp-0x10 on, and what sets the word behind it."""
 
@@ -529,5 +594,26 @@ def test_many_addresses_handed_on_cost_what_their_code_does() -> None:
     assert_scales(
         lambda count: _image([CALLEE, [_room(0x58), *body(count), *PAIR]], ENDED),
         500,
+        artefact_index.index_image,
+    )
+
+
+@pytest.mark.parametrize(
+    "turn",
+    [b"\xc6\x84\x04", b"\x48\x8d\x84\x0c"],
+    ids=["indexed stores", "computed addresses, each before a store"],
+)
+def test_many_stores_of_no_stated_extent_cost_what_their_code_does(turn: bytes) -> None:
+    """All above the lists: ``mov byte [rsp+rax+n], 1``, or ``lea rax, [rsp+rcx+n]`` and a store."""
+
+    def body(count: int) -> list[Emit]:
+        store = b"\x01" if turn[0] == 0xC6 else b"\xc7\x00\x01\x00\x00\x00"
+        slots = [_raw(turn + struct.pack("<I", 8 * n) + store) for n in range(13, count + 13)]
+        return [*slots, *PAIR * (count // 8)]
+
+    assert _pair(*body(8)) == ([STATED, STATED], 0)
+    assert_scales(
+        lambda count: _image([CALLEE, [_room(0x58), *body(count)]], ENDED),
+        1000,
         artefact_index.index_image,
     )
