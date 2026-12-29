@@ -76,6 +76,7 @@ from malspark.schemas.isr_models import (
     judge_and_findings_note,
     judge_dropped_reason,
     judge_kept_note,
+    judge_map_refused_reason,
     judge_not_answered_reason,
     judge_row_note,
     judge_without_a_row_reason,
@@ -375,6 +376,8 @@ def build_capability_matrix(
             not_published = judge_without_a_row_reason(
                 "keep" if decided.decision == "keep" else "map", decided.check_finding
             )
+        elif decided is not None and decided.declined_by_check:
+            not_published = judge_map_refused_reason(_map_refusal(decided))
         elif (foreign and decided is None) or (asked and left_out):
             not_published = judge_not_answered_reason(foreign, unread=unread)
         elif not info.get("claimed") and not kept:
@@ -1150,10 +1153,10 @@ def _collect_techniques(
         row["layers"].append(_JUDGE_SOURCE)
         if decision.reason.strip():
             row["evidence"].append(decision.reason.strip())
-    # 5. What the row check decided. A kept technique rests on the entry the
-    # judge named a row of too; one the judge mapped on no row that can show the
-    # act stands in the matrix with why it is not published, and is claimed by
-    # nobody.
+    # 5. What the checks decided. A kept technique rests on the entry the
+    # judge named a row of too; one the judge mapped and a check refused, on no
+    # row that can show the act among them, stands in the matrix with why it is
+    # not published, and is claimed by nobody.
     review = technique_review(stix_output)
     for kept in review.decisions if review is not None else []:
         tid = kept.technique_id.strip().upper()
@@ -1162,7 +1165,7 @@ def _collect_techniques(
                 techniques[tid]["kept_entry"] = kept.evidence_id.lower()
     for refused in review.checked_decisions if review is not None else []:
         tid = refused.technique_id.strip().upper()
-        if refused.declined_by_check != NO_ROW_CODE or tid in techniques:
+        if not refused.declined_by_check or tid in techniques:
             continue
         row = _row(tid)
         row["layers"].append(_JUDGE_SOURCE)
@@ -1954,6 +1957,25 @@ def mapped_decisions(review: TechniqueReview | None) -> list[Any]:
         for d in review.checked_decisions
         if d.decision == "map" and d.evidence_ids and not d.declined_by_check
     ]
+
+
+def _map_refusal(decision: Any) -> str:
+    """Why a check refused the judge's map, as a reader of the matrix is told it.
+
+    The absence and the describe check write their finding as a question to the
+    analyst who made the claim; here it is said of the judge's reason. Any other
+    finding is a statement already.
+    """
+    from malspark.pipeline.validation import ABSENCE_CLAIM_CODE, CLAIM_DOES_NOT_DESCRIBE_CODE
+
+    said = {
+        ABSENCE_CLAIM_CODE: "the reason it gave reads as saying the behaviour is absent",
+        CLAIM_DOES_NOT_DESCRIBE_CODE: (
+            "the reason it gave shares no term with the technique: not its name, its tactic or "
+            "the words that describe it"
+        ),
+    }
+    return said.get(decision.declined_by_check, str(decision.check_finding or ""))
 
 
 def _catalogue_lookups(ledger: Sequence[Any] | None) -> set[str]:

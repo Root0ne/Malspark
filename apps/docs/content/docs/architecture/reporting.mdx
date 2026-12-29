@@ -552,13 +552,15 @@ is assembled from what the run gathered rather than recomputed beside it:
   declined (`attck.parent_of_a_published_sub_technique`), since a
   sub-technique says its parent. A map that fails is recorded as `decline`
   with the check's code and finding (`declined_by_check`, `check_finding`),
-  the judge's entries and reason kept beside them, and is never published (one
-  that failed on its row stands in the matrix, unpublished, with why); one
+  the judge's entries and reason kept beside them, and is never published: it
+  stands in the matrix, unpublished, with why ("the judge mapped it and named no
+  row that shows the act", or "the judge mapped it and the mapping did not pass
+  its check", the finding in brackets); one
   that stands is published as a technique the judge states — its row and
   mapping list the mapped entries as sources and carry the judge-only note —
   and so reaches the STIX attack-patterns, its mapped entries written on the
   export's `uses` edge, and `/reports/{id}/mitre`. A
-  declined technique stays on the review (`checked`, `checked_decisions`, a
+  technique the judge itself declined stays on the review (`checked`, `checked_decisions`, a
   field of its own so a reader of the earlier review still reads every keep
   and drop) and adds no text to the report. `scripts/replay/checked_techniques.py` rebuilds the
   checked list from a stored run's files. The answer is kept on the judge's bundle

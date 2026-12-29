@@ -342,6 +342,17 @@ def judge_without_a_row_reason(decision: str, finding: str) -> str:
     return f"{marker} ({said})" if said else marker
 
 
+# How the row of a technique opens that the judge mapped to entries and a check of the
+# mapping refused (``capability_matrix.settle_mapped_techniques``), why following in brackets.
+JUDGE_MAP_REFUSED_MARKER = "the judge mapped it and the mapping did not pass its check"
+
+
+def judge_map_refused_reason(why: str) -> str:
+    """Why a technique the judge mapped and a check refused is not published."""
+    said = str(why or "").strip()
+    return f"{JUDGE_MAP_REFUSED_MARKER} ({said})" if said else JUDGE_MAP_REFUSED_MARKER
+
+
 def is_judge_without_a_row(not_published: str) -> bool:
     """Whether a matrix row's ``not_published`` says no row that shows the act was named:
     :func:`judge_without_a_row_reason`'s, or one of the two of an answer that is missing or
