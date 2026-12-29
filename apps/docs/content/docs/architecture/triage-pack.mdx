@@ -253,7 +253,8 @@ source states there are counted (`starts_inside_functions`). The entry lists the
 functions of the program's own code with the bytes read of each
 (`own_functions`): package `main` and the packages of the main module the file's
 build information names, read where the go command reads it. A function whose owner the file does not state is
-counted (`functions_without_owner`) and never taken for the program's own.
+counted (`functions_without_owner`), its package is named (`packages_without_owner`), and it is
+never taken for the program's own.
 `function_names` names the functions that are no row, and `named_by` says what
 named them. A name that cannot be read leaves its function without one, and all
 names together are kept up to twice the file's size; the functions without

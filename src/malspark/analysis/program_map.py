@@ -27,10 +27,11 @@ give it:
 * ``own_functions`` — ``{address: size}`` of every function the file's own
   function table places in the program's own code, whether or not it is a row;
   a row of one also says ``own_code``. How many functions of that table have an
-  owner the file does not state is under ``functions_without_owner``, how many
-  stand without the name it gives them under ``functions_with_unread_names``,
+  owner the file does not state is under ``functions_without_owner``, and their
+  packages under ``packages_without_owner`` (``ProgramMap.without_owner``). How many
+  stand without the name it gives them is under ``functions_with_unread_names``,
   and how many starts another source states inside one of its functions under
-  ``starts_inside_functions``; no reader here needs the three counts.
+  ``starts_inside_functions``; no reader here needs these two counts.
 * ``function_names`` — ``{address: name}`` of the functions that table names
   and no row lists; ``named_by`` says what named them.
 * The calls between functions: each row's ``callees`` and ``callers``, and
@@ -238,6 +239,10 @@ class ProgramMap:
     address_takers: Mapping[int, tuple[int, ...]] = field(default_factory=dict)
     # Each import a row lists, with the functions that call it.
     imports: Mapping[str, tuple[int, ...]] = field(default_factory=dict)
+    # How many functions have an owner the file does not state, and their packages; ``None``
+    # where the answer does not name them all.
+    ownerless: int = 0
+    ownerless_packages: frozenset[str] | None = None
     # How many rows the entry had no room for (``tools.index_answer``).
     rows_left_out: int = 0
     absent: str = ""
@@ -248,6 +253,32 @@ class ProgramMap:
     def own(self) -> tuple[int, ...]:
         """The functions of the program's own code, by address; none where nothing states them."""
         return tuple(sorted(a for a, function in self.functions.items() if function.own))
+
+    @cached_property
+    def without_owner(self) -> frozenset[int]:
+        """The named functions whose owner the file does not state.
+
+        By the packages the answer names; of an answer that only counts such functions,
+        every one whose name alone does not say whose it is.
+        """
+        from malspark.tools.artefact_index import NAME_KEPT
+        from malspark.tools.function_table import NOT_STATED, owner_of, package_of
+
+        if not self.ownerless:
+            return frozenset()
+        named = self.ownerless_packages
+        unowned: dict[str, bool] = {}
+        for name in self.names.values():
+            if name in unowned:
+                continue
+            # A name kept in part may be cut inside its package.
+            cut = len(name) > NAME_KEPT and not package_of(name)
+            unowned[name] = cut or (
+                owner_of(name, None) == NOT_STATED if named is None else package_of(name) in named
+            )
+        return frozenset(at for at, name in self.names.items() if unowned[name]).difference(
+            self.own()
+        )
 
     @cached_property
     def heads(self) -> tuple[CodeHead, ...]:
@@ -728,6 +759,16 @@ def _grouped(pairs: Iterable[tuple[int, int]]) -> dict[int, tuple[int, ...]]:
     return {key: tuple(values) for key, values in out.items()}
 
 
+def _ownerless_packages(data: Mapping[str, Any]) -> frozenset[str] | None:
+    """The packages without a stated owner, ``None`` where the answer does not name them all."""
+    from malspark.tools.index_answer import left_out_of
+
+    named = data.get("packages_without_owner")
+    if not isinstance(named, list) or "packages_without_owner" in left_out_of(data):
+        return None
+    return frozenset(name for name in named if isinstance(name, str))
+
+
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
     from malspark.tools.index_answer import left_out_of
 
@@ -790,6 +831,8 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         calls=_grouped(stated_calls(data)),
         address_takers=_grouped((function, taker) for taker, function in _taken(data)),
         imports={name: tuple(functions) for name, functions in imports.items()},
+        ownerless=_count(data.get("functions_without_owner")),
+        ownerless_packages=_ownerless_packages(data),
         rows_left_out=left_out_of(data).get("rows", 0),
     )
 

@@ -496,6 +496,10 @@ class TestTheBuildInformationIsTheProgramsOwn:
         assert "functions_without_owner" not in answer
 
 
+def unowned_name(name: str) -> bool:
+    return function_table.owner_of(name, None) == function_table.NOT_STATED
+
+
 class TestWhoseTheFunctionsAre:
     def test_the_main_package_and_the_main_module_s_packages_are_the_program_s_own(self) -> None:
         program = Program(_functions(), build=MODULES)
@@ -505,6 +509,7 @@ class TestWhoseTheFunctionsAre:
         assert list(answer["own_functions"]) == [hex(base + program.start(n)) for n in own]
         assert set(answer["own_functions"].values()) == {len(RETURN)}
         assert "functions_without_owner" not in answer
+        assert "packages_without_owner" not in answer
         assert answer["named_by"] == ("the file's own function table and its build information")
 
     def test_without_build_information_only_main_is_known(self) -> None:
@@ -513,6 +518,10 @@ class TestWhoseTheFunctionsAre:
         assert len(answer["own_functions"]) == 3
         # Neither the runtime's function nor the one the compiler made for a type.
         assert answer["functions_without_owner"] == 4
+        # A function's package says whose it is, so naming these says it of every function.
+        unowned = answer["packages_without_owner"]
+        assert unowned == sorted(set(unowned))
+        assert {function_table.package_of(n) for n in NAMES if unowned_name(n)} == set(unowned)
         head = artefact_index.head_text(answer, len(answer["rows"]))
         assert "the file's own function table 9" in head
         assert (
