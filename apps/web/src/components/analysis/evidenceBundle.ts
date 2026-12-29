@@ -40,6 +40,8 @@ export interface BundleIndexRow {
   repeated_of: string | null;
   /** Whether the tool ran; null where the entry does not say. */
   ran: boolean | null;
+  /** A step the run had nothing to call for: no answer and no failure. */
+  not_run: boolean;
 }
 
 export interface BundleSection {
@@ -114,6 +116,7 @@ export function readBundle(body: string): { bundle: EvidenceBundle } | { problem
           truncated: r.truncated === true,
           repeated_of: r.repeated_of == null ? null : str(r.repeated_of),
           ran: r.ran === true || r.ran === false ? r.ran : null,
+          not_run: r.not_run === true,
         };
       }),
       sections: rows(doc.sections, (s) => {
@@ -127,6 +130,7 @@ export function readBundle(body: string): { bundle: EvidenceBundle } | { problem
 
 /** How an index row's result reads, with the tone it is drawn in. */
 export function resultWords(row: BundleIndexRow): { text: string; tone: string } {
+  if (row.not_run) return { text: "not run", tone: "text-text-secondary" };
   if (!row.ok) return { text: "failed", tone: "text-status-red" };
   if (row.repeated_of !== null) {
     const text = row.ran === true ? `ran, same as ${row.repeated_of}` : `same as ${row.repeated_of}`;
@@ -245,7 +249,7 @@ export function resolveTarget(
 
 /* ── The evidence index ───────────────────────────────── */
 
-export type IndexResult = "all" | "failed" | "trimmed" | "repeated";
+export type IndexResult = "all" | "failed" | "not_run" | "trimmed" | "repeated";
 
 export interface IndexFilters {
   query: string;
@@ -258,6 +262,7 @@ export const NO_INDEX_FILTERS: IndexFilters = { query: "", agent: "", result: "a
 export const INDEX_RESULTS: readonly { value: IndexResult; label: string }[] = [
   { value: "all", label: "Any result" },
   { value: "failed", label: "Failed" },
+  { value: "not_run", label: "Not run" },
   { value: "trimmed", label: "Trimmed" },
   { value: "repeated", label: "Answered from an earlier call" },
 ];
@@ -271,7 +276,8 @@ export function filterIndex(index: readonly BundleIndexRow[], filters: IndexFilt
   const words = filters.query.toLowerCase().split(/\s+/).filter(Boolean);
   return index.filter((row) => {
     if (filters.agent && row.agent !== filters.agent) return false;
-    if (filters.result === "failed" && row.ok) return false;
+    if (filters.result === "failed" && (row.ok || row.not_run)) return false;
+    if (filters.result === "not_run" && !row.not_run) return false;
     if (filters.result === "trimmed" && !row.truncated) return false;
     if (filters.result === "repeated" && row.repeated_of === null) return false;
     if (words.length === 0) return true;

@@ -68,6 +68,7 @@ from malspark.reporting.models import (
     InventoryQuestion,
     InventorySection,
     InventoryShortAnalysis,
+    InventoryStep,
     InventoryTable,
     InventoryTool,
     LimitationInventory,
@@ -95,6 +96,9 @@ LIST_LABEL = "What the run could not do (measured):"
 CAPTURE_KIND = "pcap"
 # How many failed calls a printed row names; the rest are counted.
 _CALLS_NAMED = 3
+# How many reasons for a step not run, and how many steps of each, section 11 names; the
+# bundle names every one.
+STEPS_NAMED = 3
 # How many unread callees on the start path a row names.
 _FIRST_UNREAD = 2
 # How many marked questions the agreement round's row names by address.
@@ -252,7 +256,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
             for call in read.failed
         ],
         steps_not_run=[
-            InventoryCall(entry=step.entry, tool=step.tool, error=step.error)
+            InventoryStep(entry=step.entry, tool=step.tool, reason=step.reason)
             for step in read.steps_not_run
         ],
         listed=len(listed),
@@ -583,23 +587,35 @@ def _not_run_rows(
     quote: Callable[[str], str],
     name: Callable[[str], str],
     entry: Callable[[str], str],
+    most: int | None = None,
 ) -> list[InventoryRow]:
-    """The steps the run made no call for, each with its reason: no failed call is one."""
-    held = inv.steps_not_run
-    if not held:
+    """The steps the run made no call for, by the reason each gives: no failed call is one.
+
+    ``most`` names that many reasons, and that many steps of each, and counts the rest;
+    ``None`` names every one.
+    """
+    by_reason: dict[str, list[InventoryStep]] = {}
+    for step in inv.steps_not_run:
+        by_reason.setdefault(step.reason, []).append(step)
+    if not by_reason:
         return []
-    named = "; ".join(
-        f"{name(step.tool)} ({entry(step.entry)}): {quote(step.error)}"
-        for step in held[:_CALLS_NAMED]
-    )
-    more = len(held) - _CALLS_NAMED
+    shown = list(by_reason.items())[:most]
+    named = []
+    for reason, steps in shown:
+        more = len(steps) - len(steps[:most])
+        named.append(
+            ", ".join(f"{name(step.tool)} ({entry(step.entry)})" for step in steps[:most])
+            + (f" and {_number(more)} more" if more else "")
+            + f": {quote(reason)}"
+        )
+    left = len(inv.steps_not_run) - sum(len(steps) for _reason, steps in shown)
     return [
         InventoryRow(
             NOT_RUN,
-            f"Steps not run, each with the reason recorded: {named}"
-            + (f"; and {more} more, listed in the bundle" if more > 0 else "")
+            f"Steps not run, each with the reason recorded: {'; '.join(named)}"
+            + (f"; and {_number(left)} more, listed in the bundle" if left else "")
             + ".",
-            tuple(step.entry for step in held),
+            tuple(step.entry for step in inv.steps_not_run),
             printed=True,
         )
     ]
@@ -970,6 +986,7 @@ def inventory_rows(
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
     claims_counted: int = 0,
+    steps_named: int | None = None,
 ) -> list[InventoryRow]:
     """Every row of the inventory, in a fixed order, each from its fixed template.
 
@@ -979,11 +996,12 @@ def inventory_rows(
     the row names (as recorded, unless a renderer writes it by its own rule);
     ``claims_not_discussed``, the count of analyst claims in force the report's body
     neither cites nor discusses, adds the row saying so (read after the body is
-    written, so only the renderers know it).
+    written, so only the renderers know it). ``steps_named`` bounds the row of the steps
+    not run, as section 11 prints it (:data:`STEPS_NAMED`); by default it names each.
     """
     rows = [
         *_failed_rows(inv, name, entry),
-        *_not_run_rows(inv, quote, name, entry),
+        *_not_run_rows(inv, quote, name, entry, steps_named),
         *_code_row(inv),
         *_recorded_rows(inv, quote, name),
         *_sandbox_rows(inv, name, entry),
@@ -1022,6 +1040,7 @@ def printed_rows(
         entry=entry,
         claims_not_discussed=claims_not_discussed,
         claims_counted=claims_counted,
+        steps_named=STEPS_NAMED,
     )
     return [row for row in rows if row.printed]
 

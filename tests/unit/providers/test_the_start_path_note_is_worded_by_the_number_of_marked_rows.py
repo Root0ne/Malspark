@@ -80,5 +80,5 @@ class TestEachWriterPassesTheNumber:
             for pid, task in ((10, "behavioral1"), (12, "behavioral2"))
         ]
         assert evidence_bundles.sandbox_start_facts(report) == {
-            STAGED: f"{STAGED_WORDS} (pid 10, pid 12). {PLURAL}"
+            STAGED: f"{STAGED_WORDS} (process 10, process 12). {PLURAL}"
         }

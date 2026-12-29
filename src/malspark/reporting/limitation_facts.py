@@ -113,6 +113,15 @@ class FailedCall:
 
 
 @dataclass(frozen=True)
+class StepNotRun:
+    """A step the run made no call for: its entry, its tool and the reason the entry gives."""
+
+    entry: str
+    tool: str
+    reason: str
+
+
+@dataclass(frozen=True)
 class NotRun:
     """A tool the run could not offer, and why."""
 
@@ -138,7 +147,7 @@ class LimitationFacts:
 
     failed: tuple[FailedCall, ...] = ()
     # The steps the run made no call for, each with the reason its entry gives.
-    steps_not_run: tuple[FailedCall, ...] = ()
+    steps_not_run: tuple[StepNotRun, ...] = ()
     not_run: tuple[NotRun, ...] = ()
     withheld: int = 0
     recorded: tuple[str, ...] = ()
@@ -161,11 +170,10 @@ def _error(entry: Any) -> str:
     return str(found).strip() if found else output
 
 
-def steps_not_run(entries: Iterable[Any], redone: Sequence[Redo] | None = None) -> list[FailedCall]:
-    """Each step the run made no call for, in ledger order, its reason as ``error``, but one a
-    later call of the same question answered (``redone``)."""
+def steps_not_run(entries: Iterable[Any], redone: Sequence[Redo] | None = None) -> list[StepNotRun]:
+    """Each step the run made no call for, in ledger order, but one a later call of the same
+    question answered (``redone``)."""
     from malspark.pipeline.triage_pack import NOT_RUN_PREFIX
-    from malspark.reporting.tool_kinds import kind_of
     from malspark.schemas.evidence import step_not_run
 
     entries = list(entries)
@@ -174,11 +182,10 @@ def steps_not_run(entries: Iterable[Any], redone: Sequence[Redo] | None = None) 
         return []
     answered = {redo.entry_id for redo in (redo_map(entries) if redone is None else redone)}
     return [
-        FailedCall(
+        StepNotRun(
             entry=str(entry.id or ""),
             tool=str(entry.tool or ""),
-            error=_error(entry).removeprefix(NOT_RUN_PREFIX).strip(),
-            kind=kind_of(entry),
+            reason=_error(entry).removeprefix(NOT_RUN_PREFIX).strip(),
         )
         for entry in held
         if str(entry.id or "") not in answered

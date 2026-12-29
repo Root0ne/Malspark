@@ -772,10 +772,12 @@ def _described(
 
 _STATEMENT = (
     "The job's sandbox report is {whole:,} characters long, and this is its short form. "
-    "Every part of it stands whole below except those listed here{unnamed}. Of each of these, "
-    "`counted` says what its rows hold, `rows_shown` gives rows unlike the others first and then "
-    "the first of those alike, and `rows_not_shown` counts the rest. `read` names the calls that "
-    "return any row whole; a claim about a row that is not shown is made from such a call."
+    "Every part of it stands whole below except those listed here{unnamed}; a long text that "
+    "stands in it twice is written once, and its second place names the first. Of each part "
+    "listed here, `counted` says what its rows hold, `rows_shown` gives rows unlike the others "
+    "first and then the first of those alike, and `rows_not_shown` counts the rest. `read` names "
+    "the calls that return any row whole; a claim about a row that is not shown is made from "
+    "such a call."
 )
 _UNNAMED = (
     "; {count:,} more are left out and only counted in `also_not_shown`, whose `not_named` says "

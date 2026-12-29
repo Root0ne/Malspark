@@ -12,6 +12,8 @@ from unittest.mock import MagicMock
 
 from malspark.reporting import composer
 from malspark.reporting.composer import (
+    NOT_IN_THE_LIST,
+    PUBLISHED_INDICATOR_CHARS,
     PUBLISHED_INDICATORS_HEADING,
     PUBLISHED_INDICATORS_LISTED,
     ReportComposer,
@@ -51,16 +53,20 @@ def test_each_published_value_stands_with_its_kind_its_reason_and_its_entries() 
         '- url "http://a.example7731.com/x": "extracted, ev_0003"',
         '- domain "c.example7731.com": "its host" [ev_0003, ev_0009]',
         '- ip "198.51.100.7"',
+        NOT_IN_THE_LIST,
     ]
-    assert "is not listed here was read or recorded in this run and is not published" in (
-        PUBLISHED_INDICATORS_HEADING
+    assert "not in this list was read or recorded in this run and is not published" in (
+        NOT_IN_THE_LIST
     )
 
 
 def test_a_run_that_publishes_none_says_so_and_one_without_a_value_says_nothing() -> None:
-    assert _said(_row("b.example7731.com", "no: a guest's own traffic", "domain")).endswith(
-        "- none; this run publishes no network indicator."
-    )
+    none = _said(_row("b.example7731.com", "no: a guest's own traffic", "domain"))
+    assert none.splitlines() == [
+        PUBLISHED_INDICATORS_HEADING,
+        "- none; this run publishes no network indicator.",
+        NOT_IN_THE_LIST,
+    ]
     assert _said(_row("C:\\x.exe", "yes: the judge kept it", "path")) == ""
     assert _published_indicators(PublishedAnswers(table={})) == ""
     # A table that could not be read, and a composer no report was handed to.
@@ -68,12 +74,26 @@ def test_a_run_that_publishes_none_says_so_and_one_without_a_value_says_nothing(
     assert _published_indicators(None) == ""
 
 
-def test_past_the_bound_the_rest_is_counted() -> None:
+def test_past_the_bound_the_rest_is_counted_and_no_value_is_said_to_be_unpublished() -> None:
     count = PUBLISHED_INDICATORS_LISTED + 1_234
     said = _said(*(_row(f"http://h{n}.example7731.com/", "yes: kept") for n in range(count)))
 
     assert len(said.splitlines()) == PUBLISHED_INDICATORS_LISTED + 2
-    assert said.endswith("- and 1,234 more, not listed here")
+    assert said.endswith(
+        "- and 1,234 more, published and not listed here: a network value that is not in this "
+        "list may be one of them"
+    )
+    assert NOT_IN_THE_LIST not in said
+
+
+def test_a_long_value_and_a_long_reason_stand_by_their_head_and_their_length() -> None:
+    value, why = "http://a.example7731.com/" + "x" * 20_000, "kept " + "y" * 9_000
+    line = _said(_row(value, f"yes: {why}")).splitlines()[1]
+
+    assert line == (
+        f'- url "{value[:PUBLISHED_INDICATOR_CHARS]}" (its first 300 of 20,025 characters): '
+        f'"{why[:PUBLISHED_INDICATOR_CHARS]}" (its first 300 of 9,005 characters)'
+    )
 
 
 def test_the_head_of_every_section_holds_what_the_sandbox_extracted() -> None:

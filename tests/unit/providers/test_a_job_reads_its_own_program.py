@@ -371,6 +371,7 @@ class TestTheJobsOwnSampleByAnotherOfItsNames:
         MalsparkApp._name_the_sample(app, sha256, "invoice.exe", str(sample))  # type: ignore[arg-type]
 
         md5 = hashlib.md5(b"synthetic bytes", usedforsecurity=False).hexdigest()
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
         sha1 = hashlib.sha1(b"synthetic bytes", usedforsecurity=False).hexdigest()
         for given in (sha256, md5, sha1, "invoice.exe", f"{sha256}.exe"):
             assert notes.program_of_the_sample("s", given, "/held") == f"{sha256}.job-1.exe"

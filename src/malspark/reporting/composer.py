@@ -1289,14 +1289,22 @@ PUBLISHED_TECHNIQUES_HEADING = (
     "TECHNIQUES THIS REPORT PUBLISHES (its ATT&CK table; the name beside each id is the "
     "catalogue's):"
 )
-# The heading of the network indicators the report publishes, for every section's prompt, how
-# many are listed there, and what is said where it publishes none of the values it holds.
+# The heading of the network indicators the report publishes, for every section's prompt; the
+# line under the list that says what a value it does not hold is, by whether the list names
+# every one published; how many it names, and how much of a value or of a reason it writes.
 PUBLISHED_INDICATORS_HEADING = (
-    "NETWORK INDICATORS THIS REPORT PUBLISHES (its indicator table, with the reason; a network "
-    "value named below that is not listed here was read or recorded in this run and is not "
-    "published as an indicator):"
+    "NETWORK INDICATORS THIS REPORT PUBLISHES (its indicator table, with the reason):"
+)
+NOT_IN_THE_LIST = (
+    "A network value that stands anywhere else in this request and not in this list was read or "
+    "recorded in this run and is not published as an indicator."
+)
+PUBLISHED_BESIDE_THE_LIST = (
+    "- and {left:,} more, published and not listed here: a network value that is not in this "
+    "list may be one of them"
 )
 PUBLISHED_INDICATORS_LISTED = 40
+PUBLISHED_INDICATOR_CHARS = 300
 # Said under the list when a published technique stands on a rule match alone.
 RULE_ONLY_NOTE = (
     "A technique marked 'rule match only' was matched by a rule and claimed by no "
@@ -1367,18 +1375,28 @@ def _published_indicators(answers: Any) -> str:
         return ""
     published = answers.network_rows
     if not published:
-        return f"{PUBLISHED_INDICATORS_HEADING}\n- none; {NO_PUBLISHED_NETWORK}."
+        return "\n".join(
+            [PUBLISHED_INDICATORS_HEADING, f"- none; {NO_PUBLISHED_NETWORK}.", NOT_IN_THE_LIST]
+        )
     rows = []
     for row in published[:PUBLISHED_INDICATORS_LISTED]:
         entries = [entry for entry in row.entries if entry not in row.why]
         rows.append(
-            f"- {row.kind.replace('_', ' ')} {quoted_value(row.value)}"
-            + (f": {quoted_value(row.why)}" if row.why else "")
+            f"- {row.kind.replace('_', ' ')} {_quoted_part(row.value)}"
+            + (f": {_quoted_part(row.why)}" if row.why else "")
             + (f" [{', '.join(entries)}]" if entries else "")
         )
-    if left := len(published) - len(rows):
-        rows.append(f"- and {left:,} more, not listed here")
+    left = len(published) - len(rows)
+    rows.append(PUBLISHED_BESIDE_THE_LIST.format(left=left) if left else NOT_IN_THE_LIST)
     return "\n".join([PUBLISHED_INDICATORS_HEADING, *rows])
+
+
+def _quoted_part(text: str) -> str:
+    """``text`` quoted, or its first :data:`PUBLISHED_INDICATOR_CHARS` characters and its length."""
+    if len(text) <= PUBLISHED_INDICATOR_CHARS:
+        return str(quoted_value(text))
+    head = quoted_value(text[:PUBLISHED_INDICATOR_CHARS])
+    return f"{head} (its first {PUBLISHED_INDICATOR_CHARS} of {len(text):,} characters)"
 
 
 # The calls one section may take: its answer and the one retry the validation

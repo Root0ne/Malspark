@@ -41,13 +41,15 @@ from malspark.pipeline.artefacts import (
 )
 from malspark.pipeline.nodes import _server_step_call
 from malspark.pipeline.triage_pack import (
+    FILE_NOT_HANDED,
     PIPELINE,
     CapaSettings,
     PackInputs,
     ServerAnswer,
     run_pack,
+    was_not_made,
 )
-from malspark.schemas.evidence import EvidenceCounter
+from malspark.schemas.evidence import EvidenceCounter, step_not_run
 from malspark.tools import staging
 
 PAYLOAD = b"\x00payload written by one server\xff"
@@ -877,9 +879,11 @@ class _Tool:
 
 
 class TestTheNodeHandsAFileFromOneServerToAnother:
-    def test_a_carved_file_reaches_the_scanner_at_a_path_it_opens(
-        self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
+    @staticmethod
+    def _carved_and_scanned(
+        base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> tuple[ServiceContainer, _Tool, Any]:
+        """The container, the scanner and the pack's result of a run whose carver writes a file."""
         settings = Settings(_env_file=None)
         settings.mcp.servers["carver"] = MCPServerConfig.model_validate(CARVER)
         settings.mcp.servers["scanner"] = MCPServerConfig.model_validate(SCANNER)
@@ -910,6 +914,27 @@ class TestTheNodeHandsAFileFromOneServerToAnother:
             _server_step_call(container, store),
             artefacts=store,
         )
+        return container, tools["scanner"], result
+
+    def test_a_file_that_does_not_reach_the_scanner_is_an_answer_the_run_lost(
+        self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(ArtefactStore, "path_for", lambda *_a, **_k: ("", "TimeoutError"))
+        _container, scanner, result = self._carved_and_scanned(base, tmp_path, monkeypatch)
+
+        (scanned,) = _entries(result, "scan")
+        assert not scanner.asked and scanned.error == FILE_NOT_HANDED.format(
+            why=f"art_{DIGEST} could not reach scanner: TimeoutError"
+        )
+        # No call was made, so nothing broke; the run was to have its answer all the same.
+        assert was_not_made(scanned) and "scan" not in result.failed
+        assert not step_not_run(scanned)
+
+    def test_a_carved_file_reaches_the_scanner_at_a_path_it_opens(
+        self, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        container, scanner, result = self._carved_and_scanned(base, tmp_path, monkeypatch)
+        job_root = base / staging.job_directory_name(container.job_key())
         (carved,) = _entries(result, "extract")
         (record,) = carved.pack_step["wrote"]
         assert record == {
@@ -921,7 +946,7 @@ class TestTheNodeHandsAFileFromOneServerToAnother:
         assert carved.pack_step["not_taken"][0]["name"] == "hostname"
         (scanned,) = _entries(result, "scan")
         assert scanned.ok and json.loads(scanned.output) == {"bytes": PAYLOAD.hex()}
-        (asked,) = tools["scanner"].asked
+        (asked,) = scanner.asked
         assert asked["file"] == str(job_root / "artefacts" / DIGEST / "inner.js")
         assert asked["digest"] == DIGEST
         assert scanned.pack_step["read"] == {"artefact_path": f"art_{DIGEST}"}

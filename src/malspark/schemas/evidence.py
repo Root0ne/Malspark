@@ -444,18 +444,22 @@ def call_was_made(entry: Any) -> bool:
 
 
 def step_not_run(entry: Any) -> bool:
-    """Whether the entry records a step the run made no call for and lost no answer by.
+    """Whether the entry records a step the pipeline had nothing to call for.
 
     A lookup no server declares, a step whose own condition does not hold, an
-    emulator that is not installed, a step the pack's budget stopped: the entry
-    says which, and it is no failed call. One whose server was to answer and
-    gave no tool to call (``pipeline.triage_pack.lost_unmade``) is a failure.
+    emulator that is not installed: the entry says which, and it is no failed
+    call. A step whose answer the run was to have (the budget stopped it, its
+    server gave no tool, its file did not reach the server:
+    ``pipeline.triage_pack.answer_lost``) is a failure, and so is a call an
+    agent made, whatever its tool answered.
     """
-    if call_state(entry) != NOT_RUN:
-        return False
-    from malspark.pipeline.triage_pack import lost_unmade
+    from malspark.core.platform_sources import PIPELINE_AGENT
 
-    return not lost_unmade(entry)
+    if _get(entry, "agent") != PIPELINE_AGENT or call_state(entry) != NOT_RUN:
+        return False
+    from malspark.pipeline.triage_pack import answer_lost
+
+    return not answer_lost(entry)
 
 
 def call_counts(entries: Any) -> dict[str, int]:

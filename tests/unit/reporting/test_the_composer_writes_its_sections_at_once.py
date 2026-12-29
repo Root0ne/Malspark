@@ -349,12 +349,15 @@ def test_the_head_note_rides_on_the_section_request(concurrent: bool) -> None:
                 report, _isr(), facts_block="FACTS", run_state="", concurrent=concurrent
             )
         )
-    from malspark.reporting.composer import _published_techniques
+    from malspark.reporting.composer import _published_indicators, _published_techniques
 
     heads = {str(m.content)[: m.response_metadata[SHARED_HEAD]] for m in seen}
-    # The head: the facts, the techniques the report publishes, then the claims in force.
+    # The head: the facts, the techniques and the network indicators the report publishes,
+    # then the claims in force.
     claims, _listed = claims_list_text(claims_list_lines(_isr()))
-    assert heads == {f"FACTS\n\n{_published_techniques(report)}\n\n{claims}\n\n"}
+    published = [_published_techniques(report), _published_indicators(composer._answers)]
+    assert all(published)
+    assert heads == {"\n\n".join(["FACTS", *published, claims, ""])}
 
 
 class TestTheLeadReleasesItsGroup:
@@ -593,6 +596,9 @@ class TestAgainstTheSequentialBase:
     The request bodies were re-pinned when the shared head came to end with the list of the
     claims in force: that block is the only change. They were re-pinned when its heading
     came to say what a claim marked in doubt is good for: that sentence is the only change.
+    They were re-pinned when the shared head came to name the network indicators the report
+    publishes, and a heading no fact stands under came to say so: those lines are the only
+    changes.
     """
 
     def test_the_requests_and_the_report_are_those_of_the_base(self) -> None:

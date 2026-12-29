@@ -5842,6 +5842,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
     """The program's own functions and the tables of texts they refer to."""
     entry = ctx.value(own.entry, pipes=True) or "this run's ledger"
     by = f" (named by {ctx.value(own.named_by, pipes=True)})" if own.named_by else ""
+    ran = ctx.sandbox_state == "observed"
     # With no function listed the head says so once, and the column has nothing to add.
     asked = bool(own.listed or own.listed_in_part)
     head = ["Address", "Name", "Bytes", "Calls", "Texts", "The texts"]
@@ -5849,7 +5850,7 @@ def _own_functions_lines(own: OwnFunctions, ctx: _Context) -> list[str]:
         _plain_heading(OWN_FUNCTIONS_TITLE),
         "",
         f"The platform read these functions from the file{by}: this is the program's code, not "
-        "a record of what ran, which section 6 holds. "
+        f"a record of what ran{', which section 6 holds' if ran else ''}. "
         f"{own.total:,} function{'' if own.total == 1 else 's'} of the program's own code"
         + ("" if own.listed is None else f", {_or_none(own.listed)} listed by an agent")
         + (f", {own.listed_in_part:,} not listed whole" if own.listed_in_part else "")
@@ -7440,7 +7441,8 @@ def _ransomware_block(
     read = read_note(ctx.report, note)
     written = note is not None and (note.filename or note.verbatim_content or note.sections)
     from_the_record = read.item or read.candidates or read.unrecorded
-    by_the_record = bool(from_the_record and not written and not lines)
+    named = written or (note is not None and note.company_id_hash)
+    by_the_record = bool(from_the_record and not named and not lines)
     if written or from_the_record:
         lines.extend(["Ransom note:", ""])
         if note is None:

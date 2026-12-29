@@ -214,6 +214,8 @@ from malspark.pipeline.sycophancy_detector import (
     detect_sycophancy,
 )
 from malspark.pipeline.triage_pack import (
+    EXCLUSIONS_UNREAD,
+    FILE_NOT_HANDED,
     NO_TOOL_TO_CALL,
     NOT_RUN_PREFIX,
     PIPELINE,
@@ -1753,7 +1755,7 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
                 recorder,
                 f"{names} withheld by the team's exclude_servers; no lookup was made"
                 if withheld is not None
-                else f"{names} withheld because the team's exclusions could not be read",
+                else f"{names}{EXCLUSIONS_UNREAD}",
             )
         server, tool_name, args = usable[0]
         from malspark.agents.base_agent import run_coro_blocking
@@ -1847,7 +1849,7 @@ def _reputation_lookup(container: ServiceContainer, sha256: str) -> Any:
 # Why a server step was not asked, by case. Each starts with the prefix the
 # pack reads a call that was never made by (``triage_pack._was_not_made``).
 STEP_WITHHELD = "{server} withheld by the team's exclude_servers; {tool} was not asked"
-STEP_WITHHELD_UNREAD = "{server} withheld because the team's exclusions could not be read"
+STEP_WITHHELD_UNREAD = "{server}" + EXCLUSIONS_UNREAD
 STEP_NO_SERVER = "no enabled tool server is configured as {server}; {tool} was not asked"
 
 
@@ -2238,7 +2240,9 @@ def _server_step_call(container: ServiceContainer, artefacts: Any = None) -> Any
         budget = step.budget_seconds or getattr(facts, "timeout_seconds", None) or left
         why = artefact_store.hand_over(artefacts, container, server, configured, held, budget)
         if why:
-            return answer(why, ok=False, made=False)
+            # No call was made, and the run was to have one, as where the server
+            # gave no tool: the reason says so by itself (``made`` adds the prefix).
+            return answer(FILE_NOT_HANDED.format(why=why), ok=False)
         args = _step_arguments(step, facts, held)
         try:
             with answering_for(current_agent()) as answered:

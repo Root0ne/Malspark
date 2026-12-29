@@ -1494,13 +1494,16 @@ and §13's evidence bounds say how many calls a guard answered with no tool
 run, Appendix A marks each such row "guard's answer, not run", and an agent
 whose only entries are these has gathered nothing.
 
-A step the run made no call for (a reputation lookup no server declares, a
-step whose own condition does not hold, an emulator that is not installed, a
-step the pack's budget stopped) is an entry that says why, and is neither an
-answer nor a failed call. It is counted apart in `run_summary.evidence.not_run`;
-the limitations name each with its reason, and Appendix A marks its row "not
-run". A step whose server was to answer and gave no tool to call is a failed
-call, because the run was to have its answer.
+A step of the pack with nothing to call for (a reputation lookup no server
+declares, a step whose own condition does not hold, an emulator that is not
+installed) is an entry that says why, and is neither an answer nor a failed
+call. It is counted apart in `run_summary.evidence.not_run`; the bundle's
+limitations name each with its reason, section 11 the first three reasons, and
+Appendix A and the console mark its row "not run". A step whose answer the run
+was to have stays a failed call: one the pack's budget stopped, one whose server
+gave no tool to call, one whose file did not reach its server, one withheld
+because the team's exclusions could not be read. So does a call an agent made,
+whatever its tool answered.
 
 A decompile is also a repeat when its answer is a function an earlier entry
 already holds, whatever address it was given: a call given an address inside

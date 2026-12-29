@@ -1924,8 +1924,7 @@ class TechnicalAnalysis(BaseModel):
 class InventoryCall(BaseModel):
     """A call that ran and failed, as the limitations inventory holds it
     (``reporting.limitation_inventory``): the addresses it was asked for, the later calls
-    that redid it (the run's one redo map), else each address a later call answered for. A
-    step the run made no call for is held in the same shape, its reason as ``error``."""
+    that redid it (the run's one redo map), else each address a later call answered for."""
 
     model_config = _STRICT_CONFIG
 
@@ -1935,6 +1934,16 @@ class InventoryCall(BaseModel):
     asked: list[int] = Field(default_factory=list)
     answered: list[tuple[int, str]] = Field(default_factory=list)
     redone_by: list[str] = Field(default_factory=list)
+
+
+class InventoryStep(BaseModel):
+    """A step the run made no call for, with the reason its entry gives."""
+
+    model_config = _STRICT_CONFIG
+
+    entry: str
+    tool: str
+    reason: str
 
 
 class InventoryTool(BaseModel):
@@ -2037,7 +2046,7 @@ class LimitationInventory(BaseModel):
     image_bases: list[int] = Field(default_factory=list)
     failed: list[InventoryCall] = Field(default_factory=list)
     # The steps the run made no call for, each with the reason its entry gives.
-    steps_not_run: list[InventoryCall] = Field(
+    steps_not_run: list[InventoryStep] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     # Routines whose code an entry lists, the routines they call that no entry lists,

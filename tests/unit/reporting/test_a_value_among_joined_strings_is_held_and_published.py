@@ -951,8 +951,9 @@ class TestARowThatIsItselfSeveralStrings:
         assert "ExampleKind" in printed
         for what in ("configuration row", "host identifier row"):
             assert (
-                f"1 further {what} is not printed here: its value holds, inside a longer run of "
-                "text, a string its label or another row names; the bundle lists it."
+                f"1 further {what} is not printed here: its value runs on past the string its "
+                "label or another row names, into the text beside it in the file; the bundle "
+                "lists it."
             ) in printed
         assert joined in MarkdownRenderer().render(report)
 

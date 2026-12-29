@@ -240,7 +240,8 @@ class TestTheNote:
             return next(line for line in text.splitlines() if line.startswith("### 5.9 "))
 
         assert heading(None).endswith("· _Observed in sandbox_")
-        assert heading(RansomNote(filename="READ.txt")).endswith("· _Written by the report model_")
+        for written in (RansomNote(filename="READ.txt"), RansomNote(company_id_hash="a1" * 8)):
+            assert heading(written).endswith("· _Written by the report model_")
 
     def test_a_note_no_writer_described_is_printed(self) -> None:
         assert "Your files were taken" in _printed(report_of(entry("ev_0003", [NOTE_ITEM])))

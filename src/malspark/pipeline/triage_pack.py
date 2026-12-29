@@ -964,7 +964,8 @@ NO_SERVER_CALLS = "this run calls no tool server, so {server}'s {tool} was not a
 NO_ARTEFACT_STORE = "it names a file of the job's artefact store, and this run keeps none"
 NO_CAPTURE = "it names the sandbox capture (capture_path), and this job has none"
 NO_SANDBOX_REPORT = "it names the sandbox report (sandbox_report_path), and this job has none"
-FILE_NOT_TAKEN_IN = "the job's {what} could not be taken into the artefact store: {why}"
+NOT_TAKEN_IN = " could not be taken into the artefact store: "
+FILE_NOT_TAKEN_IN = "the job's {what}" + NOT_TAKEN_IN + "{why}"
 NOTHING_TO_READ = "it reads the files {step} writes, and {step} {why}"
 CONDITION_UNMET = "it runs when {step}'s {value} is {wanted}, and {why}"
 NO_STEP_OF_THIS_RUN = "{step} is no step of this run"
@@ -4992,6 +4993,11 @@ NOT_RUN_PREFIX = "not run:"
 NO_TOOL_TO_CALL = NOT_RUN_PREFIX + " the server gave no tool to call ({why})"
 # How the entry of a step the pack's budget stopped begins.
 STOPPED_BY_BUDGET = NOT_RUN_PREFIX + " the pack's budget of "
+# How the entry of a step begins whose file did not reach the server that was to read it.
+FILE_NOT_HANDED = NOT_RUN_PREFIX + " a file it reads did not reach its server ({why})"
+# How the entry of a step ends whose server was withheld because the team's exclusions
+# could not be read: whether the team leaves it out is not known.
+EXCLUSIONS_UNREAD = " withheld because the team's exclusions could not be read"
 # How the line of a reputation lookup that was not made ends.
 LOOKUP_NOT_MADE_NOTE = "; this says nothing about the sample"
 
@@ -5034,6 +5040,23 @@ def lost_unmade(entry: Any) -> bool:
 
 def _stopped_by_budget(entry: Any) -> bool:
     return _said_of_failure(entry).startswith(STOPPED_BY_BUDGET)
+
+
+def answer_lost(entry: Any) -> bool:
+    """Whether the entry of a step never run says that the run was to have its answer.
+
+    Its server gave no tool to call (:func:`lost_unmade`), the budget stopped it, a file
+    it reads could not be taken in or handed to its server, or the team's exclusions could
+    not be read. A step with nothing to ask, or one the configuration leaves out, lost none.
+    """
+    said = _said_of_failure(entry)
+    return (
+        lost_unmade(entry)
+        or _stopped_by_budget(entry)
+        or said.startswith(FILE_NOT_HANDED.split("{", 1)[0])
+        or NOT_TAKEN_IN in said
+        or said.endswith(EXCLUSIONS_UNREAD)
+    )
 
 
 def _unattached_reason(server: str) -> str:

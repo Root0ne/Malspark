@@ -815,7 +815,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     ([(*_OPEN_OTHER, "mcp:two"), _READ], True, "another source opened it"),
     ([_OPEN_OTHER, _OPEN_OWN, _READ], True, "the sample is open again"),
     ([_OPEN_OTHER, *_with(program=_SAMPLE)], True, "the call itself names the sample"),
-    # An earlier call opened another file (finding 10).
+    # An earlier call opened another file.
     ([_OPEN_OTHER, _READ], False, "a tool without a kind opened another file"),
     ([_OPEN_OTHER, _FIND], False, "and the search after it"),
     ([_OPEN_OWN, _OPEN_OTHER, _READ], False, "after the sample"),
@@ -830,7 +830,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     ([_OPEN_OTHER, (*_OPEN_OWN, "mcp:one", "", False), _READ], False, "it did not open again"),
     ([_OPEN_OTHER, _READ, _READ], False, "a call that names nothing changes nothing"),
     ([*_with(program="dropped.exe"), _READ], False, "a call named another program"),
-    # The call names another file (finding 12).
+    # The call names another file.
     (_with(hash="cd" * 16), False, "an MD5"),
     (_with(digest="cd" * 20), False, "a SHA-1"),
     (_with(anything=_OTHER), False, "a digest under any name"),
@@ -858,7 +858,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     (_with(dll_name="payload.dll"), False, "a library the sample does not import"),
     (_with(command="o /work/dropped.exe; pdf"), False, "a command that opens a file"),
     (_with(programs=[_SAMPLE, "dropped.exe"]), False, "the sample beside another"),
-    # A name for a thing the reader does not know says nothing certain (finding 20).
+    # A name for a thing the reader does not know says nothing certain.
     (_with(hash=f"sha256:{_SAMPLE}"), True, "the sample's digest behind its kind"),
     (_with(hash=f"sha256:{_OTHER}"), False, "another digest behind its kind"),
     (_with(checksum=f"sha256={_OTHER}"), False, "with an equals sign"),
@@ -875,7 +875,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     (_with(library="kernel32"), True, "one the sample imports"),
     (_with(search_in="dropped.exe"), False, "where to look"),
     ([("search", {"query": "concatstrings3", "scope": "stage2"})], False, "a search's scope"),
-    # So does a call that takes up a program and does not say which (finding 21).
+    # So does a call that takes up a program and does not say which.
     *(([(name, {}), _READ], False, f"{name} says of nothing which") for name in _TAKE_UP),
     ([("connect_instance", {"port": 8081}), _READ], False, "another instance"),
     ([("instances_use", {"port": 8081}), _READ], False, "whatever the words' order"),
@@ -929,7 +929,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     ([("load_symbols", {"symbol_file": "x.map"}), _READ], True, "which only its call reads"),
     (_with(version=2), False, "a version"),
     (_with(mode="/work/dropped.exe"), False, "a setting that is a path"),
-    # A call that makes another program the open one (finding 24).
+    # A call that makes another program the open one.
     ([("set_active", {"index": 1}), _READ], False, "an index made the active one"),
     ([("set_active", {"name": "payload"}), _READ], False, "a name"),
     ([("make_active", {"index": 1}), _READ], False, "in other words"),
@@ -960,7 +960,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
             *(". x.r2", "!r2 x", "e bin.baddr=0x10000000"),
         )
     ),
-    # A harmless call leaves the source as it was (finding 25).
+    # A harmless call leaves the source as it was.
     *(
         ([(tool, args), _READ], True, f"harmless: {tool} {next(iter(args))}")
         for tool, args in (
@@ -991,7 +991,7 @@ _CALLS: list[tuple[list[tuple[Any, ...]], bool, str]] = [
     # What a call says for itself only.
     ([("strings", {"carved_path": "ev_0007.bin"}), _READ], True, "one call read a carved file"),
     ([_OPEN_OTHER, *_with(program=_SAMPLE), _READ], False, "one call named the sample"),
-    # A file named after the sample is another (finding 22).
+    # A file named after the sample is another.
     (_with(program=f"{_SAMPLE}.unpacked.exe"), False, "the sample unpacked"),
     (_with(program=f"{_SAMPLE}.dll"), False, "another extension"),
     (_with(program=f"/data/{_SAMPLE}.0a1b.exe"), True, "a server's own copy"),

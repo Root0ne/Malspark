@@ -227,6 +227,8 @@ class TestALongerDocument:
                 "family": "synth",
             },
         }
+        statement = said[SHORT_FORM_KEY]["statement"]
+        assert "a long text that stands in it twice is written once" in statement
         # The place it names is the one a call reads the text by.
         read = sandbox_report_section(report, "extracted.0.ransom_note.note")
         assert note[:200] in json.dumps(read, ensure_ascii=False).replace("\\n", "\n")

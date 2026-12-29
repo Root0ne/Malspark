@@ -82,6 +82,11 @@ class TestDynamicParser:
         assert "None of the calls the report counts is of the kinds this table lists." in (
             self.parser.parse(counted)
         )
+        # Counts in a form this parser does not read: what they hold is not known.
+        for counts in ([{"api": "CreateRemoteThread"}], {"4": {"NtReadFile": 100}, "5": ["x"]}):
+            said = self.parser.parse({"behavior": {"apistats": counts}})
+            assert "Not known: the report's counts are not all read, see below." in said
+            assert "None of the calls the report counts" not in said and "not read, " in said
         unlisted = {**processes, "unavailable": ["api_calls", "network.dns"]}
         said = self.parser.parse(unlisted)
         assert said.count("Not known: the report names this part unavailable") == 2

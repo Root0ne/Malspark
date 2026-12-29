@@ -17,7 +17,14 @@ import pytest
 from malspark.agents.own_code import Listed
 from malspark.reporting import program_functions
 from malspark.reporting.composer_pro import held_text
-from malspark.reporting.models import FileHashes, MalwareReport, OwnFunctions, SampleIdentity
+from malspark.reporting.models import (
+    FileHashes,
+    MalwareReport,
+    NetworkDomain,
+    NetworkIOCs,
+    OwnFunctions,
+    SampleIdentity,
+)
 from malspark.reporting.program_functions import own_functions
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.schemas.evidence import LedgerEntry
@@ -94,7 +101,7 @@ def test_the_bundle_lists_each_own_function_with_its_size_calls_and_texts() -> N
     assert "### The program's own functions" in text
     assert "The platform read these functions from the file" in text
     assert (
-        "this is the program's code, not a record of what ran, which section 6 holds. "
+        "this is the program's code, not a record of what ran. "
         "2 functions of the program's own code." in text
     )
     assert '| 0x401000 | `main.first` | 320 | 3 | 2 | `"alpha text"`, ' in text
@@ -102,6 +109,14 @@ def test_the_bundle_lists_each_own_function_with_its_size_calls_and_texts() -> N
     assert '| 0x406000 | 3 | 0x401000 | `"one"`, `"two"` and 1 more |' in text
     assert "library text" not in text
     assert "analyst" not in text.split("### The program's own functions")[1].split("##")[0]
+
+
+def test_the_head_names_section_6_only_where_a_sandbox_recorded_a_run() -> None:
+    report = _report(own_functions([_entry(_index())]))
+    report.network = NetworkIOCs(domains=[NetworkDomain(fqdn="a.example.org", source="sandbox")])
+
+    text = MarkdownRenderer(layout="bundle").render(report)
+    assert "not a record of what ran, which section 6 holds. 2 functions of the" in text
 
 
 def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given() -> None:

@@ -346,12 +346,15 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # longer in the technique table.
 # Re-pinned when the matched rules section 5 does not name came to be counted and nothing more
 # said of them: the end of each engine's line is the only change.
+# The runs that hold a sandbox's command line were re-pinned when its row came to call the
+# platform's number of the process one ("process 97", where it read "pid 97"): that cell is the
+# only change.
 STORED_RENDERS = {
     "run7": ("374cf40a12ad7118", "e7f21e6780fad443"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
-    "run4": ("fbf4dec8d5966d62", "ec417bee66db3c79"),
-    "local8": ("0c12c440d7d0d5e1", "433f7e61b228a860"),
-    "haiku4": ("f2b7f459e3bde0a9", "2d34c583ece1522b"),
+    "run4": ("ce916ddf63a510df", "bc4c66112804b121"),
+    "local8": ("37cb9787984269a7", "97ac007823cea8b1"),
+    "haiku4": ("e291259e92fb22ed", "aad1488a98b652fc"),
 }
 
 

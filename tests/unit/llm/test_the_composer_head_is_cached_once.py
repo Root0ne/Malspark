@@ -32,8 +32,10 @@ from malspark.reporting.claims_head import claims_list_lines, claims_list_text
 from malspark.reporting.composer import (
     COMPOSED_SECTIONS,
     ReportComposer,
+    _published_indicators,
     _published_techniques,
 )
+from malspark.reporting.narrative_agent import published_answers
 from tests.unit.reporting.test_the_composer_writes_its_sections_at_once import (
     _answer,
     _isr,
@@ -255,7 +257,13 @@ class TestTheHeadIsCachedOnce:
             assert rest["cache_control"] == head["cache_control"]
             heads.add(head["text"])
         claims, _listed = claims_list_text(claims_list_lines(_isr()))
-        assert heads == {f"{FACTS}\n\n{_published_techniques(_report())}\n\n{claims}\n\n"}, (
+        report = _report()
+        published = [
+            _published_techniques(report),
+            _published_indicators(published_answers(report)),
+        ]
+        assert all(published)
+        assert heads == {"\n\n".join([FACTS, *published, claims, ""])}, (
             "one prefix, the same on every section"
         )
         assert len({json.dumps(b.get("system"), sort_keys=True) for b in wire.bodies}) == 1

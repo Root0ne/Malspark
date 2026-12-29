@@ -238,6 +238,7 @@ def measured_limitation_facts(report: MalwareReport) -> dict[str, Any]:
     and the verdict and degraded-run facts as before."""
     from malspark.reporting.limitation_inventory import (
         MARKS,
+        STEPS_NAMED,
         inventory_rows,
         question_lines,
         reason_label,
@@ -254,7 +255,13 @@ def measured_limitation_facts(report: MalwareReport) -> dict[str, Any]:
     def _quoted(text: str) -> str:
         return f'"{" ".join(ids_written_out(str(text)).split())}"'
 
-    rows = inventory_rows(inventory, quote=_quoted, name=ids_written_out, reason_as=reason_label)
+    rows = inventory_rows(
+        inventory,
+        quote=_quoted,
+        name=ids_written_out,
+        reason_as=reason_label,
+        steps_named=STEPS_NAMED,
+    )
     listed, other = question_lines(inventory, quote=_quoted, name=ids_written_out)
     return {
         MEASURED_LIST_FACT: [row.text for row in rows if row.printed],
