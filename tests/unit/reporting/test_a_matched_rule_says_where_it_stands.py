@@ -274,6 +274,19 @@ def test_an_offset_above_the_image_base_is_one_where_the_answer_gives_offsets() 
     assert '"main.run"' in _one([_rules([_rule(XOR, far + 0x10)], facts=facts), _far(far)]).where
 
 
+@pytest.mark.parametrize("header", [0x0, 0x3C])
+@pytest.mark.parametrize("starts", [[], [hex(BASE + MAIN)]])
+def test_a_place_in_the_header_leaves_the_addresses_beside_it_addresses(
+    header: int, starts: list[str]
+) -> None:
+    rows = [_rule(XOR, BASE + MAIN + 0x10), _rule("a file format", header)]
+    entry = _rules(rows, facts={**CODE_FACTS, "function_starts": "/function_starts"})
+    data = {**entry.structured, "function_starts": starts}
+    ledger = [entry.model_copy(update={"structured": data}), _index(), _opened(MAIN)]
+    row, _other = rule_standings(ledger, _isr(CONFIRMS.replace("0x1010", "0x401010")))
+    assert (row.own, row.opened, row.supported_by) == (1, 1, ["reader claim 1"])
+
+
 @pytest.mark.parametrize("facts", [{**CODE_FACTS, "places": {}}, None])
 def test_a_place_an_answer_gives_undeclared_is_not_denied(facts: dict[str, Any] | None) -> None:
     if facts is None:
@@ -349,6 +362,31 @@ OPENED, UNKNOWN = (
             _answer("show_it", BODY.replace("FUN_401000", "work"), declared=False, at=START),
             UNKNOWN,
         ),
+        # Code in a form that is not read, of the function asked for; an error shows none.
+        (
+            _answer(
+                "show_it",
+                "void fcn.00401000 (void)\n{\n  memcpy (a, b);\n  return;\n}\n",
+                declared=False,
+                at=START,
+            ),
+            UNKNOWN,
+        ),
+        (
+            _answer(
+                "show_it",
+                json.dumps(
+                    [{"offset": BASE + MAIN + n * 2, "opcode": "xor eax, eax"} for n in range(20)]
+                ),
+                declared=False,
+                at=START,
+            ),
+            UNKNOWN,
+        ),
+        (
+            _answer("show_it", "Error: no such function", declared=False, at=START),
+            "no agent opened the code there",
+        ),
         # Lines led by addresses that are no instructions.
         (
             _answer(
@@ -399,6 +437,17 @@ def test_the_pages_of_one_listing_show_what_they_make_together() -> None:
         "It is allegedly used to encode data using XOR at 0x1010.",
         "I was asked to confirm that 0x1010 encodes data using XOR.",
         "The XOR match at 0x1010 remains to be confirmed.",
+        "0x1010 encodes data using AES rather than XOR.",
+        "0x1010 encodes data using AES instead of XOR.",
+        "Unlike XOR encoders of data, 0x1010 adds a constant.",
+        "0x1010 encodes data, XOR is ruled out.",
+        "0x1010 was mistaken for XOR data encoding.",
+        "It looks like 0x1010 encodes data using XOR.",
+        "0x1010 reportedly encodes data using XOR.",
+        "Hypothesis: 0x1010 encodes data using XOR.",
+        "Assuming the key is static, 0x1010 encodes data using XOR.",
+        "The engine reports XOR data encoding at 0x1010.",
+        "The pack lists XOR data encoding at 0x1010.",
         # The rule's name alone, and its words far apart.
         "At 0x1010: encode data using XOR.",
         "0x1010 encodes a header, then waits for the next message and hands the data on.",

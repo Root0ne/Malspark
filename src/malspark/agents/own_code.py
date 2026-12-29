@@ -273,6 +273,7 @@ class CodeShown:
         """An answer of a tool nobody declared, as far as its text shows code and says of what."""
         output = _without_the_map(str(getattr(entry, "output", "") or ""))
         members = _members(output)
+        unread = False
         for said, less in members.values() if members else (_listing(output),):
             text = _read_text(said)
             if text.nothing:
@@ -281,6 +282,7 @@ class CodeShown:
                 self.add_lines(entry.id, text.at, joined=True)
                 continue
             if "{" not in said or not text.starts or not holds_code(said):
+                unread = True
                 continue
             # A text may hold several functions: the first body is of the name it starts with.
             named = [m["name"] for m in _SIGNATURE.finditer(_ASIDE.sub(" ", said))]
@@ -292,12 +294,19 @@ class CodeShown:
             if first is not None:
                 self.begun.setdefault(first, {})[entry.id] = None
             else:
-                from malspark.reporting.claim_coverage import addresses_in
-
-                asked = addresses_in(json.dumps(getattr(entry, "args", None) or {}, default=str))
-                starts += [self.places.of(at) for at in asked]
+                starts += self._named_in_call(entry)
                 self.unplaced |= not starts
             self.untold.update(starts)
+        if unread:
+            # No error, and in no form read here: it may show the function it was asked for.
+            self.untold.update(self._named_in_call(entry))
+
+    def _named_in_call(self, entry: Any) -> list[int]:
+        """The starts of the functions whose addresses the arguments of a call write."""
+        from malspark.reporting.claim_coverage import addresses_in
+
+        asked = json.dumps(getattr(entry, "args", None) or {}, default=str)
+        return [self.places.of(at) for at in addresses_in(asked)]
 
     def _start(self, name: str) -> int | None:
         """The start of the function a printed name is of, ``None`` where the name tells none."""

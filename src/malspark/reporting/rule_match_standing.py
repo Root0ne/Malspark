@@ -300,22 +300,21 @@ class FunctionsRead:
             if entry_code_kind(entry)
         )
         ownerless = stated.without_owner
+        code = OwnCode(index)
         return cls(
-            OwnCode(index),
+            code,
             shown,
             frozenset(stated.own()),
             library_functions(stated) - ownerless,
             ownerless,
             {entry.id: entry.agent for entry in answers},
             unplaced,
-            _with_offsets(entries, index.image_base),
+            _with_offsets(entries, code),
         )
 
     def start_of(self, address: int) -> int | None:
         """The function an address lies in, ``None`` where no function is known to hold it."""
-        start = self.code.start_of(address)
-        index = self.code.index
-        return start if start in index.functions or start in index.names else None
+        return _function_of(self.code, address)
 
     def virtual(self, place: int, entry: str) -> int:
         """The virtual address of a place as the answer ``entry`` writes it."""
@@ -323,22 +322,36 @@ class FunctionsRead:
         return place + base if entry in self.offsets or place < base else place
 
 
-def _with_offsets(entries: Iterable[LedgerEntry], base: int) -> frozenset[str]:
-    """The rule answers whose places are offsets from the image base ``base``.
+def _function_of(code: OwnCode, address: int) -> int | None:
+    start = code.start_of(address)
+    return start if start in code.index.functions or start in code.index.names else None
 
-    One place or function start below the base says it of a whole answer: no address of the
-    file is there, so one above it is an offset too. So does a tool that declares them as such.
+
+def _with_offsets(entries: Iterable[LedgerEntry], code: OwnCode) -> frozenset[str]:
+    """The rule answers whose places are offsets from the image base.
+
+    A tool may declare them as such. Else the function starts an answer gives decide: they are
+    offsets where the lowest is below the base. An answer without any gives offsets where a
+    place below the base is one in a known function; another place there, such as the 0x0 of a
+    rule on the whole file, says nothing of the others.
     """
     from malspark.pipeline.triage_pack import _starts_of, facts_of, kind_of
 
     found: set[str] = set()
+    base = code.index.image_base
     for entry in entries if base else ():
         places = [at for row in _rows_of(entry, lambda _entry: True) for at in row.places]
         facts = facts_of(entry) if places else None
         starts = _starts_of(facts, entry.structured) if facts is not None else []
         declared = _places_field(kind_of(entry), facts) in _OFFSETS if places else False
-        if declared or any(
-            at is not None and at < base for at in map(_written, [*places, *starts])
+        if declared or (
+            min(stated) < base
+            if (stated := [at for at in map(_written, starts) if at is not None])
+            else any(
+                at < base and _function_of(code, at + base) is not None
+                for at in map(_written, places)
+                if at is not None
+            )
         ):
             found.add(entry.id)
     return frozenset(found)
