@@ -59,3 +59,15 @@ def test_the_browser_install_is_cut_short_and_retried_once() -> None:
     assert second["timeout-minutes"] <= 15
     assert first["run"] == second["run"]
     assert first["id"] == "browsers"
+
+
+def test_the_second_browser_install_does_not_wait_on_what_the_first_left() -> None:
+    """A cut ``apt-get`` goes on as root and holds the package lock: the second
+    attempt ends it before it installs, and the first has nothing to end."""
+    steps = _jobs(WORKFLOWS / "ci.yml")["e2e"]["steps"]
+    second = [s for s in steps if "playwright install" in s.get("run", "")][1]
+    assert second["env"] == {"FIRST_ATTEMPT": "${{ steps.browsers.outcome }}"}
+    lines = [line.strip() for line in second["run"].splitlines()]
+    assert lines[0] == 'if [ "$FIRST_ATTEMPT" = failure ]; then'
+    assert lines.index("sudo pkill -x apt-get || true") < lines.index("sudo dpkg --configure -a")
+    assert lines[-1] == "npx playwright install --with-deps"
