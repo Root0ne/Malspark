@@ -6572,7 +6572,11 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         + f". {DISCUSSED_RULE}"
         + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else "")
         + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else "")
-        + (f" {QUOTED_LINES_RULE}" if any(row.quoted_lines for row in held) else ""),
+        + (
+            f" {quoted_lines_rule(_had_a_pack(report))}"
+            if any(row.quoted_lines for row in held)
+            else ""
+        ),
         "",
     ]
     for agent, rows in by_agent.items():
@@ -6639,15 +6643,32 @@ def _no_technique_said(row: Any, ctx: _Context) -> str:
 
 
 # What the marks of a claim's quoted lines say, where a claim listed has one.
-QUOTED_LINES_RULE = (
-    "A line a claim quotes beside an entry's id was looked for in that entry and in the triage "
-    "pack, by its letters and digits: found shortened means that its parts stand there in their "
-    "order with words left out between them; only in the triage pack means that the entry cited, "
-    "as the run holds it, does not hold the line and the pack does, perhaps for another entry; "
-    "not compared means that the line is too short to tell, or that the entry is not held whole; "
-    "not found speaks of these texts alone, since the text as each analyst's prompt held it is "
-    "not kept."
-)
+def quoted_lines_rule(pack: bool) -> str:
+    """The sentence on those marks, of the triage ``pack`` where the run has one."""
+    return (
+        "A line a claim quotes beside an entry's id was looked for in that entry"
+        + (" and in the triage pack" if pack else "")
+        + ", by its letters and digits: found shortened means that its parts stand there in "
+        "their order with words left out between them; "
+        + (
+            "only in the triage pack means that the entry cited, as the run holds it, does not "
+            "hold the line and the pack does, perhaps for another entry; "
+            if pack
+            else ""
+        )
+        + "not compared means that the line is too short to tell, or that the entry is not held "
+        "whole; not found speaks of "
+        + ("these texts" if pack else "this text")
+        + " alone, since the text as each analyst's prompt held it is not kept, and a number "
+        "written or grouped in another way than there may be not found."
+    )
+
+
+def _had_a_pack(report: MalwareReport) -> bool:
+    """Whether the run has a triage pack: an entry the pipeline itself called for."""
+    from malspark.core.platform_sources import PIPELINE_AGENT
+
+    return any(row.agent == PIPELINE_AGENT for row in report.evidence_index)
 
 
 def _quoted_lines_said(row: Any, ctx: _Context) -> str:

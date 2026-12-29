@@ -17,7 +17,7 @@ import pytest
 from malspark.analysis.evidence_quotes import quoted_of_entries
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.claim_coverage import record_claims, record_quoted_lines
-from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+from malspark.reporting.models import EvidenceIndexRow, FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.quoted_lines import (
     FOUND,
     FOUND_SHORTENED,
@@ -27,10 +27,10 @@ from malspark.reporting.quoted_lines import (
     LinesRead,
 )
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
-from malspark.reporting.renderers.markdown import QUOTED_LINES_RULE, MarkdownRenderer
+from malspark.reporting.renderers.markdown import MarkdownRenderer, quoted_lines_rule
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, assert_under
 
 ANSWER = {
     "rows": [
@@ -118,6 +118,64 @@ def test_a_number_is_read_past_its_spacing_and_grouping(
     assert _state(output, quoted) == state
 
 
+# A right quotation written down in another way than the text, and the same with a digit altered.
+@pytest.mark.parametrize(
+    ("output", "quoted", "altered", "state"),
+    [
+        # Cut by an ellipsis behind a space or a bracket.
+        ("tag a1b2c3d4e5f6", "tag a1b2c3d4[...]", "tag a1b2c3d5[...]", FOUND_SHORTENED),
+        ("tag a1b2c3d4e5f6", "a1b2c3d4 ...", "a1b2c3d5 ...", FOUND_SHORTENED),
+        ("tag a1b2c3d4e5f6 ok", "a1b2c3d4[…] ok", "a1b2c3d5[…] ok", FOUND_SHORTENED),
+        ("tag a1b2c3d4e5f6 ok", "(…) c3d4e5f6 ok", "(…) c3d4e5f7 ok", FOUND_SHORTENED),
+        # Defanged in one of the two.
+        ("to 192.0.2.7:443 up", "192[.]0[.]2[.]7:443", "192[.]0[.]2[.]8:443", FOUND),
+        ("http://192.0.2.7/a", "hxxp://192.0.2[.]7/a", "hxxp://192.0.2[.]77/a", FOUND),
+        ("hxxp://192[.]0[.]2[.]7/a", "http://192.0.2.7/a", "http://192.0.2.1/a", FOUND),
+        # Bytes joined and apart, as a part of a dump too.
+        ("at 4d5a9000 it", "4d 5a 90 00", "4d 5a 91 00", FOUND),
+        ("at 4d 5a 90 00 03 00", "4D5A9000", "4d5a9100", FOUND),
+        ("at 4d 5a 90 00 03 00", "5a 90 00", "4d5a0300", FOUND),
+        ("at 4d5a90000300 it", "4d 5a 90 00 ...", "4d 5a 91 00 ...", FOUND_SHORTENED),
+        # A unit beside its number and apart.
+        ("a size of 512B", "size of 512 B", "size of 513 B", FOUND),
+        ("a size of 512 B", "size of 512B", "size of 51B", FOUND),
+        # Grouped.
+        ("size 1048576 bytes", "size 1 048 576", "size 1 048 577", FOUND),
+        ("size 1048576 bytes", "size 1_048_576", "size 1_048_577", FOUND),
+        ("size 1048576 bytes", "size 1.048.576", "size 1.048.577", FOUND),
+        ("size 1 048 576 B", "size 1048576B", "size 1048577B", FOUND),
+    ],
+)
+def test_a_line_written_down_in_another_way_is_found_and_an_altered_one_is_not(
+    output: str, quoted: str, altered: str, state: str
+) -> None:
+    assert _state(output, quoted) == state
+    assert _state(output, altered) == NOT_FOUND
+
+
+@pytest.mark.parametrize(
+    ("output", "quoted"),
+    [
+        ("build 1100200 of it", "version 1.100.200"),
+        ("build 100200100200 of it", "build 100.200.100.200"),
+        ("the ratio is 1048", "the ratio is 1.048"),
+        ("the ports 80443", "the ports 80 443"),
+        ("the size is 512 blocks", "size is 512B"),
+        # A short number before an ellipsis is one quoted whole.
+        ("MaxRetries = 50", "MaxRetries = 5 ..."),
+        ("on port 4431", "on port 443 [...]"),
+    ],
+)
+def test_what_may_mean_another_number_is_not_read_as_one(output: str, quoted: str) -> None:
+    assert _state(output, quoted) == NOT_FOUND
+
+
+@pytest.mark.parametrize("quoted", ["111111", "1" * 2000, "…111111 x", "a 1111112"])
+def test_a_text_of_one_digit_is_read_at_once(quoted: str) -> None:
+    lines = "1" * 2_000_000
+    assert_under(lambda: LinesRead(_entries(), lines).state_of("ev_0001", quoted), 0.5)
+
+
 @pytest.mark.parametrize("text", ["Привет мир", "Ärger über", "設定ファイル名", "𠮷野家 Quelle"])
 def test_a_text_the_entry_writes_by_its_characters_numbers_is_found(text: str) -> None:
     assert "\\u" in json.dumps({"a": text})
@@ -146,12 +204,15 @@ def test_each_quotation_goes_with_the_entry_before_it() -> None:
     ]
 
 
-def _report(evidence: str, entries: EntryTexts | None) -> MalwareReport:
+def _report(evidence: str, entries: EntryTexts | None, pack: str = PACK) -> MalwareReport:
     claim = ClaimEvidence(claim="It retries.", evidence_ref=evidence, confidence=0.5)
     report = MalwareReport(identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)))
+    # The pack is written of the entries the pipeline called for itself.
+    caller = "pipeline" if pack else "static"
+    report.evidence_index = [EvidenceIndexRow(id="ev_0001", agent=caller, tool="read")]
     isr = AgentISR(agent_id="static", domain="static", claims=[claim])
     record_claims(report, {"static": isr})
-    record_quoted_lines(report, entries, PACK)
+    record_quoted_lines(report, entries, pack)
     return report
 
 
@@ -164,7 +225,7 @@ def test_the_bundle_prints_what_was_found_and_the_analyst_report_does_not() -> N
 
     bundle = MarkdownRenderer(layout=BUNDLE).render(report)
     assert "quoted lines: 1 found, 1 not found (ev_0001)" in bundle
-    assert bundle.count(QUOTED_LINES_RULE) == 1
+    assert bundle.count(quoted_lines_rule(True)) == 1
     analyst = MarkdownRenderer(layout=ANALYST).render(report)
     assert "quoted line" not in analyst
     (row,) = report.model_dump(mode="json")["claims_in_force"]
@@ -182,8 +243,19 @@ def test_the_bundle_says_of_a_line_that_only_the_pack_holds_it() -> None:
     assert (
         "quoted lines: 1 found only in the triage pack (ev_0001), 1 not compared (ev_0001)"
     ) in bundle
-    assert "only in the triage pack means" in QUOTED_LINES_RULE
-    assert "not compared means" in QUOTED_LINES_RULE
+    assert "only in the triage pack means" in quoted_lines_rule(True)
+    assert "not compared means" in quoted_lines_rule(True)
+
+
+def test_the_explanation_names_the_pack_only_where_the_run_has_one() -> None:
+    bundle = MarkdownRenderer(layout=BUNDLE).render(
+        _report('[ev_0001] "iVar1 = Open(a, 0x20)"', _entries(), pack="")
+    )
+
+    assert bundle.count(quoted_lines_rule(False)) == 1
+    assert "pack" not in quoted_lines_rule(False)
+    for pack in (True, False):
+        assert "grouped in another way than there may be not found" in quoted_lines_rule(pack)
 
 
 @pytest.mark.parametrize("evidence", ["[ev_0001]", 'the row "MaxRetries" of it'])
@@ -191,7 +263,7 @@ def test_a_claim_that_quotes_no_entry_s_line_has_no_mark(evidence: str) -> None:
     report = _report(evidence, _entries())
 
     assert "quoted_lines" not in report.model_dump(mode="json")["claims_in_force"][0]
-    assert QUOTED_LINES_RULE not in MarkdownRenderer(layout=BUNDLE).render(report)
+    assert "A line a claim quotes" not in MarkdownRenderer(layout=BUNDLE).render(report)
 
 
 def test_a_report_closed_without_the_run_s_entries_says_nothing_of_the_lines() -> None:
@@ -210,7 +282,9 @@ def test_the_cost_grows_with_the_quotation(piece: str) -> None:
     )
 
 
-@pytest.mark.parametrize("piece", ["ab ab ", "x\n", "}", "\\u0041", "\\" * 80, "1,234", "ab1 "])
+@pytest.mark.parametrize(
+    "piece", ["ab ab ", "x\n", "}", "\\u0041", "\\" * 80, "1,234", "ab1 ", "4d "]
+)
 def test_the_cost_grows_with_the_texts_searched(piece: str) -> None:
     held = _entries()
     assert_scales(

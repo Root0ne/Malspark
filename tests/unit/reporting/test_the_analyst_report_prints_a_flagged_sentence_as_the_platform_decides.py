@@ -118,6 +118,9 @@ def test_a_bracket_not_on_publication_stays_with_the_state_after_it() -> None:
 STATE = f"({UNPUBLISHED_STATE})"
 
 
+NAMED = f"(bad[.]example[.]net: {UNPUBLISHED_STATE})"
+
+
 def test_a_paragraph_gives_a_value_the_state_once() -> None:
     first, second = "It reaches 192.0.2.7 first.", "Then 192.0.2.7 and 192.0.2.8 answer."
     third = "Last, 192.0.2.7 (a published indicator) closes."
@@ -168,8 +171,8 @@ def test_a_value_written_defanged_is_given_its_state(sentence: str, printed: str
 @pytest.mark.parametrize(
     ("sentence", "printed"),
     [
-        ("It posts to x-bad.example.net.", f"It posts to x-bad.example.net {STATE}."),
-        ("It posts to x-bad.example.net", f"It posts to x-bad.example.net {STATE}"),
+        ("It posts to x-bad.example.net.", f"It posts to x-bad.example.net {NAMED}."),
+        ("It posts to x-bad.example.net", f"It posts to x-bad.example.net {NAMED}"),
     ],
 )
 def test_a_value_with_no_place_of_its_own_has_its_state_at_the_end(
@@ -179,6 +182,89 @@ def test_a_value_with_no_place_of_its_own_has_its_state_at_the_end(
     assert _with_unpublished_state(
         sentence, ["bad.example.net"], frozenset({"bad.example.net"})
     ) == (sentence)
+
+
+def _at_the_end(*values: str) -> str:
+    return " (" + "; ".join(f"{value}: {UNPUBLISHED_STATE}" for value in values) + ")"
+
+
+# 203.0.113.5 is published: no state may read as its own, wherever it stands.
+@pytest.mark.parametrize(
+    ("sentence", "printed"),
+    [
+        (
+            "It opens tcp/192.0.2.7 through 203.0.113.5.",
+            "It opens tcp/192[.]0[.]2[.]7 through 203[.]0[.]113[.]5"
+            f"{_at_the_end('192[.]0[.]2[.]7')}.",
+        ),
+        (
+            "From 203.0.113.5 it opens tcp/192.0.2.7.",
+            f"From 203[.]0[.]113[.]5 it opens tcp/192[.]0[.]2[.]7{_at_the_end('192[.]0[.]2[.]7')}.",
+        ),
+        (
+            "It opens tcp/192.0.2.7, 203.0.113.5 and tcp/192.0.2.9, then tcp/192.0.2.7.",
+            "It opens tcp/192[.]0[.]2[.]7, 203[.]0[.]113[.]5 and tcp/192[.]0[.]2[.]9, "
+            f"then tcp/192[.]0[.]2[.]7{_at_the_end('192[.]0[.]2[.]7', '192[.]0[.]2[.]9')}.",
+        ),
+        (
+            "It asks dns:bad.example.net through 203.0.113.5.",
+            "It asks dns:bad[.]example[.]net through 203[.]0[.]113[.]5"
+            f"{_at_the_end('bad[.]example[.]net')}.",
+        ),
+        # The state of the address the other host stands in is there already.
+        (
+            "It asks https://a.example.net/r?u=b.example.net from 203.0.113.5.",
+            f"It asks hxxps://a[.]example[.]net/r?u=b[.]example[.]net {STATE} "
+            "from 203[.]0[.]113[.]5.",
+        ),
+        # Beside a value with its state in its place, at the end of the sentence.
+        (
+            "From 203.0.113.5 and tcp/192.0.2.7 it reaches 192.0.2.9.",
+            "From 203[.]0[.]113[.]5 and tcp/192[.]0[.]2[.]7 it reaches 192[.]0[.]2[.]9 "
+            f"{STATE}{_at_the_end('192[.]0[.]2[.]7')}.",
+        ),
+        (
+            "It opens tcp/2001:db8::7 through 203.0.113.5.",
+            f"It opens tcp/2001[:]db8::7 through 203[.]0[.]113[.]5{_at_the_end('2001[:]db8::7')}.",
+        ),
+    ],
+)
+def test_a_state_at_the_end_names_its_values_beside_a_published_one(
+    sentence: str, printed: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        "malspark.reporting.narrative_agent.published_answers",
+        lambda report, rows=None: (
+            lambda kind, value: "yes" if value == "203.0.113.5" else "no: only a string"
+        ),
+    )
+
+    line = next(line for line in _c2(sentence).splitlines() if line.startswith("It beacons."))
+    assert line == f"It beacons. {printed}"
+
+
+def test_a_range_has_the_state_of_both_its_ends_at_the_sentence_s_end() -> None:
+    sentence = "It scans 192.0.2.7-192.0.2.9 from 203.0.113.5"
+
+    printed = _with_unpublished_state(f"{sentence}.", ["192.0.2.7", "192.0.2.9"])
+
+    assert printed == f"{sentence}{_at_the_end('192[.]0[.]2[.]7', '192[.]0[.]2[.]9')}."
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "http://ann:pw.example.net@bad.example.net/x",
+        "http://ann:p/pw.example.net@bad.example.net/x",
+        "ftp-ann:pw.example.net@bad.example.net",
+    ],
+)
+def test_the_user_part_of_an_address_is_not_printed_a_second_time(address: str) -> None:
+    sentence = f"It logs in at {address} from 203.0.113.5."
+
+    printed = _with_unpublished_state(sentence, ["pw.example.net", "bad.example.net"])
+
+    assert printed == f"It logs in at {address} from 203.0.113.5 {NAMED}."
 
 
 def test_a_sentence_with_a_numeric_confidence_too_is_written_with_both() -> None:
@@ -277,15 +363,15 @@ def test_a_value_inside_a_longer_address_has_its_state_at_the_end() -> None:
     # Inside a longer address, or not in the sentence at all.
     assert (
         _with_unpublished_state("It contacts 18.8.8.81.", ["8.8.8.8"])
-        == f"It contacts 18.8.8.81 {STATE}."
+        == f"It contacts 18.8.8.81{_at_the_end('8[.]8[.]8[.]8')}."
     )
     assert (
         _with_unpublished_state("It contacts notevil.example.com.", ["evil.example.com"])
-        == f"It contacts notevil.example.com {STATE}."
+        == f"It contacts notevil.example.com{_at_the_end('evil[.]example[.]com')}."
     )
     assert (
         _with_unpublished_state("It contacts 192.0.2.7.", ["evil.example.com"])
-        == f"It contacts 192.0.2.7 {STATE}."
+        == f"It contacts 192.0.2.7{_at_the_end('evil[.]example[.]com')}."
     )
 
 

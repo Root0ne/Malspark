@@ -1297,6 +1297,46 @@ def _token_end(sentence: str, end: int) -> int:
     return stop
 
 
+def _user_parts(sentence: str) -> list[tuple[int, int]]:
+    """Where ``sentence`` writes a user, and a password, before the ``@`` of a host: all of a
+    URL behind its scheme, which a password may hold any sign of, or the word else."""
+    spans: list[tuple[int, int]] = []
+    for token in re.finditer(r"\S+", sentence):
+        scheme = token[0].find("://")
+        words = (
+            [(token.start() + scheme + 3, token.end())]
+            if scheme != -1
+            else [
+                (token.start() + word.start(), token.start() + word.end())
+                for word in re.finditer(r"[^,;()<>\"'`]+", token[0])
+            ]
+        )
+        for start, end in words:
+            at = sentence.rfind("@", start, end)
+            if at != -1:
+                spans.append((start, at))
+    return spans
+
+
+def _named_at_the_end(
+    sentence: str, values: Sequence[str], stated: Sequence[tuple[int, int]]
+) -> list[str]:
+    """Those of ``values`` the state at the end of ``sentence`` names: not one that stands
+    only in tokens ``stated`` already, or in the user part of an address, which is not
+    printed a second time."""
+    if not values:
+        return []
+    passed = [*stated, *_user_parts(sentence)]
+    out: list[str] = []
+    for value in values:
+        places = [m.span() for m in re.finditer(re.escape(value), sentence, re.IGNORECASE)]
+        if not places or any(
+            not any(a <= start and end <= b for a, b in passed) for start, end in places
+        ):
+            out.append(value)
+    return out
+
+
 def _with_unpublished_state(
     sentence: str, values: Iterable[str], said: frozenset[str] = frozenset()
 ) -> str:
@@ -1309,11 +1349,14 @@ def _with_unpublished_state(
     again; a bracket of the model's on publication is replaced all the same.
     Deterministic: the words are fixed, whatever the model wrote. The sentence is read
     as the check read it, its defanging undone (``refanged_with_places``), and printed as
-    written. Where a value stands nowhere, the state stands at the sentence's end."""
+    written. A value with no such place is named with its state at the sentence's end
+    (:func:`_named_at_the_end`): a state alone there reads as the last value's."""
     edits: list[tuple[int, int, str]] = []
     claimed: list[tuple[int, int]] = []
     written, (sentence, places) = sentence, refanged_with_places(sentence)
-    at_the_end = False
+    unplaced: list[str] = []
+    # The tokens given the state, each from its first character.
+    stated: list[tuple[int, int]] = []
     for value in dict.fromkeys(v for v in values if v):
         found = None
         # A value standing alone first; else as a URL's or a path's host, the
@@ -1327,9 +1370,11 @@ def _with_unpublished_state(
             if found is not None:
                 break
         if found is None:
-            at_the_end = at_the_end or value not in said
+            if value not in said:
+                unplaced.append(value)
             continue
         begin, end = found
+        token = begin - len(re.split(r"\s", sentence[:begin])[-1]), _token_end(sentence, begin)
         bracket = re.match(r"\s*\(", sentence[end:])
         if bracket is not None:
             depth, close = 1, end + bracket.end()
@@ -1339,16 +1384,20 @@ def _with_unpublished_state(
             claimed.append((begin, close))
             if _ABOUT_PUBLICATION.search(sentence[end + bracket.end() : close]):
                 edits.append((end, close, f" ({UNPUBLISHED_STATE})"))
+                stated.append(token)
                 continue
             end = close
         else:
             claimed.append((begin, end))
         if value not in said:
             edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
-    # Before the sentence's own end mark, and not beside a state that stands there already.
-    end = len(sentence.rstrip().rstrip(".!?"))
-    if at_the_end and all(stop != end for _begin, stop, _put in edits):
-        edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
+            stated.append(token)
+    if named := _named_at_the_end(sentence, unplaced, stated):
+        # Before the sentence's own end mark, and behind a state that stands there already.
+        end = max([len(sentence.rstrip().rstrip(".!?")), *(stop for _begin, stop, _put in edits)])
+        # A name or an address: ``defang`` writes either by the one kind.
+        states = "; ".join(f"{defang(value, 'ip')}: {UNPUBLISHED_STATE}" for value in named)
+        written = f"{written[: places[end]]} ({states}){written[places[end] :]}"
     for begin, stop, put in sorted(edits, reverse=True):
         written = written[: places[begin]] + put + written[places[stop] :]
     return written
