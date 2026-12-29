@@ -17,7 +17,8 @@ here:
   act (``judge_without_a_row_reason``, ``NO_ANSWER_AND_NO_ROW_REASON``). The judge's
   technique answer itself (``x_malspark_technique_review``) is read once, where the matrix
   is built, and kept by no other stored record; a technique the judge declined to map
-  was carried by nothing and has no row.
+  was carried by nothing and has no row, and one a check refused its map of
+  (``judge_map_refused_reason``) is no decision of the judge's against it.
 
 No sentence is read here for what it asserts.
 """

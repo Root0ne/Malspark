@@ -1305,10 +1305,13 @@ def _stored_review(run: _Run) -> Any:
     keep names a row of, and what the row check found.
     """
     from malspark.extractors.act_rows import NO_ROW_CODE
+    from malspark.extractors.capability_matrix import CHECK_NOT_RUN
     from malspark.schemas.isr_models import (
         JUDGE_ANSWER_UNREAD_NOTE,
         JUDGE_CONTRADICTED_NOTE,
         JUDGE_KEPT_WITHOUT_A_ROW_MARKER,
+        JUDGE_MAP_REFUSED_MARKER,
+        JUDGE_MAP_UNCHECKED_MARKER,
         JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
         JUDGE_ROW_NOTE,
         NO_ANSWER_AND_NO_ROW_REASON,
@@ -1373,17 +1376,34 @@ def _stored_review(run: _Run) -> Any:
                 unread.append(tid)
             rows_asked = True
             continue
-        if not_published.startswith(JUDGE_MAPPED_WITHOUT_A_ROW_MARKER):
+        refused_map = next(
+            (
+                marker
+                for marker in (
+                    JUDGE_MAPPED_WITHOUT_A_ROW_MARKER,
+                    JUDGE_MAP_REFUSED_MARKER,
+                    JUDGE_MAP_UNCHECKED_MARKER,
+                )
+                if not_published.startswith(marker)
+            ),
+            "",
+        )
+        if refused_map:
             asked.append(tid)
-            rows_asked = True
+            on_no_row = refused_map == JUDGE_MAPPED_WITHOUT_A_ROW_MARKER
+            rows_asked = rows_asked or on_no_row
             checked.append(
                 CheckedDecision(
                     technique_id=tid,
                     decision="decline",
                     reason=str(next(iter(cell.get("evidence") or ()), "")),
                     evidence_ids=list(cell.get("evidence_ids") or ()),
-                    declined_by_check=NO_ROW_CODE,
-                    check_finding=_reason_after(not_published, JUDGE_MAPPED_WITHOUT_A_ROW_MARKER),
+                    # The matrix keeps the check's words, not its code.
+                    declined_by_check={
+                        JUDGE_MAPPED_WITHOUT_A_ROW_MARKER: NO_ROW_CODE,
+                        JUDGE_MAP_UNCHECKED_MARKER: CHECK_NOT_RUN,
+                    }.get(refused_map, "refused by a check"),
+                    check_finding=_reason_after(not_published, refused_map),
                 )
             )
             continue
