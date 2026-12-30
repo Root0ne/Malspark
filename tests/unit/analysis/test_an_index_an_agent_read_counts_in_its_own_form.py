@@ -610,9 +610,15 @@ class TestWholeIsProven:
         assert [r.entry for r in reads.whole()] == ["ev_0031", "ev_0033"]
         assert "read whole in ev_0031, ev_0033" in reads.said()
 
-    def test_parts_of_two_indexes_never_count_together(self) -> None:
-        other = _one(ROWS[2]) | {"joined": ["header", "decoder"]}
+    @pytest.mark.parametrize("joined", [["header", "decoder"], "decoder, header"])
+    def test_parts_of_two_indexes_never_count_together(self, joined: Any) -> None:
+        other = _one(ROWS[2]) | {"joined": joined}
         assert index_reads([_entry(31, _table(ROWS[:2])), _entry(32, other)]).whole() == ()
+
+    def test_the_sources_of_an_index_are_the_same_in_a_text_and_in_a_list(self) -> None:
+        table = _table(ROWS[:2]) | {"joined": "decoder, header"}
+        other = _one(ROWS[2]) | {"joined": ["header", "decoder"]}
+        assert len(index_reads([_entry(31, table), _entry(32, other)]).whole()) == 2
 
     def test_a_routine_with_nothing_of_its_own_covers_nothing(self) -> None:
         parts = [_entry(31, _table(ROWS[:2])), _entry(32, _one(_row(0x7000)))]

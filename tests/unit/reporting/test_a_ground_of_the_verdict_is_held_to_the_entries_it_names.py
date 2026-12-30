@@ -429,11 +429,37 @@ class TestWhatIsAbsent:
                 "ev_0001 shows 3 of 1,412 rows",
             ),
             ({"rows": ["a.b"] * 3, "total_rows": 9}, {}, "ev_0001 shows 3 of 9 rows"),
+            (
+                {"rows": ["a.b"] * 3, "total": 1412, "total_matched": 7, "next_offset": 3},
+                {},
+                "ev_0001 may be kept in part",
+            ),
+            (
+                {
+                    "rows": ["a.b"] * 3,
+                    "total": 86,
+                    "kept": ["x"],
+                    "kept_total": 1,
+                    "total_pages": 29,
+                    "next_offset": 3,
+                },
+                {},
+                "ev_0001 shows 3 of 86 rows",
+            ),
             ({"rows": ["a.b"] * 3, "truncated": True}, {}, "ev_0001 may be kept in part"),
             ({"rows": ["a.b"] * 3}, {"limit": 3}, "ev_0001 may be kept in part"),
             ({"rows": ["a.b"] * 3, "total": 3}, {}, ""),
         ],
-        ids=["a page", "a later page", "a count", "no count", "a full page", "whole"],
+        ids=[
+            "a page",
+            "a later page",
+            "a count",
+            "two totals",
+            "a total of another list",
+            "no count",
+            "a full page",
+            "whole",
+        ],
     )
     def test_nor_does_one_page_of_its_rows(self, answer: Any, args: Any, why: str) -> None:
         entry = build_entry(

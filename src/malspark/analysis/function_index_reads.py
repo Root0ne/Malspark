@@ -574,6 +574,13 @@ def _extent(entry: Any, data: Mapping[str, Any], form: str, given: int) -> tuple
     return part, proves and not part
 
 
+def _names(joined: Any) -> list[str] | None:
+    """The sources an index says it joined, in order: named in a text, in older runs in a list."""
+    if isinstance(joined, str):
+        joined = joined.split(", ")
+    return sorted(map(str, joined)) if isinstance(joined, list) else None
+
+
 def _read(entry: Any) -> IndexRead | str:
     """What ``entry`` lists, or why it lists nothing."""
     if not getattr(entry, "ok", True):
@@ -631,7 +638,7 @@ def _read(entry: Any) -> IndexRead | str:
                 data.get("image_base"),
                 data.get("functions_known"),
                 data.get("total"),
-                sorted(map(str, joined)) if isinstance(joined, list) else None,
+                _names(joined),
                 sorted(map(str, absent)) if isinstance(absent, Mapping) else None,
             )
         ),

@@ -3153,7 +3153,8 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
         addresses=readings,
         function_lists=SERVED_FUNCTION_LISTS,
     )
-    data["joined"] = sorted(answers)
+    # Words and no list: a list beside ``total`` would read as a page of the rows it counts.
+    data["joined"] = ", ".join(sorted(answers))
     rows = rows_of(data)
     out = {key: data[key] for key in _SERVED_KEYS}
     for key in (
