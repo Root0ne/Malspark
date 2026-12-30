@@ -1,7 +1,8 @@
 ### Added
 
-- **The verdict can name the entries it rests on.** With `reporting.verdict_grounds` on (off by
-  default), the judge is asked once its verdict is settled which findings it rests on. Each ground
+- **The verdict names the entries it rests on.** The judge is asked once its verdict is settled
+  which findings it rests on (`reporting.verdict_grounds`, on by default; one or two judge calls
+  more a run, none once a spend ceiling is reached). Each ground
   is one sentence with its evidence entries, the words copied from one of them that show it or the
   name none of them holds, and whether it points to harm, to a harmless program, or leaves the
   question open. Code looks the copied words and every value of the sentence up in the entries it

@@ -10,6 +10,7 @@ import asyncio
 import json
 import re
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
@@ -198,6 +199,7 @@ ANSWERS: dict[str, tuple[Any, ...]] = {
         [],
     ),
     "no answer": (RuntimeError("the connection was lost"),),
+    "an answer with no JSON": (AIMessage(content="It rests on the strings."),),
 }
 
 
@@ -323,8 +325,12 @@ class TestWhatItLeaves:
                 ),
                 "the answer was cut off at its output limit",
             ),
+            (
+                AIMessage(content="It rests on the strings."),
+                "the answer holds no list of grounds",
+            ),
         ],
-        ids=["lost", "cut off"],
+        ids=["lost", "cut off", "no JSON"],
     )
     def test_no_answer_is_said_and_leaves_no_grounds(
         self, reporting: Any, answer: Any, why: str
@@ -343,6 +349,32 @@ class TestWhatItLeaves:
         assert not llm.asked()
         why = result["run_summary"]["verdict_grounds"]["why"]
         assert why == "not asked: the spend ceiling is exhausted"
+
+    @pytest.mark.parametrize("tokens", [1_500, 8_000, 200_000])
+    def test_a_window_too_small_for_an_answer_is_not_asked(
+        self, reporting: Any, monkeypatch: Any, tokens: int
+    ) -> None:
+        """A local model's window may not hold the question; the report is as without it."""
+        window = SimpleNamespace(tokens=200_000)
+        budget = SimpleNamespace(derives=True, chars_per_token=4, window=window)
+        monkeypatch.setattr(JudgeAgent, "_context_budget", lambda _self: budget)
+
+        def report(on: bool) -> tuple[dict[str, Any], _Llm]:
+            window.tokens = 200_000
+            left, llm, judging = _judged(on, [HOLDS])
+            window.tokens = tokens
+            _held, result = _reported(reporting, left, judging)
+            assert result is not None
+            return result, llm
+
+        (off, _llm), (on, llm) = report(False), report(True)
+        said = on["run_summary"]["verdict_grounds"]
+        assert _numbered(on["malware_report"]) == _numbered(off["malware_report"])
+        if tokens == 1_500:
+            assert not llm.asked() and "verdict_grounds" not in on["malware_report"]
+            assert said["why"] == "not asked: it leaves no room for an answer in the model's window"
+        else:
+            assert len(llm.asked()) == 1 and said["answered"] is True
 
     def test_a_run_taken_up_again_without_the_question_says_so(self, reporting: Any) -> None:
         left, llm, judging = _judged(True, [HOLDS])
@@ -386,6 +418,12 @@ class TestAVerdictThatIsNotAskedAbout:
         left, llm, judging = _judged(True)
         assert left["run_summary"]["verdict_grounds"] == {"answered": False, "why": why}
         assert getattr(judging, "grounds_to_ask", None) is None and not llm.asked()
+
+
+def test_it_is_asked_unless_it_is_turned_off() -> None:
+    from malspark.core.config import ReportingConfig
+
+    assert ReportingConfig().verdict_grounds is True
 
 
 def test_the_meter_refuses_the_question_once_the_ceiling_is_reached() -> None:

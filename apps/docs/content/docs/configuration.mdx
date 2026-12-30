@@ -1332,7 +1332,7 @@ loops](/docs/architecture/validation-loops/).
 
 ### Asking what the verdict rests on
 
-`core.reporting.verdict_grounds` (off by default) has the judge asked, once its
+`core.reporting.verdict_grounds` (on by default) has the judge asked, once its
 verdict is settled, which findings the verdict rests on. Each is one sentence
 with its evidence entries, the words of an entry that show it or the name the
 entries do not hold, and a side: it points to harm, to a harmless program, or
@@ -1342,7 +1342,8 @@ changes neither the verdict nor an export.
 
 It adds one or two judge calls, each about as long as the verdict's own. They
 take nothing a spend ceiling keeps for the verdict and the report, and none is
-made once the ceiling is reached. Where the question was not asked, failed or
+made once the ceiling is reached or where the model's window leaves no room for an
+answer. Where the question was not asked, failed or
 was cut off, or the run was stopped before the answer, the report is the one
 without it, and `run_summary.verdict_grounds` says why. `python
 scripts/replay/verdict_grounds.py <run dir>` counts and prices the question for
