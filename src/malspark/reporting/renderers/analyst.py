@@ -2855,6 +2855,12 @@ class _Analyst:
             ),
         )
 
+    def _leave_file(self, op: Mapping[str, Any]) -> None:
+        """Leave one dropped file's row to the bundle, which names its entries; this report
+        prints no note for a row it does not have."""
+        cells = self._dropped_cells(op, cited=self.moved is None)
+        self._leave_row(shapes.FURTHER_FILE_ROWS, *cells)
+
     def _files_to_act_on(
         self, dropped: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], list[str]]:
@@ -2894,7 +2900,7 @@ class _Analyst:
                 left = [op for op in ops if id(op) not in shown]
                 repeated += len(left)
             for op in left:
-                self._leave_row(shapes.FURTHER_FILE_ROWS, *self._dropped_cells(op))
+                self._leave_file(op)
         lines: list[str] = []
         if len(versions) <= _VERSIONS_IN_ROWS:
             further: dict[str, list[dict[str, Any]]] = {}
@@ -2910,7 +2916,7 @@ class _Analyst:
             ]
         else:
             for _path, op in versions:
-                self._leave_row(shapes.FURTHER_FILE_ROWS, *self._dropped_cells(op))
+                self._leave_file(op)
             lines.extend(["", self._versions_line(versions)])
         said = [
             f"{count} {one if count == 1 else many}"
