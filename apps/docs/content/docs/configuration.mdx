@@ -1334,11 +1334,11 @@ loops](/docs/architecture/validation-loops/).
 
 `core.reporting.verdict_grounds` (off by default) has the judge asked, once its
 verdict is settled, which findings the verdict rests on. Each is one sentence
-with its evidence entries, the words of an entry that show it, and a side: it
-points to harm, to a harmless program, or leaves the question open. The report
-prints those the entries show in its first section, and the evidence bundle
-lists the others with the reason. The answer changes neither the verdict nor an
-export.
+with its evidence entries, the words of an entry that show it or the name the
+entries do not hold, and a side: it points to harm, to a harmless program, or
+leaves the question open. The report prints those the entries show in its first
+section, and the evidence bundle lists the others with the reason. The answer
+changes neither the verdict nor an export.
 
 It adds one or two judge calls, each about as long as the verdict's own. They
 take nothing a spend ceiling keeps for the verdict and the report, and none is

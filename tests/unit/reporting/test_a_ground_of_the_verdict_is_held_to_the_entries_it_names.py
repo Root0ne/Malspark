@@ -16,6 +16,7 @@ from malspark.core.platform_sources import SANDBOX_SOURCE
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.verdict_grounds import (
+    ABSENT_AT_MOST,
     GROUNDS_SYSTEM,
     PART_SHOWN,
     PRINTED,
@@ -43,12 +44,13 @@ ENTRIES: dict[str, Any] = {
         "imports": [{"name": "OpenOneThing"}, {"name": "OpenTwoThing"}, {"name": "OpenLastThing"}],
         "authenticode": {"present": False, "subject": None},
     },
+    "ev_0008": {"note": "no packer was recognised", "flagged": 0, "engines": 70},
 }
 # The platform's read of the run's second detonation.
 SECOND = {"detonation": "d2", "launched_with": {"arguments": "/go"}, "processes": ["wiper.exe"]}
 
 
-def _record(**more: Any) -> Record:
+def _record() -> Record:
     ledger = [
         build_entry(
             entry_id=key,
@@ -92,7 +94,7 @@ def _record(**more: Any) -> Record:
         output=json.dumps({"pattern": ".locked7", "matches": []}),
     )
     entries = EntryTexts.from_ledger([*ledger, failed, second, searched], None)
-    return Record(entries, list(entries.entries), **more)
+    return Record(entries)
 
 
 def _row(says: Any, *entries: str, points: Any = HARM, **more: Any) -> dict[str, Any]:
@@ -138,7 +140,7 @@ class TestOneGround:
             HARMLESS_HOLDS,
             _row("The text stands at offset 16400.", "ev_0001", points=OPEN, shows="0x4010"),
             _row('It drops "vault_note.txt" [ev_0001].', points=HARM, shows="vault_note.txt"),
-            _row("No rule matched the file.", "ev_0003", points=OPEN),
+            _row("No rule matched the file.", "ev_0003", points=OPEN, shows='"matches": []'),
         ],
         ids=["quoted", "a name", "another spelling", "its id in the sentence", "nothing found"],
     )
@@ -153,17 +155,27 @@ class TestOneGround:
         [
             (_row("", "ev_0001"), "it says nothing"),
             (_row(["a", "list"], "ev_0001"), "it says nothing"),
-            (_row('It drops "vault_note.txt".'), "it names no entry"),
-            (_row('It drops "vault_note.txt".', "ev_9999"), "ev_9999 is no entry of this run"),
+            (_row('It drops "vault_note.txt".', shows="vault_note.txt"), "it names no entry"),
+            ({**HOLDS, "entries": ["ev_9999"]}, "ev_9999 is no entry of this run"),
             (_row('It drops "vault_note.txt".', "ev_0001", points="maybe"), '"points" is none'),
             (WRONG, "ev_0001 does not show"),
-            (_row('It drops "vault_note.txt".', "ev_0002"), "ev_0002 does not show"),
-            (_row("It behaves badly.", "ev_0001"), "names no value"),
-            (_row("It does not behave badly.", "ev_0001"), "names no value"),
-            (_row('It drops "vault_note.txt".', "ev_0004"), "every call it names failed"),
+            (
+                _row('It drops "vault_note.txt".', "ev_0002", shows="Example Tools"),
+                "ev_0002 does not show",
+            ),
+            (_row("It encrypts with AES.", "ev_0001", shows="vault_note.txt"), 'show "AES"'),
+            (_row("It drops 2 files.", "ev_0001", shows="vault_note.txt"), 'show "2"'),
+            (_row("Its entropy is 8.0.", "ev_0005", shows="7.999"), "write it as the entry does"),
+            (_row("It behaves badly.", "ev_0001", shows="vault_note.txt"), "names no value"),
+            (_row('It drops "vault_note.txt".', "ev_0004", shows="vault_note.txt"), "every call"),
             (_row(f'It drops "vault_note.txt" {"so " * 200}.', "ev_0001"), str(SENTENCE_CHARS)),
             (_row("# It drops `vault_note.txt`", "ev_0001"), "mark of a page"),
-            (_row('It drops "vault_note.txt".', *(f"ev_{n:04}" for n in range(1, 15))), "12"),
+            (
+                _row(
+                    'It drops "vault_note.txt".', *(f"ev_{n:04}" for n in range(1, 15)), shows="x"
+                ),
+                "12",
+            ),
         ],
     )
     def test_one_it_does_not_show_says_why(self, row: dict[str, Any], why: str) -> None:
@@ -173,6 +185,15 @@ class TestOneGround:
         ground = _record().held({**HOLDS, "entries": ["ev_0001", "ev_0002"]})
         assert (ground.reason, ground.evidence_ids) == ("", ["ev_0001"])
         assert ground.shows_nothing_of_it == ["ev_0002"]
+
+    def test_the_entry_the_words_stand_in_is_not(self) -> None:
+        ground = _record().held({**HOLDS, "entries": ["ev_0001", "ev_0002"], "shows": "Tools Ltd"})
+        assert (ground.reason, ground.evidence_ids) == ("", ["ev_0001", "ev_0002"])
+
+    def test_a_technique_id_is_asked_for_in_words(self) -> None:
+        reason = _record().held({**HOLDS, "says": 'It drops "vault_note.txt" (T1486).'}).reason
+        assert "technique id T1486" in reason and "say in words" in reason
+        assert "no technique id" in GROUNDS_SYSTEM
 
     def test_a_fault_of_the_check_lets_nothing_stand(self, monkeypatch: Any) -> None:
         def broken(*_args: Any) -> Any:
@@ -205,54 +226,111 @@ class TestTheWordsThatShowIt:
         assert (ground.reason, ground.shows) == ("", "your files are locked")
 
     def test_what_a_call_only_asked_for_shows_nothing(self) -> None:
-        said = {"says": 'It names files ".locked7".', "entries": ["ev_0007"], "points": HARM}
-        assert 'does not show ".locked7"' in _record().held({**said, "shows": ".locked7"}).reason
+        said = _row('It names files ".locked7".', "ev_0007", "ev_0001", shows="vault_note.txt")
+        assert 'does not show ".locked7"' in _record().held(said).reason
         # Nor does it stand as the words of an entry beside one that answered.
         beside = _row('It drops "vault_note.txt".', "ev_0001", "ev_0007", shows=".locked7")
         assert "do not stand in the answer" in _record().held(beside).reason
 
-    def test_a_denial_needs_none(self) -> None:
-        ground = _record().held(_row('It imports no "OpenOtherThing".', "ev_0005"))
+
+NO_IMPORT = 'It imports no "OpenOtherThing".'
+
+
+class TestWhatIsAbsent:
+    @pytest.mark.parametrize(
+        ("said", "absent"),
+        [
+            (NO_IMPORT, "OpenOtherThing"),
+            (NO_IMPORT, ['"OpenOtherThing"']),
+            ("It imports no OpenOtherThing, ShutThing or CloseThing.", ["ShutThing", "CloseThing"]),
+            ("OpenOtherThing is never imported.", "openotherthing"),
+            ("It waits for no 47 seconds.", "47"),
+        ],
+        ids=["one", "in marks of its own", "a list", "before the denial", "a number"],
+    )
+    def test_a_name_no_entry_holds_stands_without_other_words(self, said: str, absent: Any) -> None:
+        if isinstance(absent, list) and len(absent) == 2:
+            absent = ["OpenOtherThing", *absent]
+        ground = _record().held(_row(said, "ev_0005", absent=absent))
         assert (ground.reason, ground.shows) == ("", "")
-
-
-class TestWhatASentenceDenies:
-    @pytest.mark.parametrize(
-        "said",
-        [
-            'It imports no "OpenOtherThing".',
-            "Its imports name no OpenOtherThing, ShutThing or CloseThing.",
-            "It has 3 imports and does not import OpenOtherThing.",
-            "It carries no Authenticode signature.",
-        ],
-        ids=["one", "a list", "a value beside it", "a field that holds nothing"],
-    )
-    def test_what_the_entry_does_not_hold_is_denied_truly(self, said: str) -> None:
-        assert _record().held(_row(said, "ev_0005", shows="OpenOneThing")).reason == ""
+        assert ground.absent and ground.evidence_ids == ["ev_0005"]
 
     @pytest.mark.parametrize(
-        ("said", "value"),
+        ("said", "absent", "entry"),
         [
-            ('It imports no "OpenOneThing".', "OpenOneThing"),
-            ("Its imports name no OpenOtherThing, OpenTwoThing or CloseThing.", "OpenTwoThing"),
-            ("OpenOneThing is never imported.", "OpenOneThing"),
-            ('It has 3 imports and does not import "OpenOneThing".', "OpenOneThing"),
+            ('It imports no "OpenOneThing".', "OpenOneThing", "ev_0005"),
+            ("It imports no ShutThing or OpenTwoThing.", ["ShutThing", "OpenTwoThing"], "ev_0005"),
+            ("It is not a machine of 0x8664.", "0x8664", "ev_0005"),
+            ('It drops no "vault_note".', "vault_note", "ev_0001"),
+            ('Nothing says "files locked".', "files locked", "ev_0001"),
         ],
-        ids=["one", "one of a list", "before the denial", "beside a true value"],
+        ids=["one", "one of a list", "another spelling", "a part of a name", "its words apart"],
     )
-    def test_what_it_holds_is_not(self, said: str, value: str) -> None:
-        reason = _record().held(_row(said, "ev_0005", shows="OpenLastThing")).reason
-        assert f'it denies "{value}", and ev_0005 holds it' == reason
+    def test_a_name_an_entry_holds_is_not(self, said: str, absent: Any, entry: str) -> None:
+        reason = _record().held(_row(said, "ev_0002", entry, absent=absent)).reason
+        assert f"and {entry} holds it or its words" in reason
 
-    def test_an_entry_kept_in_part_denies_nothing(self) -> None:
+    @pytest.mark.parametrize(
+        ("row", "why"),
+        [
+            ({"absent": "ShutThing"}, "which the sentence does not write"),
+            ({"absent": "OtherThing"}, "which the sentence does not write"),
+            ({"absent": ["OpenOtherThing"] * (ABSENT_AT_MOST + 1)}, f"over {ABSENT_AT_MOST} names"),
+            ({"absent": "OpenOtherThing " * 20}, f"one over {SHOWS_CHARS} characters"),
+            ({"absent": [" ", None, '"']}, "it denies something"),
+            ({"absent": "OpenOtherThing", "shows": "ShutThing"}, 'the words in "shows"'),
+            ({"absent": "OpenOtherThing", "entries": ["ev_0004"]}, "every call it names failed"),
+        ],
+    )
+    def test_one_of_another_form_says_why(self, row: dict[str, Any], why: str) -> None:
+        assert why in _record().held({**_row(NO_IMPORT, "ev_0005"), **row}).reason
+
+    def test_a_sentence_that_affirms_has_none(self) -> None:
+        reason = _record().held(_row("It encrypts with AES.", "ev_0005", absent="AES")).reason
+        assert "denies nothing" in reason
+
+    def test_the_other_values_are_looked_up(self) -> None:
+        said = 'It imports "OpenOneThing" and no "ShutThing".'
+        row = _row(said, "ev_0005", absent="ShutThing")
+        both = _record().held({**row, "shows": "OpenOneThing"})
+        assert (both.reason, both.shows, both.absent) == ("", "OpenOneThing", ["ShutThing"])
+        assert (
+            'does not show "OpenOneThing"' in _record().held({**row, "entries": ["ev_0002"]}).reason
+        )
+
+    def test_what_a_call_only_asked_for_is_not_held(self) -> None:
+        row = _row('Its strings hold no ".locked7".', "ev_0007", absent=".locked7")
+        assert _record().held(row).reason == ""
+
+    def test_an_entry_kept_in_part_shows_no_absence(self) -> None:
         entries = replace(_record().entries, partial=frozenset({"ev_0005"}))
-        record = Record(entries, list(entries.entries))
-        reason = record.held(_row('It imports no "OpenOtherThing".', "ev_0005")).reason
-        assert "kept in part" in reason
+        row = _row(NO_IMPORT, "ev_0005", absent="OpenOtherThing")
+        assert "kept in part" in Record(entries).held(row).reason
+        assert Record(entries).held({**row, "entries": ["ev_0005", "ev_0002"]}).reason == ""
 
-    def test_no_failed_call_denies_anything(self) -> None:
-        reason = _record().held(_row('It imports no "OpenOtherThing".', "ev_0004")).reason
-        assert "every call it names failed" in reason
+
+class TestADenialWithoutAName:
+    @pytest.mark.parametrize(
+        ("said", "entry", "shows"),
+        [
+            ("It carries no signature.", "ev_0005", '"present": false'),
+            ("Its signature names no subject.", "ev_0005", '"subject": null'),
+            ("No rule matched the file.", "ev_0003", '"matches": []'),
+            ("It could not be unpacked.", "ev_0008", "no packer was recognised"),
+            ("None of the engines flags it.", "ev_0008", '"flagged": 0'),
+        ],
+    )
+    def test_stands_where_the_words_say_no(self, said: str, entry: str, shows: str) -> None:
+        ground = _record().held(_row(said, entry, shows=shows))
+        assert (ground.reason, ground.shows, ground.evidence_ids) == ("", shows, [entry])
+
+    @pytest.mark.parametrize(
+        "shows", ["", "OpenOneThing", '"entropy": 7.999', '"offset": "0x4010"']
+    )
+    def test_and_goes_back_where_they_do_not(self, shows: str) -> None:
+        for said in ("It carries no signature.", 'It started "OpenOneThing" without arguments.'):
+            reason = _record().held(_row(said, "ev_0005", "ev_0001", shows=shows)).reason
+            assert reason.startswith('it denies something: give in "absent" the name')
 
 
 class TestTheDetonationItSpeaksOf:
@@ -265,37 +343,6 @@ class TestTheDetonationItSpeaksOf:
             if nth == "second"
             else "ev_0006 was read of detonation d2, and the sentence speaks of another"
         )
-
-
-class TestAValueTheEntryBearsOut:
-    @pytest.mark.parametrize(
-        ("said", "holds"),
-        [
-            ("Its entropy is 8.00.", True),
-            ("Its entropy is 8.0.", True),
-            ("Its entropy is 7.99.", False),
-            ("Its entropy is 8.", False),
-            ("It has 3 imports.", True),
-            ("It has three imports.", True),
-            ("It has 4 imports.", False),
-            ("It has 3 sections.", False),
-            ("It is a 64-bit program.", True),
-            ("It is a 32-bit program.", False),
-            ("It waits for 64 seconds.", False),
-            ("It encrypts with AES.", False),
-            ("It imports OpenOneThing and encrypts with AES.", False),
-        ],
-    )
-    def test_a_rounded_number_a_count_and_the_word_length(self, said: str, holds: bool) -> None:
-        ground = _record().held(_row(said, "ev_0005", shows="OpenOneThing"))
-        assert (ground.reason == "") is holds, ground.reason
-        if not holds:
-            assert "does not show" in ground.reason and "out of the sentence" in ground.reason
-
-    def test_a_technique_id_is_asked_for_in_words(self) -> None:
-        reason = _record().held({**HOLDS, "says": 'It drops "vault_note.txt" (T1486).'}).reason
-        assert "technique id T1486" in reason and "say in words" in reason
-        assert "A technique id is no value of an entry" in GROUNDS_SYSTEM
 
 
 class TestTheQuestionBack:
@@ -464,6 +511,7 @@ def test_a_long_answer_costs_what_its_length_does(says: str, shows: str) -> None
 
     def one(size: int) -> Any:
         row = _row('"' + says * size, "ev_0001 " * size, points="x" * size, shows=shows * size)
+        row["absent"] = [says * size] * size if size < 5_000 else says * size
         return lambda: record.held(row)
 
     assert_scales(one, 50_000, lambda call: call())
@@ -473,8 +521,10 @@ def test_a_long_answer_costs_what_its_length_does(says: str, shows: str) -> None
 def test_a_hostile_sentence_that_fits_raises_nothing(says: str, shows: str) -> None:
     said = (says * SENTENCE_CHARS)[:SENTENCE_CHARS]
     for entry in _record().entries.entries:
-        ground = _record().held(_row(said, entry, shows=(shows * SHOWS_CHARS)[:SHOWS_CHARS]))
-        assert "the check of it failed" not in ground.reason
+        row = _row(said, entry, shows=(shows * SHOWS_CHARS)[:SHOWS_CHARS])
+        for absent in (None, says, said[:SHOWS_CHARS], [said[:9], {}, 4, shows]):
+            ground = _record().held({**row, "absent": absent})
+            assert "the check of it failed" not in ground.reason
 
 
 def test_a_long_entry_costs_what_its_length_does() -> None:
@@ -489,12 +539,12 @@ def test_a_long_entry_costs_what_its_length_does() -> None:
             server=None,
             output=json.dumps({"imports": rows, "entropy": 7.999}),
         )
-        said = f"It has {size} imports, no CloseThing or ShutThing, and an entropy of 8.0."
-        row = _row(said, "ev_0001", shows="Open1Thing")
+        said = "It imports Open1Thing, no CloseThing or ShutThing, and has an entropy of 7.999."
+        row = _row(said, "ev_0001", shows="Open1Thing", absent=["CloseThing", "ShutThing"])
 
         def held() -> None:
             entries = EntryTexts.from_ledger([entry], None)
-            assert Record(entries, ["ev_0001"]).held(row).reason == ""
+            assert Record(entries).held(row).reason == ""
 
         return held
 

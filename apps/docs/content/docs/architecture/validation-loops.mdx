@@ -608,17 +608,18 @@ Two producers use it:
   when the verdict stands in the run's state, so a run stopped while it waits keeps its
   verdict. The judge is shown its own assessment and notes and what the verdict call was
   shown of this run, chosen by `reporting.section_selection` where its window does not
-  hold it whole. A ground holds where every entry it names is one of the run, at least
-  one of their calls answered, its sentence states something an entry can be looked up
-  for, each value, name and quoted text the sentence states stands in an entry it names,
-  and the words the judge copied to show it (`shows`, at most 160 characters) stand in
-  the answer of one, beyond what the call itself asked for. A number may be the entry's
-  own number rounded, the count of a list of objects the sentence names, or the 64 of a
-  program whose machine type is a 64-bit one. What a sentence denies with "no", "not" or
-  "never" must stand in none of its entries, one of which was read whole; a denial needs
-  no copied words. Where a sentence names the first or the second detonation, its
-  entries were read of that one. A technique id is no value of an entry. That the entry
-  means what the sentence says is the judge's reading; no code tells it. One question
+  hold it whole. A ground holds where every entry it names is one of the run and at least
+  one of their calls answered. It gives `shows`, words the judge copied from one of them
+  (at most 160 characters), or `absent`, the name or up to six names its sentence denies,
+  or both. The copied words stand in the answer of an entry, beyond what the call itself
+  asked for. A name in `absent` stands in the sentence and in no entry named, one of which
+  was read whole. A sentence with a word of denial and no `absent` holds only where its
+  copied words say no themselves: a denial, `false`, `null`, `0`, or an empty list or
+  text. Every other value, name and quoted text of the sentence stands in an entry it
+  names as written there: nothing is rounded or counted. Where a sentence names the first
+  or the second detonation, its entries were read of that one. A technique id is no value
+  of an entry. That the entry means what the sentence says, and which words of a sentence
+  `absent` belongs to, is the judge's reading; no code tells it. One question
   goes back at most, with each ground that failed and why, and with the side the verdict
   needs where no ground that holds has it: harm for Malware and Suspicious, a harmless
   program for Benign. A reason names the value not found and says that the sentence may

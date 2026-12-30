@@ -120,6 +120,8 @@ PROVENANCE: list[tuple[str, str]] = [
     (r"^report\.verdict_grounds\.(standing|left_out)\[\]\.reason$", "V"),
     # The words of an entry a ground quotes: the sample's or a tool's text.
     (r"^report\.verdict_grounds\.(standing|left_out)\[\]\.shows$", "V"),
+    # A name of the judge's sentence that no entry holds.
+    (r"^report\.verdict_grounds\.(standing|left_out)\[\]\.absent\[\]$", "V"),
     # A status and the judge's reason in one cell, and a note that opens with the
     # platform's words: the platform's words and a model's quoted words as one string,
     # written as text.

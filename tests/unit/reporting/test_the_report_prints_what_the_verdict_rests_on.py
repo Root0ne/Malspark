@@ -30,6 +30,12 @@ HARMS = VerdictGround(
 SIGNED = VerdictGround(
     sentence='Its signer is "Example Tools Ltd".', evidence_ids=["ev_0002"], points_to=HARMLESS
 )
+LACKS = VerdictGround(
+    sentence='It imports no "OpenThing" and is not signed.',
+    evidence_ids=["ev_0003"],
+    points_to=HARMLESS,
+    absent=["OpenThing"],
+)
 LEFT = VerdictGround(
     sentence='It drops "other_note.txt".',
     evidence_ids=["ev_0001"],
@@ -68,6 +74,7 @@ class TestTheAnalystReport:
         assert "The entry reads: `" in lines[0] and "dropped" in lines[0]
         assert "The entry reads" not in lines[1]
         assert section.count(MEANING) == 1
+        assert "in it:" not in section
         # What does not hold is in the bundle alone, with no mark here.
         assert "other_note" not in section
 
@@ -120,6 +127,17 @@ class TestTheAnalystReport:
 
 
 class TestTheBundleAndTheSingleFile:
+    def test_every_page_prints_the_name_that_is_absent(self) -> None:
+        both = LACKS.model_copy(update={"shows": '"signed": false'})
+        products = render_products(_report("Benign", standing=[LACKS, both], borne_out=True))
+        listed = products.bundle_markdown.rsplit(LISTED_TITLE, 1)[1]
+        single = MarkdownRenderer().render(
+            _report("Benign", standing=[LACKS, both], borne_out=True)
+        )
+        for text in (_section_1(products.report_markdown), listed, single):
+            assert text.count(" Not in it: `") == 1
+            assert text.count("; not in it: `") == 1 and text.count(MEANING) == 1
+
     def test_the_bundle_holds_the_whole_list(self) -> None:
         report = _report(standing=[HARMS, SIGNED], left_out=[LEFT], borne_out=True, not_read=2)
         products = render_products(report)
@@ -156,7 +174,9 @@ def test_a_report_without_them_dumps_and_reads_as_before() -> None:
 
 def test_a_hostile_sentence_is_text_on_every_page() -> None:
     hostile = 'It holds "<script>x()</script> | **b** [a](http://h.example)".'
-    ground = HARMS.model_copy(update={"sentence": hostile, "shows": f"`{hostile}` ` # x"})
+    ground = HARMS.model_copy(
+        update={"sentence": hostile, "shows": f"`{hostile}` ` # x", "absent": [hostile]}
+    )
     products = render_products(
         _report(standing=[ground], left_out=[LEFT.model_copy(update={"sentence": hostile})])
     )

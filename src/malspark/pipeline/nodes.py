@@ -446,14 +446,14 @@ def _plan_the_grounds(container: Any, why_not: str, bundle: Any, verdict: str, *
 
 
 async def _ask_what_the_verdict_rests_on(
-    container: Any, summary: Mapping[str, Any], ledger: Sequence[Any], texts: Any, *known: Any
+    container: Any, summary: Mapping[str, Any], ledger: Sequence[Any], texts: Any
 ) -> tuple[Any, dict[str, Any] | None]:
     """The grounds the judge names for its verdict and what the run summary says of the
     question; ``(None, None)`` where nothing is to be asked (:func:`_plan_the_grounds`).
 
     Called at the start of the report node: the verdict stands in the state, so a run stopped
-    while the question waits keeps it. ``known`` is the ids and the items a ground may name.
-    Reads the bundle and writes nothing on it. Never raises but for a cancelled job.
+    while the question waits keeps it. ``texts`` is what a ground may name. Reads the bundle and
+    writes nothing on it. Never raises but for a cancelled job.
     """
     if not _asks_for_grounds(container):
         return None, None
@@ -469,7 +469,7 @@ async def _ask_what_the_verdict_rests_on(
     try:
         bundle, verdict, shown = held
         judge = container.get_judge_agent(role="judge")
-        record = await asyncio.to_thread(grounds.Record, texts, *known)
+        record = await asyncio.to_thread(grounds.Record, texts)
         question, part = await asyncio.to_thread(judge.grounds_question, bundle, verdict, **shown)
 
         async def _send(turns: list[Any]) -> tuple[str, str]:
@@ -9477,7 +9477,7 @@ def make_report_node(
 
         # What the judge says its verdict rests on, as ``reporting.verdict_grounds`` says.
         _grounds, _grounds_said = await _ask_what_the_verdict_rests_on(
-            container, run_summary_state, _ledger, _entry_texts, _citable_ids, _items
+            container, run_summary_state, _ledger, _entry_texts
         )
         if _grounds_said is not None:
             report.verdict_grounds = _grounds

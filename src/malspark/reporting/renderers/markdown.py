@@ -6075,8 +6075,15 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
 
 
 def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
-    """The words of an entry a ground of the verdict quotes, as they stand after its sentence."""
-    return f" The entry reads: {_quoted_texts([ground.shows], None, ctx)}" if ground.shows else ""
+    """The words of an entry a ground of the verdict quotes and the names it says are not in
+    it, as they stand after its sentence."""
+    said = []
+    if ground.shows:
+        said.append(f"The entry reads: {_quoted_texts([ground.shows], None, ctx)}")
+    if ground.absent:
+        said.append(f"not in it: {_quoted_texts(ground.absent, None, ctx)}")
+    text = "; ".join(said)
+    return f" {text[0].upper()}{text[1:]}" if text else ""
 
 
 def _or_none(count: int) -> str:

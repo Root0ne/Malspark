@@ -8,10 +8,11 @@ the question open. The question is a call of its own. Nothing of its answer reac
 the severity, the family, the category, the confidence or an export.
 
 Code holds each ground to the record (:class:`Record`): every id is one of this run's, a call
-behind it answered, the detonation the sentence names is the entry's, each value and name it
-states stands in an entry it names, one it denies in none, and the words copied to show it stand
-in the answer of one. That the words mean what the sentence says is the judge's reading; no code
-can tell it, so the report prints both.
+behind it answered, the detonation the sentence names is the entry's, the words copied to show
+it stand in the answer of one, a name the judge says is absent stands in none, and every other
+value of the sentence in one. What a sentence denies the judge states in a field of its own; no
+code reads it from the grammar. That the words mean what the sentence says is the judge's
+reading; no code can tell it, so the report prints both.
 
 What fails goes back to the judge once, with the reason, and so does the side the verdict needs
 and no ground has (:func:`needed`). What still fails is left out of the report and listed in the
@@ -25,22 +26,19 @@ import asyncio
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from decimal import ROUND_HALF_UP, Decimal
 from typing import TYPE_CHECKING, Any, Literal
 
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from malspark.analysis.detonation_reads import later_detonation_name
 from malspark.llm.transient import fault_for_log
-from malspark.pipeline.events import safe_finding_value, scrub
-from malspark.reporting.absence_answers import _NEGATION, carries_negation
-from malspark.reporting.entry_denials import denied_parts, value_held
-from malspark.reporting.ledger_projection import pe_architecture
+from malspark.pipeline.events import scrub
+from malspark.reporting.absence_answers import carries_negation
+from malspark.reporting.entry_denials import value_held
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.prose_decisions import _TECHNIQUE_RE
-from malspark.reporting.section_agreement import _asked_of_a_rewrite
 from malspark.reporting.section_selection import LEFT_OUT, Answer, Material, select
 from malspark.reporting.statement_entries import (
     _NTH_DETONATION,
@@ -52,13 +50,12 @@ from malspark.reporting.statement_questions import (
     _marks_a_block,
     _objects,
     _words,
-    cited_with,
     plain,
     quoted,
 )
 from malspark.reporting.statement_reading import row_stands
-from malspark.reporting.statement_rows import _Counted, _lists_of, _parsed, detonation_read
-from malspark.reporting.statement_values import _same, _stands_whole, not_held, numbers_in
+from malspark.reporting.statement_rows import detonation_read
+from malspark.reporting.statement_values import _same, _stands_whole, not_held
 from malspark.reporting.statements import cited_in
 from malspark.schemas.judgement import BENIGN_VERDICT, VERDICT_VALUES, verdict_word
 
@@ -79,31 +76,37 @@ GROUNDS_SYSTEM = (
     "that stands in it.\n"
     "\n"
     "THE ANSWER is a short list of grounds, at most six, the weightiest first. Each has\n"
-    '- "says": one plain sentence that states one finding on the file. It names what the entry '
-    "shows: the value, the name or the words, copied from the entry, words in quotation marks. "
-    "It holds no entry id and does not speak of the verdict.\n"
+    '- "says": one plain sentence that states one finding on the file. It holds no entry id and '
+    "no technique id, and does not speak of the verdict.\n"
     '- "entries": the ids of the ledger entries that show it.\n'
-    '- "shows": the words of one of these entries that show it, copied from its answer whole and '
-    "exactly, at most 160 characters. The report prints them beside the sentence. A sentence "
-    "that only denies something needs none.\n"
+    '- "shows": words of one of these entries that show it, copied from its answer exactly, at '
+    "most 160 characters.\n"
+    '- "absent": only where the sentence denies something: the name or value these entries do '
+    "not hold, as the sentence writes it, or a list of at most six.\n"
     '- "points": what the finding speaks for: "harm", "harmless", or "open" where it settles '
     "neither.\n"
+    'A ground has "shows", "absent" or both.\n'
     "\n"
     "Name what speaks against your verdict too, where the record holds it: the reader has to see "
     "both sides. A score, a label or a rule's match is the opinion of its source: say whose it "
     "is. Name no ground the record does not hold. Fewer are better than one that is not shown, "
     "and an empty list is an answer.\n"
     "\n"
-    "THE CHECK. Code looks up every value, name and quoted text of a sentence in the entries it "
-    "names. It takes for a value every number, count, abbreviation and name of a file, a "
-    "function or a product. Write none the entry does not hold: say what it means in plain words "
-    "instead. A technique id is no value of an entry: write none. What a sentence denies, with "
-    '"no", "not" or "never", must not stand in the entry. A detonation is named as "the first '
-    'detonation" or "the second detonation", and is the one the entry was read of. A ground that '
-    "does not pass is not printed.\n"
+    "THE CHECK. Code looks up every number, count, abbreviation, name and quoted text of a "
+    'sentence in the entries it names, but for what is "absent". Write each as the entry does, '
+    "and none it does not hold: say what it means in plain words instead. A sentence with "
+    '"no", "not" or "never" needs "absent", or words in "shows" that say no themselves. A '
+    'detonation is named as "the first detonation" or "the second detonation", and is the one '
+    "the entry was read of. A ground that does not pass is not printed.\n"
     "\n"
     "Answer with JSON only:\n"
-    '{"answers":[{"says":"...","entries":["ev_0000"],"shows":"...","points":"harm"}]}'
+    '{"answers":['
+    '{"says":"It starts \\"one.exe\\".","entries":["ev_0000"],"shows":"\\"started\\": '
+    '\\"one.exe\\"","points":"harm"},'
+    '{"says":"It imports no \\"OpenThing\\".","entries":["ev_0000"],"absent":"OpenThing",'
+    '"points":"harmless"},'
+    '{"says":"It is not signed.","entries":["ev_0000"],"shows":"\\"signed\\": false",'
+    '"points":"open"}]}'
 )
 
 QUESTION = "What does this verdict rest on? Answer with the JSON list of its grounds alone."
@@ -118,8 +121,10 @@ PART_SHOWN = (
 READ_AT_MOST = 12
 # The characters of one sentence at most.
 SENTENCE_CHARS = 400
-# The characters of the words copied to show it at most.
+# The characters of the words copied to show it, and of one name said to be absent, at most.
 SHOWS_CHARS = 160
+# The names one ground may say are absent.
+ABSENT_AT_MOST = 6
 # The entries of one ground that are read.
 ENTRIES_AT_MOST = 12
 # The characters kept free for the answer and the question back after it.
@@ -215,13 +220,7 @@ class Record:
     """The run's record, as a ground is held to it."""
 
     entries: EntryTexts
-    citable: Sequence[str] = ()
-    items: Any = None
     _grounds: Grounds = field(init=False, repr=False)
-    # Each entry's lists, counted, and whether the machine it states is a 64-bit one.
-    _counted: dict[str, tuple[list[_Counted], bool]] = field(
-        default_factory=dict, init=False, repr=False
-    )
 
     def __post_init__(self) -> None:
         self._grounds = Grounds.of(self.entries)
@@ -233,118 +232,136 @@ class Record:
             for one in (row.get("says"), row.get("shows"))
         )
         said = written[:SENTENCE_CHARS]
-        named = row.get("entries")
-        listed = named if isinstance(named, list) else [named] if named else []
-        cites = [f"[{str(one)[:SENTENCE_CHARS]}]" for one in listed[: ENTRIES_AT_MOST + 1]]
-        ids = tuple(dict.fromkeys(one for text in (*cites, said) for one in cited_in(text)))
+        cites = [f"[{one[:SENTENCE_CHARS]}]" for one in _listed(row, "entries", ENTRIES_AT_MOST)]
+        ids = list(dict.fromkeys(one for text in (*cites, said) for one in cited_in(text)))
         points: Literal["harm", "harmless", "open", ""] = _POINTS.get(
             str(row.get("points") or "").strip().lower(), ""
         )
-        ground = VerdictGround(sentence=plain(said), evidence_ids=list(ids), points_to=points)
-        shown, bare = "", list[str]()
+        ground = VerdictGround(sentence=plain(said), evidence_ids=ids, points_to=points)
+        absent = [
+            " ".join(one[: SHOWS_CHARS * 2].split()).strip("\"'`“”‘’ ")
+            for one in _listed(row, "absent", ABSENT_AT_MOST)
+        ]
+        absent = [one for one in absent if any(map(str.isalnum, one))]
         try:
-            reason = self._malformed(ground, written) or self._not_of_the_run(ground)
-            if not reason:
-                reason, shown, bare = self._why_not(ground, copied)
+            ground.reason = (
+                next(self._form_faults(ground, written, copied, absent), "")
+                or next(self._entry_faults(ground), "")
+                or next(self._faults(ground, copied, absent), "")
+            )
         except Exception as exc:  # noqa: BLE001 — a fault of the check proves nothing
             logger.warning("verdict grounds: the check failed (%s).", scrub(fault_for_log(exc)))
-            reason = f"the check of it failed ({type(exc).__name__})"
-        if reason:
-            return ground.model_copy(update={"reason": reason})
-        return ground.model_copy(
-            update={
-                "evidence_ids": [one for one in ids if one not in bare],
-                "shows": shown,
-                "shows_nothing_of_it": bare,
-            }
-        )
+            ground.reason = f"the check of it failed ({type(exc).__name__})"
+        if not ground.reason:
+            ground.shows, ground.absent = copied, absent
+        return ground
 
     @staticmethod
-    def _malformed(ground: VerdictGround, written: str) -> str:
-        """What is wrong with the form of a ground, ``""`` for nothing."""
-        if not ground.sentence:
-            return "it says nothing"
+    def _form_faults(
+        ground: VerdictGround, written: str, copied: str, absent: Sequence[str]
+    ) -> Iterator[str]:
+        """What is wrong with the form of a ground, whatever its entries hold."""
+        said = ground.sentence
+        if not said:
+            yield "it says nothing"
         if len(written) > SENTENCE_CHARS:
-            return f"it is longer than {SENTENCE_CHARS} characters; one sentence is asked"
-        if _marks_a_block(ground.sentence, ""):
-            return "it holds a mark of a page (a list, a table, a link); write plain words"
-        if found := _TECHNIQUE_RE.search(ground.sentence):
-            return (
+            yield f"it is longer than {SENTENCE_CHARS} characters; one sentence is asked"
+        if _marks_a_block(said, ""):
+            yield "it holds a mark of a page (a list, a table, a link); write plain words"
+        if found := _TECHNIQUE_RE.search(said):
+            yield (
                 f"it writes the technique id {found.group()}, which is no value of an entry; say "
                 "in words what the file does"
             )
         if not ground.points_to:
-            return 'its "points" is none of harm, harmless and open'
-        return ""
+            yield 'its "points" is none of harm, harmless and open'
+        if len(copied) > SHOWS_CHARS:
+            yield f'its "shows" is longer than {SHOWS_CHARS} characters; copy fewer words'
+        if len(absent) > ABSENT_AT_MOST or any(len(name) > SHOWS_CHARS for name in absent):
+            yield (
+                f'its "absent" holds over {ABSENT_AT_MOST} names, or one over {SHOWS_CHARS} '
+                "characters"
+            )
+        for name in absent:
+            if not _as_written(name).search(said):
+                yield f'its "absent" names {quoted(name)}, which the sentence does not write'
+        denies = carries_negation(said)
+        if absent and not denies:
+            yield 'it gives "absent" and denies nothing; say so with "no", "not" or "never"'
+        if denies and not absent and not (carries_negation(copied) or _SAYS_NO.search(copied)):
+            yield (
+                'it denies something: give in "absent" the name the entry does not hold, or in '
+                '"shows" the words that say so'
+            )
+        if not copied and not absent:
+            yield 'its "shows" is empty; copy the words of the entry that show it'
 
-    def _not_of_the_run(self, ground: VerdictGround) -> str:
-        """What is wrong with the entries a ground names, ``""`` for nothing."""
+    def _entry_faults(self, ground: VerdictGround) -> Iterator[str]:
+        """What is wrong with the entries a ground names; those its call failed on, or read of
+        another detonation than it speaks of, are set apart from the others."""
         ids = ground.evidence_ids
         if not ids:
-            return "it names no entry"
+            yield "it names no entry"
         if len(ids) > ENTRIES_AT_MOST:
-            return f"it names more than {ENTRIES_AT_MOST} entries; name those that show it"
+            yield f"it names more than {ENTRIES_AT_MOST} entries; name those that show it"
         issued = self._grounds.issued(ids)
-        unknown = [one for one in ids if one not in issued]
-        return f"{', '.join(unknown[:3])} is no entry of this run" if unknown else ""
-
-    def _why_not(self, ground: VerdictGround, copied: str) -> tuple[str, str, list[str]]:
-        """Why the entries do not show ``ground``, ``""`` where they do; the words ``copied``
-        that may be printed; and the entries it names that hold none of its values."""
-        said, ids = ground.sentence, ground.evidence_ids
-        spoken = self._grounds._detonations_named(said)
+        if unknown := [one for one in ids if one not in issued]:
+            yield f"{', '.join(unknown[:3])} is no entry of this run"
+        spoken = self._grounds._detonations_named(ground.sentence)
         another = {one: read for one in ids if (read := self._other_detonation(one, spoken))}
-        gave = {one: self._grounds._gave_nothing(one) for one in ids}
-        answered = [one for one in ids if one not in another and gave[one] != ITS_CALL_FAILED]
-        # That a call failed leaves a question open, and shows nothing of the file.
-        here = [one for one in ids if one not in another and ground.points_to == OPEN] or answered
-        if not here and another:
-            one, read = next(iter(another.items()))
-            return f"{one} was read of {read}, and the sentence speaks of another", "", []
-        if not here:
-            return "every call it names failed, which shows nothing of the file", "", []
-        # Which detonation it was is settled. The values are those a text of nothing does not hold.
-        rest = re.sub(_NTH_DETONATION.pattern, "detonation", said, flags=re.IGNORECASE)
-        stated = not_held(rest, "", ())
-        denied = _denied(rest, stated)
-        values = [one for one in stated if one not in denied and not _within(one, stated, rest)]
-        for value in denied:
-            if holds := next((one for one in here if self._holds_denied(one, value)), ""):
-                return f"it denies {quoted(value[:80])}, and {holds} holds it", "", []
-        whole = [one for one in answered if one not in self.entries.partial]
-        if denied and not whole:
-            return f"{', '.join(here)} is kept in part: what it lacks proves nothing", "", []
-        nothing_found = carries_negation(said) and FOUND_NOTHING in map(gave.get, here)
-        if not values and not denied and not nothing_found:
-            return (
-                "it names no value, name or quoted text to look up in the entry; copy what the "
-                "entry shows",
-                "",
-                [],
-            )
-        lacking = {one: self._lacking(rest, values, one) for one in here}
-        nowhere = [value for value in values if all(value in left for left in lacking.values())]
-        if nowhere:
-            what = ", ".join(quoted(value[:80]) for value in nowhere[:3])
-            them = "it" if len(nowhere) == 1 else "them"
-            return (
-                f"{', '.join(here)} does not show {what}; name the entry that does, or leave "
-                f"{them} out of the sentence",
-                "",
-                [],
-            )
-        found = _asked_of_a_rewrite(cited_with(said, ids), self.citable, self.items, self.entries)
-        if found:
-            return safe_finding_value(found[0].message, whole=True), "", []
-        fault = self._not_copied(copied, answered)
-        if fault and values:
-            return fault, "", []
-        bare = [
+        apart = [
             one
             for one in ids
-            if one not in here or (not denied and values and len(lacking[one]) == len(values))
+            if one in another or self._grounds._gave_nothing(one) == ITS_CALL_FAILED
         ]
-        return "", "" if fault else copied, bare
+        if len(apart) == len(ids):
+            for one, read in another.items():
+                yield f"{one} was read of {read}, and the sentence speaks of another"
+            yield "every call it names failed, which shows nothing of the file"
+        self._set_apart(ground, apart)
+
+    @staticmethod
+    def _set_apart(ground: VerdictGround, entries: Collection[str]) -> None:
+        """Take ``entries`` out of those ``ground`` rests on, as named and showing nothing."""
+        ground.evidence_ids = [one for one in ground.evidence_ids if one not in entries]
+        ground.shows_nothing_of_it = [*ground.shows_nothing_of_it, *entries]
+
+    def _faults(self, ground: VerdictGround, copied: str, absent: Sequence[str]) -> Iterator[str]:
+        """Why the entries do not show a ground."""
+        said, ids = ground.sentence, ground.evidence_ids
+        them, denies = ", ".join(ids), carries_negation(said)
+        source = self._copied_in(copied, ids, denies) if copied else ""
+        if copied and not source:
+            yield (
+                f'the words in "shows" do not stand in the answer of {them}; copy them whole, '
+                "with nothing left out"
+            )
+        # Which detonation it was is settled.
+        rest = re.sub(_NTH_DETONATION.pattern, "detonation", said, flags=re.IGNORECASE)
+        for name in absent:
+            for one in ids:
+                if self._holds(one, name):
+                    yield f'its "absent" names {quoted(name)}, and {one} holds it or its words'
+            rest = _as_written(name).sub(" ", rest)
+        if absent and all(one in self.entries.partial for one in ids):
+            yield f"{them} is kept in part: what it lacks proves nothing"
+        # The values are those a text of nothing does not hold.
+        values = not_held(rest, "", ())
+        if not values and not denies:
+            yield (
+                "it names no value, name or quoted text to look up in the entry; copy what the "
+                "entry shows"
+            )
+        lacking = {one: self._lacking(rest, values, one) for one in ids}
+        if nowhere := [value for value in values if all(value in lacking[one] for one in ids)]:
+            yield (
+                f"{them} does not show {', '.join(quoted(value[:80]) for value in nowhere[:3])}; "
+                "name the entry that does, write it as the entry does, or leave it out of the "
+                "sentence"
+            )
+        if values and not absent:
+            lacks_all = [one for one in ids if len(lacking[one]) == len(values)]
+            self._set_apart(ground, [one for one in lacks_all if one != source])
 
     def _other_detonation(self, one: str, spoken: set[str]) -> str:
         """The detonation ``one`` was read of, in words, where a sentence speaks of others."""
@@ -360,90 +377,63 @@ class Record:
         parts = self.entries.echo_free_parts(entry)
         return "\n".join(whole if rest is None else rest for whole, rest in parts)
 
-    def _not_copied(self, words: str, entries: Sequence[str]) -> str:
-        """Why the words copied to show a ground stand in the answer of none of ``entries``."""
-        if not words:
-            return 'its "shows" is empty; copy the words of the entry that show it'
-        if len(words) > SHOWS_CHARS:
-            return f'its "shows" is longer than {SHOWS_CHARS} characters; copy fewer words'
+    def _copied_in(self, words: str, entries: Sequence[str], denies: bool) -> str:
+        """The entry whose answer holds the words copied to show a ground, ``""`` for none. An
+        answer that found nothing shows only what a sentence denies."""
         for one in entries:
             text = self.entries.text_of(one)
             cut = any(mark in words and mark not in text for mark in ("...", "…"))
-            if self._grounds._gave_nothing(one) or cut or not _copied_from(text, words):
+            empty = self._grounds._gave_nothing(one) and not denies
+            if empty or cut or not _copied_from(text, words):
                 continue
             # Words that stand in the whole text and not without the call are the call's own.
             whole = "\n".join(part for part, _rest in self.entries.echo_free_parts(one))
             if not _copied_from(whole, words) or _copied_from(self._answer(one), words):
-                return ""
-        return (
-            f'the words in "shows" do not stand in the answer of {", ".join(entries)}; copy them '
-            "whole, with nothing left out"
-        )
+                return one
+        return ""
 
-    def _holds_denied(self, entry: str, value: str) -> bool:
-        """Whether an entry holds what a sentence denies: a number, every word of a name, or the
-        value in another spelling. What a call only asked for its answer does not hold."""
+    def _holds(self, entry: str, name: str) -> bool:
+        """Whether an entry holds a name said to be absent: every word of it, the number it is,
+        or another spelling. What a call only asked for its answer does not hold."""
         if self._grounds._gave_nothing(entry):
             return False
         answer = self._answer(entry)
-        if numbers := numbers_in(value):
-            return bool(numbers & numbers_in(answer))
-        words = _same(value).split()
-        if all(word in _same(answer) for word in words):
-            text = _same(_without_empty_fields(answer))
-            return all(word in text for word in words)
-        return not self._grounds._asked_for(entry, value) and value_held(self.entries, entry, value)
+        text = _same(answer)
+        if any(map(str.isalpha, name)) and all(word in text for word in _same(name).split()):
+            return True
+        if not not_held(f'"{name}"', "", [answer]):
+            return True
+        return not self._grounds._asked_for(entry, name) and value_held(self.entries, entry, name)
 
     def _lacking(self, said: str, values: Sequence[str], entry: str) -> set[str]:
-        """The ``values`` of ``said`` one entry does not hold, as a text, in another spelling or
-        as what it bears out. An answer that found nothing only repeats what it was asked."""
+        """The ``values`` of ``said`` one entry does not hold, as a text or in another spelling.
+        An answer that found nothing only repeats what it was asked."""
         left = set(not_held(said, "", [self.entries.text_of(entry)]))
         echoed = self._grounds._gave_nothing(entry) == FOUND_NOTHING
         return {
             value
             for value in values
             if (echoed and self._grounds._asked_for(entry, value))
-            or (
-                value in left
-                and not value_held(self.entries, entry, value)
-                and not self._borne_out(value, said.lower(), entry)
-            )
+            or (value in left and not value_held(self.entries, entry, value))
         }
 
-    def _borne_out(self, value: str, said: str, entry: str) -> bool:
-        """Whether an entry bears a number out that it does not write: one it rounds to, the word
-        length of the machine it states, how many objects a list the sentence names has, or how
-        many of them hold a text the sentence names."""
-        number = next(iter(numbers_in(value)), None)
-        if not isinstance(number, Decimal):
-            return False
-        text = self.entries.answer_of(entry)
-        if "." in value:
-            return any(
-                isinstance(one, Decimal)
-                and abs(one) < 10**12
-                and one.quantize(number, ROUND_HALF_UP) == number
-                for one in numbers_in(text)
-            )
-        if entry not in self._counted:
-            data = _parsed(text)
-            machine = data.get("machine") if isinstance(data, dict) else None
-            wide = isinstance(machine, int) and pe_architecture(machine).endswith("64")
-            self._counted[entry] = (_lists_of(data), wide)
-        lists, wide = self._counted[entry]
-        if wide and value == "64" and "64-bit" in said:
-            return True
-        words = {word.rstrip("s") for word in _words(said)}
-        return any(
-            number == one.items
-            and one.at.rpartition(" > ")[2].rpartition("_")[2].rstrip("s") in words
-            or any(
-                number == count and len(held) > 4 and held[0] == '"' and held.strip('"') in said
-                for counts in one.fields.values()
-                for held, count in (counts or {}).items()
-            )
-            for one in lists
-        )
+
+def _listed(row: Mapping[str, Any], key: str, most: int) -> list[str]:
+    """The texts one field of a ground lists, or its one text, at most one more than ``most``."""
+    given = row.get(key)
+    listed = given if isinstance(given, list) else [given]
+    return [str(one) for one in listed[: most + 1] if one]
+
+
+# How an entry says no without a word of denial: a value of nothing.
+_SAYS_NO = re.compile(
+    r"\b(?:false|null)\b|(?<![\w.])0(?!\w|\.\d)|\[\s*\]|\{\s*\}|\"\"|''", re.IGNORECASE
+)
+
+
+def _as_written(name: str) -> re.Pattern[str]:
+    """``name`` as a sentence writes it, no part of a longer word."""
+    return re.compile(rf"(?<!\w){r'\s+'.join(map(re.escape, name.split()))}(?!\w)", re.IGNORECASE)
 
 
 def _copied_from(text: str, words: str) -> bool:
@@ -452,81 +442,6 @@ def _copied_from(text: str, words: str) -> bool:
     if sum(one.isalnum() for one in said) < 3:
         return False
     return _stands_whole(said, _same(text)) or row_stands(words, text)
-
-
-def _without_empty_fields(text: str) -> str:
-    """An answer without the names of its fields that hold nothing (``"signed": false``, or an
-    object of such fields alone): each names what is not there."""
-    data = _parsed(text)
-    if data is None:
-        return text
-    out: list[str] = []
-    stack = [data]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, dict):
-            for key, value in node.items():
-                if any(value.values()) if isinstance(value, dict) else value:
-                    out.append(str(key))
-                stack.append(value)
-        elif isinstance(node, list):
-            stack += node
-        else:
-            out.append(str(node))
-    return "\n".join(out)
-
-
-# A word that denies a property and nothing the sentence names: "an unnamed section".
-_OF_A_PROPERTY = re.compile(r"\b(?:without|un[a-z]+)\b", re.IGNORECASE)
-# What is denied stands before it: "X was never started".
-_PASSIVE = re.compile(
-    r"\b(?:(?:is|are|was|were)\s+(?:not|never|neither)|(?:is|are|was|were)n't"
-    r"|(?:not|never|cannot)\s+be(?:en|ing)?)\b",
-    re.IGNORECASE,
-)
-# How many there are, of which something is denied: "none of its nine sections".
-_COUNTED_OF = re.compile(r"\bof\s+(?:(?:the|its|these|all)\s+)*\S+", re.IGNORECASE)
-_QUOTED = re.compile(r"[\"“][^\"“”]*[\"”]")
-# What may join two values of one list.
-_LISTS = re.compile(r"(?:\s*[,:—–]\s+(?:(?:and|or|nor)\s+)?|\s+(?:and|or|nor)\s+)(?=(\S+))")
-
-
-def _denied(said: str, stated: Sequence[str]) -> list[str]:
-    """Those of the values ``said`` states that it denies: the names an active denial has after
-    it, else every name of its clause, and the numbers after it. A list denied is denied whole."""
-    quotes: list[str] = []
-
-    def _aside(match: re.Match[str]) -> str:
-        quotes.append(match.group())
-        return f'"q{len(quotes) - 1}"'
-
-    def _values(text: str) -> list[str]:
-        # A word before it, as the first word of a sentence is no name for its capital.
-        whole = re.sub(r'"q(\d+)"', lambda m: quotes[int(m.group(1))], text)
-        return not_held(f"it {whole}", "", ())
-
-    # The marks and the words inside a quoted text end no clause and deny nothing.
-    aside = _QUOTED.sub(_aside, said)
-    aside = _LISTS.sub(lambda m: " / " if _values(m.group(1)) else m.group(), aside)
-    denied: set[str] = set()
-    for part in denied_parts(aside):
-        hard = _OF_A_PROPERTY.sub(lambda m: "_" * len(m.group()), part)
-        if (denial := _NEGATION.search(hard)) is None:
-            if near := re.search(r"\bwithout((?:\s+\S+){1,3})", part, re.IGNORECASE):
-                denied.update(_values(near.group(1)))
-            continue
-        after = _values(_COUNTED_OF.sub(" ", part[denial.end() :]))
-        names = [one for one in after if not numbers_in(one)]
-        if not names or _PASSIVE.search(hard):
-            names = [one for one in _values(part) if not numbers_in(one)]
-        denied.update(names, (one for one in after if numbers_in(one)))
-    return [one for one in stated if one in denied]
-
-
-def _within(value: str, stated: Sequence[str], said: str) -> bool:
-    """Whether a number only stands inside a longer value the sentence states ("SHA-256")."""
-    longer = sum(said.count(one) * one.count(value) for one in stated if one != value)
-    return bool(numbers_in(value)) and said.count(value) <= longer
 
 
 # ---------------------------------------------------------------------------
