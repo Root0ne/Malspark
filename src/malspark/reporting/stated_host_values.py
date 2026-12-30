@@ -1606,7 +1606,7 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     (``EntryTexts.code_listings``) is also read in the spellings a C string
     literal inside it writes (``written_forms.code_literal_forms``), under the
     same delimiting. A text that is a JSON document is also read by its strings
-    decoded (``validation.decoded_strings``), the value there as itself.
+    decoded (``validation.strings_writing``), the value there as itself.
 
     A cited entry this reading finds the value whole in only in the echo of
     its own call (``validation.held_only_in_its_echo``: whole in a text with
@@ -1636,7 +1636,7 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     from malspark.pipeline.validation import (
         ECHO_FREE_HOLDS_IT,
         ECHO_FREE_HOLDS_IT_INSIDE,
-        decoded_strings,
+        strings_writing,
     )
 
     value = str(getattr(item, "value", "") or "").strip()
@@ -1681,10 +1681,12 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
             if stream or _delimited_shape(kind):
                 return any(
                     _delimited_value_in(string, decoded, separators=paths, plain=True)
-                    for string in decoded_strings(text)
+                    for form in (*decoded.forms, *decoded.names, *decoded.stream)
+                    for string in strings_writing(text, form)
                 )
             return any(
-                whole_value_in(lowered, string, plain=True) for string in decoded_strings(text)
+                whole_value_in(lowered, string, plain=True)
+                for string in strings_writing(text, lowered)
             )
 
         def _held_in_one(text: str, forms: list[str] = forms) -> bool:

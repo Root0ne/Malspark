@@ -480,14 +480,14 @@ def _held_whole(
     A path is no holder of its leading directory, nor a URL of a shorter one or
     of one it names.
     """
-    from malspark.pipeline.validation import decoded_strings
+    from malspark.pipeline.validation import strings_writing
 
     if any(True for form in forms for _start in _starts(kind, form, text)):
         return True
     return any(
         True
-        for string in decoded_strings(text)
         for spelled in spellings
+        for string in strings_writing(text, spelled)
         for _start in _starts(kind, spelled, string, plain=True)
     )
 

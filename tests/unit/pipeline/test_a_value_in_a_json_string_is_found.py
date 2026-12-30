@@ -47,7 +47,8 @@ def _at_level(answer: Any, level: int) -> str:
     """``answer`` as JSON, carried as a string by a further document for each level above one."""
     text = json.dumps(answer, indent=1)
     for number in range(level - 1):
-        text = json.dumps({"content": [{"text": text}]} if number % 2 else {"result": text})
+        block = {"type": "text", "text": text}
+        text = json.dumps({"content": [block]} if number % 2 else {"result": text})
     return text
 
 
@@ -95,6 +96,13 @@ class TestAValueAloneOnALineIsHeld:
     @pytest.mark.parametrize("value", [value for _kind, value in VALUES])
     def test_whatever_the_value_is(self, value: str, level: int) -> None:
         assert _held(_at_level({"rows": [f"first\n{value}\nlast"]}, level), value)
+
+    @LEVELS
+    def test_behind_the_dots_of_a_listing(self, level: int) -> None:
+        text = _at_level({"stdout": f".\n..\nother.dat\n{NAME}\nlast.dat"}, level)
+        assert _held(text, NAME)
+        assert _seen(text, NAME)
+        assert _published_on(text, NAME)
 
     @LEVELS
     def test_a_citation_of_the_entry_is_not_asked_about(self, level: int) -> None:
@@ -148,6 +156,24 @@ class TestAValueAloneOnALineIsHeld:
         assert "longer run" not in asked.message
 
 
+def _seen(text: str, value: str) -> bool:
+    seen, *_ = tool_sightings([_entry("ev_0001", text)], [("mutex", value)])
+    return any(seen.values())
+
+
+def _published_on(text: str, value: str) -> bool:
+    """Whether the entry counts as a second source of ``value``."""
+    report = SimpleNamespace(
+        judge_indicators=[SimpleNamespace(value=value, kind="mutex", type="mutex")],
+        evidence_index=[],
+        sections=[],
+        static=None,
+        network=None,
+        dynamic=None,
+    )
+    return any(read.holds for read in second_source_reads(report, [_entry("ev_0001", text)]))
+
+
 class TestAPublicationReadsItSo:
     @LEVELS
     @pytest.mark.parametrize(("kind", "value"), VALUES)
@@ -186,6 +212,18 @@ class TestNothingElseIsHeld:
         text = _at_level({"text": said}, level)
         assert not _held(text, NAME)
         assert not _scanned(text, NAME)
+        assert not _seen(text, NAME)
+        if level > 1:
+            assert not _published_on(text, NAME)
+
+    @LEVELS
+    def test_what_stands_beside_such_a_run_is_still_read(self, level: int) -> None:
+        text = _at_level({"text": f"first\n\u00e9x {NAME}\nC:\\new\\a.dat other.dat\nlast"}, level)
+        for value in (NAME, "other.dat"):
+            assert _held(text, value)
+            assert _seen(text, value)
+            assert _published_on(text, value)
+        assert not _seen(text, "ew")
 
     @LEVELS
     @pytest.mark.parametrize("value", [f"n{NAME}", "nlast"])
@@ -225,6 +263,22 @@ class TestNothingElseIsHeld:
 
         assert scan_cited(EntryTexts.from_ledger([entry]), row).held == ()
         assert SearchedAnswers.of([entry]).holding("mutex", NAME) == []
+
+    @LEVELS
+    def test_a_row_written_as_json_is_a_row_whatever_it_repeats(self, level: int) -> None:
+        row = SimpleNamespace(value=NAME, kind="mutex", evidence_refs=["ev_0001"])
+        for rows in (
+            [json.dumps({"name": NAME, "pid": 4})],
+            [{"line": json.dumps({"name": NAME})}],
+        ):
+            entry = _entry("ev_0001", _at_level({"rows": rows}, level), args={"name": NAME})
+            assert scan_cited(EntryTexts.from_ledger([entry]), row).held == ("ev_0001",)
+
+        longer = f"open x {NAME} y"
+        said = _at_level({"rows": [json.dumps({"pattern": longer})]}, level)
+        texts = EntryTexts.from_ledger([_entry("ev_0001", said, args={"pattern": longer})])
+        body = {"body": f'It writes "{NAME}" [ev_0001].'}
+        assert echoed_argument_citations(body, texts, prose=("body",)) == []
 
     @LEVELS
     def test_a_value_a_call_was_given_in_a_text_is_no_find(self, level: int) -> None:

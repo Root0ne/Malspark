@@ -2916,12 +2916,12 @@ def _strings_in(value: Any) -> Iterator[str]:
 def _said_in(value: Any) -> Iterator[str]:
     """:func:`_strings_in`, each string that is a JSON document itself followed by its own
     strings read decoded (``written_forms.json_strings``)."""
-    from malspark.agents._indicator_denylists import lines_read_alike
+    from malspark.agents._indicator_denylists import runs_read_alike
     from malspark.utils.written_forms import json_strings
 
     for held in _strings_in(value):
         yield held
-        yield from map(lines_read_alike, json_strings(held))
+        yield from map(runs_read_alike, json_strings(held))
 
 
 def answers_kept_apart(

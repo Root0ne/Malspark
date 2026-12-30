@@ -510,10 +510,11 @@ def _json_read(text: str) -> str | None:
 
 
 # A path a JSON text writes with single backslashes: its reader takes each backslash with the
-# letter behind it for a line break or a tab. It opens with a drive, a variable, dots or a
-# separator of its own, and goes on over the characters those escapes stand for.
+# letter behind it for a line break or a tab. It opens with a drive, a variable or a separator of
+# its own, and goes on over the characters those escapes stand for. Dots open none: a listing
+# writes ``.`` and ``..`` on lines of their own, before its names.
 _PATH_READ_AS_BREAKS_RE = re.compile(
-    r"(?:(?<![^\W_])[a-z]:|%[\w()]+%|(?<![^\s\"'`(=])(?:\.{1,2}|\\[^\s\\/\"'`]++))"
+    r"(?:(?<![^\W_])[a-z]:|%[\w()]+%|(?<![^\s\"'`(=])\\[^\s\\/\"'`]++)"
     r"(?:[\b\t\n\f\r][^\s\b\\/\"'`]++)++",
     re.IGNORECASE,
 )
@@ -541,8 +542,8 @@ def json_strings(text: str) -> tuple[str, ...]:
     reads the same in the document. A string that is a document itself is read for its own
     strings instead, every one of them: once for each level a text really has. ``()`` for a
     text that is no such document, or escapes nothing. A path written with single backslashes
-    keeps them (``C:\\new`` is no ``C:`` before a line ``ew``). Linear: each level more doubles
-    the backslashes that write it.
+    from its drive on keeps them (``C:\\new`` is no ``C:`` before a line ``ew``). Linear: each
+    level more doubles the backslashes that write it.
     """
     out: list[str] = []
     if "\\" not in text:

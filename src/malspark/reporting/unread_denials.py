@@ -221,7 +221,9 @@ class DeniedActs:
         def _denial(value: str) -> str:
             lowered = value.lower()
             found = [_named_by(one) for word in value_words(value) for one in spellings_held(word)]
-            found.append(_first_within(lambda low: self._holding(lowered, low), lows, highs))
+            found.append(
+                _first_within(lambda low: self._holding(lowered, low, highs[-1]), lows, highs)
+            )
             named = min((at for at in found if at is not None), default=None)
             stated = _stated()
             if stated is not None and (named is None or named >= max(stated[0], stated[1])):
@@ -242,10 +244,11 @@ class DeniedActs:
                 found.extend(places[(first := bisect_left(places, low)) : first + 1])
         return min((place for place in found if place < high), default=None)
 
-    def _holding(self, value: str, low: int) -> int | None:
-        """The first denial from ``low`` on that writes ``value`` (lower case)."""
-        # A line break ends every sentence: no denial holds one.
-        at = -1 if "\n" in value else self._lowered.find(value, self._begins[low])
+    def _holding(self, value: str, low: int, high: int) -> int | None:
+        """The first denial from ``low`` to ``high`` that writes ``value`` (lower case)."""
+        if "\n" in value:
+            return None  # A line break ends every sentence: no denial holds one.
+        at = self._lowered.find(value, self._begins[low], self._begins[high])
         return bisect_right(self._begins, at) - 1 if at >= 0 else None
 
 

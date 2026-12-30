@@ -58,7 +58,23 @@ def test_a_text_of_many_cited_sentences_is_checked_in_linear_time(
         return "".join(map(written, range(size))), EntryTexts.from_ledger(ledger)
 
     assert _asked(_given(2)) == asked
-    assert_scales_grown(_given, 100, _asked)
+    assert_scales_grown(_given, 200, _asked)
+
+
+@pytest.mark.parametrize(
+    ("text", "asked"),
+    [
+        (f'~~~\n# a\nNo row names "{NAME}" [ev_0001].\n~~~\n', 1),
+        (f'~~~\n# a\n~~~\n# b\nNo row names "{NAME}" [ev_0001].\n', 0),
+    ],
+    ids=["inside a block of code", "behind one"],
+)
+def test_a_denial_inside_a_block_of_code_is_not_the_writer_s_own(text: str, asked: int) -> None:
+    ledger = [
+        _entry("ev_0001", {"note": "none of them"}),
+        _entry("ev_0002", {"rows": [{"v": NAME}]}),
+    ]
+    assert _asked((text, EntryTexts.from_ledger(ledger))) == asked
 
 
 # Sentences that state a value, deny it, deny an act of it or of something else, leave one open,

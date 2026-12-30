@@ -521,21 +521,39 @@ def whole_value_starts(literal: str, haystack: str, *, plain: bool = False) -> I
         start = haystack.find(lowered, start + 1)
 
 
-def lines_read_alike(text: str) -> str:
-    """The lines of a decoded text (``written_forms.json_strings``) that a search reading escapes
-    reads as they are: one where a backslash with a letter would pass for an escape is left out."""
-    if "\\" not in text:
+def runs_read_alike(text: str) -> str:
+    """A decoded text (``written_forms.json_strings``) for a search that is not told so (``plain``).
+
+    Left out is each run between white space that such a search would read otherwise: one where a
+    backslash with a letter passes for an escape, and one where a letter beyond ASCII, which goes
+    on through a value, stands beside a letter, a digit or ``_`` and would bound it. White space
+    bounds a value for both, so what stands beside a run left out is read as it was.
+    """
+    if "\\" not in text and text.isascii():
         return text
-    return "\n".join(line for line in text.split("\n") if not _writes_an_escape(line.lower()))
+    return _RUN_RE.sub(lambda run: "" if _is_read_otherwise(run[0].lower()) else run[0], text)
 
 
-def _writes_an_escape(line: str) -> bool:
+def _is_read_otherwise(run: str) -> bool:
     return any(
-        _is_an_escape(line, found.start()) for found in _BACKSLASH_AND_LETTER_RE.finditer(line)
+        _is_an_escape(run, found.start()) for found in _BACKSLASH_AND_LETTER_RE.finditer(run)
+    ) or any(
+        _a_letter_beyond_ascii(found[0]) and _touches_a_name(run, found.start())
+        for found in _BEYOND_ASCII_RE.finditer(run)
     )
 
 
+def _touches_a_name(run: str, at: int) -> bool:
+    return any(
+        _NAME_CHARACTER_RE.match(beside)
+        for beside in (run[max(0, at - 1) : at], run[at + 1 : at + 2])
+    )
+
+
+_RUN_RE = re.compile(r"\S+")
 _BACKSLASH_AND_LETTER_RE = re.compile(r"\\[a-z]")
+_BEYOND_ASCII_RE = re.compile(r"[^\x00-\x7f]")
+_NAME_CHARACTER_RE = re.compile(r"[a-z0-9_]")
 
 
 # What runs on into a value inside a longer run of text: a letter or a digit.

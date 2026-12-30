@@ -123,6 +123,7 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.judgement import BENIGN_VERDICT, SEVERITY_RATINGS, VERDICT_VALUES
 from malspark.schemas.stix_pattern import read_comparisons
+from malspark.utils.kept_readings import KeptReadings
 from malspark.utils.marked_cut import marked_cut
 from malspark.utils.written_forms import (
     code_literal_forms,
@@ -13145,8 +13146,8 @@ def _found_in(entries: EntryTexts, holder: str, value: str) -> _Found:
     places.extend(
         (string, start, start + len(form), False)
         for text in texts
-        for string in decoded_strings(text)
         for form in said
+        for string in strings_writing(text, form)
         for start in whole_value_starts(form, string, plain=True)
     )
     if not places:
@@ -13532,8 +13533,10 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
     cannot be told from a match. So is one that writes a key twice in one
     object: a parser keeps the last of the two, and what the first held would
     be read as absent. A string that is a JSON object or array itself is read
-    the same way, its key paths counted from its own root: what a value is found
-    in decoded (:func:`_strings_hold`) is where its echo is looked for.
+    the same way: what a value is found in decoded (:func:`_strings_hold`) is
+    where its echo is looked for. Its key paths are counted from its own root,
+    unless it stands in a row of the answer; a block of text a tool server
+    writes its answer in (:func:`_a_text_block`) is no row.
 
     With ``launch``, the launch text of the further detonation the entry
     reads, what states that launch text is taken out too
@@ -13583,11 +13586,18 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
                 return kept
             if isinstance(node, list):
                 # A list's item is a row of the answer: no key path runs through it.
-                return [_drop(item, ()) for item in node]
+                return [
+                    {**item, "text": _drop(item["text"], ((),))}
+                    if _a_text_block(item)
+                    else _drop(item, ())
+                    for item in node
+                ]
             if isinstance(node, str) and node.lstrip()[:1] in ("{", "["):
                 try:
                     document = _read(node)
-                    rest = _drop(document, ((),)) if isinstance(document, dict | list) else None
+                    if not isinstance(document, dict | list):
+                        return node
+                    rest = _drop(document, ((),) if at else ())
                 except RecursionError:
                     return node
                 return node if rest == document else _json.dumps(rest, ensure_ascii=False)
@@ -13597,6 +13607,17 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
             parsed = _launch_dropped(parsed, launch)
         return _json.dumps(_drop(parsed, ((),)), ensure_ascii=False, indent=1)
     return str(text or "")
+
+
+def _a_text_block(item: Any) -> bool:
+    """Whether a list's item is a block of text as a tool server's answer writes one (the Model
+    Context Protocol's ``TextContent``): what it says is the answer, not a row of it."""
+    return (
+        isinstance(item, dict)
+        and str(item.get("type")).lower() == "text"
+        and isinstance(item.get("text"), str)
+        and item.keys() <= {"type", "text", "annotations", "_meta"}
+    )
 
 
 # The field a read of a further detonation states its launch text in
@@ -13681,16 +13702,27 @@ def _launch_dropped(node: Any, launch: str) -> Any:
 _BETWEEN_STRINGS = "\0"
 
 
-@lru_cache(maxsize=1024)
-def _strings_read(part: str) -> str:
-    """The decoded strings of a JSON document (``written_forms.json_strings``) in lower case, as
-    one text; ``""`` for a text that is none."""
-    return _BETWEEN_STRINGS.join(json_strings(part)).lower()
+# The decoded strings of a JSON document (``written_forms.json_strings``) in lower case, as one
+# text; ``""`` for a text that is none. Every value asked of a run's answers reads the same ones:
+# they are kept while they and their documents fit, which the answers of a run do.
+_strings_read = KeptReadings(
+    lambda part: _BETWEEN_STRINGS.join(json_strings(part)).lower(), characters=16_000_000
+)
 
 
-def decoded_strings(part: str) -> list[str]:
-    """:func:`_strings_read`'s strings, each for itself: a text to read with ``plain``."""
-    return [one for one in _strings_read(part).split(_BETWEEN_STRINGS) if one]
+def strings_writing(part: str, form: str) -> Iterator[str]:
+    """Those of :data:`_strings_read`'s strings that write ``form`` anywhere, each for itself:
+    a text to read with ``plain``."""
+    form = form.lower()
+    if not form or _BETWEEN_STRINGS in form:
+        return
+    read = _strings_read(part)
+    at = read.find(form)
+    while at != -1:
+        end = read.find(_BETWEEN_STRINGS, at)
+        end = end if end != -1 else len(read)
+        yield read[read.rfind(_BETWEEN_STRINGS, 0, at) + 1 : end]
+        at = read.find(form, end)
 
 
 def _read_spellings(spellings: Iterable[str]) -> list[str]:
@@ -15286,8 +15318,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
             # A hive's name ends at a separator as a JSON text writes one.
             _last_hive(string[_line_start(string, start) : start].replace("\\", "\\\\")) == label
             for part in entries.parts_of(ref)
-            for string in decoded_strings(part)
             for form in _read_spellings(_stated_spellings(rest))
+            for string in strings_writing(part, form)
             for start in whole_value_starts(form, string, plain=True)
         )
 

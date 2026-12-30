@@ -43,9 +43,9 @@ from malspark.agents._indicator_denylists import (
     IOC_FILE_EXTENSIONS,
     IOC_OS_RESOURCE_PREFIXES,
     first_holders,
-    lines_read_alike,
     malformed_hash_in,
     on_a_denied_url_host,
+    runs_read_alike,
     whole_path_in,
     whole_path_starts,
     whole_value_in,
@@ -9499,7 +9499,7 @@ def _as_read(value: Any) -> str:
     one that is a JSON document with its own strings decoded: they count as the leaf does."""
     text = str(value)
     read = f"{text}\n{text.replace(chr(92) * 2, chr(92))}" if chr(92) * 2 in text else text
-    return "\n".join([read, *map(lines_read_alike, json_strings(text))])
+    return "\n".join([read, *map(runs_read_alike, json_strings(text))])
 
 
 def _listed(value: Any) -> list[Any]:
@@ -9647,7 +9647,7 @@ def _leaves(value: Any) -> Iterator[str]:
         elif held is not None and not isinstance(held, bool):
             yield str(held)
             if isinstance(held, str):
-                yield from map(lines_read_alike, json_strings(held))
+                yield from map(runs_read_alike, json_strings(held))
 
 
 def _steps_run(entry: Any) -> int:
