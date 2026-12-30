@@ -133,6 +133,20 @@ class TestThePartialReport:
             MalwareReport.model_validate(dump)
         )
 
+    def test_the_grounds_the_judge_named_for_it_are_kept(self, container: ServiceContainer) -> None:
+        held = {
+            "verdict": "Malware",
+            "standing": [{"sentence": "It drops a note.", "evidence_ids": ["ev_0001"]}],
+        }
+        dump = partial_report(
+            _state(final_decision="Malware", verdict_grounds=held), container, note=NOTE
+        )
+        assert dump is not None
+        assert dump["verdict_grounds"]["standing"][0]["sentence"] == "It drops a note."
+        # Without a verdict there is nothing they are the grounds of.
+        unjudged = partial_report(_state(verdict_grounds=held), container, note=NOTE)
+        assert unjudged is not None and "verdict_grounds" not in unjudged
+
     @pytest.mark.parametrize(("published", "confidence"), [("Suspicious", None), ("Benign", 0.8)])
     def test_the_confidence_is_the_judge_s_in_the_verdict_it_stated(
         self, container: ServiceContainer, published: str, confidence: float | None

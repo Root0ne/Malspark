@@ -173,6 +173,10 @@ The reporter writes; the code checks. Before the report is stored:
   evidence is left out whole, counted in its section and listed in the evidence bundle
   with the reason. The verdict, the severity, the family and the category are never left
   out, and the limitations only where a row of the evidence says otherwise;
+- where the judge is asked what its verdict rests on
+  (`core.reporting.verdict_grounds`, off by default), each ground it names is held to
+  the entries behind it, and the first section prints those that hold, the ones that
+  speak against the verdict included, or says that none bears it out;
 - an absence sentence ("no file was written") is held against the ledger;
 - an indicator is published only with a reason, and the reason is printed
   beside it in the IOC feed and the detection drafts.

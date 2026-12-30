@@ -1330,6 +1330,24 @@ dir>` counts and prices the requests for a stored run and sends nothing; see
 and may not do is under [validation
 loops](/docs/architecture/validation-loops/).
 
+### Asking what the verdict rests on
+
+`core.reporting.verdict_grounds` (off by default) has the judge asked, once its
+verdict is settled, which findings the verdict rests on. Each is one sentence with
+its evidence entries and a word: it points to harm, to a harmless program, or
+leaves the question open. The report prints those the entries show in its first
+section, and the evidence bundle lists the others with the reason. The answer
+changes neither the verdict nor an export.
+
+It adds one or two judge calls, each about as long as the verdict's own. They take
+nothing a spend ceiling keeps for the verdict and the report, and none is made once
+the ceiling is reached. Where the question was not asked, failed or was cut off, the
+report is the one without it, and `run_summary.verdict_grounds` says why. `python
+scripts/replay/verdict_grounds.py <run dir>` counts and prices the question for a
+stored run and sends nothing; see
+[Replay](/docs/replay/#the-grounds-of-a-stored-verdict). The rules are under
+[validation loops](/docs/architecture/validation-loops/).
+
 ### A call waits as long as its answer takes at the model's pace
 
 Two calls have an output budget of their own: the judge's verdict

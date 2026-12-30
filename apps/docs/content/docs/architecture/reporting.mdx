@@ -699,6 +699,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   its writer is asked once, and only what stays without evidence is left out and
   listed in the evidence bundle with the reason. The rules are under
   [validation loops](/docs/architecture/validation-loops/).
+* **The verdict names what it rests on** where `core.reporting.verdict_grounds` is
+  on (`reporting/verdict_grounds.py`; off by default). The first section prints the
+  grounds the judge named and the entries show, at most six of them unless more speak against
+  the verdict: those are all printed. The JSON report holds them under `verdict_grounds`, and the
+  evidence bundle has a section with the whole list and the reason of each one left out.
 * A missing parser degrades a run only for a sample of the format it parses:
   the pack skips `macho_info` on a PE, and a server's
   `…_unavailable` reason about a format tool the sample does not need is not

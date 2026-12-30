@@ -507,6 +507,7 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
         ],
     )
     report = builder.build_deterministic()
+    report.verdict_grounds = nodes.grounds_of(state) if judge_ran(state) else None
     if not judge_ran(state):
         # The stored row says ``Unknown``; the report says "not assessed",
         # never the schema's placeholder and never "assessed by the judge".

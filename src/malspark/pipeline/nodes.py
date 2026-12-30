@@ -146,6 +146,7 @@ from malspark.pipeline.events import (
     emit_agent_message,
     emit_stage_ended_at_cap,
     masked_failure,
+    scrub,
     summarize_claims,
 )
 from malspark.pipeline.evidence_summary import collect as collect_technique_sources
@@ -403,6 +404,73 @@ async def _check_statements(
             **(report.run_summary or {}),
             "statement_check": dict(done.summary),
         }
+
+
+def grounds_of(state: Mapping[str, Any]) -> Any:
+    """The grounds of the verdict the judge node left on the state, or ``None``."""
+    from malspark.reporting.models import VerdictGrounds
+
+    held = state.get("verdict_grounds")
+    try:
+        return VerdictGrounds.model_validate(held) if held else None
+    except Exception as exc:  # noqa: BLE001 — an unreadable record is none
+        logger.warning("the verdict's grounds could not be read (%s).", type(exc).__name__)
+        return None
+
+
+def _asks_for_grounds(container: Any) -> bool:
+    """Whether ``reporting.verdict_grounds`` is on."""
+    reporting = getattr(getattr(container, "config", None), "reporting", None)
+    return getattr(reporting, "verdict_grounds", False) is True
+
+
+async def _ask_what_the_verdict_rests_on(
+    judge: Any,
+    bundle: Any,
+    verdict: str,
+    state: Any,
+    container: Any,
+    ledger: Sequence[Any],
+    *,
+    stated: bool,
+    **shown: Any,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The grounds the judge names for its verdict and what the run summary says of the
+    question, as ``reporting.verdict_grounds`` says; ``(None, None)`` where it is off.
+
+    Called once the verdict is settled. ``stated`` is whether the verdict is one the judge
+    stated; another is not asked about. ``shown`` is what the verdict call was given
+    (``JudgeAgent.grounds_question``). Reads the bundle and writes nothing on it. Never raises.
+    """
+    if not _asks_for_grounds(container):
+        return None, None
+    from malspark.reporting import verdict_grounds as grounds
+
+    if not stated or not grounds.can_be_asked(verdict):
+        return None, grounds.not_asked(grounds.NO_VERDICT)
+    try:
+        items = sandbox_item_citations(state, container)
+        texts = await asyncio.to_thread(_report_entry_texts, container, ledger)
+        if texts is None:
+            return None, grounds.not_asked("the evidence entries could not be read")
+        record = await asyncio.to_thread(
+            grounds.Record, with_item_texts(texts, items), citable_ids(state, ledger), items
+        )
+        question, part = await asyncio.to_thread(judge.grounds_question, bundle, verdict, **shown)
+
+        async def _send(turns: list[Any]) -> tuple[str, str]:
+            answered: tuple[str, str] = await judge.answer_after_the_verdict(
+                turns, ledger=ledger, call=grounds.GROUNDS_CALL, what="Judge grounds question"
+            )
+            return answered
+
+        found, said = await grounds.ask_for_grounds(_send, question, verdict, record)
+    except Exception as exc:  # noqa: BLE001 — the question never costs the verdict
+        logger.warning("judge_node: the grounds were not asked (%s).", scrub(fault_for_log(exc)))
+        return None, grounds.not_asked(f"the question failed ({type(exc).__name__})")
+    if part:
+        said["shown"] = "a part of what the verdict was decided from, chosen for its length"
+    return (found.model_dump(mode="json") if found is not None else None), said
 
 
 async def _ask_section_agreement(
@@ -7580,6 +7648,10 @@ def _failed_verdict_summary(
         summary = builder.build().to_dict()
         summary["verdict_reading"] = VERDICT_READ_FALLBACK
         summary["verdict_not_given"] = not_given
+        if _asks_for_grounds(container):
+            from malspark.reporting.verdict_grounds import NO_VERDICT, not_asked
+
+            summary["verdict_grounds"] = not_asked(NO_VERDICT)
         return summary
     except Exception as exc:  # noqa: BLE001 — a summary never fails the fallback verdict
         logger.warning("RunSummary of the failed verdict not built (%s).", exc)
@@ -8581,6 +8653,28 @@ def make_judge_node(
                     **({"not_given": _not_given} if _not_given else {}),
                 }
 
+            # What the verdict rests on, asked once it is settled. Nothing of the
+            # answer goes back into the bundle or the decision.
+            _grounds, _grounds_said = await _ask_what_the_verdict_rests_on(
+                judge,
+                bundle,
+                decision,
+                state,
+                container,
+                _ledger,
+                stated=not (
+                    _verdict_fallback is not None or _not_given or _unreadable or _inconclusive
+                ),
+                reports=reports,
+                isr_reports=isr_reports,
+                evidence_summary=evidence_summary,
+                degradation_note=degradation_note,
+                history=state.get("discussion_history") or [],
+                sample=_sample_identity(state),
+                facts_block=pack_text(state, container),
+                run_state=render_run_state(state),
+            )
+
             # What the analysts and the judge were told and did not fix. Both
             # are recorded rather than resolved, and both are what
             # ``run_summary.validation`` is made of.
@@ -8688,6 +8782,8 @@ def make_judge_node(
                 )
                 if _not_given:
                     run_summary_dict["verdict_not_given"] = _not_given
+                if _grounds_said is not None:
+                    run_summary_dict["verdict_grounds"] = _grounds_said
                 # Read back from the summary as stored, so the line says what
                 # the stored summary and the report say.
                 logger.info("RunSummary built: %s", summary_counts_line(run_summary_dict))
@@ -8839,6 +8935,7 @@ def make_judge_node(
                     # channel that is only ever set would suppress a real
                     # confidence the first time it is not.
                     "verdict_fallback": _verdict_fallback,
+                    **({"verdict_grounds": _grounds} if _grounds is not None else {}),
                     "run_summary": run_summary_dict,
                     # The judge's own tool calls — threat intel on a disputed
                     # indicator, a knowledge lookup — on the same append-only
@@ -9285,6 +9382,7 @@ def make_report_node(
             report.verdict_not_given = report.verdict_not_given or (_fallback or {}).get(
                 "not_given"
             )
+            report.verdict_grounds = grounds_of(state)
             # Thread the judge node's exact opcode-hash family overlap into the
             # report (deterministic code-reuse links). Best-effort post-build,
             # mirroring how ``similar_samples`` is populated in enrichment.

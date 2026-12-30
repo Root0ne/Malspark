@@ -957,6 +957,7 @@ class MarkdownRenderer:
                     f" ({ctx.value(reason, pipes=True)})" if reason and reason != "unknown" else ""
                 )
             lines.extend(["", f"**Analyst agreement:** {said} _({MEASURED})_."])
+        lines.extend(self._rests_on(report, ctx))
         if ctx.verdict_findings:
             lines.extend(["", "**Unresolved findings on the verdict:**", ""])
             lines.extend(
@@ -964,6 +965,26 @@ class MarkdownRenderer:
                 for row in ctx.verdict_findings
             )
         return "\n".join(lines)
+
+    def _rests_on(self, report: MalwareReport, ctx: _Context) -> list[str]:
+        """The grounds of the verdict the record bears out, or that none does; nothing where
+        the judge was not asked or did not answer (``reporting.verdict_grounds``)."""
+        from malspark.reporting.verdict_grounds import POINTS_WORDS, TITLE, no_ground_sentence
+
+        grounds = report.verdict_grounds
+        if grounds is None:
+            return []
+        lines = ["", f"**{TITLE}:**", ""]
+        lines.extend(
+            _prose_item(
+                f"{POINTS_WORDS.get(ground.points_to, '')}: "
+                + _cited(ctx.line(ground.sentence), ground.evidence_ids, ground.sentence)
+            )
+            for ground in grounds.standing
+        )
+        if said := no_ground_sentence(grounds):
+            lines.extend([*([""] if grounds.standing else []), said])
+        return lines
 
     # ------------------------------------------------------------------
     # 4. Execution flow

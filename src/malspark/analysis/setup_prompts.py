@@ -21,8 +21,9 @@ writes, a fragment — moves it, and no real value is masked out of anything:
 - the narrative's (``narrative_agent.system_prompt``), every format fragment
   ``prompt_fragments.format_fragment`` can produce, and the prompts a call
   sends as a constant: the view prompts, the question which claims a revision
-  takes back, the judge's verdict and technique questions, the composer's, the
-  question round's, the section agreement's, the statement check's and the summariser's.
+  takes back, the judge's verdict and technique questions, the question what the
+  verdict rests on, the composer's, the question round's, the section agreement's,
+  the statement check's and the summariser's.
 
 ``PROMPT_SITES`` names, for every place in the code that builds a system
 message, which of these renders it. The proof that the map is complete is
@@ -56,6 +57,7 @@ PROMPT_CONSTANTS: dict[str, tuple[tuple[str, str], ...]] = {
     "judge verdict": (("malspark.agents.judge_agent", "JUDGE_VERDICT_SYSTEM"),),
     "mediation extraction": (("malspark.agents.judge_agent", "MEDIATION_EXTRACTION_SYSTEM"),),
     "technique questions": (("malspark.agents.judge_agent", "TECHNIQUE_QUESTION_SYSTEM"),),
+    "verdict grounds": (("malspark.reporting.verdict_grounds", "GROUNDS_SYSTEM"),),
     "composer": (("malspark.reporting.composer", "_SYSTEM"),),
     "questions": (("malspark.reporting.question_round", "SYSTEM_PROMPT"),),
     "section agreement": (("malspark.reporting.section_agreement", "SYSTEM_PROMPT"),),
@@ -106,6 +108,7 @@ PROMPT_SITES: dict[str, str | None] = {
     "malspark.agents.judge_agent:JudgeAgent._ask_after_mediation": "mediator",
     "malspark.agents.judge_agent:JudgeAgent.give_verdict": "judge verdict",
     "malspark.agents.judge_agent:JudgeAgent.decide_techniques": "technique questions",
+    "malspark.reporting.verdict_grounds:ask_for_grounds": "verdict grounds",
     "malspark.reporting.composer:ReportComposer._author._turns": "composer",
     "malspark.reporting.narrative_agent:NarrativeAgent._build_prompt": "narrative",
     "malspark.reporting.question_round:build_messages": "questions",

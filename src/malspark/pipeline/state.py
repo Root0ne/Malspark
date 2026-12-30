@@ -403,6 +403,10 @@ class AnalysisState(TypedDict):
     # one is dropped by ``StateGraph(AnalysisState)`` between nodes.
     verdict_fallback: dict[str, Any] | None
 
+    # What the judge says its verdict rests on (``VerdictGrounds``, dumped), for
+    # the report node. ``None`` where it was not asked or did not answer.
+    verdict_grounds: dict[str, Any] | None
+
     # Set by the judge node when a run produced no corroborated technique, or
     # when an analyst failed, or when the sandbox was unreachable. It is put to
     # the judge in the verdict prompt so the confidence it sets already

@@ -115,6 +115,9 @@ PROVENANCE: list[tuple[str, str]] = [
     # A platform check of the answer: the platform's words, a model's quoted
     # words and a value nobody wrote here, as one string written as text.
     (r"^report\.question_answers\[\]\.checks\[\]$", "V"),
+    # Why a ground of the verdict is left out: the platform's words and a value of the
+    # judge's sentence, as one string written as text.
+    (r"^report\.verdict_grounds\.(standing|left_out)\[\]\.reason$", "V"),
     # A status and the judge's reason in one cell, and a note that opens with the
     # platform's words: the platform's words and a model's quoted words as one string,
     # written as text.
@@ -157,6 +160,7 @@ PROVENANCE: list[tuple[str, str]] = [
             "acknowledgements",
             "verdict_not_assessed",
             "verdict_not_given",
+            "verdict_grounds",
             "conclusion",
             r"persistence\[\]\.(evidence_ref|technique_id)",
         )
@@ -181,6 +185,7 @@ MIXED_TEXT: frozenset[str] = frozenset()
 QUOTED_WORDS = frozenset(
     {
         "report.question_answers[].checks[]",
+        "report.verdict_grounds.left_out[].reason",
         "report.capability_matrix[].not_published",
         "report.capability_matrix[].note",
         *(

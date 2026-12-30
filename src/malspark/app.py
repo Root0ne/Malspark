@@ -1355,6 +1355,7 @@ class MalsparkApp:
             # No verdict has been written by anything yet, least of all by
             # this pipeline standing in for a judge that did not answer.
             "verdict_fallback": None,
+            "verdict_grounds": None,
             "degraded_mode": False,
             "degradation_reasons": [],
             "operator_choices": [],

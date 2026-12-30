@@ -173,6 +173,19 @@ from malspark.reporting.technique_evidence import (
     technique_sandbox_items,
 )
 from malspark.reporting.technique_limits import limits_of
+from malspark.reporting.verdict_grounds import (
+    LISTED_TITLE as GROUNDS_LISTED_TITLE,
+)
+from malspark.reporting.verdict_grounds import (
+    POINTS_WORDS,
+    no_ground_sentence,
+)
+from malspark.reporting.verdict_grounds import (
+    TITLE as GROUNDS_TITLE,
+)
+from malspark.reporting.verdict_grounds import (
+    printed as printed_grounds,
+)
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import judge_kept_note
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
@@ -2213,6 +2226,7 @@ class _Analyst:
         if report.severity is not None:
             verdict.append(f"the severity is {_one_line(report.severity.rating).lower()}")
         lines.extend(["", f"**Assessment:** {'; '.join(verdict)}.{self._rules_questioned()}"])
+        lines.extend(self._rests_on())
         answers = list(getattr(report, "question_answers", None) or [])
         if answers:
             lines.extend(["", "### Questions asked of this run", ""])
@@ -2226,6 +2240,29 @@ class _Analyst:
         # The questions section is printed only for a run asked some.
         absent = () if answers else ("Questions asked of this run",)
         return "\n".join([*lines, "", _behind("summary", self.ctx.keep, absent=absent)])
+
+    def _rests_on(self) -> list[str]:
+        """The grounds the judge named for the verdict and the record bears out, each with what
+        it points to and its note, or the sentence that says none bears it out; nothing where
+        the judge was not asked or did not answer (``reporting.verdict_grounds``)."""
+        grounds = self.report.verdict_grounds
+        if grounds is None:
+            return []
+        lines = ["", f"### {GROUNDS_TITLE}", ""]
+        shown = printed_grounds(grounds)
+        lines.extend(
+            _prose_item(
+                f"**{POINTS_WORDS.get(ground.points_to, '')}:** "
+                + self._line(ground.sentence, ground.evidence_ids)
+            )
+            for ground in shown
+        )
+        if said := no_ground_sentence(grounds):
+            lines.extend([*([""] if shown else []), said])
+        if more := len(grounds.standing) - len(shown):
+            link = self._in_the_bundle(GROUNDS_LISTED_TITLE)
+            lines.extend(["", f"_{more} more in the evidence bundle ({link})._"])
+        return lines
 
     # -- 2. introduction and scope -----------------------------------------
 
