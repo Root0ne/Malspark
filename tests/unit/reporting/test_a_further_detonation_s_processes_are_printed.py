@@ -43,7 +43,7 @@ from malspark.reporting.models import (
 from malspark.reporting.renderers import detonation_parts
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.schemas.evidence import LedgerEntry
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, calls
 
 LAUNCH = "--mode full"
 SAMPLE = "C:\\t\\sample.exe"
@@ -608,6 +608,8 @@ def test_a_long_process_list_costs_its_length_and_takes_a_page_of_the_report() -
         )
 
     assert_scales(printed, 250)
+    # A list longer than ``re`` keeps patterns for costs a command no more than a short one.
+    assert calls(printed(2_000)) < 10 * calls(printed(250))
     lines = [f"tool stop svc{n:x}q" for n in range(5_000)]
     report = _report({"d2": _tree(lines)})
     assert len(_part(_analyst(report), "Observed in further detonations")) < 12_000

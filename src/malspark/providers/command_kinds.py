@@ -141,12 +141,7 @@ def hands_on(line: str, command: str, within: int) -> bool:
     arguments = command[first.end() :].strip()
     if not program or len(arguments) > within:
         return False
-    ends = re.compile(
-        re.escape(arguments) if arguments else rf"{re.escape(program)}(?:\.exe)?",
-        0 if arguments else re.IGNORECASE,
-    )
-    for found in ends.finditer(line, own.end(), within):
-        end = found.end()
+    for end in _ends(line, arguments, program, own.end(), within):
         if not _COMMAND_END.match(line, end):
             continue
         before = line[own.end() : end - len(arguments)]
@@ -162,6 +157,22 @@ def hands_on(line: str, command: str, within: int) -> bool:
             continue
         return True
     return False
+
+
+def _ends(line: str, arguments: str, program: str, start: int, within: int) -> Iterator[int]:
+    """Where ``arguments``, or ``program`` where there are none, ends in ``line``, each in turn.
+
+    Arguments are looked for as the text they are: a pattern of their own for
+    every command costs its compiling each time, once a list has more commands
+    than ``re`` keeps patterns for.
+    """
+    if not arguments:
+        named = re.compile(rf"{re.escape(program)}(?:\.exe)?", re.IGNORECASE)
+        yield from (found.end() for found in named.finditer(line, start, within))
+        return
+    while (at := line.find(arguments, start, within)) >= 0:
+        start = at + len(arguments)
+        yield start
 
 
 def _counted_through(values: Iterable[str]) -> bool:
