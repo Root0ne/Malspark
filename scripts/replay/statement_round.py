@@ -11,7 +11,8 @@ question, so a clause that question put into a sentence is read with it.
 
 Without ``--go`` nothing is sent: the requests of the first pass are built, counted and priced
 at the platform's price table. ``--scripted`` answers every question itself: ``hold`` finds
-every statement carried, ``out`` none, and has the writer withdraw each it is asked about.
+every statement carried and has the writer name the row shown that shares the most words with it,
+``out`` finds none carried and has the writer name none.
 
 ``--go`` sends the requests under a price limit for all runs named together
 (``core.spend.SpendMeter``). The key is read from the environment and never written.
@@ -19,8 +20,8 @@ every statement carried, ``out`` none, and has the writer withdraw each it is as
 and no ``--go``: a test of the wire.
 
 ``--out`` gets, a directory a run: ``answers.jsonl``, every request with its raw answer and usage
-as they come in and the money spent by then; ``changes.json``, every statement named an entry,
-written anew, left out or not settled, with its text before and the reason; ``summary.json``; and
+as they come in and the money spent by then; ``changes.json``, every statement that got an entry
+or stays without one, with its text and the reason; ``summary.json``; and
 the report and the bundle before and after. They hold the sample's text. The stored run is only
 read.
 """
@@ -47,18 +48,19 @@ ANSWER_TOKENS = 300
 # The characters of a token of a run's record, measured over stored runs, and at the densest.
 CHARS_PER_TOKEN, CHARS_PER_TOKEN_DENSEST = 2.0, 1.3
 
-# An entry of a request with its first row, the platform's own lines passed over.
-_FIRST_ROW = re.compile(
-    r"^ENTRY ([^\s,:]+)[^\n]*\n(?:(?:counted|searched) by the platform[^\n]*\n)*([^\n]+)",
-    re.MULTILINE,
+# An entry of a request with its rows, and what is none of them: the platform's own lines.
+_ENTRY = re.compile(
+    r"^ENTRY ([^\s,:]+)[^\n]*\n((?:(?!ENTRY |CLAIM|THE UNITS)[^\n]*\n)*)", re.MULTILINE
 )
+_NO_ROW = ("counted by the platform", "searched by the platform", "head: ")
 
 
 class Scripted:
     """The reporter without a model: every request kept, every statement answered alike.
 
-    ``hold``: carried by the first row shown of an entry it names, else no finding; and the
-    writer lets it stand. ``out``: not carried, by its own first words; the writer withdraws it.
+    ``hold``: carried by the first row shown of an entry it names or was named for it, else no
+    finding; its writer names the row shown that shares the most words with it. ``out``: not
+    carried, by its own first words; its writer names no row.
     """
 
     def __init__(self, script: str) -> None:
@@ -70,23 +72,34 @@ class Scripted:
         from langchain_core.messages import AIMessage
 
         text = turns[-1].content
-        rows = dict(_FIRST_ROW.findall(text))
+        rows = {
+            entry: [row for row in held.splitlines() if row and not row.startswith(_NO_ROW)]
+            for entry, held in _ENTRY.findall(text)
+        }
         units = re.split(r"^UNIT (u\d+)$", text, flags=re.MULTILINE)[1:]
         answers = [self._said(*unit, rows) for unit in zip(units[::2], units[1::2], strict=True)]
         self.asked.append((call, sum(len(turn.content) for turn in turns), len(answers)))
         return AIMessage(content=json.dumps({"answers": answers}))
 
-    def _said(self, unit: str, lines: str, rows: dict[str, str]) -> dict[str, str]:
+    def _said(self, unit: str, lines: str, rows: dict[str, list[str]]) -> dict[str, Any]:
+        found = re.search(r"^SENTENCE: (.*)$", lines, re.MULTILINE)
+        sentence = found.group(1) if found else ""
         if self.script == "out":
-            found = re.search(r"^SENTENCE: (.*)$", lines, re.MULTILINE)
-            words = " ".join(found.group(1).split()[:6]) if found else ""
-            return {"id": unit, "answer": "not_in_entry", "words": words, "decision": "withdrawn"}
-        own = re.search(r"^cites: (.*?)(?:; its paragraph|$)", lines, re.MULTILINE)
-        named = re.findall(r"[\w-]+", own.group(1)) if own else []
-        entry = next((one for one in named if one in rows), "")
-        row = f"{rows[entry][:190]}..." if entry else ""
-        said = {"answer": "holds", "entry": entry, "row": row} if entry else {}
-        return {"id": unit, "answer": "no_finding", "decision": "stands", **said}
+            words = " ".join(sentence.split()[:6])
+            return {"id": unit, "answer": "not_in_entry", "words": words, "rows": []}
+        words_of = set(re.findall(r"\w{3,}", sentence.lower()))
+        near = max(
+            ((entry, row) for entry, held in rows.items() for row in held),
+            key=lambda one: len(words_of & set(re.findall(r"\w{3,}", one[1].lower()))),
+            default=None,
+        )
+        given = [{"entry": near[0], "row": f"{near[1][:190]}..."}] if near else []
+        own = re.search(r"^Named for it: (.*?)\. Judge", lines, re.MULTILINE)
+        own = own or re.search(r"^cites: (.*?)(?:; its paragraph|$)", lines, re.MULTILINE)
+        ids = re.findall(r"[\w-]+", own.group(1)) if own else []
+        entry = next((one for one in ids if rows.get(one)), "")
+        said = {"entry": entry, "row": f"{rows[entry][0][:190]}..."} if entry else {}
+        return {"id": unit, "answer": "holds" if entry else "no_finding", "rows": given, **said}
 
 
 def stored_inputs(run: Path) -> tuple[Any, Any, Any, list[Any], bool]:

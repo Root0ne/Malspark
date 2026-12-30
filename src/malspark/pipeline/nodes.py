@@ -361,10 +361,10 @@ async def _check_statements(
 ) -> None:
     """Hold each statement of the report to the record, as ``reporting.statement_check`` says.
 
-    Called once every section is written and before the agreement question. What it named,
-    wrote anew and left out goes on ``tally``, what it could not do on the report's degradation
-    reasons, and its counts on the run summary (``statement_round``). Never raises: a failure
-    keeps every section as written and says so.
+    Called once every section is written and before the agreement question. Each entry
+    it named and each statement without one goes on ``tally``, what it could not do on the
+    report's degradation reasons, and its counts on the run summary (``statement_round``). Never
+    raises: a failure keeps every section as written and says so.
     """
     mode: Any = getattr(getattr(container.config, "reporting", None), "statement_check", "off")
     if mode not in ("question", "reading"):
@@ -9751,8 +9751,8 @@ def make_report_node(
                     report.degradation_reasons.append(str(_reason))
             _limitations_as_recorded(report)
 
-            # A statement without evidence is asked about, and left out where none
-            # is found (``reporting.statement_round``), before the agreement question,
+            # A statement that names no entry is asked about, and cites the one that
+            # shows it (``reporting.statement_round``), before the agreement question,
             # whose clauses would stand inside the statements.
             await _check_statements(
                 report,

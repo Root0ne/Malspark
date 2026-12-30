@@ -1305,20 +1305,21 @@ largest cap the run used. A run that landed on `fallback` is the one to act on
 — set `core.llm.openai.context_size` to the window the server was started with,
 and the cap is derived from then on.
 
-### Holding every statement of the report to the evidence
+### Naming the entry each statement of the report rests on
 
-`core.reporting.statement_check` decides what happens to a statement of the
-report that no evidence entry carries. It runs once the composer has written the
+`core.reporting.statement_check` decides whether the entry behind a statement of the
+report that names none is looked for. It runs once the composer has written the
 sections, on the report's own models.
 
 | Value | What it does | What it adds |
 | :-- | :-- | :-- |
 | `off` (default) | nothing | nothing |
-| `question` | the writer is asked about the statements that name no entry | one request a section, or a few, a reading of what the writer withdraws or lets stand without a row, and one of both wordings where it writes a sentence anew |
-| `reading` | every statement is first read against its rows of the ledger, then the writer is asked about those no row carries | tens of requests, over a hundred on a long report, each of up to 124,000 characters |
+| `question` | the writer is asked which entry shows each statement that names none, and a reader whether it does | one request a section, or a few, and one to a few readings of the entries named |
+| `reading` | every statement is first read against its rows of the ledger, then the writer is asked for the entry of those no row carries | tens of requests, over a hundred on a long report, each of up to 124,000 characters |
 
-A statement left without evidence is left out of the report and listed in the
-evidence bundle with the reason. Under a spend ceiling the requests are sent one
+The entry is written behind the statement where the reader finds that it shows all the
+statement says. No statement is changed or left out: one without evidence stands and is listed
+in the evidence bundle with the reason. Under a spend ceiling the requests are sent one
 after another, and the check has no time limit of its own: with `reading` it can
 take hours on a long report where `core.job_timeout` sets none either. The spend
 ceiling plans one request a section for it, two with `reading`, apart from the

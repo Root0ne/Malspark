@@ -63,7 +63,8 @@ def run(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def stand_in() -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    """A server in the provider's place: it reads no finding and withdraws what it is asked."""
+    """A server in the provider's place: it finds no row for a unit's last
+    sentence, and names one for it."""
     seen: list[dict[str, Any]] = []
 
     class _Handler(http.server.BaseHTTPRequestHandler):
@@ -74,7 +75,8 @@ def stand_in() -> Iterator[tuple[str, list[dict[str, Any]]]]:
             seen.append({"key": self.headers.get("x-api-key"), "asked": asked})
             said = json.dumps(asked["messages"])
             ids = re.findall(r"UNIT (u\d+)", said)
-            words = {"answer": "not_in_entry", "words": "ReadThing", "decision": "withdrawn"}
+            row = {"entry": "ev_0001", "row": '"calls": ["OpenThing"'}
+            words = {"answer": "not_in_entry", "words": "ReadThing", "rows": [row]}
             none = {"answer": "no_finding"}
             answers = [
                 {"id": one, **(words if at == len(ids) - 1 else none)} for at, one in enumerate(ids)
@@ -142,11 +144,12 @@ def test_a_run_keeps_every_answer_and_says_what_it_changed(
     kept = [
         json.loads(line) for line in (out / "family-1" / "answers.jsonl").open(encoding="utf-8")
     ]
-    assert [row["call"] for row in kept] == ["statement reading", "statement question"]
+    # The row named does not show the sentence, so its writer is asked once more.
+    assert [row["call"] for row in kept] == ["statement reading", *["statement question"] * 2]
     assert all(row["usage"]["input_tokens"] == 1000 for row in kept)
     assert 0 < kept[0]["usd spent so far"] < kept[1]["usd spent so far"]
     changes = json.loads((out / "family-1" / "changes.json").read_text(encoding="utf-8"))
-    assert [row["code"] for row in changes] == ["statement.left_out"]
+    assert [row["code"] for row in changes] == ["statement.without_evidence"]
     assert "ReadThing" in (out / "family-1" / "report-before.md").read_text(encoding="utf-8")
-    assert "ReadThing" not in (out / "family-1" / "report-after.md").read_text(encoding="utf-8")
+    assert "ReadThing" in (out / "family-1" / "report-after.md").read_text(encoding="utf-8")
     assert (run / "report.json").read_bytes() == before

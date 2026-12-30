@@ -692,11 +692,11 @@ is assembled from what the run gathered rather than recomputed beside it:
   configuration at 30 items, the commands at 40, the flags at 30, the channels
   at 6): an answer past its cap leaves "report section '…' was trimmed: the
   report keeps the first N of the M items the report model wrote".
-* **A statement without evidence does not stand** where
+* **A statement that names no entry gets the one that shows it** where
   `core.reporting.statement_check` is on (`reporting/statement_round.py`; off by
-  default). Between the composer and the section agreement question, every
-  statement a model wrote is held to the ledger: its evidence is looked for,
-  its writer is asked, and only what neither it nor a reader finds evidence for is left out and
+  default). Between the composer and the section agreement question, its writer is asked which
+  entry shows the statement, and the entry is cited where a reader finds that it shows all the
+  statement says. Nothing is changed or left out: a statement for which no entry holds is
   listed in the evidence bundle with the reason. The rules are under
   [validation loops](/docs/architecture/validation-loops/).
 * **The verdict names what it rests on** unless `core.reporting.verdict_grounds` is

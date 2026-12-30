@@ -281,7 +281,6 @@ def test_other_scripts_are_cut_and_written_back() -> None:
     held = statements_in(place)
     assert held[0].cites == ("ev_0001",)
     assert written_back(place, {s.number: s.text for s in held}) == text
-    assert "ждёт" not in written_back(place, {2: ""})
 
 
 # -- writing back --------------------------------------------------------------
@@ -310,74 +309,16 @@ def test_a_statement_written_anew_keeps_its_list_marker() -> None:
     assert written_back(_text("- a", whole=True), {1: "b"}) == "b"
 
 
-def test_a_statement_says_what_can_be_done_with_it_and_leads_to_its_place() -> None:
-    left: list[str] = []
-    verbatim = _text("It runs. It waits.", leave_out=left.append)
-    assert [s.change for s in statements_in(verbatim)] == ["left out", "left out"]
-    assert {s.change for s in statements_in(_text("It runs."))} == {"neither"}
-    said = statements_in(verbatim)[1]
-    assert said.stands_in is not None and said.stands_in.leave_out is not None
-    said.stands_in.leave_out(said.text)
-    assert left == ["It waits."]
+def test_a_statement_leads_to_its_place() -> None:
     report = _report(
         TechnicalAnalysis(
             discovery=TechnicalSubsection(title="Discovery", body="It runs. It waits. It ends.")
         )
     )
-    _first, second, third = _of(report)["discovery"]
-    assert second.change == "anew" and second.stands_in is not None
-    assert second.stands_in.write is not None
-    changes = {second.number: "It sleeps.", third.number: ""}
-    second.stands_in.write(written_back(second.stands_in, changes))
-    assert [s.text for s in _of(report)["discovery"]] == ["It runs.", "It sleeps."]
-
-
-def test_a_statement_left_out_takes_its_spaces_with_it() -> None:
-    place = _text("One. Two. Three.\nFour.")
-    assert written_back(place, {2: ""}) == "One. Three.\nFour."
-    assert written_back(place, {3: ""}) == "One. Two.\nFour."
-    assert written_back(place, {2: "", 3: ""}) == "One.\nFour."
-    assert written_back(place, {1: "", 3: "Last."}) == "Two. Last.\nFour."
-
-
-@pytest.mark.parametrize(
-    ("text", "out", "expected"),
-    [
-        # A marker stays for the sentences left of its item and goes with the last.
-        ("1. One.\n2. Two.\n3. Three.", ["Two."], "1. One.\n3. Three."),
-        ("- One. Two.\n- Three.", ["- One."], "- Two.\n- Three."),
-        ("- One. Two.\n- Three.", ["- One.", "Two."], "- Three."),
-        ("1. One. Two.\n2. Three.", ["One.", "Two."], "2. Three."),
-        ("1. One. Two.", ["1."], "1. One. Two."),
-        ("One \u2028- two. Three.", ["Three."], "One \u2028- two."),
-        ("It has:\n- One.\n- Two.", ["- One.", "- Two."], "It has:\n"),
-        # So it does for the sentences of an item's later paragraphs.
-        ("- Zero.\n- One.\n\n  Two.", ["- One."], "- Zero.\n- Two."),
-        ("1. One.\n\n   Two. Three.\n2. Four.", ["One.", "Two."], "1. Three.\n2. Four."),
-        ("- One.\n\n  Two.\n\n\tThree.\n- Four.", ["- One.", "Two."], "- Three.\n- Four."),
-        ("- One.\n\n  Two.\n- Three.", ["- One.", "Two."], "- Three."),
-        ("- One.\n\n  Two.\n- Three.", ["Two."], "- One.\n\n\n- Three."),
-        ("- One.\n  - Two.\n\n  Three.", ["- One."], "- - Two.\n\n  Three."),
-        ("- One.\n  - Two.\n\n  Three.", ["- Two."], "- One.\n\n  Three."),
-        ("- One.\n  - Two.\n\n  Three.", ["- One.", "- Two."], "- Three."),
-        # A line that is not written further in is no part of the item.
-        ("- One.\n\nTwo.\n\n  Three.", ["- One."], "\nTwo.\n\n  Three."),
-        # A table's row goes whole, line and all.
-        ("| a |\n| - |\n| b. c |\n| d |", ["| b. c |"], "| a |\n| - |\n| d |"),
-        ("| a |\n| b. c |\nText.", ["| b. c |"], "| a |\nText."),
-        ("| a |\r\n| b. c |\r\n| d |", ["| b. c |"], "| a |\r\n| d |"),
-        # Prose keeps its line breaks.
-        ("One.\nTwo.\nThree.", ["Two."], "One.\n\nThree."),
-    ],
-)
-def test_no_marker_and_no_broken_row_is_left(text: str, out: list[str], expected: str) -> None:
-    place = _text(text)
-    held = {s.text: s.number for s in statements_in(place)}
-    assert written_back(place, {held[said]: "" for said in out}) == expected
-
-
-def test_a_cell_that_opens_like_a_list_is_a_cell() -> None:
-    assert written_back(_text("- a. b", whole=True), {1: ""}) == ""
+    _first, second, _third = _of(report)["discovery"]
+    assert second.stands_in is not None and second.stands_in.write is not None
+    second.stands_in.write(written_back(second.stands_in, {second.number: "It sleeps."}))
+    assert [s.text for s in _of(report)["discovery"]] == ["It runs.", "It sleeps.", "It ends."]
 
 
 def test_a_place_writes_into_the_report() -> None:
@@ -399,8 +340,8 @@ def test_a_place_writes_into_the_report() -> None:
     assert report.capabilities_narrative == [f"new capabilities_narrative.{n}" for n in (1, 2)]
     place = next(p for p in places_of(report) if p.id == "discovery")
     assert place.write is not None
-    place.write(written_back(place, {1: ""}))
-    assert ta.discovery.body == "It waits."
+    place.write(written_back(place, {1: "It ran."}))
+    assert ta.discovery.body == "It ran. It waits."
 
 
 # -- cost ------------------------------------------------------------------------
@@ -415,8 +356,8 @@ def test_ten_thousand_sentences_cost_what_their_number_costs() -> None:
     assert len(statements_in(large)) == 10_000
     assert_ratio(lambda: statements_in(small), lambda: statements_in(large), limit=8)
     assert_ratio(
-        lambda: written_back(small, {n: "" for n in range(1, 2_500, 2)}),
-        lambda: written_back(large, {n: "" for n in range(1, 10_000, 2)}),
+        lambda: written_back(small, {n: "x" for n in range(1, 2_500, 2)}),
+        lambda: written_back(large, {n: "x" for n in range(1, 10_000, 2)}),
         limit=8,
     )
 
@@ -445,5 +386,5 @@ def test_a_hostile_text_costs_what_its_length_costs(unit: str) -> None:
     small, large = (_text("| a |\n" + unit * (n // len(unit)) + "x") for n in (200_000, 800_000))
     statements_in(large)
     assert_ratio(lambda: statements_in(small), lambda: statements_in(large), limit=9)
-    left_out = [(place, {s.number: "" for s in statements_in(place)}) for place in (small, large)]
-    assert_ratio(lambda: written_back(*left_out[0]), lambda: written_back(*left_out[1]), limit=9)
+    anew = [(place, {s.number: "x" for s in statements_in(place)}) for place in (small, large)]
+    assert_ratio(lambda: written_back(*anew[0]), lambda: written_back(*anew[1]), limit=9)

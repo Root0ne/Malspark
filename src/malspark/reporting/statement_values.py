@@ -1,6 +1,6 @@
 """The values a sentence states, each held whole against an entry.
 
-A sentence written anew states no value its entry does not hold (:func:`not_held`). A value is a
+A sentence is shown by no entry that does not hold its values (:func:`not_held`). A value is a
 number, in digits or in words, a quoted text, a host, a path, a name (``checkable_values``). It is
 compared whole: "17" does not stand in ``[1, 7]``, nor "402" in ``0x4021``. The words of a number
 are read as a class: "twenty-one", "a dozen", "the third", "twice". One that gives no exact number
@@ -9,8 +9,7 @@ one value however it is written ("0x53568c", "0x0053568c", "0053568c"), and a na
 itself before a word joined to it.
 
 What a number counts or measures is the word after it (:func:`amounts_in`): "30 seconds" is not
-"30 minutes" (:func:`in_another_unit`), and of "3 files and 3 keys" the text "3 files" lost a
-number (:func:`values_gone`).
+"30 minutes" (:func:`in_another_unit`).
 
 Every reader is one pass over its text.
 """
@@ -19,7 +18,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from malspark.reporting.absence_answers import content_words
@@ -291,13 +290,13 @@ def _shortened(value: str, text: str) -> bool:
     )
 
 
-def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -> list[str]:
-    """The values ``new`` states that neither ``old`` states nor one of an entry's ``texts``
-    holds, in order. ``forms`` reads an address in each of its spellings, a name before a word
-    joined to it ("OpenThing-based"), and a value whose middle is left out."""
+def not_held(sentence: str, texts: Iterable[str], *, forms: bool = False) -> list[str]:
+    """The values ``sentence`` states that none of an entry's ``texts`` holds, in order. ``forms``
+    reads an address in each of its spellings, a name before a word joined to it
+    ("OpenThing-based"), and a value whose middle is left out."""
     held = "\n".join(texts)
-    said, was = _same(held), _same(old)
-    known_at = addresses_in(f"{old}\n{held}") if forms else frozenset[str]()
+    said = _same(held)
+    known_at = addresses_in(held) if forms else frozenset[str]()
 
     def _stands(name: str, own: str) -> bool:
         ways = [name, own]
@@ -305,34 +304,34 @@ def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -
             if _address(name) in known_at:
                 return True
             ways.append(_JOINED_WORD.sub("", name))
-            if _shortened(_same(name), said) or _shortened(_same(name), was):
+            if _shortened(_same(name), said):
                 return True
             if (cut := name.lstrip(".…")) != name and name.startswith(("..", "…")):
                 # The end of a longer name, as its writer shortened it.
-                return bool(cut) and (_same(cut) in said or _same(cut) in was)
-        return any(
-            _stands_whole(_same(one), text) for one in dict.fromkeys(ways) for text in (was, said)
-        )
+                return bool(cut) and _same(cut) in said
+        return any(_stands_whole(_same(one), said) for one in dict.fromkeys(ways))
 
-    out = [name for name, own in _named(new) if not _stands(name, own)]
-    told = f"{old}\n{_BREAKS.sub(' ', held)}"
+    out = [name for name, own in _named(sentence) if not _stands(name, own)]
+    told = _BREAKS.sub(" ", held)
     counts = numbers_in(told)
     # "One" is an article as often as a number, and "first" says "at first".
     known = {*counts, *_places_in(told).values(), Decimal(1)}
     out += [
         m.group()
-        for m in _NUMBER.finditer(new)
+        for m in _NUMBER.finditer(sentence)
         if _value(m.group()) not in known and _address(m.group()) not in known_at
     ]
     if Decimal(1) not in counts:
         # "Once" with no clause after it says how often, which "one" need not.
-        out += [m.group() for m in _ONLY_ONCE.finditer(new)]
-    out += [place for place, number in _places_in(new).items() if number not in known]
+        out += [m.group() for m in _ONLY_ONCE.finditer(sentence)]
+    out += [place for place, number in _places_in(sentence).items() if number not in known]
     # An address is no amount.
     amounts = numbers_in(re.sub(r"(?i)\b0x[0-9a-f]+", " ", told))
     loose = {m.group().lower() for m in _LOOSE_AMOUNT.finditer(told)}
     out += [
-        m.group() for m in _LOOSE_AMOUNT.finditer(new) if not _borne_out(m.group(), loose, amounts)
+        m.group()
+        for m in _LOOSE_AMOUNT.finditer(sentence)
+        if not _borne_out(m.group(), loose, amounts)
     ]
     return list(dict.fromkeys(out))
 
@@ -372,81 +371,15 @@ def amounts_in(text: str) -> list[Amount]:
     return out
 
 
-def in_another_unit(new: str, old: str, rows: str) -> list[str]:
-    """The measured numbers of ``new`` that ``rows`` state in another unit only, or that ``old``
-    does while ``rows`` do not name the unit: each is another value."""
+def in_another_unit(said: str, rows: str) -> list[str]:
+    """The measured numbers of ``said`` that ``rows`` state in another unit only: each is another
+    value."""
     shown: dict[Decimal | str, list[Amount]] = {}
     for one in amounts_in(_BREAKS.sub(" ", rows)):
         shown.setdefault(one.value, []).append(one)
-    was = {(one.value, one.unit) for one in amounts_in(old) if one.measured}
-    values_were = {value for value, _unit in was}
-    low = rows.lower()
     out = []
-    for one in amounts_in(new):
-        if not one.measured or (one.value, one.unit) in was:
-            continue
-        held = shown.get(one.value, [])
-        if any(row.unit == one.unit for row in held):
-            continue
-        if (held and all(row.measured for row in held)) or (
-            one.value in values_were and one.unit not in low
-        ):
+    for one in amounts_in(said):
+        held = shown.get(one.value, []) if one.measured else []
+        if held and all(row.measured and row.unit != one.unit for row in held):
             out.append(one.said)
     return list(dict.fromkeys(out))
-
-
-def values_gone(old: str, new: str) -> tuple[list[str], list[str]]:
-    """The names and the numbers ``old`` states that ``new`` does not, each in order. A place in
-    an order and an amount that gives no exact number are neither. A number that stands in ``new``
-    once for two things of ``old``, or in another unit, went (:func:`_amounts_gone`)."""
-    names = {name for name, _own in _named(old)}
-    numbers = {match.group() for match in _NUMBER.finditer(old)}
-    left = not_held(old, new, (), forms=True)
-    return (
-        [value for value in left if value in names],
-        [
-            *(value for value in left if value in numbers and value not in names),
-            *_amounts_gone(old, new),
-        ],
-    )
-
-
-# Three digits, and an address: what a number names, not how many.
-_LONG = re.compile(r"\d[\d,.]*\d[\d,.]*\d|^0x", re.IGNORECASE)
-
-
-def _amounts_gone(old: str, new: str) -> list[str]:
-    """The numbers ``new`` holds that are fewer things there than in ``old``, or measured in
-    another unit, each with its unit. A number said twice of one thing is one."""
-    left: dict[Decimal | str, dict[tuple[str, bool], None]] = {}
-
-    def _things(text: str) -> list[Amount]:
-        # A long number is a thing of its own, whatever word follows it.
-        return [
-            one if one.measured or not _LONG.search(one.said) else replace(one, unit="")
-            for one in amounts_in(text)
-        ]
-
-    for one in _things(new):
-        left.setdefault(one.value, {})[one.unit, one.measured] = None
-    was = {
-        (one.value, one.unit): one
-        for one in reversed(_things(old))
-        # "One" is an article as often as a number.
-        if one.value in left and (one.measured or one.value != 1)
-    }
-    rest = []
-    for one in reversed(was.values()):
-        if (one.unit, one.measured) in left[one.value]:
-            del left[one.value][one.unit, one.measured]
-        else:
-            rest.append(one)
-    out = []
-    for one in rest:
-        # The thing counted may be called by another word; a unit of measure may not.
-        other = next((key for key in left[one.value] if not (one.measured or key[1])), None)
-        if other is None:
-            out.append(one.said)
-        else:
-            del left[one.value][other]
-    return out
