@@ -959,15 +959,20 @@ def _question_rows(
     return out
 
 
-def undiscussed_sentence(claims: int, counted: int = 0) -> str:
+# What is said of the claims a report does not discuss.
+NOT_DISCUSSED = "not discussed in this report"
+
+
+def undiscussed_sentence(claims: int, counted: int = 0, said_as: str = NOT_DISCUSSED) -> str:
     """How many analyst claims in force the report does not discuss, and where each stands whole.
 
     ``counted`` of them the bundle counts without printing
-    (``claim_coverage.undiscussed_counted``); the JSON report holds every one.
+    (``claim_coverage.undiscussed_counted``); the JSON report holds every one. ``said_as``
+    is what is said of them: a report that leaves parts to the bundle names both.
     """
     head = (
         f"{claims} analyst {_plural(claims, 'claim', 'claims')} in force "
-        f"{_plural(claims, 'is', 'are')} not discussed in this report"
+        f"{_plural(claims, 'is', 'are')} {said_as}"
     )
     printed = claims - counted
     if not counted:
@@ -987,6 +992,7 @@ def inventory_rows(
     claims_not_discussed: int | None = None,
     claims_counted: int = 0,
     steps_named: int | None = None,
+    undiscussed_as: str = NOT_DISCUSSED,
 ) -> list[InventoryRow]:
     """Every row of the inventory, in a fixed order, each from its fixed template.
 
@@ -1014,7 +1020,7 @@ def inventory_rows(
         rows.append(
             InventoryRow(
                 CLAIMS,
-                undiscussed_sentence(n, claims_counted),
+                undiscussed_sentence(n, claims_counted, undiscussed_as),
                 printed=True,
             )
         )
@@ -1029,6 +1035,7 @@ def printed_rows(
     entry: Callable[[str], str] = str,
     claims_not_discussed: int | None = None,
     claims_counted: int = 0,
+    undiscussed_as: str = NOT_DISCUSSED,
 ) -> list[InventoryRow]:
     """The rows section 11 prints: each one that states a limit, at most eight, an open
     question's reason by its label."""
@@ -1041,6 +1048,7 @@ def printed_rows(
         claims_not_discussed=claims_not_discussed,
         claims_counted=claims_counted,
         steps_named=STEPS_NAMED,
+        undiscussed_as=undiscussed_as,
     )
     return [row for row in rows if row.printed]
 

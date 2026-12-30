@@ -87,7 +87,7 @@ def test_a_drop_at_the_statement_leaves_the_sentence_out_of_the_fallback_too() -
     assert set(row.left_out) == {_FALLBACK, _STATEMENT}
     markdown = MarkdownRenderer(layout=ANALYST).render(report)
     assert "returns -1 when the BeingDebugged byte is set" not in markdown
-    assert "| Defense Evasion | T1622 | Debugger Evasion | - _(" in markdown
+    assert "| Defense Evasion | T1622 | Debugger Evasion | - |" in markdown
     assert "HOST_FLAG" in markdown
 
 

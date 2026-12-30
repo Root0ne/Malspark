@@ -626,9 +626,9 @@ async def get_full_malware_report_signatures(
         default="printed",
         pattern="^(printed|all)$",
         description=(
-            "Which drafts to return. 'printed' (the default) is the rules the report prints, "
-            "each of which compiles; 'all' is every draft, each with its standing in a comment "
-            "line."
+            "Which drafts to return. 'printed' (the default) is the rules that passed the "
+            "report's check, each of which compiles; 'all' is every draft, each with its "
+            "standing in a comment line."
         ),
     ),
     user: User = Depends(get_current_user),

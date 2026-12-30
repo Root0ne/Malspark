@@ -85,7 +85,7 @@ def test_a_claim_sentence_left_out_prints_a_dash_and_the_section_counts_it() -> 
     attack = _section(markdown, "## 10. MITRE ATT&CK mapping")
 
     assert sentence not in attack and sentence not in html
-    assert "| Defense Evasion | T1622 | Debugger Evasion | - _(" in attack
+    assert "| Defense Evasion | T1622 | Debugger Evasion | - |" in attack
     assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
         attack
     )

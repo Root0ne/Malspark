@@ -90,6 +90,18 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   they refer to, and says first that this is the program's code and not a record
   of what ran. The analyst report gives their number in one sentence. An index that
   states none prints nothing.
+* **The verdict decides which parts the analyst report prints.** One table,
+  `report_shape.SHAPES`, names for a verdict the parts its report leaves to the
+  evidence bundle and those it adds; Suspicious, and a run without a verdict, leave
+  none. `analyst_sections` writes the whole report first and the shaped one after it,
+  so the agreement round and the `/mitre` route read the same words under every
+  verdict. The bundle's last appendix (`renderers/moved_parts.py`) prints each
+  sentence, row and block of a part left out that no other section of the bundle
+  holds in the same words, so report and bundle together lose nothing. A row of the
+  table "What looked suspicious and what it is" (`reporting/signals_explained.py`)
+  stands only on an entry of the evidence index, with the analyst's words or the
+  sandbox's record. A rule is cleared by a row only where a claim denies its whole match
+  without a reservation; every other signal is named or counted in the limitations.
 * **A degraded run's first screen is one sentence.** The header builds it from
   the stage and agent records — the failed-analyst list, each analyst's
   recorded skip reason or no-data flag, its claim count — and the sandbox's
@@ -1363,8 +1375,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   "Not run against the sample it was drafted from: …". A rule that does not
   match is kept. Sigma and Suricata drafts, which no engine runs on a file,
   carry no check, and a stored rule without the check renders without it. Every
-  drafted rule's record also carries `printed` (whether the analyst report
-  prints its body) and `standing` (the sentence it prints beside the rule's
+  drafted rule's record also carries `printed` (whether it passed the analyst
+  report's check, so that a report whose shape prints rule bodies prints this one) and `standing` (the sentence it prints beside the rule's
   name: the Precision line, or why the body is left out), both set where the
   record is built from `detection_signatures.rule_standing`, their single
   source, which the analyst report prints from and the console reads; a stored rule without them carries neither.

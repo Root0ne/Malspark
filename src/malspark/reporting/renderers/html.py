@@ -54,6 +54,7 @@ from malspark.reporting.renderers.markdown import (
     report_title,
     run_network_values,
 )
+from malspark.reporting.report_shape import DIAGRAMS, shape_of
 from malspark.utils.written_forms import unseen_written_out
 
 # Each figure kind is anchored to the section it illustrates so the graphic sits
@@ -481,19 +482,28 @@ class HtmlRenderer:
         report route mints one so it can serve the export under a policy with
         no ``'unsafe-inline'``.
         """
-        body_html = self._body_html(report)
         figures = list(report.figures or []) if embed_figures else []
+        flow_drawn = False
         if self._layout == ANALYST:
             # The bundle draws the others, beside the sections they illustrate.
             from malspark.reporting.figures import build_execution_flow
             from malspark.reporting.renderers.analyst import FIGURE_KINDS
 
-            figures = [fig for fig in figures if fig.kind in FIGURE_KINDS]
+            embed_figures = embed_figures and DIAGRAMS not in shape_of(report).left
+            figures = [fig for fig in figures if fig.kind in FIGURE_KINDS and embed_figures]
             # The execution flow is drawn from the steps the report holds now:
             # the composer writes them after the stored figures were drawn.
             flow = build_execution_flow(report) if embed_figures else None
             if flow is not None:
                 figures.insert(0, flow)
+        elif self._layout == BUNDLE and embed_figures and DIAGRAMS in shape_of(report).left:
+            # The diagram the analyst report of this verdict leaves to the bundle.
+            from malspark.reporting.figures import build_execution_flow
+
+            if (flow := build_execution_flow(report)) is not None:
+                figures = [flow, *(fig for fig in figures if fig.kind != flow.kind)]
+                flow_drawn = True
+        body_html = self._body_html(report, flow_drawn=flow_drawn)
         if figures:
             # A stored report's figures were drawn when it was built, perhaps
             # before their text was defanged: each is read again here, with
@@ -547,10 +557,10 @@ class HtmlRenderer:
     def _title(report: MalwareReport) -> str:
         return report_title(report)
 
-    def _body_html(self, report: MalwareReport) -> str:
+    def _body_html(self, report: MalwareReport, *, flow_drawn: bool = False) -> str:
         marker = secrets.token_hex(_MARKER_BYTES)
         markdown, self._notes, self._cited = MarkdownRenderer(
-            failed_marker=marker, layout=self._layout
+            failed_marker=marker, layout=self._layout, flow_drawn=flow_drawn
         ).render_with_citations(report)
         failed = re.compile(_SECTION_FAILED.format(marker=re.escape(marker)))
         markdown = failed.sub(

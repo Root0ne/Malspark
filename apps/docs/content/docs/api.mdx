@@ -706,9 +706,9 @@ Benign verdict) are not marked for detection (`to_ids` `false`).
 `signatures/{kind}` serves the drafts of one kind as one file of that kind:
 each rule's name is a comment line of the kind's own syntax (`//` YARA, `#`
 Sigma, Suricata and Snort), and Sigma documents are one YAML stream separated
-by `---`. By default (`include=printed`) it serves the drafts the report
-prints, each of which compiles; `include=all` serves every draft, each with a
-second comment line saying whether the report prints it and why.
+by `---`. By default (`include=printed`) it serves the drafts that passed the
+report's check, each of which compiles; `include=all` serves every draft, each with a
+second comment line with what the check says of it.
 
 #### What changed between two runs
 

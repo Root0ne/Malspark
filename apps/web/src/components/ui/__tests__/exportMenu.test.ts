@@ -112,11 +112,11 @@ describe("the export groups", () => {
     });
     const deep = reportExportGroups("r1", printed, "b")[1].items;
     expect(deep.filter((i) => i.key.startsWith("rules-")).map(({ key, label, hint }) => ({ key, label, hint }))).toEqual([
-      { key: "rules-yara", label: "YARA rules", hint: "The rules the report prints" },
+      { key: "rules-yara", label: "YARA rules", hint: "The rules that passed the report's check" },
       {
         key: "rules-sigma-all",
         label: "Sigma rules, all drafts",
-        hint: "Every draft, each with why the report does or does not print it",
+        hint: "Every draft, each with what the report's check says of it",
       },
     ]);
     await deep.find((i) => i.key === "rules-sigma-all")!.run();
@@ -124,7 +124,7 @@ describe("the export groups", () => {
     expect(saved).toEqual([{ name: "malspark-sigma-all.yml", body: "rule x {}", type: "application/yaml" }]);
   });
 
-  it("offer only every draft of a kind the report prints no rule of", async () => {
+  it("offer only every draft of a kind with no rule that passed the report's check", async () => {
     const unprinted = report({
       detection_signatures: [
         { kind: "yara", name: "y", body: "", auto_generated: true, source_evidence: [], compile_error: null, printed: false },
@@ -136,7 +136,7 @@ describe("the export groups", () => {
       {
         key: "rules-yara-all",
         label: "YARA rules, all drafts",
-        hint: "Every draft, each with why the report does or does not print it",
+        hint: "Every draft, each with what the report's check says of it",
       },
     ]);
     await deep.find((i) => i.key === "rules-yara-all")!.run();

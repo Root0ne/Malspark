@@ -368,6 +368,13 @@ class TestThePlatformsCaveats:
     def test_an_unexported_value_says_why(self) -> None:
         report = _checked_report()
         report.run_summary = {}
+        # A Malware report keeps the mark and leaves the reason to the bundle.
+        assert "a gate _(not a published indicator)_" in (
+            MarkdownRenderer(layout=ANALYST).render(report)
+        )
+        bundle = MarkdownRenderer(layout=BUNDLE).render(report)
+        assert re.search(r"\| `unique-mutex-name` \|.*\| no: [^|]*not exported", bundle)
+        report.verdict = "Suspicious"
         analyst = MarkdownRenderer(layout=ANALYST).render(report)
         row = next(line for line in analyst.splitlines() if "unique-mutex-name" in line)
         # The publish rule's answer for the row, asked under source ``analysis``.

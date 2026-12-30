@@ -4,7 +4,7 @@
  *
  * Quick is what a reader hands on: the report and the indicator list. Deep is
  * what another tool imports: STIX, MISP, the ATT&CK layer, the generated
- * rules (those the report prints, and every draft where some are not). Data
+ * rules (those that passed the report's check, and every draft where some did not). Data
  * is the raw record. Each item calls the download the console
  * already had (`lib/api.ts`); nothing here is a new endpoint. An item with
  * nothing to download is left out, or kept with the reason it is unavailable
@@ -234,7 +234,7 @@ export function reportExportGroups(
           "application/json",
         ),
     },
-    // A kind the report prints no rule of has no printed file to save, only
+    // A kind with no rule that passed the report's check has no printed file to save, only
     // its drafts: the default item would download an empty file.
     ...ruleKinds(mr).flatMap((kind): ExportItem[] => [
       ...(draftsOf(mr, kind).printed
@@ -242,7 +242,7 @@ export function reportExportGroups(
             {
               key: `rules-${kind}`,
               label: RULE_LABEL[kind],
-              hint: "The rules the report prints",
+              hint: "The rules that passed the report's check",
               run: async () =>
                 downloadBlob(
                   await api.getReportSignature(reportId, kind),
@@ -257,7 +257,7 @@ export function reportExportGroups(
             {
               key: `rules-${kind}-all`,
               label: `${RULE_LABEL[kind]}, all drafts`,
-              hint: "Every draft, each with why the report does or does not print it",
+              hint: "Every draft, each with what the report's check says of it",
               run: async () =>
                 downloadBlob(
                   await api.getReportSignature(reportId, kind, "all"),

@@ -334,8 +334,8 @@ def signature_download(signatures: list[dict], kind: str, include: str = "printe
     Each rule is preceded by its name in a comment line of the kind's own
     syntax (``//`` YARA, ``#`` Sigma, Suricata and Snort). Sigma documents are
     joined as a YAML multi-document stream (``---``); the others by a blank
-    line. ``printed`` (the default) serves the rules the analyst report prints
-    (``analyst_print_gate``), so a rule that does not compile is never in it;
+    line. ``printed`` (the default) serves the rules that passed the analyst report's
+    check (``analyst_print_gate``), so a rule that does not compile is never in it;
     ``all`` serves every draft, each with its standing (``rule_standing``) in
     a second comment line. A stored rule the model cannot read is served only
     to ``all``, with no standing. An empty string when no rule is served.
@@ -1124,7 +1124,7 @@ class ReportService:
         """Return the rule bodies of a single signature ``kind`` as one file of that kind.
 
         ``kind`` is one of ``yara``, ``sigma``, ``suricata``, ``snort``;
-        ``include`` is ``printed`` (the rules the report prints) or ``all``
+        ``include`` is ``printed`` (the rules that passed the report's check) or ``all``
         (every draft, each with its standing). See ``signature_download``.
 
         Distinguishes "report missing" (``None`` -> caller raises 404) from

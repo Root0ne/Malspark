@@ -464,14 +464,14 @@ an ordinary word, a telephone number and a short number can still stand in a dra
 read the texts before you share the rule. An index the evidence budget
 cut gives no such group.
 
-`signatures/{kind}` serves the drafts the report prints — each compiles and,
-for YARA, matched its sample by its content — as one file of the kind: each
+`signatures/{kind}` serves the drafts that passed the report's check (each compiles
+and, for YARA, matched its sample by its content) as one file of the kind: each
 rule's name is a comment line in the kind's own syntax (`//` for YARA, `#` for
 Sigma, Suricata and Snort), and Sigma documents are one YAML stream separated
 by `---`. `?include=all` serves every draft instead, each with a second comment
-line saying whether the report prints it and why. The console's Export menu
-offers the printed rules of each kind the report prints a rule of, and every
-draft of a kind where one is not printed. Suricata SIDs are numbered per sample from its SHA-256, one after
+line with what the check says of it. The console's Export menu
+offers the rules of each kind that passed, and every draft of a kind where one
+did not. A Malware report names each rule and leaves its body to the evidence bundle. Suricata SIDs are numbered per sample from its SHA-256, one after
 another, inside the range [reserved for local use](https://sidallocation.org/)
 (1000000 to 1999999): the same report always gives the same ids, and two samples
 seldom share one. The range is finite, and your own local rules use it too, so

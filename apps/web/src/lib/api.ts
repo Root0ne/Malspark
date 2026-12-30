@@ -1271,7 +1271,7 @@ class ApiClient {
 
   /**
    * The drafted rules of one kind as one file of that kind. By default the
-   * rules the report prints; `"all"` is every draft, each with its standing.
+   * rules that passed the report's check; `"all"` is every draft, each with its standing.
    */
   getReportSignature(
     reportId: string,

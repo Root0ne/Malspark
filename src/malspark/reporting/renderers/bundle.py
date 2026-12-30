@@ -8,7 +8,8 @@ detection sections with their published states, the limitations, every claim
 whose code the body does not name, the evidence index of every tool call with
 the sections built from their answers, and the run summary — and adds the notes
 the analyst report cites, each listing its evidence ids, each id linked to its
-row in the evidence index.
+row in the evidence index, and what the report of this verdict leaves out
+(``report_shape``) that none of these sections prints in the same words.
 
 In HTML every evidence id the index lists has an anchor (``#ev_0064``), every
 note has one (``#cite-3``) and every section and subsection has one
@@ -27,7 +28,13 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from malspark.reporting.models import MalwareReport
-from malspark.reporting.renderers.analyst import CitationNote, bundle_anchor, unique_anchor
+from malspark.reporting.renderers.analyst import (
+    SIGNALS_TITLE,
+    CitationNote,
+    bundle_anchor,
+    left_to_the_bundle,
+    unique_anchor,
+)
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, BUNDLE_HTML
 from malspark.reporting.renderers.markdown import (
     _PIPE,
@@ -39,6 +46,7 @@ from malspark.reporting.renderers.markdown import (
     report_title,
     stored_report_id,
 )
+from malspark.reporting.renderers.moved_parts import moved_section
 from malspark.schemas.evidence import ENTRY_ID_RE
 
 if TYPE_CHECKING:
@@ -56,6 +64,7 @@ SECTION_TITLES: dict[str, str] = {
     "scope": "Introduction and scope",
     "metadata": "Sample metadata",
     "flow": "Execution flow",
+    "signals": SIGNALS_TITLE,
     "functionality": "Functionality",
     "c2": "Command and control",
     "conclusion": "Conclusion",
@@ -105,6 +114,14 @@ def bundle_sections(
     )
     if looks := open_looks_records(report):
         out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
+    # Last, over what every section before it prints.
+    letter = "G" if looks else "F"
+    moved = renderer._safe_section(
+        "bundle_moved_parts",
+        lambda: moved_section(left_to_the_bundle(renderer, report, ctx), out, letter, ctx.restore),
+    )
+    if moved:
+        out.append(moved)
     return out
 
 
