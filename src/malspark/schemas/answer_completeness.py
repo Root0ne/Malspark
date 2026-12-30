@@ -409,13 +409,21 @@ def rows_shown(document: Mapping[str, Any], args: Any = None) -> tuple[int, int]
     """How many of how many rows an answer that is a page shows; zeros where it does not say.
 
     The count its marker binds to a list, else its own total beside the list that is as long as
-    the page its next field ends: the answer may hold other lists beside that one.
+    the page its next field ends: the answer may hold other lists beside that one, each with a
+    total of its own name. Where such an answer gives another total that names none of its lists,
+    one of the rows a filter matched, it does not say which of the two the page is of.
     """
     args = args if isinstance(args, Mapping) else {}
     reading = read_answer(document, args=args)
     if reading.counts:
         return reading.counts[0][1], reading.counts[0][2]
     total = next((document[key] for key in _TOTAL_WORDS if type(document.get(key)) is int), 0)
+    for key, value in document.items():
+        named = str(key).removeprefix("total_").removesuffix("_total")
+        counts = type(value) is int and value != total and named != str(key)
+        known = key in (*_TOTAL_WORDS, *_PAGES_WORDS) or isinstance(document.get(named), list)
+        if counts and not known:
+            return 0, 0
     ends = [document.get(name) for name, top in reading.nexts if top]
     first = reading.starts[0][0] if reading.starts else args.get(_OFFSET_ARGUMENT)
     first = first if type(first) is int else 0

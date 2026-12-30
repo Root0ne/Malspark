@@ -19,6 +19,8 @@ from typing import Any
 
 import pytest
 
+from malspark.pipeline.debate_facts import _holds_a_page
+from malspark.schemas.answer_completeness import completeness_line
 from malspark.tools import artefact_index, pe_image
 from malspark.utils.written_forms import pack_escaped
 from tests.unit.tools import test_the_function_index_stays_linear_on_hostile_images as hostile
@@ -89,9 +91,18 @@ class TestTheWholeTable:
             f'- {hex(BASE + FIRST)} (entry point): calls "CreateMutexW" (this answer)'
         )
         assert lines[2].startswith(f"- {hex(BASE + SECOND)}: refers to 1 plain string")
-        assert "decode_string_blobs" in answer["joined"]
-        assert "resolve_api_hashes" in answer["joined"]
-        assert "pe_info" in answer["joined"]
+        assert answer["joined"] == "decode_string_blobs, pe_info, resolve_api_hashes"
+
+    def test_no_form_of_the_answer_reads_as_a_page(self, server: Any, tmp_path: Path) -> None:
+        path = _sample(tmp_path)
+        whole = server.function_index(path=path)
+        assert whole["total"] > 0 and "table" in whole
+        for answer in (
+            whole,
+            server.function_index(path=path, address=hex(SECOND)),
+            server.function_index(path=path, address="0x7fffffff"),
+        ):
+            assert completeness_line(answer) == "" and not _holds_a_page(answer)
 
     def test_a_file_that_is_not_a_pe_is_an_error(self, server: Any, tmp_path: Path) -> None:
         target = tmp_path / "a.txt"
