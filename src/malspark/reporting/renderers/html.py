@@ -54,7 +54,7 @@ from malspark.reporting.renderers.markdown import (
     report_title,
     run_network_values,
 )
-from malspark.reporting.report_shape import DIAGRAMS, FLOW_DIAGRAM_TITLE, shape_of
+from malspark.reporting.report_shape import DIAGRAMS, shape_of
 from malspark.utils.written_forms import unseen_written_out
 
 # Each figure kind is anchored to the section it illustrates so the graphic sits
@@ -95,11 +95,6 @@ _MARKER_BYTES = 16
 
 # A Mermaid diagram's source as the Markdown renderer writes it into the HTML.
 _MERMAID_BLOCK = re.compile(r'<pre><code class="language-mermaid">.*?</code></pre>\n?', re.DOTALL)
-# The same source in the bundle, under its label, where the analyst report leaves it out.
-_MOVED_DIAGRAM = re.compile(
-    rf"<p><strong>{re.escape(FLOW_DIAGRAM_TITLE)}</strong></p>\n?" + _MERMAID_BLOCK.pattern,
-    re.DOTALL,
-)
 _H2_SPLIT_RE = re.compile(r"(?=<h2>)")
 _H2_HEAD_RE = re.compile(r"^<h2>(.*?)</h2>", re.DOTALL)
 _H3_RE = re.compile(r"<h3>(.*?)</h3>", re.DOTALL)
@@ -487,8 +482,8 @@ class HtmlRenderer:
         report route mints one so it can serve the export under a policy with
         no ``'unsafe-inline'``.
         """
-        body_html = self._body_html(report)
         figures = list(report.figures or []) if embed_figures else []
+        flow_drawn = False
         if self._layout == ANALYST:
             # The bundle draws the others, beside the sections they illustrate.
             from malspark.reporting.figures import build_execution_flow
@@ -507,6 +502,8 @@ class HtmlRenderer:
 
             if (flow := build_execution_flow(report)) is not None:
                 figures = [flow, *(fig for fig in figures if fig.kind != flow.kind)]
+                flow_drawn = True
+        body_html = self._body_html(report, flow_drawn=flow_drawn)
         if figures:
             # A stored report's figures were drawn when it was built, perhaps
             # before their text was defanged: each is read again here, with
@@ -560,10 +557,10 @@ class HtmlRenderer:
     def _title(report: MalwareReport) -> str:
         return report_title(report)
 
-    def _body_html(self, report: MalwareReport) -> str:
+    def _body_html(self, report: MalwareReport, *, flow_drawn: bool = False) -> str:
         marker = secrets.token_hex(_MARKER_BYTES)
         markdown, self._notes, self._cited = MarkdownRenderer(
-            failed_marker=marker, layout=self._layout
+            failed_marker=marker, layout=self._layout, flow_drawn=flow_drawn
         ).render_with_citations(report)
         failed = re.compile(_SECTION_FAILED.format(marker=re.escape(marker)))
         markdown = failed.sub(
@@ -579,8 +576,6 @@ class HtmlRenderer:
             # The Markdown's diagram source; the HTML draws the flow as a figure.
             html = _MERMAID_BLOCK.sub("", html)
             html = _cited_superscripts(html)
-        elif self._layout == BUNDLE:
-            html = _MOVED_DIAGRAM.sub("", html)
         if self._self_contained:
             html = _notes_in_the_document(html, self._notes, self._bundle_location, self._cited)
         return html

@@ -63,6 +63,7 @@ from malspark.reporting.ledger_projection import (
     FIRST_DETONATION,
     marks_of,
 )
+from malspark.reporting.ledger_report import SHAPE_RULE_SECTION
 from malspark.reporting.models import (
     DefensiveRecommendation,
     DetectionRule,
@@ -146,14 +147,17 @@ from malspark.reporting.renderers.markdown import (
     signed_words,
     stored_report_id,
 )
+from malspark.reporting.renderers.moved_parts import MOVED_TITLE
+from malspark.reporting.renderers.prose_forms import section_reference
 from malspark.reporting.report_shape import WHOLE, Shape, shape_of
 from malspark.reporting.sentence_ends import SENTENCE_CLOSE, close_end, ends_sentence
 from malspark.reporting.signals_explained import (
     Explained,
+    questioned,
     rule_signals,
+    rules_beside,
     signature_signals,
     signatures_left,
-    unexplained,
 )
 from malspark.reporting.technique_evidence import (
     NO_LEDGER_ENTRY,
@@ -162,6 +166,7 @@ from malspark.reporting.technique_evidence import (
     technique_evidence_ids,
     technique_sandbox_items,
 )
+from malspark.reporting.technique_limits import limits_of
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import judge_kept_note
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
@@ -567,9 +572,15 @@ _BEHIND: dict[str, tuple[str, ...]] = {
     "appendix": ("Evidence index", "References"),
 }
 
-# The section a Benign report adds, and how many signatures its closing line names.
+# The section a Benign report adds, and how many rules and techniques, and how many of the
+# signatures the sample's own processes did not raise, one line of that report names.
 SIGNALS_TITLE = "What looked suspicious and what it is"
+_RULES_NAMED = 20
 _SIGNATURES_NAMED = 8
+# From how many further versions of files the report names them in one line, no row each,
+# and how many that line names.
+_VERSIONS_IN_ROWS = 10
+_VERSIONS_NAMED = 40
 
 # An option as a command line names it: a dash or two, then its name.
 _OPTION = re.compile(r"(?<![\w-])--?[A-Za-z][\w-]*")
@@ -795,6 +806,7 @@ def left_to_the_bundle(
     layout = _shaped(renderer, report, ctx, shape)
     layout.notes = EntryCitations(ctx)
     layout.moved = []
+    layout.flow_drawn = renderer.flow_drawn
     ctx.cell_citations = layout.notes.moved
     try:
         layout.shaped_sections(renderer)
@@ -1505,6 +1517,8 @@ class _Analyst:
         # What the shape leaves to the bundle, collected where the bundle asks for it
         # (:func:`left_to_the_bundle`); ``None`` where only the report is written.
         self.moved: list[str] | None = None
+        # Whether the document the bundle becomes draws the execution flow as a figure.
+        self.flow_drawn = False
         # The number of the last section written, where the shape leaves whole ones out.
         self.numbered = 0
         self._signals: list[tuple[Explained, str]] | None = None
@@ -2192,7 +2206,7 @@ class _Analyst:
         )
         if report.severity is not None:
             verdict.append(f"the severity is {_one_line(report.severity.rating).lower()}")
-        lines.extend(["", f"**Assessment:** {'; '.join(verdict)}."])
+        lines.extend(["", f"**Assessment:** {'; '.join(verdict)}.{self._rules_questioned()}"])
         answers = list(getattr(report, "question_answers", None) or [])
         if answers:
             lines.extend(["", "### Questions asked of this run", ""])
@@ -2419,9 +2433,9 @@ class _Analyst:
             ]
             edges = [f"    s{n} --> s{n + 1}" for n in range(1, len(labels))]
             diagram = _fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid")
-            if self.leaves(shapes.DIAGRAMS):
+            if self.leaves(shapes.DIAGRAMS) and not self.flow_drawn:
                 self._move(lambda: [f"### {shapes.FLOW_DIAGRAM_TITLE}", "", *diagram])
-            else:
+            elif not self.leaves(shapes.DIAGRAMS):
                 lines.extend([*diagram, ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
             mark = "observed" if self._step_observed(step) else "assessed"
@@ -2432,34 +2446,39 @@ class _Analyst:
     # -- what looked suspicious, under a verdict that explains it ------------
 
     def _explained(self) -> list[tuple[Explained, str]]:
-        """Each signal the record explains, with its finding as this report prints it."""
+        """Each signal with a row, with what is said of it as this report prints it."""
         if self._signals is not None:
             return self._signals
         named = self._named()
-        out: list[tuple[Explained, str]] = []
-        for candidates in rule_signals(self.report):
-            for signal in candidates:
-                text, _left = self._without_markers(signal.finding, named)
-                said = self._unflagged(_one_line(_CITATION_RUN.sub("", text)), count=False)
-                if said.strip():
-                    out.append((signal, _one_line(self.ctx.plain(said)).strip()))
-                    break
+
+        def printed(claim: str) -> tuple[str, int]:
+            text, dropped = self._without_markers(claim, named)
+            # Counted beside the row, not among the sentences the section leaves out.
+            before, self.left = self.left, 0
+            said = _one_line(self._unflagged(_one_line(_CITATION_RUN.sub("", text))))
+            dropped, self.left = dropped + self.left, before
+            return said, dropped
+
+        out = [
+            (signal, _one_line(self.ctx.plain(signal.finding)).strip())
+            for signal in rule_signals(self.report, printed)
+        ]
         out.extend(
-            (signal, "Recorded of processes outside the sample's process tree, never of the sample")
+            (signal, "Raised by processes outside the sample's process tree, none by the sample")
             for signal in signature_signals(self.report)
         )
         self._signals = out
         return out
 
     def signals(self) -> str:
-        """What looked suspicious and what it is: a table of the signals the run's own record
-        explains, each on its entries; ``""`` where it explains none."""
+        """What looked suspicious and what the run says of it: a table of the signals a claim
+        or the sandbox's record speaks to, each on its entries; ``""`` where there is none."""
         rows = self._explained()
         if not rows:
             return ""
         ctx = self.ctx
         lines = [_heading(self._no(5), SIGNALS_TITLE), ""]
-        lines.extend([_row("Signal", "Place", "What it is", "Evidence"), _divider(4)])
+        lines.extend([_row("Signal", "Place", "What is said of it", "Evidence"), _divider(4)])
         for signal, finding in rows:
             names = ", ".join(_code_span(ctx.plain(name)) for name in signal.names)
             if signal.detonation:
@@ -2473,68 +2492,133 @@ class _Analyst:
             else:
                 what = f"{ctx.value(signal.engine)} rule {names}".strip()
                 if signal.techniques:
-                    what += f" ({', '.join(signal.techniques)})"
+                    what += f" ({', '.join(map(ctx.value, signal.techniques))})"
                 place = ctx.value(signal.place) or "not stated"
             lines.append(_row(what, place, finding, self.notes.marker(signal.entries)))
         if any(not signal.detonation for signal, _finding in rows):
             lines.extend(
                 [
                     "",
-                    "_What a matched rule found is said in the words of the analyst who looked; "
-                    "the evidence bundle prints each claim whole._",
+                    "_What is said of a matched rule is in the words of the analyst who looked, "
+                    "the sentences on that rule; the evidence bundle prints each claim whole._",
                 ]
             )
         return "\n".join([*lines, "", _behind("signals", ctx.keep)])
 
+    def _names(self, names: Sequence[str], most: int = _RULES_NAMED) -> str:
+        """``names`` as code, ``most`` of them, the rest counted."""
+        shown = ", ".join(_code_span(self.ctx.plain(name)) for name in names[:most])
+        more = len(names) - most
+        return f"{shown} and {more} more" if more > 0 else shown
+
     def _open_signals(self) -> list[str]:
-        """The matched rules and the sandbox signatures no row above explains, counted."""
+        """What no row clears: the matched rules an analyst holds right, those the claims
+        disagree on and those a row leaves open, by name; the others counted; and the sandbox
+        signatures without a row, those of the sample's own processes first."""
         ctx = self.ctx
         told = [signal for signal, _finding in self._explained()]
+        rows = f" without a row in {section_reference(SIGNALS_TITLE)}" if told else ""
+        beside = rules_beside(self.report, [(s.engine, s.names[0]) for s in told if s.engine])
         out = []
-        rest = unexplained(self.report, [(s.engine, s.names[0]) for s in told if not s.detonation])
-        if rest:
-            each = []
-            for engine in rest:
-                looked = [
-                    f"of {n} {words}"
-                    for n, words in (
-                        (engine.unopened, "no agent opened the code"),
-                        (engine.disputed, "the analysts disagree on the match"),
-                    )
-                    if n
-                ]
-                each.append(
-                    f"{engine.rules} of {ctx.value(engine.engine, pipes=True)}"
-                    + (f" ({'; '.join(looked)})" if looked else "")
-                )
+        right = [rule for engine in beside for rule in engine.right]
+        if right:
+            by_denial = [
+                (words, [rule for rule, denied in right if denied is of])
+                for of, words in ((False, ""), (True, "; its technique denied by another claim: "))
+            ]
             out.append(
-                "Matched rules this report does not explain: "
-                f"{', '.join(each)}. The evidence bundle lists each "
-                f"({self._in_the_bundle('Detection')})."
+                "Matched rules an analyst holds right: "
+                + "".join(f"{words}{self._names(names)}" for words, names in by_denial if names)
+                + "."
             )
-        names = signatures_left(self.report, told)
-        if names:
-            shown = ", ".join(_code_span(ctx.plain(name)) for name in names[:_SIGNATURES_NAMED])
-            more = len(names) - _SIGNATURES_NAMED
+            if not by_denial[0][1]:
+                out[-1] = (
+                    "Matched rules an analyst holds right, their technique denied by a claim: "
+                    f"{self._names(by_denial[1][1])}."
+                )
+        if disputed := [rule for engine in beside for rule in engine.disputed]:
+            out.append(f"Matched rules on which the claims disagree: {self._names(disputed)}.")
+        for by_name, words in (
+            (False, "this report rests on beyond the match"),
+            (True, "a finding or a published technique names"),
+        ):
+            if rested := [r for e in beside if e.by_name is by_name for r in e.rested]:
+                out.append(f"Matched rules {words}: {self._names(rested)}.")
+        if left_open := [signal for signal in told if signal.open]:
+            each = [
+                f"{_code_span(ctx.plain(signal.names[0]))} ({'; '.join(signal.open)})"
+                for signal in left_open[:_RULES_NAMED]
+            ]
+            more = len(left_open) - len(each)
             out.append(
-                "Sandbox signatures this report does not explain: "
-                f"{shown}{f' and {more} more' if more > 0 else ''}. The evidence bundle lists "
-                f"each ({self._in_the_bundle('Observed behaviour')})."
+                f"Matched rules that stay open beside their row in "
+                f"{section_reference(SIGNALS_TITLE)}: {', '.join(each)}"
+                f"{f' and {more} more' if more > 0 else ''}."
+            )
+        others = [engine for engine in beside if engine.others]
+        if others:
+            counts = [
+                f"{engine.others} of {ctx.value(engine.engine, pipes=True)}"
+                + (f" (of {engine.unopened} no agent opened the code)" if engine.unopened else "")
+                for engine in others
+            ]
+            further = "Further matched rules" if out else "Matched rules"
+            tables = [] if all(engine.by_shape for engine in others) else ["Detection"]
+            if any(engine.by_shape for engine in others):
+                tables.extend(s.title for s in self.report.sections if s.key == SHAPE_RULE_SECTION)
+            where = f" ({', '.join(map(self._in_the_bundle, tables))})" if tables else ""
+            out.append(
+                f"{further}{rows or ', counted and not named here'}: {', '.join(counts)}. The "
+                f"evidence bundle lists each{where}."
+            )
+        if left := signatures_left(self.report, told):
+            sides = []
+            room = _SIGNATURES_NAMED
+            for side, words in (
+                (True, "raised in the sample's process tree"),
+                (None, "with no process tree stated"),
+                (False, "raised outside the sample's process tree"),
+            ):
+                names = [signature.name for signature in left if signature.in_tree is side]
+                if names:
+                    # What the sample itself raised is never cut for the others' sake.
+                    most = _RULES_NAMED if side else max(room, 0)
+                    room -= len(names)
+                    sides.append(
+                        f"{words}: {self._names(names, most)}" if most else f"{len(names)} {words}"
+                    )
+            out.append(
+                f"Sandbox signatures{rows or ' of this run'}, {'; '.join(sides)}. The evidence "
+                f"bundle lists each ({self._in_the_bundle('Observed behaviour')})."
             )
         return out
 
     def _limitations_and_open_signals(self) -> str:
-        """Section 11 with what no row of the signals table explains, and the count of the
+        """Section 11 with what no row of the signals table clears, and the count of the
         claims not discussed said of the report and of what it leaves to the bundle."""
-        section = self.limitations().replace(
-            "not discussed in this report",
-            "discussed neither in this report nor in the parts it leaves to the evidence bundle",
+        return self.limitations(
+            undiscussed_as="discussed neither in this report nor in the parts it leaves to the "
+            "evidence bundle",
+            further=self._open_signals(),
         )
-        said = self._open_signals()
-        head, sep, tail = section.rpartition("\n_In the evidence bundle: ")
-        if not said or not sep:
-            return section
-        return "\n".join([head.rstrip(), "", *(_item(line) for line in said), "", sep[1:] + tail])
+
+    def _rules_questioned(self) -> str:
+        """The clause of the assessment on the matched rules that speak against it."""
+        if shapes.SIGNALS not in self.shape.added:
+            return ""
+        held, disputed = questioned(self.report)
+        said = []
+        if held:
+            said.append(f"an analyst holds {held} matched rule{'' if held == 1 else 's'} right")
+        if disputed:
+            said.append(
+                f"the claims disagree on {disputed} matched rule{'' if disputed == 1 else 's'}"
+            )
+        if not said:
+            return ""
+        where = section_reference(ANALYST_LIMITATIONS_TITLE)
+        text = " and ".join(said)
+        return f" {text[0].upper()}{text[1:]}: see {where}."
 
     # -- 5. functionality --------------------------------------------------
 
@@ -2741,11 +2825,12 @@ class _Analyst:
     def _files_to_act_on(
         self, dropped: list[dict[str, Any]]
     ) -> tuple[list[dict[str, Any]], list[str]]:
-        """The dropped files a reader acts on, and the line that counts the others.
+        """The dropped files a reader acts on, and the lines on the others.
 
         A file every record of which places its writer outside the sample's process tree is
-        no act of the sample; a path the sandbox listed several times is one file, printed
-        by its largest version. The rows left out are the bundle's.
+        no act of the sample. Two records of one path are one file where they state one
+        digest; another digest is another file, and stays: in a row of its own or, of many,
+        by its digest in the line under the table. The rows left out are the bundle's.
         """
         by_path: dict[str, list[dict[str, Any]]] = {}
         for index, op in enumerate(dropped):
@@ -2757,22 +2842,47 @@ class _Analyst:
             return held if isinstance(held, int) else 0
 
         kept: list[dict[str, Any]] = []
-        outside = versions = 0
-        for ops in by_path.values():
+        versions: list[tuple[str, dict[str, Any]]] = []
+        outside = repeated = 0
+        for path, ops in by_path.items():
             if all(op.get(SAMPLE_TREE_KEY) is False for op in ops):
                 outside += 1
                 left = ops
             else:
-                shown = max(ops, key=size)
-                kept.append(shown)
-                left = [op for op in ops if op is not shown]
-                versions += len(left)
+                files: dict[Any, dict[str, Any]] = {}
+                for op in sorted(ops, key=size, reverse=True):
+                    # A record without a digest is told apart by its size alone.
+                    digest = str(op.get("sha256") or "").lower()
+                    files.setdefault(digest or ("no digest", str(op.get("size"))), op)
+                largest, *others = files.values()
+                kept.append(largest)
+                versions.extend((path, op) for op in others)
+                shown = {id(op) for op in files.values()}
+                left = [op for op in ops if id(op) not in shown]
+                repeated += len(left)
             for op in left:
                 self._leave_row(shapes.FURTHER_FILE_ROWS, *self._dropped_cells(op))
+        lines: list[str] = []
+        if len(versions) <= _VERSIONS_IN_ROWS:
+            further: dict[str, list[dict[str, Any]]] = {}
+            for path, op in versions:
+                further.setdefault(path, []).append(op)
+            kept = [
+                op
+                for first in kept
+                for op in (
+                    first,
+                    *further.get(str(first.get("path") or "").strip().lower(), ()),
+                )
+            ]
+        else:
+            for _path, op in versions:
+                self._leave_row(shapes.FURTHER_FILE_ROWS, *self._dropped_cells(op))
+            lines.extend(["", self._versions_line(versions)])
         said = [
             f"{count} {one if count == 1 else many}"
             for count, one, many in (
-                (versions, "further record of the same file", "further records of the same files"),
+                (repeated, "further record of a file listed", "further records of files listed"),
                 (
                     outside,
                     "file written by a process outside the sample's process tree",
@@ -2781,7 +2891,29 @@ class _Analyst:
             )
             if count
         ]
-        return kept, (["", f"_In the evidence bundle: {' and '.join(said)}._"] if said else [])
+        if said:
+            lines.extend(["", f"_In the evidence bundle: {' and '.join(said)}._"])
+        return kept, lines
+
+    def _versions_line(self, versions: Sequence[tuple[str, dict[str, Any]]]) -> str:
+        """The further versions of files the table lists, each path with their digests."""
+        plain = self.ctx.plain
+        by_path: dict[str, list[str]] = {}
+        for _path, op in versions[:_VERSIONS_NAMED]:
+            digest = str(op.get("sha256") or "").lower()
+            by_path.setdefault(str(op.get("path")), []).append(
+                _code_span(digest) if digest else f"{dropped_size_cell(op)}, no digest recorded"
+            )
+        each = "; ".join(
+            f"{_code_span(_whole(plain(path)))}: {', '.join(held)}"
+            for path, held in by_path.items()
+        )
+        more = len(versions) - _VERSIONS_NAMED
+        return _paragraph_line(
+            f"{len(versions)} further versions of these files, by SHA-256: {each}"
+            + (f"; and {more} more in the evidence bundle" if more > 0 else "")
+            + "."
+        )
 
     # -- 6. command and control --------------------------------------------
 
@@ -3383,7 +3515,8 @@ class _Analyst:
             lines.extend(
                 [
                     f'Why a value is marked "{UNPUBLISHED_STATE}" is in the evidence bundle '
-                    f"({self._in_the_bundle(title)}).",
+                    f"({self._in_the_bundle(title)}; where that section does not hold one, the "
+                    f"appendix “{MOVED_TITLE}” does).",
                     "",
                 ]
             )
@@ -3480,7 +3613,12 @@ class _Analyst:
         printed = sum(1 for rule in rules if self._printed(rule))
         if rules and self.leaves(shapes.RULE_BODIES):
             lines.extend(
-                ["", "The rule bodies are in the evidence bundle. Test a rule before deploying it."]
+                [
+                    "",
+                    "The rules are drafted from templates over this report's own values and "
+                    "reviewed by no analyst; their bodies are in the evidence bundle. Test a rule "
+                    "before deploying it.",
+                ]
             )
         elif printed:
             # Counted where the appendix prints some of the bodies only (T-780).
@@ -3693,17 +3831,29 @@ class _Analyst:
         from malspark.reporting.renderers.markdown import _is_mbc_id
 
         report = self.report
-        published = {row.technique_id for row in report.ttp_mappings}
+        published = {row.technique_id: row.technique_name for row in report.ttp_mappings}
         held: set[str] = set()
         for cell in report.capability_matrix:
-            if not _is_mbc_id(cell.technique_id):
-                stands = cell.technique_id_valid and not cell.not_published
-                (published if stands else held).add(cell.technique_id)
-        held -= published
+            if _is_mbc_id(cell.technique_id):
+                continue
+            if cell.technique_id_valid and not cell.not_published:
+                published.setdefault(cell.technique_id, cell.technique_name)
+            else:
+                held.add(cell.technique_id)
+        held -= published.keys()
         title = "MITRE ATT&CK mapping"
         n, k = len(held), len(published)
+        # A published technique speaks against this verdict: named, never only counted.
+        value = partial(self.ctx.value, pipes=True)
+        names = [
+            f"{value(tid)}{f' ({value(name)})' if name else ''}"
+            for tid, name in sorted(published.items())[:_RULES_NAMED]
+        ]
+        if k > len(names):
+            names.append(f"{k - len(names)} more")
         said = (
-            f"{k} ATT&CK technique{' is' if k == 1 else 's are'} published in this run"
+            f"{k} ATT&CK technique{' is' if k == 1 else 's are'} published in this run "
+            f"({', '.join(names)})"
             if k
             else "No ATT&CK technique is published in this run"
         )
@@ -3831,10 +3981,15 @@ class _Analyst:
         observed = _technique_mark_cell(mapping, self.ctx) if mapping else ""
         if observed:
             said.append(observed)
-        if self.leaves(shapes.TECHNIQUE_NOTES) and said:
-            self._leave_row(shapes.TECHNIQUE_NOTES, technique_id, "; ".join(said))
-            # What limits a row stays with it: that a rule match alone stands behind it.
-            said = said[:1] if rule_only else []
+        if self.leaves(shapes.TECHNIQUE_NOTES) and (said or note):
+            if said:
+                self._leave_row(shapes.TECHNIQUE_NOTES, technique_id, "; ".join(said))
+            # What limits a row stays with it, in a few words.
+            said = [self.ctx.plain(_one_line(rule_only))] if rule_only else []
+            said += [
+                _quote_written(_value_parts(part, self.ctx.plain), pipes=False)
+                for part in limits_of(note, mapping)
+            ]
             self.notes_shortened += self.shortened - shortened
             self.shortened = shortened
         return f" _({'; '.join(said)})_" if said else ""
@@ -3898,10 +4053,14 @@ class _Analyst:
 
     # -- 11. limitations ---------------------------------------------------
 
-    def limitations(self) -> str:
+    def limitations(self, undiscussed_as: str = "", further: Sequence[str] = ()) -> str:
+        """Section 11. ``undiscussed_as`` is what is said of the claims not discussed, where
+        the report prints less than the whole one, and ``further`` its last items."""
         from malspark.reporting.claim_coverage import undiscussed_counted
-        from malspark.reporting.limitation_inventory import undiscussed_sentence
+        from malspark.reporting.limitation_inventory import NOT_DISCUSSED, undiscussed_sentence
 
+        undiscussed_as = undiscussed_as or NOT_DISCUSSED
+        last = [*(_item(line) for line in further), ""] if further else []
         report, ctx = self.report, self.ctx
         said: list[str] = []
         if report.verdict_not_assessed:
@@ -3911,7 +4070,9 @@ class _Analyst:
         if report.degraded_mode:
             said.append(_degraded_sentence(report, ctx))
         if report.limitation_inventory is not None:
-            return self._measured_limitations(report.limitation_inventory, said)
+            return self._measured_limitations(
+                report.limitation_inventory, said, undiscussed_as, last
+            )
         partial = ctx.partial_sentence().strip()
         if partial:
             said.append(partial)
@@ -3931,7 +4092,9 @@ class _Analyst:
             said.append(sent)
         undiscussed = list(getattr(report, "claims_not_discussed", None) or [])
         if undiscussed:
-            said.append(undiscussed_sentence(len(undiscussed), undiscussed_counted(report)))
+            said.append(
+                undiscussed_sentence(len(undiscussed), undiscussed_counted(report), undiscussed_as)
+            )
         composed = self.ta.analyst_limitations if self.ta is not None else None
         if composed is not None:
             # The composer's scoped paragraph, then every sentence of the
@@ -3947,15 +4110,13 @@ class _Analyst:
             if kept:
                 paragraph += " " + _paragraph_line(" ".join(kept))
             lines = [_heading(self._no(11), ANALYST_LIMITATIONS_TITLE), "", paragraph]
-            return "\n".join([*lines, "", _behind("limitations", self.ctx.keep)])
-        if not said:
+            return "\n".join([*lines, "", *last, _behind("limitations", self.ctx.keep)])
+        if not said and not last:
             said.append("The run recorded no limitation.")
-        lines = [
-            _heading(self._no(11), ANALYST_LIMITATIONS_TITLE),
-            "",
-            _paragraph_line(" ".join(said)),
-        ]
-        return "\n".join([*lines, "", _behind("limitations", self.ctx.keep)])
+        lines = [_heading(self._no(11), ANALYST_LIMITATIONS_TITLE), ""]
+        if said:
+            lines.extend([_paragraph_line(" ".join(said)), ""])
+        return "\n".join([*lines, *last, _behind("limitations", self.ctx.keep)])
 
     def _left_the_machine(self) -> str:
         """What left this machine, as the run's disclosure record states it, in the bundle
@@ -3974,10 +4135,17 @@ class _Analyst:
         )
         return said
 
-    def _measured_limitations(self, inventory: LimitationInventory, said: list[str]) -> str:
+    def _measured_limitations(
+        self,
+        inventory: LimitationInventory,
+        said: list[str],
+        undiscussed_as: str,
+        last: Sequence[str],
+    ) -> str:
         """Section 11 of a report that holds the limitations inventory: each row of it that
         states a limit, one line each from the inventory's own templates, then the
-        composer's paragraph and the platform's verdict and degraded-run sentences."""
+        composer's paragraph, the platform's verdict and degraded-run sentences, and
+        ``last``."""
         from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import LIST_LABEL, printed_rows
 
@@ -3994,6 +4162,7 @@ class _Analyst:
             entry=lambda held: ctx.value(held, pipes=True),
             claims_not_discussed=len(undiscussed),
             claims_counted=undiscussed_counted(report),
+            undiscussed_as=undiscussed_as,
         )
         lines = [_heading(self._no(11), ANALYST_LIMITATIONS_TITLE), ""]
         # What left this machine, from the run's own disclosure record: a row of the list,
@@ -4020,11 +4189,11 @@ class _Analyst:
                 paragraph = _LEFT_OUT_WHOLE.format(what="limitations", verb="were")
         if said:
             paragraph = " ".join(p for p in (paragraph, _paragraph_line(" ".join(said))) if p)
-        if not rows and not paragraph:
+        if not rows and not paragraph and not last:
             paragraph = "The run recorded no limitation."
         if paragraph:
             lines.extend([paragraph, ""])
-        return "\n".join([*lines, _behind("limitations", self.ctx.keep)])
+        return "\n".join([*lines, *last, _behind("limitations", self.ctx.keep)])
 
     # -- appendix ----------------------------------------------------------
 
@@ -4251,12 +4420,14 @@ class _Analyst:
         if not printed:
             return []
         lines = ["### Detection rules", ""]
-        lines.append(
-            "_Drafted from templates over this report's own values and not reviewed by an "
-            "analyst. Each body is printed as written, its network values not defanged, so "
-            "it compiles as deployed._"
-        )
-        lines.append("")
+        # The bundle's own section on the rules opens with the same words.
+        if not self.leaves(shapes.RULE_BODIES):
+            lines.append(
+                "_Drafted from templates over this report's own values and not reviewed by an "
+                "analyst. Each body is printed as written, its network values not defanged, so "
+                "it compiles as deployed._"
+            )
+            lines.append("")
         for rule in printed:
             kind = _one_line(rule.kind).upper()
             lines.extend([f"**{kind}** {_code_span(_one_line(rule.name))}", ""])

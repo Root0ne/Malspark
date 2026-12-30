@@ -1,35 +1,73 @@
-"""What looked suspicious in a run and what it is, read from what the run holds.
+"""What looked suspicious in a run, and what the run's own record says of each signal.
 
-Two kinds of signal are explained by the record itself:
+Two kinds of signal have a row in the table of a Benign report:
 
-* a matched rule whose match, or whose technique, a claim in force denies
-  (``rule_match_standing``), by that claim's own words;
+* a matched rule whose match, or whose technique, claims in force doubt or deny
+  (``rule_match_standing``), by one claim's own sentences on it (:func:`excerpt`);
 * a sandbox signature every hit of which the sandbox places outside the sample's process
   tree.
 
 A row stands only on entries: of a rule, the ones its claim cites beyond the rule's own
-answer; of a signature, the ones its table was read from. A match the claims disagree on is
-not explained. What no row explains is counted (:func:`unexplained`), so the count and the
-rows together are every matched rule and every signature of the run.
+answer; of a signature, the ones its table was read from. A row is what an analyst says, not
+a ruling: where the claims do not deny the whole match without a reservation, the row carries
+why (:attr:`Explained.open`), and the limitations name the rule again. A rule an analyst
+holds right, or on which the claims disagree, has no row and is named
+(:func:`rules_beside`); every other matched rule and signature is counted. So what speaks
+against the verdict is named or counted in the report itself.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from malspark.reporting.models import ClaimInForceRow, MalwareReport, RuleStanding
 
-# The most words of a claim a row prints, whole sentences only; a first sentence longer than
-# that is printed whole.
-FINDING_WORDS = 60
+# A claim of at most so many words is printed whole; of a longer one the sentences that speak
+# of the rule, or hold a doubt after them, up to the second number of words.
+WHOLE_WORDS = 60
+EXCERPT_WORDS = 150
 
 _LABEL = re.compile(r"(?P<claim>[^,()]+? claim \d+)(?: \((?P<places>at [^)]*)\))?")
 _DISPUTED = "(disputed)"
 _PLACE = re.compile(r"0x[0-9a-fA-F]+")
+# An address as a sentence writes it, a routine named by its address too.
+_WRITTEN = re.compile(r"(?:0x|(?<=[A-Za-z][._]))([0-9a-fA-F]{4,16})\b")
+_QUOTED_NAME = re.compile(r'"([^"]+)"')
+# Words with which a sentence doubts, turns, or says that something was not looked at. A
+# sentence that holds one is never read as a plain denial.
+_RESERVED = re.compile(
+    r"\b(?:may|might|could|can(?:not|'t)|possibly|perhaps|probably|likely|presumably|apparently|"
+    r"appears?|seems?|suspect(?:ed|s)?|assum\w*|provisional\w*|tentative\w*|doubt\w*|"
+    r"inconclusive|partly|but|however|yet|although|though|still|nevertheless|"
+    r"nonetheless|except|unless|whether|"
+    r"un(?:explained|resolved|confirmed|verified|clear|known|read|proven|certain|identified|"
+    r"determined)|"
+    r"(?:not|never|nor)\s+(?:been\s+|yet\s+|be\s+|fully\s+)*(?:read|checked|decompiled|"
+    r"disassembled|examined|inspected|traced|covered|opened|explained|known|clear|certain|"
+    r"established|confirmed|verified|proven|resolved|determined|shown|seen))\b|\?",
+    re.IGNORECASE,
+)
+
+# How a sentence opens that goes on about what the one before it speaks of.
+_GOES_ON = re.compile(
+    r"\W*(?:it|its|this|that|these|those|they|there|"
+    r"the\s+(?:code|routine|function|match|hit|rule|label|same))\b",
+    re.IGNORECASE,
+)
+
+# Why a row leaves its rule open.
+RESERVED = "a claim on it holds a doubt or a reservation"
+SHORTENED = "its row prints the claim in part"
+TECHNIQUE_ONLY = "its technique is denied, not the match"
+
+
+def denied_in_part(places: int) -> str:
+    """Why a rule stays open whose denials do not name every place it matched at."""
+    return f"denied at some of its {places} places"
 
 
 @dataclass(frozen=True)
@@ -45,128 +83,264 @@ class Explained:
     finding: str = ""
     # The detonation of a signature's hits, ``""`` for a rule.
     detonation: str = ""
+    # Why the rule is not cleared by what the claims say; empty where they deny it whole.
+    open: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
-class Unexplained:
-    """The matched rules no row explains, of one engine."""
+class Excerpt:
+    """The sentences of a claim a row prints."""
+
+    text: str
+    # How many of its sentences the row leaves out, and whether one of them speaks of the
+    # rule or holds a doubt after one that does.
+    left: int = 0
+    shortened: bool = False
+    # Whether a sentence on the rule, or one after it, doubts or takes something back.
+    reserved: bool = False
+
+
+@dataclass(frozen=True)
+class RulesBeside:
+    """The matched rules of one engine that have no row of the table: those named for what
+    stands behind them, and the count of the others."""
 
     engine: str
-    rules: int
-    # Of how many of them no agent opened the code, and on how many the claims disagree.
-    unopened: int
-    disputed: int
+    # Held right by an analyst; each with whether a claim denies its technique.
+    right: tuple[tuple[str, bool], ...] = ()
+    disputed: tuple[str, ...] = ()
+    # Those the report rests on otherwise (``rule_matches_said``), and whether by name only.
+    rested: tuple[str, ...] = ()
+    by_name: bool = False
+    others: int = 0
+    # Whether its rules were read by their answer's shape, which has a table of its own.
+    by_shape: bool = False
+    # Of how many of the others no agent opened the code.
+    unopened: int = 0
+
+
+@dataclass(frozen=True)
+class SignatureLeft:
+    """A signature without a row: its name, its hits' side of the sample's process tree
+    (``None``: not stated) and the highest severity the sandbox gave it."""
+
+    name: str
+    in_tree: bool | None
+    severity: int | None
 
 
 def _claims_of(report: MalwareReport) -> dict[str, ClaimInForceRow]:
     return {f"{row.agent} claim {row.claim_number}": row for row in report.claims_in_force}
 
 
-def _disputed(row: RuleStanding) -> bool:
-    return bool(row.supported_by) or any(
-        said.endswith(_DISPUTED) for said in (row.denied_by, row.technique_denied_by)
+def _denials_disputed(row: RuleStanding) -> bool:
+    return any(said.endswith(_DISPUTED) for said in (row.denied_by, row.technique_denied_by))
+
+
+def _disagreed(row: RuleStanding) -> bool:
+    """Whether one claim denies what another holds of the match."""
+    return _denials_disputed(row) or bool(row.supported_by and row.denied_by)
+
+
+def _addresses(text: str) -> set[int]:
+    return {int(found, 16) for found in _PLACE.findall(text)}
+
+
+def _names_a_place(sentence: str, places: set[int]) -> bool:
+    """Whether ``sentence`` names one of ``places``, as itself or from an image base, which
+    is a multiple of 64 KiB."""
+    return any(
+        value == place or (value > place and (value - place) % 0x10000 == 0)
+        for value in (int(found, 16) for found in _WRITTEN.findall(sentence))
+        for place in places
     )
 
 
-def _window(claim: str, rule: str, places: Iterable[str]) -> str:
-    """The claim whole where it is short, else its sentences from the first that speaks of
-    ``rule`` or of a place of it, up to :data:`FINDING_WORDS` words."""
+def _names_a_technique(sentence: str, techniques: Sequence[str]) -> bool:
+    """Whether ``sentence`` names one of ``techniques``, its parent or a sub-technique of it."""
+    from malspark.analysis.technique_ids import TECHNIQUE_WORD_RE
+
+    return any(
+        named == own or named.startswith(f"{own}.") or own.startswith(f"{named}.")
+        for named in (found.upper() for found in TECHNIQUE_WORD_RE.findall(sentence))
+        for own in techniques
+    )
+
+
+def excerpt(claim: str, row: RuleStanding, places: str = "") -> Excerpt | None:
+    """What ``claim`` says of ``row``'s rule, ``None`` where no sentence of it names the rule,
+    a technique of it or a place of it (``places``: those its label states).
+
+    A short claim whole. Of a longer one every sentence that names one of these, every later
+    one that holds a doubt or turns, and those that go on from one of them; in that order,
+    up to :data:`EXCERPT_WORDS` words. A gap is marked, and what is left out counted.
+    """
     from malspark.reporting.rule_matches_said import names_in, sentences_of
 
-    text = " ".join(claim.split())
-    if len(text.split()) <= FINDING_WORDS:
-        return text
-    said = sentences_of(text)
-    wanted = {place.lower() for place in places}
-    first = next(
-        (
-            at
-            for at, sentence in enumerate(said)
-            if names_in(sentence, [rule])
-            or wanted & {found.lower() for found in _PLACE.findall(sentence)}
-        ),
-        0,
+    said = sentences_of(" ".join(claim.split()))
+    names = [row.rule, *_QUOTED_NAME.findall(row.where)]
+    own = _addresses(f"{row.where} {places}")
+    on = [
+        at
+        for at, sentence in enumerate(said)
+        if names_in(sentence, names)
+        or _names_a_place(sentence, own)
+        or _names_a_technique(sentence, row.techniques)
+    ]
+    if not on:
+        return None
+    turned = [at for at in range(on[0], len(said)) if _RESERVED.search(said[at])]
+    if len(" ".join(said).split()) <= WHOLE_WORDS:
+        reserved = any(_RESERVED.search(sentence) for sentence in said)
+        return Excerpt(" ".join(said), reserved=reserved)
+    after: list[int] = []
+    spoken = {*on, *turned}
+    for at in range(on[0] + 1, len(said)):
+        if at - 1 in spoken and _GOES_ON.match(said[at]):
+            spoken.add(at)
+            after.append(at)
+    shown: set[int] = set()
+    words = 0
+    for at in dict.fromkeys([*on, *turned, *after]):
+        count = len(said[at].split())
+        if shown and words + count > EXCERPT_WORDS:
+            continue
+        shown.add(at)
+        words += count
+    parts: list[str] = []
+    before = -1
+    for at in sorted(shown):
+        parts.extend(["…"] if at != before + 1 else [])
+        parts.append(said[at])
+        before = at
+    parts.extend(["…"] if before != len(said) - 1 else [])
+    return Excerpt(
+        " ".join(parts),
+        len(said) - len(shown),
+        not shown.issuperset([*on, *turned]),
+        bool(turned),
     )
-    out = said[first : first + 1]
-    for sentence in said[first + 1 :]:
-        if len(" ".join([*out, sentence]).split()) > FINDING_WORDS:
-            break
-        out.append(sentence)
-    return " ".join(out)
 
 
-def _rule_candidates(
-    row: RuleStanding, claims: Mapping[str, ClaimInForceRow], indexed: set[str]
-) -> list[Explained]:
-    """What each claim that denies ``row`` says of it, the one that read its code first."""
+# A claim as the report prints it, and how many of its sentences that leaves out.
+Printed = Callable[[str], tuple[str, int]]
+
+
+def _as_written(claim: str) -> tuple[str, int]:
+    return claim, 0
+
+
+def _place_of(row: RuleStanding, part: str) -> str:
+    """Where the match stands that a claim speaks of, ``""`` where nothing states it."""
+    beside = "in another file than the sample" if row.elsewhere else ""
+    if row.elsewhere and not row.places:
+        return f"{beside}, {part}" if part else beside
+    where = f"{part}, of its {row.places} places" if part and row.places > 1 else part or row.where
+    if not where and row.in_data:
+        where = "in data, no code"
+    return f"{where}; also {beside}" if where and beside else where or beside
+
+
+def _rule_signal(
+    row: RuleStanding,
+    claims: Mapping[str, ClaimInForceRow],
+    indexed: set[str],
+    printed: Printed,
+) -> Explained | None:
+    """The row of one rule: of the claims that doubt or deny it, the one that read its code
+    first, and why what all of them say leaves the rule open."""
     from malspark.schemas.evidence import entry_ids_in
 
     own = {entry.lower() for entry in row.entries}
     opened = {entry.lower() for entry in row.opened_in}
-    found: list[tuple[tuple[int, int], Explained]] = []
-    for said in (row.denied_by, row.technique_denied_by):
-        for label in _LABEL.finditer(said):
+    found: list[tuple[tuple[int, int, int], str, Excerpt, tuple[str, ...]]] = []
+    reasons: dict[str, None] = {}
+    whole = False
+    named: set[int] = set()
+    for of_technique, denied in enumerate((row.denied_by, row.technique_denied_by)):
+        for label in _LABEL.finditer(denied):
             claim = claims.get(label.group("claim").strip())
             if claim is None:
                 continue
-            cited = entry_ids_in(f"{claim.claim}\n{claim.evidence_ref}")
-            entries = sorted({entry.lower() for entry in cited} & indexed)
+            entries = tuple(
+                sorted(
+                    {e.lower() for e in entry_ids_in(f"{claim.claim}\n{claim.evidence_ref}")}
+                    & indexed
+                )
+            )
             if not set(entries) - own:
                 continue
             part = label.group("places") or ""
-            place = f"{part}, of its {row.places} places" if part else row.where
-            if not place and row.in_data:
-                place = "in data, no code"
-            found.append(
-                (
-                    (0 if opened & set(entries) else 1, 1 if part else 0),
-                    Explained(
-                        names=(row.rule,),
-                        entries=tuple(entries),
-                        engine=row.tool,
-                        techniques=tuple(row.techniques),
-                        place=place,
-                        finding=_window(claim.claim, row.rule, _PLACE.findall(row.where)),
-                    ),
-                )
-            )
-    return [explained for _rank, explained in sorted(found, key=lambda one: one[0])]
+            text, dropped = printed(claim.claim)
+            said = excerpt(text, row, part)
+            if said is None:
+                continue
+            if dropped:
+                # What the report does not print may be the doubt.
+                stored = excerpt(claim.claim, row, part)
+                doubts = said.reserved or (stored is not None and stored.reserved)
+                said = Excerpt(said.text, said.left + dropped, True, doubts)
+            if said.reserved:
+                reasons[RESERVED] = None
+            if not of_technique:
+                whole = whole or not part
+                named |= _addresses(part)
+            rank = (0 if opened & set(entries) else 1, of_technique, 1 if part else 0)
+            found.append((rank, part, said, entries))
+    if not found:
+        return None
+    _rank, part, said, entries = min(found, key=lambda one: one[0])
+    if said.shortened:
+        reasons[SHORTENED] = None
+    if not whole and not named:
+        reasons[TECHNIQUE_ONLY] = None
+    elif not whole and len(named) < row.places:
+        reasons[denied_in_part(row.places)] = None
+    finding = said.text
+    if said.left:
+        finding += f" ({said.left} sentence{'' if said.left == 1 else 's'} left out)"
+    return Explained(
+        names=(row.rule,),
+        entries=entries,
+        engine=row.tool,
+        techniques=tuple(row.techniques),
+        place=_place_of(row, part),
+        finding=finding,
+        open=tuple(reasons),
+    )
 
 
-def rule_signals(report: MalwareReport) -> list[list[Explained]]:
-    """Each matched rule the claims in force explain, with what each claim says of it."""
+def rule_signals(report: MalwareReport, printed: Printed = _as_written) -> list[Explained]:
+    """Each matched rule the claims in force doubt or deny and none holds right, by what one
+    of them says of it; ``printed`` gives a claim as the report prints it."""
     claims = _claims_of(report)
     indexed = {entry.id.lower() for entry in report.evidence_index}
     out = []
     for row in report.rule_standings:
-        if (row.denied_by or row.technique_denied_by) and not _disputed(row):
-            candidates = _rule_candidates(row, claims, indexed)
-            if candidates:
-                out.append(candidates)
+        denied = row.denied_by or row.technique_denied_by
+        if denied and not row.supported_by and not _denials_disputed(row):
+            signal = _rule_signal(row, claims, indexed, printed)
+            if signal is not None:
+                out.append(signal)
     return out
 
 
-def _signatures_by_side(report: MalwareReport) -> list[tuple[Any, bool | None, tuple[str, ...]]]:
-    """Each signature the report prints, the side its hits state together and the detonations
-    they were in."""
-    from malspark.reporting.dedupe import (
-        printed_signatures,
-        side_of_hits,
-        signature_identity_without_processes,
-    )
+def _signatures(report: MalwareReport) -> dict[str, tuple[bool | None, int | None, set[str]]]:
+    """Per name of a signature the side all its hits state together, the highest severity
+    among them and the detonations they were in: a table names a signature by its name."""
+    from malspark.reporting.dedupe import side_of_hits
     from malspark.reporting.ledger_projection import FIRST_DETONATION, marks_of
 
     dynamic = report.dynamic
-    signatures = list(dynamic.sandbox_signatures) if dynamic is not None else []
-    hits: dict[tuple[Any, ...], list[Any]] = {}
-    for signature in signatures:
-        hits.setdefault(signature_identity_without_processes(signature), []).append(signature)
-    out = []
-    for signature in printed_signatures(signatures):
-        of_it = hits[signature_identity_without_processes(signature)]
-        names = {mark.detonation for hit in of_it for mark in marks_of(hit)}
-        names |= {FIRST_DETONATION for hit in of_it if not marks_of(hit)}
-        out.append((signature, side_of_hits(of_it), tuple(sorted(names))))
+    hits: dict[str, list[Any]] = {}
+    for signature in dynamic.sandbox_signatures if dynamic is not None else ():
+        hits.setdefault(signature.name, []).append(signature)
+    out = {}
+    for name, of_it in hits.items():
+        seen = {mark.detonation for hit in of_it for mark in marks_of(hit)}
+        seen |= {FIRST_DETONATION for hit in of_it if not marks_of(hit)}
+        given = [hit.severity for hit in of_it if hit.severity is not None]
+        out[name] = (side_of_hits(of_it), max(given, default=None), seen)
     return out
 
 
@@ -177,11 +351,11 @@ def signature_signals(report: MalwareReport) -> list[Explained]:
     from malspark.reporting.ledger_projection import FIRST_DETONATION
 
     kind = "sandbox_signatures"
-    outside: dict[str, dict[str, None]] = {}
-    for signature, side, detonations in _signatures_by_side(report):
+    outside: dict[str, list[str]] = {}
+    for signature, (side, _severity, detonations) in _signatures(report).items():
         if side is False:
             for name in detonations:
-                outside.setdefault(name, {})[signature.name] = None
+                outside.setdefault(name, []).append(signature)
     out = []
     for name, names in sorted(outside.items()):
         entries = (
@@ -194,40 +368,75 @@ def signature_signals(report: MalwareReport) -> list[Explained]:
     return out
 
 
-def signatures_left(report: MalwareReport, explained: Sequence[Explained]) -> list[str]:
-    """The names of the signatures no row of ``explained`` holds, each once."""
+def signatures_left(report: MalwareReport, explained: Iterable[Explained]) -> list[SignatureLeft]:
+    """The signatures no row of ``explained`` holds, each once: those of the sample's process
+    tree first, then those of no stated side, the more severe before the less."""
     held = {(row.detonation, name) for row in explained if row.detonation for name in row.names}
-    return list(
-        dict.fromkeys(
-            signature.name
-            for signature, _side, detonations in _signatures_by_side(report)
-            if any((detonation, signature.name) not in held for detonation in detonations)
-        )
-    )
+    left = [
+        SignatureLeft(name, side, severity)
+        for name, (side, severity, detonations) in _signatures(report).items()
+        if any((detonation, name) not in held for detonation in detonations)
+    ]
+    order = {True: 0, None: 1, False: 2}
+    return sorted(left, key=lambda s: (order[s.in_tree], -(s.severity or 0)))
 
 
-def unexplained(report: MalwareReport, explained: Iterable[tuple[str, str]]) -> list[Unexplained]:
-    """The matched rules not among ``explained`` (engine and rule), counted for each engine."""
+def rules_beside(
+    report: MalwareReport, explained: Iterable[tuple[str, str]] = ()
+) -> list[RulesBeside]:
+    """The matched rules not among ``explained`` (engine and rule), for each engine."""
     from malspark.reporting.rule_matches_said import engine_matches
 
     told = set(explained)
-    standing: dict[str, dict[str, RuleStanding]] = {}
+    standing: dict[str, list[RuleStanding]] = {}
     for row in report.rule_standings:
-        standing.setdefault(row.tool, {})[row.rule] = row
-    out = []
+        standing.setdefault(row.tool, []).append(row)
+    matched: dict[str, tuple[int, tuple[str, ...], bool]] = {}
+    shaped: set[str] = set()
     for engine in engine_matches(report):
-        rows = standing.get(engine.engine, {})
-        named = {rule for rule in rows if (engine.engine, rule) in told}
-        left = len(engine.named) + engine.others - len(named)
-        if left <= 0:
-            continue
-        rest = [row for rule, row in rows.items() if rule not in named]
-        out.append(
-            Unexplained(
-                engine.engine,
-                left,
-                sum(1 for r in rest if r.places and not (r.opened or r.not_known)),
-                sum(1 for r in rest if (r.denied_by or r.technique_denied_by) and _disputed(r)),
+        count, rested, by_name = matched.get(engine.engine, (0, (), False))
+        matched[engine.engine] = (
+            count + len(engine.named) + engine.others,
+            (*rested, *engine.named),
+            by_name or engine.by_name,
+        )
+    # An engine no table of its own kind holds: its rules are known by their standings.
+    for tool, rows in standing.items():
+        if tool not in matched:
+            matched[tool] = (len(rows), (), False)
+            shaped.add(tool)
+    out = []
+    for name, (count, rested, by_name) in matched.items():
+        rows = standing.get(name, [])
+        disputed = tuple(dict.fromkeys(row.rule for row in rows if _disagreed(row)))
+        right = tuple(
+            dict.fromkeys(
+                (row.rule, bool(row.technique_denied_by))
+                for row in rows
+                if row.supported_by and row.rule not in disputed
             )
         )
+        named = {*disputed, *(rule for rule, _denied in right)}
+        rest = tuple(rule for rule in dict.fromkeys(rested) if rule not in named)
+        named.update(rest, (row.rule for row in rows if (name, row.rule) in told))
+        others = [row for row in rows if row.rule not in named]
+        beside = RulesBeside(
+            name,
+            right,
+            disputed,
+            rest,
+            by_name,
+            max(0, count - len(named)),
+            name in shaped,
+            sum(1 for row in others if row.places and not (row.opened or row.not_known)),
+        )
+        if right or disputed or rest or beside.others:
+            out.append(beside)
     return out
+
+
+def questioned(report: MalwareReport) -> tuple[int, int]:
+    """How many matched rules an analyst holds right, and on how many the claims disagree."""
+    disputed = sum(1 for row in report.rule_standings if _disagreed(row))
+    held = sum(1 for row in report.rule_standings if row.supported_by and not _disagreed(row))
+    return held, disputed

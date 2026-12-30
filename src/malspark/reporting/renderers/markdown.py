@@ -426,11 +426,16 @@ class MarkdownRenderer:
     # Section order is kept in one place; each ``_section_*`` call returns
     # a block with one heading and its subsections, or "" when it has nothing.
 
-    def __init__(self, *, failed_marker: str = "", layout: str = FULL) -> None:
+    def __init__(
+        self, *, failed_marker: str = "", layout: str = FULL, flow_drawn: bool = False
+    ) -> None:
         # The word a failed section's stub carries (:meth:`_safe_section`);
         # empty for the Markdown export, which prints the stub as it always did.
         self._failed_marker = failed_marker
         self._layout = checked(layout)
+        # Whether the caller draws the execution flow a bundle holds for its analyst report,
+        # so that its source is not printed too.
+        self.flow_drawn = flow_drawn
         # The sections the closing pass wrote by the strict rule (:meth:`_inert`).
         self.strict_sections = 0
 

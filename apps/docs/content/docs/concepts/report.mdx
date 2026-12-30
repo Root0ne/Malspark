@@ -38,15 +38,20 @@ Suspicious verdict, and a run without one, print every section above.
 | Verdict | What the report leaves to the bundle |
 | :-- | :-- |
 | Benign | The context of section 2, the flow diagram, sections 5, 6 and 8, the hunting guidance, the analysts' statements, the ATT&CK table but for one line with its counts, and each recommendation that cites no entry of the run. The remaining sections are numbered without a gap. |
-| Malware | The bodies of the drafted rules, how each ATT&CK technique was decided and which sandbox signatures tag it, why each value is not exported (the value keeps its mark), dropped files that only processes outside the sample's tree wrote, further records of one file path, and a command-line option the command table already states. |
+| Malware | The bodies of the drafted rules, how each ATT&CK technique was decided and which sandbox signatures tag it (what limits a technique, such as a quote of the judge that was not found in its entry, stays in its row), why each value is not exported (the value keeps its mark), dropped files that only processes outside the sample's tree wrote, further records of one file (another digest at the same path is another file and stays), and a command-line option the command table already states. |
 
 A Benign report has one section the others do not: "What looked suspicious and what it
 is". Each row names a signal, where it stands, what the analysts found it to be and the
-entry that shows it: a matched rule a claim in force denies, or whose technique one
-denies, and the sandbox signatures raised only by processes outside the sample's tree. A
-signal nobody explained has no row; the limitations section counts the matched rules
-and names the sandbox signatures that are left so. With no row the section is not
-printed.
+entry that shows it: a matched rule a claim in force doubts or denies, or whose technique
+one denies, in that claim's own sentences on the rule, and the sandbox signatures raised
+only by processes outside the sample's tree. With no row the section is not printed.
+
+What speaks against the verdict stays in the report. The limitations name each matched
+rule an analyst holds right, each the claims disagree on, and each whose row holds a
+doubt, a denial at some of its places only or a denial of its technique alone; they count
+the other rules, and name the remaining sandbox signatures, those raised in the sample's
+process tree first. The assessment in section 1 says when an analyst holds a rule right
+or the claims disagree on one, and the ATT&CK line names each published technique.
 
 ## An excerpt
 

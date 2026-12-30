@@ -9,13 +9,15 @@ What is held here, over one report that has something in every part:
 * a Suspicious report and one without a verdict print every part;
 * whatever the verdict, the report and its bundle hold every sentence and row the whole
   report prints, and the agreement round and the ATT&CK route read the same words;
-* a signal has a row only on an entry of the run, and the others are counted.
+* a signal has a row only on an entry of the run, and what no row clears, whatever speaks
+  against a Benign verdict, is named or counted in the report itself.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -25,6 +27,7 @@ from malspark.reporting.models import (
     C2Channel,
     CapabilityCell,
     ClaimInForceRow,
+    ClaimNotDiscussed,
     CliFlag,
     CommandRow,
     ConfigItem,
@@ -38,9 +41,11 @@ from malspark.reporting.models import (
     HostIdentifier,
     KeyFinding,
     MalwareReport,
+    ObservedIn,
     RuleStanding,
     SampleIdentity,
     SandboxSignature,
+    TaggingSignature,
     TechnicalAnalysis,
     TechnicalSubsection,
 )
@@ -49,7 +54,8 @@ from malspark.reporting.renderers.analyst import printed_procedures, verbatim_te
 from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, BUNDLE_HTML
 from malspark.reporting.renderers.moved_parts import MOVED_TITLE, not_held
-from malspark.reporting.signals_explained import FINDING_WORDS, rule_signals
+from malspark.reporting.signals_explained import EXCERPT_WORDS, excerpt, rule_signals
+from malspark.reporting.technique_limits import ONLY_OUTSIDE, limits_of
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
 from tests.linear_cost import assert_scales
 
@@ -65,6 +71,7 @@ _FILES = [
     for path, size, digest, side in (
         ("C:\\out\\note.txt", 10, "1", {SAMPLE_TREE_KEY: True}),
         ("C:\\out\\note.txt", 30, "2", {SAMPLE_TREE_KEY: True}),
+        ("C:\\out\\note.txt", 31, "2", {SAMPLE_TREE_KEY: True}),
         ("C:\\out\\others.log", 20, "3", {SAMPLE_TREE_KEY: False}),
         ("C:\\out\\unsaid.log", 20, "4", {}),
     )
@@ -152,6 +159,7 @@ def _report(verdict: str = "Malware", **given: Any) -> MalwareReport:
 def _with_signals(*claims: tuple[str, str], verdict: str = "Benign", **row: Any) -> MalwareReport:
     """``_report`` with one matched rule and the claims (words, entries) in force about it."""
     standing = {
+        "places": 1,
         "opened": 1,
         "opened_in": ["ev_0003"],
         "techniques": ["T1059.003"],
@@ -177,7 +185,6 @@ def _with_signals(*claims: tuple[str, str], verdict: str = "Benign", **row: Any)
                 tool="Matcher",
                 rule="open remote shell",
                 entries=["ev_0004"],
-                places=1,
                 **standing,
             ),
             RuleStanding(
@@ -193,6 +200,10 @@ def _with_signals(*claims: tuple[str, str], verdict: str = "Benign", **row: Any)
             for n, (text, ref) in enumerate(claims, 1)
         ],
     )
+
+
+def _undiscussed() -> ClaimNotDiscussed:
+    return ClaimNotDiscussed(agent="static", claim_number=1, claim="It opens a pipe.")
 
 
 def _analyst(report: MalwareReport) -> str:
@@ -270,6 +281,10 @@ def test_no_other_verdict_prints_the_table_of_signals(verdict: str) -> None:
 # -- the signals ---------------------------------------------------------------
 
 
+def _limits(report: MalwareReport) -> str:
+    return _analyst(report).split("Limitations\n", 1)[1].split("\n## ", 1)[0]
+
+
 def _signals(report: MalwareReport) -> str:
     text = _analyst(report)
     title = "What looked suspicious and what it is"
@@ -283,6 +298,9 @@ def test_a_denied_match_has_a_row_with_its_place_finding_and_entry() -> None:
         if "open remote shell" in line
     )
     assert row.startswith("| Matcher rule `open remote shell` (T1059.003) | at 0x4010 |")
+    assert "| Signal | Place | What is said of it | Evidence |" in _signals(
+        _with_signals((DENIAL, "ev_0003"))
+    )
     assert "is a lookup of message names" in row
     assert re.search(r"\[\[\d+\]\]", row)
 
@@ -306,13 +324,20 @@ def test_a_signal_without_an_entry_has_no_row_and_is_counted(
     report = _with_signals(claim, **row)
     assert _signals(report) == ""
     assert "What looked suspicious" not in _analyst(report)
-    limits = _analyst(report).split("Limitations\n", 1)[1]
-    assert "Matched rules this report does not explain: 2 of Matcher" in limits
+    limits = _limits(report)
+    if row.get("supported_by"):
+        assert "Matched rules on which the claims disagree: `open remote shell`." in limits
+        assert "Further matched rules, counted and not named here: 1 of Matcher" in limits
+    elif row.get("denied_by"):
+        assert "Matched rules on which the claims disagree: `open remote shell`." in limits
+    else:
+        assert "Matched rules, counted and not named here: 2 of Matcher" in limits
 
 
-def test_the_limitations_count_only_what_no_row_explains() -> None:
-    limits = _analyst(_with_signals((DENIAL, "ev_0003"))).split("Limitations\n", 1)[1]
-    assert "Matched rules this report does not explain: 1 of Matcher" in limits
+def test_the_limitations_count_only_what_has_no_row() -> None:
+    limits = _limits(_with_signals((DENIAL, "ev_0003")))
+    assert "atched rules without a row in §5: 1 of Matcher" in limits
+    assert "does not explain" not in limits and "stay open" not in limits
 
 
 def test_a_long_claim_is_cut_at_a_sentence_that_speaks_of_the_rule() -> None:
@@ -320,8 +345,8 @@ def test_a_long_claim_is_cut_at_a_sentence_that_speaks_of_the_rule() -> None:
     said = _signals(_with_signals((f"{long} {DENIAL} {long}", "ev_0003")))
     row = next(line for line in said.splitlines() if "open remote shell" in line)
     finding = row.split(" | ")[2]
-    assert finding.startswith("The matcher's") and "Item 0" in finding
-    assert len(finding.split()) <= FINDING_WORDS
+    assert finding.startswith("… The matcher's") and "Item 0" not in finding
+    assert finding.endswith("… (40 sentences left out)")
 
 
 @pytest.mark.parametrize(("sides", "explained"), [((False, False), True), ((False, True), False)])
@@ -348,8 +373,164 @@ def test_a_signature_is_explained_where_every_hit_is_outside_the_tree(
         ],
     )
     assert ("`Writes to another process`" in _signals(report)) is explained
-    limits = _analyst(report).split("Limitations\n", 1)[1]
-    assert ("`Writes to another process`" in limits) is not explained
+    assert ("Raised by processes outside" in _signals(report)) is explained
+    assert ("`Writes to another process`" in _limits(report)) is not explained
+
+
+def test_a_match_an_analyst_holds_right_is_named_under_benign() -> None:
+    said = "The match is right: the code starts cmd.exe with a socket."
+    held = _with_signals((said, "ev_0003"), denied_by="", supported_by=["static claim 1"])
+    assert "Matched rules an analyst holds right: `open remote shell`." in _limits(held)
+    assert "1 of Matcher" in _limits(held)
+    first = _analyst(held).split("## 2.", 1)[0]
+    assert "An analyst holds 1 matched rule right: see §" in first
+    disputed = _with_signals((DENIAL, "ev_0003"), denied_by="static claim 1 (disputed)")
+    assert "The claims disagree on 1 matched rule: see §" in _analyst(disputed)
+    assert "matched rule" not in _analyst(_with_signals((DENIAL, "ev_0003"))).split("## 2.")[0]
+
+
+def test_a_rule_of_an_undeclared_tool_is_counted_under_benign() -> None:
+    report = _with_signals((DENIAL, "ev_0003"))
+    report.rule_standings.append(
+        RuleStanding(table="rules_by_shape", tool="newcomer", rule="odd thing", entries=["ev_0005"])
+    )
+    assert "1 of Matcher (of 1 no agent opened the code), 1 of newcomer" in _limits(report)
+
+
+def test_a_cut_claim_keeps_the_sentence_that_takes_its_denial_back() -> None:
+    filler = " ".join(f"Item {n} says something else at length." for n in range(12))
+    back = "However the routine also starts cmd.exe with a socket, which was not explained."
+    report = _with_signals((f"{DENIAL} {filler} {back}", "ev_0003"))
+    row = next(line for line in _signals(report).splitlines() if "open remote shell" in line)
+    assert "lookup of message names" in row and back in row
+    assert " … However" in row and "(12 sentences left out)" in row
+    assert "stay open beside their row in §5: `open remote shell`" in _limits(report)
+
+
+def test_a_claim_past_the_bound_says_that_it_is_cut() -> None:
+    each = " ".join(["The `open remote shell` hit is no shell, as its table of names shows."] * 40)
+    row = _with_signals((each, "ev_0003")).rule_standings[0]
+    said = excerpt(each, row)
+    assert said is not None and said.shortened and said.left > 0
+    assert len(said.text.split()) <= EXCERPT_WORDS + 1
+    assert "its row prints the claim in part" in _limits(_with_signals((each, "ev_0003")))
+
+
+@pytest.mark.parametrize(
+    ("claim", "has_row"),
+    [
+        ("T1059.003 does not follow from the code read.", True),
+        ("Nothing at FUN_140004010 runs a command.", True),
+        ("The archive format is an old one.", False),
+    ],
+)
+def test_a_row_stands_on_a_sentence_that_speaks_of_its_rule(claim: str, has_row: bool) -> None:
+    report = _with_signals((claim, "ev_0003"))
+    assert (claim in _signals(report)) is has_row
+    assert ("2 of Matcher" in _limits(report)) is not has_row
+
+
+@pytest.mark.parametrize(
+    ("claim", "row", "why"),
+    [
+        (
+            "The `open remote shell` hit may be a false positive; the code was not read far.",
+            {},
+            "a claim on it holds a doubt or a reservation",
+        ),
+        (
+            DENIAL,
+            {"denied_by": "static claim 1 (at 0x4010)", "places": 5},
+            "denied at some of its 5 places",
+        ),
+        (
+            DENIAL,
+            {"denied_by": "", "technique_denied_by": "static claim 1"},
+            "its technique is denied, not the match",
+        ),
+    ],
+)
+def test_a_match_not_denied_whole_stays_open_beside_its_row(
+    claim: str, row: dict[str, Any], why: str
+) -> None:
+    report = _with_signals((claim, "ev_0003"), **row)
+    assert "`open remote shell`" in _signals(report)
+    assert f"stay open beside their row in §5: `open remote shell` ({why})" in _limits(report)
+
+
+def test_a_match_in_another_file_is_not_placed_in_the_sample() -> None:
+    report = _with_signals((DENIAL, "ev_0003"), places=0, where="", elsewhere=["ev_0004"], opened=0)
+    assert "| in another file than the sample |" in _signals(report)
+
+
+def _signatures(*rows: tuple[str, int | None, bool | None]) -> MalwareReport:
+    return _report(
+        "Benign",
+        dynamic=DynamicBehavior(
+            sandbox_signatures=[
+                SandboxSignature(name=name, severity=severity, sample_process_tree=side)
+                for name, severity, side in rows
+            ]
+        ),
+    )
+
+
+def test_the_signatures_of_the_sample_s_own_tree_are_named_first() -> None:
+    generic = [(f"Generic {n}", None, None) for n in range(10)]
+    limits = _limits(_signatures(*generic, ("Injects into another process", 10, True)))
+    assert "raised in the sample's process tree: `Injects into another process`;" in limits
+    assert "with no process tree stated: `Generic 0`" in limits and "and 3 more" in limits
+
+
+def test_a_signature_of_two_sides_is_never_said_to_be_of_others_alone() -> None:
+    rows = [("Injects", 3, False), ("Injects", 8, True)]
+    assert "raised in the sample's process tree: `Injects`" in _limits(_signatures(*rows))
+
+
+def test_a_published_technique_is_named_under_benign() -> None:
+    said = _analyst(_report("Benign")).split("MITRE ATT&CK mapping\n", 1)[1].split("\n## ", 1)[0]
+    assert "(T1140 (Deobfuscate/Decode Files or Information))" in said
+
+
+def test_the_words_of_the_writer_stand_beside_a_count_the_report_words_anew() -> None:
+    words = "The routine at 0x10 is not discussed in this report because it was not read."
+    report = _report("Benign", claims_not_discussed=[_undiscussed()])
+    analysis = report.technical_analysis
+    assert analysis is not None
+    analysis.analyst_limitations = TechnicalSubsection(title="Limitations", body=words)
+    limits = _limits(report)
+    assert words in limits
+    assert "1 analyst claim in force is discussed neither in this report nor" in limits
+
+
+@pytest.mark.parametrize("supported", [[], ["code claim 2"]])
+@pytest.mark.parametrize("disputed", ["", " (disputed)"])
+@pytest.mark.parametrize("part", ["", " (at 0x4010)"])
+@pytest.mark.parametrize("doubt", ["", " But who calls it is not known."])
+@pytest.mark.parametrize("denied", ["denied_by", "technique_denied_by", ""])
+def test_whatever_speaks_against_benign_is_said_in_the_report_itself(
+    supported: list[str], disputed: str, part: str, doubt: str, denied: str
+) -> None:
+    given: dict[str, Any] = {"denied_by": "", "supported_by": supported, "places": 3}
+    if denied:
+        given[denied] = f"static claim 1{part}{disputed}"
+    report = _with_signals((f"{DENIAL}{doubt}", "ev_0003"), **given)
+    report.dynamic = DynamicBehavior(
+        sandbox_signatures=[
+            SandboxSignature(name="Injects", severity=10, sample_process_tree=True),
+            *(SandboxSignature(name=f"Generic {n}") for n in range(12)),
+        ]
+    )
+    text, limits = _analyst(report), _limits(report)
+    assert "`Injects`" in limits and "T1140" in text
+    against = bool(supported or (denied and (disputed or part or doubt)))
+    if denied == "technique_denied_by":
+        against = True
+    assert ("`open remote shell`" in limits) is against
+    if not against:
+        assert "`open remote shell`" in _signals(report) or "2 of Matcher" in limits
+    if supported or (denied and disputed):
+        assert "matched rule" in text.split("## 2.", 1)[0]
 
 
 # -- a Malware report ------------------------------------------------------------
@@ -368,7 +549,7 @@ def test_a_malware_report_keeps_its_sections_and_leaves_the_record() -> None:
         "11. Limitations",
     ]
     assert "`drafted_one`" in text and "unique body text" not in text
-    assert "The rule bodies are in the evidence bundle" in text and BODY in bundle
+    assert "their bodies are in the evidence bundle" in text and BODY in bundle
     assert "| T1140 |" in text and "carried forward" not in text
     assert "How the run decided a technique" in text and "carried forward" in bundle
 
@@ -377,11 +558,86 @@ def test_a_file_only_others_wrote_and_a_further_record_are_counted() -> None:
     report = _report()
     text, bundle = _analyst(report), _bundle(report)
     assert "others.log" not in text and "others.log" in bundle
-    assert text.count("note.txt") == 1 and "2" * 64 in text and "1" * 64 not in text
-    assert "1" * 64 in bundle
+    # Another digest is another file, and stays; the same one again is a record of it.
+    assert text.count("note.txt") == 2 and "2" * 64 in text and "1" * 64 in text
     # The record does not say who wrote it: it stays.
     assert "unsaid.log" in text
-    assert "1 further record of the same file and 1 file written by a process outside" in text
+    assert "1 further record of a file listed and 1 file written by a process outside" in text
+
+
+def test_many_versions_of_a_file_are_named_by_their_digests_in_one_line() -> None:
+    files = [
+        {
+            "operation": "write",
+            "path": "C:\\out\\note.txt",
+            "size": 100 - n,
+            "sha256": f"{n:064x}",
+            SAMPLE_TREE_KEY: True,
+        }
+        for n in range(1, 13)
+    ]
+    text = _analyst(_report(dynamic=DynamicBehavior(file_operations=files)))
+    assert all(f"{n:064x}" in text for n in range(1, 13))
+    assert "11 further versions of these files, by SHA-256: `C:\\out\\note.txt`" in text
+    assert text.count("note.txt") == 2
+
+
+@pytest.mark.parametrize(
+    ("note", "kept"),
+    [
+        (
+            "carried forward: the further turn neither wrote it again nor withdrew it; "
+            "kept by the judge when asked (It decodes; at run time); the judge names a row of "
+            "ev_0002, which was not found there as quoted",
+            "the judge's quote was not found in ev_0002",
+        ),
+        (
+            "kept with doubt: no entry shows the routine is ever called",
+            "kept with doubt: no entry shows the routine is ever called",
+        ),
+        (
+            "carried forward: the round-2 revision neither wrote it again nor withdrew it; "
+            "objection L2 (round 2) names a claim it rests on",
+            "objection L2 (round 2) names a claim it rests on",
+        ),
+        ("kept by the judge when asked (It decodes.); the judge names a row of ev_0002", ""),
+    ],
+)
+def test_what_limits_a_published_technique_stays_in_its_row(note: str, kept: str) -> None:
+    report = _report()
+    report.capability_matrix[0].note = note
+    row = next(line for line in _analyst(report).splitlines() if "| T1140 |" in line)
+    assert (f"_({kept})_" in row) if kept else ("_(" not in row)
+
+
+@pytest.mark.parametrize(("sides", "said"), [((False, False), True), ((False, None), False)])
+def test_a_technique_only_others_raised_says_so_in_its_row(
+    sides: tuple[bool | None, ...], said: bool
+) -> None:
+    mark = ObservedIn(
+        detonation="d2",
+        launched_with="-x",
+        signatures=[
+            TaggingSignature(name=f"S{n}", technique_id="T1140", sample_process_tree=side)
+            for n, side in enumerate(sides)
+        ],
+    )
+    assert (limits_of("", SimpleNamespace(observed_in=[mark])) == [ONLY_OUTSIDE]) is said
+
+
+def test_the_bundle_prints_no_introduction_to_rules_it_holds_above() -> None:
+    bundle = _bundle(_report())
+    assert "Drafted from templates over this report's own values" not in bundle
+    assert "drafted from templates over this report's own values and reviewed by no" in _analyst(
+        _report()
+    )
+
+
+def test_the_flow_s_source_is_printed_where_no_figure_draws_it() -> None:
+    page = HtmlRenderer(layout=BUNDLE)
+    report = _report("Benign")
+    assert "language-mermaid" in page.render(report, embed_figures=False)
+    assert "language-mermaid" not in page.render(report)
 
 
 def test_an_option_the_command_table_states_is_printed_once() -> None:
@@ -408,7 +664,7 @@ _PARTED = re.compile(r"\| | \|| _?\(|\)_? ")
 # What the report says of its own layout, which another shape says in its own words.
 _OF_THE_LAYOUT = re.compile(
     r"In the evidence bundle: \[|See §\d+ for what|are in the appendix|the evidence bundle prints"
-    r"|are not discussed in this report"
+    r"|are not discussed in this report|The run recorded no limitation"
 )
 
 
@@ -487,6 +743,11 @@ def _denied(size: int) -> MalwareReport:
         EvidenceIndexRow(id=f"ev_{n:04d}", agent="static", tool="tool") for n in range(1, size + 1)
     ]
     return report
+
+
+def test_a_long_claim_is_read_in_linear_time() -> None:
+    row = _with_signals((DENIAL, "ev_0003")).rule_standings[0]
+    assert_scales(lambda n: f"{DENIAL} It is but at 0x4010. " * n, 300, lambda t: excerpt(t, row))
 
 
 def test_the_signals_are_read_in_linear_time() -> None:
