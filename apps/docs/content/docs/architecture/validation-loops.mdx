@@ -556,23 +556,31 @@ Two producers use it:
   something open or says where a finding ends (`statement.kept`); it stays then
   whatever its writer's answers were worth. A corrected sentence states no number,
   in digits or as a word, and no name, host or path that neither the first one nor
-  its entry holds, each compared whole. A cut takes words out and changes none: a
-  number goes with its unit, a denied clause goes whole or stays whole, and a word
+  its entry holds, each compared whole; an amount like "several" or "dozens" needs
+  the same word or a number that bears it out. A cut takes words out and changes none:
+  a number goes with its unit, a denied clause goes whole or stays whole, and a word
   that doubts or bounds ("possibly", "fails to", "only") goes with all it is said
-  of. Neither may bring a list, a heading, a table or a tag into the text, and both
+  of. What goes is a whole item of a list or a whole clause that "and", "as well as"
+  or ";" joins to the rest, a conclusion drawn from it or a bracket with a value
+  (`reporting.statement_cuts`); a part that says when, where, under what condition or
+  but for what the rest holds does not go. Neither may bring a list, a heading, a
+  table, a tag, a link or an image into the text, and both
   pass the checks of a section's text (`statement.changed`). An answer that breaks a
   rule is asked for once more with the reason; with `core.validation.feedback` on
   `record_only` it is not, and its statement stands. The second request about a
   statement of fact says that it is the last and that the statement is left out
   otherwise. Left out is what the writer withdraws, and a statement of fact it
-  answered twice with nothing that holds (`statement.left_out`).
+  answered twice with nothing that holds (`statement.left_out`). Where a whole part of
+  such a sentence speaks of the verdict or the analysis alone, that part stays
+  (`statement.changed`).
 
   Never asked about nor left out, only recorded: the family, the category and
   the reasons the judge kept a technique for (`statement.not_settled`); the
   limitations; and a sentence anywhere that speaks only of the verdict, the
   severity, the family, the category or the confidence, of the report itself, of
   how the analysis ran and how far it reached, or that advises the reader
-  (`statement.kept`). A fact beside such words is asked about like any other
+  (`statement.kept`). Such a sentence is one of a few set forms, or every word of
+  content in it is from a closed list of words for those things. A fact beside such words is asked about like any other
   (`reporting.statement_nature`). A cell its row cannot stand without may be
   corrected and is never left out. The recommendations are not asked about. A statement no usable answer came for stands as written, and
   a request answered for fewer than half of its statements counts as not

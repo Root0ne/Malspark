@@ -38,11 +38,14 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.section_agreement import LEFT_OUT_CODES
+from malspark.reporting.statement_cuts import cut_wrongly, cuts_of
+from malspark.reporting.statement_nature import judged_words, of_the_report, stands_by_nature
 from malspark.reporting.statement_reading import Reader
 from malspark.reporting.statement_round import StatementRound, check_statements
 from malspark.reporting.statement_values import not_held
 from malspark.reporting.statements import statements_of
 from malspark.schemas.evidence import LedgerEntry, build_entry
+from tests.credential_shapes import prefixed_key
 from tests.linear_cost import assert_ratio
 from tests.unit.reporting.test_one_verbatim_text_is_one_passage_wherever_it_prints import _twice
 
@@ -683,6 +686,40 @@ def _node(report: MalwareReport, reporter: Any, mode: str) -> ValidationTally:
     return tally
 
 
+def test_no_credential_reaches_what_the_round_records(caplog: pytest.LogCaptureFixture) -> None:
+    secret = prefixed_key("ghs_")
+    remember_secret_values([secret])
+    url = f"http://operator:{secret}@evil.example.com/a?token={secret}"
+    left_out, kept = f"It calls OpenThing with {url}.", f"No ReadThing with {secret} was found."
+    anew = f"It calls CloseThing and asks {url}."
+    report = _report(f"{left_out} {kept} {anew}", (KeyFinding(text=f"It reads {url}."),))
+    answers = _by(
+        OpenThing={"decision": "corrected", "text": f"It asks {url}.", "row": url, "why": url},
+        ReadThing={"decision": "stands", "why": f"for {secret}"},
+        CloseThing={"decision": "cut", "text": f"It asks {url}.", "why": secret},
+    )
+
+    class _Fails(_Reporter):
+        async def ask(self, turns: list[Any], *, call: str, what: str) -> AIMessage:
+            if "It reads" in turns[1].content:
+                raise RuntimeError(f"the request was {url}")
+            return await super().ask(turns, call=call, what=what)
+
+    with caplog.at_level("DEBUG"):
+        tally = _node(report, _Fails(None, answers), "question")
+    rows = {row["code"]: row for row in tally.unresolved}
+    assert {"statement.left_out", "statement.kept", "statement.not_settled"} <= set(rows)
+    assert "It calls OpenThing with http" in rows["statement.left_out"]["stood"]
+    assert "a call failed" in report.degradation_reasons[-1] and "call failed" in caplog.text
+    # What the round wrote, without the sentences that stay in the report.
+    report.technical_analysis, report.key_findings = None, []
+    report.run_summary["validation"] = {"unresolved": tally.unresolved}
+    products = render_products(report)
+    assert "It calls OpenThing with" in products.bundle_markdown
+    for said in (tally.unresolved, report.degradation_reasons, caplog.text, products):
+        assert secret not in repr(said)
+
+
 def test_the_report_node_runs_the_check_only_where_it_is_switched_on() -> None:
     report = _report("It calls OpenThing.")
     before = report.model_dump_json()
@@ -859,7 +896,114 @@ def test_a_fact_beside_a_word_of_the_report_is_still_a_fact(said: str) -> None:
     report.malware_category = "ransomware"
     out = lambda _sentence, _text: {"decision": "stands"}  # noqa: E731
     done = _check(report, _Reporter(None, out), "question")
-    assert _body(report) == "" and "statement.left_out" in _codes(done)
+    # Of a sentence that holds both, only a whole part that is the report's own stays.
+    own = {
+        "The verdict is malicious; it deletes files.": "The verdict is malicious.",
+        "The code was read only in part, and it calls OpenThing.": "The code was read only in "
+        "part.",
+    }.get(said, "")
+    assert _body(report) == own
+    assert ("statement.changed" if own else "statement.left_out") in _codes(done)
+
+
+_OWN_WORDS = (
+    "We assess the verdict as Malware, severity Critical, with overall confidence 0.8.",
+    "Confidence in the attribution is moderate-to-high, and confidence in the spread is low.",
+    "Confidence in the spread is low, because it was claimed rather than observed.",
+    "Dynamically, two sandbox detonations were recorded.",
+    "The analysis had three parts.",
+    "These open points are the reason the assessment stops short of certainty.",
+    "Only 12 of the 340 functions were read.",
+    "The key schedule was read only partly.",
+    "Decompilation failed for 3 functions.",
+    "The evidence supports a malicious verdict.",
+    "Verdict: ransomware, severity critical.",
+    "Overall confidence is 0.93.",
+    "The severity is rated high.",
+    "The report's confidence is high.",
+    "Twelve functions were decompiled, and 328 were not read.",
+    "The sample was run twice in the sandbox.",
+    "The sample was detonated in two sandbox runs.",
+    "Coverage of the code is partial.",
+    "The attribution rests on one finding.",
+    "Both analyses point the same way.",
+    "Static analysis returned no errors, and dynamic analysis covered one task.",
+    "The judge rated the evidence as strong.",
+    "The confidence is lower because the code was read only in part.",
+    "We conclude that the sample is ransomware.",
+    "The assessment is limited by the coverage of the dynamic analysis.",
+    "Three findings support the verdict.",
+    "Its category is ransomware.",
+    "The family is GreyWren.",
+    "The classification depends on two findings.",
+    "The network pass ended early.",
+    "Hosts that ran the file should be isolated.",
+    "The limitations are listed below.",
+)
+_FACTS = (
+    "The sandbox recorded a connection to x.",
+    "The sandbox recorded a connection to evil.example.com.",
+    "Severity is critical: it wipes the disk.",
+    "The report describes a mutex named OneThing.",
+    "The file should be 1,500 bytes long.",
+    "The verdict is malicious and the children wipe data.",
+    "The verdict is malicious, it wipes data.",
+    "Confidence is high because the sample deletes shadow copies.",
+    "Confidence is high that it writes two files.",
+    "The analysis recorded a file named a.bin.",
+    "The sample runs in the sandbox.",
+    "The sample reads its own code.",
+    "The sample checks the sandbox.",
+    "It uses a sandbox check.",
+    "It has two stages.",
+    "The code runs twice.",
+    "The strings are missing.",
+    "The file is complete.",
+    "The file failed.",
+    "The routine reads the file.",
+    "A routine uses the data.",
+    "The run used the file.",
+    "Two tasks were made.",
+    "The evidence shows OpenThing.",
+    "The detonation wrote 40 files.",
+    "The analysis found a key.",
+    "Static analysis found a packer.",
+    "The analysis ended when the sample deleted itself.",
+    "The severity is critical, since the data is encrypted.",
+    "The sample is malware that steals cookies.",
+    "The sample is ransomware for Linux.",
+    "The family is GreyWren, which wipes disks.",
+    "In the analysis, the sample opened a port.",
+    "The key should be 32 bytes.",
+    "The report was deleted by the sample.",
+    "The evidence is encrypted.",
+    "Files were read only in part.",
+    "Its configuration should contain three hosts.",
+    "Two findings support that it steals data.",
+    "The file is signed.",
+    "The entry point is obfuscated.",
+    "The assessment is that it spreads.",
+    "Confidence in the claim that OpenThing deletes a.bin is high.",
+    "The sample ran as a service.",
+    "The sample was submitted twice and opened a port.",
+    "Some strings are data.",
+    "The functions include a scan.",
+    "The code has two stages.",
+    "The run failed.",
+    "The program returned an error.",
+)
+
+
+def test_a_sentence_of_the_report_s_own_words_alone_is_the_report_s_own() -> None:
+    judged = judged_words("Malware", "Critical", "GreyWren", "ransomware")
+    asked = [said for said in _OWN_WORDS if not of_the_report(said, judged)]
+    assert asked == []
+
+
+def test_a_word_from_outside_them_makes_it_a_statement_of_the_file() -> None:
+    judged = judged_words("Malware", "Critical", "GreyWren", "ransomware")
+    held = [said for said in _FACTS if of_the_report(said, judged) or stands_by_nature(said)]
+    assert held == []
 
 
 def test_the_limitations_are_the_report_s_own_and_the_introduction_is_not() -> None:
@@ -897,6 +1041,34 @@ def test_words_that_only_open_a_paragraph_go_with_it_and_are_not_asked_about() -
         ("OpenThing is unlikely to run.", "OpenThing is to run."),
         ("Only administrators call OpenThing.", "administrators call OpenThing."),
         ("OpenThing does not write files in the folder.", "OpenThing does not write files."),
+        # What says when, where, how or but for what the rest holds.
+        ("It calls OpenThing under cmd.exe.", "It calls OpenThing."),
+        ("If run as administrator, it calls OpenThing.", "It calls OpenThing."),
+        ("It calls OpenThing when the flag -s is set.", "It calls OpenThing."),
+        ("Without the password, it calls OpenThing.", "It calls OpenThing."),
+        ("It calls OpenThing until the host restarts.", "It calls OpenThing."),
+        ("OpenThing reads all files except those of A1.", "OpenThing reads all files."),
+        ("OpenThing takes all files other than .dll and .exe.", "OpenThing takes all files."),
+        ("OpenThing is a dropper rather than a wiper.", "OpenThing is a wiper."),
+        ("OpenThing encrypts files; this was not observed.", "OpenThing encrypts files."),
+        ("OpenThing wipes the disk (only in tests).", "OpenThing wipes the disk."),
+        ("OpenThing deletes A1 and B1 on servers.", "OpenThing deletes A1."),
+        ("OpenThing deletes keys and values named A1.", "OpenThing deletes keys."),
+        # A word that lacks, avoids or prevents, without what it does so of.
+        ("OpenThing lacks a signature.", "OpenThing a signature."),
+        ("OpenThing avoids files.", "OpenThing files."),
+        # The verb of the clause that stays.
+        (
+            "OpenThing asks a.example.com for the key and sends it to b.example.com.",
+            "OpenThing asks b.example.com.",
+        ),
+        ("OpenThing copies A1 to B1 and C1 to D1.", "OpenThing copies A1 to D1."),
+        # A thing pointed back to, a list said of as a whole, a list with its count.
+        ("OpenThing drops a.bin and runs it.", "OpenThing runs it."),
+        ("The sum of A1 and B1 is what OpenThing takes.", "The sum of A1 is what OpenThing takes."),
+        ("OpenThing names only A1, B1 and C1.", "OpenThing names only A1 and B1."),
+        ("OpenThing writes two files, a.bin and b.bin.", "OpenThing writes two files, a.bin."),
+        ("OpenThing reads A1 or B1.", "OpenThing reads A1."),
     ],
 )
 def test_a_cut_that_says_something_else_is_refused(old: str, new: str) -> None:
@@ -914,12 +1086,70 @@ def test_a_cut_that_says_something_else_is_refused(old: str, new: str) -> None:
         ("The file is not packed and the file calls OpenThing.", "The file calls OpenThing."),
         ("OpenThing writes 1,500 files and 3 keys.", "OpenThing writes 3 keys."),
         ("It possibly calls OpenThing and ReadThing.", "It possibly calls OpenThing."),
-        ("It calls OpenThing under cmd.exe.", "It calls OpenThing."),
+        ("OpenThing reads A1, B1 and C1.", "OpenThing reads A1 and B1."),
+        ("OpenThing reads A1, B1 and C1.", "OpenThing reads A1 and C1."),
+        ("OpenThing reads A1 as well as B1.", "OpenThing reads A1."),
+        ("OpenThing drops a.bin and runs it.", "OpenThing drops a.bin."),
+        ("OpenThing writes 3 files; it deletes 2 keys.", "OpenThing writes 3 files."),
+        ("OpenThing runs on Windows (x64) and Linux.", "OpenThing runs on Windows and Linux."),
+        ("OpenThing writes A1, which shows that it spreads.", "OpenThing writes A1."),
+        ("The loader, a console program, is OpenThing.", "The loader is OpenThing."),
+        ("OpenThing does not read A1 or B1.", "OpenThing does not read A1."),
     ],
 )
 def test_a_cut_of_a_whole_part_is_taken(old: str, new: str) -> None:
     report, done, _ = _asked(old, {"decision": "cut", "text": new})
     assert _body(report) == new and _codes(done) == ["statement.changed"]
+
+
+def test_a_refused_cut_is_told_which_parts_may_go() -> None:
+    new = {"decision": "cut", "text": "It calls OpenThing."}
+    said = "If run as administrator, it calls OpenThing."
+    _report_, _done, reporter = _asked(said, new, {"decision": "withdrawn"})
+    assert (
+        'a cut takes out one whole item of a list or one whole clause, joined by "and", "as well '
+        'as" or ";", and never a part that says when, where, under what condition or but for '
+        "what the rest holds; the rest keeps its subject and its verb. Cut such an item or clause, "
+        "or correct the sentence with a row" in reporter.calls("statement question")[1]
+    )
+
+
+def test_the_cost_of_a_cut_grows_with_the_sentence() -> None:
+    def _cuts(items: int) -> None:
+        listed = ", ".join(f"A{n}" for n in range(items))
+        cut_wrongly(f"It reads {listed} and Z9.", f"It reads {listed}.")
+        list(cuts_of(f"It reads {listed} and Z9."))
+
+    assert_ratio(lambda: _cuts(60), lambda: _cuts(240), 12)
+    # Past its longest sentence nothing is cut, whatever it holds.
+    assert list(cuts_of("It reads A1 and B1; " * 5_000)) == []
+    assert cut_wrongly("It reads A1 and B1; " * 5_000, "It reads A1.") != ""
+
+
+@pytest.mark.parametrize(
+    ("said", "own"),
+    [
+        (
+            "We classify the file as ransomware, and it calls OpenThing.",
+            "We classify the file as ransomware.",
+        ),
+        ("The verdict is Malware, and the installer writes a.bin.", "The verdict is Malware."),
+        ("Confidence is high; the loader calls OpenThing.", "Confidence is high."),
+        # No whole part of it is the report's own.
+        ("The sample is malicious because it calls OpenThing.", ""),
+        ("Confidence is high that it calls OpenThing.", ""),
+        ("It calls OpenThing and writes a.bin.", ""),
+    ],
+)
+def test_what_a_left_out_sentence_says_of_the_report_itself_stays(said: str, own: str) -> None:
+    report = _report(said)
+    report.malware_category = "ransomware"
+    done = _check(report, _Reporter(None, _by(OpenThing=NO_ROW, bin=NO_ROW)), "question")
+    assert _body(report) == own
+    row = next(row for row in done.tally.unresolved if row["subject"] == "discovery")
+    assert row["code"] == ("statement.changed" if own else "statement.left_out")
+    assert row["stood"] == said
+    assert ("the part that speaks of the report's own decision" in row["message"]) == bool(own)
 
 
 @pytest.mark.parametrize(
@@ -928,6 +1158,22 @@ def test_a_cut_of_a_whole_part_is_taken(old: str, new: str) -> None:
         ("It calls OpenThing 4 times.", '"4"'),
         ("It calls OpenThing 402 times.", '"402"'),
         ("It calls OpenThing seventeen times.", '"seventeen"'),
+        ("It calls OpenThing twice.", '"twice"'),
+        ("It calls OpenThing once.", '"once"'),
+        ("It calls OpenThing forty-two times.", '"forty-two"'),
+        ("It calls OpenThing twenty one times.", '"twenty one"'),
+        ("It calls OpenThing twentyone times.", '"twentyone"'),
+        ("It calls OpenThing one hundred times.", '"one hundred"'),
+        ("It calls OpenThing a dozen times.", '"a dozen"'),
+        ("It calls OpenThing dozens of times.", '"dozens"'),
+        ("It calls OpenThing hundreds of times.", '"hundreds"'),
+        ("It calls OpenThing thousands of times.", '"thousands"'),
+        ("It calls OpenThing millions of times.", '"millions"'),
+        ("It calls OpenThing half the time.", '"half"'),
+        ("It calls OpenThing a couple of times.", '"couple"'),
+        ("It calls OpenThing several times.", '"several"'),
+        ("OpenThing is the third call.", '"third"'),
+        ("OpenThing is the twenty-first call.", '"twenty-first"'),
         ("It calls CloseThing.", '"CloseThing"'),
         ("It calls Open.", '"Open"'),
         ("It calls OpenThing of evil.example.com.", '"evil.example.com"'),
@@ -955,6 +1201,11 @@ def test_a_value_is_compared_whole_in_each_of_its_spellings() -> None:
         ("It writes C:\\new\\a.bin with OtherThing().", []),
         ("It writes b.bin with Other.", ["b.bin", "Other"]),
         ("One of its keys is 5.", ["5"]),
+        ("It writes once, once it runs.", []),
+        ("It writes several keys and the seventh row.", []),
+        ("It writes a couple of keys.", ["couple"]),
+        ("It writes hundreds of rows at once.", []),
+        ("It writes a dozen keys.", ["a dozen"]),
     ):
         assert not_held(text, "It writes keys.", [held]) == lacks, text
     assert not_held("It runs 17 times.", "It runs 0x11 times.", [held]) == []
@@ -963,7 +1214,8 @@ def test_a_value_is_compared_whole_in_each_of_its_spellings() -> None:
 @pytest.mark.parametrize(
     "text",
     ["- It calls ReadThing once", "| It | calls ReadThing |", "It calls ReadThing <!-- x"]
-    + ["# It calls ReadThing", "> It calls ReadThing", "It calls <b>ReadThing</b>", "1. ReadThing"],
+    + ["# It calls ReadThing", "> It calls ReadThing", "It calls <b>ReadThing</b>", "1. ReadThing"]
+    + ["It calls [ReadThing](page.html)", "It calls ![ReadThing](page.png)", "[It]: page.html"],
 )
 def test_a_new_text_brings_no_mark_of_a_page(text: str) -> None:
     new = {"decision": "corrected", "text": text, **OPENS}

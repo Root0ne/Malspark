@@ -22,7 +22,7 @@ writes, a fragment — moves it, and no real value is masked out of anything:
   ``prompt_fragments.format_fragment`` can produce, and the prompts a call
   sends as a constant: the view prompts, the question which claims a revision
   takes back, the judge's verdict and technique questions, the composer's, the
-  question round's and the summariser's.
+  question round's, the section agreement's, the statement check's and the summariser's.
 
 ``PROMPT_SITES`` names, for every place in the code that builds a system
 message, which of these renders it. The proof that the map is complete is
@@ -59,6 +59,10 @@ PROMPT_CONSTANTS: dict[str, tuple[tuple[str, str], ...]] = {
     "composer": (("malspark.reporting.composer", "_SYSTEM"),),
     "questions": (("malspark.reporting.question_round", "SYSTEM_PROMPT"),),
     "section agreement": (("malspark.reporting.section_agreement", "SYSTEM_PROMPT"),),
+    "statement check": (
+        ("malspark.reporting.statement_questions", "READER_PROMPT"),
+        ("malspark.reporting.statement_questions", "WRITER_PROMPT"),
+    ),
     "summarizer": (
         ("malspark.analysis.function_summarizer", "_SUMMARIZE_SYSTEM"),
         ("malspark.analysis.function_summarizer", "_MERGE_SYSTEM"),
@@ -106,6 +110,8 @@ PROMPT_SITES: dict[str, str | None] = {
     "malspark.reporting.narrative_agent:NarrativeAgent._build_prompt": "narrative",
     "malspark.reporting.question_round:build_messages": "questions",
     "malspark.reporting.section_agreement:build_messages": "section agreement",
+    # The reader's and the writer's question of the statement check, by its call.
+    "malspark.reporting.statement_round:_Round._answer": "statement check",
     "malspark.analysis.function_summarizer:FunctionSummarizer.summarize_chunk": "summarizer",
     "malspark.analysis.function_summarizer:FunctionSummarizer._merge_summaries": "summarizer",
     # A settings section's label ("system"), not a model prompt.

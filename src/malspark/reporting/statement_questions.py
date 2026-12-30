@@ -10,7 +10,7 @@ what a row says; code decides what an answer may do (:class:`Rules`):
   and a line the platform says of an entry only for a count or a denial;
 - the words called not carried stand in the statement;
 - a sentence written anew states no value the entry named for it does not hold, and one with a
-  part cut out says what is left of the first (``statement_values``);
+  part cut out says what is left of the first (``statement_values``, ``statement_cuts``);
 - a statement stands without a row only where it denies something, leaves something open or
   speaks of the report itself (``statement_nature``).
 
@@ -31,9 +31,10 @@ from malspark.pipeline.events import safe_finding_value
 from malspark.reporting.absence_answers import carries_negation
 from malspark.reporting.entry_denials import stated_values
 from malspark.reporting.section_agreement import _asked_of_a_rewrite, _uncited
+from malspark.reporting.statement_cuts import cut_wrongly
 from malspark.reporting.statement_nature import stands_by_nature
 from malspark.reporting.statement_reading import Reading, Together, row_stands
-from malspark.reporting.statement_values import cut_wrongly, not_held, numbers_in
+from malspark.reporting.statement_values import not_held, numbers_in
 from malspark.reporting.statements import (
     _HEADING,
     _LIST_ITEM,
@@ -472,8 +473,14 @@ _TOTALS = re.compile(
 # How much longer than the first a sentence written anew may be.
 _LONGER = 1_500
 # What begins a block in the text of a section, and what a page reads as its own mark.
-_BLOCKS = (_LIST_ITEM, _TABLE_ROW, _HEADING, re.compile(r"[ \t]*>"))
-_MARKUP = re.compile(r"```|~~~|<!--|</?[a-z][^<>]{0,200}>|\|", re.IGNORECASE)
+_BLOCKS = (
+    _LIST_ITEM,
+    _TABLE_ROW,
+    _HEADING,
+    re.compile(r"[ \t]*>"),
+    re.compile(r"[ \t]*\[[^\[\]]{1,1000}\]:"),
+)
+_MARKUP = re.compile(r"```|~~~|<!--|</?[a-z][^<>]{0,200}>|\||\]\(", re.IGNORECASE)
 # An empty list or value, or a "no" of the tool's own, in a row.
 _NOTHING_HELD = re.compile(
     r"[:=]\s*\W{0,2}(?:\[\s*\]|\{\s*\}|(?:null|none|false|no|0)(?![\w.])|(?:\\?[\"']){2}(?=\W|$))"
@@ -629,16 +636,17 @@ class Rules:
             return f"the new text cites {', '.join(unknown[:3])}, which this run did not issue"
         if one.text.lstrip().startswith("|") and written.count("|") != one.text.count("|"):
             return "the sentence is a table row: keep its cells"
+        found = self._new_finding(one, written)
+        return f"a check of the section's text refuses it: {found.message}" if found else ""
+
+    def _new_finding(self, one: Statement, written: str) -> Violation | None:
         found = self.findings(one.place, written)
         before = {finding.code for finding in self.findings(one.place, one.text)} if found else ()
-        return next(
-            (
-                f"a check of the section's text refuses it: {finding.message}"
-                for finding in found
-                if finding.code not in before
-            ),
-            "",
-        )
+        return next((finding for finding in found if finding.code not in before), None)
+
+    def allows(self, one: Statement, written: str) -> bool:
+        """Whether the checks of a section's text find nothing new in what is written for one."""
+        return self._new_finding(one, written) is None
 
     def _issued(self, entry: str) -> bool:
         return entry in self.entries.entries or entry in self.entries.texts
@@ -660,7 +668,8 @@ def _stand_in(words: str, sentence: str) -> bool:
 
 def _marks_a_block(new: str, old: str) -> bool:
     """Whether ``new`` begins a list, a table, a heading or a quotation where ``old`` did not, or
-    holds a mark of a page (a fence, a comment, a tag, a cell's bar) ``old`` does not."""
+    holds a mark of a page (a fence, a comment, a tag, a cell's bar, a link or an image) ``old``
+    does not: a page draws a link and an image of a sentence as such."""
     if any(block.match(new) and not block.match(old) for block in _BLOCKS):
         return True
     return bool(

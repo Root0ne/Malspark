@@ -13,8 +13,10 @@ as ``reporting.statement_check`` says:
 The writer then gives one decision for each open statement, a section's together in a small
 request of their own, and is asked once more where the answer was refused. Out goes what it
 withdraws, and a statement of fact it answered twice with no answer that holds: the second
-request says so. What denies something or leaves it open has no row by its nature, and stays. A
-statement nothing answered stays and is recorded as not settled.
+request says so. Where a whole part of such a statement speaks of the report's own decision or
+analysis, that part stays (:func:`its_own_part`). What denies something or leaves it open has
+no row by its nature, and stays. A statement nothing answered stays and is recorded as not
+settled.
 
 Never asked about nor left out, only recorded: the family, the category, the judge's kept
 reasons and a cell its row cannot stand without, and in prose what speaks of the judge's
@@ -43,6 +45,7 @@ from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import EntryTexts, ValidationTally, Violation
 from malspark.reporting import statement_questions as asked
 from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE, _procedure_check
+from malspark.reporting.statement_cuts import cuts_of
 from malspark.reporting.statement_entries import NOTHING_YET
 from malspark.reporting.statement_nature import (
     judged_words,
@@ -147,7 +150,7 @@ async def check_statements(
         await run.check(narrative_written)
         done = await asyncio.to_thread(run.written)
     except Exception as exc:  # noqa: BLE001 — a failed round leaves the report as written
-        logger.error("statement check: the round failed (%s).", fault_for_log(exc))
+        logger.error("statement check: the round failed (%s).", _fault(exc))
         done.degradations.append(
             f"The statements of the report were not checked ({type(exc).__name__}); they stand "
             "as written."
@@ -204,8 +207,13 @@ class _Round:
         # The words that only name what their paragraph is about, by place and number.
         self.topics: set[tuple[str, int]] = set()
         severity, family = report.severity, report.attribution.family
+        file = report.identity
         self.judged = judged_words(
-            report.verdict, severity.rating if severity else "", family, report.malware_category
+            report.verdict,
+            severity.rating if severity else "",
+            family,
+            report.malware_category,
+            itself=(*file.hashes.model_dump().values(), file.file_type, file.platform),
         )
 
     # -- asking ------------------------------------------------------------
@@ -416,9 +424,9 @@ class _Round:
             return structured_answer_text(reply, _message_text)
         except SpendCeilingStop as stop:
             self.stopped = True
-            self.faults[str(stop)] = None
+            self.faults[safe_finding_value(stop, whole=True)] = None
         except Exception as exc:  # noqa: BLE001 — a failed call leaves its statements as written
-            logger.warning("statement check: a %s call failed (%s).", call, fault_for_log(exc))
+            logger.warning("statement check: a %s call failed (%s).", call, _fault(exc))
             self.failed += 1
             self.faults[f"a call failed: {type(exc).__name__}"] = None
             self.stopped = self.stopped or self.failed >= _FAILED_CALLS
@@ -509,10 +517,11 @@ class _Round:
         if wrote is None or (wrote.void and not found.refused):
             end = f"stands, its writer gave no answer that could be used: {said}"
             return _row(NOT_SETTLED_CODE, one, end), "not answered"
-        because = f"{said}; its writer: {_quoted(wrote.why)}" if wrote.why else said
+        because = f"{said}; its writer: {safe_finding_value(wrote.why)!r}" if wrote.why else said
         if wrote.void or wrote.status == asked.WITHDRAWN:
             if wrote.void:
-                because = f"{said}; its writer named no evidence that stands: {wrote.void}"
+                why = safe_finding_value(wrote.void, whole=True)
+                because = f"{said}; its writer named no evidence that stands: {why}"
             if _required(self.report, one):
                 end = f"stands, since its row cannot stand without it: {because}"
                 return _row(NOT_SETTLED_CODE, one, end), "stands in a fixed place"
@@ -520,6 +529,15 @@ class _Round:
                 end = "stands without a row, as it denies something, leaves it open or speaks of "
                 end += f"the report: {because}"
                 return _row(KEPT_CODE, one, end, answered=True), "stands without a row"
+            own = one.change == "anew" and its_own_part(found.unit.sentence, self.judged)
+            new = asked.written_anew(one, own) if own else ""
+            if new and self.rules.allows(one, new):
+                write.anew(one, new, cut=True)
+                end = (
+                    f"is written anew as {safe_finding_value(new)!r}, the part that speaks of the "
+                )
+                end += f"report's own decision or analysis: {because}"
+                return _row(CHANGED_CODE, one, end), "cut to what the report says of itself"
             write.leave_out(one)
             return _row(STATEMENT_LEFT_OUT_CODE, one, f"is left out: {because}"), "left out"
         if wrote.status == asked.STANDS:
@@ -537,7 +555,7 @@ class _Round:
         new = asked.written_anew(one, wrote.text, wrote.entry)
         write.anew(one, new, wrote.entry, cut=wrote.status == asked.CUT)
         count = "corrected" if wrote.status == asked.CORRECTED else "cut"
-        end = f"is written anew as {_quoted(new)}: {because}"
+        end = f"is written anew as {safe_finding_value(new)!r}: {because}"
         return _row(CHANGED_CODE, one, end, answered=True), count
 
     def _names(self, one: Statement, entry: str) -> bool:
@@ -547,17 +565,24 @@ class _Round:
     def _nearest(self, one: Statement, entry: str, by: str) -> Violation:
         """The row of a denial for which the nearest row was given, which does not show it."""
         end = f"stands without a row, as it denies something; {by} gave the nearest row, of "
-        return _row(KEPT_CODE, one, f"{end}{entry}, which it does not cite", answered=True)
+        end += f"{safe_finding_value(entry)}, which it does not cite"
+        return _row(KEPT_CODE, one, end, answered=True)
 
     def _named(self, one: Statement, entry: str, by: str, write: _Writing) -> Violation:
         """The row of a statement ``entry`` was named for, which its place then cites."""
+        said = safe_finding_value(entry)
         if self._names(one, entry):
-            end = f"stands on {entry}, which it names; {by} gave the row"
+            end = f"stands on {said}, which it names; {by} gave the row"
         elif write.cite(one, entry):
-            end = f"now cites {entry}, as named by {by}"
+            end = f"now cites {said}, as named by {by}"
         else:
-            end = f"rests on {entry}, as named by {by}; its place has no room for a citation"
+            end = f"rests on {said}, as named by {by}; its place has no room for a citation"
         return _row(ENTRY_NAMED_CODE, one, end, answered=True)
+
+
+def _fault(exc: BaseException) -> str:
+    """What a log line says of ``exc``, whose words may quote a request, held as a row is."""
+    return safe_finding_value(fault_for_log(exc), whole=True)
 
 
 def _reporter_key() -> str:
@@ -566,16 +591,12 @@ def _reporter_key() -> str:
     return REPORTER_AGENT_KEY
 
 
-def _quoted(text: str) -> str:
-    return repr(safe_finding_value(text))
-
-
 def _said_by_the_check(read: Held | None) -> str:
     if read is None:
         return "it names no entry"
     if read.status == asked.OTHERWISE:
-        return f"{read.entry} says otherwise"
-    return f"no row was found for {_quoted(read.words)}"
+        return f"{safe_finding_value(read.entry)} says otherwise"
+    return f"no row was found for {safe_finding_value(read.words)!r}"
 
 
 def _row(code: str, one: Statement, end: str, *, answered: bool = False) -> Violation:
@@ -583,7 +604,8 @@ def _row(code: str, one: Statement, end: str, *, answered: bool = False) -> Viol
     return Violation(
         code=code,
         message=(
-            f"A statement of {safe_finding_value(one.label)} {end}. It read: {_quoted(one.text)}."
+            f"A statement of {safe_finding_value(one.label)} {end}. It read: "
+            f"{safe_finding_value(one.text)!r}."
         ),
         path=one.address,
         subject=one.place,
@@ -621,6 +643,18 @@ def _searched(reader: Reader, reading: Reading, words: str) -> Reading | None:
 # ---------------------------------------------------------------------------
 # The report's places
 # ---------------------------------------------------------------------------
+
+
+# How many sentences with one part cut out are cut once more.
+_CUT_AGAIN = 8
+
+
+def its_own_part(sentence: str, judged: Collection[str]) -> str:
+    """The most of ``sentence`` that speaks of the judge's decision (told by ``judged``) or of
+    the analysis alone, with one or two whole parts cut out; "" where nothing of it does."""
+    first = [left for _begin, _end, left in cuts_of(sentence)]
+    twice = (left for one in first[:_CUT_AGAIN] for _begin, _end, left in cuts_of(one))
+    return next((left for left in (*first, *twice) if of_the_report(left, judged)), "")
 
 
 def _fixed(one: Statement) -> bool:
