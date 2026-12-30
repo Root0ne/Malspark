@@ -150,7 +150,10 @@ class TestOnlyAContentMatchPrintsItsBody:
         assert "matches it by its sha256 and imphash only" in bundle
 
     def test_a_rule_whose_strings_match_prints_with_its_precision(self) -> None:
-        analyst = _analyst(_report(_yara(**BY_CONTENT)))
+        report = _report(_yara(**BY_CONTENT))
+        assert BODY not in _analyst(report)  # a Malware report leaves the body to the bundle
+        report.verdict = "Suspicious"
+        analyst = _analyst(report)
         line = _rule_line(analyst, "YARA")
 
         assert BODY in analyst.split("## Appendix", 1)[1]
@@ -570,7 +573,7 @@ class TestTheDraftMatchesTheStoredValues:
         found = {s.identifier for s in rule.sample_strings or [] if s.offset is not None}
         assert found == {"$d0", "$h0", "$h1", "$h2"}
         analyst = _analyst(report)
-        assert rule.body.rstrip() in analyst
+        assert rule.body.rstrip() in MarkdownRenderer(layout=BUNDLE).render(report)
         assert "(4 of 4 stored values found)" in analyst
 
     @needs_engine
@@ -751,6 +754,8 @@ class TestARunThatDraftedNoRuleReadsAsBefore:
         # publish rule's subject (T-811): the user agent row of one report's full layout.
         # Re-pinned when no heading of a Benign report came to name a malicious purpose: the
         # headings of the benign report and the link to one of them.
+        # Re-pinned when a Benign report came to leave its functionality, network and
+        # detection sections to the bundle: the analyst layout of the benign report.
         report = no_rule_reports()[name]
 
         assert (

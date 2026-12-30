@@ -92,7 +92,7 @@ def test_a_sentence_left_out_is_left_out_at_every_place_it_prints() -> None:
     markdown = MarkdownRenderer(layout=ANALYST).render(report)
     html = HtmlRenderer(layout=ANALYST).render(report)
     assert _CLAIM_SENTENCE not in markdown and _CLAIM_SENTENCE not in html
-    assert "| Defense Evasion | T1622 | Debugger Evasion | - _(" in markdown
+    assert "| Defense Evasion | T1622 | Debugger Evasion | - |" in markdown
     assert "| Defense Evasion | T1497.001 | System Checks | - |" in markdown
     assert (
         "_2 sentences of this section were left out; the bundle lists each with the reason._"

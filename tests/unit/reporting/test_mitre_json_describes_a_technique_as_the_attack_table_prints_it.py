@@ -534,7 +534,7 @@ def test_a_table_section_that_raises_describes_no_technique(monkeypatch: Any) ->
 
     def _raising(self: Any, row: Any) -> str:
         calls["n"] += 1
-        if calls["n"] == 2:
+        if calls["n"] >= 2:
             raise RuntimeError("a later cell raises")
         return str(original(self, row))
 

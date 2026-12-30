@@ -6,6 +6,7 @@ every part.
 
 * **Benign**: what the file is, why it is benign, what looked suspicious and what it is, and
   what was not looked at. The parts a reader acts on against a threat are the bundle's.
+* **Malicious**: every part, without the record a reader does not act on.
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from malspark.schemas.judgement import BENIGN_VERDICT
+from malspark.schemas.judgement import BENIGN_VERDICT, MALWARE_VERDICT
 
 if TYPE_CHECKING:
     from malspark.reporting.models import MalwareReport
@@ -67,6 +68,17 @@ SHAPES: Mapping[str, Shape] = {
             }
         ),
         added=frozenset({SIGNALS}),
+    ),
+    MALWARE_VERDICT: Shape(
+        left=frozenset(
+            {
+                RULE_BODIES,
+                TECHNIQUE_NOTES,
+                FURTHER_FILE_ROWS,
+                EXPORT_REASONS,
+                REPEATED_OPTIONS,
+            }
+        ),
     ),
 }
 

@@ -41,7 +41,7 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.navigator_layer import build_layer
 from malspark.reporting.renderers import MarkdownRenderer
-from malspark.reporting.renderers.layout import ANALYST
+from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 
 ARGS = "--example-flag on"
 D1 = ObservedIn(detonation="d1")
@@ -265,6 +265,8 @@ class TestEverySurfaceWritesIt:
     def test_the_markdown_and_analyst_reports(self) -> None:
         report = _rows_marked()
         assert NOTE in MarkdownRenderer().render(report)
+        assert NOTE in MarkdownRenderer(layout=BUNDLE).render(report)
+        report.verdict = "Suspicious"  # a Malware report leaves the note to the bundle
         assert NOTE in MarkdownRenderer(layout=ANALYST).render(report)
 
     @pytest.mark.parametrize(
@@ -340,7 +342,7 @@ class TestAStoredReportReadsAsWritten:
     def test_its_words_are_the_words_it_was_written_in(self) -> None:
         report = _stored()
         assert OLD in MarkdownRenderer().render(report)
-        assert OLD in MarkdownRenderer(layout=ANALYST).render(report)
+        assert OLD in MarkdownRenderer(layout=BUNDLE).render(report)
         assert technique_line(report.ttp_mappings[0]) == f"T1486 Data Encrypted for Impact ({OLD})"
         layer = build_layer(report.model_dump(mode="json"))
         assert {"name": "observed in", "value": OLD.removeprefix("observed in ")} in layer[
@@ -402,7 +404,8 @@ class TestTheSectionAgreementRoundIsShownNoTechniqueMark:
         def texts(report: MalwareReport) -> list[str]:
             return [repr(passage) for passage in passages_of(report)]
 
-        # The analyst report the round reads its verbatim texts off prints the note.
+        # The whole report the round reads its verbatim texts off prints the note.
+        marked.verdict = bare.verdict = "Suspicious"
         assert NOTE in MarkdownRenderer(layout=ANALYST).render(marked)
         assert texts(marked) == texts(bare)
         assert "Example signature alpha" not in json.dumps(texts(marked))

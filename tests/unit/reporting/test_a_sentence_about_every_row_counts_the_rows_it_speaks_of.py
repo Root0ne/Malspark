@@ -416,6 +416,7 @@ def _dropped(summary: str = "") -> MalwareReport:
     """A report whose ATT&CK row prints the written procedure on the first writing and the
     claim sentence on the second: the procedure's note is numbered and no marker cites it."""
     return _report(
+        verdict="Suspicious",  # every part is printed, in one numbering of the notes
         executive_summary=summary,
         evidence_index=[EvidenceIndexRow(id=f"ev_000{n}", tool="t") for n in (1, 2)],
         capability_matrix=[
@@ -516,9 +517,11 @@ def test_a_rule_body_the_appendix_leaves_out_is_counted() -> None:
     printed = DetectionRule(kind="sigma", name="behaviour", body="title: x")
     unchecked = DetectionRule(kind="yara", name="unchecked", body="rule x { condition: true }")
     some = MarkdownRenderer(layout=ANALYST).render(
-        _report(detection_signatures=[printed, unchecked])
+        _report(verdict="Suspicious", detection_signatures=[printed, unchecked])
     )
-    every = MarkdownRenderer(layout=ANALYST).render(_report(detection_signatures=[printed]))
+    every = MarkdownRenderer(layout=ANALYST).render(
+        _report(verdict="Suspicious", detection_signatures=[printed])
+    )
 
     assert (
         "The bodies of 1 of these 2 rules are in the appendix, the others' in the bundle. Test a "
@@ -581,10 +584,18 @@ def test_a_reason_cut_to_fit_is_counted_under_the_list() -> None:
 
 
 def test_a_published_row_s_judge_note_cut_to_fit_is_counted() -> None:
-    alone = MarkdownRenderer(layout=ANALYST).render(_report(capability_matrix=[_published(_LONG)]))
-    both = MarkdownRenderer(layout=ANALYST).render(
-        _report(capability_matrix=[_published(_LONG), _held(_LONG)])
+    alone = MarkdownRenderer(layout=ANALYST).render(
+        _report(verdict="Suspicious", capability_matrix=[_published(_LONG)])
     )
+    rows = [_published(_LONG), _held(_LONG)]
+    both = MarkdownRenderer(layout=ANALYST).render(
+        _report(verdict="Suspicious", capability_matrix=rows)
+    )
+    # A Malware report leaves the published row's note to the bundle, with its own count.
+    report = _report(capability_matrix=rows)
+    assert _ONE_CUT in MarkdownRenderer(layout=ANALYST).render(report)
+    moved = MarkdownRenderer(layout=BUNDLE).render(report).split("leaves to this bundle", 1)[1]
+    assert "Sentence number 0 gives one more reason." in moved and _ONE_CUT in moved
 
     assert reasons_cut(_published(_LONG).note) == 1
     assert "Sentence number 0 gives one more reason." in alone
@@ -739,9 +750,9 @@ def test_a_note_s_reason_left_out_whole_takes_its_cut_and_the_judge_s_own_ellips
         f"the ATT&CK check found no catalogue term; kept by the judge when asked ({_LONG}); "
         "kept by the judge when asked (It holds … as written.)"
     )
-    analyst = MarkdownRenderer(layout=ANALYST).render(
-        _round_left_out("the judge dropped it (No write is shown.)", note, *_PRINTED)
-    )
+    report = _round_left_out("the judge dropped it (No write is shown.)", note, *_PRINTED)
+    report.verdict = "Suspicious"
+    analyst = MarkdownRenderer(layout=ANALYST).render(report)
 
     assert "(It holds … as written.)" in analyst
     assert "shortened to fit this page" not in analyst

@@ -4,7 +4,9 @@ What is held here, over one report that has something in every part:
 
 * a Benign report prints what the file is, why it is benign, what looked suspicious and what
   it is, and what was not looked at, numbered without a gap;
-* a report under any other verdict, or without one, prints every part;
+* a Malware report prints every section, without the bodies of the rules, how a technique was
+  decided, why a value is not exported, files others wrote and an option stated twice;
+* a Suspicious report and one without a verdict print every part;
 * whatever the verdict, the report and its bundle hold every sentence and row the whole
   report prints, and the agreement round and the ATT&CK route read the same words;
 * a signal has a row only on an entry of the run, and the others are counted.
@@ -348,6 +350,44 @@ def test_a_signature_is_explained_where_every_hit_is_outside_the_tree(
     assert ("`Writes to another process`" in _signals(report)) is explained
     limits = _analyst(report).split("Limitations\n", 1)[1]
     assert ("`Writes to another process`" in limits) is not explained
+
+
+# -- a Malware report ------------------------------------------------------------
+
+
+def test_a_malware_report_keeps_its_sections_and_leaves_the_record() -> None:
+    report = _report()
+    text, bundle = _analyst(report), _bundle(report)
+    assert _headings(text)[4:11] == [
+        "5. Functionality",
+        "6. Command and control",
+        "7. Conclusion",
+        "8. Detection",
+        "9. Recommendations",
+        "10. MITRE ATT&CK mapping",
+        "11. Limitations",
+    ]
+    assert "`drafted_one`" in text and "unique body text" not in text
+    assert "The rule bodies are in the evidence bundle" in text and BODY in bundle
+    assert "| T1140 |" in text and "carried forward" not in text
+    assert "How the run decided a technique" in text and "carried forward" in bundle
+
+
+def test_a_file_only_others_wrote_and_a_further_record_are_counted() -> None:
+    report = _report()
+    text, bundle = _analyst(report), _bundle(report)
+    assert "others.log" not in text and "others.log" in bundle
+    assert text.count("note.txt") == 1 and "2" * 64 in text and "1" * 64 not in text
+    assert "1" * 64 in bundle
+    # The record does not say who wrote it: it stays.
+    assert "unsaid.log" in text
+    assert "1 further record of the same file and 1 file written by a process outside" in text
+
+
+def test_an_option_the_command_table_states_is_printed_once() -> None:
+    text = _analyst(_report())
+    assert text.count("`--quiet`") <= 1 and "says no word" not in text
+    assert "stands once" in text and "says no word" in _bundle(_report())
 
 
 # -- every verdict -------------------------------------------------------------

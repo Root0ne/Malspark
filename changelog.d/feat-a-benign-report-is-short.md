@@ -7,4 +7,4 @@
   count the signals nobody explained. The functionality, network, indicator, detection and
   ATT&CK sections, and each recommendation that cites no entry, stand whole in the evidence
   bundle, whose last appendix holds what no other section of it prints. The JSON report and
-  every export are unchanged.
+  every export are unchanged, and so is a report under any other verdict but Malware.
