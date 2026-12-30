@@ -22522,11 +22522,14 @@ def exit_branches_left_out(violations: Sequence[Violation]) -> list[Violation]:
     """``violations`` without what :func:`with_exit_branches` put: as the turn without them.
 
     The decompiled question keeps the functions alone, and the question the
-    branches stood as alone goes, as :func:`with_absence_questions`'s do.
+    branches stood as alone goes, as :func:`with_absence_questions`'s do and
+    every other question that is no finding (``question_only``).
     """
     out: list[Violation] = []
     for v in violations:
         if v.code == ABSENCE_NOT_STATED_CODE:
+            continue
+        if v.question_only and v.code != DECOMPILED_NOT_DESCRIBED_CODE:
             continue
         if v.code != DECOMPILED_NOT_DESCRIBED_CODE:
             out.append(v)

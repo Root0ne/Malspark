@@ -1471,6 +1471,20 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "subgroup": "Findings",
     },
+    "validation.open_looks": {
+        "title": "Ask about what was read and not stated",
+        "description": (
+            "Whether an analyst is put one list, at most twice a job, of what it read and no "
+            "claim states: texts of the program's own functions it opened, command lines and "
+            "files of the sample's processes, functions nobody opened and functions its own "
+            "claims call unread. It answers each item with a claim or declines it with a "
+            "reason, and is asked beside another question for a value a later wording of a "
+            "claim left out. The list can open a correction turn. The evidence bundle prints "
+            "both in Appendix F. Off, the default: only the functions nobody opened are asked "
+            "about. It asks nothing where a finding leads to a record alone."
+        ),
+        "subgroup": "Findings",
+    },
     "react_agent_max_steps": {
         "title": "Steps per agent loop",
         "description": (
