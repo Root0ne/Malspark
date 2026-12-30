@@ -54,7 +54,13 @@ from malspark.reporting.renderers.analyst import printed_procedures, verbatim_te
 from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, BUNDLE_HTML
 from malspark.reporting.renderers.moved_parts import MOVED_TITLE, not_held
-from malspark.reporting.signals_explained import EXCERPT_WORDS, excerpt, rule_signals
+from malspark.reporting.signals_explained import (
+    EXCERPT_WORDS,
+    RESERVED,
+    SHORTENED,
+    excerpt,
+    rule_signals,
+)
 from malspark.reporting.technique_limits import ONLY_OUTSIDE, limits_of
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
 from tests.linear_cost import assert_scales
@@ -407,11 +413,80 @@ def test_a_cut_claim_keeps_the_sentence_that_takes_its_denial_back() -> None:
     assert "stay open beside their row in §5: `open remote shell`" in _limits(report)
 
 
+@pytest.mark.parametrize(
+    "late",
+    ["Who calls it stayed out of reach.", "I haven\u2019t decompiled the caller.", "The end."],
+)
+def test_a_row_that_leaves_a_sentence_out_leaves_its_rule_open(late: str) -> None:
+    filler = " ".join(f"Item {n} says something else at length." for n in range(12))
+    limits = _limits(_with_signals((f"{DENIAL} {filler} {late}", "ev_0003")))
+    assert "stay open beside their row in §5: `open remote shell`" in limits
+    assert "its row prints the claim in part" in limits
+
+
+@pytest.mark.parametrize(
+    "doubt",
+    [
+        "I haven\u2019t decompiled the caller.",
+        "The caller wasn't read.",
+        "It has not been fully analysed.",
+        "It was not independently verified.",
+        "A real shell is not ruled out.",
+        "I am not sure of it.",
+        "The question remains open.",
+        "The evidence is insufficient.",
+        "This rests on structure, so confidence is capped.",
+        "This is not a full function analysis.",
+        "I withdraw this denial.",
+        "That was wrong: the match is right.",
+    ],
+)
+def test_a_doubt_in_other_words_leaves_the_rule_open(doubt: str) -> None:
+    limits = _limits(_with_signals((f"{DENIAL} {doubt}", "ev_0003")))
+    assert "`open remote shell` (a claim on it holds a doubt or a reservation)" in limits
+
+
+@pytest.mark.parametrize(
+    "denial",
+    [
+        DENIAL,
+        "The `open remote shell` label is refuted: the routine maps numbers to fixed names.",
+        "The `open remote shell` hit doesn't start a command; it is a constant-pattern match.",
+    ],
+)
+def test_a_plain_denial_clears_the_rule(denial: str) -> None:
+    assert "stay open" not in _limits(_with_signals((denial, "ev_0003")))
+
+
+@pytest.mark.parametrize(
+    ("other", "is_open"),
+    [
+        ("The `open remote shell` hit is unidentified and has to be looked at.", True),
+        ("The `open remote shell` hit stands at 0x4010.", False),
+        ("Whether the archive is whole is not known.", False),
+    ],
+)
+def test_a_doubt_of_a_claim_that_only_names_the_rule_leaves_it_open(
+    other: str, is_open: bool
+) -> None:
+    report = _with_signals((DENIAL, "ev_0003"), (other, "ev_0002"), named_by=["static claim 2"])
+    why = "`open remote shell` (another claim on it holds a doubt or a reservation)"
+    assert (why in _limits(report)) is is_open
+
+
+def test_a_doubt_the_report_does_not_print_leaves_the_rule_open() -> None:
+    doubt = "Who calls it is not known."
+    report = _with_signals((f"{DENIAL} {doubt}", "ev_0003"))
+    (signal,) = rule_signals(report, lambda claim: (claim.replace(f" {doubt}", ""), 1))
+    assert doubt not in signal.finding and "(1 sentence left out)" in signal.finding
+    assert signal.open == (RESERVED, SHORTENED)
+
+
 def test_a_claim_past_the_bound_says_that_it_is_cut() -> None:
     each = " ".join(["The `open remote shell` hit is no shell, as its table of names shows."] * 40)
     row = _with_signals((each, "ev_0003")).rule_standings[0]
     said = excerpt(each, row)
-    assert said is not None and said.shortened and said.left > 0
+    assert said is not None and said.left > 0
     assert len(said.text.split()) <= EXCERPT_WORDS + 1
     assert "its row prints the claim in part" in _limits(_with_signals((each, "ev_0003")))
 

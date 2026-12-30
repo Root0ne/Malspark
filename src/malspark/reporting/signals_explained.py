@@ -9,8 +9,10 @@ Two kinds of signal have a row in the table of a Benign report:
 
 A row stands only on entries: of a rule, the ones its claim cites beyond the rule's own
 answer; of a signature, the ones its table was read from. A row is what an analyst says, not
-a ruling: where the claims do not deny the whole match without a reservation, the row carries
-why (:attr:`Explained.open`), and the limitations name the rule again. A rule an analyst
+a ruling: where the claims do not deny the whole match without a reservation, another claim
+holds one, or the row leaves a sentence of its claim out, the row carries why
+(:attr:`Explained.open`), and the limitations name the rule again. A reservation is found by a
+list of words (``_RESERVED``). A rule an analyst
 holds right, or on which the claims disagree, has no row and is named
 (:func:`rules_beside`); every other matched rule and signature is counted. So what speaks
 against the verdict is named or counted in the report itself.
@@ -37,18 +39,29 @@ _PLACE = re.compile(r"0x[0-9a-fA-F]+")
 # An address as a sentence writes it, a routine named by its address too.
 _WRITTEN = re.compile(r"(?:0x|(?<=[A-Za-z][._]))([0-9a-fA-F]{4,16})\b")
 _QUOTED_NAME = re.compile(r'"([^"]+)"')
-# Words with which a sentence doubts, turns, or says that something was not looked at. A
-# sentence that holds one is never read as a plain denial.
+# Words with which a sentence doubts, turns, says that something was not looked at, or takes a
+# denial back. A list ends somewhere: what it misses still stands in the row, or the row says
+# that it prints the claim in part.
 _RESERVED = re.compile(
-    r"\b(?:may|might|could|can(?:not|'t)|possibly|perhaps|probably|likely|presumably|apparently|"
-    r"appears?|seems?|suspect(?:ed|s)?|assum\w*|provisional\w*|tentative\w*|doubt\w*|"
-    r"inconclusive|partly|but|however|yet|although|though|still|nevertheless|"
-    r"nonetheless|except|unless|whether|"
-    r"un(?:explained|resolved|confirmed|verified|clear|known|read|proven|certain|identified|"
-    r"determined)|"
-    r"(?:not|never|nor)\s+(?:been\s+|yet\s+|be\s+|fully\s+)*(?:read|checked|decompiled|"
-    r"disassembled|examined|inspected|traced|covered|opened|explained|known|clear|certain|"
-    r"established|confirmed|verified|proven|resolved|determined|shown|seen))\b|\?",
+    r"\b(?:may|might|could(?:n['\u2019]t)?|can(?:not|['\u2019]t)|possibl[ey]|perhaps|probabl[ey]|"
+    r"likely|unlikely|presumably|apparently|appears?|seems?|suspect(?:ed|s)?|assum\w*|"
+    r"provisional\w*|tentative\w*|doubt\w*|guess\w*|hypothes\w*|pending|inconclusive|"
+    r"insufficient\w*|incomplete\w*|ambiguous|partly|partial\w*|but|however|yet|although|though|"
+    r"still|nevertheless|nonetheless|except|unless|whether|withdr[ae]w\w*|retract\w*|"
+    r"uncertain\w*|unsure|"
+    r"un(?:explained|resolved|confirmed|verified|clear|known|read|proven|identified|determined|"
+    r"checked|tested|examined|settled)|"
+    r"(?:is|are|was|were|remains?|stays?|left)\s+(?:an?\s+)?open|"
+    r"confidence\s+(?:is|was|stays|remains)\s+(?:capped|low|limited|moderate|medium)|"
+    r"low\s+confidence|structural\s+only|needs?\s+(?:further|more|to\s+be)|"
+    r"match\s+(?:is|was)\s+(?:right|real|genuine|correct)|"
+    r"(?:I|we)\s+(?:am|are|do|did|have|had|was|were)(?:\s+not|n['\u2019]t)|"
+    r"not\s+(?:an?\s+)?(?:full|complete|whole|sure|enough|conclusive|possible))\b"
+    r"|(?:\b(?:not|never|nor)|n['\u2019]t)\s+(?:(?:been|be|yet|further|\w+ly)\s+)*"
+    r"(?:read|checked|decompiled|disassembled|examined|inspected|traced|covered|opened|"
+    r"explained|known|clear|certain|established|confirmed|verified|proven|resolved|determined|"
+    r"shown|seen|analy[sz]ed|reviewed|followed|tested|settled|identified|excluded|"
+    r"ruled\s+out)\b|\?",
     re.IGNORECASE,
 )
 
@@ -63,6 +76,7 @@ _GOES_ON = re.compile(
 RESERVED = "a claim on it holds a doubt or a reservation"
 SHORTENED = "its row prints the claim in part"
 TECHNIQUE_ONLY = "its technique is denied, not the match"
+OTHERS_RESERVED = "another claim on it holds a doubt or a reservation"
 
 
 def denied_in_part(places: int) -> str:
@@ -92,10 +106,8 @@ class Excerpt:
     """The sentences of a claim a row prints."""
 
     text: str
-    # How many of its sentences the row leaves out, and whether one of them speaks of the
-    # rule or holds a doubt after one that does.
+    # How many of its sentences the row leaves out.
     left: int = 0
-    shortened: bool = False
     # Whether a sentence on the rule, or one after it, doubts or takes something back.
     reserved: bool = False
 
@@ -214,12 +226,7 @@ def excerpt(claim: str, row: RuleStanding, places: str = "") -> Excerpt | None:
         parts.append(said[at])
         before = at
     parts.extend(["…"] if before != len(said) - 1 else [])
-    return Excerpt(
-        " ".join(parts),
-        len(said) - len(shown),
-        not shown.issuperset([*on, *turned]),
-        bool(turned),
-    )
+    return Excerpt(" ".join(parts), len(said) - len(shown), bool(turned))
 
 
 # A claim as the report prints it, and how many of its sentences that leaves out.
@@ -239,6 +246,12 @@ def _place_of(row: RuleStanding, part: str) -> str:
     if not where and row.in_data:
         where = "in data, no code"
     return f"{where}; also {beside}" if where and beside else where or beside
+
+
+def _holds_a_doubt(claim: ClaimInForceRow | None, row: RuleStanding) -> bool:
+    """Whether ``claim``, which neither denies nor supports the match, leaves it open."""
+    said = excerpt(claim.claim, row) if claim is not None else None
+    return said is not None and said.reserved
 
 
 def _rule_signal(
@@ -279,7 +292,7 @@ def _rule_signal(
                 # What the report does not print may be the doubt.
                 stored = excerpt(claim.claim, row, part)
                 doubts = said.reserved or (stored is not None and stored.reserved)
-                said = Excerpt(said.text, said.left + dropped, True, doubts)
+                said = Excerpt(said.text, said.left + dropped, doubts)
             if said.reserved:
                 reasons[RESERVED] = None
             if not of_technique:
@@ -290,8 +303,13 @@ def _rule_signal(
     if not found:
         return None
     _rank, part, said, entries = min(found, key=lambda one: one[0])
-    if said.shortened:
+    if said.left:
+        # A sentence left out may hold a doubt in words no list has.
         reasons[SHORTENED] = None
+    if RESERVED not in reasons and any(
+        _holds_a_doubt(claims.get(label), row) for label in row.named_by
+    ):
+        reasons[OTHERS_RESERVED] = None
     if not whole and not named:
         reasons[TECHNIQUE_ONLY] = None
     elif not whole and len(named) < row.places:
