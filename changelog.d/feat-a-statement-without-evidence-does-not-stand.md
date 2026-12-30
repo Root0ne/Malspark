@@ -9,7 +9,7 @@
   the evidence bundle with the reason. A sentence its writer corrects or cuts needs
   a row that shows the new one and keeps every name the evidence holds; a second
   reader is then shown both wordings, not told which is new, and says which one the
-  evidence bears out. Up to three entries may be named for one sentence. No sentence goes
+  evidence bears out; where it cannot tell, the first stands. Up to three entries may be named for one sentence. No sentence goes
   until a second reading, with the nearest rows of the whole evidence, finds nothing for
   it either; where that reading fails, the sentence stands and the report says so. The verdict, the severity, the family and the
   category are never left out, the limitations only where the evidence says

@@ -272,10 +272,29 @@ def _address(value: str) -> str:
     return next(iter(addresses_in(value)), "") if _AN_ADDRESS.fullmatch(value) else ""
 
 
+# What a value stands between in an entry's text or in a sentence, and its middle left out.
+_TOKENS = re.compile(r"[^\s\"'`,;=()\[\]{}<>|]+")
+_LEFT_OUT = re.compile(r"\.{3}|…")
+_A_SIDE = 4
+
+
+def _shortened(value: str, text: str) -> bool:
+    """Whether ``value``, written with its middle left out ("1234abcd...89abcdef"), is one of the
+    values of ``text``: one that begins and ends so, each side long enough to tell it."""
+    sides = _LEFT_OUT.split(value)
+    if len(sides) != 2 or min(map(len, sides)) < _A_SIDE:
+        return False
+    begins, ends = sides
+    return any(
+        len(one) > len(begins) + len(ends) and one.startswith(begins) and one.endswith(ends)
+        for one in _TOKENS.findall(text)
+    )
+
+
 def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -> list[str]:
     """The values ``new`` states that neither ``old`` states nor one of an entry's ``texts``
-    holds, in order. ``forms`` reads an address in each of its spellings, and a name before a
-    word joined to it ("OpenThing-based")."""
+    holds, in order. ``forms`` reads an address in each of its spellings, a name before a word
+    joined to it ("OpenThing-based"), and a value whose middle is left out."""
     held = "\n".join(texts)
     said, was = _same(held), _same(old)
     known_at = addresses_in(f"{old}\n{held}") if forms else frozenset[str]()
@@ -286,6 +305,8 @@ def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -
             if _address(name) in known_at:
                 return True
             ways.append(_JOINED_WORD.sub("", name))
+            if _shortened(_same(name), said) or _shortened(_same(name), was):
+                return True
             if (cut := name.lstrip(".…")) != name and name.startswith(("..", "…")):
                 # The end of a longer name, as its writer shortened it.
                 return bool(cut) and (_same(cut) in said or _same(cut) in was)

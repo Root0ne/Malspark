@@ -18,7 +18,8 @@ The writer then gives one decision for each open statement, a section's together
 request of their own, and is asked once more where the answer was refused. A sentence it writes
 anew is never printed on its word: a reader is shown both wordings, not told which is new, and
 says which the record bears out (``statement_questions.PAIR_PROMPT``). The one it takes stands,
-whole as it was written; the first one stands where it takes both. A statement goes only where its
+whole as it was written; the first one stands where it takes both, and without a citation where it
+says the rows do not tell which is right. A statement goes only where its
 writer and a reader find nothing that carries it, and never one that opens a list or a paragraph
 that stands (``statement_nature.leads_in``). Where the reader objects to a part of it alone, the
 writer is asked for a wording without that part, if it was asked only once; no code cuts one out.
@@ -121,8 +122,8 @@ KEPT_CODE = "statement.kept"
 CHANGED_CODE = "statement.changed"
 
 # A statement that stands as written though the check objects to it: unanswered, by its writer or
-# by a reader, in a fixed place, with a citation its text may not carry, or as the check failed on
-# it.
+# by a reader, in a fixed place, with a part no row was found for, where the rows do not tell which
+# of two wordings is right, with a citation its text may not carry, or as the check failed on it.
 NOT_SETTLED_CODE = "statement.not_settled"
 
 # The rows of the whole record a second search adds at most.
@@ -404,7 +405,8 @@ class _Round:
             for unit in units:
                 look = by_id[unit.id].look
                 if look is not None and look.status == asked.NOT_IN_ENTRY:
-                    says = _no_row_for(look.words, part=self._objects_to_a_part(unit, look.words))
+                    part = self._objects_to_a_part(unit, look.words, every=False)
+                    says = _no_row_for(look.words, part=part)
                     for one in (unit, by_id[unit.id].unit):
                         one.missing, one.says = look.words, says
             return {unit.id for unit in units if by_id[unit.id].read is not None}
@@ -447,10 +449,13 @@ class _Round:
             one.look = None
         await self._look(pairs, PAIR_CALL)
 
-    def _objects_to_a_part(self, unit: Unit, words: str) -> bool:
+    def _objects_to_a_part(self, unit: Unit, words: str, *, every: bool = True) -> bool:
         """Whether ``words``, for which a reader found no row, are a part of a statement beside
-        which it finds something else, to which nobody objects."""
-        return not self._stands_without(unit, words) and asked.finds_more_than(words, unit.sentence)
+        which it finds something else: to stay for that, ``every`` value of the rest stands in the
+        run; to be asked for a wording without the part, one of them."""
+        return not self._stands_without(unit, words) and self.rules.finds_beside(
+            unit, words, every=every
+        )
 
     def _stands_without(self, unit: Unit, words: str) -> bool:
         """Whether a statement stands though no row was found for ``words``: it denies them or
@@ -472,7 +477,7 @@ class _Round:
             and not _required(self.report, one)
             and _key(one) not in self.broke
             and feeds_back()
-            and self._objects_to_a_part(found.unit, judged.words)
+            and self._objects_to_a_part(found.unit, judged.words, every=False)
         )
 
     def _unsettled(self, found: _Found) -> bool:
@@ -496,7 +501,8 @@ class _Round:
     async def _look(self, found: Sequence[_Found], call: str) -> None:
         """Have a reader judge ``found`` as they stand, or which of two wordings the record bears
         out, once, with more of the record: what it calls carried or no finding is settled by it,
-        and the rest of what it says is kept."""
+        and the rest of what it says is kept. The first wording is not carried by it where a
+        reader found no row for a part of that before."""
         if not found or self.stopped or self.reader is None:
             return
         try:
@@ -510,7 +516,10 @@ class _Round:
             return
         for one in found:
             held = said[one.unit.id]
-            if held.status == asked.TAKES_OLD:
+            missing = one.unit.missing
+            if held.status == asked.TAKES_OLD and not (
+                missing and self._objects_to_a_part(one.unit, missing, every=False)
+            ):
                 held = replace(held, status=asked.HOLDS)
             if not held.void and held.status in (asked.NO_FINDING, asked.HOLDS):
                 one.read, one.look = held, None
@@ -854,8 +863,14 @@ class _Round:
             return _row(NOT_SETTLED_CODE, one, end), "not read again"
         if found.look is not None:
             because += f"; a reader: {_said_by_the_check(judged)}"
+        if judged.status == asked.OPEN:
+            return _row(NOT_SETTLED_CODE, one, f"stands: {because}"), "open between two wordings"
         otherwise = judged.status == asked.OTHERWISE
         words = unit.sentence if judged.status == asked.NEITHER else judged.words
+        part = "stands, though no row was found for a part of it, as "
+        if judged.status == asked.TAKES_OLD:
+            end = f"{part}a reader did not take the wording without that part: {because}"
+            return _row(NOT_SETTLED_CODE, one, end), "a part without a row"
         if not otherwise and self._stands_without(unit, words):
             return self._kept(one, because), "stands without a row"
         if otherwise and wrote.status != asked.WITHDRAWN and self.rules.by_nature(unit):
@@ -864,9 +879,13 @@ class _Round:
         if wrote.against:
             end = f"stands, since a reader does not bear out what its writer gave: {because}"
             return _row(NOT_SETTLED_CODE, one, end), "not settled by two"
+        if judged.status == asked.NEITHER and unit.missing:
+            # The reader who objected to a part alone did not object to the rest.
+            words = unit.missing
+            end = f"{part}a reader did not take the wording without that part: {because}"
+        else:
+            end = f"{part}its writer gave no wording without that part: {because}"
         if not otherwise and self._objects_to_a_part(unit, words):
-            end = "stands, though no row was found for a part of it, as its writer gave no wording "
-            end += f"without that part: {because}"
             return _row(NOT_SETTLED_CODE, one, end), "a part without a row"
         write.leave_out(one)
         return _row(STATEMENT_LEFT_OUT_CODE, one, f"is left out: {because}"), "left out"
@@ -930,6 +949,10 @@ def _said_by_the_check(read: Held | None) -> str:
         return f"{safe_finding_value(read.entry)} says otherwise"
     if read.status == asked.TAKES_NEW:
         return f"a row of {safe_finding_value(read.entry)}"
+    if read.status == asked.TAKES_OLD:
+        return f"the first wording, on a row of {safe_finding_value(read.entry)}"
+    if read.status == asked.OPEN:
+        return "the rows do not tell which of two wordings is right"
     if read.status == asked.NEITHER:
         return "no row bears out either wording"
     return f"no row was found for {safe_finding_value(read.words)!r}"
@@ -960,7 +983,8 @@ def _not_shared(first: str, second: str) -> str:
     """The words that stand in one of two texts alone."""
     texts = [text.split() for text in (first, second)]
     was, now = ({word.lower() for word in text} for text in texts)
-    return " ".join(word for text in texts for word in text if word.lower() not in was & now)
+    shared = was & now
+    return " ".join(word for text in texts for word in text if word.lower() not in shared)
 
 
 def _searched(reader: Reader, reading: Reading, words: str) -> Reading | None:

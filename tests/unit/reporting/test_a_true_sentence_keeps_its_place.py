@@ -14,10 +14,12 @@ import pytest
 
 from malspark.core.spend import SpendCeilingStop
 from malspark.reporting import statement_questions
+from malspark.reporting.absence_answers import carries_negation
 from malspark.reporting.models import ConfigItem, KeyFinding, SeverityAssessment
 from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.statement_nature import (
     affirms,
+    denies_more,
     finds_beside,
     found_in,
     gives_advice,
@@ -32,6 +34,7 @@ from malspark.reporting.statement_questions import (
     speaks_of_what_is_denied,
 )
 from malspark.reporting.statement_reading import list_sizes, whole_object
+from malspark.reporting.statement_round import _not_shared
 from malspark.reporting.statement_values import (
     addresses_in,
     in_another_unit,
@@ -436,7 +439,7 @@ WITH_COUNTS = (
     _entry(7, {"files": 3, "keys": 9}),
     _entry(8, {"techniques": [{"name": "Scheduled Task", "score": 40}]}),
 )
-STANDS, GOES = "stands", "goes"
+STANDS, UNCITED, GOES = "stands", "stands, with no entry named for it", "goes"
 
 
 def _none(words: str) -> dict[str, Any]:
@@ -497,7 +500,7 @@ REWRITES = (
     ),
     ("It encrypts documents and uses port 80.", _new("It listens on port 4443.", PORT), False),
 )
-CHOICES = ("new", "old", "both", "neither", "a miscopied row", "nothing", "another word")
+CHOICES = ("new", "old", "both", "open", "neither", "a miscopied row", "nothing", "another word")
 
 
 @pytest.mark.parametrize("first", [True, False])
@@ -515,6 +518,8 @@ def test_a_new_sentence_is_written_whole_or_not_at_all_as_a_reader_of_both_says(
     row = wrote["evidence"][0]
     for choice in CHOICES:
         said: dict[str, Any] | None = {"answer": choice, **row}
+        if choice in ("open", "neither"):
+            said = {"answer": choice}
         if choice == "a miscopied row":
             said = {"answer": "new", "entry": "ev_0003", "row": "no such row is here"}
         if choice == "nothing":
@@ -531,6 +536,11 @@ def test_a_new_sentence_is_written_whole_or_not_at_all_as_a_reader_of_both_says(
         elif choice in ("old", "both"):
             # A denial or a text its check refuses the row's entry for does not cite it.
             assert body == old and (code != ENDS_UNSETTLED or "does not cite" in _message(done))
+        elif choice == "open":
+            # An answer: it is asked once, and nothing is missing.
+            assert (_body(report), code) == (old, ENDS_UNSETTLED) and not done.degradations
+            assert "the rows do not tell which of two wordings is right" in _message(done)
+            assert len(reporter.calls("statement choice")) == 1
         elif choice == "neither":
             ends = (old, "statement.kept") if denies else ("", "statement.left_out")
             assert (body, code) == ends
@@ -538,6 +548,91 @@ def test_a_new_sentence_is_written_whole_or_not_at_all_as_a_reader_of_both_says(
             assert (_body(report), code) == (old, ENDS_UNSETTLED)
             assert len(reporter.calls("statement choice")) == 2
             assert "got no answer from a reader on 1 statements" in done.degradations[0]
+
+
+def test_a_denial_that_comes_new_needs_the_row_that_shows_it() -> None:
+    done_ = "A scheduled task was created at logon."
+    searched = {"entry": "ev_0002", "row": '"hosts": []'}
+    for old, new, row, written in (
+        (done_, NO_TASK, CREATED, False),
+        (done_, NO_TASK, PORT, False),
+        ("It reads three hosts.", "It reads no hosts.", searched, True),
+        # What the first wording denies, too, is no change.
+        (f"{NO_TASK[:-1]}, and it stops the printer.", NO_TASK, PORT, True),
+        (f"{NO_TASK[:-1]}, and it stops the printer.", "It opened no window.", PORT, False),
+    ):
+        report = _report(old)
+        reporter = _Reporter(
+            lambda *_: _none("stops the printer"),
+            lambda *_, new=new, row=row: _new(new, row),
+            lambda *_, row=row: {"answer": "new", **row},
+        )
+        done = _check(report, reporter, "question", WITH_A_TASK)
+        assert _uncited(report) == (new if written else old), (old, new)
+        if not written:
+            assert _codes(done) == [ENDS_UNSETTLED] and done.degradations
+            again = reporter.calls("statement choice")[1]
+            assert "does not show that what this wording denies was looked for" in again
+
+
+def test_each_statement_of_a_request_is_read_in_the_order_it_was_shown_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    count = 12
+    entries = (*ENTRIES, _entry(5, {"rows": [f"helper{n}.exe" for n in range(count)]}))
+    wrote = {
+        f"helper{n}.exe": f"It starts helper{n}.exe early, by worker.exe." for n in range(count)
+    }
+    rows = {name: {"entry": "ev_0005", "row": f'"{name}"'} for name in wrote}
+
+    def _name(sentence: str) -> str:
+        found = re.search(r"helper\d+\.exe", sentence)
+        assert found is not None
+        return found.group()
+
+    def _takes_new(name: str) -> bool:
+        return int(re.sub(r"\D", "", name)) % 3 == 0
+
+    def _run(split: bool) -> None:
+        tried: dict[str, int] = {}
+
+        def _choose(old: str, _text: str) -> dict[str, Any]:
+            name = _name(old)
+            tried[name] = tried.get(name, 0) + 1
+            if name == "helper4.exe" and tried[name] == 1:
+                return {"answer": "perhaps"}
+            return {"answer": "new" if _takes_new(name) else "old", **rows[name]}
+
+        report = _report(" ".join(f"It starts {name} by worker.exe." for name in wrote))
+        write = lambda sentence, _text: _new(  # noqa: E731
+            wrote[_name(sentence)], rows[_name(sentence)], WORKER
+        )
+        reporter = _Reporter(None, write, _choose)
+        done = _check(report, reporter, "question", entries)
+        expected = (
+            wrote[name] if _takes_new(name) else f"It starts {name} by worker.exe."
+            for name in wrote
+        )
+        assert _uncited(report) == " ".join(expected) and not done.degradations
+        pairs = reporter.calls("statement choice")
+        assert tried == {name: 1 + (name == "helper4.exe") for name in wrote}
+        firsts = [" early," in one for one in re.findall(r'WORDING 1: "(.*)"\n', pairs[0])]
+        # One request holds both orders; the refused answer alone is asked again.
+        assert split or (set(firsts) == {True, False} and len(pairs) == 2)
+        assert not split or len(pairs) == count + 1
+        assert pairs[-1].count("WORDING 1:") == 1 and "helper4.exe" in pairs[-1]
+
+    _run(split=False)
+
+    def _apart(self: Any, units: Any, _prompt: int, _by_section: bool) -> list[Any]:
+        requests = []
+        for unit in units:
+            requests.append(statement_questions.Request(self.calls))
+            requests[-1].add(unit)
+        return requests
+
+    monkeypatch.setattr("malspark.reporting.statement_round._Round._packed", _apart)
+    _run(split=True)
 
 
 def test_the_first_wording_cites_the_row_a_reader_copied_for_it() -> None:
@@ -568,8 +663,10 @@ NOWHERE = {"decision": "other_row", "entry": "ev_0003", "row": "no such row is h
     [
         # Its writer is asked once more, for a wording without the part.
         (STEALS, [OUT, LESS], "steals passwords", "new", LESS["text"], 2),
-        (STEALS, [OUT, LESS], "steals passwords", "old", STANDS, 2),
-        (STEALS, [OUT, LESS], "steals passwords", "neither", GOES, 2),
+        (STEALS, [OUT, LESS], "steals passwords", "old", UNCITED, 2),
+        (STEALS, [OUT, LESS], "steals passwords", "both", UNCITED, 2),
+        (STEALS, [OUT, LESS], "steals passwords", "open", UNCITED, 2),
+        (STEALS, [OUT, LESS], "steals passwords", "neither", UNCITED, 2),
         (STEALS, [OUT, LESS], "steals passwords", "another word", STANDS, 2),
         # It gives none, or one that does not hold, or was asked twice.
         (STEALS, [OUT, OUT], "steals passwords", "new", STANDS, 2),
@@ -587,6 +684,26 @@ NOWHERE = {"decision": "other_row", "entry": "ev_0003", "row": "no such row is h
             "It calls OpenThing.",
             2,
         ),
+        # What is left names a thing no entry holds: it was found nowhere, either.
+        ("It starts gone.exe and steals passwords.", [OUT], "steals passwords", "new", GOES, 1),
+        (
+            "It starts worker.exe by gone.exe and steals passwords.",
+            [OUT, OUT],
+            "steals passwords",
+            "new",
+            GOES,
+            2,
+        ),
+        # What is left is a finding however its verb is written.
+        (
+            "The loader wrote worker.exe silently.",
+            [OUT, _new("The loader wrote worker.exe.", WORKER, cut=True)],
+            "silently",
+            "new",
+            "The loader wrote worker.exe.",
+            2,
+        ),
+        ("The loaders start worker.exe silently.", [OUT, OUT], "silently", "new", UNCITED, 2),
         # No row for any of it, or for all that is said of its subject.
         (STEALS, [OUT, LESS], STEALS, "new", GOES, 1),
         ("The dropped loader steals passwords.", [OUT], "steals passwords", "new", GOES, 1),
@@ -610,8 +727,11 @@ def test_a_part_without_a_row_is_taken_out_by_its_writer_or_not_at_all(
         lambda *_: left.pop(0),
         lambda *_: {"answer": choice, **(OPENS if "OpenThing" in old else WORKER)},
     )
-    _check(report, reporter, mode, ENTRIES)
-    assert _uncited(report) == {STANDS: old, GOES: ""}.get(end, end)
+    done = _check(report, reporter, mode, ENTRIES)
+    assert _uncited(report) == {STANDS: old, UNCITED: old, GOES: ""}.get(end, end)
+    if end == UNCITED:
+        assert _body(report) == old and _codes(done) == [ENDS_UNSETTLED]
+        assert not done.degradations
     questions = reporter.calls("statement question")
     assert len(questions) == asked
     if asked == 2 and answers[0] is OUT:
@@ -643,13 +763,27 @@ def test_what_is_left_beside_words_without_a_row_is_a_finding_or_their_subject()
         ("The write was blocked at worker.exe.", "was blocked", False),
         ("It starts worker.exe.", "It starts worker.exe", False),
         ("It has no window and steals passwords.", "steals passwords", False),
+        ("The loader wrote worker.exe silently.", "silently", True),
+        ("The sample sent the key encoded.", "encoded", True),
+        ("The loaders start worker.exe silently.", "silently", True),
+        ("The loader at worker.exe stole passwords.", "stole passwords", False),
+        ("It starts gone.exe and steals passwords.", "steals passwords", False),
+        ("It starts gone.exe by worker.exe and steals.", "and steals", False),
+        ("It starts 3 helpers and steals passwords.", "steals passwords", True),
     ):
-        assert finds_more_than(words, sentence) is finds, (sentence, words)
+        held = lambda value: "gone" not in value  # noqa: E731
+        assert finds_more_than(words, sentence, held) is finds, (sentence, words)
+    mixed = "It starts gone.exe by worker.exe and steals."
+    assert finds_more_than("and steals", mixed, held, every=False)
 
 
 def test_the_question_of_two_wordings_says_what_shows_a_thing_as_the_reading_does() -> None:
     assert "does not show the thing itself" in PAIR_PROMPT
-    assert "leaves out something the rows bear out is not the better one" in PAIR_PROMPT
+    assert "or leaves out something they bear out" in PAIR_PROMPT
+    for prompt in (PAIR_PROMPT, READER_PROMPT):
+        assert "unless a row speaks against it" in prompt
+    for answer in ('"1" or "2"', '"both"', '"open"', '"neither"'):
+        assert PAIR_PROMPT.count(f"\n- {answer}: ") == 1
     assert "no proof that a thing is absent" in PAIR_PROMPT
     assert len(PAIR_PROMPT) < 0.6 * len(READER_PROMPT)
 
@@ -673,7 +807,25 @@ def test_the_whole_object_of_a_row_is_shown_and_never_a_huge_one() -> None:
     assert loads(whole_object('"name": "item"', dumps(huge))) == {
         "name": "item",
         "state": "partial",
+        "note": "9000 characters, left out here",
     }
+    # A short list stays beside a long field, and what a long one holds is told.
+    note = {"name": "item", "urls": ["one.test", "two.test"], "rows": rows, "of": {"a": 1}}
+    said = whole_object('"name": "item"', dumps(note))
+    assert loads(said) == {
+        "name": "item",
+        "urls": ["one.test", "two.test"],
+        "rows": "40 items, left out here",
+        "of": "1 fields, left out here",
+    }
+    assert not speaks_of_what_is_denied("It names no rows.", "") and not carries_negation(said)
+    # Many short lists give way to their sizes, and many of these to how many fields there are.
+    lists = {f"list{n}": ["n" * 200] for n in range(40)}
+    said = loads(whole_object('"name": "item"', dumps({"name": "item", **lists})))
+    assert said["name"] == "item" and said["list7"] == "1 items, left out here"
+    fields = {f"list{n}": ["n" * 400] for n in range(400)}
+    said = loads(whole_object('"name": "item"', dumps({"name": "item", **fields})))
+    assert said == {"name": "item", "left out here": "400 fields"}
     assert whole_object("no such row", dumps(RUNS)) == whole_object("a", "plain text") == ""
 
 
@@ -742,6 +894,22 @@ def test_a_sentence_that_opens_what_still_stands_is_not_taken_out_alone() -> Non
 
 
 # -- the forms of a value ----------------------------------------------------------
+
+
+def test_a_value_with_its_middle_left_out_is_the_one_that_begins_and_ends_so() -> None:
+    whole = f"1234abcd{'0' * 50}ab38ef"
+    texts = [f'{{"digest": "{whole}", "path": "C:/Files/one/two.exe"}}']
+    for said, held in (
+        ("1234abcd...ab38ef", True),
+        ("1234abcd…38ef", True),
+        ("1234abcd...ab38ee", False),
+        ("1234abce...ab38ef", False),
+        # Too few letters on one side tell nothing, nor do two halves with nothing left out.
+        ("1234abcd...ef", False),
+        (f"1234abcd{'0' * 50}...ab38ef", False),
+    ):
+        assert (not_held(f"The file {said} runs.", "", texts, forms=True) == []) is held, said
+        assert not_held(f"The file {said} runs.", "", texts) != []
 
 
 def test_the_forms_of_an_address_are_one_and_another_address_is_another() -> None:
@@ -943,6 +1111,11 @@ def test_the_bundle_says_of_the_judge_s_sentence_that_the_report_left_it_out() -
     )
 
 
+def _numbered(text: str) -> str:
+    """``text`` with another number at each of its words."""
+    return " ".join(f"{word}{n}" for n, word in enumerate(text.split()))
+
+
 # -- cost --------------------------------------------------------------------------
 
 
@@ -959,6 +1132,9 @@ def test_the_bundle_says_of_the_judge_s_sentence_that_the_report_left_it_out() -
         (lambda text: in_another_unit(text, text, text), "30 seconds and 3 files, "),
         (finds_beside, "it calls it and has no name, but runs, "),
         (only_limits, "only the unpacked one lacks it, "),
+        (lambda text: denies_more(text, text), "it opens a file, reads no name, "),
+        (lambda text: _not_shared(_numbered(text), _numbered(text)[1:]), "a word "),
+        (lambda text: not_held("1234...cdef", "", [text], forms=True), "1234567 "),
         (gives_advice, "the hosts should be isolated "),
         (lambda text: speaks_of_what_is_denied(text, text), "no task, was: created; "),
         (lambda text: whole_object('"a": 1', '{"a": 1, "b": "' + text + '"}'), "abcd"),

@@ -995,7 +995,8 @@ _LOOKED_THROUGH = 1_000_000
 def whole_object(row: str, answer: str) -> str:
     """The object of an ``answer`` that ``row`` was copied from, whole: the largest one of
     :data:`_OBJECT_CHARS` at most, so that a field which limits what the row says is read with
-    it. Of a longer one its short plain fields, and "" where there is no object to give."""
+    it. Of a longer one its short fields and lists, with what each other field holds told beside
+    its name, and "" where there is no object to give."""
     node = _parsed(answer) if len(answer) <= _LOOKED_THROUGH else None
     ways = [way for way in dict.fromkeys((row, row.partition('": ')[2])) if way.strip()]
 
@@ -1015,13 +1016,31 @@ def whole_object(row: str, answer: str) -> str:
         inside = node.values() if isinstance(node, dict) else node
         held = (one for one in inside if isinstance(one, (dict, list)) and one)
         node = next((one for one in held if _holds(_dumped(one))), None)
-    plain = {
-        key: value
+    short = {
+        key
         for key, value in last.items()
-        if not isinstance(value, (dict, list)) and len(str(value)) <= _PLAIN_CHARS
+        if not isinstance(value, dict)
+        and len(_dumped(value) if isinstance(value, list) else str(value)) <= _PLAIN_CHARS
     }
-    said = _dumped(plain)
+    plain = {key for key in short if not isinstance(last[key], list)}
+    # Too many short lists give way to what is told of them.
+    for kept in dict.fromkeys(map(frozenset, (short, plain))):
+        said = _dumped({key: last[key] if key in kept else _told_of(last[key]) for key in last})
+        if kept and _short_of(said):
+            return said
+    said = _dumped(
+        {key: last[key] for key in last if key in plain}
+        | {"left out here": f"{len(last) - len(plain)} fields"}
+    )
     return said if plain and _short_of(said) else ""
+
+
+def _told_of(value: Any) -> str:
+    """What stands for a field that is too long to be shown: how much it holds. No word of it
+    denies anything, as the row it stands in may be cited."""
+    if isinstance(value, (dict, list)):
+        return f"{len(value)} {'items' if isinstance(value, list) else 'fields'}, left out here"
+    return f"{len(str(value))} characters, left out here"
 
 
 def list_sizes(answer: str, rows: Collection[str], counted: Collection[str]) -> set[int]:

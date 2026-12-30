@@ -127,7 +127,6 @@ _SPEAKS_AGAINST = re.compile(
     r"|exclud(?:es?|ed)|lack(?:s|ed)?|fail(?:s|ed)?\s+to|free\s+of)\b",
     re.IGNORECASE,
 )
-_ASSESSES = re.compile(r"\bassess(?:e[sd]|ment)?\b", re.IGNORECASE)
 _WAYS = (_leaves_open, _LIMITS.search, _NOT_DONE.search, _SPEAKS_AGAINST.search)
 # The denied clauses told in other words than the sentence's own (a bracket's joined to its
 # clause) that are looked for.
@@ -137,6 +136,14 @@ _MISSED = 8
 def denies(sentence: str) -> bool:
     """Whether ``sentence`` denies something in any of the ways it can, "only" among them."""
     return any(way(sentence) for way in _WAYS)
+
+
+def denies_more(new: str, old: str) -> bool:
+    """Whether ``new`` denies something that ``old`` does not."""
+    if not carries_negation(new) or not carries_negation(old):
+        return carries_negation(new)
+    denied, was = (content_words(one) - content_words(found_in(one)) for one in (new, old))
+    return not denied <= was
 
 
 # An act joined to a denial by a verb of its own: "it calls OpenThing and creates no task".
