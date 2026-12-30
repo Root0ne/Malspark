@@ -24,6 +24,7 @@ from malspark.reporting.composer import (
     _SYSTEM,
     CAPTURED_OUTPUT_FENCE_ID,
     CAPTURED_OUTPUT_FENCE_STATEMENT,
+    SelectedFrame,
     _bundle_text,
     _material,
     _selected_text,
@@ -88,7 +89,8 @@ class TestACutText:
         bundle = self._bundle(text)
         material = _material(bundle, None, None, pack=f"[ev_0003] names: {excerpt_view(text * 9)}")
         shown = select(material, room, frame=_FENCE_CHARS)
-        return f"{shown.pack}\n{_selected_text('packing_obfuscation', bundle, material, shown)}"
+        frame = SelectedFrame.of("packing_obfuscation", bundle)
+        return f"{shown.pack}\n{_selected_text(frame, material, shown)}"
 
     @pytest.mark.parametrize("room", [3_000, 9_000])
     def test_stays_fenced_quoted_and_escaped(self, room: int) -> None:
