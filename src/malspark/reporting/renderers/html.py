@@ -54,6 +54,7 @@ from malspark.reporting.renderers.markdown import (
     report_title,
     run_network_values,
 )
+from malspark.reporting.report_shape import DIAGRAMS, FLOW_DIAGRAM_TITLE, shape_of
 from malspark.utils.written_forms import unseen_written_out
 
 # Each figure kind is anchored to the section it illustrates so the graphic sits
@@ -94,6 +95,11 @@ _MARKER_BYTES = 16
 
 # A Mermaid diagram's source as the Markdown renderer writes it into the HTML.
 _MERMAID_BLOCK = re.compile(r'<pre><code class="language-mermaid">.*?</code></pre>\n?', re.DOTALL)
+# The same source in the bundle, under its label, where the analyst report leaves it out.
+_MOVED_DIAGRAM = re.compile(
+    rf"<p><strong>{re.escape(FLOW_DIAGRAM_TITLE)}</strong></p>\n?" + _MERMAID_BLOCK.pattern,
+    re.DOTALL,
+)
 _H2_SPLIT_RE = re.compile(r"(?=<h2>)")
 _H2_HEAD_RE = re.compile(r"^<h2>(.*?)</h2>", re.DOTALL)
 _H3_RE = re.compile(r"<h3>(.*?)</h3>", re.DOTALL)
@@ -488,12 +494,19 @@ class HtmlRenderer:
             from malspark.reporting.figures import build_execution_flow
             from malspark.reporting.renderers.analyst import FIGURE_KINDS
 
-            figures = [fig for fig in figures if fig.kind in FIGURE_KINDS]
+            embed_figures = embed_figures and DIAGRAMS not in shape_of(report).left
+            figures = [fig for fig in figures if fig.kind in FIGURE_KINDS and embed_figures]
             # The execution flow is drawn from the steps the report holds now:
             # the composer writes them after the stored figures were drawn.
             flow = build_execution_flow(report) if embed_figures else None
             if flow is not None:
                 figures.insert(0, flow)
+        elif self._layout == BUNDLE and embed_figures and DIAGRAMS in shape_of(report).left:
+            # The diagram the analyst report of this verdict leaves to the bundle.
+            from malspark.reporting.figures import build_execution_flow
+
+            if (flow := build_execution_flow(report)) is not None:
+                figures = [flow, *(fig for fig in figures if fig.kind != flow.kind)]
         if figures:
             # A stored report's figures were drawn when it was built, perhaps
             # before their text was defanged: each is read again here, with
@@ -566,6 +579,8 @@ class HtmlRenderer:
             # The Markdown's diagram source; the HTML draws the flow as a figure.
             html = _MERMAID_BLOCK.sub("", html)
             html = _cited_superscripts(html)
+        elif self._layout == BUNDLE:
+            html = _MOVED_DIAGRAM.sub("", html)
         if self._self_contained:
             html = _notes_in_the_document(html, self._notes, self._bundle_location, self._cited)
         return html

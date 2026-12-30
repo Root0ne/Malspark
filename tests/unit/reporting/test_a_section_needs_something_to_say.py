@@ -16,6 +16,7 @@ from langchain_core.messages import AIMessage
 
 from malspark.extractors.capability_matrix import benign_technique_reason
 from malspark.pipeline.rule_match_statements import says_not_shown
+from malspark.reporting import report_shape
 from malspark.reporting.composer import (
     _INSTRUCTIONS,
     _PROSE_SECTIONS,
@@ -529,10 +530,16 @@ def test_no_heading_of_a_benign_report_names_a_malicious_purpose(layout: str) ->
     benign, malware = _headings("Benign"), _headings("Malware")
     for title, neutral in BENIGN_HEADINGS.items():
         assert title in malware and neutral not in malware
-        assert neutral in benign and title not in benign
+        assert title not in benign
+        # The analyst report of this verdict leaves these sections to the bundle.
+        assert (neutral in benign) is (layout != ANALYST)
 
 
-def test_a_link_to_a_renamed_section_and_its_figure_find_the_heading() -> None:
+def test_a_link_to_a_renamed_section_and_its_figure_find_the_heading(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The report that prints every part, so its link to the section stands.
+    monkeypatch.setattr(report_shape, "SHAPES", {})
     products = render_products(_report(verdict="Benign"))
     link = bundle_anchor(BENIGN_HEADINGS["Command and control"])
     assert f"#{link})" in products.report_markdown

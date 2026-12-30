@@ -1,0 +1,453 @@
+"""The verdict decides which parts the analyst report prints; the bundle holds the others whole.
+
+What is held here, over one report that has something in every part:
+
+* a Benign report prints what the file is, why it is benign, what looked suspicious and what
+  it is, and what was not looked at, numbered without a gap;
+* a report under any other verdict, or without one, prints every part;
+* whatever the verdict, the report and its bundle hold every sentence and row the whole
+  report prints, and the agreement round and the ATT&CK route read the same words;
+* a signal has a row only on an entry of the run, and the others are counted.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+
+from malspark.reporting import report_shape
+from malspark.reporting.models import (
+    C2Channel,
+    CapabilityCell,
+    ClaimInForceRow,
+    CliFlag,
+    CommandRow,
+    ConfigItem,
+    DefensiveRecommendation,
+    DetectionRule,
+    DynamicBehavior,
+    EvidenceIndexRow,
+    EvidenceSection,
+    FileHashes,
+    FlowStep,
+    HostIdentifier,
+    KeyFinding,
+    MalwareReport,
+    RuleStanding,
+    SampleIdentity,
+    SandboxSignature,
+    TechnicalAnalysis,
+    TechnicalSubsection,
+)
+from malspark.reporting.renderers import HtmlRenderer, MarkdownRenderer
+from malspark.reporting.renderers.analyst import printed_procedures, verbatim_texts
+from malspark.reporting.renderers.bundle import render_products
+from malspark.reporting.renderers.layout import ANALYST, BUNDLE, BUNDLE_HTML
+from malspark.reporting.renderers.moved_parts import MOVED_TITLE, not_held
+from malspark.reporting.signals_explained import FINDING_WORDS, rule_signals
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
+from tests.linear_cost import assert_scales
+
+VERDICTS = ["Benign", "Suspicious", "Malware"]
+BODY = 'rule drafted_one { strings: $a = "unique body text" condition: $a }'
+DENIAL = (
+    "The matcher's `open remote shell` hit at 0x4010 is a lookup of message names, and no "
+    "command text stands there."
+)
+
+_FILES = [
+    {"operation": "write", "path": path, "size": size, "sha256": digest * 64, **side}
+    for path, size, digest, side in (
+        ("C:\\out\\note.txt", 10, "1", {SAMPLE_TREE_KEY: True}),
+        ("C:\\out\\note.txt", 30, "2", {SAMPLE_TREE_KEY: True}),
+        ("C:\\out\\others.log", 20, "3", {SAMPLE_TREE_KEY: False}),
+        ("C:\\out\\unsaid.log", 20, "4", {}),
+    )
+]
+
+
+def _report(verdict: str = "Malware", **given: Any) -> MalwareReport:
+    """A report with something in each part a verdict may leave to the bundle."""
+    report = MalwareReport(
+        identity=SampleIdentity(
+            hashes=FileHashes(sha256="ab" * 32, md5="cd" * 16, sha1="ef" * 20),
+            file_name="sample.exe",
+        ),
+        verdict=verdict,
+        overall_confidence=0.85,
+        generated_at=datetime(2026, 10, 1, 12, 0, tzinfo=UTC),
+        executive_summary="The file lists messages by name [ev_0002].",
+        key_findings=[KeyFinding(text="It names its messages.", evidence_ids=["ev_0002"])],
+        technical_analysis=TechnicalAnalysis(
+            execution_flow=[
+                FlowStep(order=1, action="It reads its options.", evidence_refs=["ev_0002"]),
+                FlowStep(order=2, action="It opens a pipe.", evidence_refs=["ev_0003"]),
+            ],
+            configuration=[ConfigItem(key="sleep", value="450 s", evidence_refs=["ev_0003"])],
+            packing_obfuscation=TechnicalSubsection(
+                title="Packing",
+                body="Routine 0xae78 decodes each string [ev_0002].",
+                evidence_refs=["ev_0002"],
+            ),
+            commands=[
+                CommandRow(name="--quiet", description="prints nothing", evidence_refs=["ev_0002"])
+            ],
+            cli_flags=[
+                CliFlag(flag="--quiet", description="says no word"),
+                CliFlag(flag="--only-a-flag", description="stands once"),
+            ],
+            host_identifiers=[
+                HostIdentifier(kind="mutex", value="unique-mutex-name", purpose="a gate")
+            ],
+        ),
+        dynamic=DynamicBehavior(file_operations=_FILES),
+        c2_channels=[C2Channel(name="https", protocol="HTTPS", evidence_refs=["ev_0003"])],
+        capability_matrix=[
+            CapabilityCell(
+                tactic="TA0005",
+                tactic_name="Defense Evasion",
+                technique_id="T1140",
+                technique_name="Deobfuscate/Decode Files or Information",
+                evidence=["Routine 0xae78 decodes the strings [ev_0002]."],
+                note="carried forward: the further turn neither wrote it again nor withdrew it",
+            ),
+            CapabilityCell(
+                tactic="TA0002",
+                tactic_name="Execution",
+                technique_id="T1055",
+                technique_name="Process Injection",
+                not_published="no producer claimed it",
+            ),
+        ],
+        defensive_recommendations=[
+            DefensiveRecommendation(
+                priority="P1",
+                category="firewall",
+                action="Check the digest against the vendor's release.",
+                rationale="The signature was not verified [ev_0002].",
+            ),
+            DefensiveRecommendation(
+                priority="P2",
+                category="edr_hunting",
+                action="Hunt for the pipe name.",
+                rationale="It is opened [ev_0003].",
+            ),
+            DefensiveRecommendation(
+                priority="P2", category="firewall", action="Watch hosts.", rationale="In general."
+            ),
+        ],
+        detection_signatures=[DetectionRule(kind="yara", name="drafted_one", body=BODY)],
+        evidence_index=[
+            EvidenceIndexRow(id=f"ev_000{n}", agent="static", tool="tool") for n in range(1, 6)
+        ],
+    )
+    return report.model_copy(update=given)
+
+
+def _with_signals(*claims: tuple[str, str], verdict: str = "Benign", **row: Any) -> MalwareReport:
+    """``_report`` with one matched rule and the claims (words, entries) in force about it."""
+    standing = {
+        "opened": 1,
+        "opened_in": ["ev_0003"],
+        "techniques": ["T1059.003"],
+        "where": "at 0x4010",
+        "denied_by": "static claim 1",
+        **row,
+    }
+    return _report(
+        verdict,
+        sections=[
+            EvidenceSection(
+                key="capa_capabilities",
+                title="Matcher capabilities",
+                kind="table",
+                columns=["Namespace", "Rule", "ATT&CK", "MBC"],
+                rows=[["", name, "", ""] for name in ("open remote shell", "contain loop")],
+                evidence_ids=["ev_0004"],
+            )
+        ],
+        rule_standings=[
+            RuleStanding(
+                table="capa_capabilities",
+                tool="Matcher",
+                rule="open remote shell",
+                entries=["ev_0004"],
+                places=1,
+                **standing,
+            ),
+            RuleStanding(
+                table="capa_capabilities",
+                tool="Matcher",
+                rule="contain loop",
+                entries=["ev_0004"],
+                places=1,
+            ),
+        ],
+        claims_in_force=[
+            ClaimInForceRow(agent="static", claim_number=n, claim=text, evidence_ref=ref)
+            for n, (text, ref) in enumerate(claims, 1)
+        ],
+    )
+
+
+def _analyst(report: MalwareReport) -> str:
+    return MarkdownRenderer(layout=ANALYST).render(report)
+
+
+def _bundle(report: MalwareReport) -> str:
+    return MarkdownRenderer(layout=BUNDLE).render(report)
+
+
+def _whole(report: MalwareReport, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The analyst report where no verdict leaves a part out."""
+    with monkeypatch.context() as patch:
+        patch.setattr(report_shape, "SHAPES", {})
+        return _analyst(report)
+
+
+def _headings(text: str) -> list[str]:
+    return [line[3:] for line in text.splitlines() if line.startswith("## ")]
+
+
+# -- a Benign report -----------------------------------------------------------
+
+
+def test_a_benign_report_prints_its_parts_numbered_without_a_gap() -> None:
+    text = _analyst(_with_signals((DENIAL, "ev_0003")))
+    assert "rendering failed" not in text
+    assert _headings(text) == [
+        "1. Executive summary",
+        "2. Introduction and scope",
+        "3. Sample metadata",
+        "4. Execution flow",
+        "5. What looked suspicious and what it is",
+        "6. Conclusion",
+        "7. Recommendations",
+        "8. MITRE ATT&CK mapping",
+        "9. Limitations",
+        "Appendix",
+    ]
+    for moved in (
+        "mermaid",
+        "unique-mutex-name",
+        "0xae78",
+        "unique body text",
+        "Hunt for the pipe",
+    ):
+        assert moved not in text, moved
+        assert moved in _bundle(_with_signals((DENIAL, "ev_0003"))), moved
+    for kept in ("ab" * 32, "cd" * 16, "ef" * 20):
+        assert kept in text
+
+
+def test_a_benign_report_says_the_techniques_in_one_line() -> None:
+    said = _analyst(_report("Benign")).split("MITRE ATT&CK mapping\n", 1)[1].split("\n## ", 1)[0]
+    assert len([line for line in said.splitlines() if line.strip()]) == 1
+    assert "1 " in said and "evidence bundle" in said and "| T1140 |" not in said
+
+
+def test_a_recommendation_stands_under_benign_on_an_entry_alone() -> None:
+    text = _analyst(_report("Benign"))
+    assert "Check the digest against the vendor's release." in text
+    assert "Watch hosts." not in text and "Hunt for the pipe name." not in text
+    assert "Watch hosts." in _bundle(_report("Benign"))
+    none = _report("Benign", defensive_recommendations=_report().defensive_recommendations[1:])
+    assert "Recommendations" not in " ".join(_headings(_analyst(none)))
+
+
+@pytest.mark.parametrize("verdict", ["Suspicious", "Malware"])
+def test_no_other_verdict_prints_the_table_of_signals(verdict: str) -> None:
+    assert "What looked suspicious" not in _analyst(
+        _with_signals((DENIAL, "ev_0003"), verdict=verdict)
+    )
+
+
+# -- the signals ---------------------------------------------------------------
+
+
+def _signals(report: MalwareReport) -> str:
+    text = _analyst(report)
+    title = "What looked suspicious and what it is"
+    return text.split(title, 1)[1].split("\n## ", 1)[0] if title in text else ""
+
+
+def test_a_denied_match_has_a_row_with_its_place_finding_and_entry() -> None:
+    row = next(
+        line
+        for line in _signals(_with_signals((DENIAL, "ev_0003"))).splitlines()
+        if "open remote shell" in line
+    )
+    assert row.startswith("| Matcher rule `open remote shell` (T1059.003) | at 0x4010 |")
+    assert "is a lookup of message names" in row
+    assert re.search(r"\[\[\d+\]\]", row)
+
+
+@pytest.mark.parametrize(
+    ("claim", "row"),
+    [
+        # No entry, an entry no index holds, and the rule's own answer alone.
+        ((DENIAL, ""), {}),
+        ((DENIAL, "ev_0099"), {}),
+        ((DENIAL, "ev_0004"), {}),
+        # The claims disagree, and nobody denies it.
+        ((DENIAL, "ev_0003"), {"denied_by": "static claim 1 (disputed)"}),
+        ((DENIAL, "ev_0003"), {"supported_by": ["code claim 2"]}),
+        ((DENIAL, "ev_0003"), {"denied_by": ""}),
+    ],
+)
+def test_a_signal_without_an_entry_has_no_row_and_is_counted(
+    claim: tuple[str, str], row: dict[str, Any]
+) -> None:
+    report = _with_signals(claim, **row)
+    assert _signals(report) == ""
+    assert "What looked suspicious" not in _analyst(report)
+    limits = _analyst(report).split("Limitations\n", 1)[1]
+    assert "Matched rules this report does not explain: 2 of Matcher" in limits
+
+
+def test_the_limitations_count_only_what_no_row_explains() -> None:
+    limits = _analyst(_with_signals((DENIAL, "ev_0003"))).split("Limitations\n", 1)[1]
+    assert "Matched rules this report does not explain: 1 of Matcher" in limits
+
+
+def test_a_long_claim_is_cut_at_a_sentence_that_speaks_of_the_rule() -> None:
+    long = " ".join([f"Item {n} says something else at length." for n in range(20)])
+    said = _signals(_with_signals((f"{long} {DENIAL} {long}", "ev_0003")))
+    row = next(line for line in said.splitlines() if "open remote shell" in line)
+    finding = row.split(" | ")[2]
+    assert finding.startswith("The matcher's") and "Item 0" in finding
+    assert len(finding.split()) <= FINDING_WORDS
+
+
+@pytest.mark.parametrize(("sides", "explained"), [((False, False), True), ((False, True), False)])
+def test_a_signature_is_explained_where_every_hit_is_outside_the_tree(
+    sides: tuple[bool, bool], explained: bool
+) -> None:
+    report = _report(
+        "Benign",
+        dynamic=DynamicBehavior(
+            sandbox_signatures=[
+                SandboxSignature(name="Writes to another process", sample_process_tree=side)
+                for side in sides
+            ]
+        ),
+        sections=[
+            EvidenceSection(
+                key="sandbox_signatures",
+                title="Sandbox signatures",
+                kind="table",
+                columns=["Signature"],
+                rows=[["Writes to another process"]],
+                evidence_ids=["ev_0005"],
+            )
+        ],
+    )
+    assert ("`Writes to another process`" in _signals(report)) is explained
+    limits = _analyst(report).split("Limitations\n", 1)[1]
+    assert ("`Writes to another process`" in limits) is not explained
+
+
+# -- every verdict -------------------------------------------------------------
+
+
+@pytest.mark.parametrize("given", [{"verdict": "Suspicious"}, {"verdict_not_given": True}])
+def test_a_verdict_the_table_does_not_name_prints_every_part(
+    given: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = _report(**given)
+    assert _analyst(report) == _whole(report, monkeypatch)
+    assert MOVED_TITLE not in _bundle(report)
+
+
+# A note's number is not the same in two shapes.
+_NOTE = re.compile(r"\[\[\d+\]\]\([^)\s]*\)")
+_PARTED = re.compile(r"\| | \|| _?\(|\)_? ")
+# What the report says of its own layout, which another shape says in its own words.
+_OF_THE_LAYOUT = re.compile(
+    r"In the evidence bundle: \[|See §\d+ for what|are in the appendix|the evidence bundle prints"
+    r"|are not discussed in this report"
+)
+
+
+@pytest.mark.parametrize("verdict", VERDICTS)
+def test_report_and_bundle_hold_every_sentence_of_the_whole_report(
+    verdict: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = _with_signals((DENIAL, "ev_0003"), verdict=verdict)
+    whole = _whole(report, monkeypatch)
+    texts = [_NOTE.sub("", text) for text in (whole, _analyst(report), _bundle(report))]
+    lost = [line for line in not_held(texts[:1], texts[1:]) if line and line[:2] != "**"]
+    # A Malware report parts a cell from its reason, which the bundle prints beside its value.
+    held = "\n".join(texts[1:])
+    parted = {
+        line
+        for line in lost
+        if line[0] == "|"
+        and all(p.strip(" ;") in held for p in re.split(r"\| | \|| _?\(|\)_? ", line))
+    }
+    assert not parted or verdict == "Malware"
+    assert [line for line in lost if line not in parted and not _OF_THE_LAYOUT.search(line)] == []
+
+
+@pytest.mark.parametrize("verdict", VERDICTS)
+def test_what_reads_the_reports_words_reads_the_same_under_every_verdict(
+    verdict: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    report = _with_signals((DENIAL, "ev_0003"), verdict=verdict)
+    read = verbatim_texts(report), printed_procedures(report)
+    monkeypatch.setattr(report_shape, "SHAPES", {})
+    assert (verbatim_texts(report), printed_procedures(report)) == read
+
+
+@pytest.mark.parametrize("verdict", VERDICTS)
+def test_every_link_into_the_bundle_lands_whatever_the_verdict(verdict: str) -> None:
+    products = render_products(_with_signals((DENIAL, "ev_0003"), verdict=verdict))
+    links = re.findall(r'href="' + re.escape(BUNDLE_HTML) + r'#([^"]+)"', products.report_html)
+    ids = re.findall(r'\bid="([^"]+)"', products.bundle_html)
+    assert links and set(links) <= set(ids)
+    assert len(ids) == len(set(ids))
+    assert "rendering failed" not in products.report_html + products.bundle_html
+
+
+def test_the_html_and_the_pdf_page_print_the_shape_of_the_verdict() -> None:
+    report = _with_signals((DENIAL, "ev_0003"))
+    for renderer in (
+        HtmlRenderer(layout=ANALYST),
+        HtmlRenderer(layout=ANALYST, self_contained=True),
+    ):
+        page = renderer.render(report)
+        assert "What looked suspicious" in page and "Command and control" not in page
+
+
+# -- cost ------------------------------------------------------------------------
+
+
+def _part(size: int) -> str:
+    rows = [f"| `v{n}` | word {n} |" for n in range(size)]
+    items = [f"- s{n}." for n in range(size)]
+    return "\n".join(["### Part", "", "| A | B |", "|---|---|", *rows, "", *items])
+
+
+def test_what_the_bundle_lacks_is_found_in_linear_time() -> None:
+    assert_scales(_part, 1000, lambda text: not_held([text, "- none."], [f"{text}\n| `v` |"]))
+
+
+def _denied(size: int) -> MalwareReport:
+    report = _with_signals(*[(DENIAL, "ev_0003")] * size)
+    report.rule_standings = [
+        report.rule_standings[0].model_copy(
+            update={"rule": f"rule {n}", "denied_by": f"static claim {n}"}
+        )
+        for n in range(1, size + 1)
+    ]
+    report.evidence_index = [
+        EvidenceIndexRow(id=f"ev_{n:04d}", agent="static", tool="tool") for n in range(1, size + 1)
+    ]
+    return report
+
+
+def test_the_signals_are_read_in_linear_time() -> None:
+    assert_scales(_denied, 200, rule_signals)

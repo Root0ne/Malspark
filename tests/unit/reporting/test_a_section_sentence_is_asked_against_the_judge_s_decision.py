@@ -480,7 +480,7 @@ def test_a_sentence_left_out_on_the_judge_s_decision_is_counted_where_it_is_left
         }
     }
     analyst = MarkdownRenderer(layout=ANALYST).render(report)
-    conclusion = analyst.split("## 7. Conclusion", 1)[1].split("\n## ", 1)[0]
+    conclusion = analyst.split(". Conclusion", 1)[1].split("\n## ", 1)[0]
     assert "_1 sentence of this section was left out" in conclusion
 
 
@@ -856,7 +856,7 @@ def test_a_matrix_row_not_published_for_another_reason_is_no_judge_s_drop() -> N
 def test_an_empty_field_left_out_on_the_judge_s_decision_prints_as_written_empty() -> None:
     from malspark.reporting.models import EncryptionScheme
 
-    report = report_of(OTHER)
+    report = report_of(OTHER, verdict="Suspicious")
     assert report.technical_analysis is not None
     report.technical_analysis.encryption_scheme = EncryptionScheme(
         mode="CBC", evidence_ref="ev_0302"

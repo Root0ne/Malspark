@@ -41,6 +41,7 @@ from malspark.pipeline.validation import (
     UNPUBLISHED_VALUE_CODE,
     refanged_with_places,
 )
+from malspark.reporting import report_shape as shapes
 from malspark.reporting.composer_pro import (
     _NUMERIC_CONFIDENCE,
     ValueReader,
@@ -63,6 +64,7 @@ from malspark.reporting.ledger_projection import (
     marks_of,
 )
 from malspark.reporting.models import (
+    DefensiveRecommendation,
     DetectionRule,
     LimitationInventory,
     MalwareReport,
@@ -85,6 +87,7 @@ from malspark.reporting.renderers.markdown import (
     EXTRACTED_NOTE,
     EXTRACTED_TITLE,
     NO_ACTION_RECOMMENDED,
+    STATE_UNKNOWN,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
     _code_span,
@@ -143,7 +146,15 @@ from malspark.reporting.renderers.markdown import (
     signed_words,
     stored_report_id,
 )
+from malspark.reporting.report_shape import WHOLE, Shape, shape_of
 from malspark.reporting.sentence_ends import SENTENCE_CLOSE, close_end, ends_sentence
+from malspark.reporting.signals_explained import (
+    Explained,
+    rule_signals,
+    signature_signals,
+    signatures_left,
+    unexplained,
+)
 from malspark.reporting.technique_evidence import (
     NO_LEDGER_ENTRY,
     NOT_RECORDED,
@@ -153,6 +164,7 @@ from malspark.reporting.technique_evidence import (
 )
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import judge_kept_note
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
 from malspark.utils.sentence_cut import left_out_span
 
 if TYPE_CHECKING:
@@ -544,6 +556,7 @@ _BEHIND: dict[str, tuple[str, ...]] = {
     "scope": ("Methodology", "Background"),
     "metadata": ("Sample overview", "Static properties"),
     "flow": ("Execution flow", "Observed behaviour"),
+    "signals": ("Detection", "Observed behaviour"),
     "functionality": ("Technical analysis",),
     "c2": ("Command and control", "Configuration", "Commands and capabilities"),
     "conclusion": ("Verdict and assessment", "Attribution and related activity"),
@@ -553,6 +566,13 @@ _BEHIND: dict[str, tuple[str, ...]] = {
     "limitations": ("Limitations and analysis notes", "Run summary"),
     "appendix": ("Evidence index", "References"),
 }
+
+# The section a Benign report adds, and how many signatures its closing line names.
+SIGNALS_TITLE = "What looked suspicious and what it is"
+_SIGNATURES_NAMED = 8
+
+# An option as a command line names it: a dash or two, then its name.
+_OPTION = re.compile(r"(?<![\w-])--?[A-Za-z][\w-]*")
 
 # The figures whose section this report prints; every other figure is drawn
 # in the bundle, beside the section it illustrates there.
@@ -632,6 +652,17 @@ class CitationNotes:
         if rest:
             text = text.rstrip() + self.marker(rest)
         return text
+
+
+class EntryCitations(CitationNotes):
+    """The same citations as the evidence bundle writes them: each group its entry ids."""
+
+    def marker(self, ids: Iterable[Any]) -> str:
+        key = dict.fromkeys(_one_line(i).strip() for i in ids if str(i).strip())
+        return f" [{', '.join(key)}]" if key else ""
+
+    def linked(self, evidence_id: str) -> str:
+        return evidence_id
 
 
 # Who wrote a text the analyst report prints in its writer's own words (``VerbatimText``).
@@ -739,27 +770,62 @@ def _whole_answer_printed(ctx: _Context) -> Callable[[str, str, str], bool]:
 def analyst_sections(
     renderer: MarkdownRenderer, report: MalwareReport, ctx: _Context
 ) -> tuple[list[str], list[CitationNote]]:
-    """The analyst report's sections in their fixed order, and the notes they cite."""
+    """The analyst report's sections in their fixed order, and the notes they cite.
+
+    What the verdict's shape (``report_shape``) leaves to the bundle is not among them. A
+    render :func:`verbatim_texts` or :func:`printed_procedures` reads is the whole report's:
+    a text the bundle holds is read and checked as one the report prints.
+    """
+    shape = shape_of(report)
+    if shape == WHOLE or _READING.get() is not None:
+        sections, layout = _whole_report(renderer, report, ctx)
+        return sections, list(layout.notes.notes)
+    layout = _shaped(renderer, report, ctx, shape)
+    return layout.shaped_sections(renderer), list(layout.notes.notes)
+
+
+def left_to_the_bundle(
+    renderer: MarkdownRenderer, report: MalwareReport, ctx: _Context
+) -> list[str]:
+    """What the analyst report of this verdict does not print, written as it would print it,
+    each citation as the bundle writes one; nothing for a verdict that prints every part."""
+    shape = shape_of(report)
+    if shape == WHOLE:
+        return []
+    layout = _shaped(renderer, report, ctx, shape)
+    layout.notes = EntryCitations(ctx)
+    layout.moved = []
+    ctx.cell_citations = layout.notes.moved
+    try:
+        layout.shaped_sections(renderer)
+    finally:
+        ctx.cell_citations = None
+    return layout.moved
+
+
+def _shaped(
+    renderer: MarkdownRenderer, report: MalwareReport, ctx: _Context, shape: Shape
+) -> _Analyst:
+    """A layout of ``shape`` that knows what the whole report prints: a replaced text stays,
+    and a statement adds a value, as in the whole report."""
+    _, whole = _whole_report(renderer, report, type(ctx).of(report))
+    layout = _Analyst(report, ctx, shape)
+    ctx.whole_answer_printed = _whole_answer_printed(ctx)
+    layout.elsewhere = whole.elsewhere
+    layout.before = whole.described(whole.written[:-1])
+    return layout
+
+
+def _whole_report(
+    renderer: MarkdownRenderer, report: MalwareReport, ctx: _Context
+) -> tuple[list[str], _Analyst]:
+    """The sections of the report that leaves no part out, and the layout that wrote them."""
     layout = _Analyst(report, ctx)
     ctx.whole_answer_printed = _whole_answer_printed(ctx)
     reading = _READING.get()
     if reading is not None:
         reading.append(layout)
-    plan: list[tuple[str, Callable[[], str]]] = [
-        ("title", layout.title),
-        ("summary", layout.summary),
-        ("scope", layout.scope),
-        ("metadata", layout.metadata),
-        ("flow", layout.flow),
-        ("functionality", layout.functionality),
-        ("c2", layout.c2),
-        ("conclusion", layout.conclusion),
-        ("detection", layout.detection),
-        ("recommendations", layout.recommendations),
-        ("attack", layout.attack),
-        ("limitations", layout.limitations),
-        ("appendix", layout.appendix),
-    ]
+    plan = layout.plan()
     sections: list[str] = []
     for key, build in plan:
         layout.notes.section = key
@@ -781,7 +847,7 @@ def analyst_sections(
                 sections[index] = layout.counted(
                     key, renderer._safe_section(f"analyst_{key}", build)
                 )
-    return sections, list(layout.notes.notes)
+    return sections, layout
 
 
 def printed_procedures(report: MalwareReport) -> dict[str, str]:
@@ -1432,9 +1498,22 @@ def _worded_confidence(sentence: str) -> str:
 class _Analyst:
     """The sections of one analyst report, over one render's context."""
 
-    def __init__(self, report: MalwareReport, ctx: _Context) -> None:
+    def __init__(self, report: MalwareReport, ctx: _Context, shape: Shape = WHOLE) -> None:
         self.report = report
         self.ctx = ctx
+        self.shape = shape
+        # What the shape leaves to the bundle, collected where the bundle asks for it
+        # (:func:`left_to_the_bundle`); ``None`` where only the report is written.
+        self.moved: list[str] | None = None
+        # The number of the last section written, where the shape leaves whole ones out.
+        self.numbered = 0
+        self._signals: list[tuple[Explained, str]] | None = None
+        # What the whole report prints before its appendix, where this one prints less.
+        self.before: list[str] | None = None
+        # The rows it takes out of a table it prints, by part, for the bundle.
+        self.rows_left: dict[str, list[str]] = {}
+        # The reasons among them this page shortens to fit.
+        self.notes_shortened = 0
         self.notes = CitationNotes(ctx)
         # A model-written cell cites as this report's prose does: each bracketed
         # group of evidence ids a note marker (``CitationNotes.moved``).
@@ -1472,6 +1551,118 @@ class _Analyst:
         # (:func:`printed_procedures`).
         self.procedure_words: dict[str, str] = {}
         self._words_writing: dict[str, str] = {}
+
+    # -- the parts a verdict leaves to the bundle ---------------------------
+
+    def plan(self) -> list[tuple[str, Callable[[], str]]]:
+        """Every section of the report, by its key, in its order."""
+        return [
+            ("title", self.title),
+            ("summary", self.summary),
+            ("scope", self.scope),
+            ("metadata", self.metadata),
+            ("flow", self.flow),
+            ("functionality", self.functionality),
+            ("c2", self.c2),
+            ("conclusion", self.conclusion),
+            ("detection", self.detection),
+            ("recommendations", self.recommendations),
+            ("attack", self.attack),
+            ("limitations", self.limitations),
+            ("appendix", self.appendix),
+        ]
+
+    def shaped_sections(self, renderer: MarkdownRenderer) -> list[str]:
+        """The sections this shape prints; each it leaves out whole goes to :attr:`moved`."""
+        whole_ones = {
+            "functionality": shapes.FUNCTIONALITY,
+            "c2": shapes.C2,
+            "detection": shapes.DETECTION,
+        }
+        out: list[str] = []
+
+        def write(key: str, build: Callable[[], str]) -> str:
+            self.notes.section = key
+            self.shown[key] = {}
+            section = renderer._safe_section(f"analyst_{key}", build)
+            return self.counted(key, section) if section else ""
+
+        for key, build in self.plan():
+            part = whole_ones.get(key, "")
+            if part and self.leaves(part):
+                self._move(lambda key=key, build=build: [write(key, build)])  # type: ignore[misc]
+                continue
+            if key == "attack" and self.leaves(shapes.TECHNIQUE_ROWS):
+                self._move(lambda build=build: [write("attack", build)])  # type: ignore[misc]
+                build = self._attack_in_one_line
+            if key == "limitations" and shapes.SIGNALS in self.shape.added:
+                build = self._limitations_and_open_signals
+            out.append(write(key, build))
+            if key == "flow" and shapes.SIGNALS in self.shape.added:
+                out.append(write("signals", self.signals))
+        self._rows_for_the_bundle()
+        return [section for section in out if section]
+
+    def leaves(self, part: str) -> bool:
+        """Whether this report leaves ``part`` to the evidence bundle."""
+        return part in self.shape.left
+
+    def _move(self, build: Callable[[], list[str]]) -> None:
+        """Collect what ``build`` writes for the bundle, where the bundle asks for it. The
+        section being written keeps its own counts."""
+        if self.moved is None:
+            return
+        section, left, printing = self.notes.section, self.left, self.printing
+        self.left, self.printing = 0, set()
+        self.moved.append("\n".join(build()))
+        self.notes.section, self.left, self.printing = section, left, printing
+
+    def _leave_row(self, part: str, *cells: Any) -> None:
+        """Take one row, or what a cell of it says, out of this report for the bundle."""
+        self.rows_left.setdefault(part, []).append(_row(*cells))
+
+    def _rows_for_the_bundle(self) -> None:
+        """Hand the bundle the rows taken out of the tables this report prints."""
+        heads = {
+            shapes.FURTHER_FILE_ROWS: (
+                "Payloads and dropped files",
+                ("Name/offset", "Size", "SHA-256", "How found"),
+            ),
+            shapes.REPEATED_OPTIONS: ("Command-line flags", ("Flag", "Meaning")),
+            shapes.EXPORT_REASONS: ("Values not exported", ("Value", "Why")),
+            shapes.TECHNIQUE_NOTES: ("MITRE ATT&CK mapping", ("ID", "How it was decided")),
+        }
+        for part, (title, columns) in heads.items():
+            if rows := list(dict.fromkeys(self.rows_left.get(part, ()))):
+                table = [_row(*columns), _divider(len(columns)), *rows]
+                if part == shapes.TECHNIQUE_NOTES:
+                    noted = judge_cut_note(self.notes_shortened, self.report)
+                    table.extend(["", noted] if noted else [])
+                self._move(lambda title=title, table=table: [f"### {title}", "", *table])  # type: ignore[misc]
+
+    def _no(self, number: int) -> int:
+        """The number of the section being written: ``number``, or the next one where the
+        shape leaves whole sections out."""
+        if shapes.FUNCTIONALITY not in self.shape.left:
+            return number
+        self.numbered += 1
+        return self.numbered
+
+    def _in_the_bundle(self, title: str) -> str:
+        return self.ctx.keep(f"[{title}]({BUNDLE_HTML}#{bundle_anchor(title)})")
+
+    def _state(self, value: Any) -> str:
+        """The publish state beside a value; the state alone where the reasons are the
+        bundle's (:data:`report_shape.EXPORT_REASONS`)."""
+        said = self.ctx.publish_state(value)
+        if not said or not self.leaves(shapes.EXPORT_REASONS) or STATE_UNKNOWN in said:
+            return said
+        self._leave_row(
+            shapes.EXPORT_REASONS, _code_span(self.ctx.plain(_one_line(value))), said.strip()
+        )
+        unstated = self.ctx._unstated(value)
+        names = ", ".join(_inline_safe(v, plain=self.ctx.plain) for _kind, v, _state in unstated)
+        return f" ({UNPUBLISHED_STATE}{f': {names}' if len(unstated) > 1 else ''})"
 
     # -- shared writing ---------------------------------------------------
 
@@ -1929,7 +2120,7 @@ class _Analyst:
 
     def summary(self) -> str:
         report = self.report
-        lines = [_heading(1, "Executive summary"), ""]
+        lines = [_heading(self._no(1), "Executive summary"), ""]
         # A bullet the agreement question left every sentence of out is not printed (T-600).
         bullets = (
             [b for b in self.ta.capability_summary if b.text.strip()] if self.ta is not None else []
@@ -2047,9 +2238,11 @@ class _Analyst:
         lost = lost_tools_sentence(report, ctx)
         if lost:
             said += " " + lost
-        lines = [_heading(2, "Introduction and scope"), "", _paragraph_line(said)]
+        lines = [_heading(self._no(2), "Introduction and scope"), "", _paragraph_line(said)]
         background = report.intro_background.strip()
-        if background:
+        if background and self.leaves(shapes.CONTEXT):
+            self._move(lambda: ["### Context", "", self._prose(background)])
+        elif background:
             lines.extend(["", "### Context", "", self._prose(background)])
         return "\n".join([*lines, "", _behind("scope", self.ctx.keep)])
 
@@ -2059,7 +2252,7 @@ class _Analyst:
         report, ctx = self.report, self.ctx
         ident = report.identity
         header = _header_facts(report)
-        lines = [_heading(3, "Sample metadata"), "", _row("Field", "Value"), _divider(2)]
+        lines = [_heading(self._no(3), "Sample metadata"), "", _row("Field", "Value"), _divider(2)]
         lines.append(_row("File name", _code_span(ctx.plain(ident.file_name or "unknown"))))
         lines.append(_row("Size", f"{ident.file_size_bytes:,} bytes"))
         kind = ctx.value(ident.file_type)
@@ -2211,7 +2404,7 @@ class _Analyst:
     def flow(self) -> str:
         steps = list(self.ta.execution_flow) if self.ta is not None else []
         self._prints("execution_flow")
-        lines = [_heading(4, "Execution flow"), ""]
+        lines = [_heading(self._no(4), "Execution flow"), ""]
         if not steps:
             lines.append("The report model wrote no execution flow in this run.")
         labels = flow_step_labels(self.report)
@@ -2225,12 +2418,123 @@ class _Analyst:
                 for n, (label, mark) in enumerate(labels, 1)
             ]
             edges = [f"    s{n} --> s{n + 1}" for n in range(1, len(labels))]
-            lines.extend([*_fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid"), ""])
+            diagram = _fenced("\n".join(["flowchart TD", *nodes, *edges]), "mermaid")
+            if self.leaves(shapes.DIAGRAMS):
+                self._move(lambda: [f"### {shapes.FLOW_DIAGRAM_TITLE}", "", *diagram])
+            else:
+                lines.extend([*diagram, ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
             mark = "observed" if self._step_observed(step) else "assessed"
             said = f"{self._line(step.action, step.evidence_refs)} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
+
+    # -- what looked suspicious, under a verdict that explains it ------------
+
+    def _explained(self) -> list[tuple[Explained, str]]:
+        """Each signal the record explains, with its finding as this report prints it."""
+        if self._signals is not None:
+            return self._signals
+        named = self._named()
+        out: list[tuple[Explained, str]] = []
+        for candidates in rule_signals(self.report):
+            for signal in candidates:
+                text, _left = self._without_markers(signal.finding, named)
+                said = self._unflagged(_one_line(_CITATION_RUN.sub("", text)), count=False)
+                if said.strip():
+                    out.append((signal, _one_line(self.ctx.plain(said)).strip()))
+                    break
+        out.extend(
+            (signal, "Recorded of processes outside the sample's process tree, never of the sample")
+            for signal in signature_signals(self.report)
+        )
+        self._signals = out
+        return out
+
+    def signals(self) -> str:
+        """What looked suspicious and what it is: a table of the signals the run's own record
+        explains, each on its entries; ``""`` where it explains none."""
+        rows = self._explained()
+        if not rows:
+            return ""
+        ctx = self.ctx
+        lines = [_heading(self._no(5), SIGNALS_TITLE), ""]
+        lines.extend([_row("Signal", "Place", "What it is", "Evidence"), _divider(4)])
+        for signal, finding in rows:
+            names = ", ".join(_code_span(ctx.plain(name)) for name in signal.names)
+            if signal.detonation:
+                what = "Sandbox signature" + ("s " if len(signal.names) > 1 else " ") + names
+                first = signal.detonation == FIRST_DETONATION
+                number = signal.detonation.removeprefix("d")
+                further = bool(in_the_first(self.report))
+                place = f"detonation {ctx.value(number)}"
+                if first:
+                    place = "the first detonation" if further else "the sandbox"
+            else:
+                what = f"{ctx.value(signal.engine)} rule {names}".strip()
+                if signal.techniques:
+                    what += f" ({', '.join(signal.techniques)})"
+                place = ctx.value(signal.place) or "not stated"
+            lines.append(_row(what, place, finding, self.notes.marker(signal.entries)))
+        if any(not signal.detonation for signal, _finding in rows):
+            lines.extend(
+                [
+                    "",
+                    "_What a matched rule found is said in the words of the analyst who looked; "
+                    "the evidence bundle prints each claim whole._",
+                ]
+            )
+        return "\n".join([*lines, "", _behind("signals", ctx.keep)])
+
+    def _open_signals(self) -> list[str]:
+        """The matched rules and the sandbox signatures no row above explains, counted."""
+        ctx = self.ctx
+        told = [signal for signal, _finding in self._explained()]
+        out = []
+        rest = unexplained(self.report, [(s.engine, s.names[0]) for s in told if not s.detonation])
+        if rest:
+            each = []
+            for engine in rest:
+                looked = [
+                    f"of {n} {words}"
+                    for n, words in (
+                        (engine.unopened, "no agent opened the code"),
+                        (engine.disputed, "the analysts disagree on the match"),
+                    )
+                    if n
+                ]
+                each.append(
+                    f"{engine.rules} of {ctx.value(engine.engine, pipes=True)}"
+                    + (f" ({'; '.join(looked)})" if looked else "")
+                )
+            out.append(
+                "Matched rules this report does not explain: "
+                f"{', '.join(each)}. The evidence bundle lists each "
+                f"({self._in_the_bundle('Detection')})."
+            )
+        names = signatures_left(self.report, told)
+        if names:
+            shown = ", ".join(_code_span(ctx.plain(name)) for name in names[:_SIGNATURES_NAMED])
+            more = len(names) - _SIGNATURES_NAMED
+            out.append(
+                "Sandbox signatures this report does not explain: "
+                f"{shown}{f' and {more} more' if more > 0 else ''}. The evidence bundle lists "
+                f"each ({self._in_the_bundle('Observed behaviour')})."
+            )
+        return out
+
+    def _limitations_and_open_signals(self) -> str:
+        """Section 11 with what no row of the signals table explains, and the count of the
+        claims not discussed said of the report and of what it leaves to the bundle."""
+        section = self.limitations().replace(
+            "not discussed in this report",
+            "discussed neither in this report nor in the parts it leaves to the evidence bundle",
+        )
+        said = self._open_signals()
+        head, sep, tail = section.rpartition("\n_In the evidence bundle: ")
+        if not said or not sep:
+            return section
+        return "\n".join([head.rstrip(), "", *(_item(line) for line in said), "", sep[1:] + tail])
 
     # -- 5. functionality --------------------------------------------------
 
@@ -2391,6 +2695,9 @@ class _Analyst:
         ]
         if not carved and not dropped:
             return []
+        further: list[str] = []
+        if self.leaves(shapes.FURTHER_FILE_ROWS):
+            dropped, further = self._files_to_act_on(dropped)
         lines = [_row("Name/offset", "Size", "SHA-256", "How found"), _divider(4)]
         for res in carved[:10]:
             lines.append(
@@ -2401,31 +2708,80 @@ class _Analyst:
                     "carved from the file",
                 )
             )
-        for op in dropped[:20]:
-            named = str(op.get("path") or op.get("name") or "not recorded")
-            lines.append(
-                _row(
-                    _code_span(_whole(ctx.plain(named))),
-                    dropped_size_cell(op),
-                    _code_span(str(op.get("sha256")).lower()) if op.get("sha256") else "-",
-                    "; ".join(
-                        part
-                        for part in (
-                            "in the sandbox's dropped-files list" + self._detonation_of(op),
-                            dropped_by(op),
-                        )
-                        if part
-                    ),
-                )
-            )
+        lines.extend(_row(*self._dropped_cells(op)) for op in dropped[:20])
+        if len(lines) == 2:
+            lines = []
         lines.extend(_left_out(len(carved), 10, "carved payloads"))
         lines.extend(_dropped_left_out(dropped, 20))
+        lines.extend(further)
         notes = [r for r in (static.embedded_resources if static else []) if is_carve_note(r)]
         if notes:
             lines.extend(
                 ["", *(_item(_inline_safe(str(r["type"]), plain=ctx.plain)) for r in notes)]
             )
         return [*lines, ""]
+
+    def _dropped_cells(self, op: Mapping[str, Any]) -> tuple[str, str, str, str]:
+        """One dropped file as its row prints it."""
+        named = str(op.get("path") or op.get("name") or "not recorded")
+        return (
+            _code_span(_whole(self.ctx.plain(named))),
+            dropped_size_cell(op),
+            _code_span(str(op.get("sha256")).lower()) if op.get("sha256") else "-",
+            "; ".join(
+                part
+                for part in (
+                    "in the sandbox's dropped-files list" + self._detonation_of(op),
+                    dropped_by(op),
+                )
+                if part
+            ),
+        )
+
+    def _files_to_act_on(
+        self, dropped: list[dict[str, Any]]
+    ) -> tuple[list[dict[str, Any]], list[str]]:
+        """The dropped files a reader acts on, and the line that counts the others.
+
+        A file every record of which places its writer outside the sample's process tree is
+        no act of the sample; a path the sandbox listed several times is one file, printed
+        by its largest version. The rows left out are the bundle's.
+        """
+        by_path: dict[str, list[dict[str, Any]]] = {}
+        for index, op in enumerate(dropped):
+            path = str(op.get("path") or "").strip().lower()
+            by_path.setdefault(path or f"\x00{index}", []).append(op)
+
+        def size(op: Mapping[str, Any]) -> int:
+            held = op.get("size")
+            return held if isinstance(held, int) else 0
+
+        kept: list[dict[str, Any]] = []
+        outside = versions = 0
+        for ops in by_path.values():
+            if all(op.get(SAMPLE_TREE_KEY) is False for op in ops):
+                outside += 1
+                left = ops
+            else:
+                shown = max(ops, key=size)
+                kept.append(shown)
+                left = [op for op in ops if op is not shown]
+                versions += len(left)
+            for op in left:
+                self._leave_row(shapes.FURTHER_FILE_ROWS, *self._dropped_cells(op))
+        said = [
+            f"{count} {one if count == 1 else many}"
+            for count, one, many in (
+                (versions, "further record of the same file", "further records of the same files"),
+                (
+                    outside,
+                    "file written by a process outside the sample's process tree",
+                    "files written by processes outside the sample's process tree",
+                ),
+            )
+            if count
+        ]
+        return kept, (["", f"_In the evidence bundle: {' and '.join(said)}._"] if said else [])
 
     # -- 6. command and control --------------------------------------------
 
@@ -2483,7 +2839,7 @@ class _Analyst:
                     _row(
                         self._cell(item.key),
                         self._line(item.value, item.evidence_refs)
-                        + ctx.publish_state(item.value)
+                        + self._state(item.value)
                         + self._not_borne_out(partly),
                         item.how_obtained,
                     )
@@ -2530,6 +2886,10 @@ class _Analyst:
                 )
                 body.extend([_left_out_rows(carried, len(out) - carried, "command row"), ""])
             flags = [flag for flag in ta.cli_flags if not self._flagged_whole(flag.flag)]
+            standing = len(flags)
+            repeated = 0
+            if self.leaves(shapes.REPEATED_OPTIONS):
+                flags, repeated = self._options_once(commands, flags)
             if flags:
                 body.extend(["Command-line flags:", "", _row("Flag", "Meaning"), _divider(2)])
                 for flag in flags:
@@ -2540,9 +2900,17 @@ class _Analyst:
                         )
                     )
                 body.append("")
-            if len(flags) < len(ta.cli_flags):
-                kept = {id(flag) for flag in flags}
-                out_flags = [flag for flag in ta.cli_flags if id(flag) not in kept]
+            if repeated:
+                body.extend(
+                    [
+                        f"_{repeated} flag{'' if repeated == 1 else 's'} the command table above "
+                        f"states {'is' if repeated == 1 else 'are'} not repeated; the evidence "
+                        "bundle prints both tables._",
+                        "",
+                    ]
+                )
+            if standing < len(ta.cli_flags):
+                out_flags = [flag for flag in ta.cli_flags if self._flagged_whole(flag.flag)]
                 carried = sum(
                     1 for flag in out_flags if self._carries_finding(flag, flag.description or "-")
                 )
@@ -2559,6 +2927,29 @@ class _Analyst:
             ]
         )
         return "\n".join([*lines, _behind("c2", self.ctx.keep, titled=titled)])
+
+    def _options_once(self, commands: Sequence[Any], flags: list[Any]) -> tuple[list[Any], int]:
+        """The flags the command table does not state, and how many it does: each option of
+        such a flag stands there as the row's ID or name."""
+        stated = {
+            option
+            for cmd in commands
+            for option in _OPTION.findall(f"{cmd.id or ''} {cmd.name or ''}")
+        }
+        kept = []
+        for flag in flags:
+            options = _OPTION.findall(str(flag.flag))
+            if options and stated.issuperset(options):
+                self._leave_row(
+                    shapes.REPEATED_OPTIONS,
+                    _code_span(self.ctx.plain(flag.flag)),
+                    self._line(flag.description or "-", [flag.evidence_ref or ""])
+                    if self.moved is not None
+                    else "",
+                )
+            else:
+                kept.append(flag)
+        return kept, len(flags) - len(kept)
 
     def _extracted(self) -> list[str]:
         """What the sandbox extracted by itself, a short table: its texts are the bundle's.
@@ -2708,7 +3099,7 @@ class _Analyst:
 
     def conclusion(self) -> str:
         report = self.report
-        lines = [_heading(7, "Conclusion"), ""]
+        lines = [_heading(self._no(7), "Conclusion"), ""]
         from malspark.reporting.category_words import stated_none
 
         said = f"The sample is assessed as {self._verdict()}"
@@ -2915,7 +3306,7 @@ class _Analyst:
             )
             if not exported:
                 answer = ctx.plain(_one_line(ioc.published or "")).strip() or "not exported"
-                role += f" _({_inline_safe(answer, pipes=False, plain=ctx.plain)})_"
+                role += self._why_not_exported(value, answer)
             rows.append((ctx.value(ioc.type), value, role or "-"))
         identifiers = list(self.ta.host_identifiers) if self.ta is not None else []
         answers = _identifier_answers(report)
@@ -2954,12 +3345,9 @@ class _Analyst:
             role = self._line(item.purpose, item.evidence_refs) if item.purpose.strip() else "-"
             state = ctx.publish_state(stated).strip()
             said = ctx.plain(_one_line(answer)).strip() or _IDENTIFIER_NOT_EXPORTED
-            role += (
-                f" _({_inline_safe(said, pipes=False, plain=ctx.plain)}"
-                + (f"; {state[1:-1]}" if state else "")
-                + ")_"
-                + self._not_borne_out(partly)
-            )
+            role += self._why_not_exported(
+                ctx.plain(_one_line(stated)), said, f"; {state[1:-1]}" if state else ""
+            ) + self._not_borne_out(partly)
             rows.append((self._cell(item.kind), ctx.plain(_one_line(stated)), role))
         lines = ["### 8.1 Indicators of compromise", ""]
         if not rows:
@@ -2990,6 +3378,15 @@ class _Analyst:
                     "",
                 ]
             )
+        if self.rows_left.get(shapes.EXPORT_REASONS):
+            title = "Indicators of compromise"
+            lines.extend(
+                [
+                    f'Why a value is marked "{UNPUBLISHED_STATE}" is in the evidence bundle '
+                    f"({self._in_the_bundle(title)}).",
+                    "",
+                ]
+            )
         rid = _one_line(stored_report_id(report) or "{report_id}")
         lines.extend(
             [
@@ -3002,6 +3399,15 @@ class _Analyst:
             ]
         )
         return lines
+
+    def _why_not_exported(self, value: str, answer: str, state: str = "") -> str:
+        """The publish rule's answer beside a value it does not export, and the ``state`` of
+        a value inside it; the state alone where the reasons are the bundle's."""
+        said = f"{_inline_safe(answer, pipes=False, plain=self.ctx.plain)}{state}"
+        if not self.leaves(shapes.EXPORT_REASONS) or not answer.startswith("no"):
+            return f" _({said})_"
+        self._leave_row(shapes.EXPORT_REASONS, _code_span(value), said)
+        return f" _({UNPUBLISHED_STATE})_"
 
     def _table_values(self) -> list[str]:
         """The value of every configuration and identifier row, as the tables state it."""
@@ -3072,7 +3478,11 @@ class _Analyst:
             _item(self.ctx.inline(_one_line(not_drafted_sentence(item)))) for item in not_built
         )
         printed = sum(1 for rule in rules if self._printed(rule))
-        if printed:
+        if rules and self.leaves(shapes.RULE_BODIES):
+            lines.extend(
+                ["", "The rule bodies are in the evidence bundle. Test a rule before deploying it."]
+            )
+        elif printed:
             # Counted where the appendix prints some of the bodies only (T-780).
             where = (
                 "The rule bodies are in the appendix."
@@ -3127,7 +3537,15 @@ class _Analyst:
 
     def recommendations(self) -> str:
         recs = self.report.defensive_recommendations
-        lines = [_heading(9, "Recommendations"), ""]
+        if self.leaves(shapes.RECOMMENDATIONS_WITHOUT_AN_ENTRY):
+            stand = [rec for rec in recs if self._has_a_reason(rec)]
+            if len(stand) < len(recs):
+                rest = [rec for rec in recs if rec not in stand]
+                self._move(lambda: ["### Recommendations", "", *self._recommended(rest)])
+            if recs and not stand and not recommends_nothing(self.report):
+                return ""
+            recs = stand
+        lines = [_heading(self._no(9), "Recommendations"), ""]
         if not recs:
             lines.append(
                 NO_ACTION_RECOMMENDED
@@ -3135,20 +3553,33 @@ class _Analyst:
                 else "The report model gave no recommendation in this run."
             )
         else:
-            lines.extend([_row("Priority", "Category", "Action", "Rationale", "Technique")])
-            lines.append(_divider(5))
-            order = {"P0": 0, "P1": 1, "P2": 2}
-            for rec in sorted(recs, key=lambda r: order.get(r.priority, 9)):
-                lines.append(
-                    _row(
-                        rec.priority,
-                        rec.category.replace("_", " "),
-                        self._line(rec.action),
-                        self._line(rec.rationale),
-                        rec.technique_id or "-",
-                    )
-                )
+            lines.extend(self._recommended(recs))
         return "\n".join([*lines, "", _behind("recommendations", self.ctx.keep)])
+
+    def _recommended(self, recs: Sequence[DefensiveRecommendation]) -> list[str]:
+        """The recommendations as a table, the most urgent first."""
+        lines = [_row("Priority", "Category", "Action", "Rationale", "Technique")]
+        lines.append(_divider(5))
+        order = {"P0": 0, "P1": 1, "P2": 2}
+        for rec in sorted(recs, key=lambda r: order.get(r.priority, 9)):
+            lines.append(
+                _row(
+                    rec.priority,
+                    rec.category.replace("_", " "),
+                    self._line(rec.action),
+                    self._line(rec.rationale),
+                    rec.technique_id or "-",
+                )
+            )
+        return lines
+
+    def _has_a_reason(self, rec: DefensiveRecommendation) -> bool:
+        """Whether a recommendation under this verdict rests on the run: it is no hunting
+        guidance, and its words cite an entry the run's index holds."""
+        cited = {i.lower() for i in entry_ids_in(f"{rec.action}\n{rec.rationale}")}
+        return rec.category != "edr_hunting" and not cited.isdisjoint(
+            {row.id.lower() for row in self.report.evidence_index}
+        )
 
     # -- 10. ATT&CK --------------------------------------------------------
 
@@ -3241,12 +3672,50 @@ class _Analyst:
                     *held,
                 ]
             )
+        if self.rows_left.get(shapes.TECHNIQUE_NOTES):
+            title = "MITRE ATT&CK mapping"
+            lines.extend(
+                [
+                    "",
+                    "How the run decided a technique, and which sandbox signatures tag it, is in "
+                    f"the evidence bundle ({self._in_the_bundle(title)}).",
+                ]
+            )
         noted = judge_cut_note(self.shortened, report)
         if noted:
             lines.extend(["", noted])
         section = "\n".join([*lines, "", _behind("attack", self.ctx.keep)])
         self.procedure_words = self._words_writing
         return section
+
+    def _attack_in_one_line(self) -> str:
+        """What the run decided of the techniques, counted; the bundle lists each."""
+        from malspark.reporting.renderers.markdown import _is_mbc_id
+
+        report = self.report
+        published = {row.technique_id for row in report.ttp_mappings}
+        held: set[str] = set()
+        for cell in report.capability_matrix:
+            if not _is_mbc_id(cell.technique_id):
+                stands = cell.technique_id_valid and not cell.not_published
+                (published if stands else held).add(cell.technique_id)
+        held -= published
+        title = "MITRE ATT&CK mapping"
+        n, k = len(held), len(published)
+        said = (
+            f"{k} ATT&CK technique{' is' if k == 1 else 's are'} published in this run"
+            if k
+            else "No ATT&CK technique is published in this run"
+        )
+        if n:
+            said += (
+                f"; {n} {'further ' if k else ''}{'was' if n == 1 else 'were'} named and not "
+                "published"
+            )
+        where = self._in_the_bundle(title)
+        each = f": the evidence bundle lists {'it' if n + k == 1 else 'each'}" if n + k else ""
+        why = f" with the reason ({where})" if n else (f" ({where})" if k else "")
+        return "\n".join([_heading(self._no(10), title), "", f"{said}{each}{why}."])
 
     def _held(self, cell: Any) -> str:
         """A technique named and not published, with the status the single-file report gives it."""
@@ -3333,6 +3802,7 @@ class _Analyst:
         the bundle's, which prints the single-file report's status whole (T-555).
         """
         said: list[str] = []
+        shortened = self.shortened
         rule_only = self.ctx.rule_only.get(technique_id)
         if rule_only:
             said.append(self.ctx.plain(_one_line(rule_only)))
@@ -3361,6 +3831,12 @@ class _Analyst:
         observed = _technique_mark_cell(mapping, self.ctx) if mapping else ""
         if observed:
             said.append(observed)
+        if self.leaves(shapes.TECHNIQUE_NOTES) and said:
+            self._leave_row(shapes.TECHNIQUE_NOTES, technique_id, "; ".join(said))
+            # What limits a row stays with it: that a rule match alone stands behind it.
+            said = said[:1] if rule_only else []
+            self.notes_shortened += self.shortened - shortened
+            self.shortened = shortened
         return f" _({'; '.join(said)})_" if said else ""
 
     def _procedure(self, claim: str, ids: list[str], technique_id: str = "") -> str:
@@ -3470,11 +3946,15 @@ class _Analyst:
                 paragraph = _LEFT_OUT_WHOLE.format(what="limitations", verb="were")
             if kept:
                 paragraph += " " + _paragraph_line(" ".join(kept))
-            lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), "", paragraph]
+            lines = [_heading(self._no(11), ANALYST_LIMITATIONS_TITLE), "", paragraph]
             return "\n".join([*lines, "", _behind("limitations", self.ctx.keep)])
         if not said:
             said.append("The run recorded no limitation.")
-        lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), "", _paragraph_line(" ".join(said))]
+        lines = [
+            _heading(self._no(11), ANALYST_LIMITATIONS_TITLE),
+            "",
+            _paragraph_line(" ".join(said)),
+        ]
         return "\n".join([*lines, "", _behind("limitations", self.ctx.keep)])
 
     def _left_the_machine(self) -> str:
@@ -3515,7 +3995,7 @@ class _Analyst:
             claims_not_discussed=len(undiscussed),
             claims_counted=undiscussed_counted(report),
         )
-        lines = [_heading(11, ANALYST_LIMITATIONS_TITLE), ""]
+        lines = [_heading(self._no(11), ANALYST_LIMITATIONS_TITLE), ""]
         # What left this machine, from the run's own disclosure record: a row of the list,
         # after the inventory's, which no count cuts (T-719).
         sent = self._left_the_machine()
@@ -3707,7 +4187,8 @@ class _Analyst:
         report = self.report
         ruled = self._ruled_on_no_import()
         # A value section 11's measured list names is named there, not discussed (T-601).
-        have = set(_VALUE.findall("\n".join(self.described(self.written))))
+        before = self.described(self.written) if self.before is None else self.before
+        have = set(_VALUE.findall("\n".join(before)))
         named = self._named()
         # The values of refuted statements alone: no fact, so said nowhere yet.
         refuted: set[str] = set()
@@ -3765,43 +4246,61 @@ class _Analyst:
                 )
         return out, left
 
+    def _rule_bodies(self, printed: list[DetectionRule]) -> list[str]:
+        """The body of each rule whose check lets it be printed (``analyst_print_gate``)."""
+        if not printed:
+            return []
+        lines = ["### Detection rules", ""]
+        lines.append(
+            "_Drafted from templates over this report's own values and not reviewed by an "
+            "analyst. Each body is printed as written, its network values not defanged, so "
+            "it compiles as deployed._"
+        )
+        lines.append("")
+        for rule in printed:
+            kind = _one_line(rule.kind).upper()
+            lines.extend([f"**{kind}** {_code_span(_one_line(rule.name))}", ""])
+            fence = rule.kind if rule.kind in {"yara", "sigma"} else ""
+            fenced = _fenced(rule.body.rstrip(), fence)
+            fenced[1] = self.ctx.keep(fenced[1])
+            lines.extend([*fenced, ""])
+        return lines
+
+    def _statement_lines(self) -> list[str]:
+        """The analysts' statements that name a value the report prints nowhere else."""
+        statements, left = self._statements()
+        if not (statements or left):
+            return []
+        lines = ["### Analyst statements that add detail", ""]
+        # A sentence left out is counted: the bundle prints every statement whole.
+        said = (
+            f"{left} sentence{'' if left == 1 else 's'} of them "
+            f"{'was' if left == 1 else 'were'} left out; the bundle prints every statement "
+            "whole."
+            if left
+            else "Every statement is in the bundle."
+        )
+        ruled = [hit for rules in self._ruled_on_no_import().values() for hit in rules]
+        lines.append(
+            "_What the analysts wrote naming a technique a rule matched only on "
+            f"{names_apart(ruled, 'resolved at runtime')}, where a statement names a value "
+            f"this report prints nowhere else. {said}_"
+        )
+        lines.extend(["", *statements, ""])
+        return lines
+
     def appendix(self) -> str:
         report = self.report
         lines = ["## Appendix", ""]
         printed = [rule for rule in report.detection_signatures if self._printed(rule)]
-        if printed:
-            lines.extend(["### Detection rules", ""])
-            lines.append(
-                "_Drafted from templates over this report's own values and not reviewed by an "
-                "analyst. Each body is printed as written, its network values not defanged, so "
-                "it compiles as deployed._"
-            )
-            lines.append("")
-            for rule in printed:
-                kind = _one_line(rule.kind).upper()
-                lines.extend([f"**{kind}** {_code_span(_one_line(rule.name))}", ""])
-                fence = rule.kind if rule.kind in {"yara", "sigma"} else ""
-                fenced = _fenced(rule.body.rstrip(), fence)
-                fenced[1] = self.ctx.keep(fenced[1])
-                lines.extend([*fenced, ""])
-        statements, left = self._statements()
-        if statements or left:
-            lines.extend(["### Analyst statements that add detail", ""])
-            # A sentence left out is counted: the bundle prints every statement whole.
-            said = (
-                f"{left} sentence{'' if left == 1 else 's'} of them "
-                f"{'was' if left == 1 else 'were'} left out; the bundle prints every statement "
-                "whole."
-                if left
-                else "Every statement is in the bundle."
-            )
-            ruled = [hit for rules in self._ruled_on_no_import().values() for hit in rules]
-            lines.append(
-                "_What the analysts wrote naming a technique a rule matched only on "
-                f"{names_apart(ruled, 'resolved at runtime')}, where a statement names a value "
-                f"this report prints nowhere else. {said}_"
-            )
-            lines.extend(["", *statements, ""])
+        if self.leaves(shapes.RULE_BODIES):
+            self._move(lambda: self._rule_bodies(printed))
+        else:
+            lines.extend(self._rule_bodies(printed))
+        if self.leaves(shapes.STATEMENTS):
+            self._move(self._statement_lines)
+        else:
+            lines.extend(self._statement_lines())
         if report.references:
             lines.extend(["### References", ""])
             for ref in report.references:
@@ -3819,12 +4318,19 @@ class _Analyst:
             "The evidence endpoint serves each answer as the ledger holds it; the index marks "
             f"{marked} of them trimmed."
         )
+        left = (
+            "This verdict's report is short: its functionality, network, indicator and detection "
+            "sections, its ATT&CK table and each recommendation that cites no evidence entry "
+            "stand in the evidence bundle. "
+            if self.leaves(shapes.FUNCTIONALITY)
+            else ""
+        )
         lines.extend(
             [
                 "### Evidence bundle",
                 "",
                 _paragraph_line(
-                    "What this report does not print is in the evidence bundle beside it ("
+                    f"{left}What this report does not print is in the evidence bundle beside it ("
                     + bundle
                     + "): the observed behaviour and the static properties, the full ATT&CK and "
                     "indicator tables, the analysts' statements, every tool call in its index with "
