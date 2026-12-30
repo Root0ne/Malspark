@@ -17,12 +17,14 @@ as ``reporting.statement_check`` says:
 The writer then gives one decision for each open statement, a section's together in a small
 request of their own, and is asked once more where the answer was refused. A statement goes only
 where its writer and a reader find nothing that carries it, and never one that opens a list or a
-paragraph that stands (``statement_nature.leads_in``). A denial, and what else a new sentence
-speaks against, gives way only where the reader finds a row that says otherwise. What denies
-something or leaves it open has no row by its nature, and stays
+paragraph that stands (``statement_nature.leads_in``). When a new sentence that speaks against the
+first one is written says ``statement_questions.Rules.gives_way``, and nothing else does. What
+denies something or leaves it open has no row by its nature, and stays
 unless the reader found no row for a fact beside it (``statement_questions.Rules.by_nature``). A
 statement nothing answered stays and is recorded as not settled, and so does one whose answer
-could not be held or written for a fault of the check: a fault never ends the round.
+could not be held or written for a fault of the check: a fault never ends the round. A reading
+that failed, was cut off, was not made or twice named no row that stands found nothing out: the
+statement stands, and the report's degradation reasons count it.
 
 Never asked about nor left out, only recorded: the family, the category, the judge's kept
 reasons and a cell its row cannot stand without. Asked about only where the reader found a row
@@ -62,11 +64,12 @@ from malspark.reporting import statement_questions as asked
 from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE, _procedure_check
 from malspark.reporting.statement_entries import NOTHING_YET
 from malspark.reporting.statement_nature import (
-    denies,
+    finds_beside,
     gives_advice,
     judged_words,
     leads_in,
     of_the_report,
+    only_limits,
     only_names_its_topic,
 )
 from malspark.reporting.statement_questions import Held, Request, Rules, Unit
@@ -121,6 +124,10 @@ NOT_SETTLED_CODE = "statement.not_settled"
 _SEARCHED_ROWS = 12
 # The number of the first row added for a statement by its writer's answer: below any other's.
 _NAMED_ROWS = -10
+# What a reader is told beside the rows of a sentence its writer wants to give way to another.
+_COPY_WHAT_IS_OTHERWISE = (
+    'Where a row says otherwise, copy into "words" the part of the sentence it speaks against.'
+)
 # Failed calls after which no further one is made.
 _FAILED_CALLS = 3
 # The characters the heads of a request's two parts take.
@@ -238,7 +245,10 @@ class _Round:
             report.malware_category,
             digests=file.hashes.model_dump().values(),
         )
-        self.rules = replace(rules, judged=self.judged)
+        sure = (report.overall_confidence, report.attribution.family_confidence)
+        self.rules = replace(
+            rules, judged=self.judged, sure=tuple(one for one in sure if one is not None)
+        )
         # The run as statements are asked of it, once it is read.
         self.reader: Reader | None = None
         self.added = _NAMED_ROWS
@@ -405,7 +415,11 @@ class _Round:
             return False
         if wrote.status == asked.WITHDRAWN:
             return True
-        return found.refused and bool(wrote.void) and not self.rules.by_nature(found.unit)
+        return (
+            found.refused
+            and bool(wrote.void)
+            and (not self.rules.by_nature(found.unit) or finds_beside(found.unit.sentence))
+        )
 
     async def _look(self, found: Sequence[_Found], answers: dict[str, Held]) -> None:
         """Have a reader judge ``found`` as they stand, once, with more of the record: what it
@@ -417,12 +431,13 @@ class _Round:
             quiet.ledger_reads = None
             units = []
             for one in found:
-                named = answers[one.unit.id].named
-                more = await asyncio.to_thread(self._with_more, self.reader, one.unit, named)
+                wrote = answers[one.unit.id]
+                more = await asyncio.to_thread(self._with_more, self.reader, one.unit, wrote)
                 units.append(more)
             said, _ = await self._ask(quiet, units, READING_CALL)
         except Exception as exc:  # noqa: BLE001 — without it the statements stand as written
             logger.warning("statement check: the short reading failed (%s).", _fault(exc))
+            self.faults[f"the reading failed: {type(exc).__name__}"] = None
             return
         for one in found:
             held = said[one.unit.id]
@@ -431,12 +446,12 @@ class _Round:
             else:
                 one.look = held
 
-    def _with_more(self, reader: Reader, unit: Unit, named: Sequence[tuple[str, str]]) -> Unit:
+    def _with_more(self, reader: Reader, unit: Unit, wrote: Held) -> Unit:
         """``unit`` for a reader: without its writer's words, with the nearest rows of the whole
         record not shown yet and the whole of each object the writer named a row of."""
         reading = _searched(reader, unit.reading, unit.sentence) or unit.reading
         more = []
-        for entry, row in named:
+        for entry, row in wrote.named:
             held = self.rules.entries.entries.get(self.rules.holder(entry))
             whole = whole_object(row, str(getattr(held, "output", "") or ""))
             self.added -= 1
@@ -449,6 +464,8 @@ class _Round:
             if more
             else ""
         )
+        if wrote.against and wrote.text:
+            says = f"{says} {_COPY_WHAT_IS_OTHERWISE}".strip()
         return replace(
             unit, reading=replace(reading, rows=rows), says=says, void="", warned="", after=""
         )
@@ -590,7 +607,7 @@ class _Round:
         counts: Counter[str] = Counter()
         rows: list[Violation] = []
         # The last answer to each statement none held for, by what it counts as.
-        silent: dict[str, list[Held]] = {"not read": [], "not answered": []}
+        silent: dict[str, list[Held]] = {"not read": [], "not answered": [], "not read again": []}
         ends: list[tuple[Violation | None, str]] = []
         for found in self.found:
             try:
@@ -608,7 +625,8 @@ class _Round:
                 row, count = _row(NOT_SETTLED_CODE, one, end), "check failed"
             counts[count] += 1
             if count in silent:
-                last = found.read if count == "not read" else found.wrote
+                by = {"not read": found.read, "not answered": found.wrote}
+                last = by.get(count, found.look)
                 silent[count].append(last or asked.NOT_READ)
             if row is not None:
                 rows.append(row)
@@ -616,6 +634,7 @@ class _Round:
         done.tally.retries = self.again
         done.tally.record_unresolved(STATEMENTS_PRODUCER, rows)
         unread, unsettled = counts["not read"], counts["not answered"]
+        again = counts["not read again"]
         done.summary = {
             "mode": self.mode,
             "statements": len(self.found),
@@ -634,6 +653,12 @@ class _Round:
             done.degradations.append(
                 f"The statement check got no answer from the writer on {unsettled} statements it "
                 f"objects to ({why}); they stand as written."
+            )
+        if again:
+            why = self._why(silent["not read again"])
+            done.degradations.append(
+                f"The statement check got no answer from a reader on {again} statements their "
+                f"writer's answers did not settle ({why}); they stand as written."
             )
         if self.broke:
             done.degradations.append(
@@ -689,7 +714,11 @@ class _Round:
                 return None, "holds"
             if not read.citable:
                 return self._nearest(one, read.entry, "the reading"), "stands without a row"
-            return self._named(one, read.entries, "the reading", write)
+            entries = read.entries
+            if wrote and wrote.status == asked.OTHER_ROW and wrote.citable and not wrote.void:
+                # The reader bears its writer out: every row that shows a part of it is cited.
+                entries = wrote.entries if read.entry in wrote.entries else entries
+            return self._named(one, entries, "the reading", write)
         said = _said_by_the_check(read)
         if not found.open:
             # In a place that is never left out, or after the last call that could be made.
@@ -734,27 +763,33 @@ class _Round:
             return _row(NOT_SETTLED_CODE, one, end), "stands in a fixed place"
         # In a reading every statement was read before its writer was asked.
         judged = look or read
-        if judged is None or judged == asked.NOT_READ:
+        if judged is None or judged.void:
             if wrote.void and not wrote.against and self.rules.by_nature(found.unit):
                 return self._kept(one, because), "stands without a row"
             end = f"stands, since no reader answered whether the record carries it: {because}"
             return _row(NOT_SETTLED_CODE, one, end), "not read again"
         if look is not None:
-            because += f"; a reader: {_said_by_a_reader(look)}"
-        otherwise = judged.status == asked.OTHERWISE
-        words = judged.words if judged.status == asked.NOT_IN_ENTRY and not judged.void else ""
-        unit = replace(found.unit, missing=words)
-        gone = bool(words) and asked.is_gone(words, unit.sentence, wrote.text)
-        if wrote.against and wrote.text and (otherwise or gone):
+            because += f"; a reader: {_said_by_the_check(look)}"
+        if self.rules.gives_way(found.unit, wrote, judged):
             return self._written_anew(one, wrote, because, write)
+        otherwise = judged.status == asked.OTHERWISE
+        words = judged.words if judged.status == asked.NOT_IN_ENTRY else ""
+        unit = replace(found.unit, missing=words)
         # A limit has no row by itself ("the only one"), the rest of its sentence does.
-        limit = denies(words) and len(words.split()) < len(unit.sentence.split())
+        limit = only_limits(words) and len(words.split()) < len(unit.sentence.split())
         if not otherwise and (self.rules.by_nature(unit) or limit):
             return self._kept(one, because), "stands without a row"
         if otherwise and (wrote.void or wrote.status in (asked.OTHER_ROW, asked.STANDS)):
             if self.rules.by_nature(found.unit):
                 # The reader's word alone does not turn a denial its writer stands by.
                 return self._kept(one, because), "stands without a row"
+        # Its writer gave a row that stands, for the sentence or for what is left of it, or the
+        # record holds what the new text left out and the reader objects to none of that.
+        held = not wrote.void and wrote.status != asked.WITHDRAWN
+        held = held or any(value not in (judged.objects or words) for value in wrote.seek)
+        if wrote.against and held:
+            end = f"stands, since a reader does not bear out what its writer gave: {because}"
+            return _row(NOT_SETTLED_CODE, one, end), "not settled by two"
         write.leave_out(one)
         return _row(STATEMENT_LEFT_OUT_CODE, one, f"is left out: {because}"), "left out"
 
@@ -816,12 +851,6 @@ def _said_by_the_check(read: Held | None) -> str:
     if read.status == asked.OTHERWISE:
         return f"{safe_finding_value(read.entry)} says otherwise"
     return f"no row was found for {safe_finding_value(read.words)!r}"
-
-
-def _said_by_a_reader(look: Held) -> str:
-    if look.void:
-        return "its answers named no row that stands"
-    return _said_by_the_check(look)
 
 
 def _row(code: str, one: Statement, end: str, *, answered: bool = False) -> Violation:

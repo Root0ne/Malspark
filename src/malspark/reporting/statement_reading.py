@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any, Literal
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
+from malspark.reporting.absence_answers import said_of
 from malspark.reporting.statement_entries import Grounds, Rests
 from malspark.reporting.statement_rows import (
     _DEEPEST,
@@ -1028,16 +1029,36 @@ def whole_object(row: str, answer: str) -> str:
     return said if plain and _short_of(said) else ""
 
 
-def list_sizes(answer: str) -> set[int]:
-    """How many items each list and object of an ``answer`` holds."""
+def list_sizes(answer: str, rows: Collection[str], counted: Collection[str]) -> set[int]:
+    """How many items the lists of an ``answer`` hold that may bear out a count: the innermost
+    one each of ``rows`` was copied from, and each list or object whose key names one of the
+    things ``counted``. The size of any other says nothing of what a sentence counts."""
+    whole = _parsed(answer) if len(answer) <= _LOOKED_THROUGH else None
     out: set[int] = set()
-    left = [_parsed(answer) if len(answer) <= _LOOKED_THROUGH else None]
+    left: list[tuple[str, Any]] = [("", whole)]
     while left:
-        node = left.pop()
+        key, node = left.pop()
         if isinstance(node, (dict, list)):
-            out.add(len(node))
-            left.extend(node.values() if isinstance(node, dict) else node)
+            if key and counted and said_of(_KEY_WORDS.sub(" ", key)).count(counted):
+                out.add(len(node))
+            left.extend(node.items() if isinstance(node, dict) else (("", one) for one in node))
+    for row in rows:
+        node, size = whole, 0
+        for _depth in range(_DEEPEST):
+            if isinstance(node, list):
+                size = len(node)
+            inside = node.values() if isinstance(node, dict) else node
+            held = (one for one in inside or () if isinstance(one, (dict, list)) and one)
+            node = next((one for one in held if row_stands(row, _dumped(one))), None)
+            if node is None:
+                break
+        if size:
+            out.add(size)
     return out
+
+
+# What joins the words of a key: "processStarted", "process_started".
+_KEY_WORDS = re.compile(r"[\W_]+|(?<=[a-z])(?=[A-Z])")
 
 
 def _short_of(said: str) -> bool:

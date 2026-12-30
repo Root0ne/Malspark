@@ -11,17 +11,27 @@ from typing import Any
 
 import pytest
 
-from malspark.reporting.models import ConfigItem, SeverityAssessment
+from malspark.core.spend import SpendCeilingStop
+from malspark.reporting.models import ConfigItem, KeyFinding, SeverityAssessment
 from malspark.reporting.renderers.bundle import render_products
 from malspark.reporting.statement_nature import (
     affirms,
     denial_changed,
+    finds_beside,
     found_in,
+    gives_advice,
     leads_in,
+    only_limits,
     stands_by_nature,
 )
+from malspark.reporting.statement_questions import _tells_it_otherwise, speaks_of_what_is_denied
 from malspark.reporting.statement_reading import list_sizes, whole_object
-from malspark.reporting.statement_values import addresses_in, not_held, values_gone
+from malspark.reporting.statement_values import (
+    addresses_in,
+    in_another_unit,
+    not_held,
+    values_gone,
+)
 from malspark.reporting.statements import statements_of
 from tests.linear_cost import assert_ratio
 from tests.unit.reporting.test_a_statement_without_evidence_does_not_stand import (
@@ -104,9 +114,31 @@ def test_a_row_that_shows_a_part_is_answered_with_what_it_lacks() -> None:
 def test_an_answer_names_three_rows_at_most_and_the_old_form_is_read() -> None:
     four = {"decision": "other_row", "evidence": [OPENS, PORT, WORKER, WRITES]}
     report, _done, _ = _asked("It calls OpenThing.", four)
-    assert _body(report) == "It calls OpenThing [ev_0001, ev_0002, ev_0003]."
+    # The other two hold nothing of the sentence, whose one value the first one holds.
+    assert _body(report) == "It calls OpenThing [ev_0001]."
     report, _done, _ = _asked("It calls OpenThing.", {"decision": "other_row", **OPENS})
     assert _body(report) == "It calls OpenThing [ev_0001]."
+    # One row given three times takes the place of no other.
+    said = {"decision": "other_row", "evidence": [OPENS, OPENS, OPENS, PORT]}
+    report, _done, _ = _asked("It calls OpenThing on 4443.", said)
+    assert _body(report) == "It calls OpenThing on 4443 [ev_0001, ev_0002]."
+
+
+def test_an_entry_is_cited_beside_another_for_a_value_or_a_word_it_alone_holds() -> None:
+    kills = {"entry": "ev_0005", "row": '"action": "encrypt files"'}
+    report = _report("It calls OpenThing to encrypt files.")
+    both = {"decision": "other_row", "evidence": [PORT, OPENS, kills]}
+    entries = (*ENTRIES, _entry(5, {"action": "encrypt files"}))
+    _check(report, _Reporter(_finds_nothing, _by(It=both)), "question", entries)
+    assert _body(report) == "It calls OpenThing to encrypt files [ev_0001, ev_0005]."
+
+
+def test_a_row_that_does_not_stand_is_named_where_another_answer_is_asked_for() -> None:
+    gone = {"entry": "ev_0003", "row": "no such row is here"}
+    first = {"decision": "other_row", "evidence": [OPENS, gone]}
+    second = {"decision": "other_row", "evidence": [OPENS, WORKER]}
+    _report_, _done, reporter = _asked("It calls OpenThing from worker.exe.", [first, second])
+    assert '"no such row is here" of "ev_0003" did not stand and was left aside' in _why(reporter)
 
 
 @pytest.mark.parametrize(
@@ -177,6 +209,7 @@ def test_what_the_judge_decided_stays_in_a_new_sentence() -> None:
     report = _report(body)
     report.verdict = "Malware"
     report.severity = SeverityAssessment(rating="Critical")
+    report.overall_confidence = 0.92
     reporter = _Reporter(_finds_nothing, _by(It=[less, {"decision": "other_row", **OPENS}]))
     _check(report, reporter, "question", ENTRIES)
     assert "which the judge decided and which need no row; keep them" in _why(reporter)
@@ -215,6 +248,233 @@ def test_a_denial_gives_way_only_where_a_reader_finds_otherwise(
     if not stands:
         assert _body(report) == "It starts helper.exe by worker.exe [ev_0003]."
         assert _codes(done) == ["statement.changed"]
+
+
+TASK = {"scheduled_tasks": [{"task": "nightly-sync", "created": True, "hidden": False}]}
+WITH_A_TASK = (*ENTRIES, _entry(5, TASK), _entry(6, {"urls": ["one.test", "two.test"]}))
+CREATED = {"entry": "ev_0005", "row": '"task": "nightly-sync", "created": true'}
+HIDDEN = {"entry": "ev_0005", "row": '"task": "nightly-sync", "created": true, "hidden": false'}
+ONE_HOST = {"entry": "ev_0006", "row": '"one.test"'}
+NO_TASK = "No scheduled task was created at logon."
+
+
+@pytest.mark.parametrize("mode", ["question", "reading"])
+@pytest.mark.parametrize("row", [CREATED, HIDDEN])
+@pytest.mark.parametrize("body", [NO_TASK, "It runs worker.exe daily and creates no task."])
+def test_a_denial_never_cites_the_row_that_speaks_of_the_thing_denied(
+    mode: str, row: dict[str, str], body: str
+) -> None:
+    for said in ({"answer": "holds", **row}, {"answer": "otherwise", **row}):
+        rows = [row, WORKER] if "worker" in body else [row]
+        named = {"decision": "other_row", "evidence": rows}
+        report, reporter = _report(body), _Reporter(_by(task=said), _by(task=named))
+        done = _check(report, reporter, mode, WITH_A_TASK)
+        # A reader sees the row with the whole of its object, and the denial stays uncited.
+        assert _body(report) == body, said
+        assert _codes(done)[0] in ("statement.kept", "statement.not_settled")
+        assert len(reporter.calls("statement reading")) >= 1
+
+
+@pytest.mark.parametrize(
+    ("said", "body", "code"),
+    [
+        ({"answer": "holds", **ONE_HOST}, "[ev_0006].", "statement.entry_named"),
+        ({"answer": "otherwise", **ONE_HOST}, "one.test.", "statement.not_settled"),
+        ({"answer": "not_in_entry", "words": "only"}, "one.test.", "statement.kept"),
+        (None, "one.test.", "statement.not_settled"),
+    ],
+)
+def test_that_there_is_nothing_else_is_shown_by_no_row_alone(
+    said: dict[str, Any] | None, body: str, code: str
+) -> None:
+    sentence = "It only contacts one.test."
+    report = _report(sentence)
+    reporter = _Reporter(
+        lambda _sentence, _text: said, _by(It={"decision": "other_row", **ONE_HOST})
+    )
+    done = _check(report, reporter, "question", WITH_A_TASK)
+    assert _body(report).endswith(body) and _codes(done) == [code]
+
+
+def test_a_new_denial_needs_the_row_that_shows_it() -> None:
+    nearest = {"decision": "corrected", "text": "It opens no listener.", **PORT}
+    _report_, _done, reporter = _asked("It opens a listener.", nearest)
+    assert _why(reporter).startswith("the row does not show what the new text denies")
+
+
+def test_a_true_denial_is_not_cut_away_since_no_row_was_found_for_it() -> None:
+    body = "It has no persistence and calls OpenThing."
+    cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
+    said = {"answer": "not_in_entry", "words": "has no persistence and"}
+    report, done, _ = _asked(body, cut, _by(It=said))
+    assert _body(report) == body and _codes(done) == ["statement.kept"]
+
+
+ENDS_UNSETTLED = "statement.not_settled"
+MISCOPIED = {"answer": "holds", "entry": "ev_0001", "row": "no such row is here"}
+
+
+@pytest.mark.parametrize("before", ["withdrawn", "refused", "turned"])
+@pytest.mark.parametrize(
+    ("answers", "why"),
+    [
+        # Each is what the reader's calls end with, one after the other; the last one repeats.
+        (["raises"], "a call failed: RuntimeError"),
+        (["times out"], "a call failed: TimeoutError"),
+        (["no json"], "no answer to them could be read"),
+        (["cut off"], "no answer to them could be read"),
+        (["left out"], "no answer to them could be read"),
+        ([MISCOPIED], "the answers to them broke a rule of the check"),
+        ([{"answer": "perhaps"}], "the answers to them broke a rule of the check"),
+        ([{"answer": "not_in_entry", "words": "other words"}], "broke a rule of the check"),
+        ([MISCOPIED, "raises"], "a call failed: RuntimeError"),
+        ([MISCOPIED, "no json"], "no answer to them could be read"),
+        ([MISCOPIED, "left out"], "no answer to them could be read"),
+        (["no json", "raises"], "a call failed: RuntimeError"),
+        (["no json", MISCOPIED], "broke a rule of the check"),
+        (["stops"], "the limit is reached"),
+        ([MISCOPIED, "stops"], "the limit is reached"),
+        (["no json", "stops"], "the limit is reached"),
+    ],
+)
+def test_however_a_reading_ends_without_an_answer_the_sentence_stands(
+    before: str, answers: list[Any], why: str
+) -> None:
+    body, wrote = {
+        "withdrawn": ("It calls ReadThing.", {"decision": "withdrawn"}),
+        "refused": ("It calls ReadThing.", {"decision": "other_row", "row": "nowhere"}),
+        "turned": (DENIES, TURNED),
+    }[before]
+    left = list(answers)
+
+    class _Ends(_Reporter):
+        async def ask(self, turns: list[Any], *, call: str, what: str) -> Any:
+            end = left[0] if call == "statement reading" else None
+            if end is None:
+                return await super().ask(turns, call=call, what=what)
+            if len(left) > 1:
+                left.pop(0)
+            if end == "raises":
+                raise RuntimeError("broken")
+            if end == "times out":
+                raise TimeoutError
+            if end == "stops":
+                raise SpendCeilingStop("the limit is reached")
+            self.scripts[call] = lambda *_: None if isinstance(end, str) else end
+            given = await super().ask(turns, call=call, what=what)
+            if end == "no json":
+                given.content = "I cannot say."
+            if end == "cut off":
+                given.content = '{"answers": [{"id": "u001", "answer": "hol'
+            return given
+
+    report = _report(body)
+    done = _check(report, _Ends(None, _by(It=wrote)), "question", ENTRIES)
+    assert _body(report) == body
+    assert _codes(done) == [ENDS_UNSETTLED]
+    assert "since no reader answered whether the record carries it" in _message(done)
+    (reason,) = done.degradations
+    assert "got no answer from a reader on 1 statements" in reason and why in reason
+
+
+@pytest.mark.parametrize("answer", [MISCOPIED, "stops"])
+def test_a_reading_not_repeated_leaves_the_sentence_too(
+    answer: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The price limit is reached before the reading, or findings are not fed back.
+    if answer is MISCOPIED:
+        monkeypatch.setattr("malspark.reporting.statement_round.feeds_back", lambda: False)
+
+    class _Stops(_Reporter):
+        async def ask(self, turns: list[Any], *, call: str, what: str) -> Any:
+            given = await super().ask(turns, call=call, what=what)
+            if answer == "stops" and "OtherThing" in turns[1].content:
+                raise SpendCeilingStop("the limit is reached")
+            return given
+
+    report = _report("It calls ReadThing.", findings=(KeyFinding(text="It calls OtherThing."),))
+    writer = _by(It={"decision": "withdrawn"})
+    done = _check(report, _Stops(_by(It=answer), writer), "question", ENTRIES)
+    assert _body(report) == "It calls ReadThing."
+    assert set(_codes(done)) == {ENDS_UNSETTLED} and done.degradations
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "row", "said", "gives_way"),
+    [
+        # The record holds the name that went, and the reader's row is of the port.
+        ("It starts worker.exe on port 80.", "It listens on port 4443.", PORT, "", False),
+        ("It starts worker.exe on port 80.", "It listens on port 4443.", PORT, "on port 80", False),
+        (
+            "It starts worker.exe on port 80.",
+            "It listens on port 4443.",
+            PORT,
+            "starts worker.exe on port 80",
+            True,
+        ),
+        # A denial gives way to a row that speaks against the denial, not against the port.
+        (
+            "It has no helper and uses port 80.",
+            "It has helper.exe and uses port 4443.",
+            PORT,
+            "uses port 80",
+            False,
+        ),
+        (
+            "It has no helper and uses port 80.",
+            "It has helper.exe and uses port 4443.",
+            WORKER,
+            "has no helper",
+            True,
+        ),
+        # Of a sentence that states one thing, the row is of that thing.
+        (DENIES, TURNED["text"], WORKER, "", True),
+        ("The write was blocked at worker.exe.", "It was made at worker.exe.", WORKER, "", True),
+    ],
+)
+def test_a_sentence_gives_way_where_the_reader_objects_to_what_goes(
+    old: str, new: str, row: dict[str, str], said: str, gives_way: bool
+) -> None:
+    evidence = [PORT, {"entry": "ev_0003", "row": '"name": "helper.exe"'}, WORKER]
+    wrote = {"decision": "corrected", "text": new, "evidence": evidence, "why": "4443, not 80"}
+    reads = {"answer": "otherwise", "words": said, **row}
+    report = _report(old)
+    reporter = _Reporter(lambda *_: reads, lambda *_: wrote)
+    done = _check(report, reporter, "question", ENTRIES)
+    assert 'copy into "words" the part of the sentence' in reporter.calls("statement reading")[0]
+    assert (old[:-1] in _body(report)) is not gives_way
+    assert _codes(done) == ["statement.changed" if gives_way else ENDS_UNSETTLED]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "status", "asked"),
+    [
+        ("The write was blocked at worker.exe.", "The write was made at worker.exe.", 1, True),
+        ("It avoids the network.", "It uses the network.", 1, True),
+        ("It hardly uses the network.", "It uses the network.", 0, True),
+        ("It runs worker.exe if port 4443 is open.", "It runs worker.exe.", 0, True),
+        ("All hosts run worker.exe.", "Many hosts run worker.exe.", 1, True),
+        # A part that goes whole, and a value alone that changes.
+        ("It runs worker.exe on two hosts.", "It runs worker.exe.", 0, False),
+        ("It reads files and runs worker.exe.", "It runs worker.exe.", 0, False),
+        ("It runs worker.exe on port 80.", "It runs worker.exe on port 4443.", 1, False),
+        # The copied row says the new word itself.
+        ("It drops worker.exe.", "The name is worker.exe.", 1, False),
+    ],
+)
+def test_an_act_told_by_another_word_is_asked_about(
+    old: str, new: str, status: int, asked: bool
+) -> None:
+    assert _tells_it_otherwise(old, new, ("cut", "corrected")[status], [WORKER["row"]]) is asked
+
+
+def test_a_denial_no_list_knows_gives_way_to_no_silence() -> None:
+    body = "The write was blocked at worker.exe."
+    new = {"decision": "corrected", "text": "The write was made at worker.exe.", **WORKER}
+    said = {"answer": "not_in_entry", "words": "was blocked"}
+    report = _report(body)
+    done = _check(report, _Reporter(lambda *_: said, lambda *_: new), "question", ENTRIES)
+    assert _body(report) == body and _codes(done) == [ENDS_UNSETTLED]
 
 
 def test_a_denial_whose_reader_gives_no_answer_stays() -> None:
@@ -258,6 +518,28 @@ def test_a_sentence_goes_only_where_a_reader_finds_nothing_too(
     assert len(reporter.calls("statement reading")) == 1
 
 
+@pytest.mark.parametrize("mode", ["question", "reading"])
+@pytest.mark.parametrize(
+    ("body", "words", "stays"),
+    [
+        ("It disables the firewall and wipes only the backups.", "wipes only the backups", False),
+        ("It kills the unprotected agents at start.", "kills the unprotected agents", False),
+        ("It encrypts documents and has no window.", "encrypts documents and has no window", False),
+        ("It is the only caller.", "the only", True),
+        ("In the sandbox run, no window was seen.", "In the sandbox run, no window", True),
+    ],
+)
+def test_a_word_that_limits_keeps_no_finding_without_a_row(
+    mode: str, body: str, words: str, stays: bool
+) -> None:
+    said = {"answer": "not_in_entry", "words": words}
+    report = _report(body)
+    out = {"decision": "withdrawn"}
+    done = _check(report, _Reporter(lambda *_: said, lambda *_: out), mode, ENTRIES)
+    assert _body(report) == (body if stays else "")
+    assert _codes(done) == ["statement.kept" if stays else "statement.left_out"]
+
+
 def test_a_sentence_that_opens_what_still_stands_is_not_taken_out_alone() -> None:
     lead = "It falls into two groups."
     for body in (
@@ -291,6 +573,84 @@ def test_the_forms_of_an_address_are_one_and_another_address_is_another() -> Non
     assert not_held("It writes 0x53568c.", "", ["0053568c"]) == ["0x53568c"]
     assert addresses_in("0x0053568c at 0053568c") == {"53568c"}
     assert not_held("It ends ...ed_18.svg.3d28.", "", ["s_sorted_18.svg.3d28"], forms=True) == []
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "gone"),
+    [
+        ("It writes 3 files and 3 keys.", "It writes 3 files.", ["3 keys"]),
+        ("It waits 30 seconds.", "It waits 30 minutes.", ["30 seconds"]),
+        ("It waits 30 seconds.", "It waits 30.", ["30 seconds"]),
+        ("It waits 30 seconds.", "It has a wait of 30 s and a 30-second pause.", []),
+        ("It writes 3 files, 3 files in all.", "It writes 3 files.", []),
+        ("It writes 3 hidden files.", "It writes 3 files.", []),
+        ("It uses 4443 first and 4443 again.", "It uses 4443.", []),
+        ("It has one file and one key.", "It has one file.", []),
+    ],
+)
+def test_a_number_goes_with_what_it_counts_or_measures(old: str, new: str, gone: list[str]) -> None:
+    assert values_gone(old, new)[1] == gone
+
+
+@pytest.mark.parametrize(
+    ("said", "was", "row", "wrong"),
+    [
+        ("It waits 30 minutes.", "", '"wait": "30 seconds"', ["30 minutes"]),
+        ("It waits 30 minutes.", "It waits 30 seconds.", '"wait": 30', ["30 minutes"]),
+        ("It waits 30 minutes.", "It waits 30 seconds.", '"wait_minutes": 30', []),
+        ("It waits 30 seconds.", "", '"wait": "30s"', []),
+        ("It waits 30 seconds.", "", '"wait": 30', []),
+        ("It reads 30 files.", "", '"wait": "30 seconds"', []),
+    ],
+)
+def test_a_number_in_another_unit_is_another_value(
+    said: str, was: str, row: str, wrong: list[str]
+) -> None:
+    assert in_another_unit(said, was, row) == wrong
+
+
+def test_a_row_in_another_unit_is_no_evidence_and_no_correction() -> None:
+    entries = (*ENTRIES, _entry(5, {"wait": "30 seconds"}))
+    row = {"entry": "ev_0005", "row": '"wait": "30 seconds"'}
+    for body, answer in (
+        ("It waits 30 minutes.", {"decision": "other_row", **row}),
+        ("It waits 30 seconds.", {"decision": "corrected", "text": "It waits 30 minutes.", **row}),
+    ):
+        report = _report(body)
+        reporter = _Reporter(_finds_nothing, _by(It=answer))
+        _check(report, reporter, "question", entries)
+        assert '"30 minutes"' in _why(reporter) and "[ev_0005]" not in _body(report)
+
+
+def test_a_count_is_borne_out_by_the_list_of_its_row_or_of_its_name_only() -> None:
+    held = {
+        "hosts": ["a.test", "b.test", "c.test"],
+        "sizes": [{"a": 1, "b": 2, "c": 3}],
+        "state": "read",
+    }
+    entries = (*ENTRIES, _entry(5, held))
+    for body, row, cites in (
+        ("It lists three hosts.", '"state": "read"', True),
+        ("It lists three names.", '"b.test"', True),
+        ("It lists three countries.", '"state": "read"', False),
+    ):
+        report = _report(body)
+        named = {"decision": "other_row", "entry": "ev_0005", "row": row}
+        reporter = _Reporter(_finds_nothing, _by(It=named))
+        _check(report, reporter, "question", entries)
+        assert ("[ev_0005]" in _body(report)) is cites, body
+        if not cites:
+            assert 'no copied row states "three countries"' in _why(reporter)
+
+
+def test_only_the_report_s_own_confidence_needs_no_row() -> None:
+    body = "It gives 0.99 confidence for port 4443."
+    for sure, cites in ((None, False), (0.7, False), (0.99, True)):
+        report = _report(body)
+        report.overall_confidence = sure
+        reporter = _Reporter(_finds_nothing, _by(It={"decision": "other_row", **PORT}))
+        _check(report, reporter, "question", ENTRIES)
+        assert ("[ev_0002]" in _body(report)) is cites, sure
 
 
 def test_what_a_new_sentence_leaves_out_is_told_by_name_and_by_number() -> None:
@@ -353,7 +713,27 @@ def test_what_a_sentence_finds_is_read_beside_what_it_denies() -> None:
 
 def test_a_lead_in_counts_and_names_nothing() -> None:
     assert leads_in("The paths fall into three groups.") and leads_in("These are used as follows.")
+    assert leads_in("The following services are stopped:")
     assert not leads_in("Two calls reach OpenThing.") and not leads_in("The file is packed.")
+    # What tells an act beside its count is a finding.
+    for act in (
+        "These routines encrypt documents and delete the backups.",
+        "Both routines encrypt documents.",
+        "The two services are stopped before encryption.",
+        "Two hosts were contacted.",
+    ):
+        assert not leads_in(act), act
+
+
+def test_advice_is_the_report_s_own_and_never_what_the_file_says() -> None:
+    assert gives_advice("Affected hosts should be isolated from the network.")
+    assert gives_advice("We recommend a reset of the accounts.")
+    for told in (
+        "The ransom note says that users should pay at once.",
+        "The systems it infects should show the ransom note at sign-in.",
+        "The users should pay within two days, the note says.",
+    ):
+        assert not gives_advice(told), told
 
 
 # -- small ones --------------------------------------------------------------------
@@ -411,7 +791,15 @@ def test_the_bundle_says_of_the_judge_s_sentence_that_the_report_left_it_out() -
         (leads_in, "these two groups of OpenThing "),
         (lambda text: denial_changed(text, text), "it is not packed, and only read, "),
         (lambda text: values_gone(text, "OtherThing"), "OpenThing 0x4021 "),
-        (lambda text: list_sizes("[" + "[1]," * (len(text) // 4) + "1]"), "abcd"),
+        (lambda text: list_sizes("[" + "[1]," * (len(text) // 4) + "1]", ["1"], ["one"]), "abcd"),
+        (lambda text: values_gone(text, text), "30 seconds and 3 files, 4 keys "),
+        (lambda text: in_another_unit(text, text, text), "30 seconds and 3 files, "),
+        (finds_beside, "it calls it and has no name, but runs, "),
+        (only_limits, "only the unpacked one lacks it, "),
+        (gives_advice, "the hosts should be isolated "),
+        (lambda text: speaks_of_what_is_denied(text, text), "no task, was: created; "),
+        (lambda text: _tells_it_otherwise(text, text + "x", "corrected", [text]), "it runs so, "),
+        (lambda text: _tells_it_otherwise(text + "x", text, "cut", []), "it hardly runs, "),
         (lambda text: whole_object('"a": 1', '{"a": 1, "b": "' + text + '"}'), "abcd"),
     ],
 )

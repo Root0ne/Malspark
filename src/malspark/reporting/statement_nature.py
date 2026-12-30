@@ -24,7 +24,12 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable
 
-from malspark.reporting.absence_answers import _NUMBERS, carries_negation, content_words
+from malspark.reporting.absence_answers import (
+    _NUMBERS,
+    carries_negation,
+    content_words,
+    rules_out_the_rest,
+)
 from malspark.reporting.entry_denials import checkable_values, denied_parts, new_hedge
 from malspark.reporting.section_agreement import (
     _UNSETTLED_ABSENCE,
@@ -149,18 +154,73 @@ def denial_changed(old: str, new: str) -> bool:
     return False
 
 
+# An act joined to a denial by a verb of its own: "it calls OpenThing and creates no task".
+_JOINED_ACT = re.compile(
+    r"\s(?:and|but)\s+(?=\w+(?:s|ed)\s+(?:no|nothing|none|neither)\b)", re.IGNORECASE
+)
+
+
+def _denied(text: str) -> list[str]:
+    """What ``text`` denies (:func:`denied_parts`), each from the verb of its denial on."""
+    return [_JOINED_ACT.split(part, maxsplit=1)[-1] for part in denied_parts(text)]
+
+
 def found_in(sentence: str) -> str:
     """What ``sentence`` finds beside what it denies: "the file was run" of "the file was run with
     no arguments", "a text file" of "a text file, not a program"."""
     rest = _DONE_WITHOUT.sub("", _TOLD_APART.sub("", sentence))
     found, at, missed = [], 0, 0
-    for part in denied_parts(rest):
+    for part in _denied(rest):
         if (begins := rest.find(part, at)) >= 0:
             found.append(rest[at:begins])
             at = begins + len(part)
         elif (missed := missed + 1) > _MISSED:
             break
     return " ".join([*found, rest[at:]])
+
+
+# What joins a finding to a denial: a mark that ends a statement, or a word that adds one.
+_JOINED_AFTER = re.compile(r"(?:;|\b(?:and|but|while|whereas|so))\W*$", re.IGNORECASE)
+_JOINED_BEFORE = re.compile(r"^\W*(?:;|(?:and|but|while|whereas|so)\b)", re.IGNORECASE)
+
+
+def finds_beside(sentence: str) -> bool:
+    """Whether ``sentence`` finds something joined to what it denies ("it calls OpenThing and has
+    no persistence"). A frame ("in the sandbox run, no ...") or a subject is no finding."""
+    rest, at, missed = _DONE_WITHOUT.sub("", _TOLD_APART.sub("", sentence)), 0, 0
+    for part in _denied(rest):
+        if (begins := rest.find(part, at)) < 0:
+            if (missed := missed + 1) > _MISSED:
+                break
+            continue
+        before = rest[at:begins]
+        if _JOINED_AFTER.search(before[-_JOINT:]) and _is_a_finding(before):
+            return True
+        at = begins + len(part)
+    return at > 0 and _JOINED_BEFORE.match(rest[at:]) is not None and _is_a_finding(rest[at:])
+
+
+# The characters a joining word is looked for in, before what it joins.
+_JOINT = 12
+
+
+def _is_a_finding(said: str) -> bool:
+    return affirms(said) and not _leaves_open(said)
+
+
+def only_limits(words: str) -> bool:
+    """Whether ``words`` deny or limit something and find nothing beside it: "the only one", not
+    "wipes only the backups"."""
+    rest = found_in(words)
+    for limit in (_LIMITS, _NOT_DONE, _SPEAKS_AGAINST):
+        rest = limit.sub(" ", rest)
+    return denies(words) and not affirms(rest)
+
+
+def limits(sentence: str) -> bool:
+    """Whether ``sentence`` says there is nothing beside what it names, which a row that shows
+    what it names does not show."""
+    return _LIMITS.search(sentence) is not None or bool(rules_out_the_rest(sentence))
 
 
 def affirms(sentence: str) -> bool:
@@ -181,26 +241,52 @@ _ADVICE = re.compile(
     r"|we\s+(?:recommend|advise)\b)",
     re.IGNORECASE,
 )
+# What the file does or says: a sentence with it may tell what is demanded or expected, no advice.
+_TOLD_OF_THE_FILE = re.compile(
+    r"\b(?:it|its|he|she|they|says?|said|saying|states?|stated|tells?|told|claims?|claimed"
+    r"|demands?|demanded|instructs?|instructed|asks?|asked|warns?|warned|reads?|writes?|wrote"
+    r"|notes?|messages?|texts?|pay|paid|show|shows|see|sees|find|display|displays)\b",
+    re.IGNORECASE,
+)
 
 
 def gives_advice(sentence: str) -> bool:
     """Whether ``sentence`` says what is to be done with a host, a copy or an account, or by those
-    who look after them: no finding on the file, wherever it stands."""
-    return _ADVICE.search(sentence) is not None
+    who look after them: no finding on the file, wherever it stands. One that may tell what the
+    file says or shows is none, and is asked about."""
+    return _ADVICE.search(sentence) is not None and not _TOLD_OF_THE_FILE.search(sentence)
 
 
-# What points at the things told after or before a sentence.
+# What points at the things told after or before a sentence, and what points ahead alone.
 _POINTS = re.compile(r"\b(?:these|those|such|following|below|both|as\s+follows)\b", re.IGNORECASE)
+_AHEAD = re.compile(r"\b(?:following|below|as\s+follows)\b|:\s*$", re.IGNORECASE)
+# How things are told in groups: the words of a sentence that only opens them.
+_ARRANGES = re.compile(
+    r"\b(?:falls?|fell|come|comes|split|splits|divided?|grouped|sorted|arranged|described|listed"
+    r"|groups?|kinds?|types?|parts?|steps?|stages?|ways?|classes|forms?|sets?|follows?|following"
+    r"|below|used)\b",
+    re.IGNORECASE,
+)
 _A_NAME = re.compile(r"[^A-Za-z]|[a-z][A-Z]")
+# The words beside those of the arrangement: what is arranged, and before a list one more.
+_ARRANGED = 1
+_ARRANGED_AHEAD = 2
 
 
 def leads_in(sentence: str) -> bool:
     """Whether ``sentence`` only opens what stands after it ("The paths fall into three groups."):
-    it counts or points at things and names none of them."""
+    it counts or points at things, names none of them and says how they are arranged. One that
+    tells an act beside it ("these routines delete the backups") is a finding."""
     values = checkable_values(sentence)
     counts = [value for value in values if value.lower() in _NUMBERS]
     names = [value for value in values if value not in counts and _A_NAME.search(value)]
-    return not names and bool(counts or _POINTS.search(sentence))
+    ahead = _AHEAD.search(sentence)
+    if names or not (counts or ahead or _POINTS.search(sentence)):
+        return False
+    if not ahead and not _ARRANGES.search(sentence):
+        return False
+    told = content_words(_ARRANGES.sub(" ", sentence)) - set(_NUMBERS)
+    return len(told) <= (_ARRANGED_AHEAD if ahead else _ARRANGED)
 
 
 # ---------------------------------------------------------------------------

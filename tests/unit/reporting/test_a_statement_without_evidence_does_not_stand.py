@@ -1689,7 +1689,11 @@ def test_a_fault_of_the_short_reading_ends_no_round(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(_Round, "_packed", _breaks)
     report = _report("It calls OpenThing.")
     done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
-    assert _codes(done) == ["statement.not_settled"] and done.degradations == []
+    assert _codes(done) == ["statement.not_settled"]
+    assert done.degradations == [
+        "The statement check got no answer from a reader on 1 statements their writer's "
+        "answers did not settle (the reading failed: ValueError); they stand as written."
+    ]
 
 
 def test_a_check_that_has_nobody_to_ask_says_so() -> None:

@@ -8,6 +8,10 @@ are read as a class: "twenty-one", "a dozen", "the third", "twice". One that giv
 one value however it is written ("0x53568c", "0x0053568c", "0053568c"), and a name goes on being
 itself before a word joined to it.
 
+What a number counts or measures is the word after it (:func:`amounts_in`): "30 seconds" is not
+"30 minutes" (:func:`in_another_unit`), and of "3 files and 3 keys" the text "3 files" lost a
+number (:func:`values_gone`).
+
 Every reader is one pass over its text.
 """
 
@@ -15,8 +19,10 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Iterable
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 
+from malspark.reporting.absence_answers import content_words
 from malspark.reporting.entry_denials import checkable_values
 
 # ---------------------------------------------------------------------------
@@ -310,13 +316,116 @@ def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -
     return list(dict.fromkeys(out))
 
 
+# The word after a number, joined to it or not.
+_AFTER = re.compile(r"[-\s]?(%|[a-z]+)", re.IGNORECASE)
+_MEASURE = re.compile(rf"{_UNIT}(?!\w)", re.IGNORECASE)
+_SHORT_MEASURES = {"s": "second", "sec": "second", "ms": "millisecond", "%": "percent"}
+
+
+@dataclass(frozen=True)
+class Amount:
+    """A number of a text with what it counts or measures."""
+
+    said: str
+    value: Decimal | str
+    # The word after it, "" where that names nothing, and whether it is a unit of measure.
+    unit: str = ""
+    measured: bool = False
+
+
+def amounts_in(text: str) -> list[Amount]:
+    """The numbers ``text`` states, each with the word after it."""
+    out = []
+    for match in _NUMBER.finditer(text):
+        said, after = match.group(), _AFTER.match(text, match.end())
+        word = after.group(1).lower() if after else ""
+        measured = _MEASURE.fullmatch(word) is not None
+        if measured:
+            word = word.replace("ib", "b") if len(word) == 3 and word.endswith("ib") else word
+            word = word if word in _SHORT_MEASURES else word.removesuffix("s")
+            word = _SHORT_MEASURES.get(word, word)
+        elif word:
+            word = next(iter(content_words(word)), "").removesuffix("s")
+        whole = text[match.start() : after.end()] if after and word else said
+        out.append(Amount(whole, _value(said), word, measured))
+    return out
+
+
+def in_another_unit(new: str, old: str, rows: str) -> list[str]:
+    """The measured numbers of ``new`` that ``rows`` state in another unit only, or that ``old``
+    does while ``rows`` do not name the unit: each is another value."""
+    shown: dict[Decimal | str, list[Amount]] = {}
+    for one in amounts_in(_BREAKS.sub(" ", rows)):
+        shown.setdefault(one.value, []).append(one)
+    was = {(one.value, one.unit) for one in amounts_in(old) if one.measured}
+    values_were = {value for value, _unit in was}
+    low = rows.lower()
+    out = []
+    for one in amounts_in(new):
+        if not one.measured or (one.value, one.unit) in was:
+            continue
+        held = shown.get(one.value, [])
+        if any(row.unit == one.unit for row in held):
+            continue
+        if (held and all(row.measured for row in held)) or (
+            one.value in values_were and one.unit not in low
+        ):
+            out.append(one.said)
+    return list(dict.fromkeys(out))
+
+
 def values_gone(old: str, new: str) -> tuple[list[str], list[str]]:
     """The names and the numbers ``old`` states that ``new`` does not, each in order. A place in
-    an order and an amount that gives no exact number are neither."""
+    an order and an amount that gives no exact number are neither. A number that stands in ``new``
+    once for two things of ``old``, or in another unit, went (:func:`_amounts_gone`)."""
     names = {name for name, _own in _named(old)}
     numbers = {match.group() for match in _NUMBER.finditer(old)}
     left = not_held(old, new, (), forms=True)
     return (
         [value for value in left if value in names],
-        [value for value in left if value in numbers and value not in names],
+        [
+            *(value for value in left if value in numbers and value not in names),
+            *_amounts_gone(old, new),
+        ],
     )
+
+
+# Three digits, and an address: what a number names, not how many.
+_LONG = re.compile(r"\d[\d,.]*\d[\d,.]*\d|^0x", re.IGNORECASE)
+
+
+def _amounts_gone(old: str, new: str) -> list[str]:
+    """The numbers ``new`` holds that are fewer things there than in ``old``, or measured in
+    another unit, each with its unit. A number said twice of one thing is one."""
+    left: dict[Decimal | str, dict[tuple[str, bool], None]] = {}
+
+    def _things(text: str) -> list[Amount]:
+        # A long number is a thing of its own, whatever word follows it.
+        return [
+            one if one.measured or not _LONG.search(one.said) else replace(one, unit="")
+            for one in amounts_in(text)
+        ]
+
+    for one in _things(new):
+        left.setdefault(one.value, {})[one.unit, one.measured] = None
+    was = {
+        (one.value, one.unit): one
+        for one in reversed(_things(old))
+        # "One" is an article as often as a number.
+        if one.value in left and (one.measured or one.value != 1)
+    }
+    rest = []
+    for one in reversed(was.values()):
+        if (one.unit, one.measured) in left[one.value]:
+            del left[one.value][one.unit, one.measured]
+        else:
+            rest.append(one)
+    out = []
+    for one in rest:
+        # The thing counted may be called by another word; a unit of measure may not.
+        other = next((key for key in left[one.value] if not (one.measured or key[1])), None)
+        if other is None:
+            out.append(one.said)
+        else:
+            del left[one.value][other]
+    return out
