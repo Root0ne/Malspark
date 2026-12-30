@@ -146,6 +146,7 @@ from malspark.pipeline.events import (
     emit_agent_message,
     emit_stage_ended_at_cap,
     masked_failure,
+    scrub,
     summarize_claims,
 )
 from malspark.pipeline.evidence_summary import collect as collect_technique_sources
@@ -403,6 +404,89 @@ async def _check_statements(
             **(report.run_summary or {}),
             "statement_check": dict(done.summary),
         }
+
+
+def grounds_of(report: Mapping[str, Any]) -> Any:
+    """The grounds of the verdict a stored report holds, or ``None``."""
+    from malspark.reporting.models import VerdictGrounds
+
+    held = report.get("verdict_grounds")
+    try:
+        return VerdictGrounds.model_validate(held) if held else None
+    except Exception as exc:  # noqa: BLE001 — an unreadable record is none
+        logger.warning("the verdict's grounds could not be read (%s).", type(exc).__name__)
+        return None
+
+
+def _asks_for_grounds(container: Any) -> bool:
+    """Whether ``reporting.verdict_grounds`` is on."""
+    reporting = getattr(getattr(container, "config", None), "reporting", None)
+    return getattr(reporting, "verdict_grounds", False) is True
+
+
+def _plan_the_grounds(container: Any, why_not: str, bundle: Any, verdict: str, **shown: Any) -> Any:
+    """What the run summary says of the question for the grounds until the report node has asked
+    it, ``None`` where ``reporting.verdict_grounds`` is off.
+
+    ``why_not`` is why it will not be asked; ``verdict`` is empty where the judge's answer could
+    not be read whole. Else what the verdict call was given (``shown``,
+    ``JudgeAgent.grounds_question``) is held on the container, and nothing waits for an answer.
+    """
+    if not _asks_for_grounds(container):
+        return None
+    from malspark.reporting import verdict_grounds as grounds
+
+    if not why_not and not grounds.can_be_asked(verdict):
+        why_not = grounds.UNREADABLE
+    if not why_not and not a_report_node_follows(container):
+        why_not = "no report stage follows the verdict"
+    if not why_not:
+        container.grounds_to_ask = (bundle, verdict, shown)
+    return grounds.not_asked(why_not or grounds.NOT_YET)
+
+
+async def _ask_what_the_verdict_rests_on(
+    container: Any, summary: Mapping[str, Any], ledger: Sequence[Any], texts: Any
+) -> tuple[Any, dict[str, Any] | None]:
+    """The grounds the judge names for its verdict and what the run summary says of the
+    question; ``(None, None)`` where nothing is to be asked (:func:`_plan_the_grounds`).
+
+    Called at the start of the report node: the verdict stands in the state, so a run stopped
+    while the question waits keeps it. ``texts`` is what a ground may name. Reads the bundle and
+    writes nothing on it. Never raises but for a cancelled job.
+    """
+    if not _asks_for_grounds(container):
+        return None, None
+    from malspark.reporting import verdict_grounds as grounds
+
+    held, container.grounds_to_ask = getattr(container, "grounds_to_ask", None), None
+    if held is None:
+        waited = summary.get("verdict_grounds") == grounds.not_asked(grounds.NOT_YET)
+        gone = grounds.not_asked("the run was taken up again without the question")
+        return None, gone if waited else None
+    if texts is None:
+        return None, grounds.not_asked("the evidence entries could not be read")
+    try:
+        bundle, verdict, shown = held
+        judge = container.get_judge_agent(role="judge")
+        question, part, facts = await asyncio.to_thread(
+            judge.grounds_question, bundle, verdict, ledger=ledger, **shown
+        )
+        record = await asyncio.to_thread(grounds.Record, texts, facts)
+
+        async def _send(turns: list[Any]) -> tuple[str, str]:
+            answered: tuple[str, str] = await judge.answer_after_the_verdict(
+                turns, ledger=ledger, call=grounds.GROUNDS_CALL, what="Judge grounds question"
+            )
+            return answered
+
+        found, said = await grounds.ask_for_grounds(_send, question, verdict, record)
+    except Exception as exc:  # noqa: BLE001 — the question never costs the report
+        logger.warning("report_node: the grounds were not asked (%s).", scrub(fault_for_log(exc)))
+        return None, grounds.not_asked(f"the question failed ({type(exc).__name__})")
+    if part:
+        said["shown"] = "a part of what the verdict was decided from, chosen for its length"
+    return found, said
 
 
 async def _ask_section_agreement(
@@ -7580,6 +7664,10 @@ def _failed_verdict_summary(
         summary = builder.build().to_dict()
         summary["verdict_reading"] = VERDICT_READ_FALLBACK
         summary["verdict_not_given"] = not_given
+        if _asks_for_grounds(container):
+            from malspark.reporting.verdict_grounds import not_asked
+
+            summary["verdict_grounds"] = not_asked(not_given)
         return summary
     except Exception as exc:  # noqa: BLE001 — a summary never fails the fallback verdict
         logger.warning("RunSummary of the failed verdict not built (%s).", exc)
@@ -8581,6 +8669,25 @@ def make_judge_node(
                     **({"not_given": _not_given} if _not_given else {}),
                 }
 
+            # What the verdict rests on is asked by the report node, once the
+            # verdict stands in the state.
+            _grounds_said = _plan_the_grounds(
+                container,
+                (f"no judge gave the verdict ({_not_given})" if _not_given else "")
+                or ("the verdict is the platform's and not the judge's" if _inconclusive else "")
+                or ("the judge stated no verdict that could be read" if _unreadable else ""),
+                bundle,
+                decision if _verdict_fallback is None else "",
+                reports=reports,
+                isr_reports=isr_reports,
+                evidence_summary=evidence_summary,
+                degradation_note=degradation_note,
+                history=state.get("discussion_history") or [],
+                sample=_sample_identity(state),
+                facts_block=pack_text(state, container),
+                run_state=render_run_state(state),
+            )
+
             # What the analysts and the judge were told and did not fix. Both
             # are recorded rather than resolved, and both are what
             # ``run_summary.validation`` is made of.
@@ -8688,6 +8795,8 @@ def make_judge_node(
                 )
                 if _not_given:
                     run_summary_dict["verdict_not_given"] = _not_given
+                if _grounds_said is not None:
+                    run_summary_dict["verdict_grounds"] = _grounds_said
                 # Read back from the summary as stored, so the line says what
                 # the stored summary and the report say.
                 logger.info("RunSummary built: %s", summary_counts_line(run_summary_dict))
@@ -9368,6 +9477,14 @@ def make_report_node(
         _items = sandbox_item_citations(state, container)
         _entry_texts = with_item_texts(_report_entry_texts(container, _ledger), _items)
 
+        # What the judge says its verdict rests on, as ``reporting.verdict_grounds`` says.
+        _grounds, _grounds_said = await _ask_what_the_verdict_rests_on(
+            container, run_summary_state, _ledger, _entry_texts
+        )
+        if _grounds_said is not None:
+            report.verdict_grounds = _grounds
+            report.run_summary = {**report.run_summary, "verdict_grounds": _grounds_said}
+
         # ``read_evidence`` over the run's ledger, offered from the first turn
         # of every reporter call (``agents.ledger_reads``): built once, so
         # every call offers the one definition.
@@ -9848,6 +9965,8 @@ def make_report_node(
         # (state.run_summary remains None when the judge node skipped
         # RunSummaryBuilder, exercised by test_run_summary_is_none_in_mock_mode).
         _state_summary: dict[str, Any] = dict(_static_summary)
+        if _grounds_said is not None:
+            _state_summary["verdict_grounds"] = _grounds_said
         # The block the report carries is the base, because it already holds
         # the ``verdict.fallback`` note when the judge never answered. What is
         # stored is then compared against what the judge stored: an amendment

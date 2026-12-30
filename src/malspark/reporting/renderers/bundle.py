@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from malspark.reporting.models import MalwareReport
+from malspark.reporting.models import MalwareReport, VerdictGround
 from malspark.reporting.renderers.analyst import (
     SIGNALS_TITLE,
     CitationNote,
@@ -38,15 +38,19 @@ from malspark.reporting.renderers.analyst import (
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE, BUNDLE_HTML
 from malspark.reporting.renderers.markdown import (
     _PIPE,
+    ASSESSED,
     MEASURED,
     _appendix_heading,
     _inline_safe,
     _item,
+    _shown_by,
     heading_under,
     report_title,
     stored_report_id,
 )
 from malspark.reporting.renderers.moved_parts import moved_section
+from malspark.reporting.verdict_grounds import LISTED_TITLE as GROUNDS_TITLE
+from malspark.reporting.verdict_grounds import MEANING, POINTS_WORDS, no_ground_sentence
 from malspark.schemas.evidence import ENTRY_ID_RE
 
 if TYPE_CHECKING:
@@ -114,8 +118,14 @@ def bundle_sections(
     )
     if looks := open_looks_records(report):
         out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
+    letters = iter("GH" if looks else "FGH")
+    if report.verdict_grounds is not None or _grounds_unanswered(report):
+        at = next(letters)
+        out.append(
+            renderer._safe_section("bundle_grounds", lambda: _grounds_section(report, ctx, at))
+        )
     # Last, over what every section before it prints.
-    letter = "G" if looks else "F"
+    letter = next(letters)
     moved = renderer._safe_section(
         "bundle_moved_parts",
         lambda: moved_section(left_to_the_bundle(renderer, report, ctx), out, letter, ctx.restore),
@@ -123,6 +133,54 @@ def bundle_sections(
     if moved:
         out.append(moved)
     return out
+
+
+def _grounds_unanswered(report: MalwareReport) -> str:
+    """Why the judge's grounds are not in the report though the run was to ask for them."""
+    said = (report.run_summary or {}).get("verdict_grounds")
+    return str(said.get("why") or "") if isinstance(said, Mapping) else ""
+
+
+def _grounds_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
+    """Every ground the judge named for the verdict: those that hold, and each one left out of
+    the report with the reason; or why there are none."""
+    lines = [_appendix_heading(letter, GROUNDS_TITLE, ASSESSED), ""]
+    grounds = report.verdict_grounds
+    if grounds is None:
+        why = ctx.value(_grounds_unanswered(report), pipes=True)
+        lines.append(
+            "The judge was to be asked what its verdict rests on, and no grounds are listed: "
+            f"{why}."
+        )
+        return "\n".join(lines)
+
+    def item(ground: VerdictGround) -> str:
+        words = POINTS_WORDS.get(ground.points_to, "Not said what it points to")
+        said = f"{words}: {ctx.value(ground.sentence, pipes=True) or 'no sentence'}"
+        if ground.evidence_ids:
+            said += f" [{', '.join(_inline_safe(one) for one in ground.evidence_ids)}]"
+        said += _shown_by(ground, ctx)
+        if ground.shows_nothing_of_it:
+            beside = ", ".join(_inline_safe(one) for one in ground.shows_nothing_of_it)
+            said += f"; named beside them, and not found to show it: {beside}"
+        if ground.reason:
+            said += f". Left out: {ctx.value(ground.reason, pipes=True)}"
+        return _item(said)
+
+    lines.append(f"_Asked once the verdict stood, the judge named these. {MEANING}_")
+    for title, held in (("Printed as holding", grounds.standing), ("Left out", grounds.left_out)):
+        if held:
+            lines.extend(["", f"**{title}:**", "", *map(item, held)])
+    if said := no_ground_sentence(grounds):
+        lines.extend(["", said])
+    elif grounds.not_read:
+        lines.extend(["", f"{grounds.not_read} more the judge listed were not read."])
+    second = ((report.run_summary or {}).get("verdict_grounds") or {}).get("second")
+    if second:
+        lines.extend(
+            ["", f"The question back got no answer: {ctx.value(str(second), pipes=True)}."]
+        )
+    return "\n".join(lines)
 
 
 def open_looks_records(report: MalwareReport) -> dict[str, dict[str, Any]]:

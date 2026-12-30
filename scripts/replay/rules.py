@@ -1677,6 +1677,7 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
     from malspark.pipeline.nodes import (
         _overall_confidence,
         evidence_summary,
+        grounds_of,
         the_judge_stated_the_verdict,
         with_verdict_fallback,
     )
@@ -1770,6 +1771,8 @@ def _build(run: _Run, judged: _Judged, built: _Built) -> dict[str, Any]:
         evidence_corpus=_run_corpus(run),
     )
     report = builder.build_deterministic()
+    # A model's answer: kept as the run stored it, never asked again.
+    report.verdict_grounds = grounds_of(stored)
     # What the report node adds to the summary once the report is built.
     rebuilt = dict(report.run_summary or {})
     rebuilt["evidence"] = evidence_summary(run.ledger)

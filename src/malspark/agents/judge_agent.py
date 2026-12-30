@@ -119,6 +119,7 @@ from malspark.llm.transient import (
     answered_within,
     as_call,
     connection_patience,
+    fault_for_log,
     refused_repeat,
 )
 from malspark.memory.attck_loader import technique_label
@@ -194,6 +195,7 @@ from malspark.schemas.stix_models import Bundle
 if TYPE_CHECKING:
     from malspark.extractors.act_rows import ActRows
     from malspark.memory.long_term_memory import MemoryStore
+    from malspark.reporting.verdict_grounds import Shown
 
 # Rows the judge's parse settles itself, so the retry is never spent on them:
 # an assessment moved to its property, an assessment leaf read in the one
@@ -3280,6 +3282,38 @@ def _standing_blocks(run_state: str, facts_block: str) -> str:
     if facts_block:
         parts.append(facts_block)
     return "".join(f"{part}\n\n" for part in parts if part)
+
+
+def decided_from(
+    bundle: Any,
+    verdict: str,
+    *,
+    reports: Mapping[str, str],
+    isr_reports: Mapping[str, AgentISR] | None = None,
+    evidence_summary: str = "",
+    degradation_note: str = "",
+    history: Sequence[Any] = (),
+    sample: Any = None,
+    facts_block: str = "",
+    run_state: str = "",
+    reads: bool = False,
+) -> Shown:
+    """What the question for the grounds of ``verdict`` shows (``reporting.verdict_grounds``):
+    what the verdict call was shown of this run, and what the judge decided. The cases of other
+    samples are not shown: they are no evidence of this one."""
+    from malspark.reporting.verdict_grounds import Shown, decided_text
+
+    parts = verdict_report_parts(reports, isr_reports, evidence_summary, degradation_note)
+    if history:
+        told = negotiation_history_text(history)
+        parts["negotiation history"] = f"Negotiation History:\n{told}"
+    return Shown(
+        decided=decided_text(bundle, verdict),
+        standing=f"{_standing_blocks(run_state, '')}{_identity_prefix(sample)}",
+        facts=facts_block,
+        parts=parts,
+        reads=reads,
+    )
 
 
 def mediation_reports_text(
@@ -7031,6 +7065,92 @@ class JudgeAgent(BudgetMeter):
             attck=attck,
             texts=known_texts,
         )
+
+    def grounds_question(
+        self,
+        bundle: Bundle,
+        verdict: str,
+        *,
+        reports: Mapping[str, str],
+        isr_reports: dict[str, AgentISR] | None = None,
+        evidence_summary: str = "",
+        degradation_note: str = "",
+        history: Sequence[Any] = (),
+        sample: Any = None,
+        facts_block: str = "",
+        run_state: str = "",
+        ledger: Sequence[Any] | None = None,
+    ) -> tuple[str, bool, str]:
+        """The question what ``verdict`` rests on (:func:`decided_from`), whether the judge's
+        window made it leave a part of the record out, and the facts as it holds them. The
+        answer's call offers ``read_evidence`` over ``ledger`` where the model binds it."""
+        shown = decided_from(
+            bundle,
+            verdict,
+            reports=reports,
+            isr_reports=isr_reports,
+            evidence_summary=evidence_summary,
+            degradation_note=degradation_note,
+            history=history,
+            sample=sample,
+            facts_block=facts_block,
+            run_state=run_state,
+            reads=self._reading_model(ledger)[1] is not None,
+        )
+        room = self._question_room(shown.fixed(), int(self._output_cap().tokens or 0))
+        return shown.text(room)
+
+    async def answer_after_the_verdict(
+        self, turns: list[Any], *, ledger: Sequence[Any] | None, call: str, what: str
+    ) -> tuple[str, str]:
+        """The judge's answer to a question asked once its verdict stands, or ``""`` and why.
+
+        A call of its own, admitted under the spend ceiling as ``call`` and bounded as the
+        verdict's is, offering ``read_evidence`` over ``ledger`` where the model binds it. An
+        answer the output limit cut is none. Never raises but for a cancelled job.
+        """
+        from malspark.llm.context_window import output_bound_kwargs
+        from malspark.llm.fallback import restart_models
+
+        slot = object()
+        try:
+            cap = self._output_cap().tokens or None
+            configured = _seconds_or_none(loop_limits("judge")[0])
+            wait = self._verdict_timeout(configured, _prompt_chars(turns), call=f"judge:{call}")
+            reads, reading = self._reading_model(ledger)
+            restart_models(self.llm, loop_seconds=wait, share=self._turn_share())
+
+            async def _turn(conversation: list[Any]) -> Any:
+                bound = self._spend_admits(call, conversation, slot=slot)
+                held = output_bound_kwargs(self.llm, bound) if bound is not None else {}
+                model = self.llm if reading is None else reading
+                reply = await as_call(what, model.ainvoke(conversation, **held))
+                self._record_usage(reply, call=call)
+                return reply
+
+            asked = (
+                _turn(turns)
+                if reads is None or reading is None
+                else reads.answer(_turn, turns, what=what, call=call)
+            )
+            try:
+                answer = await self._answer_within(asked, wait, configured, label=f"judge:{call}")
+            finally:
+                self._spend_release(slot)
+            record_judge_response(getattr(self, "truncation_ledger", None), answer, cap=cap)
+        except TimeoutError:
+            self.logger.warning("%s timed out.", what)
+            return "", "the question timed out"
+        except SpendCeilingStop as stop:
+            self.logger.warning("%s not asked: %s.", what, stop)
+            return "", f"not asked: {stop}"
+        except Exception as exc:  # noqa: BLE001 — an unanswered question changes nothing
+            self.logger.warning("%s failed (%s).", what, scrub(fault_for_log(exc)))
+            return "", f"the question failed ({type(exc).__name__})"
+        if _was_cut(answer, cap):
+            return "", "the answer was cut off at its output limit"
+        text = _answer_text(answer).strip()
+        return text, "" if text else self._no_answer_reason(answer, cap)
 
     def _output_left(self, turns: list[Any]) -> int | None:
         """The answer tokens the window holds after ``turns``; ``None`` where none is known."""

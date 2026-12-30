@@ -1598,6 +1598,19 @@ ANNOTATIONS: dict[str, Annotation] = {
         ),
         "subgroup": "Report content",
     },
+    "reporting.verdict_grounds": {
+        "title": "Grounds of the verdict",
+        "description": (
+            "Asks the judge, once its verdict is settled, which findings the verdict rests on, "
+            "with the evidence entries behind each and whether it points to harm, to a harmless "
+            "program or to neither. The answer changes nothing of the verdict. Code looks each "
+            "finding up in the entries it names; what is not found is put back to the judge "
+            "once, and then left out of the report and listed in the evidence bundle with the "
+            "reason. Adds one or two judge calls to the cost of a run, each about as long as "
+            "the verdict's own. Not asked once a spend ceiling is reached."
+        ),
+        "subgroup": "Report content",
+    },
     "reporting.composer_per_section_timeout": {
         "title": "Composer per-section timeout (s)",
         "description": (

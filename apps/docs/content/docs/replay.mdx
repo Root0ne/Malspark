@@ -243,6 +243,20 @@ directory gets every request with its raw answer, usage and the money spent by t
 every change with the reason, and the report and the evidence bundle before and after. The
 stored run is only read.
 
+## The grounds of a stored verdict
+
+```bash
+python scripts/replay/verdict_grounds.py <run dir> [<run dir> ...]
+```
+
+builds the question the judge is asked about its verdict
+(`core.reporting.verdict_grounds`) from a stored run, whatever the setting was in the
+run, and prints its characters, its tokens, the price of one request and the highest
+price of the question and the one question back. It sends nothing. The run state and
+the evidence summary are not stored as the judge read them and are missing from it; a
+look into an entry is a request more and in neither price. `--write DIR` keeps the
+question as text, which holds the sample's text. The stored run is only read.
+
 ## Comparing two refs
 
 ```bash

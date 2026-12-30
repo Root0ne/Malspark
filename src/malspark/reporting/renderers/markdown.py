@@ -164,6 +164,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
     TTPMapping,
+    VerdictGround,
     is_open_question_section,
     outcome_words,
     stated_family,
@@ -957,6 +958,7 @@ class MarkdownRenderer:
                     f" ({ctx.value(reason, pipes=True)})" if reason and reason != "unknown" else ""
                 )
             lines.extend(["", f"**Analyst agreement:** {said} _({MEASURED})_."])
+        lines.extend(self._rests_on(report, ctx))
         if ctx.verdict_findings:
             lines.extend(["", "**Unresolved findings on the verdict:**", ""])
             lines.extend(
@@ -964,6 +966,36 @@ class MarkdownRenderer:
                 for row in ctx.verdict_findings
             )
         return "\n".join(lines)
+
+    def _rests_on(self, report: MalwareReport, ctx: _Context) -> list[str]:
+        """The grounds of the verdict the record bears out, or that none does; nothing where
+        the judge was not asked or did not answer (``reporting.verdict_grounds``)."""
+        from malspark.reporting.verdict_grounds import (
+            MEANING,
+            POINTS_WORDS,
+            TITLE,
+            against_left_out,
+            no_ground_sentence,
+        )
+
+        grounds = report.verdict_grounds
+        if grounds is None:
+            return []
+        lines = ["", f"**{TITLE}:**", ""]
+        lines.extend(
+            _prose_item(
+                f"{POINTS_WORDS.get(ground.points_to, '')}: "
+                + _cited(ctx.line(ground.sentence), ground.evidence_ids, ground.sentence)
+                + _shown_by(ground, ctx)
+            )
+            for ground in grounds.standing
+        )
+        if grounds.standing:
+            lines.extend(["", f"_{MEANING}_"])
+        said = " ".join(filter(None, (no_ground_sentence(grounds), against_left_out(grounds))))
+        if said:
+            lines.extend([*([""] if grounds.standing else []), said])
+        return lines
 
     # ------------------------------------------------------------------
     # 4. Execution flow
@@ -6042,6 +6074,21 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
     if left > 0:
         said = f"{said} and {left:,} more" if said else f"{left:,}, not shown here"
     return said or "-"
+
+
+def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
+    """The words of an entry a ground of the verdict quotes and the names it says are not in
+    it, as they stand after its sentence."""
+    said = []
+    if ground.shows:
+        source = "platform's summary of the entry" if ground.from_summary else "entry"
+        said.append(f"The {source} reads: {_quoted_texts([ground.shows], None, ctx)}")
+    if ground.absent:
+        # A summary proves no absence: the name was looked up in the entry.
+        where = "the entry" if ground.shows and ground.from_summary else "it"
+        said.append(f"not in {where}: {_quoted_texts(ground.absent, None, ctx)}")
+    text = "; ".join(said)
+    return f" {text[0].upper()}{text[1:]}" if text else ""
 
 
 def _or_none(count: int) -> str:

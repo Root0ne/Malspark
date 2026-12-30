@@ -2679,6 +2679,53 @@ class QuestionAnswer(BaseModel):
     checks: list[str] = Field(default_factory=list)
 
 
+# What a ground of the verdict points to, in the judge's word.
+HARM = "harm"
+HARMLESS = "harmless"
+OPEN = "open"
+
+
+class VerdictGround(BaseModel):
+    """One finding the judge says its verdict rests on, or that speaks against it.
+
+    ``points_to`` is the judge's word (:data:`HARM`, :data:`HARMLESS`, :data:`OPEN`), ``""``
+    where it gave none of them. ``shows`` are the words it copied from the answer of one of the
+    entries, a tool's or the sample's text, or with ``from_summary`` from the platform's own line
+    on it. ``absent`` are the names the sentence denies and none of the entries holds.
+    ``shows_nothing_of_it`` are entries the judge named beside the others that code did not find
+    to show it. ``reason`` says why the ground is left out of the report, and is absent on one
+    that stands.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    sentence: str
+    evidence_ids: list[str] = Field(default_factory=list)
+    points_to: Literal["harm", "harmless", "open", ""] = ""
+    shows: str = Field(default="", exclude_if=lambda value: not value)
+    from_summary: bool = Field(default=False, exclude_if=lambda value: not value)
+    absent: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    shows_nothing_of_it: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    reason: str = Field(default="", exclude_if=lambda value: not value)
+
+
+class VerdictGrounds(BaseModel):
+    """What the judge named when asked what its verdict rests on (``reporting.verdict_grounds``).
+
+    ``verdict`` is the verdict it was asked about, ``standing`` the grounds the entries they name
+    show, ``left_out`` the others, each with the reason, and ``not_read`` how many more its
+    answers held. ``borne_out`` says whether a standing ground points where the verdict does.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    verdict: str
+    standing: list[VerdictGround] = Field(default_factory=list)
+    left_out: list[VerdictGround] = Field(default_factory=list)
+    not_read: int = 0
+    borne_out: bool = False
+
+
 def outcome_words(outcome: Any) -> str:
     """An outcome as the report prints it; an unknown word as written."""
     return QUESTION_OUTCOME_WORDS.get(str(outcome or ""), str(outcome or ""))
@@ -3206,6 +3253,12 @@ class MalwareReport(BaseModel):
     # nothing, reads and dumps as it did.
     question_answers: list[QuestionAnswer] = Field(
         default_factory=list, exclude_if=lambda value: not value
+    )
+    # What the judge says the verdict rests on, each ground held to the entries it names
+    # (``reporting.verdict_grounds``). ``None``, and left out of the dump, where the judge was
+    # not asked or did not answer, and on a report stored before the field existed.
+    verdict_grounds: VerdictGrounds | None = Field(
+        default=None, exclude_if=lambda value: value is None
     )
     # For each technique a signature rule of this run asserted, the rules, how
     # many of each rule's own strings matched and the asserting layer that

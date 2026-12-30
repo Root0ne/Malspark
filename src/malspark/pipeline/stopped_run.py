@@ -291,6 +291,14 @@ def stopped_run_summary(state: dict[str, Any], container: Any, *, note: str) -> 
         if record is not None:
             summary["disclosure"] = record
 
+    def _grounds() -> None:
+        # A report stopped later says whether the judge answered this question.
+        held = getattr(container, "report_in_progress", None)
+        said = (getattr(held, "run_summary", None) or {}).get("verdict_grounds")
+        if said:
+            summary["verdict_grounds"] = said
+
+    _part("grounds", _grounds)
     _part("spend", _spent)
     _part("generation", _generation)
     _part("environment", _environment)
