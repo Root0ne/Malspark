@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from malspark.core.spend import SpendCeilingStop, agent_ceiling_set, spend_ceiling_set
 from malspark.llm.transient import fault_for_log
-from malspark.pipeline.events import safe_finding_value
+from malspark.pipeline.events import safe_finding_value, scrub
 from malspark.pipeline.feedback_mode import feeds_back
 from malspark.pipeline.validation import (
     UNPUBLISHED_VALUE_CODE,
@@ -661,8 +661,8 @@ class _Round:
 
 
 def _fault(exc: BaseException) -> str:
-    """What a log line says of ``exc``, whose words may quote a request, held as a row is."""
-    return safe_finding_value(fault_for_log(exc), whole=True)
+    """What a log line says of ``exc``, whose words may quote a request, scrubbed as an event is."""
+    return scrub(fault_for_log(exc))
 
 
 def _reporter_key() -> str:
