@@ -187,8 +187,8 @@ CONFIRM_PROMPT = (
     "a cause.\n"
     "- An act told as done is a part. Code that can do it does not show that it was done; it "
     "shows what a sentence says of the code, or that the program can do it.\n"
-    "- Other words for the same thing (a sum, another unit or spelling of a number, a kind for a "
-    "name) are no missing part, nor is how sure the writer is.\n"
+    "- Other words for the same thing (a sum, another unit or spelling of a number, a kind where "
+    "the row has the name) are no missing part, nor is how sure the writer is.\n"
     '- The sentence before only tells what "it" or "these" means.\n'
     "\n"
     "WHAT SHOWS A PART\n"
@@ -996,8 +996,11 @@ def _says_nothing(words: Any, sentence: str) -> bool:
     return not re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sentence.lower()) if word else True
 
 
+# Marks that stand for words left out ("...", "?") say that something is.
 _NOTHING_RE = re.compile(
-    r"\W{0,3}(?:none|nothing|null|nil|n/?a|(?:nothing|none) (?:is )?missing)?\W{0,3}", re.IGNORECASE
+    r"(?!.*(?:\.\s*\.|[…?]))"
+    r"\W{0,3}(?:none|nothing|null|nil|n/?a|(?:nothing|none) (?:is )?missing)?\W{0,3}",
+    re.IGNORECASE,
 )
 
 

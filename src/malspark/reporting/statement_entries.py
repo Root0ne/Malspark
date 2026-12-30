@@ -229,9 +229,8 @@ class Grounds:
             if _THE_JOB_S_OWN.search(low):
                 named.add("")
             for match in _BARE_NTH.finditer(low):
-                nth = _NTH.index(match.group(1))
-                last = _NTH.index(match.group(2)) if match.group(2) else nth
-                named.update(f"d{n + 1}" if n else "" for n in range(nth, last + 1))
+                ends = sorted(_NTH.index(end) for end in match.group("nth", "last") if end)
+                named.update(f"d{n + 1}" if n else "" for n in range(ends[0], ends[-1] + 1))
         return named
 
 
@@ -241,11 +240,17 @@ _NTH_DETONATION = re.compile(
     rf"\b(?:((?:{'|'.join(_NTH)})(?:(?:\s*,|\s+(?:and|or|nor|to))(?:\s+(?:and|or|in))?"
     rf"(?:\s+the)?\s+(?:{'|'.join(_NTH)})){{0,{len(_NTH) - 1}}}+)|job's\s+own)\s+detonations?\b"
 )
-_THE_JOB_S_OWN = re.compile(r"\bjob's\s+own\s+detonation\b")
+_THE_JOB_S_OWN = re.compile(r"\bjob's\s+own\s+detonations?\b")
 # Beside one of those, an ordinal without a noun of its own names one too: "unlike the first
-# detonation, in the second it stops the spooler", "from the first to the third detonation".
+# detonation, in the second it stops the spooler", "from the first to the third detonation". An
+# adverb does not ("at first", "second, it deletes"), nor one that counts another thing ("the first
+# or only process", "the first to write a note").
 _BARE_NTH = re.compile(
-    rf"\b({'|'.join(_NTH)})\b(?:\s+(?:to|through)\s+(?:the\s+)?({'|'.join(_NTH)})\b)?"
-    r"(?=\s+detonations?\b|\s*(?:[,.;:)]|$)"
-    r"|\s+(?:and|or|but|nor|to|through|as|than|it|they)\b)"
+    rf"\b(?:(?P<the>the\s+)|(?<!at ))\b(?P<nth>{'|'.join(_NTH)})\b"
+    rf"(?:\s+(?:to|through)\s+(?:the\s+)?(?P<last>{'|'.join(_NTH)})\b)?"
+    r"(?=\s+detonations?\b|\s*(?:[.;:)]|$)|\s+(?:it|they)\b"
+    r"|(?:\s*,(?!\s+(?:the|in)\b))?\s+"
+    r"(?:(?:and|or|but|nor|not|to|through|as|well|than|in|the)\s+){0,5}"
+    rf"(?:{'|'.join(_NTH)})\b"
+    r"|(?(the)\s*,(?!\s+an?\b)|(?!)))"
 )

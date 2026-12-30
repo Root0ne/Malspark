@@ -191,6 +191,9 @@ def _refused(answer: dict[str, Any], body: str, named: Any, entries: Any) -> str
         ({"rows": [OPENS]}, "It calls OpenThing.", 'does not say under "missing"'),
         ({"rows": [OPENS], "missing": 0}, "It calls OpenThing.", 'does not say under "missing"'),
         (_shows(OPENS, missing="its port"), "It calls OpenThing.", "do not stand in the sentence"),
+        (_shows(OPENS, missing="..."), "It calls OpenThing.", "do not stand in the sentence"),
+        (_shows(OPENS, missing="none …"), "It calls OpenThing.", "do not stand in the sentence"),
+        (_shows(OPENS, missing="?"), "It calls OpenThing.", "do not stand in the sentence"),
         ({"rows": [], "missing": ""}, "It calls OpenThing.", "no row is given"),
         (
             _shows(OPENS, {"entry": "ev_0001", "row": "no such row is here"}),
@@ -326,12 +329,34 @@ def test_the_part_no_row_shows_is_an_answer_without_a_row(rows: Any) -> None:
         ("In the second detonation, as in the first, it stops the spooler.", ""),
         ("It stops the spooler in the first to third detonations.", "d2"),
         ("From the first to the third detonation it stops the spooler.", "d2"),
+        ("From the third to the first detonation it stops the spooler.", "d2"),
+        ("It stops the spooler in the first, the second and the third detonation.", "d2"),
+        ("Unlike the first detonation, in the second, it stops the spooler.", "d2"),
+        ("It stops the spooler in the job's own detonations.", ""),
     ],
 )
 def test_an_ordinal_beside_a_named_detonation_names_one_too(body: str, detonation: str) -> None:
     said = {"rows": [STOPPED], "missing": ""}
     text, done = _read_as(body, said, _of_a_detonation(detonation))
     assert text == f"{body[:-1]} [ev_0005].", _message(done)
+
+
+@pytest.mark.parametrize(
+    ("body", "detonation"),
+    [
+        ("At first, it waits; in the second detonation it stops the spooler.", ""),
+        ("First, in the second detonation it stops the spooler.", ""),
+        ("Second, it stops the spooler in the first detonation.", "d2"),
+        ("It is the first to stop the spooler in the second detonation.", ""),
+        ("As the first and largest file of the second detonation it stops the spooler.", ""),
+        ("In the first or only process of the second detonation it stops the spooler.", ""),
+        ("As the second, a service, it stops the spooler in the first detonation.", "d2"),
+    ],
+)
+def test_an_ordinal_of_another_thing_names_no_detonation(body: str, detonation: str) -> None:
+    said = {"rows": [STOPPED], "missing": ""}
+    text, done = _read_as(body, said, _of_a_detonation(detonation))
+    assert text == body and "and the sentence names another" in _message(done)
 
 
 def test_an_entry_of_the_detonation_named_or_of_none_is_evidence() -> None:
@@ -419,8 +444,8 @@ def test_the_writer_is_asked_for_rows_alone() -> None:
         "a cause.",
         "Code that can do it does not show that it was done; it shows what a sentence says of the "
         "code, or that the program can do it.",
-        "Other words for the same thing (a sum, another unit or spelling of a number, a kind for a "
-        "name) are no missing part, nor is how sure the writer is.",
+        "Other words for the same thing (a sum, another unit or spelling of a number, a kind where "
+        "the row has the name) are no missing part, nor is how sure the writer is.",
         "Read the whole object of a row: a field may limit another.",
         "shown only by a row in which that very thing was looked for and not found.",
         "An empty list of something else shows nothing.",
