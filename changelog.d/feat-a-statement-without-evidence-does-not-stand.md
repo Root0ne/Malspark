@@ -10,7 +10,7 @@
   a row that shows the new one, and keeps every value the evidence holds; up to three
   entries may be named for one sentence. No sentence goes and no denial is turned round
   until a second reading, with the nearest rows of the whole evidence, finds nothing for
-  it either. The verdict, the severity, the family and the
+  it either; where that reading fails, the sentence stands and the report says so. The verdict, the severity, the family and the
   category are never left out, the limitations only where the evidence says
   otherwise. The check ships off and adds report calls to the cost of a run; `scripts/replay/statement_round.py` counts and prices them
   for a stored run.
