@@ -123,6 +123,10 @@ def test_every_check_passes_but_a_known_defect(tmp_path: Path, scenario: str, wi
     record = asyncio.run(rehearse(rehearsal))
     if scenario == "deadline_hit":
         assert record.scenario_params.get("deadline_from") == "first_model_call"
+    if scenario == "normal":
+        # The judge's one ground passes the check, so nothing is asked back.
+        grounds = record.run_summary["verdict_grounds"]
+        assert (grounds["requests"], grounds["borne_out"]) == (1, True)
     failed = {c.name: c.detail for c in check_run(record) if not c.ok}
     known = KNOWN_DEFECTS.get((scenario, wire), {})
     for name, pinned in known.items():

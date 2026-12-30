@@ -49,6 +49,7 @@ from malspark.pipeline.validation import (
     retry_drop_question,
 )
 from malspark.reporting import composer, narrative_agent
+from malspark.reporting.verdict_grounds import GROUNDS_SYSTEM
 from malspark.schemas.isr_models import AgentISR
 
 SAMPLE = "/w/sample_1.exe"
@@ -95,6 +96,7 @@ class TestTheRoleComesFromTheProductsOwnPrompts:
         ("system", "role"),
         [
             (TECHNIQUE_QUESTION_SYSTEM, "technique_question"),
+            (GROUNDS_SYSTEM, "verdict_grounds"),
             (MEDIATION_EXTRACTION_SYSTEM, "mediator_extract"),
             (MEDIATOR_SYSTEM_HEAD + "HARD RULES: ...", "mediator"),
             (JUDGE_VERDICT_SYSTEM, "judge"),
