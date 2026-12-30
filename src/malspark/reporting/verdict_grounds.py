@@ -261,11 +261,12 @@ class Record:
         )
         ground = VerdictGround(sentence=plain(said), evidence_ids=ids, points_to=points)
         absent = [
-            " ".join(one[: SHOWS_CHARS * 2].split()).strip("\"'`“”‘’ ")
+            _unquoted(" ".join(one[:SENTENCE_CHARS].split()))
             for one in _listed(row, "absent", ABSENT_AT_MOST)
         ]
         absent = [one for one in absent if any(map(str.isalnum, one))]
         try:
+            absent = _one_by_one(ground.sentence, absent)
             ground.reason = (
                 next(self._form_faults(ground, written, copied, absent), "")
                 or next(self._entry_faults(ground), "")
@@ -299,28 +300,36 @@ class Record:
             yield 'its "points" is none of harm, harmless and open'
         if len(copied) > SHOWS_CHARS:
             yield f'its "shows" is longer than {SHOWS_CHARS} characters; copy fewer words'
+        names = _names_in(said)
+        for name in absent:
+            if not _is_named(name, said, names) and any(
+                _is_named(part, said, names) for part in _parts_of(name)
+            ):
+                yield (
+                    f'its "absent" gives {quoted(name[:SHOWS_CHARS])} as one name; give a list, '
+                    "each name as the sentence writes it"
+                )
         if len(absent) > ABSENT_AT_MOST or any(len(name) > SHOWS_CHARS for name in absent):
             yield (
                 f'its "absent" holds over {ABSENT_AT_MOST} names, or one over {SHOWS_CHARS} '
                 "characters"
             )
-        names = {_same(value).strip("()*_`") for value in not_held(said, "", ())}
         for name in absent:
             if not _as_written(name).search(said):
                 yield f'its "absent" names {quoted(name)}, which the sentence does not write'
-            if _same(name).strip("()*_`") not in names:
+            if _bare(name) not in names:
                 yield (
                     f'its "absent" names {quoted(name)}, which reads as a description; put it in '
                     "quotation marks in the sentence if it is a name an entry would hold, else "
-                    'copy in "shows" words that say so'
+                    f"{_IN_PLACE_OF_A_DENIAL}"
                 )
         denies = carries_negation(said)
         if absent and not denies:
             yield 'it gives "absent" and denies nothing; say so with "no", "not" or "never"'
         if denies and not absent and not (carries_negation(copied) or _SAYS_NO.search(copied)):
             yield (
-                'it denies something: give in "absent" the name the entry does not hold, or in '
-                '"shows" the words that say so'
+                'it denies something: give in "absent" the name the entry does not hold, copy in '
+                f'"shows" words that say no themselves, or {_IN_PLACE_OF_A_DENIAL}'
             )
         if not copied and not absent:
             yield 'its "shows" is empty; copy the words of the entry that show it'
@@ -458,6 +467,55 @@ def _listed(row: Mapping[str, Any], key: str, most: int) -> list[str]:
     given = row.get(key)
     listed = given if isinstance(given, list) else [given]
     return [str(one) for one in listed[: most + 1] if one]
+
+
+# What is asked for where no words of an entry say no: a list that lacks a thing never does.
+_IN_PLACE_OF_A_DENIAL = (
+    "state in place of the denial what the entry does hold "
+    '("the process tree holds only ...") and copy it in "shows"'
+)
+
+
+def _unquoted(name: str) -> str:
+    """``name`` without the quotation marks around it."""
+    return name.strip("\"'`“”‘’ ")
+
+
+def _bare(name: str) -> str:
+    """``name`` as two are compared, without the marks around it."""
+    return _same(name).strip("()*_`")
+
+
+def _names_in(said: str) -> set[str]:
+    """The values ``said`` states, each as :func:`_bare`: those a text of nothing does not hold."""
+    return {_bare(value) for value in not_held(said, "", ())}
+
+
+def _is_named(name: str, said: str, names: Collection[str]) -> bool:
+    """Whether the sentence ``said`` writes ``name`` whole, as one of its ``names``."""
+    return _bare(name) in names and _as_written(name).search(said) is not None
+
+
+# What parts the names given as one text.
+_BETWEEN_NAMES = re.compile(r"[,;]\s*(?:(?:and|or)\s)?|\s(?:and|or)\s", re.IGNORECASE)
+
+
+def _parts_of(text: str) -> list[str]:
+    """The names ``text`` gives where it gives several, none for one name."""
+    parts = [one for part in _BETWEEN_NAMES.split(text) if (one := _unquoted(part))]
+    return parts if len(parts) > 1 else []
+
+
+def _one_by_one(said: str, absent: Sequence[str]) -> list[str]:
+    """``absent`` with a text that is no name of the sentence ``said``, and each part of which
+    is one, read as the list of its parts."""
+    names = _names_in(said) if any(map(_parts_of, absent)) else set()
+    out: list[str] = []
+    for text in absent:
+        parts = [] if _is_named(text, said, names) else _parts_of(text)
+        named = bool(parts) and all(_is_named(part, said, names) for part in parts)
+        out += parts if named else [text]
+    return out
 
 
 # How an entry says no without a word of denial: a value of nothing.

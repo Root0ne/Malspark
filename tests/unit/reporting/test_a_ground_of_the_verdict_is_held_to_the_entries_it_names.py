@@ -363,6 +363,47 @@ class TestWhatIsAbsent:
         assert ground.absent and ground.evidence_ids == ["ev_0005"]
 
     @pytest.mark.parametrize(
+        "absent",
+        [
+            "OpenOtherThing, ShutThing, CloseThing",
+            "OpenOtherThing, ShutThing, and CloseThing",
+            '"OpenOtherThing"; "ShutThing" or "CloseThing"',
+            ["OpenOtherThing", "ShutThing and CloseThing"],
+        ],
+    )
+    def test_several_names_given_as_one_text_are_a_list(self, absent: Any) -> None:
+        said = "It imports no OpenOtherThing, ShutThing or CloseThing."
+        ground = _record().held(_row(said, "ev_0005", absent=absent))
+        assert (ground.reason, ground.absent) == ("", ["OpenOtherThing", "ShutThing", "CloseThing"])
+        # Each of them is looked up.
+        said = "It imports no OpenOneThing, ShutThing or CloseThing."
+        row = _row(said, "ev_0005", absent="OpenOneThing, ShutThing, CloseThing")
+        assert "ev_0005 holds it" in _record().held(row).reason
+
+    @pytest.mark.parametrize("name", ["ShutThing, CloseThing", "ShutThing or CloseThing", "1,402"])
+    def test_a_name_that_holds_a_comma_or_a_joining_word_stays_one(self, name: str) -> None:
+        said = f'It holds no "{name}".' if " " in name else f"It holds no {name} rows."
+        ground = _record().held(_row(said, "ev_0005", absent=name))
+        assert (ground.reason, ground.absent) == ("", [name])
+
+    @pytest.mark.parametrize("absent", [".onion", ".onion address"])
+    def test_an_ending_an_entry_holds_is_not_absent(self, absent: str) -> None:
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="static",
+            tool="reader",
+            args={},
+            server=None,
+            output=json.dumps({"note": "write to the address http://examplevault.onion/x"}),
+        )
+        record = Record(EntryTexts.from_ledger([entry], None))
+        said = f'It holds no "{absent}".'
+        assert "ev_0001 holds it" in record.held(_row(said, "ev_0001", absent=absent)).reason
+        shown = _row("It names an .onion address.", "ev_0001", shows="write to the address")
+        assert record.held(shown).reason == ""
+
+    @pytest.mark.parametrize(
         ("said", "absent", "entry"),
         [
             ('It imports no "OpenOneThing".', "OpenOneThing", "ev_0005"),
@@ -389,6 +430,28 @@ class TestWhatIsAbsent:
             (
                 {"says": "It names no shutthing.", "absent": "shutthing"},
                 "put it in quotation marks",
+            ),
+            (
+                {"says": "It has no child process.", "absent": "child process"},
+                "state in place of the denial what the entry does hold",
+            ),
+            (
+                {"says": "It imports no ShutThing.", "absent": "ShutThing, CloseThing"},
+                'gives "ShutThing, CloseThing" as one name; give a list',
+            ),
+            (
+                {
+                    "says": "It imports no ShutThing.",
+                    "absent": f"ShutThing, {'CloseThing, ' * 20}",
+                },
+                "as one name; give a list",
+            ),
+            (
+                {
+                    "says": f"It imports no {', '.join(f'Shut{n}Thing' for n in range(7))}.",
+                    "absent": ", ".join(f"Shut{n}Thing" for n in range(7)),
+                },
+                f"over {ABSENT_AT_MOST} names",
             ),
             ({"absent": [" ", None, '"']}, "it denies something"),
             ({"absent": "OpenOtherThing", "shows": "ShutThing"}, 'the words in "shows"'),
@@ -509,6 +572,12 @@ class TestADenialWithoutAName:
         for said in ("It carries no signature.", 'It started "OpenOneThing" without arguments.'):
             reason = _record().held(_row(said, "ev_0005", "ev_0001", shows=shows)).reason
             assert reason.startswith('it denies something: give in "absent" the name')
+            assert 'in place of the denial what the entry does hold ("the process tree' in reason
+
+    def test_what_the_entry_does_hold_stands_in_its_place(self) -> None:
+        said = 'The process tree holds only "wiper.exe".'
+        row = _row(said, "ev_0006", shows='"processes": ["wiper.exe"]')
+        assert _record().held(row).reason == ""
 
 
 class TestTheDetonationItSpeaksOf:

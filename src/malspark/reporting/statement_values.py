@@ -187,13 +187,20 @@ def _borne_out(amount: str, words: set[str], numbers: Collection[Decimal | str])
     )
 
 
+# The ending of a file's or a host's name (".onion", ".4b7f"), no fraction of a number.
+_ENDING = re.compile(rf"\.(?!\d[\d.]*{_UNIT}?(?!\w))\w", re.IGNORECASE)
+
+
 def _stands_whole(value: str, text: str) -> bool:
-    """Whether ``value`` stands in ``text`` (both as :func:`_same`), no part of a longer name."""
-    dotted = "." in value
+    """Whether ``value`` stands in ``text`` (both as :func:`_same`), no part of a longer name.
+    An ending stands where a longer name ends with it: ".onion" in "x.onion"."""
+    dotted, ending = "." in value, _ENDING.match(value) is not None
     at = text.find(value)
     while at >= 0:
         before, after = text[at - 1 : at], text[at + len(value) : at + len(value) + 2]
-        begins = not (before.isalnum() or before == "_" or (dotted and before in (".", "-")))
+        begins = ending or not (
+            before.isalnum() or before == "_" or (dotted and before in (".", "-"))
+        )
         # A break written as an escape in an entry's text ends no name: "\\nOpenThing".
         begins = begins or (before in ("n", "r", "t") and text[at - 2 : at - 1] == "\\")
         ends = not (after[:1].isalnum() or after[:1] == "_") and not (
@@ -205,15 +212,16 @@ def _stands_whole(value: str, text: str) -> bool:
     return False
 
 
-def _named(text: str) -> list[str]:
-    """The values of ``text`` that are no number alone, each without the marks around it."""
+def _named(text: str) -> list[tuple[str, str]]:
+    """The values of ``text`` that are no number alone, each without the marks around it, and
+    with the underscores it is written with: a mark of emphasis, or its own."""
     out = []
     for value in checkable_values(text):
-        said = re.sub(r"(?:'s|\(\))$", "", value.strip("()*_`"))
+        said, own = (re.sub(r"(?:'s|\(\))$", "", value.strip(marks)) for marks in ("()*_`", "()*`"))
         if said and not _NUMBER.fullmatch(
             re.sub(rf"(?<=\d){_UNIT}$|(?:-[a-z]+)+$", "", said.lower())
         ):
-            out.append(said)
+            out.append((said, own))
     return out
 
 
@@ -224,8 +232,12 @@ def not_held(new: str, old: str, texts: Iterable[str]) -> list[str]:
     said, was = _same(held), _same(old)
     out = [
         name
-        for name in _named(new)
-        if not _stands_whole(_same(name), was) and not _stands_whole(_same(name), said)
+        for name, own in _named(new)
+        if not any(
+            _stands_whole(_same(one), text)
+            for one in dict.fromkeys((name, own))
+            for text in (was, said)
+        )
     ]
     told = f"{old}\n{_BREAKS.sub(' ', held)}"
     counts = numbers_in(told)

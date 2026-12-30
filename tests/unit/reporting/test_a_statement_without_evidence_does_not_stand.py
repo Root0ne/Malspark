@@ -1451,6 +1451,32 @@ def test_a_value_is_compared_whole_in_each_of_its_spellings() -> None:
 
 
 @pytest.mark.parametrize(
+    ("text", "lacks"),
+    [
+        ("It names .onion hosts.", []),
+        ("It names *.onion hosts and .4b7f files.", []),
+        ("It holds .tiff files.", [".tiff"]),
+        ("It holds .nion hosts.", [".nion"]),
+        ("It holds onion hosts of example.", []),
+        ("It holds Vault.onion.", ["Vault.onion"]),
+        ('It takes ".5" of it.', [".5"]),
+        ('It takes ".5kb" of it.', [".5kb"]),
+        ("It sets _DAT_00001280 and calls __start_it().", []),
+        ("It sets `_DAT_00001280` and calls **__start_it**.", []),
+        ("It sets _OneThing_ and _OtherThing.", []),
+        ("It sets DAT_00001280.", ["DAT_00001280"]),
+        ("It sets _DAT_0000128.", ["DAT_0000128"]),
+        ("It sets _Thing_ too.", ["Thing"]),
+    ],
+)
+def test_an_ending_and_a_name_with_its_own_underscores_are_held(text: str, lacks: Any) -> None:
+    """Emphasis is no part of a word, and an ending stands at the end of a longer name."""
+    held = "http://examplevault.onion/x a.tiff.4b7f 10.5kb 2.5 _DAT_00001280 = 1; __start_it(); "
+    assert not_held(text, "", [f"{held} OneThing OtherThing onion example"]) == lacks
+    assert not_held(text, f"It was {held} OneThing OtherThing onion example", []) == lacks
+
+
+@pytest.mark.parametrize(
     "text",
     ["- It calls ReadThing once", "| It | calls ReadThing |", "It calls ReadThing <!-- x"]
     + ["# It calls ReadThing", "> It calls ReadThing", "It calls <b>ReadThing</b>", "1. ReadThing"]
