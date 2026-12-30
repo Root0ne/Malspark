@@ -417,6 +417,7 @@ class TestWhatIsAbsent:
             "It imports no ShutThing, but OpenOneThing.",
             "It imports no ShutThing, and OpenOneThing stands in its imports.",
             "It imports no ShutThing and OpenOneThing is imported.",
+            "It imports no ShutThing and OpenOneThing may load it.",
             "It imports no ShutThing, OpenOneThing only.",
             "It imports no ShutThing, and OpenOneThing and OpenTwoThing are imported.",
             "It imports OpenOneThing and no ShutThing.",
@@ -671,15 +672,20 @@ class TestThatThereIsNothingBeside:
             'It runs just "a.exe".',
             '"a.exe" runs alone.',
             'The tree is exclusively "a.exe".',
+            'Its sole process is "a.exe".',
+            'It runs merely "a.exe".',
         ],
     )
     def test_is_shown_by_a_whole_entry_alone(self, said: str) -> None:
         whole = self._held(said, "whole")
         assert (whole.reason, whole.shows) == ("", '"a.exe"')
-        proves = "what it lacks proves nothing"
+        proves = "that does not show what "
         assert f"ev_0001 shows 1 of 40 rows: {proves}" in self._held(said, "a page").reason
         assert f"ev_0001 may be kept in part: {proves}" in self._held(said, "truncated").reason
-        assert f"ev_0001 is kept in part: {proves}" in self._held(said, "whole", cut=True).reason
+        cut = self._held(said, "whole", cut=True).reason
+        assert f"ev_0001 is kept in part: {proves}" in cut
+        # The reason names the word itself, and what to do about it.
+        assert f'"{rules_out_the_rest(said)}" says; leave that word out' in cut
 
     @pytest.mark.parametrize("words", ["nothing but", "no other than", "nothing else than"])
     def test_a_word_of_denial_beside_it_asks_for_its_own_proof(self, words: str) -> None:
@@ -692,13 +698,16 @@ class TestThatThereIsNothingBeside:
             'The process tree holds "a.exe".',
             'It starts "a.exe" just after it runs.',
             'It runs "a.exe" from read-only memory.',
+            'It has just started "a.exe".',
+            'It loads "a.exe" only after a delay.',
+            'It loads "a.exe" only when it is asked to.',
         ],
     )
     def test_a_sentence_that_rules_nothing_out_stands_on_a_part(self, said: str) -> None:
         assert self._held(said, "a page").reason == ""
 
     def test_the_word_in_a_quoted_text_is_the_files(self) -> None:
-        assert rules_out_the_rest("It runs only once.")
+        assert rules_out_the_rest("It runs only one.") == "only"
         assert not rules_out_the_rest('It shows "for members only".')
 
 

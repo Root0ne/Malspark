@@ -398,9 +398,15 @@ class Record:
             rest = _as_written(name).sub(" ", rest)
         entry_of, cut = self._grounds._entry, self.entries.partial
         # That there is nothing beside what is named is a denial as well.
-        whole = bool(absent) or rules_out_the_rest(said)
-        parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if whole}
-        if each := ", ".join(f"{one} {part}" for one, part in parts.items() if part):
+        alone = rules_out_the_rest(said)
+        parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if absent or alone}
+        each = ", ".join(f"{one} {part}" for one, part in parts.items() if part)
+        if each and not absent:
+            yield (
+                f"{each}: that does not show what {quoted(alone)} says; leave that word out, or "
+                "name an entry that shows all its rows"
+            )
+        if each:
             yield (
                 f"{each}: what it lacks proves nothing; say what is absent in a sentence of its "
                 "own, on entries that show all their rows"
@@ -552,7 +558,8 @@ _JOINS = re.compile(
 )
 # What follows a name that opens a clause of its own: "no A, and B is called".
 _OWN_CLAUSE = re.compile(
-    r"[\"'`”’*]*\s+(?:(?:is|was|has|does|did|can|could|being|only|alone|instead)\b"
+    r"[\"'`”’*]*\s+(?:(?:is|was|has|does|did|can|could|may|might|will|would|must|being|only|alone"
+    r"|instead)\b"
     r"|[a-z]+(?:[a-rt-z]s|ed)\s+\w)",
     re.IGNORECASE,
 )
