@@ -4415,6 +4415,24 @@ def _view_paged(entry: LedgerEntry, data: dict[str, Any]) -> bool:
     return any(isinstance(rows, list) and len(rows) in bounds for rows in data.values())
 
 
+def shown_in_part(entry: LedgerEntry | None, cut: bool) -> str:
+    """In words, that an entry shows a part of its answer: one the platform ``cut``, or one page
+    of its rows or one that cannot be told from it (:func:`_view_paged`), with how many of how
+    many rows where the answer says so. ``""`` for an entry kept whole."""
+    from malspark.schemas.answer_completeness import rows_shown
+    from malspark.schemas.evidence import parse_structured
+
+    said = "is kept in part" if cut else ""
+    if entry is None:
+        return said
+    held = entry.structured if entry.structured is not None else parse_structured(entry.output)
+    data = held if isinstance(held, dict) else {}
+    if not _view_paged(entry, data):
+        return said
+    shown, total = rows_shown(data, entry.args)
+    return f"shows {shown:,} of {total:,} rows" if total else said or "may be kept in part"
+
+
 def _as_number(value: Any) -> int:
     """A call argument read as a whole number whatever its spelling; ``0`` for none.
 

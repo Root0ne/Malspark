@@ -469,8 +469,10 @@ async def _ask_what_the_verdict_rests_on(
     try:
         bundle, verdict, shown = held
         judge = container.get_judge_agent(role="judge")
-        record = await asyncio.to_thread(grounds.Record, texts)
-        question, part = await asyncio.to_thread(judge.grounds_question, bundle, verdict, **shown)
+        question, part, facts = await asyncio.to_thread(
+            judge.grounds_question, bundle, verdict, ledger=ledger, **shown
+        )
+        record = await asyncio.to_thread(grounds.Record, texts, facts)
 
         async def _send(turns: list[Any]) -> tuple[str, str]:
             answered: tuple[str, str] = await judge.answer_after_the_verdict(

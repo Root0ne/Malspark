@@ -63,8 +63,9 @@ def question_of(run: Path, window: int, reply: int) -> tuple[str, bool, str]:
         history=history,
         sample=report.get("identity"),
         facts_block=pack_block_and_index_chars(pack_entries(ledger), room)[0],
+        reads=True,
     )
-    text, part = shown.text(max(0, int((window - reply) * CHARS_PER_TOKEN) - shown.fixed()))
+    text, part, _facts = shown.text(max(0, int((window - reply) * CHARS_PER_TOKEN) - shown.fixed()))
     return text, part, verdict
 
 

@@ -94,6 +94,7 @@ __all__ = [
     "cut_line_room",
     "platform_cut",
     "read_answer",
+    "rows_shown",
     "shortened_line_room",
 ]
 
@@ -402,6 +403,26 @@ def read_answer(
                 if isinstance(value, Mapping | list | tuple)
             )
     return reading
+
+
+def rows_shown(document: Mapping[str, Any], args: Any = None) -> tuple[int, int]:
+    """How many of how many rows an answer that is a page shows; zeros where it does not say.
+
+    The count its marker binds to a list, else its own total beside the list that is as long as
+    the page its next field ends: the answer may hold other lists beside that one.
+    """
+    args = args if isinstance(args, Mapping) else {}
+    reading = read_answer(document, args=args)
+    if reading.counts:
+        return reading.counts[0][1], reading.counts[0][2]
+    total = next((document[key] for key in _TOTAL_WORDS if type(document.get(key)) is int), 0)
+    ends = [document.get(name) for name, top in reading.nexts if top]
+    first = reading.starts[0][0] if reading.starts else args.get(_OFFSET_ARGUMENT)
+    first = first if type(first) is int else 0
+    for rows in (len(held) for held in document.values() if isinstance(held, list)):
+        if 0 < rows < total and any(type(end) is int and end == first + rows for end in ends):
+            return rows, total
+    return 0, 0
 
 
 def platform_cut(entry: Any) -> int:

@@ -3296,6 +3296,7 @@ def decided_from(
     sample: Any = None,
     facts_block: str = "",
     run_state: str = "",
+    reads: bool = False,
 ) -> Shown:
     """What the question for the grounds of ``verdict`` shows (``reporting.verdict_grounds``):
     what the verdict call was shown of this run, and what the judge decided. The cases of other
@@ -3311,6 +3312,7 @@ def decided_from(
         standing=f"{_standing_blocks(run_state, '')}{_identity_prefix(sample)}",
         facts=facts_block,
         parts=parts,
+        reads=reads,
     )
 
 
@@ -7077,9 +7079,11 @@ class JudgeAgent(BudgetMeter):
         sample: Any = None,
         facts_block: str = "",
         run_state: str = "",
-    ) -> tuple[str, bool]:
-        """The question what ``verdict`` rests on (:func:`decided_from`), and whether the
-        judge's window made it leave a part of the record out."""
+        ledger: Sequence[Any] | None = None,
+    ) -> tuple[str, bool, str]:
+        """The question what ``verdict`` rests on (:func:`decided_from`), whether the judge's
+        window made it leave a part of the record out, and the facts as it holds them. The
+        answer's call offers ``read_evidence`` over ``ledger`` where the model binds it."""
         shown = decided_from(
             bundle,
             verdict,
@@ -7091,6 +7095,7 @@ class JudgeAgent(BudgetMeter):
             sample=sample,
             facts_block=facts_block,
             run_state=run_state,
+            reads=self._reading_model(ledger)[1] is not None,
         )
         room = self._question_room(shown.fixed(), int(self._output_cap().tokens or 0))
         return shown.text(room)

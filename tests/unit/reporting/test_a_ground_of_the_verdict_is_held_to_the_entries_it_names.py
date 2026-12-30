@@ -26,6 +26,7 @@ from malspark.reporting.verdict_grounds import (
     SHOWS_CHARS,
     Record,
     Shown,
+    against_left_out,
     ask_for_grounds,
     no_ground_sentence,
     printed,
@@ -50,7 +51,20 @@ ENTRIES: dict[str, Any] = {
 SECOND = {"detonation": "d2", "launched_with": {"arguments": "/go"}, "processes": ["wiper.exe"]}
 
 
-def _record() -> Record:
+# The platform's lines on the entries, as the judge was shown them.
+FACTS = """Facts read before analysis (cite by id)
+[ev_0001] strings: 2 of 2 runs, the longest of 21 characters
+[ev_0003] rules: 0 hits of 35 rules
+[ev_0004] reputation: 12 engines asked
+[ev_0005] program: highest entropy 8.00 (.rdata), 3 imports from 1 libraries, \
+linker 14.0 […] signature: none
+[ev_0001, ev_0002] both read by 1 reader in 77 seconds
+[ev_0007] search: 0 of 912 runs hold ".locked7"
+the same file has 41 sections [ev_0005]
+[…] of 55 programs, compared with [ev_0002] signer"""
+
+
+def _record(facts: str = "") -> Record:
     ledger = [
         build_entry(
             entry_id=key,
@@ -94,7 +108,7 @@ def _record() -> Record:
         output=json.dumps({"pattern": ".locked7", "matches": []}),
     )
     entries = EntryTexts.from_ledger([*ledger, failed, second, searched], None)
-    return Record(entries)
+    return Record(entries, facts)
 
 
 def _row(says: Any, *entries: str, points: Any = HARM, **more: Any) -> dict[str, Any]:
@@ -233,6 +247,77 @@ class TestTheWordsThatShowIt:
         assert "do not stand in the answer" in _record().held(beside).reason
 
 
+class TestThePlatformsLineOnAnEntry:
+    """What the judge was shown of an entry counts as that entry's words, and is said to be."""
+
+    @pytest.mark.parametrize(
+        ("said", "entry", "shows"),
+        [
+            ("Its highest entropy is 8.00.", "ev_0005", "highest entropy 8.00 (.rdata)"),
+            ("It has 3 imports from one library.", "ev_0005", "3 imports from 1 libraries"),
+            ("It carries no signature.", "ev_0005", "signature: none"),
+            ("None of the 35 rules matched.", "ev_0003", "0 hits of 35 rules"),
+            ("Its highest entropy is 8.00.", "ev_0005", "[ev_0005] program: highest entropy 8.00"),
+            ("It was read in 77 seconds.", "ev_0001", "both read by 1 reader in 77 seconds"),
+            ("It was read in 77 seconds.", "ev_0002", "both read by 1 reader in 77 seconds"),
+        ],
+    )
+    def test_shows_what_its_answer_writes_otherwise(
+        self, said: str, entry: str, shows: str
+    ) -> None:
+        row = _row(said, entry, shows=shows)
+        ground = _record(FACTS).held(row)
+        assert (ground.reason, ground.shows, ground.from_summary) == ("", shows, True)
+        without = _record().held(row)
+        assert without.reason and not without.from_summary
+
+    @pytest.mark.parametrize(
+        ("said", "entry", "shows"),
+        [
+            ("Its highest entropy is 8.00.", "ev_0001", "highest entropy 8.00 (.rdata)"),
+            ("It has 41 sections.", "ev_0005", "the same file has 41 sections"),
+            ("It was compared with 55 programs.", "ev_0002", "of 55 programs"),
+            ("Its linker is 14.0, its signature gone.", "ev_0005", "linker 14.0 signature: none"),
+            ("Its linker is 15.0.", "ev_0005", "linker 14.0"),
+            ("The rules are 35.", "ev_0003", "0 hits of 35 rules"),
+            ("It was asked of 12 engines.", "ev_0004", "12 engines asked"),
+        ],
+        ids=[
+            "another entry's",
+            "a line that opens with none",
+            "a line whose head is left out",
+            "across what is left out",
+            "another value",
+            "nothing found, and affirmed",
+            "a call that failed",
+        ],
+    )
+    def test_and_nothing_else(self, said: str, entry: str, shows: str) -> None:
+        ground = _record(FACTS).held(_row(said, entry, shows=shows))
+        assert ground.reason and not ground.from_summary
+
+    def test_the_words_of_the_answer_are_the_answers(self) -> None:
+        ground = _record("[ev_0001] strings: vault_note.txt").held(HOLDS)
+        assert (ground.reason, ground.from_summary) == ("", False)
+
+    def test_a_value_of_it_bears_words_of_the_answer_out(self) -> None:
+        row = _row('It drops "vault_note.txt", one of 2 runs.', "ev_0001", shows="vault_note.txt")
+        assert 'does not show "2"' in _record().held(row).reason
+        ground = _record(FACTS).held(row)
+        assert (ground.reason, ground.from_summary) == ("", False)
+
+    def test_what_the_call_only_asked_for_is_no_value_of_it(self) -> None:
+        row = _row('No run but ".locked7" is there.', "ev_0007", shows="0 of 912 runs")
+        assert 'does not show ".locked7"' in _record(FACTS).held(row).reason
+
+    def test_it_proves_no_absence(self) -> None:
+        record = _record("[ev_0005] program: imports kernel.dll alone")
+        whole = _row('It imports no "CloseThing".', "ev_0005", absent="CloseThing")
+        assert record.held(whole).reason == ""
+        cut = Record(replace(record.entries, partial=frozenset({"ev_0005"})), record.facts)
+        assert "ev_0005 is kept in part" in cut.held(whole).reason
+
+
 NO_IMPORT = 'It imports no "OpenOtherThing".'
 
 
@@ -277,6 +362,8 @@ class TestWhatIsAbsent:
             ({"absent": "OtherThing"}, "which the sentence does not write"),
             ({"absent": ["OpenOtherThing"] * (ABSENT_AT_MOST + 1)}, f"over {ABSENT_AT_MOST} names"),
             ({"absent": "OpenOtherThing " * 20}, f"one over {SHOWS_CHARS} characters"),
+            ({"says": "It has no child process.", "absent": "child process"}, "is a description"),
+            ({"says": "It is not ransomware.", "absent": "ransomware"}, "is a description"),
             ({"absent": [" ", None, '"']}, "it denies something"),
             ({"absent": "OpenOtherThing", "shows": "ShutThing"}, 'the words in "shows"'),
             ({"absent": "OpenOtherThing", "entries": ["ev_0004"]}, "every call it names failed"),
@@ -301,6 +388,40 @@ class TestWhatIsAbsent:
     def test_what_a_call_only_asked_for_is_not_held(self) -> None:
         row = _row('Its strings hold no ".locked7".', "ev_0007", absent=".locked7")
         assert _record().held(row).reason == ""
+
+    @pytest.mark.parametrize(
+        ("answer", "args", "why"),
+        [
+            (
+                {"rows": ["a.b"] * 3, "asked": [1], "total": 1412, "next_offset": 3},
+                {},
+                "ev_0001 shows 3 of 1,412 rows: what it lacks proves nothing",
+            ),
+            (
+                {"rows": ["a.b"] * 3, "total": 1412, "next_offset": 9},
+                {"offset": 6},
+                "ev_0001 shows 3 of 1,412 rows",
+            ),
+            ({"rows": ["a.b"] * 3, "total_rows": 9}, {}, "ev_0001 shows 3 of 9 rows"),
+            ({"rows": ["a.b"] * 3, "truncated": True}, {}, "ev_0001 may be kept in part"),
+            ({"rows": ["a.b"] * 3}, {"limit": 3}, "ev_0001 may be kept in part"),
+            ({"rows": ["a.b"] * 3, "total": 3}, {}, ""),
+        ],
+        ids=["a page", "a later page", "a count", "no count", "a full page", "whole"],
+    )
+    def test_nor_does_one_page_of_its_rows(self, answer: Any, args: Any, why: str) -> None:
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="static",
+            tool="a_tool_nobody_declared",
+            args=args,
+            server=None,
+            output=json.dumps(answer),
+        )
+        record = Record(EntryTexts.from_ledger([entry], None), "[ev_0001] rows: 1412, no Vault9")
+        reason = record.held(_row('It names no "Vault9".', "ev_0001", absent="Vault9")).reason
+        assert reason.startswith(why) and bool(reason) is bool(why)
 
     def test_an_entry_kept_in_part_shows_no_absence(self) -> None:
         entries = replace(_record().entries, partial=frozenset({"ev_0005"}))
@@ -447,6 +568,12 @@ class TestNoAnswer:
     def test_an_answer_of_another_shape_is_read_without_a_fault(self, text: str) -> None:
         assert not rows_of(text)
 
+    @pytest.mark.parametrize("before", ["I first had [] here. ", "[]\n", "[ ], then:\n```json\n"])
+    def test_an_empty_list_before_the_json_is_not_the_answer(self, before: str) -> None:
+        for said in ({"answers": [HOLDS]}, [HOLDS]):
+            assert rows_of(f"{before}{json.dumps(said)}") == [HOLDS]
+        assert rows_of(f'{before}{{"answers": []}}') == []
+
 
 class TestWhatTheJudgeIsShown:
     def _shown(self, rows: int) -> Shown:
@@ -459,7 +586,8 @@ class TestWhatTheJudgeIsShown:
         )
 
     def test_with_room_it_is_whole(self) -> None:
-        text, part = self._shown(5).text(None)
+        text, part, facts = self._shown(5).text(None)
+        assert facts == self._shown(5).facts
         assert not part and PART_SHOWN not in text
         assert "value_00004" in text and "item_00004" in text and "nothing was sent" in text
         assert text.endswith(QUESTION) and "YOUR VERDICT" in text
@@ -467,11 +595,22 @@ class TestWhatTheJudgeIsShown:
     @pytest.mark.parametrize("room", [0, 2_000, 20_000])
     def test_without_it_is_a_part_that_fits_and_says_so(self, room: int) -> None:
         shown = self._shown(3_000)
-        text, part = shown.text(room)
+        text, part, facts = shown.text(room)
+        assert facts in text and len(facts) < len(shown.facts)
         assert part and text.startswith(PART_SHOWN)
         assert "value_00007 is harmful" in text and text.endswith(QUESTION)
         # What stands in every request, and the room kept for the question back, is beside it.
         assert len(GROUNDS_SYSTEM) + len(text) <= shown.fixed() + room
+
+    @pytest.mark.parametrize("reads", [True, False])
+    @pytest.mark.parametrize("facts", ["[ev_0001] strings: 3", ""])
+    def test_it_says_where_to_copy_from(self, facts: str, reads: bool) -> None:
+        shown = Shown(decided="{}", facts=facts, reads=reads)
+        text = shown.text(None)[0]
+        assert ("sum entries up" in text) is bool(facts)
+        assert ("read_evidence" in text) is reads
+        assert len(GROUNDS_SYSTEM) + len(text) <= shown.fixed() + len(facts)
+        assert "read_evidence" not in GROUNDS_SYSTEM
 
 
 class TestWhatIsPrinted:
@@ -494,6 +633,30 @@ class TestWhatIsPrinted:
     def test_one_that_bears_the_verdict_out_is_always_among_them(self) -> None:
         shown = printed(self._grounds(*[HARM] * 8, HARMLESS, verdict="Benign"))
         assert [one.points_to for one in shown].count(HARMLESS) == 1
+
+    @pytest.mark.parametrize("verdict", ["Malware", "Benign"])
+    def test_what_failed_against_the_verdict_is_counted(self, verdict: str) -> None:
+        against, for_it = (HARMLESS, HARM) if verdict == "Malware" else (HARM, HARMLESS)
+
+        def said(*left: tuple[str, str]) -> str:
+            grounds = self._grounds(for_it, verdict=verdict)
+            grounds.left_out = [
+                VerdictGround(sentence="It is.", points_to=points, reason=why)
+                for points, why in left
+            ]
+            return against_left_out(grounds)
+
+        failed = (against, "it names no entry")
+        assert said(failed) == (
+            "One finding the judge named against the verdict did not pass the platform's check; "
+            "the evidence bundle lists it with the reason."
+        )
+        assert said(failed, failed, (for_it, "it says nothing")) == (
+            "2 findings the judge named against the verdict did not pass the platform's check; "
+            "the evidence bundle lists them with the reasons."
+        )
+        repeated = (against, "it repeats another ground")
+        assert said((for_it, "x"), (OPEN, "x"), ("", "x"), repeated) == ""
 
 
 HOSTILE = {
@@ -525,6 +688,21 @@ def test_a_hostile_sentence_that_fits_raises_nothing(says: str, shows: str) -> N
         for absent in (None, says, said[:SHOWS_CHARS], [said[:9], {}, 4, shows]):
             ground = _record().held({**row, "absent": absent})
             assert "the check of it failed" not in ground.reason
+
+
+def test_long_facts_cost_what_their_length_does() -> None:
+    entries = _record().entries
+    row = _row("Its entropy is 8.00.", "ev_0005", shows="entropy 8.00")
+
+    def one(size: int) -> Any:
+        facts = "[ev_0005] a b, " * size + "\n[ev_0005] x" * size + "\n[ev_0005] entropy 8.00"
+
+        def held() -> None:
+            assert Record(entries, facts).held(row).reason == ""
+
+        return held
+
+    assert_scales(one, 4_000, lambda call: call())
 
 
 def test_a_long_entry_costs_what_its_length_does() -> None:

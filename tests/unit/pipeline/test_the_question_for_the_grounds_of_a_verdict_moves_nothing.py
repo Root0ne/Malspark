@@ -298,6 +298,20 @@ class TestWhatItLeaves:
         (request,) = llm.asked()
         assert "it does harm" in request[1][1] and "static findings" in request[1][1]
 
+    def test_the_line_the_judge_was_shown_counts_as_the_entrys(
+        self, reporting: Any, monkeypatch: Any
+    ) -> None:
+        line = "[ev_0002] listing: 1 function of 35 read"
+        monkeypatch.setattr("malspark.pipeline.nodes.pack_text", lambda *_args, **_more: line)
+        summed = {**HOLDS, "says": "It has 35 functions.", "shows": "1 function of 35 read"}
+        _left, result, llm = _both(reporting, True, [summed])
+        (request,) = llm.asked()
+        assert line in request[1][1] and "sum entries up" in request[1][1]
+        # The scripted model binds no tool, so the question names none.
+        assert "read_evidence" not in request[1][1]
+        (ground,) = result["malware_report"]["verdict_grounds"]["standing"]
+        assert (ground["shows"], ground["from_summary"]) == (summed["shows"], True)
+
     @pytest.mark.parametrize(
         ("answer", "why"),
         [

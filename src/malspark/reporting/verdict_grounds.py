@@ -9,10 +9,11 @@ the severity, the family, the category, the confidence or an export.
 
 Code holds each ground to the record (:class:`Record`): every id is one of this run's, a call
 behind it answered, the detonation the sentence names is the entry's, the words copied to show
-it stand in the answer of one, a name the judge says is absent stands in none, and every other
-value of the sentence in one. What a sentence denies the judge states in a field of its own; no
-code reads it from the grammar. That the words mean what the sentence says is the judge's
-reading; no code can tell it, so the report prints both.
+it stand in the answer of one or in the platform's line on it that the judge was shown, a name
+the judge says is absent stands in none, and every other value of the sentence in one. What a
+sentence denies the judge states in a field of its own; no code reads it from the grammar. That
+the words mean what the sentence says is the judge's reading; no code can tell it, so the report
+prints both.
 
 What fails goes back to the judge once, with the reason, and so does the side the verdict needs
 and no ground has (:func:`needed`). What still fails is left out of the report and listed in the
@@ -37,6 +38,7 @@ from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import scrub
 from malspark.reporting.absence_answers import carries_negation
 from malspark.reporting.entry_denials import value_held
+from malspark.reporting.ledger_projection import shown_in_part
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.prose_decisions import _TECHNIQUE_RE
 from malspark.reporting.section_selection import LEFT_OUT, Answer, Material, select
@@ -57,6 +59,7 @@ from malspark.reporting.statement_reading import row_stands
 from malspark.reporting.statement_rows import detonation_read
 from malspark.reporting.statement_values import _same, _stands_whole, not_held
 from malspark.reporting.statements import cited_in
+from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.judgement import BENIGN_VERDICT, VERDICT_VALUES, verdict_word
 
 if TYPE_CHECKING:
@@ -79,10 +82,11 @@ GROUNDS_SYSTEM = (
     '- "says": one plain sentence that states one finding on the file. It holds no entry id and '
     "no technique id, and does not speak of the verdict.\n"
     '- "entries": the ids of the ledger entries that show it.\n'
-    '- "shows": words of one of these entries that show it, copied from its answer exactly, at '
-    "most 160 characters.\n"
-    '- "absent": only where the sentence denies something: the name or value these entries do '
-    "not hold, as the sentence writes it, or a list of at most six.\n"
+    '- "shows": words of one of these entries that show it, copied exactly, at most 160 '
+    "characters.\n"
+    '- "absent": only where the sentence denies something: the name these entries do not hold, '
+    "quoted in the sentence as an entry writes it, or a list of at most six. Never a "
+    'description: for "it starts no other program" copy words that show it.\n'
     '- "points": what the finding speaks for: "harm", "harmless", or "open" where it settles '
     "neither.\n"
     'A ground has "shows", "absent" or both.\n'
@@ -93,8 +97,9 @@ GROUNDS_SYSTEM = (
     "and an empty list is an answer.\n"
     "\n"
     "THE CHECK. Code looks up every number, count, abbreviation, name and quoted text of a "
-    'sentence in the entries it names, but for what is "absent". Write each as the entry does, '
-    "and none it does not hold: say what it means in plain words instead. A sentence with "
+    "sentence in the entries it names. Write each as the entry does, and none it does not hold: "
+    'say what it means in plain words instead. A name in "absent" is looked up too, and fails '
+    "where an entry holds it or shows only a part of its rows. A sentence with "
     '"no", "not" or "never" needs "absent", or words in "shows" that say no themselves. A '
     'detonation is named as "the first detonation" or "the second detonation", and is the one '
     "the entry was read of. A ground that does not pass is not printed.\n"
@@ -153,32 +158,40 @@ class Shown:
 
     ``standing`` is the run's state and the sample's identity, ``facts`` the pack, ``parts`` the
     analysts' reports and the negotiation by name, each as the verdict call was shown it.
-    ``decided`` is the judge's own assessment and the notes it wrote beside it.
+    ``decided`` is the judge's own assessment and the notes it wrote beside it, and ``reads``
+    whether the call offers ``read_evidence``.
     """
 
     decided: str
     standing: str = ""
     facts: str = ""
     parts: Mapping[str, str] = field(default_factory=dict)
+    reads: bool = False
 
     def fixed(self) -> int:
         """The characters that stand in every request, the room for a second one included."""
-        frame = len(GROUNDS_SYSTEM) + len(self._framed("", "", PART_SHOWN)) + 200
+        frame = len(GROUNDS_SYSTEM) + len(self._framed("facts", "", PART_SHOWN)) + 200
         return frame + _ROOM_FOR_A_SECOND
 
     def _framed(self, facts: str, reports: str, note: str = "") -> str:
         parts = (note, self.standing.strip(), facts, reports)
         lead = "".join(f"{part}\n\n" for part in parts if part)
-        return f"{lead}YOUR VERDICT, as it stands:\n{self.decided}\n\n{QUESTION}"
+        line = "The facts above sum entries up. Copy from the line that opens with an entry's id"
+        where = line if facts else ""
+        if self.reads:
+            where += ", or read" if facts else "Read"
+            where += " an entry with read_evidence and copy from its answer"
+        where += ".\n\n" if where else ""
+        return f"{lead}YOUR VERDICT, as it stands:\n{self.decided}\n\n{where}{QUESTION}"
 
-    def text(self, room: int | None) -> tuple[str, bool]:
+    def text(self, room: int | None) -> tuple[str, bool, str]:
         """The question over what ``room`` characters hold of the record, whole where ``None``,
-        and whether anything was left out (``section_selection``: the rows that state most, those
-        the judge's own words name first)."""
+        whether anything was left out (``section_selection``: the rows that state most, those
+        the judge's own words name first), and the facts as it holds them."""
         parts = {name: text for name, text in self.parts.items() if text.strip()}
         whole = "\n\n".join(parts.values())
         if room is None or len(self.facts) + len(whole) + 4 <= room:
-            return self._framed(self.facts, whole), False
+            return self._framed(self.facts, whole), False, self.facts
         material = Material(
             answers=[Answer(f"{name}:", text) for name, text in parts.items()],
             pack=self.facts,
@@ -195,7 +208,7 @@ class Shown:
                 blocks.append(f"{name} {note}:\n{rows}".strip())
         if shown.hidden:
             blocks.append(f"- not shown, for want of room: {len(shown.hidden)} more of the reports")
-        return self._framed(shown.pack, "\n\n".join(blocks), PART_SHOWN), True
+        return self._framed(shown.pack, "\n\n".join(blocks), PART_SHOWN), True, shown.pack
 
 
 def decided_text(bundle: Any, verdict: str) -> str:
@@ -217,13 +230,22 @@ def decided_text(bundle: Any, verdict: str) -> str:
 
 @dataclass
 class Record:
-    """The run's record, as a ground is held to it."""
+    """The run's record, as a ground is held to it. ``facts`` are those the judge's request held:
+    a line of them that opens with an entry's id is the platform's summary of that entry."""
 
     entries: EntryTexts
+    facts: str = ""
     _grounds: Grounds = field(init=False, repr=False)
+    _summaries: dict[str, str] = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._grounds = Grounds.of(self.entries)
+        lines: dict[str, list[str]] = {}
+        for line in self.facts.split("\n"):
+            if lead := _LEADING_IDS.match(line):
+                for one in entry_ids_in(lead.group()):
+                    lines.setdefault(one, []).append(line[lead.end() :])
+        self._summaries = {one: "\n".join(held) for one, held in lines.items()}
 
     def held(self, row: Mapping[str, Any]) -> VerdictGround:
         """One row of the judge's answer as a ground, with ``reason`` where it does not hold."""
@@ -282,9 +304,15 @@ class Record:
                 f'its "absent" holds over {ABSENT_AT_MOST} names, or one over {SHOWS_CHARS} '
                 "characters"
             )
+        names = {_same(value).strip("()*_`") for value in not_held(said, "", ())}
         for name in absent:
             if not _as_written(name).search(said):
                 yield f'its "absent" names {quoted(name)}, which the sentence does not write'
+            if _same(name).strip("()*_`") not in names:
+                yield (
+                    f'its "absent" names {quoted(name)}: that is a description and no name an '
+                    'entry would hold; copy in "shows" words that say so'
+                )
         denies = carries_negation(said)
         if absent and not denies:
             yield 'it gives "absent" and denies nothing; say so with "no", "not" or "never"'
@@ -330,11 +358,11 @@ class Record:
         """Why the entries do not show a ground."""
         said, ids = ground.sentence, ground.evidence_ids
         them, denies = ", ".join(ids), carries_negation(said)
-        source = self._copied_in(copied, ids, denies) if copied else ""
+        source, summed = self._copied_in(copied, ids, denies) if copied else ("", False)
         if copied and not source:
             yield (
-                f'the words in "shows" do not stand in the answer of {them}; copy them whole, '
-                "with nothing left out"
+                f'the words in "shows" do not stand in the answer of {them}, nor in a summary '
+                "of it you were shown; copy them whole, with nothing left out"
             )
         # Which detonation it was is settled.
         rest = re.sub(_NTH_DETONATION.pattern, "detonation", said, flags=re.IGNORECASE)
@@ -343,8 +371,10 @@ class Record:
                 if self._holds(one, name):
                     yield f'its "absent" names {quoted(name)}, and {one} holds it or its words'
             rest = _as_written(name).sub(" ", rest)
-        if absent and all(one in self.entries.partial for one in ids):
-            yield f"{them} is kept in part: what it lacks proves nothing"
+        entry_of, cut = self._grounds._entry, self.entries.partial
+        if absent and all(parts := [shown_in_part(entry_of(one), one in cut) for one in ids]):
+            each = ", ".join(map(" ".join, zip(ids, parts, strict=True)))
+            yield f"{each}: what it lacks proves nothing"
         # The values are those a text of nothing does not hold.
         values = not_held(rest, "", ())
         if not values and not denies:
@@ -362,6 +392,7 @@ class Record:
         if values and not absent:
             lacks_all = [one for one in ids if len(lacking[one]) == len(values)]
             self._set_apart(ground, [one for one in lacks_all if one != source])
+        ground.from_summary = summed
 
     def _other_detonation(self, one: str, spoken: set[str]) -> str:
         """The detonation ``one`` was read of, in words, where a sentence speaks of others."""
@@ -377,20 +408,21 @@ class Record:
         parts = self.entries.echo_free_parts(entry)
         return "\n".join(whole if rest is None else rest for whole, rest in parts)
 
-    def _copied_in(self, words: str, entries: Sequence[str], denies: bool) -> str:
-        """The entry whose answer holds the words copied to show a ground, ``""`` for none. An
-        answer that found nothing shows only what a sentence denies."""
+    def _copied_in(self, words: str, entries: Sequence[str], denies: bool) -> tuple[str, bool]:
+        """The entry whose answer holds the words copied to show a ground, else the one whose
+        summary does, and whether it is the summary; ``""`` for none. One that found nothing
+        shows only what a sentence denies."""
+        entries = [one for one in entries if denies or not self._grounds._gave_nothing(one)]
         for one in entries:
-            text = self.entries.text_of(one)
-            cut = any(mark in words and mark not in text for mark in ("...", "…"))
-            empty = self._grounds._gave_nothing(one) and not denies
-            if empty or cut or not _copied_from(text, words):
+            if not _copied_from(self.entries.text_of(one), words):
                 continue
             # Words that stand in the whole text and not without the call are the call's own.
             whole = "\n".join(part for part, _rest in self.entries.echo_free_parts(one))
             if not _copied_from(whole, words) or _copied_from(self._answer(one), words):
-                return one
-        return ""
+                return one, False
+        summed = (one for one in entries if _copied_from(self._summaries.get(one, ""), words))
+        found = next(summed, "")
+        return found, bool(found)
 
     def _holds(self, entry: str, name: str) -> bool:
         """Whether an entry holds a name said to be absent: every word of it, the number it is,
@@ -406,9 +438,10 @@ class Record:
         return not self._grounds._asked_for(entry, name) and value_held(self.entries, entry, name)
 
     def _lacking(self, said: str, values: Sequence[str], entry: str) -> set[str]:
-        """The ``values`` of ``said`` one entry does not hold, as a text or in another spelling.
-        An answer that found nothing only repeats what it was asked."""
-        left = set(not_held(said, "", [self.entries.text_of(entry)]))
+        """The ``values`` of ``said`` neither one entry holds, as a text or in another spelling,
+        nor its summary. An answer that found nothing only repeats what it was asked."""
+        texts = [self.entries.text_of(entry), self._summaries.get(entry, "")]
+        left = set(not_held(said, "", texts))
         echoed = self._grounds._gave_nothing(entry) == FOUND_NOTHING
         return {
             value
@@ -431,15 +464,21 @@ _SAYS_NO = re.compile(
 )
 
 
+# What a line of the facts opens with: the entry it is on, or several.
+_LEADING_IDS = re.compile(rf"\s*\[(?:[\s,;\[\]]*{ENTRY_ID_RE.pattern})+\]\s*", re.IGNORECASE)
+
+
 def _as_written(name: str) -> re.Pattern[str]:
     """``name`` as a sentence writes it, no part of a longer word."""
     return re.compile(rf"(?<!\w){r'\s+'.join(map(re.escape, name.split()))}(?!\w)", re.IGNORECASE)
 
 
 def _copied_from(text: str, words: str) -> bool:
-    """Whether ``words`` stand in ``text``: as a whole value, or as a part of one of its rows."""
+    """Whether ``words`` stand in ``text``: as a whole value, or as a part of one of its rows,
+    with no mark of a cut it does not hold."""
     said = _same(words)
-    if sum(one.isalnum() for one in said) < 3:
+    cut = any(mark in words and mark not in text for mark in ("...", "…"))
+    if cut or sum(one.isalnum() for one in said) < 3:
         return False
     return _stands_whole(said, _same(text)) or row_stands(words, text)
 
@@ -450,7 +489,10 @@ def _copied_from(text: str, words: str) -> bool:
 
 
 def rows_of(text: str) -> list[Mapping[str, Any]] | None:
-    """The grounds an answer states, ``None`` where it states no list at all."""
+    """The grounds an answer states, ``None`` where it states no list at all. An empty list in
+    the words before the JSON is none of its own."""
+    before, opened, rest = text.partition("{")
+    text = re.sub(r"\[\s*\]", " ", before) + opened + rest if opened else text
     rows = [one for one in _objects(text) if isinstance(one, Mapping)]
     return rows or ([] if re.search(r"\[\s*\]", text) else None)
 
@@ -484,6 +526,7 @@ def _second_question(numbered: Mapping[int, VerdictGround], verdict: str) -> str
 
 
 _SIDES = {HARM: "harm", HARMLESS: "a harmless program"}
+_REPEATS = "it repeats another ground"
 
 
 def _merged(
@@ -507,7 +550,7 @@ def _merged(
         if ground.reason:
             left_out.append(ground)
         elif words in seen:
-            left_out.append(ground.model_copy(update={"reason": "it repeats another ground"}))
+            left_out.append(ground.model_copy(update={"reason": _REPEATS}))
         else:
             seen.add(words)
             standing.append(ground)
@@ -612,8 +655,8 @@ POINTS_WORDS = {
 }
 # What stands once under the printed grounds.
 MEANING = (
-    "Code looked the values and the quoted words up in the entries named; that they mean what "
-    "the sentence says is the judge's reading."
+    "Code looked the values and the quoted words up in the entries named and in the platform's "
+    "summary of them; that they mean what the sentence says is the judge's reading."
 )
 # The grounds the analyst report prints, but for those against the verdict, which it prints all.
 PRINTED = 6
@@ -650,3 +693,17 @@ def no_ground_sentence(grounds: VerdictGrounds) -> str:
     if grounds.not_read:
         said += f" Not read: {grounds.not_read} more."
     return said
+
+
+def against_left_out(grounds: VerdictGrounds) -> str:
+    """What the report says of the findings against the verdict that did not pass the check,
+    ``""`` for none, whether or not another ground bears the verdict out."""
+    for_it = (needed(grounds.verdict), OPEN, "")
+    left = [one for one in grounds.left_out if one.points_to not in for_it]
+    failed = sum(one.reason != _REPEATS for one in left)
+    said = "did not pass the platform's check; the evidence bundle lists"
+    if failed > 1:
+        return (
+            f"{failed} findings the judge named against the verdict {said} them with the reasons."
+        )
+    return f"One finding the judge named against the verdict {said} it with the reason." * failed

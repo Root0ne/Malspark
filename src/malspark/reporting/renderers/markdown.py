@@ -974,6 +974,7 @@ class MarkdownRenderer:
             MEANING,
             POINTS_WORDS,
             TITLE,
+            against_left_out,
             no_ground_sentence,
         )
 
@@ -991,7 +992,8 @@ class MarkdownRenderer:
         )
         if grounds.standing:
             lines.extend(["", f"_{MEANING}_"])
-        if said := no_ground_sentence(grounds):
+        said = " ".join(filter(None, (no_ground_sentence(grounds), against_left_out(grounds))))
+        if said:
             lines.extend([*([""] if grounds.standing else []), said])
         return lines
 
@@ -6079,9 +6081,12 @@ def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
     it, as they stand after its sentence."""
     said = []
     if ground.shows:
-        said.append(f"The entry reads: {_quoted_texts([ground.shows], None, ctx)}")
+        source = "platform's summary of the entry" if ground.from_summary else "entry"
+        said.append(f"The {source} reads: {_quoted_texts([ground.shows], None, ctx)}")
     if ground.absent:
-        said.append(f"not in it: {_quoted_texts(ground.absent, None, ctx)}")
+        # A summary proves no absence: the name was looked up in the entry.
+        where = "the entry" if ground.shows and ground.from_summary else "it"
+        said.append(f"not in {where}: {_quoted_texts(ground.absent, None, ctx)}")
     text = "; ".join(said)
     return f" {text[0].upper()}{text[1:]}" if text else ""
 

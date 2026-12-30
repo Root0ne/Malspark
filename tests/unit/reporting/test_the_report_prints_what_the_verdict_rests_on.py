@@ -113,6 +113,20 @@ class TestTheAnalystReport:
                 "The judge named no finding"
             )
 
+    def test_one_against_the_verdict_that_failed_is_said_beside_one_that_holds(self) -> None:
+        report = _report("Benign", standing=[SIGNED], left_out=[LEFT], borne_out=True)
+        said = "One finding the judge named against the verdict did not pass"
+        for text in (
+            _section_1(render_products(report).report_markdown),
+            MarkdownRenderer().render(report),
+        ):
+            assert text.count(said) == 1 and "other_note" not in text
+        # Both sentences where none bears it out either.
+        section = _section_1(
+            render_products(_report("Benign", left_out=[LEFT, LEFT])).report_markdown
+        )
+        assert "points to a harmless program. 2 findings the judge named against" in section
+
     def test_without_a_ground_nothing_is_said_of_their_meaning(self) -> None:
         report = _report(left_out=[LEFT], borne_out=False)
         section = _section_1(render_products(report).report_markdown)
@@ -137,6 +151,19 @@ class TestTheBundleAndTheSingleFile:
         for text in (_section_1(products.report_markdown), listed, single):
             assert text.count(" Not in it: `") == 1
             assert text.count("; not in it: `") == 1 and text.count(MEANING) == 1
+
+    def test_words_of_the_summary_are_said_to_be(self) -> None:
+        summed = HARMS.model_copy(update={"shows": "0 hits of 35 rules", "from_summary": True})
+        both = summed.model_copy(update={"absent": ["OpenThing"]})
+        report = _report(standing=[HARMS, summed, both], borne_out=True)
+        products = render_products(report)
+        listed = products.bundle_markdown.rsplit(LISTED_TITLE, 1)[1]
+        single = MarkdownRenderer().render(report)
+        for text in (_section_1(products.report_markdown), listed, single):
+            assert text.count(" The platform's summary of the entry reads: `\"0 hits") == 2
+            assert text.count(" The entry reads: `") == 1
+            # A summary proves no absence, so the name is said of the entry.
+            assert text.count('; not in the entry: `"OpenThing') == 1
 
     def test_the_bundle_holds_the_whole_list(self) -> None:
         report = _report(standing=[HARMS, SIGNED], left_out=[LEFT], borne_out=True, not_read=2)

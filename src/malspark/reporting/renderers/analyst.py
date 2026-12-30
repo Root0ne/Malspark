@@ -180,6 +180,7 @@ from malspark.reporting.verdict_grounds import (
 from malspark.reporting.verdict_grounds import (
     MEANING,
     POINTS_WORDS,
+    against_left_out,
     no_ground_sentence,
 )
 from malspark.reporting.verdict_grounds import (
@@ -2262,7 +2263,8 @@ class _Analyst:
         )
         if shown:
             lines.extend(["", f"_{MEANING}_"])
-        if said := no_ground_sentence(grounds):
+        said = " ".join(filter(None, (no_ground_sentence(grounds), against_left_out(grounds))))
+        if said:
             lines.extend([*([""] if shown else []), said])
         if more := len(grounds.standing) - len(shown):
             link = self._in_the_bundle(GROUNDS_LISTED_TITLE)
