@@ -549,7 +549,7 @@ Two producers use it:
   block with a claim it did not add (`added_by_retry_in_round` is compared). The
   ATT&CK table, the matrix and `ttp_mappings` keep one row per technique.
 
-  The statement check (`reporting.statement_round`, its two questions and the
+  The statement check (`reporting.statement_round`, its three questions and the
   rules that hold their answers in `reporting.statement_questions`) runs before
   the section agreement round where `core.reporting.statement_check` is
   `question` or `reading`; it ships `off`. In `reading`, the report model is
@@ -559,39 +559,84 @@ Two producers use it:
   the entry. A line the platform counted or searched shows a number, or that
   something was not found, and never that the entry holds a name. A statement
   carried by an entry it did not name gets that entry
-  (`statement.entry_named`), but a denial only where the row shows it: a search
-  that found nothing, an empty list or value, a denial of its own. For a part no row carries, the whole ledger is
+  (`statement.entry_named`), but a denial that finds nothing beside it only where the
+  row shows it: a search that found nothing, an empty list or value, a denial of its
+  own. A row that speaks of the very thing denied may contradict the sentence and is never
+  cited for it. For a part no row carries, the whole ledger is
   searched and the statement read once more. In `question` the open statements are
   those that name no entry, and nothing is read before they are asked about.
 
   The writer is then asked about the open statements of a section together, away
-  from the agreement question. It names the row, corrects the sentence on a row,
-  cuts the part that is not carried, withdraws the sentence, or lets it stand.
+  from the agreement question. It names the row, or up to three that show the
+  sentence together, corrects the sentence on a row, cuts the part that is not carried,
+  withdraws the sentence, or lets it stand. A name or a number of the sentence that
+  the entries named do not hold, in their answers, their tool or its arguments, is
+  told with the entry that holds it, and a further row is asked for. A number goes with the
+  word after it: "30 seconds" is not "30 minutes". A small count is borne out by a copied row,
+  by the list that row stands in or by a list called as the things counted, not by a number
+  anywhere in the entry. An entry that holds none of the sentence's values, where another holds
+  them all, is cited only for a word that no other row says. The one confidence that needs no
+  row is the report's own.
   Without a row a sentence stands only where it denies something, leaves
   something open or says where a finding ends (`statement.kept`); it stays then
-  whatever its writer's answers were worth. A fact beside such a denial does not stand
+  whatever its writer's answers were worth. How sure the writer is of a finding, or
+  what a finding is told apart from ("by name, not through the table"), makes none of it
+  a denial. A fact beside such a denial does not stand
   with it: the words the reader found in no row need a row, or have to go, or be a
   denial themselves. In `question` no reader has named such words, so a sentence that
-  denies one thing and states another stays whole there. What the writer lets stand
-  in `question` though it neither denies nor leaves open is shown to the reader once
-  before the last request, where one is made: an advice or another word that states no fact stays, and
-  what a row carries gets its entry. A corrected sentence states no number,
-  in digits or as a word, and no name, host or path that neither the first one nor
-  its entry holds, each compared whole; an amount like "several" or "dozens" needs
-  the same word or a number that bears it out. A cut takes whole words out and changes
-  none, keeps a denial, and names the row that shows what is left: whether the rest is
-  still true without the part that went is read from the record, not from the sentence.
+  denies one thing and states another stays whole there.
+
+  A sentence the writer corrects or cuts is printed as it wrote it or not at all: code puts
+  no sentence together and judges no word of one. It looks the values up. The new sentence states
+  no number, in digits or as a word, and no name, host or path that the entries it names, or
+  those the statement cites, do not hold, each compared whole; an amount like "several" or
+  "dozens" needs the same word or a number that bears it out, and a value written with its middle
+  left out ("1234abcd...89abcdef") one that begins and ends so. A name or a longer number of the
+  first sentence that an entry of the run holds goes only where a copied row states another one in
+  its place, or where a reader found no row for the words it stands in; else it is asked for again,
+  with the entry that holds it. What the judge decided stays. The answer names the row that shows
+  the new sentence.
   Only a rest that has no row by its nature stands without one. A sentence written
   anew is marked for a value in it the run does not publish, as the section's own
-  answer is. Neither may bring a list, a heading, a
+  answer is. Neither may bring a second sentence, a list, a heading, a
   table, a tag, a link or an image into the text, and both
   pass the checks of a section's text (`statement.changed`). An answer that breaks a
   rule is asked for once more with the reason; with `core.validation.feedback` on
   `record_only` it is not, and its statement stands. The second request about a
   statement of fact says that it is the last and that the statement is left out
-  otherwise. Left out is what the writer withdraws, and a statement of fact it
-  answered twice with nothing that holds (`statement.left_out`); it goes
-  whole, and its full words are in the evidence bundle. Code writes no sentence.
+  otherwise.
+
+  What passes goes to a reader with both wordings (`statement_questions.PAIR_PROMPT`), numbered in
+  an order taken from a digest of the statement and without a word on which is new. It is shown
+  the rows the writer named, each in the whole of its object, and those of the whole ledger nearest
+  to what the two do not share, and says which one the record bears out, with a copied row that is
+  checked as every other. An object too long to be shown keeps its short fields and lists, and
+  says of each other field how much it holds. The new wording is written where the reader takes that
+  one; where that denies what the first did not, a row that shows the very thing is refused.
+  Where it takes the first or both, the first stands with the row. Where it says that the rows do not
+  tell which is right, or neither wording states a fact of the file, the first stands without a
+  citation and is recorded as not settled. Where no row bears out either, the sentence goes
+  as a withdrawn one does; where no answer can be used, the first stands and is recorded as not
+  settled, and the degradation reasons count it.
+
+  No sentence goes on the writer's word alone either. A sentence it withdraws or answers twice with
+  nothing that holds, and one that says "only" or denies what its row speaks of, is read once by
+  the reader, with the nearest rows of the whole ledger and each row the writer named in the whole
+  of its object. In `question` what the writer lets stand though it neither denies nor leaves open
+  is read so before the last request, which gives the reader's words. Where the reader finds a row,
+  the sentence gets its entry; where it finds that no fact is stated, the sentence stays. Where it
+  finds no row for a part of a sentence and does not object to the rest, the writer is asked for a
+  wording without that part, if it was asked only once before: one more request a section at most,
+  or a few where a section does not fit in one. What it gives goes to a reader with both wordings.
+  Gives it none, or does the reader not take it, the sentence stands without a citation and is
+  recorded as not settled; where the rest names something no entry of the run holds, that was not
+  found either, and the sentence goes. A reading that failed, was cut
+  off, was not made or twice named no row that stands says nothing of the sentence, which stands,
+  and the degradation reasons count it. Only what neither finds a row for is left out
+  (`statement.left_out`): it goes whole, and its full words are in the evidence bundle, which
+  marks a sentence of the judge's reason that the report no longer holds. A word like "only" or
+  "unsigned" keeps no finding beside it. A sentence that only opens a list or a paragraph of which
+  something stands, and tells no act of its own, is not left out.
 
   Never asked about nor left out, only recorded: the family, the category and
   the reasons the judge kept a technique for (`statement.not_settled`). Asked
@@ -602,10 +647,12 @@ Two producers use it:
   (`reporting.statement_nature`). The only numbers in it are those of a confidence and
   of the functions, detonations, tasks, runs or findings, and the only verdict,
   family and category are the report's own. Anything else is asked about: a
-  finding told as the analysis's, what evidence or an attribution is of, an advice
-  to the reader in a section's text, which stays where the reader says that it states
-  no fact. A cell its row cannot stand without may be
-  corrected and is never left out. The recommendations are not asked about. A statement no usable answer came for stands as written, and
+  finding told as the analysis's, what evidence or an attribution is of. A cell its row cannot stand without may be
+  corrected and is never left out. The recommendations are not asked about, nor is an advice in
+  a section's text ("the host should be isolated"), unless it may tell what the file says or
+  shows ("the note says that users should pay"). An entry that a check of the
+  section's text refuses for a sentence is not cited: a further row is asked for, or the
+  statement is not settled. A statement no usable answer came for stands as written, and
   a request answered for fewer than half of its statements counts as not
   answered; the report's degradation reasons say how many and why. The report is
   written once, when every answer is in. Where the check fails on one statement, that

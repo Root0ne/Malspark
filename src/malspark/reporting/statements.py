@@ -141,6 +141,8 @@ class Place:
 _SET_APART = re.compile(r"`([^`\n]{1,400})`|\"([^\"\n]{1,400})\"|“([^”\n]{1,400})”")
 # What may stand between two ids of one citation.
 _BETWEEN_IDS = re.compile(r"[\s,;]+|\band\b", re.IGNORECASE)
+# The characters before a cut that are read for a quoted mark.
+_QUOTED_MARKS = 12
 _BRACKET = re.compile(r"\s*[\[(]([^\[\]()\n]*)[\])]")
 
 
@@ -615,7 +617,27 @@ def _spans(text: str) -> list[tuple[int, int]]:
             out.append((rest, end))
         else:
             out.append((start, end))
-    return _rows_whole(text, out)
+    return _rows_whole(text, _quotations_whole(text, out))
+
+
+# A quotation that holds a mark alone, as a listing writes a character ("'.'").
+_A_MARK_QUOTED = re.compile(r"""(?<!\w)(["'“‘])[.!?…]+["'”’]\Z""")
+
+
+def _quotations_whole(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """``spans`` with those joined that a quoted mark cuts within a line ("it skips '.' and
+    '..'"): the mark is what the sentence names, not its end."""
+    out: list[tuple[int, int]] = []
+    for start, end in spans:
+        if out:
+            begin, stop = out[-1]
+            if "\n" not in text[stop:start] and _A_MARK_QUOTED.search(
+                text, max(begin, stop - _QUOTED_MARKS), stop
+            ):
+                out[-1] = (begin, end)
+                continue
+        out.append((start, end))
+    return out
 
 
 def _rows_whole(text: str, spans: list[tuple[int, int]]) -> list[tuple[int, int]]:

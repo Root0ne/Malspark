@@ -7,7 +7,8 @@
   how many characters one statement more would add.
 - :func:`row_stands` says whether a row a reader copied stands in a text it was shown, and
   ``entry_of_row`` of both in which entry; :func:`platform_says`, and the method of both by that
-  name, whether it is only the platform's own count or search of the entry and no row of it.
+  name, whether it is only the platform's own count or search of the entry and no row of it;
+  :func:`whole_object` gives the object such a row was copied from.
 
 A place of the report is written once, from the statements as they were cut, and before the
 agreement question (``statements``). Nothing here asks a model or changes a report.
@@ -17,20 +18,24 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from itertools import islice
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
+from malspark.reporting.absence_answers import said_of
 from malspark.reporting.statement_entries import Grounds, Rests
 from malspark.reporting.statement_rows import (
+    _DEEPEST,
     COUNTED_BY,
     SEARCHED_BY,
     NearClaim,
     RunRows,
     StatementRows,
+    _dumped,
+    _parsed,
 )
 from malspark.reporting.statements import RECORD, Statement
 from malspark.schemas.evidence import ENTRY_ID_RE
@@ -978,6 +983,100 @@ def row_stands(row: str, shown: str) -> bool:
     A line the platform says of the entry stands too, whole or by whole clauses with their
     result: :func:`platform_says` tells it from a row."""
     return bool(_standing(row, "", {"shown": _Text.of(shown)})[0])
+
+
+# The characters of an object shown whole for a row of it, of one of its plain fields beside the
+# row where the object is longer, and of an answer looked through for either.
+_OBJECT_CHARS = 3_000
+_PLAIN_CHARS = 300
+_LOOKED_THROUGH = 1_000_000
+
+
+def whole_object(row: str, answer: str) -> str:
+    """The object of an ``answer`` that ``row`` was copied from, whole: the largest one of
+    :data:`_OBJECT_CHARS` at most, so that a field which limits what the row says is read with
+    it. Of a longer one its short fields and lists, with what each other field holds told beside
+    its name, and "" where there is no object to give."""
+    node = _parsed(answer) if len(answer) <= _LOOKED_THROUGH else None
+    ways = [way for way in dict.fromkeys((row, row.partition('": ')[2])) if way.strip()]
+
+    def _holds(text: str) -> bool:
+        return any(row_stands(way, text) for way in ways)
+
+    if node is None or not _holds(_dumped(node)):
+        return ""
+    last: dict[str, Any] = {}
+    for _depth in range(_DEEPEST):
+        if not isinstance(node, (dict, list)):
+            break
+        if isinstance(node, dict):
+            if _short_of(said := _dumped(node)) and _holds(said):
+                return said
+            last = node
+        inside = node.values() if isinstance(node, dict) else node
+        held = (one for one in inside if isinstance(one, (dict, list)) and one)
+        node = next((one for one in held if _holds(_dumped(one))), None)
+    short = {
+        key
+        for key, value in last.items()
+        if not isinstance(value, dict)
+        and len(_dumped(value) if isinstance(value, list) else str(value)) <= _PLAIN_CHARS
+    }
+    plain = {key for key in short if not isinstance(last[key], list)}
+    # Too many short lists give way to what is told of them.
+    for kept in dict.fromkeys(map(frozenset, (short, plain))):
+        said = _dumped({key: last[key] if key in kept else _told_of(last[key]) for key in last})
+        if kept and _short_of(said):
+            return said
+    said = _dumped(
+        {key: last[key] for key in last if key in plain}
+        | {"left out here": f"{len(last) - len(plain)} fields"}
+    )
+    return said if plain and _short_of(said) else ""
+
+
+def _told_of(value: Any) -> str:
+    """What stands for a field that is too long to be shown: how much it holds. No word of it
+    denies anything, as the row it stands in may be cited."""
+    if isinstance(value, (dict, list)):
+        return f"{len(value)} {'items' if isinstance(value, list) else 'fields'}, left out here"
+    return f"{len(str(value))} characters, left out here"
+
+
+def list_sizes(answer: str, rows: Collection[str], counted: Collection[str]) -> set[int]:
+    """How many items the lists of an ``answer`` hold that may bear out a count: the innermost
+    one each of ``rows`` was copied from, and each list or object whose key names one of the
+    things ``counted``. The size of any other says nothing of what a sentence counts."""
+    whole = _parsed(answer) if len(answer) <= _LOOKED_THROUGH else None
+    out: set[int] = set()
+    left: list[tuple[str, Any]] = [("", whole)]
+    while left:
+        key, node = left.pop()
+        if isinstance(node, (dict, list)):
+            if key and counted and said_of(_KEY_WORDS.sub(" ", key)).count(counted):
+                out.add(len(node))
+            left.extend(node.items() if isinstance(node, dict) else (("", one) for one in node))
+    for row in rows:
+        node, size = whole, 0
+        for _depth in range(_DEEPEST):
+            if isinstance(node, list):
+                size = len(node)
+            inside = node.values() if isinstance(node, dict) else node
+            held = (one for one in inside or () if isinstance(one, (dict, list)) and one)
+            node = next((one for one in held if row_stands(row, _dumped(one))), None)
+            if node is None:
+                break
+        if size:
+            out.add(size)
+    return out
+
+
+# What joins the words of a key: "processStarted", "process_started".
+_KEY_WORDS = re.compile(r"[\W_]+|(?<=[a-z])(?=[A-Z])")
+
+
+def _short_of(said: str) -> bool:
+    return 0 < len(said) <= _OBJECT_CHARS
 
 
 def platform_says(row: str, shown: str) -> bool:

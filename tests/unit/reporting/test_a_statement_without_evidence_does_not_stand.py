@@ -105,15 +105,26 @@ def _report(body: str = "", findings: tuple[KeyFinding, ...] = (), **fields: Any
 
 
 _UNIT = re.compile(r"^UNIT (u\d+)\n(?:.*\n)*?SENTENCE: (.*)$", re.MULTILINE)
+_PAIR = re.compile(r"^UNIT (u\d+)\n(?:.*\n)*?WORDING 1: (.*)\nWORDING 2: (.*)$", re.MULTILINE)
 
 type Script = Callable[[str, str], dict[str, Any] | None]
 
 
 class _Reporter:
-    """The report model, scripted: ``read`` and ``write`` answer a sentence given as shown."""
+    """The report model, scripted: ``read`` and ``write`` answer a sentence given as shown, and
+    ``choose`` two wordings, the first one of the report and its writer's new one: "old" and "new"
+    in its answer stand for the number each was shown under. Without it the new one is taken, with
+    the first row its writer gave."""
 
-    def __init__(self, read: Script | None = None, write: Script | None = None) -> None:
+    def __init__(
+        self,
+        read: Script | None = None,
+        write: Script | None = None,
+        choose: Script | None = None,
+    ) -> None:
         self.scripts = {"statement reading": read, "statement question": write}
+        self.choose = choose
+        self.written: dict[str, dict[str, Any]] = {}
         self.degradations: list[str] = []
         self.ledger_reads = "the read of the ledger"
         self.asked: list[tuple[str, str]] = []
@@ -126,17 +137,43 @@ class _Reporter:
         self.asked.append((call, text))
         self.offered.append((call, self.ledger_reads))
         await asyncio.sleep(0)
-        script = self.scripts[call]
-        assert script is not None, f"{call} was not to be asked"
-        out = []
+        out = [self._chosen(text, *found) for found in _PAIR.findall(text)]
+        out = [one for one in out if one is not None]
+        script = self.scripts.get(call)
+        assert script is not None or call == "statement choice", f"{call} was not to be asked"
         for unit, sentence in _UNIT.findall(text):
+            assert script is not None
             said = script(sentence, text)
+            if said is not None and said.get("text"):
+                rows = said.get("evidence") or [said]
+                self.written[_as_read(json.dumps(said["text"]))] = rows[0]
             if said is not None:
                 out.append({"id": unit, "why": "because", **said})
         return AIMessage(content=self.spoil(call, json.dumps({"answers": out})))
 
+    def _chosen(self, text: str, unit: str, first: str, second: str) -> dict[str, Any] | None:
+        new = 1 if _as_read(first) in self.written else 2
+        old, given = (second, first) if new == 1 else (first, second)
+        if self.choose is not None:
+            said = self.choose(old, text)
+        else:
+            row = self.written[_as_read(given)]
+            said = {
+                "answer": "new",
+                **(row if row.get("row") not in (None, NO_ROW["row"]) else PORT),
+            }
+        if said is None:
+            return None
+        numbers = {"new": str(new), "old": str(3 - new)}
+        return {"why": "because", **said, "id": unit, "answer": numbers.get(*[said["answer"]] * 2)}
+
     def calls(self, call: str) -> list[str]:
         return [text for one, text in self.asked if one == call]
+
+
+def _as_read(shown: str) -> str:
+    """A sentence as a request or an answer holds it, by its letters without its citations."""
+    return re.sub(r"[\W_]+", "", re.sub(r"\[ev_[^\]]*\]", "", shown.replace("\\\\", "")))
 
 
 def _by(**answers: dict[str, Any] | list[dict[str, Any] | None]) -> Script:
@@ -177,6 +214,11 @@ def _body(report: MalwareReport) -> str:
 
 def _codes(done: StatementRound) -> list[str]:
     return [row["code"] for row in done.tally.unresolved]
+
+
+def _finds_nothing(sentence: str, _text: str) -> dict[str, Any]:
+    """A reader that finds no row for any sentence it is shown."""
+    return {"answer": "not_in_entry", "words": sentence}
 
 
 HOLDS = {"answer": "holds", **OPENS}
@@ -340,6 +382,12 @@ def test_the_head_of_an_entry_is_a_row_of_it_beside_the_totals_of_its_lists() ->
 
 
 # -- the question ----------------------------------------------------------------
+
+
+def _why_again(reporter: _Reporter) -> str:
+    """Why the writer's first answer could not be used, "" where it was asked once."""
+    asked = reporter.calls("statement question")
+    return asked[1].split("could not be used: ")[1].splitlines()[0] if len(asked) > 1 else ""
 
 
 def _asked(body: str, *answers: dict[str, Any] | None, **fields: Any) -> tuple[Any, ...]:
@@ -508,11 +556,11 @@ def test_a_corrected_statement_says_what_the_row_holds() -> None:
     ("answer", "reason"),
     [
         ({"text": "It calls OpenThing 17 times."}, 'states "17", which ev_0001 does not show'),
-        ({"text": "It calls OpenThing."}, "a corrected sentence differs from the first"),
+        ({"text": "It calls OpenThing."}, "a new sentence differs from the first"),
         ({"text": "It may call OpenThing [ev_0077]."}, "cites ev_0077, which this run did not"),
         ({"text": "It opens it.", "row": "no such row is here"}, "the row does not stand"),
-        ({"decision": "cut", "text": "It calls ReadThing."}, "a cut takes words out"),
-        ({"decision": "cut", "text": "It calls OpenThing."}, "a cut takes words out"),
+        ({"decision": "cut", "text": "It calls OpenThing."}, "a new sentence differs from the"),
+        ({"text": "It loads OpenThing. It runs."}, "a new sentence is one sentence"),
         ({"decision": "keep"}, "the decision is none of those given"),
     ],
 )
@@ -527,7 +575,8 @@ def test_a_decision_that_breaks_a_rule_is_asked_again(answer: dict[str, Any], re
 
 def test_a_cut_takes_a_part_out_and_keeps_the_citation() -> None:
     cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
-    report, done, _ = _asked("It calls OpenThing and stops the printer [ev_0001].", cut)
+    old = "It calls OpenThing and stops the printer [ev_0001]."
+    report, done, _ = _mixed("and stops the printer", cut, body=old)
     assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == [
         "statement.changed"
     ]
@@ -566,9 +615,23 @@ def test_what_a_cut_leaves_stands_only_on_a_row_that_shows_it(old: str, new: str
     assert _body(report) == "" and _codes(done) == ["statement.left_out"]
     assert done.tally.unresolved[0]["stood"] == old
 
-    report, done, reporter = _asked(old, {**cut, **OPENS})
-    assert _body(report) == f"{new[:-1]} [ev_0001]." and _codes(done) == ["statement.changed"]
-    assert len(reporter.calls("statement question")) == 1
+    # With one a reader of both wordings says which stands, whole.
+    entries = (_entry(1, {**CALLS, "read": [5, "0x10", "a.bin"]}), ENTRIES[1])
+    for took, code in (("new", "statement.changed"), ("old", "statement.entry_named")):
+        report = _report(old)
+        chosen = {"answer": took, **OPENS}
+        reporter = _Reporter(
+            lambda *_: {"answer": "otherwise", **PORT},
+            lambda *_: {**cut, **OPENS},
+            lambda *_, chosen=chosen: chosen,
+        )
+        done = _check(report, reporter, entries=entries)
+        if "OpenThing" in old and "OpenThing" not in new:
+            # A name the run holds does not go.
+            assert 'the new text leaves out "OpenThing"' in _why_again(reporter)
+            continue
+        assert _body(report) == f"{(new if took == 'new' else old)[:-1]} [ev_0001]."
+        assert _codes(done) == [code]
 
     nowhere = {**cut, "entry": "ev_0001", "row": "no such row is here"}
     _report_, _done, reporter = _asked(old, nowhere, {"decision": "withdrawn"})
@@ -576,32 +639,25 @@ def test_what_a_cut_leaves_stands_only_on_a_row_that_shows_it(old: str, new: str
 
 
 @pytest.mark.parametrize(
-    ("old", "new", "why"),
+    ("old", "new"),
     [
-        ("OpenThing writes 1,500 files.", "OpenThing writes 500 files.", "changes none"),
-        ("OpenThing writes 1.5 MB.", "OpenThing writes 5 MB.", "changes none"),
-        ("OpenThing asks evil.example.com.", "OpenThing asks example.com.", "changes none"),
-        ("OpenThing reads A1 and B1.", "OpenThing reads B1 and A1.", "changes none"),
-        ("OpenThing reads A1.", "OpenThing reads A1.", "changes none"),
-        ("It does not call OpenThing.", "It does call OpenThing.", "what the sentence denies"),
-        (
-            "It calls OpenThing and does not call CloseThing.",
-            "It calls OpenThing.",
-            "what the sentence denies",
-        ),
+        ("OpenThing writes 1,500 files.", "OpenThing writes 500 files."),
+        ("OpenThing writes 1.5 MB.", "OpenThing writes 5 MB."),
+        ("OpenThing asks evil.example.com.", "OpenThing asks example.com."),
     ],
 )
-def test_a_cut_takes_whole_words_out_and_never_a_denial(old: str, new: str, why: str) -> None:
+def test_a_cut_makes_no_value_of_another(old: str, new: str) -> None:
     cut = {"decision": "cut", "text": new, **OPENS}
     _report_, _done, reporter = _asked(old, cut, {"decision": "withdrawn"})
-    assert why in reporter.calls("statement question")[1].split("could not be used: ")[1]
+    assert "the new text states" in reporter.calls("statement question")[1]
 
 
 def test_what_a_cut_leaves_of_a_denial_needs_no_row_and_cites_none_that_shows_nothing() -> None:
     old = "No call of OpenThing was observed, and it stops the printer."
     new = "No call of OpenThing was observed."
     for row in ({}, PORT, {"entry": "ev_0001", "row": "no such row is here"}):
-        report, done, _ = _asked(old, {"decision": "cut", "text": new, **row})
+        cut = {"decision": "cut", "text": new, **row}
+        report, done, _ = _mixed("and it stops the printer", cut, body=old)
         assert _body(report) == new and _codes(done) == ["statement.changed"]
 
 
@@ -765,7 +821,7 @@ def test_nothing_is_asked_after_the_price_limit() -> None:
 
 def _all_out(report: MalwareReport) -> StatementRound:
     out = lambda _sentence, _text: {"decision": "withdrawn"}  # noqa: E731
-    return _check(report, _Reporter(None, out), mode="question")
+    return _check(report, _Reporter(_finds_nothing, out), mode="question")
 
 
 def test_a_lead_in_goes_with_the_last_of_its_items() -> None:
@@ -902,10 +958,11 @@ def test_no_credential_reaches_what_the_round_records(caplog: pytest.LogCaptureF
             return await super().ask(turns, call=call, what=what)
 
     with caplog.at_level("DEBUG"):
-        tally = _node(report, _Fails(None, answers), "question")
+        tally = _node(report, _Fails(_finds_nothing, answers), "question")
     rows = {row["code"]: row for row in tally.unresolved}
     assert {"statement.left_out", "statement.kept", "statement.not_settled"} <= set(rows)
-    assert "It calls OpenThing with http" in rows["statement.left_out"]["stood"]
+    left = [row["stood"] for row in tally.unresolved if row["code"] == "statement.left_out"]
+    assert any("It calls OpenThing with http" in said for said in left)
     assert "a call failed" in report.degradation_reasons[-1] and "call failed" in caplog.text
     # What the round wrote, without the sentences that stay in the report.
     report.technical_analysis, report.key_findings = None, []
@@ -951,9 +1008,14 @@ def test_the_sections_requests_run_together_and_each_section_is_asked_apart() ->
             running[0] -= 1
             return await super().ask(turns, call=call, what=what)
 
-    reporter = _Counts(None, _by(OpenThing={"decision": "withdrawn"}))
+    reporter = _Counts(_finds_nothing, _by(OpenThing={"decision": "withdrawn"}))
     _check(report, reporter, mode="question", at_once=None)
-    assert len(reporter.asked) == 2 and running[1] == 2
+    # The two sections' questions run together; the reader reads both sentences in one request.
+    assert [call for call, _text in reporter.asked] == [
+        *["statement question"] * 2,
+        "statement reading",
+    ]
+    assert running[1] == 2
     assert finding.text == ""
 
 
@@ -1021,11 +1083,11 @@ def test_a_denial_or_an_open_point_is_never_left_out_for_a_refused_answer(
     assert not any("the sentence is left out" in text for _call, text in reporter.asked)
 
 
-def test_without_a_reading_an_advice_is_told_from_a_fact_before_it_is_left_out() -> None:
-    advice = "The host that ran OpenThing should be isolated."
+def test_what_states_no_fact_is_told_from_a_fact_before_that_is_left_out() -> None:
+    advice = "The next paragraph tells what OpenThing is for."
     body = f"{advice} It calls ReadThing. It stops the printer."
     report = _report(body)
-    read = _by(isolated={"answer": "no_finding"}, ReadThing=READS, printer=PRINTER)
+    read = _by(paragraph={"answer": "no_finding"}, ReadThing=READS, printer=PRINTER)
     reporter = _Reporter(
         read, _by(OpenThing={"decision": "stands"}, printer={"decision": "stands"})
     )
@@ -1043,10 +1105,32 @@ def test_without_a_reading_an_advice_is_told_from_a_fact_before_it_is_left_out()
     } == {True}
 
 
-def test_a_reading_that_fails_spares_nothing_and_stops_nothing() -> None:
-    report = _report("The host that ran OpenThing should be isolated.")
+def test_a_reading_that_fails_leaves_the_statement_and_stops_nothing() -> None:
+    report = _report("It calls OpenThing.")
     done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
-    assert _body(report) == "" and _codes(done) == ["statement.left_out"]
+    assert _body(report) == "It calls OpenThing." and _codes(done) == ["statement.not_settled"]
+    assert "no reader answered" in done.tally.unresolved[0]["message"]
+    assert done.summary["not read again"] == 1
+
+
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "The host that ran OpenThing should be isolated.",
+        "Any match should be compared with the SHA-256 of this file before action.",
+        "We recommend that OpenThing be blocked.",
+    ],
+)
+def test_advice_is_asked_of_nobody_in_any_section(advice: str) -> None:
+    report = _report(advice)
+    reporter = _Reporter()
+    done = _check(report, reporter, "question")
+    assert _body(report) == advice and reporter.asked == []
+    assert _codes(done) == ["statement.kept"]
+    # What a program does to a host is a finding, "should" or not.
+    fact = "OpenThing checks whether it should run."
+    done = _check(_report(fact), _Reporter(_finds_nothing, _by(OpenThing=NO_ROW)), "question")
+    assert _codes(done) == ["statement.left_out"]
 
 
 @pytest.mark.parametrize("answer", [NO_ROW, {"decision": "stands"}])
@@ -1112,7 +1196,7 @@ def test_a_fact_beside_a_word_of_the_report_is_still_a_fact(said: str) -> None:
     report = _report(said)
     report.malware_category = "ransomware"
     out = lambda _sentence, _text: {"decision": "stands"}  # noqa: E731
-    done = _check(report, _Reporter(None, out), "question")
+    done = _check(report, _Reporter(_finds_nothing, out), "question")
     # Code writes no sentence: what holds both goes whole, and its full words are recorded.
     assert _body(report) == "" and "statement.left_out" in _codes(done)
     assert said in [row["stood"] for row in done.tally.unresolved]
@@ -1235,7 +1319,7 @@ def test_reading_what_a_sentence_speaks_of_and_what_a_cut_took_costs_its_length(
         said = "Confidence is 0.93 and 12 functions were read, " * count
         of_the_report(said, ("malware",))
         of_the_report("confidence   " * count + "1" * count, ("malware",))
-        questions._cut_wrongly(said, "Confidence " * count)
+        questions.finds_more_than("Confidence is", said)
 
     assert_ratio(lambda: _reads(400), lambda: _reads(1_600), 4 * 2.2)
 
@@ -1300,7 +1384,7 @@ def test_a_statement_without_evidence_goes_whole_and_is_recorded_whole(
 ) -> None:
     report = _report(said)
     report.malware_category = "ransomware"
-    done = _check(report, _Reporter(None, lambda _sentence, _text: answer), "question")
+    done = _check(report, _Reporter(_finds_nothing, lambda _sentence, _text: answer), "question")
     assert _body(report) == ""
     row = next(row for row in done.tally.unresolved if row["subject"] == "discovery")
     assert row["code"] == "statement.left_out" and row["stood"] == said
@@ -1329,7 +1413,7 @@ def _breaks_on(broken: Callable[..., Any], word: str) -> Callable[..., Any]:
 @pytest.mark.parametrize(
     ("where", "name"),
     [
-        ("statement_questions", "_cut_wrongly"),
+        ("statement_questions", "_no_sentence_for"),
         ("statement_questions", "row_stands"),
         ("statement_questions", "stands_by_nature"),
         ("statement_round", "of_the_report"),
@@ -1380,7 +1464,7 @@ def test_a_place_that_cannot_be_written_stands_and_the_others_are_written(
         bin={"decision": "withdrawn"},
         ReadThing={"decision": "withdrawn"},
     )
-    done = _check(report, _Reporter(None, answers), "question")
+    done = _check(report, _Reporter(_finds_nothing, answers), "question")
     assert report.key_findings[0].text == ""
     failed = [row for row in done.tally.unresolved if "the check failed" in row["message"]]
     if name == "written_back":
@@ -1589,7 +1673,7 @@ def test_a_cut_sentence_keeps_its_mark_unless_the_marked_words_went(
     report.flagged_statements.append(
         FlaggedStatement(sentence=said, code="report.some_check", label=label)
     )
-    read = _by(OpenThing={"answer": "otherwise", **PORT})
+    read = _by(OpenThing={"answer": "not_in_entry", "words": "and stops the printer"})
     cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
     _check(report, _Reporter(read, _by(OpenThing=cut)))
     assert (report.flagged_statements[0].sentence == _body(report)) is marked
@@ -1611,6 +1695,9 @@ def test_a_sentence_written_anew_is_marked_for_a_value_the_run_does_not_publish(
 ) -> None:
     said = f"It contacts {HOST} with OpenThing 3 times."
     host = {"name": "OpenThing", "at": "0x4021", "times": 1, "host": HOST}
+    if not marked:
+        # A name an entry holds does not go.
+        del host["host"]
     entries = (_entry(1, {"calls": [host]}), ENTRIES[1])
     report = _report(said)
     report.flagged_statements.append(
@@ -1618,7 +1705,7 @@ def test_a_sentence_written_anew_is_marked_for_a_value_the_run_does_not_publish(
     )
     row = {"entry": "ev_0001", "row": '"name": "OpenThing", "at": "0x4021", "times": 1'}
     reporter = _Reporter(
-        _by(OpenThing={"answer": "otherwise", **row}),
+        _by(OpenThing={"answer": "otherwise", "words": said, **row}),
         _by(OpenThing={"decision": decision, "text": text, **row}),
     )
     _check(report, reporter, entries=entries)
@@ -1663,7 +1750,11 @@ def test_a_fault_of_the_short_reading_ends_no_round(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(_Round, "_packed", _breaks)
     report = _report("It calls OpenThing.")
     done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
-    assert _codes(done) == ["statement.left_out"] and done.degradations == []
+    assert _codes(done) == ["statement.not_settled"]
+    assert done.degradations == [
+        "The statement check got no answer from a reader on 1 statements their writer's "
+        "answers did not settle (the reading failed: ValueError); they stand as written."
+    ]
 
 
 def test_a_check_that_has_nobody_to_ask_says_so() -> None:

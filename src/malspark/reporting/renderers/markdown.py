@@ -907,7 +907,8 @@ class MarkdownRenderer:
             lines.extend(["", f"**Severity:** {_code_span(f'[{severity.rating.upper()}]')}"])
             if severity.business_impact:
                 lines.extend(["", "**Why, in the judge's words:**", ""])
-                quoted = ctx.prose(severity.business_impact).splitlines()
+                gone = dict.fromkeys(one for held in ctx.verbatim_left.values() for one in held)
+                quoted = ctx.prose(severity.business_impact, gone).splitlines()
                 lines.extend(f"> {line}" if line.strip() else ">" for line in quoted)
             if severity.likely_targets:
                 lines.extend(
@@ -3440,20 +3441,21 @@ class _Context:
     def of(cls, report: MalwareReport) -> _Context:
         return cls(report)
 
-    def prose(self, text: str) -> str:
-        """Model prose, with the run's own network indicators defanged in it.
+    def prose(self, text: str, gone: Iterable[str] = ()) -> str:
+        """Model prose, with the run's own network indicators defanged in it, each sentence the
+        analyst report leaves out (``gone``) marked so.
 
         A paragraph may keep its line breaks; a line of it may not open a
         heading or a code fence, which would re-section the report or swallow
         everything after it.
         """
-        return _escape_block(self._defang(self.commands_unescaped(self.marked(text))))
+        return _escape_block(self._defang(self.commands_unescaped(self.marked(text, gone))))
 
-    def marked(self, text: str) -> str:
+    def marked(self, text: str, gone: Iterable[str] = ()) -> str:
         """``text`` with each flagged sentence followed by its mark; the words are unchanged."""
-        return "".join(piece for piece, _mark in self.marked_parts(text))
+        return "".join(piece for piece, _mark in self.marked_parts(text, gone))
 
-    def marked_parts(self, text: str) -> list[tuple[str, bool]]:
+    def marked_parts(self, text: str, gone: Iterable[str] = ()) -> list[tuple[str, bool]]:
         """``text`` as :meth:`marked` prints it, in pieces, each with whether it is a mark."""
         # One pass over positions, keyed by the sentence: every place a flagged
         # sentence stands gets its own mark, the longest sentence first so one
@@ -3461,7 +3463,7 @@ class _Context:
         # left alone.
         claimed: list[tuple[int, int]] = []
         inserts: list[tuple[int, str, str]] = []
-        for sentence, mark in self.flagged:
+        for sentence, mark in (*((one, _LEFT_OUT_MARK) for one in gone), *self.flagged):
             for start, end in self.places(sentence, text):
                 if any(a <= start and end <= b for a, b in claimed):
                     continue
@@ -6387,6 +6389,8 @@ def served_statements(report: MalwareReport, statements: Sequence[Any], rows: An
 # agreement round dropped it naming no source it is read against
 # (``section_agreement.LISTED_CODE``): asked about and left standing (T-613).
 _LEFT_STANDING_WORDS = "asked about and left standing"
+# The mark of one the bundle prints and the analyst report leaves out.
+_LEFT_OUT_MARK = "**[left out of the analyst report; section 13 gives the reason]**"
 
 
 def _flag_mark(code: str, label: str, *, asked: bool = True) -> str:
