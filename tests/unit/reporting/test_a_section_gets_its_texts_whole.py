@@ -108,6 +108,12 @@ class TestARunningText:
         given = select(Material(answers=[answer]), 2_000).answers[0]
         assert given == ("", f"(not shown, {len(answer.body):,} characters)")
 
+    def test_a_long_report_is_read_by_its_rows(self) -> None:
+        # One no request may hold whole: all or nothing would be nothing.
+        body = "\n".join(f"The part {n} opens name_{n}.dat and writes it." for n in range(900))
+        given = select(Material(answers=[Answer('- "report" (source: ev_0005)', body)]), 2_000)
+        assert given.answers[0] is not None and "name_" in given.answers[0][0]
+
     def test_a_section_is_told_of_its_own_that_found_no_room(self) -> None:
         claims = tuple(_claim(n, f'It says "Do not try the way {n}, it never".') for n in (3, 4))
         material = _material(NOTE * 3, claims=claims)

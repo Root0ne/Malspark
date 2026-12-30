@@ -500,10 +500,11 @@ def _is_code(lines: Sequence[str]) -> bool:
 
 
 def _body_is_text(body: str) -> bool:
-    """Whether a whole answer is one running text, with no quotes of its own around it."""
-    if len(body) < TEXT_CHARS or body.lstrip()[:1] in ("{", "[", '"'):
+    """Whether a whole answer is one running text, with no quotes of its own around it. One past
+    :data:`LONG_FACT_CHARS` is a report read by its rows: all or nothing would be nothing."""
+    if not TEXT_CHARS <= len(body) <= LONG_FACT_CHARS or body.lstrip()[:1] in ("{", "[", '"'):
         return False
-    lines = [line for line in body[:40_000].split("\n") if line.strip()]
+    lines = [line for line in body.split("\n") if line.strip()]
     if len(lines) < 3 or _is_code(lines) or len(body) > 200 * (body.count("\n") + 1):
         return False
     return sum(bool(_WORDS_RE.search(line)) for line in lines) >= len(lines) * 0.5
