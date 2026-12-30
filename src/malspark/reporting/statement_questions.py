@@ -9,8 +9,10 @@ what a row says; code decides what an answer may do (:class:`Rules`):
 - a row counts only where it stands in the entries shown, or in the whole of the one it names,
   and a line the platform says of an entry only for a count or a denial;
 - the words called not carried stand in the statement;
-- a sentence written anew states no value the entry named for it does not hold, and one with a
-  part cut out says what is left of the first (``statement_values``, ``statement_cuts``);
+- a sentence written anew, or with a part cut out, needs a row that shows what it now says: what
+  may go without making the rest false is told by the record, not by the sentence's grammar. The
+  first states no value its entry does not hold (``statement_values``), the second has the first
+  one's words in their order and keeps its denial;
 - a statement stands without a row only where it denies something, leaves something open or
   speaks of the report itself (``statement_nature``).
 
@@ -31,7 +33,6 @@ from malspark.pipeline.events import safe_finding_value
 from malspark.reporting.absence_answers import carries_negation
 from malspark.reporting.entry_denials import stated_values
 from malspark.reporting.section_agreement import _asked_of_a_rewrite, _uncited
-from malspark.reporting.statement_cuts import cut_wrongly
 from malspark.reporting.statement_nature import stands_by_nature
 from malspark.reporting.statement_reading import Reading, Together, row_stands
 from malspark.reporting.statement_values import not_held, numbers_in
@@ -148,17 +149,20 @@ WRITER_PROMPT = (
     '- "corrected": the record says it differently. Write the sentence again with what '
     "the record says, and copy the row that shows the new statement. Add nothing else.\n"
     '- "cut": one part is not carried and the rest is. Write the sentence without that '
-    "part and change no other word.\n"
+    "part, change no other word, and copy the row that shows what is left.\n"
     '- "withdrawn": nothing in the record carries any part of it.\n'
+    'What you write for "corrected" or "cut" has to be true by itself, as its row shows '
+    "it: keep who says it, under what condition, and what is denied.\n"
     "\n"
     "Do not withdraw or cut what the record carries: a true finding must not be lost. Do "
     'not keep what it does not carry. "row" is copied character by character from one '
-    'entry, at most 200 characters, and "entry" is the id of that entry; "other_row" and '
-    '"corrected" need both.\n'
+    'entry, at most 200 characters, and "entry" is the id of that entry; "other_row", '
+    '"corrected" and "cut" need both.\n'
     "\n"
     "Answer with JSON only, one object for each unit, every unit once:\n"
     '{"answers":[{"id":"u001","decision":"cut","text":"the whole new sentence, empty for '
-    'other_row, stands and withdrawn","entry":"","row":"","why":"at most 15 words"}]}'
+    'other_row, stands and withdrawn","entry":"ev_0000","row":"...","why":"at most 15 '
+    'words"}]}'
 )
 
 # The characters of one request, its instructions included: about 62,000 tokens of a record as
@@ -399,9 +403,9 @@ class Held:
 # What the writer is told with the last request about a statement of the file it gave no
 # evidence for, where that can be written anew and where it is printed in its writer's words.
 LAST_REQUEST = (
-    "this is the last time it is asked: name the row that shows it, correct it, cut the part "
-    "that has no row, or withdraw it; without one of these that holds, the sentence is left "
-    "out of the report"
+    "this is the last time it is asked: name the row that shows it, correct it or cut it with "
+    "the row that shows the new sentence, or withdraw it; without a row that stands, the whole "
+    "sentence is left out of the report"
 )
 LAST_REQUEST_WHOLE = (
     "this is the last time it is asked: name the row that shows it, or withdraw it; without a "
@@ -481,6 +485,8 @@ _BLOCKS = (
     re.compile(r"[ \t]*\[[^\[\]]{1,1000}\]:"),
 )
 _MARKUP = re.compile(r"```|~~~|<!--|</?[a-z][^<>]{0,200}>|\||\]\(", re.IGNORECASE)
+# What stands around a word and is no part of it.
+_MARKS = ".,;:!?()[]{}<>\"'“”‘’*`—–"
 # An empty list or value, or a "no" of the tool's own, in a row.
 _NOTHING_HELD = re.compile(
     r"[:=]\s*\W{0,2}(?:\[\s*\]|\{\s*\}|(?:null|none|false|no|0)(?![\w.])|(?:\\?[\"']){2}(?=\W|$))"
@@ -498,6 +504,8 @@ class Rules:
     items: Any = None
     # The further check of a place's text (an ATT&CK procedure's), by the place.
     checks: dict[str, Callable[[str], list[Violation]]] = field(default_factory=dict)
+    # The words the judge's decision is told by (``statement_nature.judged_words``).
+    judged: frozenset[str] = frozenset()
 
     def holder(self, entry: str) -> str:
         """The entry that holds ``entry``'s answer: itself, or the first of its repeats."""
@@ -574,7 +582,7 @@ class Rules:
         if said == WITHDRAWN:
             return Held(said, why=why)
         if said == STANDS:
-            if stands_by_nature(unit.sentence):
+            if stands_by_nature(unit.sentence, self.judged):
                 return Held(said, why=why)
             return Held(
                 said,
@@ -595,8 +603,9 @@ class Rules:
                 "write a plain sentence",
             )
         if said == CUT:
-            void = cut_wrongly(unit.sentence, text) or self._refused(unit, text, "")
-            return Held(said, text=text, why=why, void=void)
+            entry, void = self._left_of_it(unit.sentence, plain(text), answer, record)
+            void = void or self._refused(unit, text, entry)
+            return Held(said, entry, words=row, text=text, why=why, void=void)
         stated = plain(text) if said == CORRECTED else unit.sentence
         entry, void = self._shown_by(said, stated, answer, record)
         if void:
@@ -606,6 +615,23 @@ class Rules:
             return Held(said, entry, words=row, why=why, citable=citable)
         void = self._not_shown(unit, text, entry, record) or self._refused(unit, text, entry)
         return Held(said, entry, words=row, text=text, why=why, void=void)
+
+    def _left_of_it(
+        self, old: str, left: str, answer: Mapping[str, Any], record: Together
+    ) -> tuple[str, str]:
+        """The entry that shows what a cut leaves of a sentence, or why the cut is void. A rest
+        that has no row by its nature may stand without one."""
+        if void := _cut_wrongly(old, left):
+            return "", void
+        row = str(answer.get("row") or "")
+        entry, void = self._shown_by(CUT, left, answer, record)
+        if not void:
+            return (entry if self._citable(left, row, entry, record) else ""), ""
+        if stands_by_nature(left, self.judged):
+            return "", ""
+        if not row.strip():
+            return "", "name the row that shows what is left of the sentence"
+        return "", f"{void}, or choose another decision"
 
     def _not_shown(self, unit: Unit, text: str, entry: str, record: Together) -> str:
         """Why ``entry`` does not carry a sentence written anew: the values new in it."""
@@ -636,17 +662,10 @@ class Rules:
             return f"the new text cites {', '.join(unknown[:3])}, which this run did not issue"
         if one.text.lstrip().startswith("|") and written.count("|") != one.text.count("|"):
             return "the sentence is a table row: keep its cells"
-        found = self._new_finding(one, written)
-        return f"a check of the section's text refuses it: {found.message}" if found else ""
-
-    def _new_finding(self, one: Statement, written: str) -> Violation | None:
         found = self.findings(one.place, written)
         before = {finding.code for finding in self.findings(one.place, one.text)} if found else ()
-        return next((finding for finding in found if finding.code not in before), None)
-
-    def allows(self, one: Statement, written: str) -> bool:
-        """Whether the checks of a section's text find nothing new in what is written for one."""
-        return self._new_finding(one, written) is None
+        found = [finding for finding in found if finding.code not in before]
+        return f"a check of the section's text refuses it: {found[0].message}" if found else ""
 
     def _issued(self, entry: str) -> bool:
         return entry in self.entries.entries or entry in self.entries.texts
@@ -664,6 +683,21 @@ def _stand_in(words: str, sentence: str) -> bool:
         return False
     said = _letters(sentence)
     return all(_letters(part) in said for part in re.split(r"\.\.\.|…", words))
+
+
+def _cut_wrongly(old: str, new: str) -> str:
+    """Why ``new`` is not ``old`` with words taken out, "" where it is: its words are those of the
+    first in their order, each whole between its spaces, and a denial is still one."""
+    was, now = (
+        [word for said in text.lower().split() if (word := said.strip(_MARKS))]
+        for text in (old, new)
+    )
+    left = iter(was)
+    if not now or now == was or not all(word in left for word in now):
+        return "a cut takes words out and changes none; to say it differently, correct the sentence"
+    if carries_negation(old) and not carries_negation(new):
+        return "the cut takes out what the sentence denies; keep that, or correct the sentence"
+    return ""
 
 
 def _marks_a_block(new: str, old: str) -> bool:

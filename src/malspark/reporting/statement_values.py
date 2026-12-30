@@ -1,4 +1,4 @@
-"""The values a sentence states, held whole: against an entry, and against the sentence it was.
+"""The values a sentence states, each held whole against an entry.
 
 A sentence written anew states no value its entry does not hold (:func:`not_held`). A value is a
 number, in digits or in words, a quoted text, a host, a path, a name (``checkable_values``). It is
@@ -81,8 +81,6 @@ _LOOSE: dict[str, tuple[int, int | None]] = {
 }
 _HALVES = {"half": (Decimal("0.5"), Decimal(50)), "halves": (Decimal("0.5"), Decimal(50))}
 _LOOSELY = "|".join([*_LOOSE, *_HALVES])
-# An amount as a sentence writes it, in digits or in words.
-AMOUNT = rf"(?:{_DIGITS}(?:{_GAP}(?:{_SCALE})\b)?|\b(?:{_COUNTED}|{_ORDINAL}|{_LOOSELY})\b)"
 # A number by itself, its sign before it: no part of a name, an address or a version, but with a
 # unit or a word joined to it ("10KB", "64-bit", "seventeen-byte", "2nd").
 _NUMBER = re.compile(
