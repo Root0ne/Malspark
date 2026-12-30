@@ -18,6 +18,13 @@ options), the entries it cites and the texts it quotes. No tool, format or word 
    the section** share one pool of rows. An answer the claims name goes in whole, up to
    :data:`NAMED_SHARE` of what is left; then, each time, the row that adds most for its
    length, a value a claim states counting more.
+   A running text (a usage text, a note, a script, one listing) is one row: whole, or its
+   place says how long it is, what it begins with and which entry holds it. Those that the
+   section's claims speak of go in before any other row, and one there is no room for is
+   told in :attr:`Selection.own_left`. A row is parted nowhere but between two things: an
+   option stays with what it does, a constant with the condition that sets it, and a row taken
+   out of a list says what the list is of. Where the run has more than one detonation, each
+   row of a sandbox entry says which one recorded it.
 3. **The openings of the run's other claims** take what is left, one line each.
 
 Everything left out is named where it stood: an entry with how many of its rows are shown, a
@@ -92,6 +99,7 @@ TEXTS_WEIGHED = 400
 # request are named so, and what they may take together.
 TEXT_BEGINS_CHARS = 60
 TEXTS_NAMED = 40
+TEXTS_NAMED_LEAST = 3
 TEXTS_NAMED_SHARE = 0.03
 # The entries of one detonation named in the line under the section's claims.
 CITED_NAMED = 40
@@ -138,7 +146,6 @@ _QUOTED_RE = re.compile(r"`([^`\n]{4,160})`|\"((?:[^\"\\\n]|\\.){4,160})\"")
 _SHORT_QUOTED_RE = re.compile(r'"([^"\n\\]{3,60})\\*"|`([^`\n]{3,60})`')
 _ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]{4,16}\b")
 _SENTENCE_RE = re.compile(r"(?<=[.;]) (?=[A-Z`\"'(\\])")
-_BREAKS_RE = re.compile(r"(?<=[;,])(?= |[\"{\[])")
 # An escape of a line break or a tab, and a written-out character: no letters of a text.
 _ESCAPES_RE = re.compile(r"(?<!\\)\\+[nrt](?![a-z]{3})|\\x5[cf]")
 _RUN_BEGINS_RE = re.compile(r"(?:\A|[\s(,=\[{:])\\*(?:\"[^\"]{40,}|'[^']{40,})\Z")
@@ -1374,7 +1381,8 @@ class _Shown:
         for text in pool.texts:
             self.texts[text.unit][text.place] = text
         # The places that say what is left out there: those the claims speak of most.
-        most = min(TEXTS_NAMED, max(1, int(room * TEXTS_NAMED_SHARE / (3 * TEXT_BEGINS_CHARS))))
+        most = int(room * TEXTS_NAMED_SHARE / (3 * TEXT_BEGINS_CHARS))
+        most = min(TEXTS_NAMED, max(TEXTS_NAMED_LEAST, most))
         ranked = sorted(pool.texts, key=lambda text: (-text.claims, -text.chars))
         self.says = {(text.unit, text.place) for text in ranked[:most]}
         self.whole = Counter(pool.stand)

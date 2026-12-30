@@ -1303,7 +1303,7 @@ SELECTED_NO_READS_NOTE = (
 # What the marks of the detonations say, where a run has more than one.
 SELECTED_DETONATIONS_NOTE = (
     " (d1), (d2) before a row name the detonation of the sample it was recorded in, d1 the job's "
-    "own: a process, a value or an absence of one is never told of another."
+    "own: never write under one what another recorded, or did not."
 )
 # What a section is told of a running text its claims speak of that found no room, and how many
 # of them the line names.
@@ -1358,6 +1358,9 @@ def sandbox_detonations(report: MalwareReport) -> dict[str, str]:
     Empty for a run of one detonation, which has none to tell apart.
     """
     from malspark.analysis.detonation_reads import own_detonation_read
+    from malspark.core.platform_sources import PACK_SOURCE
+    from malspark.reporting.limitation_inventory import CAPTURE_KIND
+    from malspark.reporting.tool_kinds import is_kind
 
     out: dict[str, str] = {}
     later = False
@@ -1366,7 +1369,8 @@ def sandbox_detonations(report: MalwareReport) -> dict[str, str]:
             names = [mark.detonation for mark in row.observed_in]
             out[row.id] = names[0]
             later = later or names[0] != FIRST_DETONATION
-        elif own_detonation_read(row):
+        # The pack is read before any further detonation, so its capture is the job's own.
+        elif own_detonation_read(row) or (row.source == PACK_SOURCE and is_kind(row, CAPTURE_KIND)):
             out[row.id] = FIRST_DETONATION
     return out if later else {}
 

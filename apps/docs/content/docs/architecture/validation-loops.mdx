@@ -418,16 +418,28 @@ Two producers use it:
     a later detonation reported after it, what the ledger holds of what it denies.
   - The tool answers, the code of the functions and the facts read before the analysis
     share one pool of rows. A row is a line, a few short lines together or a piece of a
-    long line that ends where a value does. Short answers a claim names are shown whole
+    long line that ends where a value does. An option and what it does, a short block of
+    code and the condition it stands under, and a value of up to 640 characters stay in
+    one row, and a row taken out of a list says what the list is of. Short answers a claim
+    names are shown whole
     within three tenths of the room; then the row that states most new values for its
     length is taken next, a value a claim states or quotes counting more. A heading says
     how many rows of its answer are shown, `(12 of 80 rows)`, and `[…]` marks each place
     where some are left out.
+  - A running text of 320 characters or more, such as a usage text, a note, a script or one
+    listing in a value, is one row: it is whole or not there. The ones the section's claims
+    speak of go in before any other row. Where one is not shown, its place says how long it
+    is, what it begins with and which `read_evidence` call opens it, and one line at the
+    head of the request names the ones the section's own claims speak of. The code of a
+    function is shown by its rows, and so is a run of texts with nothing between them.
+  - In a run with more than one detonation, each row of a sandbox entry names the one that
+    recorded it (`d1` is the job's own, `d2` the next), and one line under the claims names
+    the detonation of each sandbox entry they cite.
   - The openings of the run's other claims take what is left, marked in the same way.
 
   With `core.reporting.sections_aim_at_price_step` on, the same selection is made for a
   section whose request passes the prompt length its model bills every token higher above
-  (`over_prompt_tokens` in the price table), at 95 % of that length and at the characters a
+  (`over_prompt_tokens` in the price table), at 88 % of that length and at the characters a
   token the run's requests held as measured. It is off by default. A model without such a
   step, or without a price, is asked as before.
 
