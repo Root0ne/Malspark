@@ -172,7 +172,7 @@ class TestAPublishedUserAgent:
         at = rule.body.splitlines().index(agent)
         assert rule.body.splitlines()[at - 2 : at] == [
             f"# {AGENT}: published because the code passes it to InternetOpenW as argument 1",
-            "# With no event read from a run.",
+            "# With no matching sandbox event read.",
         ]
 
     def test_the_other_rules_keep_their_sids(self) -> None:

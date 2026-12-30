@@ -39,7 +39,7 @@ import time
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any, NamedTuple
@@ -3269,7 +3269,7 @@ def _observed_named(observed: list[str]) -> str:
     """The clause a Sigma draft's description names its later-detonation values in, or ``""``."""
     if not observed:
         return ""
-    return ". Selected values read from a later detonation and not from the first: " + "; ".join(
+    return ". Selected values cited from a later detonation and not from the first: " + "; ".join(
         observed
     )
 
@@ -3419,6 +3419,7 @@ _LOCAL_SIDS = range(1_000_000, 2_000_000)
 # over all the addresses.
 _MOST_SURICATA_SIDS = 3 * _MAX_SURICATA_RULES + 1
 _SURICATA_MAX_BODY_BYTES = 16_000
+_SID_RE = re.compile(r"^alert .*\bsid:(\d+);")
 
 
 def _build_suricata(report: MalwareReport) -> DetectionRule | None:
@@ -3502,6 +3503,8 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     header = len(lines)
     # What each rule written matches rests on, one entry a value.
     drafted: list[Basis] = []
+    # The comment on a value no event was read of, and the SIDs of the rules it stands above.
+    marked: dict[str, list[int]] = {}
 
     def _says(kind: str, value: str) -> list[str]:
         """The comments above a rule for a value: why it is published, and that no event of it
@@ -3512,6 +3515,7 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         if basis != "event" and (events.ran or basis != "text"):
             words = WITHOUT_EVENT[basis]
             said.append(_comment(f"{words[0].upper()}{words[1:]}."))
+            marked.setdefault(said[-1], []).append(sid)
         return said
 
     sid = _first_sid(sha256)
@@ -3589,6 +3593,12 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
 
     capped = sum(max(0, len(rows) - _MAX_SURICATA_RULES) for _what, rows in counted)
     body = _suricata_body_within(lines, header=header, capped=capped)
+    if marked and len("\n".join(lines).encode("utf-8")) > _SURICATA_MAX_BODY_BYTES:
+        # A mark never takes the room of a rule: each is said once, above every rule.
+        lines = [line for line in lines if line not in marked]
+        rows_kept = _suricata_body_within(lines, header=header, capped=capped).split("\n")
+        rows_kept[header:header] = _marks_said_once(marked, rows_kept)
+        body = "\n".join(rows_kept)
     if not any(line.startswith("alert") for line in body.splitlines()):
         tried = sum(min(len(rows), _MAX_SURICATA_RULES) for _what, rows in counted)
         why_none = _suricata_nothing_left(
@@ -3719,6 +3729,23 @@ def _suricata_nothing_left(
     if capped:
         why += f"; {capped} more {'was' if capped == 1 else 'were'} not tried, past the draft's cap"
     return why
+
+
+def _marks_said_once(marked: Mapping[str, list[int]], lines: list[str]) -> list[str]:
+    """A comment for each mark of ``marked``, with the SIDs of the rules in ``lines`` it is on."""
+    written = {int(sid) for line in lines for sid in _SID_RE.findall(line)}
+    said: list[str] = []
+    for mark, sids in marked.items():
+        spans: list[list[int]] = []
+        for sid in sorted(written.intersection(sids)):
+            if spans and spans[-1][1] == sid - 1:
+                spans[-1][1] = sid
+            else:
+                spans.append([sid, sid])
+        if spans:
+            which = ", ".join(str(a) if a == b else f"{a}-{b}" for a, b in spans)
+            said.append(f"{mark.rstrip('.')}, for a value of each of these rules: SID {which}.")
+    return said
 
 
 def _suricata_body_within(lines: list[str], header: int = 0, capped: int = 0) -> str:

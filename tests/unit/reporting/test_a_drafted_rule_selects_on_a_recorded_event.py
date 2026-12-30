@@ -689,6 +689,33 @@ class TestTraffic:
         assert f'http.host; content:"{HIDDEN}.onion"' in body
         assert "no sensor reads" not in body
 
+    @pytest.mark.parametrize("longer", ["", "abcdefgh"])
+    @pytest.mark.parametrize("seen_by", ["nothing", "a tool", "another"])
+    def test_no_mark_takes_the_room_of_a_rule(self, longer: str, seen_by: str) -> None:
+        rows = [
+            _row(kind, value, ref=RUN if seen_by == "a tool" else CODE)
+            for n in range(12)
+            for kind, value in (
+                ("domain", f"c{n}{longer}.vendor7731.example"),
+                ("ip", f"203.0.113.{n + 1}"),
+                ("url", f"http://u{n}{longer}.vendor7731.example/p{n}"),
+                ("user_agent", f"Agent7731/{n}.0"),
+            )
+        ]
+        others = [
+            NetworkDomain(fqdn=row.value, source="sandbox", sample_process_tree=False)
+            for row in rows
+            if row.kind == "domain" and seen_by == "another"
+        ]
+        body = self._body(_report(*rows, network=NetworkIOCs(domains=others)))
+
+        sids = [int(sid) for sid in re.findall(r"^alert .*sid:(\d+);", body, re.M)]
+        assert len(sids) == 37 and "cut at the draft's size" not in body
+        words = {"nothing": NO_EVENT_READ, "a tool": NAMED_ONLY, "another": ANOTHER_S_TRAFFIC}
+        (mark,) = [line for line in body.splitlines() if words[seen_by][1:] in line]
+        last = sids[11] if seen_by == "another" else sids[-1]
+        assert mark.endswith(f", for a value of each of these rules: SID {sids[0]}-{last}.")
+
     def test_without_a_run_the_draft_says_so_once(self) -> None:
         report = _report(
             _row("domain", "c2.example7731.net"), _row("domain", "d2.example7731.net"), ran=False

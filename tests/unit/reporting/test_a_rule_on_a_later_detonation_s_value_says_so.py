@@ -132,7 +132,8 @@ class TestSigma:
         parsed = [yaml.safe_load(rule.body) for rule in sigma]
         described = [doc["description"] for doc in parsed if "observed in" in doc["description"]]
         assert len(described) == 1
-        assert f"{PATH_LATER}: {MARK}. " in described[0]
+        words = "Selected values cited from a later detonation and not from the first: "
+        assert f". {words}{PATH_LATER}: {MARK}. " in described[0]
 
     def test_the_detection_is_untouched(self) -> None:
         def _docs(report: MalwareReport) -> list[dict[str, Any]]:
