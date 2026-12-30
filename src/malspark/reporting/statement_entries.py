@@ -226,10 +226,16 @@ class Grounds:
         low = text.lower()
         named = {word for word in re.findall(r"\bd\d{1,3}\b", low) if word in self._later}
         for match in _NTH_DETONATION.finditer(low):
-            nth = _NTH.index(match.group(1)) + 1 if match.group(1) else 1
-            named.add(f"d{nth}" if nth > 1 else "")
+            for word in _NTH_WORD.findall(match.group(1) or _NTH[0]):
+                nth = _NTH.index(word) + 1
+                named.add(f"d{nth}" if nth > 1 else "")
         return named
 
 
 _NTH = ("first", "second", "third", "fourth", "fifth")
-_NTH_DETONATION = re.compile(rf"\b(?:({'|'.join(_NTH)})|job's\s+own)\s+detonation\b")
+_NTH_WORD = re.compile(rf"\b(?:{'|'.join(_NTH)})\b")
+# "The first and the second detonation" names two, and no more than there are words for.
+_NTH_DETONATION = re.compile(
+    rf"\b(?:((?:{'|'.join(_NTH)})(?:(?:\s*,|\s+(?:and|or|nor|to))(?:\s+(?:and|or|in))?"
+    rf"(?:\s+the)?\s+(?:{'|'.join(_NTH)})){{0,{len(_NTH) - 1}}}+)|job's\s+own)\s+detonations?\b"
+)

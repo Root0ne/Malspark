@@ -292,6 +292,8 @@ def test_an_entry_of_the_detonation_named_or_of_none_is_evidence() -> None:
     for body, entry in (
         ("It stops the spooler in the second detonation.", _of_a_detonation("d2")),
         ("It stops the spooler in detonation 2.", _of_a_detonation("d2")),
+        ("It stops the spooler in the first and the second detonation.", _of_a_detonation()),
+        ("It stops the spooler in the first and second detonations.", _of_a_detonation("d2")),
         ("It stops the spooler in the first detonation.", _of_a_detonation()),
         ("It stops the spooler.", _of_a_detonation("d2")),
         ("It stops the spooler in the second detonation.", _entry(5, {"stopped": "the spooler"})),
