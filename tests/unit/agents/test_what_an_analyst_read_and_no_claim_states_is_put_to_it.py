@@ -39,7 +39,7 @@ from malspark.agents.open_looks import (
     reads_sandbox,
     telling,
 )
-from malspark.agents.open_looks_turn import declined_in, lost_values, quoted_claim
+from malspark.agents.open_looks_turn import declined_in, lost_values, quoted_claim, said_of
 from malspark.core.config import ValidationConfig, get_settings
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -863,6 +863,19 @@ class TestWhatAnAnswerSays:
         assert len(analyst.sent) == 1 and analyst.outcomes() == {"A": "open", "B": "open"}
         rows = analyst.record["questions"][0]["items"]
         assert [row["said"] for row in rows] == ["only its help text", "It frightens."]
+
+    @pytest.mark.parametrize("head", ["CLAIM 3: It works so:", "**CLAIM 3.** It works so:"])
+    @pytest.mark.parametrize("end", ["---\n", "\n"])
+    def test_a_claim_s_own_lettered_lines_say_nothing_of_the_items(
+        self, head: str, end: str
+    ) -> None:
+        steps = "a) reads options\nb) writes a note\n"
+        claim = f"{head}\n{steps}CONFIDENCE: 0.8\nEVIDENCE:\na) [ev_0003]\n"
+
+        assert said_of(claim, ["A", "B"]) == {}
+        assert said_of(f"{claim}{end}B: only a banner\n", ["A", "B"]) == {"B": "only a banner"}
+        assert said_of(f"A: help text\n{claim}", ["A", "B"]) == {"A": "help text"}
+        assert said_of(f"{claim}{end}{claim}", ["A", "B"]) == {}
 
     def test_a_function_named_after_the_first_twelve_closes_too(self) -> None:
         many = [BASE + 0x10000 + 0x100 * n for n in range(20)]

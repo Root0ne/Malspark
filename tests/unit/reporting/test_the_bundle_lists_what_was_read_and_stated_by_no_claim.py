@@ -122,5 +122,5 @@ def test_a_turn_that_put_no_list_and_what_was_said_without_a_claim_are_told() ->
         for p in render_products(_report(record)).bundle_markdown.split("\n## ")
         if LOOKS_TITLE in p
     ]
-    assert "Asked 1 time(s)" in part and "Not put at its last turn: no tools." in part
+    assert "Asked 1 time(s)" in part and "Not put at a turn it was due: no tools." in part
     assert ": open, said of it without a claim: only its help text" in part

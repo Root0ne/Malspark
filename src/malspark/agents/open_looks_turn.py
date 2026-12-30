@@ -33,7 +33,12 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.agents.callees_question import UNREAD_CALLEES_CODE
-from malspark.agents.claim_headings import LINE_PREFIX, begins_a_claim
+from malspark.agents.claim_headings import (
+    BEGUN_HEAD_RE,
+    CLAIM_HEAD_RE,
+    LINE_PREFIX,
+    begins_a_claim,
+)
 from malspark.agents.open_looks import (
     ASKED_AT_MOST,
     DROPPED_SHOWN,
@@ -106,6 +111,7 @@ _LETTERED_LINE = re.compile(
     + _PLACE
     + r"[ \t*_`]{0,4}[.:)\]|–—-][ \t.:)\]*_`|–—-]{0,6}(?P<said>\S.*)$"
 )
+_EVIDENCE_LINE = re.compile(r"^" + LINE_PREFIX + r"EVIDENCE\b")
 _LETTERED_CLAIM = re.compile(
     r"^" + LINE_PREFIX + _ID + _PLACE + r"[.:)][ \t*_]*(?=[ \t>*_#]*CLAIM\b)", re.MULTILINE
 )
@@ -277,10 +283,24 @@ def declined_in(text: str, items: Iterable[str]) -> tuple[str, dict[str, str]]:
 
 
 def said_of(text: str, items: Iterable[str]) -> dict[str, str]:
-    """What ``text``, the declining lines taken out, says beside the letter of each of ``items``."""
+    """What ``text``, the declining lines taken out, says beside the letter of each of ``items``.
+
+    A claim's own lines are left out, since a claim may letter its steps. It ends
+    at ``---`` or at the first empty line below its EVIDENCE; where neither comes,
+    nothing after its heading is read.
+    """
     known = {_numbered(item): item for item in items}
     out: dict[str, str] = {}
+    in_claim = cited = False
     for line in text.splitlines():
+        if CLAIM_HEAD_RE.match(line) or BEGUN_HEAD_RE.match(line):
+            in_claim, cited = True, False
+        elif in_claim:
+            bare = line.strip()
+            cited = cited or _EVIDENCE_LINE.match(line) is not None
+            in_claim = not (cited and not bare or bare.startswith("---"))
+        if in_claim:
+            continue
         found = _LETTERED_LINE.match(line)
         item = known.get(_numbered(found.group("item"))) if found is not None else None
         if found is not None and item is not None:

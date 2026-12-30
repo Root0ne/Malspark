@@ -197,7 +197,7 @@ def _looks_section(records: Mapping[str, Mapping[str, Any]]) -> str:
                 )
             )
         if record.get("not_run"):
-            lines.append(_item(f"Not put at its last turn: {_inline_safe(record['not_run'])}."))
+            lines.append(_item(f"Not put at a turn it was due: {_inline_safe(record['not_run'])}."))
         if left := _count_of(record, "not_put"):
             lines.append(_item(f"{left} item(s) open at its last turn were not put to it."))
         lines.extend(
