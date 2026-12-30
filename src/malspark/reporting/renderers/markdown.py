@@ -986,18 +986,14 @@ class MarkdownRenderer:
                 note = " _(unresolved: report.flow_voice; no sandbox observation in this run)_"
             else:
                 note = ""
-            lines.append(
-                _prose_step(
-                    index,
-                    # A step whose only sentence the agreement question left out reads
-                    # "-", as the analyst report prints it (T-600).
-                    _cited(
-                        f"{ctx.line(step.action) or '-'} ({mark})", step.evidence_refs, step.action
-                    )
-                    + ctx.cited_row_mark(step)
-                    + note,
-                )
-            )
+            # A step whose only sentence the agreement question left out reads
+            # "-", as the analyst report prints it (T-600).
+            action = ctx.line(step.action) or "-"
+            if whole := entries_of_the_step(step.action, step.evidence_refs):
+                said = f"{action} ({mark}; {WHOLE_STEP}: {_cite(whole)})"
+            else:
+                said = _cited(f"{action} ({mark})", step.evidence_refs, step.action)
+            lines.append(_prose_step(index, said + ctx.cited_row_mark(step) + note))
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
@@ -7300,6 +7296,31 @@ def _cited(text: str, ids: Iterable[str], written: str) -> str:
     if cited and not rest:
         return text
     return f"{text} {_cite(rest)}"
+
+
+# What stands before the entries of a step of several sentences, in its mark.
+WHOLE_STEP = "entries for the whole step"
+# A citation written after the stop of the sentence it belongs to.
+_CITED_AFTER_THE_STOP = re.compile(r"([.!?])\s*((?:\[ev_\d+(?:,\s*ev_\d+)*\])+)")
+
+
+def entries_of_the_step(action: str, ids: Iterable[Any]) -> list[str]:
+    """The entries of a step to print as the whole step's, or ``[]``.
+
+    Printed after a step of several sentences, they read as the last sentence's
+    alone. They are named as the whole step's where a sentence of it cites nothing,
+    or where an entry of the step stands in no sentence. A step of one sentence and
+    one whose sentences cite every entry between them, each its own, need no word."""
+    from malspark.reporting.composer_pro import sentences
+
+    named = list(dict.fromkeys(_one_line(i).strip() for i in ids if str(i).strip()))
+    parts = sentences(_CITED_AFTER_THE_STOP.sub(r" \2\1", _one_line(action)))
+    if not named or len(parts) < 2:
+        return []
+    cited = [_EV_RE.findall(part) for part in parts]
+    if all(cited) and not set(named).difference(*cited):
+        return []
+    return named
 
 
 def _ids_in(texts: Iterable[str]) -> list[str]:

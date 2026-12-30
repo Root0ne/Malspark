@@ -186,8 +186,10 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # local8 re-pinned when the mark on an address the run did not publish came to name the indicator
 # table, where the reason stands in full, and no longer repeated it: that mark is the only change;
 # the STIX did not change.
+# run7 re-pinned when the mark of an execution step of several sentences came to name the step's
+# entries as the whole step's: those step lines are the only change; the STIX did not change.
 STORED_RENDERS = {
-    "run7": ("374cf40a12ad7118", "e7f21e6780fad443", "b15eda451166721a"),
+    "run7": ("3e48311ca6b0409e", "48e746c583cd09e7", "b15eda451166721a"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be", "da124711a6423447"),
     "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47", "c98bd74e8825a72a"),
     "local8": ("38dddb879a1b17c9", "0b4b0c45199bcb71", "5ef0ca19f5e5ec42"),

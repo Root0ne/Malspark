@@ -177,7 +177,9 @@ STORED_EXPORTS = {
 # be called a capability without the words "not observed", and such a citation to be described so:
 # those words, in the technique table and in the STIX
 # support notes, are the only change.
-HAIKU4_RENDERS = ("660b62feea4bdb12", "814b962db06f574d", "254b4a9a786b7d4f")
+# Re-pinned when the mark of an execution step of several sentences came to name the step's
+# entries as the whole step's; the STIX did not change.
+HAIKU4_RENDERS = ("bd9088e5126e11af", "1450b7a8c6612396", "254b4a9a786b7d4f")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

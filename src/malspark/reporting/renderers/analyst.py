@@ -91,6 +91,7 @@ from malspark.reporting.renderers.markdown import (
     STATE_UNKNOWN,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
+    WHOLE_STEP,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -134,6 +135,7 @@ from malspark.reporting.renderers.markdown import (
     confidence_word,
     dropped_by,
     dropped_size_cell,
+    entries_of_the_step,
     heading_under,
     in_the_first,
     is_carve_note,
@@ -2439,7 +2441,11 @@ class _Analyst:
                 lines.extend([*diagram, ""])
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
             mark = "observed" if self._step_observed(step) else "assessed"
-            said = f"{self._line(step.action, step.evidence_refs)} _({mark})_"
+            whole = entries_of_the_step(step.action, step.evidence_refs)
+            said = self._line(step.action, () if whole else step.evidence_refs)
+            if whole and said != "-":
+                mark = f"{mark}; {WHOLE_STEP}: {self.notes.marker(whole)}"
+            said = f"{said} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
 
