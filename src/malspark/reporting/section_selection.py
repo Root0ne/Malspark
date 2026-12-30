@@ -190,9 +190,12 @@ _JOINS_RE = re.compile(r"[a-z0-9)\]][A-Z][a-z]|[)\]][a-z]")
 _SCRIPT_MARKS_RE = re.compile(r"[;{}|$]")
 _SPACES_RE = re.compile(r"\s+|(?:(?<!\\)\\++[nrt])+")
 _CODE_END_RE = re.compile(r"[;{}]\s*(?://.*)?\Z")
-_WORDS_RE = re.compile(r"[A-Za-z]{2,}[,.:;]?(?: +[A-Za-z(\"']{2,}[,.:;)\"']*){3}")
+_WORDS_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]{2,}+[,.:;]?(?: ++[A-Za-z(\"']{2,}+[,.:;)\"']*+){3}")
 # A value of a table's row, whatever it is.
 _CELL_RE = re.compile(r"[\w.$@%+-]+")
+# What parts the columns of a row or numbers it, and a setting, which is none.
+_COLUMNS_RE = re.compile(r"[|\t]|\S {2,}\S|\A\W*+(?:0x)?(?=[A-Fa-f]*+\d)[\dA-Fa-f]{4,}+\b")
+_SETTING_RE = re.compile(r"\s*+[\w.-]++\s*+=")
 # A line that opens a block and says of itself nothing: what it belongs to stands before it.
 _BARE_OPENER_RE = re.compile(r"\W*[A-Za-z]+\W*[{(\[]\Z")
 # An option alone on its line: what it does stands on the next.
@@ -533,8 +536,16 @@ def reads_as_text(value: str) -> bool:
 
 
 def _is_table(lines: Sequence[str]) -> bool:
-    """Whether most of ``lines`` are rows of a few shapes and few are written in words."""
+    """Whether most of ``lines`` are rows of columns, of a few shapes, and few are written in
+    words. The lines of a configuration or a script are of a few shapes too, and are no rows."""
     if sum(bool(_WORDS_RE.search(line)) for line in lines) >= len(lines) * 0.5:
+        return False
+    rows = (
+        (line.count(",") > 1 or line.count(";") > 1 or _COLUMNS_RE.search(line))
+        and not _SETTING_RE.match(line)
+        for line in lines
+    )
+    if sum(map(bool, rows)) <= len(lines) * 0.5:
         return False
     return len({_CELL_RE.sub("w", line) for line in lines}) <= len(lines) * 0.25
 
@@ -1477,6 +1488,9 @@ class _Shown:
 
     def _drop(self, row: _Row) -> None:
         unit = self.rows[row.key]
+        if not row.place and row.kind != "answer" and len(unit) > 1:
+            # It names the line the others stand in, and goes with the last of them.
+            return
         if unit.pop(row.place, None) is None:
             return
         if text := self.texts.get(row.key, {}).get(row.place):
@@ -1580,14 +1594,16 @@ def _filled(pack: str) -> list[str]:
 
 def _as_held(rows: Mapping[int, _Row], mark: str) -> str:
     """The rows of a pack's line as its entry says them, and no word of the selection's: neither
-    the name of a text left out nor a list's head, a detonation or a quote. A character no
-    reader writes parts two rows that do not follow each other, so nothing stands across them."""
+    the name of a text left out nor a detonation or a quote. The head of its list, which are the
+    entry's words, is a part of its own. A character no reader writes parts two rows that do not
+    follow each other, so nothing stands across them."""
     said, last = [], -1
     for place in sorted(rows):
         text = rows[place].text.replace("\n", " ")
         if mark and not place:
             text = text.replace(f"] ({mark}) ", "] ", 1)
-        said.append(text if place == last + 1 else f"\0{text}")
+        head = f"\0{rows[place].head}" if rows[place].head else ""
+        said.append(text if place == last + 1 else f"{head}\0{text}")
         last = place
     return "".join(said).strip()
 

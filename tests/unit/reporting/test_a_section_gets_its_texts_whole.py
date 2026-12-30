@@ -23,6 +23,7 @@ from malspark.reporting.composer import (
     selected_request,
 )
 from malspark.reporting.section_selection import (
+    CODE_CHARS,
     LEFT_OUT,
     LONG_FACT_CHARS,
     TOGETHER_CHARS,
@@ -35,7 +36,7 @@ from malspark.reporting.section_selection import (
 )
 from malspark.reporting.verdict_grounds import Shown
 from malspark.schemas.evidence import LedgerEntry
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales, assert_under
 
 OPTIONS = [(f"--mode{n}", f"works in the way number {n} of the tool") for n in range(16)]
 USAGE = "Usage: tool [options]\n" + "\n".join(f"  {o:12} {said}" for o, said in OPTIONS)
@@ -200,6 +201,20 @@ class TestARunningText:
     def test_a_long_table_is_read_by_its_rows(self, row: str) -> None:
         table = "\n".join(row.format(n=n) for n in range(100, 300))
         assert not reads_as_text(str(quoted_value(table)))
+
+    @pytest.mark.parametrize(
+        "line",
+        [
+            "setting.name_{n} = value-{n}",
+            "Setting{n}   =   {n}",
+            "stop /f /im program_{n}.exe",
+            "del %TEMP%\\part_{n}.tmp",
+        ],
+    )
+    def test_the_lines_of_a_configuration_or_a_script_are_no_table(self, line: str) -> None:
+        text = "\n".join(line.format(n=n) for n in range(1_000, 1_250))
+        assert CODE_CHARS < len(text) < LONG_FACT_CHARS
+        assert reads_as_text(str(quoted_value(text)))
 
     def test_what_reads_as_one(self) -> None:
         for text in (USAGE, NOTE, SCRIPT):
@@ -436,6 +451,16 @@ class TestWhatTheSelectionAddsIsNoEntrys:
         parts = line.split("\0")
         assert len(parts) > 1 and all(one.strip() in whole for one in parts)
 
+    def test_the_head_of_a_list_is_the_entry_s_own(self) -> None:
+        lists = [f"indicators of {w} (90 of 90 listed): {_indicators(w)}" for w in ("go", "stop")]
+        facts = f"[ev_0003] {'; '.join(lists)}"
+        asked = "It names `stop_60.exe`."
+        shown = select(Material(pack=facts, asked=asked), 1_200)
+        assert "stop_60.exe" in shown.pack and shown.pack_held.count("\0") > 1
+        parts = [one.strip() for one in shown.pack_held.split("\0") if one.strip()]
+        assert all(one in facts for one in parts)
+        assert any("indicators of stop" in one for one in parts)
+
     def test_no_call_is_named_the_question_does_not_offer(self) -> None:
         assert "read_evidence" not in self._shown()[0]
         assert 'read_evidence {"evidence_id": "ev_0003"}' in self._shown(reads=True)[0]
@@ -465,6 +490,31 @@ def test_the_cost_is_linear_in_the_brackets_of_one_line_of_many(piece: str) -> N
         return Material(answers=[Answer('- "x" (ev_0004)', body)])
 
     assert_scales(_of, 4_000, lambda material: select(material, 2_000), factor=4)
+
+
+@pytest.mark.parametrize("piece", ["A", "Ab ", "'", "ab '", "a,", "=", "| ", "0", "x  "])
+def test_a_table_is_looked_for_in_a_value_at_the_cost_of_its_length(piece: str) -> None:
+    values = ["ab " + piece * (11_000 // len(piece)) + str(n) for n in range(24)]
+    material = Material(pack=f"[ev_0002] {_row(*values, names=4)}")
+    # Read once a character it takes a tenth of a second, and half a minute read from each.
+    assert_under(lambda: select(material, 2_000), 5)
+
+
+def test_a_line_shown_in_part_keeps_the_name_of_its_entry() -> None:
+    def _part(entry: int, part: int) -> str:
+        said = " same words again" * (entry * part % 5 + 1)
+        keys = " opened " + " ".join(f"key_{entry}_{part}_{n}" for n in range(part + 1))
+        return f"value_{entry}_{part}.exe{said if (entry + part) % 2 else keys}"
+
+    lines = [
+        f"[ev_{entry:04d}] indicators of thing{entry} (5 of 5 listed): "
+        + " | ".join(_part(entry, part) for part in range(5))
+        for entry in range(2, 22)
+    ]
+    material = Material(pack="\n".join(lines), asked="It starts `value_7_3.exe`.")
+    for room in range(1_000, 7_000, 100):
+        for line in select(material, room).pack.split("\n"):
+            assert line.startswith(("[ev_", "- ")) or line.strip() in ("", LEFT_OUT)
 
 
 @pytest.mark.parametrize("piece", ["\\", "\\\\ ", "\\\\x"])
