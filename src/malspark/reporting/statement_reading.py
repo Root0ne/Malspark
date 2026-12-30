@@ -308,11 +308,6 @@ class Together:
         (:func:`platform_says`)."""
         return _standing(row, named, self._read())[1]
 
-    def in_part(self, entry: str) -> bool:
-        """Whether ``entry`` is shown with rows of it left out."""
-        shown = self._entries.get(entry)
-        return shown is not None and shown.whole is None and shown.count < shown.in_all
-
     def _read(self) -> dict[str, _Text]:
         if self._texts is None:
             self._texts = {

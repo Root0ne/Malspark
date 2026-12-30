@@ -75,12 +75,14 @@ _HOW_SURE = re.compile(
 )
 # Where a thing stands ("appears in the listing"), which is no doubt.
 _STANDS_THERE = re.compile(r"\bappear(?:s|ed)?\s+(?:in|at|on|under|among|within)\b", re.IGNORECASE)
+# The rest of a part of a sentence: to the next mark that stands in no name ("gone.exe").
+_ITS_REST = r"(?:[^,;:.()]|[,:.](?=\w))*"
 # What a finding is told apart from ("by name, not through the table"): no denial of the finding.
 _TOLD_APART = re.compile(
-    r"(?<=\w)(?:,(?:\s+and)?|\s+and|\s+but)\s+not\s+(?!only\b)[^,;:.()]*", re.IGNORECASE
+    rf"(?<=\w)(?:,(?:\s+and)?|\s+and|\s+but)\s+not\s+(?!only\b){_ITS_REST}", re.IGNORECASE
 )
 # What a finding was done without ("ran it with no arguments").
-_DONE_WITHOUT = re.compile(r"\s+(?:with\s+no|without)\s+[^,;:.()]*", re.IGNORECASE)
+_DONE_WITHOUT = re.compile(rf"\s+(?:with\s+no|without)\s+{_ITS_REST}", re.IGNORECASE)
 
 
 def stands_by_nature(sentence: str, judged: Collection[str] = ()) -> bool:

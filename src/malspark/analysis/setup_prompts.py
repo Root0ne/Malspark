@@ -63,6 +63,7 @@ PROMPT_CONSTANTS: dict[str, tuple[tuple[str, str], ...]] = {
     "section agreement": (("malspark.reporting.section_agreement", "SYSTEM_PROMPT"),),
     "statement check": (
         ("malspark.reporting.statement_questions", "READER_PROMPT"),
+        ("malspark.reporting.statement_questions", "PAIR_PROMPT"),
         ("malspark.reporting.statement_questions", "WRITER_PROMPT"),
     ),
     "summarizer": (
@@ -113,7 +114,7 @@ PROMPT_SITES: dict[str, str | None] = {
     "malspark.reporting.narrative_agent:NarrativeAgent._build_prompt": "narrative",
     "malspark.reporting.question_round:build_messages": "questions",
     "malspark.reporting.section_agreement:build_messages": "section agreement",
-    # The reader's and the writer's question of the statement check, by its call.
+    # The reader's two questions and the writer's of the statement check, by its call.
     "malspark.reporting.statement_round:_Round._answer": "statement check",
     "malspark.analysis.function_summarizer:FunctionSummarizer.summarize_chunk": "summarizer",
     "malspark.analysis.function_summarizer:FunctionSummarizer._merge_summaries": "summarizer",
