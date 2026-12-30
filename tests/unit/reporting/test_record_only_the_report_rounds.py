@@ -156,32 +156,31 @@ def test_no_finding_is_said_to_be_only_in_a_retry_that_was_not_asked_for_it(mode
 
 
 class TestTheComposerStructuredPath:
-    def test_an_unpublished_value_is_asked_only_in_feed_back(self, mode: str) -> None:
-        from malspark.pipeline.validation import UNPUBLISHED_VALUE_CODE
-        from tests.unit.reporting.test_a_structured_section_is_asked_about_an_unpublished_value import (  # noqa: E501
-            _invoke as _structured,
-        )
-        from tests.unit.reporting.test_an_unpublished_value_in_prose_carries_its_state import (
-            PUBLISHED,
-            REFUSED,
+    def test_a_question_of_the_report_is_asked_only_in_feed_back(self, mode: str) -> None:
+        from malspark.pipeline.validation import NUMERIC_CONFIDENCE_CODE
+        from tests.unit.reporting.test_a_structured_section_is_not_asked_about_an_unpublished_value import (  # noqa: E501
+            NUMBERED,
+            WORDED,
             _body,
         )
+        from tests.unit.reporting.test_a_structured_section_is_not_asked_about_an_unpublished_value import (  # noqa: E501
+            _invoke as _structured,
+        )
 
-        wrong = json.dumps(_body(f"It uses {REFUSED} as C2."))
-        right = json.dumps(_body(f"It uses {PUBLISHED} as C2."))
+        wrong, right = json.dumps(_body(NUMBERED)), json.dumps(_body(WORDED))
 
         result, llm, report = _structured(wrong, right)
 
         if mode == "feed_back":
             assert len(llm.sent) == 2
-            assert result is not None and PUBLISHED in result.body
+            assert result is not None and result.body == WORDED
             assert report.flagged_statements == []
             return
         assert len(llm.sent) == 1
-        # The section as written, the value marked where it stands, not asked.
-        assert result is not None and REFUSED in result.body
+        # The section as written, marked where it stands, not asked.
+        assert result is not None and result.body == NUMBERED
         (row,) = report.flagged_statements
-        assert (row.code, row.asked) == (UNPUBLISHED_VALUE_CODE, False)
+        assert (row.code, row.asked) == (NUMERIC_CONFIDENCE_CODE, False)
 
 
 class TestTheNarrative:

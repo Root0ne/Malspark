@@ -13,7 +13,7 @@ import {
 /* ── What the report's own checks recorded ───────────────────────────
  *
  * The lists the report carries, each under a heading saying what it is: the
- * report model's sentences a check asked about and the retry left standing,
+ * report model's sentences a check flagged and that stand as written,
  * the sentences the agreement round left out of the analyst report (its own
  * state: never listed as standing; the evidence bundle prints them whole), and
  * the analyst claims in force the body neither cites nor discusses. Nothing is
@@ -36,7 +36,7 @@ export default function ReportChecks({ mr }: { mr: MalwareReport }) {
         {flagged.length > 0 && (
           <section>
             <h3 className="text-[11px] text-text-muted mb-1.5">
-              Flagged statements, asked about and left standing
+              Flagged statements, left standing
             </h3>
             <ul className="space-y-1.5">
               {flagged.map((statement, i) => (

@@ -195,11 +195,11 @@ def test_the_structured_path_reads_every_id_its_section_writes() -> None:
     from langchain_core.messages import HumanMessage
 
     from malspark.reporting.composer import _ProseOut
-    from tests.unit.reporting.test_a_structured_section_is_asked_about_an_unpublished_value import (
-        _Model,
+    from tests.unit.reporting import (
+        test_a_structured_section_is_not_asked_about_an_unpublished_value as structured,
     )
 
-    llm = _Model(json.dumps({"body": "It decodes its configuration, as ev_0099 holds."}))
+    llm = structured._Model(json.dumps({"body": "It decodes its configuration, as ev_0099 holds."}))
     report = MalwareReport(identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)))
     composer = ReportComposer(llm=llm, per_section_timeout=5)  # type: ignore[arg-type]
     composer._report = report

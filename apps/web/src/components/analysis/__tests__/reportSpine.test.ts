@@ -69,6 +69,15 @@ describe("what the report's own checks left standing", () => {
     const flagged = flaggedStatements(mr);
     expect(flagged).toHaveLength(2);
     expect(flaggedMark(flagged[0])).toBe("credential theft — asked about and left standing");
+    // The platform writes this one itself: it says nothing of asking.
+    expect(
+      flaggedMark({
+        sentence: "It reaches 192.0.2.7.",
+        code: "report.unpublished_value",
+        label: "192.0.2.7 (reason in the indicator table)",
+        asked: false,
+      }),
+    ).toBe("not published by this run: 192.0.2.7 (reason in the indicator table)");
     expect(flaggedMark(flagged[1])).toBe("rule_only — the model was not asked about it");
   });
 

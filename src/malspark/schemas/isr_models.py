@@ -449,6 +449,15 @@ class ClaimEvidence(BaseModel):
         default=None,
         description="The claim's TECHNIQUE line as written, when no technique id could be read.",
     )
+    # The claim's TECHNIQUE line as written, when it claims none and says why
+    # ("NONE (T1497 is not asserted: the code shows no timing check)"). The
+    # bundle prints it beside the claim; no check reads an id from it. Left out
+    # of the serialised claim when there is none.
+    technique_reason: str | None = Field(
+        default=None,
+        description="The claim's TECHNIQUE line as written, when it claims none and says why.",
+        exclude_if=lambda value: value is None,
+    )
     # The note the claim's heading wrote between its number and its delimiter
     # (``CLAIM 2 [REVISED — retracts claim 5]: …``), as written, brackets and
     # all: the model's own words on what the claim is to the debate. Kept

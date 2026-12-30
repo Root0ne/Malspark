@@ -3205,6 +3205,9 @@ class _Context:
         # category's row is marked on the category line (``category_mark``),
         # not wherever its word stands in prose.
         marks: dict[str, list[str]] = {}
+        # The values each unpublished-value mark names, by its sentence and the mark:
+        # a paragraph's text says each value's state once (``_marks_at``).
+        self._marked_values: dict[tuple[str, str], list[tuple[str, str, str]]] = {}
         # The codes each marked sentence was flagged under, in the order found:
         # what the analyst report reads to rewrite or leave a sentence out (T-555).
         self.flag_codes: dict[str, list[str]] = {}
@@ -3232,12 +3235,11 @@ class _Context:
             if statement is None:
                 continue
             if statement.sentence.strip():
-                try:
-                    label = _inline_safe(statement.label, pipes=False, plain=self._defang)
-                except Exception as exc:  # noqa: BLE001 — the sentence is marked all the same
-                    logger.debug("markdown: a mark's label was not written (%s).", exc)
-                    label = STATE_UNKNOWN
-                mark = _flag_mark(statement.code, label, asked=statement.asked)
+                mark = self._mark_of(statement.code, statement.label, asked=statement.asked)
+                if statement.code == "report.unpublished_value" and (
+                    values := self._read_again(statement.sentence)
+                ):
+                    self._marked_values[(statement.sentence, mark)] = values
                 if statement.code == CATEGORY_TYPE_UNSTATED_CODE:
                     self.category_mark = f" {mark}"
                     continue
@@ -3250,6 +3252,7 @@ class _Context:
             ((sentence, " ".join(found)) for sentence, found in marks.items()),
             key=lambda pair: -len(pair[0]),
         )
+        self._marks = marks
         # The sentences printed in their writer's own words left standing, each found by its
         # words (:meth:`places`, T-613).
         from malspark.reporting.section_agreement import LISTED_CODE
@@ -3379,19 +3382,56 @@ class _Context:
         # inside another is marked as itself, and a place already marked is
         # left alone.
         claimed: list[tuple[int, int]] = []
-        inserts: list[tuple[int, str]] = []
+        inserts: list[tuple[int, str, str]] = []
         for sentence, mark in self.flagged:
             for start, end in self.places(sentence, text):
-                inside = any(a <= start and end <= b for a, b in claimed)
-                if not inside and not text.startswith(f" {mark}", end):
+                if any(a <= start and end <= b for a, b in claimed):
+                    continue
+                if not text.startswith(f" {mark}", end):
                     claimed.append((start, end))
-                    inserts.append((end, mark))
+                inserts.append((end, mark, sentence))
         parts: list[tuple[str, bool]] = []
         at = 0
-        for end, mark in sorted(inserts):
-            parts += [(text[at:end], False), (f" {mark}", True)]
+        breaks = [found.start() for found in _PARAGRAPH_BREAK_RE.finditer(text)]
+        paragraph, said = -1, set[str]()
+        for end, mark, sentence in sorted(inserts):
+            if (here := bisect.bisect_left(breaks, end)) != paragraph:
+                paragraph, said = here, set()
+            shown = self._marks_at(sentence, mark, said)
+            if not shown or text.startswith((f" {mark}", f" {shown}"), end):
+                continue
+            parts += [(text[at:end], False), (f" {shown}", True)]
             at = end
         return [*parts, (text[at:], False)]
+
+    def _mark_of(self, code: str, label: str, *, asked: bool = True) -> str:
+        """The mark of a finding, its label written by the inline rule."""
+        try:
+            label = _inline_safe(label, pipes=False, plain=self._defang)
+        except Exception as exc:  # noqa: BLE001 — the sentence is marked all the same
+            logger.debug("markdown: a mark's label was not written (%s).", exc)
+            label = STATE_UNKNOWN
+        return _flag_mark(code, label, asked=asked)
+
+    def _marks_at(self, sentence: str, mark: str, said: set[str]) -> str:
+        """``mark``, the marks of ``sentence``, without each unpublished value ``said`` holds:
+        a paragraph says a value's state once, at the first sentence marked for it. The
+        values named here are added to ``said``."""
+        from malspark.pipeline.validation import unpublished_value_label
+
+        out: list[str] = []
+        for one in self._marks.get(sentence, [mark]):
+            values = self._marked_values.get((sentence, one))
+            if values is None:
+                out.append(one)
+                continue
+            left = [value for value in values if value[1] not in said]
+            said.update(value for _kind, value, _state in left)
+            if len(left) == len(values):
+                out.append(one)
+            elif left:
+                out.append(self._mark_of("report.unpublished_value", unpublished_value_label(left)))
+        return " ".join(out)
 
     def quoted(self, text: str) -> list[tuple[str, bool]]:
         """A platform sentence quoting a model's words, in pieces, before any cut: each
@@ -3546,8 +3586,10 @@ class _Context:
         agrees with. Fails towards the mark: a sentence that cannot be read
         keeps it, with its stored label.
         """
+        from malspark.pipeline.validation import unstated_in_prose
+
         try:
-            return self._unstated(sentence)
+            return unstated_in_prose(self._unstated(sentence))
         except Exception as exc:  # noqa: BLE001 — the mark is kept
             logger.debug("markdown: a marked sentence was not read again (%s).", exc)
             return None
@@ -3816,10 +3858,13 @@ class _Context:
     def cell_marks(self, text: Any) -> list[str]:
         """The marks :meth:`cell` prints after a cell's text: each flagged sentence's that
         stands in it, once."""
-        raw = str(text or "")
-        return list(
-            dict.fromkeys(mark for sentence, mark in self.flagged if self.places(sentence, raw))
+        raw, said = str(text or ""), set[str]()
+        marks = (
+            self._marks_at(sentence, mark, said)
+            for sentence, mark in self.flagged
+            if self.places(sentence, raw)
         )
+        return list(dict.fromkeys(mark for mark in marks if mark))
 
     def sandbox_sentence(self) -> str:
         """What the run knows about a sandbox, as one sentence, in the run's own voice.
@@ -6145,6 +6190,9 @@ def _finding_text(row: dict[str, Any], plain: Callable[[str], str] = _defanged_t
         return STATE_UNKNOWN
 
 
+# What ends a paragraph of running text: a line with nothing on it.
+_PARAGRAPH_BREAK_RE = re.compile(r"\n[ \t]*+\n")
+
 # The marks whose labels name values: several on one sentence or row read as
 # one list in one mark.
 _JOINED_MARK_CODES = frozenset(
@@ -6205,7 +6253,7 @@ def served_statements(report: MalwareReport, statements: Sequence[Any], rows: An
     it whole. A table that cannot be read refuses every value for that reason,
     as the render's does. Nothing stored changes.
     """
-    from malspark.pipeline.validation import _unstated_values
+    from malspark.pipeline.validation import _unstated_values, unstated_in_prose
 
     try:
         from malspark.reporting.narrative_agent import published_answers
@@ -6217,7 +6265,7 @@ def served_statements(report: MalwareReport, statements: Sequence[Any], rows: An
 
     def read_again(sentence: str) -> list[tuple[str, str, str]] | None:
         try:
-            return _unstated_values(str(sentence or ""), answers)
+            return unstated_in_prose(_unstated_values(str(sentence or ""), answers))
         except Exception as exc:  # noqa: BLE001 — the stored row is served
             logger.debug("markdown: a served mark was not read again (%s).", exc)
             return None
@@ -6240,15 +6288,19 @@ def _flag_mark(code: str, label: str, *, asked: bool = True) -> str:
     """The mark printed after a sentence a check left standing, in the platform's voice.
 
     ``asked=False`` for an answer that came by a path with no turn to ask on:
-    the mark says the model was not asked.
+    the mark says the model was not asked. A finding no writer is ever asked
+    about (``validation.RECORDED_ONLY_CODES``) is the platform's statement
+    alone, and its mark says nothing of asking.
     """
+    from malspark.pipeline.validation import RECORDED_ONLY_CODES
     from malspark.reporting.section_agreement import LISTED_CODE
 
     words = _FLAG_WORDS.get(code) or (
         _LEFT_STANDING_WORDS if code == LISTED_CODE else "asked about and kept"
     )
     said = f"{words}: {label}" if label else words
-    return f"**[{said}; not asked]**" if not asked else f"**[{said}]**"
+    not_asked = not asked and code not in RECORDED_ONLY_CODES
+    return f"**[{said}; not asked]**" if not_asked else f"**[{said}]**"
 
 
 def _findings_beside(rows: list[dict[str, str]], plain: Callable[[str], str]) -> list[str]:
@@ -6524,7 +6576,12 @@ def _claim_lines(report: MalwareReport, ctx: _Context) -> list[str]:
         + (f"does not discuss {left} of them" if left else "discusses each of them")
         + f". {DISCUSSED_RULE}"
         + (f" {CARRIED_RULE}" if any(row.carried_since_round for row in held) else "")
-        + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else ""),
+        + (f" {BEFORE_RULE}" if any(row.written_before for row in held) else "")
+        + (
+            f" {quoted_lines_rule(_had_a_pack(report))}"
+            if any(row.quoted_lines for row in held)
+            else ""
+        ),
         "",
     ]
     for agent, rows in by_agent.items():
@@ -6584,6 +6641,57 @@ def _carried_words(row: Any, ctx: _Context) -> str:
     return "; ".join(mark for mark in (said, before, objection) if mark)
 
 
+def _no_technique_said(row: Any, ctx: _Context) -> str:
+    """Why a claim names no technique, in its analyst's words, or ``""``."""
+    reason = _one_line(str(getattr(row, "technique_reason", "") or ""))
+    return f"technique, as written: {_inline_safe(reason, plain=ctx.plain)}" if reason else ""
+
+
+# What the marks of a claim's quoted lines say, where a claim listed has one.
+def quoted_lines_rule(pack: bool) -> str:
+    """The sentence on those marks, of the triage ``pack`` where the run has one."""
+    return (
+        "A line a claim quotes beside an entry's id was looked for in that entry"
+        + (" and in the triage pack" if pack else "")
+        + ", by its letters and digits: found shortened means that its parts stand there in "
+        "their order with words left out between them; "
+        + (
+            "only in the triage pack means that the entry cited, as the run holds it, does not "
+            "hold the line and the pack does, perhaps for another entry; "
+            if pack
+            else ""
+        )
+        + "not compared means that the line is too short to tell, or that the entry is not held "
+        "whole; not found speaks of "
+        + ("these texts" if pack else "this text")
+        + " alone, since the text as each analyst's prompt held it is not kept, and a number "
+        "written or grouped in another way than there may be not found."
+    )
+
+
+def _had_a_pack(report: MalwareReport) -> bool:
+    """Whether the run has a triage pack: an entry the pipeline itself called for."""
+    from malspark.core.platform_sources import PIPELINE_AGENT
+
+    return any(row.agent == PIPELINE_AGENT for row in report.evidence_index)
+
+
+def _quoted_lines_said(row: Any, ctx: _Context) -> str:
+    """What was found of the lines a claim quotes, by result, each with its entries."""
+    by_state: dict[str, list[str]] = {}
+    for line in getattr(row, "quoted_lines", None) or []:
+        by_state.setdefault(line.state, []).append(line.entry_id)
+    if not by_state:
+        return ""
+    if set(by_state) == {"found"}:
+        return f"quoted line{'s' if len(by_state['found']) != 1 else ''} found"
+    return "quoted lines: " + ", ".join(
+        f"{len(ids)} {state}"
+        + ("" if state == "found" else f" ({', '.join(map(ctx.plain, dict.fromkeys(ids)))})")
+        for state, ids in by_state.items()
+    )
+
+
 def _claim_item(
     row: Any,
     ctx: _Context,
@@ -6611,6 +6719,8 @@ def _claim_item(
         retry_added_marker(retried) if isinstance(retried, int) else "",
         carried,
         f"technique{'s' if len(ids) > 1 else ''} {', '.join(written)}" if ids else "",
+        _no_technique_said(row, ctx),
+        _quoted_lines_said(row, ctx),
         f"confidence {row.confidence:.2f}" if isinstance(row.confidence, int | float) else "",
         found,
     ]

@@ -50,7 +50,12 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import Any
 
-from malspark.reporting.models import ClaimInForceRow, ClaimNotDiscussed, MalwareReport
+from malspark.reporting.models import (
+    ClaimInForceRow,
+    ClaimNotDiscussed,
+    MalwareReport,
+    QuotedLineRow,
+)
 from malspark.schemas.isr_models import carried_beside_number, objections_name
 
 # The report fields the report models write, in the order a reader meets them.
@@ -122,6 +127,8 @@ class ClaimInForce:
     # (``kept_after_absence_question``): the ATT&CK table's notes, per id.
     unverified_technique_ids: tuple[str, ...] = ()
     absence_kept_technique_ids: tuple[str, ...] = ()
+    # Why it claims no technique, as the analyst wrote it (``ClaimEvidence.technique_reason``).
+    technique_reason: str = ""
     # The mediator's rulings at the round limit on the lines that named it
     # (``ClaimEvidence.limit_rulings``), noted beside its evidence.
     limit_rulings: tuple[str, ...] = ()
@@ -184,6 +191,7 @@ def claims_in_force(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForce]
                     technique_ids=tuple(ids.get(block, ())),
                     unverified_technique_ids=tuple(unverified.get(block, ())),
                     absence_kept_technique_ids=tuple(kept.get(block, ())),
+                    technique_reason=str(getattr(claim, "technique_reason", "") or ""),
                     limit_rulings=tuple(
                         r for r in getattr(claim, "limit_rulings", None) or () if isinstance(r, str)
                     ),
@@ -364,6 +372,24 @@ def record_claims(report: MalwareReport, isr_reports: Mapping[str, Any] | None) 
     report.claims_in_force = [_in_force_row(claim) for claim in claims]
 
 
+def record_quoted_lines(report: MalwareReport, entries: Any, pack: str = "") -> None:
+    """Say on each claim in force of ``report`` whether the lines it quotes were found.
+
+    Looked for in the run's ``entries`` (``EntryTexts``) they stand beside and in the triage
+    ``pack`` (:mod:`~malspark.reporting.quoted_lines`); with no entries nothing is said.
+    """
+    if entries is None:
+        return
+    from malspark.reporting.quoted_lines import LinesRead
+
+    lines = LinesRead(entries, pack)
+    for row in report.claims_in_force:
+        row.quoted_lines = [
+            QuotedLineRow(entry_id=entry_id, state=state)
+            for entry_id, state in lines.of(row.evidence_ref)
+        ]
+
+
 def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
     return ClaimInForceRow(
         agent=claim.agent,
@@ -380,6 +406,7 @@ def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
         technique_ids=list(claim.technique_ids),
         unverified_technique_ids=list(claim.unverified_technique_ids),
         absence_kept_technique_ids=list(claim.absence_kept_technique_ids),
+        technique_reason=claim.technique_reason,
     )
 
 

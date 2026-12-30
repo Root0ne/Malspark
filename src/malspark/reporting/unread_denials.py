@@ -447,12 +447,47 @@ def _lacks(head: str | None, verb: str | None, as_text: bool) -> bool:
     return as_text or bool(head and _LISTS.fullmatch(head))
 
 
+# Two whole sentences that deny the value with more words than the forms above take: "none of the
+# seven rows names A", said of all the rows and of the value itself, and "the import table is
+# limited to B, with no networking library and no A runtime import". What the first says of
+# anything else of the value takes it for a thing there is: "names a child of A", "a hash for A".
+_ROWS_NAME_NONE = re.compile(
+    rf"{_HEAD}none of (?:the|its|these|those) "
+    r"(?:(?:two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\d[\d,]*) )?"
+    rf"(?:{_SOURCE} )?(?:rows|entries|records|lines) (?:names?|lists?|shows?|mentions?|holds?) "
+    rf"(?:(?:an?|any|the) )?(?:{_THING} )?",
+    re.IGNORECASE,
+)
+_CLOSED = re.compile(_TAIL)
+# What the table is said to hold, all in closed words: with any other ("not read", "truncated",
+# "in the part shown") the sentence may speak of a table that was not read.
+_IMPORT_TABLE = re.compile(
+    rf"{_HEAD}(?:(?:the|its) (?:[\w'’]+ ){{0,2}})?import table "
+    rf"(?:{_IS} (?:limited to|(?:the|a) (?:complete|full|whole) list of)|{_HOLDS})"
+    rf"(?:[ (]+(?>{_A_VALUE}|{_COUNT}|{_THING}|[a-z](?![\w-])"
+    r"|(?:and|or|from|the|an?|only)(?![\w-]))[,)]*)++"
+    rf" with (?:no (?:(?:{_SOURCE}|{_THERE}) )?"
+    r"(?:library|libraries|imports?|dll)(?:,| and| or) )?no ",
+    re.IGNORECASE,
+)
+_NO_IMPORT = re.compile(rf"(?: (?:run-?time|delay|dynamic|static))?(?: imports?)?{_TAIL}", re.I)
+
+
+def _denied_as_a_whole(before: str, after: str) -> bool:
+    """Whether the sentence around the value is one of the two written out above."""
+    if _CLOSED.match(after) and _ROWS_NAME_NONE.fullmatch(before):
+        return True
+    return bool(_NO_IMPORT.match(after) and _IMPORT_TABLE.fullmatch(before))
+
+
 def _denied_at(sentence: str, at: int, option: bool, file: bool) -> bool:
     """Whether ``sentence`` is a closed denial of the value marked at ``at``, from its first
     word to its last (:data:`_OPENS`, :data:`_HOLDING`, :data:`_ABOUT_IT`; :data:`_END`).
     ``option`` says that the value is written as a program's option is, ``file`` as a file's
     name."""
     before, after = sentence[:at], sentence[at + len(_NAMED_HERE) :]
+    if _denied_as_a_whole(before, after):
+        return True
     begin = max(0, at - _DENIAL_REACH)
     if begin:
         # From the first whole word within reach.

@@ -632,7 +632,8 @@ CLAIM_WITHOUT_CONFIDENCE_CODE = "isr.claim_without_confidence"
 # it, and the analyst is asked once for ids alone. A list of ids separated by
 # commas, "and", slashes or semicolons is read (``base_agent.read_technique_line``)
 # and not asked, and so is an id with a closing note in brackets that decides
-# nothing or says the id is not asserted.
+# nothing or says the id is not asserted. A line that opens with NONE and gives
+# its reason claims none; the reason is kept beside the claim.
 TECHNIQUE_LINE_UNREAD_CODE = "isr.technique_line_unread"
 # Claim headings under the DISPUTES section, beside the analyst's own claims.
 # Not read as its own: they may be a peer's claims it quotes, or its own
@@ -9762,8 +9763,10 @@ STATED_VALUE_INSIDE_A_TOKEN_CODE = "report.value_inside_a_longer_token"
 # its evidence.
 ID_NOT_IN_CITED_ENTRY_CODE = "report.id_not_in_cited_entry"
 # Technical prose naming a network value this run does not publish without
-# that value's publish state (``unpublished_value_violations``). Asked once; a
-# sentence kept after it is marked where it stands with the state.
+# that value's publish state (``unpublished_value_violations``). The platform
+# computes the state, so it writes the mark itself: the sentence is recorded and
+# marked where it stands, and no writer is asked to copy the state
+# (``RECORDED_ONLY_CODES``).
 UNPUBLISHED_VALUE_CODE = "report.unpublished_value"
 TECHNIQUE_NAME_CODE = "report.technique_name"
 # A report sentence that says a routine was not read (or its decompile not
@@ -9816,8 +9819,12 @@ ASKED_BY_VALUE: frozenset[str] = frozenset(
     }
 )
 # The findings no producer is ever asked about (``_askable``): recorded as not
-# asked, and no sentence or row of the report is marked for one.
-RECORDED_ONLY_CODES: frozenset[str] = frozenset({STATED_VALUE_INSIDE_A_TOKEN_CODE})
+# asked, neither alone nor beside a finding that opens a turn. A sentence or row
+# of the report is marked for one only where its code is ``MARKED_IN_PLACE``
+# too: a value the run does not publish, whose mark the platform writes.
+RECORDED_ONLY_CODES: frozenset[str] = frozenset(
+    {STATED_VALUE_INSIDE_A_TOKEN_CODE, UNPUBLISHED_VALUE_CODE}
+)
 
 
 def raised_only_in_retry(violation: Violation, shown: Sequence[Violation]) -> bool:
@@ -9965,10 +9972,27 @@ def key_finding_citation_violations(
 _DOTTED_ADDRESS_RE = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w.]*\w)")
 
 
+# The marks and the scheme a report defangs an address with.
+_DEFANGED_MARK_RE = re.compile(r"\[(\.|:)\]|\((\.)\)")
+_DEFANGED_SCHEME_RE = re.compile(r"\bhxxp", re.IGNORECASE)
+
+
 def _refanged(text: str) -> str:
     """``text`` with the usual defanging undone: ``[.]``, ``[:]``, ``hxxp``."""
-    out = re.sub(r"\[(\.|:)\]|\((\.)\)", lambda m: m.group(1) or m.group(2), str(text or ""))
-    return re.sub(r"\bhxxp", "http", out, flags=re.IGNORECASE)
+    out = _DEFANGED_MARK_RE.sub(lambda m: m.group(1) or m.group(2), str(text or ""))
+    return _DEFANGED_SCHEME_RE.sub("http", out)
+
+
+def refanged_with_places(text: str) -> tuple[str, list[int]]:
+    """``text`` as the checks read it (:func:`_refanged`), and where each character of that
+    stands in ``text``, its end last: a place found in the reading is one in the text."""
+    places: list[int] = []
+    at = 0
+    for mark in _DEFANGED_MARK_RE.finditer(text):
+        places.extend(range(at, mark.start() + 1))
+        at = mark.end()
+    places.extend(range(at, len(text) + 1))
+    return _refanged(text), places
 
 
 def network_values_in(text: str, *, packages: bool = False) -> list[tuple[str, str]]:
@@ -10942,18 +10966,50 @@ def _unstated_values(
     return out
 
 
+# The longest state a mark in running text prints whole. A longer one is the
+# answer of the value's own row, which the indicator table prints whole; the mark
+# says so.
+MARKED_STATE_CHARS = 100
+STATE_IN_THE_TABLE = "reason in the indicator table"
+
+
+def _names_no_other_host(kind: str, value: str) -> bool:
+    """Whether ``value`` is an address of the machine it is written on (loopback or
+    unspecified, ``127.0.0.1``, ``0.0.0.0``, ``::1``): no indicator to publish."""
+    if kind == "domain":
+        return False
+    try:
+        address = ipaddress.ip_address(value.strip().strip("[]"))
+    except ValueError:
+        return False
+    return address.is_loopback or address.is_unspecified
+
+
+def unstated_in_prose(found: Iterable[tuple[str, str, str]]) -> list[tuple[str, str, str]]:
+    """The values of :func:`_unstated_values` a sentence of prose is marked for: all but an
+    address of the machine itself no row of the table holds (:func:`_names_no_other_host`)."""
+    return [
+        (kind, value, state)
+        for kind, value, state in found
+        if not (NO_TABLE_ROW in state and _names_no_other_host(kind, value))
+    ]
+
+
 def unpublished_value_label(found: Iterable[tuple[str, str, str]]) -> str:
     """The label of a sentence's mark: each state once, with the values it refuses.
 
     ``found`` is :func:`_unstated_values` of the sentence. The values are as
-    written: the renderer escapes and defangs the label. The mark recorded
-    for a sentence and the one a render labels from its own table are both
-    written here (``renderers.markdown._Context``).
+    written: the renderer escapes and defangs the label. A state longer than
+    :data:`MARKED_STATE_CHARS` is not repeated in the text: the label says the
+    indicator table prints it. The mark recorded for a sentence and the one a
+    render labels from its own table are both written here
+    (``renderers.markdown._Context``).
     """
     by_state: dict[str, list[str]] = {}
     for _kind, value, state in found:
-        if value not in by_state.setdefault(state, []):
-            by_state[state].append(value)
+        said = state if len(state) <= MARKED_STATE_CHARS else STATE_IN_THE_TABLE
+        if value not in by_state.setdefault(said, []):
+            by_state[said].append(value)
     return "; ".join(f"{', '.join(values)} ({state})" for state, values in by_state.items())
 
 
@@ -10972,13 +11028,15 @@ def unpublished_value_violations(
     value no row holds (``narrative_agent.published_answers``). The section's
     prose (:func:`_prose_of_a_section`) is read sentence by sentence; a value
     the table does not answer ``yes`` for, with no ``no: <reason>`` between it
-    and the next value its sentence names, is listed. One question per
+    and the next value its sentence names, is listed. One finding per
     section names each value with its state — every test that refused it,
     each whole (``publish_parts.answer_state``) — and the sentences that name it, numbered in the
     section's order. A reference host no row holds is a place to read, not an
-    indicator, and raises nothing. Nothing is removed: what the model answers
-    stands, and each sentence it keeps is marked where it stands with its own
-    values' states (``labels``, ``MARKED_IN_PLACE``).
+    indicator, and raises nothing; neither does an address of the machine
+    itself (:func:`unstated_in_prose`). Nobody is asked: the platform knows the
+    state, so the text stands as written, and each sentence is marked where it
+    stands with its own values' states (``labels``, ``MARKED_IN_PLACE``,
+    ``RECORDED_ONLY_CODES``).
     """
 
     from malspark.reporting.publish_parts import told
@@ -10987,7 +11045,7 @@ def unpublished_value_violations(
     named: dict[tuple[str, str], list[int]] = {}
     quoted: list[str] = []
     labels: list[str] = []
-    # Each sentence by its number, to name it by its start in the question.
+    # Each sentence by its number, to name it by its start in the finding.
     written_as: dict[int, str] = {}
     number = 0
     stated_at: list[Span] = []
@@ -10998,7 +11056,7 @@ def unpublished_value_violations(
                 continue
             number += 1
             written_as[number] = written
-            found = _unstated_values(written, answers)
+            found = unstated_in_prose(_unstated_values(written, answers))
             if not found:
                 continue
             for _kind, value, state in found:
@@ -11028,11 +11086,10 @@ def unpublished_value_violations(
             code=UNPUBLISHED_VALUE_CODE,
             message=(
                 f"the text names values this run does not publish, without their state: "
-                f"{said}. A value this run does not publish is written only with its publish "
-                "state beside it. Write the state beside each value, or write the text "
-                "without the value."
+                f"{said}. Each sentence is marked where it stands."
             ),
             path="unpublished values",
+            asked=False,
             quoted=tuple(quoted),
             labels=tuple(labels),
             about=tuple(stated_at),
@@ -12547,7 +12604,8 @@ def wrong_entry_citations(
     cited entry known not to be the whole answer silences the question. So does a
     sentence that denies the value it names (``unread_denials.denies_value``): the
     entry it cites cannot hold it. A path the cited entry's code joins from its
-    parts is held for this question (:func:`_joined_in`).
+    parts is held for this question (:func:`_joined_in`), and so is a value that closes a
+    path or a run the entry writes (:func:`_closes_a_held_text`).
 
     ``prose`` names the fields that are running text, read sentence by
     sentence under the brackets each sentence carries. Every other string is
@@ -12583,7 +12641,7 @@ def wrong_entry_citations(
             return
         if any(entries.holds(entry_id, value, fields=True, as_bytes=True) for entry_id in known):
             return
-        if _joined_in(entries, known, value):
+        if _joined_in(entries, known, value) or _closes_a_held_text(entries, known, value):
             return
         if any(entry_id in entries.partial for entry_id in known):
             # A cited entry that is not the whole answer may hold it in the
@@ -14845,6 +14903,108 @@ def _an_argument_at(text: str, at: int) -> bool:
     return False
 
 
+# The least characters of a value read as the end of a path its entry writes.
+_PATH_END_FLOOR = 5
+# What closes the text a path stands in: white space, a quote mark, a mark no name goes on
+# behind, or the escape a JSON text writes for one of them.
+_PATH_CLOSES_RE = re.compile(r"\Z|[\s\"'`,;)\]}|<>]|\\+[\"nrt]")
+# A path's last separator with a step before it, and the name up to the value: "Work\\",
+# "files/report.txt". None behind "//" or a leading "\\\\": what follows is a host.
+_PATH_BEFORE_RE = re.compile(r"[^\s\\/\"'`<>|]:?(?P<mark>\\+|/)(?P<name>[^\s\\/\"'`<>|:]*)\Z")
+_PATH_BEFORE_ROOM = 300
+
+
+def _closes_a_path(text: str, start: int, end: int) -> bool:
+    """Whether ``text[start:end]`` is the last step of a path ``text`` writes, or the last
+    extension of the file it names, with nothing of the path behind it."""
+    if _PATH_CLOSES_RE.match(text, end) is None:
+        return False
+    before = _PATH_BEFORE_RE.search(text[max(start - _PATH_BEFORE_ROOM, 0) : start])
+    if before is None or before["mark"] == "/" and text.endswith("://", 0, start):
+        return False
+    name = before["name"]
+    if not name:
+        # In a JSON text one backslash and a letter are an escape, no separator.
+        return before["mark"] == "/" or len(before["mark"]) > 1 or not _a_json_document(text)
+    # The extension with its dot or without it, behind a name of its own.
+    return text[start] == "." or (name.endswith(".") and len(name) > 1)
+
+
+def _written_with_more_backslashes(path: str, text: str) -> bool:
+    """Whether ``text`` writes ``path`` whole, or as the end of a longer one, with each of its
+    backslashes escaped however often: a command line recorded inside quotes of its own."""
+    wanted, read = (re.sub(r"\\+", r"\\", said) for said in (path, text))
+    start = read.find(wanted)
+    while start != -1:
+        before = read[start - 1 : start] if start else ""
+        if not (before.isalnum() or before in ("_", "-", ".")) and _PATH_CLOSES_RE.match(
+            read, start + len(wanted)
+        ):
+            return True
+        start = read.find(wanted, start + 1)
+    return False
+
+
+# A number as the last step or the extension of a path writes it: with its sign or dot, and with
+# the points of a version.
+_NUMBER_OF_A_PATH_RE = re.compile(r"[+\-.]?(?:0x[0-9a-f]+|\d[\d.,]*)")
+
+
+def _given_to_the_call(entries: EntryTexts, ref: str, said: str) -> bool:
+    """Whether an argument of the call that ``ref`` answers writes ``said``, its backslashes
+    escaped however often."""
+    arguments = entries._answer_arguments(str(ref).strip().lower())
+    if not arguments:
+        return False
+    wanted = re.sub(r"\\+", r"\\", said)
+    return any(
+        wanted in re.sub(r"\\+", r"\\", given.lower()) for given in _string_leaves(arguments)
+    )
+
+
+def _closes_a_held_text(entries: EntryTexts, refs: Iterable[str], value: str) -> bool:
+    """Whether one of ``refs`` holds ``value`` at the end of a longer text it writes: as the last
+    step of a path or the last extension of its file (:func:`_closes_a_path`), as a path
+    whose backslashes are escaped once more there, or as the whole of a run the escapes
+    beside it hide (:func:`_run_shown`).
+
+    A value of at least :data:`_PATH_END_FLOOR` characters, an extension with no further dot in
+    it; read without the echo of the entry's own call. A number alone is none: the last step
+    of a path that is written with its digits states no number. Nor is a value the entry's
+    call gave (:func:`_given_to_the_call`): an answer in words or an error repeats it in a
+    spelling the echo is not known by. For the questions about a cited value alone: no
+    published value is held by it.
+    """
+    said = value.strip().lower()
+    if len(said) < _PATH_END_FLOOR or _NUMBER_OF_A_PATH_RE.fullmatch(said):
+        return False
+    extension = "." not in said[1:] and not any(mark in said for mark in "\\/ ")
+    # What bounds the value there ends a run of letters and digits: one lookup for the value,
+    # not a reading of each cited entry. A cited sandbox item is in no lookup.
+    could = entries.may_hold(said)
+    for ref in refs:
+        if ref not in could and ref in entries.texts:
+            continue
+        if _given_to_the_call(entries, ref, said):
+            continue
+        for _whole, text in entries.echo_free_parts(ref):
+            lowered = (text or "").lower()
+            if "\\" in said.strip("\\") and _written_with_more_backslashes(said, lowered):
+                return True
+            for form in written_forms(said):
+                start = lowered.find(form)
+                while start != -1:
+                    if _closes_a_path(lowered, start, start + len(form)) and (
+                        extension or lowered[start - 1] in "\\/"
+                    ):
+                        return True
+                    start = lowered.find(form, start + 1)
+        shown = _run_shown(entries, ref, value)
+        if shown is not None and shown[0].lower() == said:
+            return True
+    return False
+
+
 def _joined_in(entries: EntryTexts, refs: Iterable[str], path: str) -> bool:
     """Whether the code of one of ``refs`` holds ``path`` as the parts it joins
     (``RegOpenKey(root, "Software\\\\X")``, then the value's name).
@@ -14945,7 +15105,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
     handle where that stands before the rest of the path on the same line of
     the entry, with no other hive's spelling between (:func:`_hive_before`). A path
     one cited entry's code joins from its parts is held too, for this question
-    alone (:func:`_joined_in`).
+    alone (:func:`_joined_in`), and so is a value that closes a path or a run a cited
+    entry writes (:func:`_closes_a_held_text`).
 
     Held by one, the row stands. What none holds is one of two:
 
@@ -15211,6 +15372,7 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         _literal_held(span, among, numbers)
                         or _numbers_held(span, after_a_word.get(span, ()), among)
                         or _joined_in(entries, cited, span)
+                        or _closes_a_held_text(entries, cited, span)
                     ):
                         part_held = part_held or _tells(span, after_a_word.get(span, ()))
                         continue
@@ -15220,7 +15382,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         part
                         for part in joined
                         if not (
-                            _literal_held(part, among, numbers) or _joined_in(entries, cited, part)
+                            _literal_held(part, among, numbers)
+                            or _joined_in(entries, cited, part)
+                            or _closes_a_held_text(entries, cited, part)
                         )
                     ]
                     if len(lacking) < len(joined):

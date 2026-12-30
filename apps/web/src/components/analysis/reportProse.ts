@@ -327,12 +327,16 @@ export function leftOutStatements(mr: MalwareReport | null | undefined): Flagged
   return (mr?.flagged_statements ?? []).filter((f) => said(f?.sentence) && leftOut(f));
 }
 
+/** The finding whose mark the platform writes itself: no writer is asked about it. */
+const UNPUBLISHED_VALUE = "report.unpublished_value";
+
 /** What a flagged sentence's mark says, as the exported report says it. */
 export function flaggedMark(statement: FlaggedStatement): string {
   const found = said(statement.label) || statement.code;
   if (leftOut(statement)) {
     return `${found} — left out of the analyst report; the evidence bundle prints it whole`;
   }
+  if (statement.code === UNPUBLISHED_VALUE) return `not published by this run: ${found}`;
   return statement.asked === false
     ? `${found} — the model was not asked about it`
     : `${found} — asked about and left standing`;

@@ -23,6 +23,7 @@ from malspark.reporting.models import (
     ConfigItem,
     ConsolidatedIOC,
     FileHashes,
+    FlaggedStatement,
     HostIdentifier,
     MalwareReport,
     SampleIdentity,
@@ -93,7 +94,29 @@ class TestTheMarkAfterAKeptSentence:
 
         line = next(line for line in text.splitlines() if "not published by this run" in line)
         _clean(line.split("**[", 1)[1])
-        assert "198[.]51[.]100[.]7" in line and "evil[.]example[.]com" in line
+        assert "198[.]51[.]100[.]7" in line
+        # A long state is the table's to print, so none of it stands in the text.
+        assert "(reason in the indicator table)" in line
+
+    def test_a_short_state_in_the_label_is_defanged_and_escaped(self) -> None:
+        sentence = f"It uses {ADDRESS} as C2."
+        report = _report(
+            technical_analysis=TechnicalAnalysis(
+                command_and_control=TechnicalSubsection(title="Command and control", body=sentence)
+            ),
+        )
+        state = "no: `x` [l](http://evil.example.com/a) <script>"
+        report.flagged_statements = [
+            FlaggedStatement(
+                sentence=sentence, code="report.value_only_in_call_arguments", label=state
+            )
+        ]
+
+        text = MarkdownRenderer().render(report)
+
+        line = next(line for line in text.splitlines() if "**[" in line and "as C2" in line)
+        _clean(line.split("**[", 1)[1])
+        assert "evil[.]example[.]com" in line
 
 
 class TestTheStateBesideACell:

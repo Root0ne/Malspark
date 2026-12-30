@@ -703,7 +703,7 @@ class TestEveryReaderComposesFromTheParts:
             (JUDGE, f"{SEARCH} found it in ev_0001 (strings)"),
         )
 
-    def test_the_writer_s_feedback_and_the_mark_carry_the_state(self) -> None:
+    def test_the_finding_carries_the_state_and_the_mark_names_where_it_is(self) -> None:
         answer = self._row(self.REPORT()).published
         value = "relay-gate.example.net"
 
@@ -713,7 +713,7 @@ class TestEveryReaderComposesFromTheParts:
         )
 
         assert f"({answer_state(answer)})" in found.message
-        assert found.labels == (f"{value} ({answer_state(answer)})",)
+        assert found.labels == (f"{value} (reason in the indicator table)",)
         assert SEARCH not in found.message
 
     def test_a_cell_prints_the_state_or_the_whole_answer(self) -> None:

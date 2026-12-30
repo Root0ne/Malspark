@@ -7,10 +7,11 @@ told; the one finding on the subsection was about a citation and said nothing
 of the address. Each composer section's prose — a subsection's body, the
 introduction, the execution flow's steps — is now checked against the IOC
 table's own answers: a value it does not publish, named without its
-``no: <reason>`` beside it, is listed in one question per section, grouped by
-state with the sentences that name it. The model's answer stands, and each
-sentence kept after it is marked where it stands with its own values' states.
-A table cell is never asked about: the report prints the IOC table's state
+``no: <reason>`` beside it, is listed in one finding per section, grouped by
+state with the sentences that name it. The platform knows the state, so nobody
+is asked: the model's answer stands, and each such sentence is marked where it
+stands with its own values' states, a value once in a paragraph.
+A table cell is never listed: the report prints the IOC table's state
 beside an unpublished value in a configuration, identifier or endpoint cell.
 """
 
@@ -27,7 +28,10 @@ from malspark.pipeline.validation import (
     MARKED_IN_PLACE,
     NO_TABLE_ANSWER,
     NO_TABLE_ROW,
+    STATE_IN_THE_TABLE,
     UNPUBLISHED_VALUE_CODE,
+    Violation,
+    asked_in_this_mode,
     record_flagged_statements,
     unpublished_value_violations,
 )
@@ -43,8 +47,8 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.narrative_agent import published_answers
-from malspark.reporting.renderers.markdown import MarkdownRenderer
-from tests.linear_cost import assert_under
+from malspark.reporting.renderers.markdown import MarkdownRenderer, _Context
+from tests.linear_cost import assert_scales, assert_under
 
 PUBLISHED = "gate.example.com"
 REFUSED = "198.51.100.7"
@@ -116,6 +120,35 @@ class TestTheCheck:
         body = "The API is described at learn.microsoft.com."
 
         assert unpublished_value_violations(_body(body), _answers()) == []
+
+    def test_the_machine_s_own_address_no_row_holds_is_not_an_indicator(self) -> None:
+        for own in ("127.0.0.1", "0.0.0.0"):  # noqa: S104 — a value of text, bound to nothing
+            body = f"The batch file pings {own} twice."
+            assert unpublished_value_violations(_body(body), _answers()) == []
+
+        (found,) = unpublished_value_violations(
+            _body(f"It pings 127.0.0.1, then reaches {REFUSED}."), _answers()
+        )
+        assert found.labels == (f"{REFUSED} ({REFUSAL})",)
+
+    def test_the_machine_s_own_address_a_row_refuses_is_listed(self) -> None:
+        (found,) = unpublished_value_violations(
+            _body("It listens on 127.0.0.1."), lambda kind, value: "no: a loopback address"
+        )
+
+        assert found.labels == ("127.0.0.1 (no: a loopback address)",)
+
+    def test_a_long_state_is_left_to_the_table_in_the_mark_and_told_whole_in_the_record(
+        self,
+    ) -> None:
+        state = "no: " + "a reason of the publish rule, " * 5
+
+        (found,) = unpublished_value_violations(
+            _body(f"It reaches {REFUSED}."), lambda kind, value: state.strip()
+        )
+
+        assert found.labels == (f"{REFUSED} ({STATE_IN_THE_TABLE})",)
+        assert "a reason of the publish rule" in found.message
 
     def test_a_table_cell_is_never_asked_about(self) -> None:
         for payload in (
@@ -192,6 +225,14 @@ class TestTheCheck:
         assert UNPUBLISHED_VALUE_CODE in KEPT_WITH_A_FINDING
         assert UNPUBLISHED_VALUE_CODE in MARKED_IN_PLACE
 
+    def test_nobody_is_asked_alone_or_beside_another_finding(self) -> None:
+        (found,) = unpublished_value_violations(_body(f"It reaches {REFUSED}."), _answers())
+        other = Violation(code="report.citation_wrong_entry", message="x")
+
+        assert found.asked is False
+        assert asked_in_this_mode([found]) == []
+        assert asked_in_this_mode([found, other]) == [other]
+
 
 class _RawLLM:
     def __init__(self, *answers: str) -> None:
@@ -223,23 +264,25 @@ def _invoke(schema: type, *answers: str) -> tuple[Any, _RawLLM, ReportComposer, 
     return result, llm, comp, report
 
 
-class TestTheComposerAsksOnce:
-    def test_a_sentence_the_model_rewrites_is_taken_and_not_marked(self) -> None:
-        wrong = json.dumps(_body(f"It uses {REFUSED} as C2."))
-        right = json.dumps(_body(f"It uses {PUBLISHED} as C2."))
+class TestTheComposerMarksAndAsksNothing:
+    def test_a_section_naming_such_a_value_costs_one_call(self) -> None:
+        answer = json.dumps(_body(f"It uses {REFUSED} as C2."))
 
-        result, llm, comp, report = _invoke(_ProseOut, wrong, right)
+        result, llm, comp, report = _invoke(_ProseOut, answer)
 
-        assert len(llm.sent) == 2
-        assert REFUSAL in str(llm.sent[1][-1].content)
-        assert result is not None and PUBLISHED in result.body
-        assert report.flagged_statements == []
+        assert len(llm.sent) == 1
+        assert result is not None and REFUSED in result.body
+        (row,) = report.flagged_statements
+        assert row.asked is False
+        (recorded,) = comp.validation_tally.unresolved
+        assert recorded["code"] == UNPUBLISHED_VALUE_CODE and recorded["asked"] == "false"
+        assert REFUSAL in recorded["message"]
 
     def test_a_sentence_the_model_keeps_stands_and_is_marked_with_the_state(self) -> None:
         sentence = f"It uses {REFUSED} as C2."
         wrong = json.dumps(_body(sentence))
 
-        result, _llm, comp, report = _invoke(_ProseOut, wrong, wrong)
+        result, _llm, comp, report = _invoke(_ProseOut, wrong)
 
         assert result is not None and result.body == sentence
         (row,) = report.flagged_statements
@@ -260,9 +303,9 @@ class TestTheComposerAsksOnce:
         body = f"It uses {REFUSED} as C2. It falls back to {other}."
         wrong = json.dumps(_body(body))
 
-        _result, llm, _comp, report = _invoke(_ProseOut, wrong, wrong)
+        _result, llm, _comp, report = _invoke(_ProseOut, wrong)
 
-        assert len(llm.sent) == 2
+        assert len(llm.sent) == 1
         marks = {row.sentence: row.label for row in report.flagged_statements}
         assert REFUSAL in marks[f"It uses {REFUSED} as C2."]
         assert other not in marks[f"It uses {REFUSED} as C2."]
@@ -345,6 +388,52 @@ class TestTheReportStatesTheState:
         assert "not published by this run" in line
         assert REFUSAL in line
         assert f"not published by this run: {REFUSED.replace('.', '[.]')} ({REFUSAL})" in line
+
+    @staticmethod
+    def _marked(body: str) -> str:
+        report = _report(
+            technical_analysis=TechnicalAnalysis(
+                command_and_control=TechnicalSubsection(title="Command and control", body=body)
+            )
+        )
+        record_flagged_statements(
+            report, unpublished_value_violations(_body(body), published_answers(report))
+        )
+        return MarkdownRenderer().render(report)
+
+    def test_a_paragraph_states_a_value_s_state_once(self) -> None:
+        other = "203.0.113.9"
+        text = self._marked(
+            f"It reaches {REFUSED} first. It reaches {REFUSED} and {other} next. "
+            f"Then {other} again.\n\nLater it reaches {REFUSED}."
+        )
+
+        shown, beside = REFUSED.replace(".", "[.]"), other.replace(".", "[.]")
+        assert (
+            f"It reaches {shown} first. **[not published by this run: {shown} ({REFUSAL})]** "
+            f"It reaches {shown} and {beside} next. "
+            f"**[not published by this run: {beside} (no: {NO_TABLE_ROW})]** "
+            f"Then {beside} again.\n"
+        ) in text
+        assert (
+            f"Later it reaches {shown}. **[not published by this run: {shown} ({REFUSAL})]**"
+        ) in text
+
+    def test_marking_a_text_of_many_paragraphs_is_linear(self) -> None:
+        sentence = f"It reaches {REFUSED}."
+        report = _report()
+        record_flagged_statements(
+            report, unpublished_value_violations(_body(sentence), published_answers(report))
+        )
+        context = _Context.of(report)
+        text = context.marked("\n\n".join([f"{sentence} {sentence}"] * 4))
+
+        assert text.count("not published by this run") == 4
+        assert_scales(
+            lambda size: "\n \t\n".join([sentence, *["Words."] * size, sentence]),
+            60_000,
+            context.marked,
+        )
 
     def test_a_table_cell_carries_the_state_beside_the_value(self) -> None:
         from malspark.reporting.models import C2Channel, ConfigItem, HostIdentifier

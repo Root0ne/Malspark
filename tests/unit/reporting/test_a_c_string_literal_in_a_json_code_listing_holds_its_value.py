@@ -10,7 +10,8 @@ asked the spellings it was asked before, so a literal whose run-time string
 doubles its backslashes is not read as the value. An entry of a tool that
 declares no kind is searched at full strength in the value's other spellings,
 whatever its name or its answer's shape; a question about it names the
-spellings that were read and says nothing the search cannot know.
+spellings that were read and says nothing the search cannot know, and is not
+asked where the literal is the value itself.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ from malspark.schemas.evidence import LedgerEntry
 # Invented values: a registry path, its parent key, a mutex name.
 PATH = "Software\\ExampleVendor\\Tool"
 PARENT = "Software\\ExampleVendor"
+# A longer path the first one opens: an entry that writes it alone does not state PATH.
+BELOW = PATH + "\\Settings"
 MUTEX = "Global\\examplegate"
 # What the plain spellings ask, and what a code listing stored as JSON is also asked.
 PLAIN = "read as written, as JSON writes it or as the triage pack quotes it;"
@@ -141,7 +144,7 @@ class TestThePlainSpellingsAreTheOnlyOnesAskedElsewhere:
         self,
     ) -> None:
         for tool in ("source_view", "decompile_fn"):
-            texts = _texts(_listing(f"p = {_c(PATH)};", tool=tool), _strings(PATH))
+            texts = _texts(_listing(f"p = {_c(BELOW)};", tool=tool), _strings(PATH))
 
             assert "ev_0010" not in texts.code_listings
             (found,) = _cited(PATH, texts)
@@ -154,7 +157,7 @@ class TestThePlainSpellingsAreTheOnlyOnesAskedElsewhere:
     def test_an_undeclared_answer_listing_self_named_functions_is_no_listing_here(self) -> None:
         answer = json.dumps(
             {
-                "FUN_00401000": f"void FUN_00401000(void) {{ open({_c(PATH)}); }}",
+                "FUN_00401000": f"void FUN_00401000(void) {{ open({_c(BELOW)}); }}",
                 "FUN_00401100": "void FUN_00401100(void) { return; }",
             }
         )
@@ -166,7 +169,7 @@ class TestThePlainSpellingsAreTheOnlyOnesAskedElsewhere:
 
     def test_a_declared_kind_that_lists_no_code_is_read_in_the_plain_spellings(self) -> None:
         texts = _texts(
-            _entry("ev_0010", "floss", json.dumps({"0x401000": f"p = {_c(PATH)};"})),
+            _entry("ev_0010", "floss", json.dumps({"0x401000": f"p = {_c(BELOW)};"})),
             _strings(PATH),
         )
 
@@ -174,6 +177,14 @@ class TestThePlainSpellingsAreTheOnlyOnesAskedElsewhere:
         assert f"in the answer of ev_0010 (floss), which the sentence cites, {PLAIN}" in (
             found.message
         )
+
+    def test_a_literal_that_is_the_value_leaves_nothing_to_ask_whoever_lists_it(self) -> None:
+        for tool in ("source_view", "decompile_fn", "floss"):
+            texts = _texts(_listing(f"p = {_c(PATH)};", tool=tool), _strings(PATH))
+
+            assert _cited(PATH, texts) == []
+            # For the question alone: no value is held by it.
+            assert not texts.holds("ev_0010", PATH)
 
     def test_a_search_answer_holding_the_value_only_as_its_pattern_is_never_a_holder(
         self,

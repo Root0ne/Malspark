@@ -27,7 +27,7 @@ prose are printed as written, defanged, with only the citations moved.
 from __future__ import annotations
 
 import re
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -36,7 +36,11 @@ from typing import TYPE_CHECKING, Any
 
 from malspark.agents._indicator_denylists import inside_a_longer_token
 from malspark.core.logger import logger
-from malspark.pipeline.validation import NUMERIC_CONFIDENCE_CODE, UNPUBLISHED_VALUE_CODE
+from malspark.pipeline.validation import (
+    NUMERIC_CONFIDENCE_CODE,
+    UNPUBLISHED_VALUE_CODE,
+    refanged_with_places,
+)
 from malspark.reporting.composer_pro import (
     _NUMERIC_CONFIDENCE,
     ValueReader,
@@ -75,6 +79,7 @@ from malspark.reporting.renderers.markdown import (
     _EV_RE,
     _NETWORK_KINDS,
     _NOTE_LIMIT,
+    _PARAGRAPH_BREAK_RE,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
     EXTRACTED_NOTE,
@@ -1292,16 +1297,66 @@ def _token_end(sentence: str, end: int) -> int:
     return stop
 
 
-def _with_unpublished_state(sentence: str, values: Iterable[str]) -> str | None:
+def _user_parts(sentence: str) -> list[tuple[int, int]]:
+    """Where ``sentence`` writes a user, and a password, before the ``@`` of a host: all of a
+    URL behind its scheme, which a password may hold any sign of, or the word else."""
+    spans: list[tuple[int, int]] = []
+    for token in re.finditer(r"\S+", sentence):
+        scheme = token[0].find("://")
+        words = (
+            [(token.start() + scheme + 3, token.end())]
+            if scheme != -1
+            else [
+                (token.start() + word.start(), token.start() + word.end())
+                for word in re.finditer(r"[^,;()<>\"'`]+", token[0])
+            ]
+        )
+        for start, end in words:
+            at = sentence.rfind("@", start, end)
+            if at != -1:
+                spans.append((start, at))
+    return spans
+
+
+def _named_at_the_end(
+    sentence: str, values: Sequence[str], stated: Sequence[tuple[int, int]]
+) -> list[str]:
+    """Those of ``values`` the state at the end of ``sentence`` names: not one that stands
+    only in tokens ``stated`` already, or in the user part of an address, which is not
+    printed a second time."""
+    if not values:
+        return []
+    passed = [*stated, *_user_parts(sentence)]
+    out: list[str] = []
+    for value in values:
+        places = [m.span() for m in re.finditer(re.escape(value), sentence, re.IGNORECASE)]
+        if not places or any(
+            not any(a <= start and end <= b for a, b in passed) for start, end in places
+        ):
+            out.append(value)
+    return out
+
+
+def _with_unpublished_state(
+    sentence: str, values: Iterable[str], said: frozenset[str] = frozenset()
+) -> str:
     """``sentence`` with the platform's state written after the first place each value
     stands as a whole token (:func:`_whole_value`) that no earlier value's place
     overlaps, or else as a URL's or a path's host (:func:`_url_host`), at the end of
     its token and past a code span or a quotation it stands in: a bracket right after
     it that speaks of publication is replaced, any other is kept with the state after
-    it. Deterministic: the words are fixed, whatever the model wrote. ``None`` where a
-    value stands nowhere: the sentence is then left out."""
+    it. A value of ``said``, whose state its paragraph has given already, gets none
+    again; a bracket of the model's on publication is replaced all the same.
+    Deterministic: the words are fixed, whatever the model wrote. The sentence is read
+    as the check read it, its defanging undone (``refanged_with_places``), and printed as
+    written. A value with no such place is named with its state at the sentence's end
+    (:func:`_named_at_the_end`): a state alone there reads as the last value's."""
     edits: list[tuple[int, int, str]] = []
     claimed: list[tuple[int, int]] = []
+    written, (sentence, places) = sentence, refanged_with_places(sentence)
+    unplaced: list[str] = []
+    # The tokens given the state, each from its first character.
+    stated: list[tuple[int, int]] = []
     for value in dict.fromkeys(v for v in values if v):
         found = None
         # A value standing alone first; else as a URL's or a path's host, the
@@ -1315,8 +1370,11 @@ def _with_unpublished_state(sentence: str, values: Iterable[str]) -> str | None:
             if found is not None:
                 break
         if found is None:
-            return None
+            if value not in said:
+                unplaced.append(value)
+            continue
         begin, end = found
+        token = begin - len(re.split(r"\s", sentence[:begin])[-1]), _token_end(sentence, begin)
         bracket = re.match(r"\s*\(", sentence[end:])
         if bracket is not None:
             depth, close = 1, end + bracket.end()
@@ -1326,14 +1384,23 @@ def _with_unpublished_state(sentence: str, values: Iterable[str]) -> str | None:
             claimed.append((begin, close))
             if _ABOUT_PUBLICATION.search(sentence[end + bracket.end() : close]):
                 edits.append((end, close, f" ({UNPUBLISHED_STATE})"))
+                stated.append(token)
                 continue
             end = close
         else:
             claimed.append((begin, end))
-        edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
-    for begin, stop, said in sorted(edits, reverse=True):
-        sentence = sentence[:begin] + said + sentence[stop:]
-    return sentence
+        if value not in said:
+            edits.append((end, end, f" ({UNPUBLISHED_STATE})"))
+            stated.append(token)
+    if named := _named_at_the_end(sentence, unplaced, stated):
+        # Before the sentence's own end mark, and behind a state that stands there already.
+        end = max([len(sentence.rstrip().rstrip(".!?")), *(stop for _begin, stop, _put in edits)])
+        # A name or an address: ``defang`` writes either by the one kind.
+        states = "; ".join(f"{defang(value, 'ip')}: {UNPUBLISHED_STATE}" for value in named)
+        written = f"{written[: places[end]]} ({states}){written[places[end] :]}"
+    for begin, stop, put in sorted(edits, reverse=True):
+        written = written[: places[begin]] + put + written[places[stop] :]
+    return written
 
 
 def _worded_confidence(sentence: str) -> str:
@@ -1415,10 +1482,13 @@ class _Analyst:
         such sentence with its mark (``_Context.marked``); the analyst report
         prints no mark. A sentence flagged only for a value the run does not
         publish stands with the platform's fixed state after each such value,
-        in place of any bracket of the model's on publication, and is left out
-        where such a value stands nowhere as a whole token; one flagged only
+        in place of any bracket of the model's on publication, and at the
+        sentence's end where such a value stands nowhere as a whole token; the
+        state is written once a value and paragraph, at the first of its
+        sentences. One flagged
         for a confidence written as
-        a number stands with the confidence in words; any other is left out,
+        a number stands with the confidence in words, and one flagged for both
+        with both; any other is left out,
         with the spaces ``left_out_span`` takes, and counted where ``count``.
         A sentence is found as written and with its citations taken out, as
         a procedure's first sentence is printed, wherever it stands
@@ -1428,6 +1498,7 @@ class _Analyst:
         One pass over the flagged sentences, the longest first.
         """
         edits: list[tuple[int, int, str | None]] = []
+        stated: dict[int, tuple[str, list[str]]] = {}
         for sentence, _mark in self.ctx.flagged:
             if not sentence:
                 continue
@@ -1440,6 +1511,9 @@ class _Analyst:
                     if rewrite is None and not _stands_whole(text, start, end):
                         continue
                     edits.append((start, end, rewrite))
+                    if rewrite is not None and UNPUBLISHED_VALUE_CODE in codes:
+                        stated[start] = (form, codes)
+        edits = self._stated_once(text, edits, stated)
         for start, end, rewrite in sorted(edits, reverse=True):
             if rewrite is None:
                 start, end = left_out_span(text, start, end)
@@ -1449,22 +1523,51 @@ class _Analyst:
             text = text[:start] + rewrite + text[end:]
         return text
 
-    def _flag_rewrite(self, sentence: str, codes: list[str]) -> str | None:
+    def _stated_once(
+        self,
+        text: str,
+        edits: list[tuple[int, int, str | None]],
+        stated: dict[int, tuple[str, list[str]]],
+    ) -> list[tuple[int, int, str | None]]:
+        """``edits`` with each unpublished value's state written once a paragraph of
+        ``text``: ``stated`` gives the sentence and codes of each edit that writes one, by
+        where it starts."""
+        if len(stated) < 2:
+            return edits
+        breaks = [found.start() for found in _PARAGRAPH_BREAK_RE.finditer(text)]
+        out: list[tuple[int, int, str | None]] = []
+        paragraph, said = -1, frozenset[str]()
+        for start, end, rewrite in sorted(edits, key=lambda edit: edit[0]):
+            if start in stated:
+                if (here := bisect_left(breaks, end)) != paragraph:
+                    paragraph, said = here, frozenset()
+                form, codes = stated[start]
+                rewrite = self._flag_rewrite(form, codes, said)
+                said |= {value for _kind, value, _state in self.ctx._read_again(form) or []}
+            out.append((start, end, rewrite))
+        return out
+
+    def _flag_rewrite(
+        self, sentence: str, codes: list[str], said: frozenset[str] = frozenset()
+    ) -> str | None:
         """What the analyst report prints for one flagged sentence, or ``None`` to leave
         it out (:meth:`_unflagged`): a value the run does not publish given the
-        platform's own state, a confidence written as a number worded."""
-        if codes == [UNPUBLISHED_VALUE_CODE]:
+        platform's own state, but one ``said`` in its paragraph already, and a confidence
+        written as a number worded."""
+        if not codes or not {*codes} <= {UNPUBLISHED_VALUE_CODE, NUMERIC_CONFIDENCE_CODE}:
+            return None
+        if NUMERIC_CONFIDENCE_CODE in codes:
+            sentence = _worded_confidence(sentence)
+        if UNPUBLISHED_VALUE_CODE in codes:
             # The sentence stands with the platform's own state after each value
             # the run does not publish, in place of what the model wrote of it;
             # the mark, with the table's reason, is the bundle's.
-            try:
-                unstated = self.ctx._unstated(sentence)
-            except Exception:  # noqa: BLE001 — a sentence not read is left out
+            unstated = self.ctx._read_again(sentence)
+            if unstated is None:
+                # A sentence not read is left out.
                 return None
-            return _with_unpublished_state(sentence, (value for _kind, value, _ in unstated))
-        if codes == [NUMERIC_CONFIDENCE_CODE]:
-            return _worded_confidence(sentence)
-        return None
+            return _with_unpublished_state(sentence, (value for _kind, value, _ in unstated), said)
+        return sentence
 
     def _as_said(
         self,

@@ -2517,6 +2517,17 @@ class RuleStanding(BaseModel):
     named_by: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
+class QuotedLineRow(BaseModel):
+    """A line a claim quotes beside an entry's id, and whether that text was found
+    (``reporting.quoted_lines``): ``found`` or ``found shortened``, each also with ``only in
+    the triage pack`` behind it, ``not found`` or ``not compared``."""
+
+    model_config = _STRICT_CONFIG
+
+    entry_id: str
+    state: str
+
+
 class ClaimInForceRow(BaseModel):
     """One analyst claim in force, whole, as the report lists it.
 
@@ -2547,10 +2558,14 @@ class ClaimInForceRow(BaseModel):
     technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     unverified_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
     absence_kept_technique_ids: list[str] = Field(default_factory=list, exclude_if=lambda v: not v)
+    # Why the claim names no technique, as written (``ClaimEvidence.technique_reason``).
+    technique_reason: str = Field(default="", exclude_if=lambda v: not v)
+    # Each line its evidence quotes beside an entry's id, in its order.
+    quoted_lines: list[QuotedLineRow] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class FlaggedStatement(BaseModel):
-    """A sentence of the report model's that a check asked about and that survived the retry.
+    """A sentence of the report model's that a check flagged and that stands as written.
 
     The sentence as the model wrote it, the finding's code, and what the check
     found in a few words (``credential theft``, ``T1003``). The renderers mark
@@ -2563,7 +2578,9 @@ class FlaggedStatement(BaseModel):
     code: str
     label: str = ""
     # False where the answer came by a path with no turn to ask on (structured
-    # output): the mark then says the model was not asked.
+    # output): the mark then says the model was not asked. False too for a finding no
+    # writer is ever asked about (``validation.RECORDED_ONLY_CODES``), whose mark says
+    # only what the platform found.
     asked: bool = True
     # A sentence the agreement round left out of the analyst report, a state of its own: the
     # places of that report it is left out of (``section_agreement.passages_of``), each that

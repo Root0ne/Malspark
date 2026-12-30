@@ -453,7 +453,7 @@ A whole retry that restates fewer of the first answer's claims than it leaves ou
 
 ### `isr.technique_line_unread`
 
-A claim whose TECHNIQUE line is more than ids or NONE. No id is read from it, and the analyst is asked once for ids alone. A list of ids separated by commas, "and", slashes or semicolons is read (`base_agent.read_technique_line`) and not asked, and so is an id with a closing note in brackets that decides nothing or says the id is not asserted.
+A claim whose TECHNIQUE line is more than ids or NONE. No id is read from it, and the analyst is asked once for ids alone. A list of ids separated by commas, "and", slashes or semicolons is read (`base_agent.read_technique_line`) and not asked, and so is an id with a closing note in brackets that decides nothing or says the id is not asserted. A line that opens with NONE and gives its reason claims none; the reason is kept beside the claim.
 
 - **Raised at** `malspark.pipeline.validation:technique_line_violation`
 - **Constant** `malspark.pipeline.validation:TECHNIQUE_LINE_UNREAD_CODE`
@@ -763,11 +763,11 @@ No comment names its meaning; the message at `malspark.pipeline.validation:techn
 
 ### `report.unpublished_value`
 
-No comment names its meaning; the message at `malspark.pipeline.validation:unpublished_value_violations` reads: "the text names values this run does not publish, without their state: \<said>. A value this run does not publish is written only with its publish state beside it. Write the state beside each value, or write the text without the value."
+No comment names its meaning; the message at `malspark.pipeline.validation:unpublished_value_violations` reads: "the text names values this run does not publish, without their state: \<said>. Each sentence is marked where it stands."
 
 - **Raised at** `malspark.pipeline.validation:unpublished_value_violations`
 - **Constant** `malspark.pipeline.validation:UNPUBLISHED_VALUE_CODE`
-- **Docs** [The rendered report](/docs/architecture/rendered-report/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Validation and feedback](/docs/concepts/validation/)
 
 ### `report.value_inside_a_longer_token`
 
@@ -775,7 +775,7 @@ A value a cited entry holds only inside a longer run of letters or digits (`stat
 
 - **Raised at** `malspark.pipeline.validation:stated_value_violations`, `malspark.pipeline.validation:wrong_entry_citations`
 - **Constant** `malspark.pipeline.validation:STATED_VALUE_INSIDE_A_TOKEN_CODE`
-- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Validation loops](/docs/architecture/validation-loops/)
+- **Docs** [The rendered report](/docs/architecture/rendered-report/), [Validation loops](/docs/architecture/validation-loops/), [Validation and feedback](/docs/concepts/validation/)
 
 ### `report.value_not_carried`
 
