@@ -86,9 +86,10 @@ GROUNDS_SYSTEM = (
     "characters.\n"
     '- "absent": only where the sentence denies something: the name these entries do not hold, '
     "quoted in the sentence as an entry writes it, or a list of at most six. Never a "
-    'description: for "it starts no other program" copy words that show it.\n'
+    'description: for "it starts no other program" say what the entry does hold, "the process '
+    'tree holds only ...", and copy that.\n'
     '- "points": what the finding speaks for: "harm", "harmless", or "open" where it settles '
-    "neither.\n"
+    'neither. A scanner or rule set that matched nothing is "open", never "harmless".\n'
     'A ground has "shows", "absent" or both.\n'
     "\n"
     "Name what speaks against your verdict too, where the record holds it: the reader has to see "
@@ -98,7 +99,8 @@ GROUNDS_SYSTEM = (
     "\n"
     "THE CHECK. Code looks up every number, count, abbreviation, name and quoted text of a "
     "sentence in the entries it names. Write each as the entry does, and none it does not hold: "
-    'say what it means in plain words instead. A name in "absent" is looked up too, and fails '
+    "say what it means in plain words instead. A folder, a key or an account is named so too, "
+    'not by its kind. A name in "absent" is looked up too, and fails '
     "where an entry holds it or shows only a part of its rows. A sentence with "
     '"no", "not" or "never" needs "absent", or words in "shows" that say no themselves. A '
     'detonation is named as "the first detonation" or "the second detonation", and is the one '

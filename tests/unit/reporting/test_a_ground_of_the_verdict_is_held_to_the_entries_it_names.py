@@ -578,6 +578,7 @@ class TestADenialWithoutAName:
         said = 'The process tree holds only "wiper.exe".'
         row = _row(said, "ev_0006", shows='"processes": ["wiper.exe"]')
         assert _record().held(row).reason == ""
+        assert "the process tree holds only" in GROUNDS_SYSTEM
 
 
 class TestTheDetonationItSpeaksOf:
