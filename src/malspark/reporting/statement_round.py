@@ -105,14 +105,16 @@ QUESTION_CALL = "statement question"
 # A statement stands and has an entry named for it that it did not name.
 ENTRY_NAMED_CODE = "statement.entry_named"
 
-# A statement stands without a row: it denies something, leaves it open or speaks of the report.
+# A statement stands without a row: it denies something, leaves it open, speaks of the report,
+# gives advice or opens what follows it.
 KEPT_CODE = "statement.kept"
 
 # A statement written anew, or with a part of it cut out.
 CHANGED_CODE = "statement.changed"
 
-# A statement that stands as written though the check objects to it, unanswered or in a fixed
-# place, or though the check failed on it.
+# A statement that stands as written though the check objects to it: unanswered, by its writer or
+# by a reader, in a fixed place, with a citation its text may not carry, or as the check failed on
+# it.
 NOT_SETTLED_CODE = "statement.not_settled"
 
 # The rows of the whole record a second search adds at most.

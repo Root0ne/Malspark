@@ -841,7 +841,7 @@ A section shown claims of its own subject that answers with nothing in any field
 
 A statement written anew, or with a part of it cut out.
 
-- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Raised at** `malspark.reporting.statement_round:_Round._written_anew`, `malspark.reporting.statement_round:_row`
 - **Constant** `malspark.reporting.statement_round:CHANGED_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -855,9 +855,9 @@ A statement stands and has an entry named for it that it did not name.
 
 ### `statement.kept`
 
-A statement stands without a row: it denies something, leaves it open or speaks of the report.
+A statement stands without a row: it denies something, leaves it open, speaks of the report, gives advice or opens what follows it.
 
-- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_Round._nearest`, `malspark.reporting.statement_round:_row`
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_Round._keep_what_leads_in`, `malspark.reporting.statement_round:_Round._kept`, `malspark.reporting.statement_round:_Round._nearest`, `malspark.reporting.statement_round:_row`
 - **Constant** `malspark.reporting.statement_round:KEPT_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
@@ -865,15 +865,15 @@ A statement stands without a row: it denies something, leaves it open or speaks 
 
 A sentence the statement check left out for want of evidence (`reporting.statement_round`).
 
-- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_row`
+- **Raised at** `malspark.reporting.statement_round:_Round._unsettled_ends`, `malspark.reporting.statement_round:_row`
 - **Constant** `malspark.reporting.section_agreement:STATEMENT_LEFT_OUT_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 
 ### `statement.not_settled`
 
-A statement that stands as written though the check objects to it, unanswered or in a fixed place, or though the check failed on it.
+A statement that stands as written though the check objects to it: unanswered, by its writer or by a reader, in a fixed place, with a citation its text may not carry, or as the check failed on it.
 
-- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_Round.written`, `malspark.reporting.statement_round:_row`
+- **Raised at** `malspark.reporting.statement_round:_Round._follows`, `malspark.reporting.statement_round:_Round._named`, `malspark.reporting.statement_round:_Round._unsettled_ends`, `malspark.reporting.statement_round:_Round.written`, `malspark.reporting.statement_round:_row`
 - **Constant** `malspark.reporting.statement_round:NOT_SETTLED_CODE`
 - **Docs** [Validation loops](/docs/architecture/validation-loops/)
 

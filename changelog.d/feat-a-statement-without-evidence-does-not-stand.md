@@ -7,7 +7,10 @@
   entry it did not name gets it, and the writer is asked about the rest. A
   statement that stays without evidence is left out of the report and listed in
   the evidence bundle with the reason. A sentence its writer corrects or cuts needs
-  a row that shows the new one. The verdict, the severity, the family and the
+  a row that shows the new one, and keeps every value the evidence holds; up to three
+  entries may be named for one sentence. No sentence goes and no denial is turned round
+  until a second reading, with the nearest rows of the whole evidence, finds nothing for
+  it either. The verdict, the severity, the family and the
   category are never left out, the limitations only where the evidence says
   otherwise. The check ships off and adds report calls to the cost of a run; `scripts/replay/statement_round.py` counts and prices them
   for a stored run.
