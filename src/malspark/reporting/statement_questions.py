@@ -878,14 +878,14 @@ class Rules:
                     f"shows {_it(part.unshown)}"
                 )
         # A name that went may belong to the first sentence's fault, which a reader can tell.
-        seek = tuple(value for value in lost if _goes_with(value, waits, found))
-        if not void and seek:
-            void = self._told_to_keep(seek, held, record)
+        lost = {value: entry for value, entry in lost.items() if _goes_with(value, waits, found)}
+        if not void and lost:
+            void = self._told_to_keep(lost, held, record)
         doubt = not unit.objection and self._in_doubt(new, held.named, record, new=True)
         return replace(
             held,
             void=void,
-            seek=tuple(value for value in seek if lost[value]),
+            seek=tuple(value for value, entry in lost.items() if entry),
             against=bool(waits) or doubt,
             changes=found,
             open=waits,
@@ -1165,11 +1165,11 @@ class Rules:
                 lost[value] = entry
         return lost
 
-    def _told_to_keep(self, lost: Sequence[str], held: Held, record: Together) -> str:
-        """Why a new text may not leave out ``lost``: the entry that holds each, or that no copied
-        row states another number."""
-        held_by = {value: entry for value in lost if (entry := self._holding(value))}
-        held_by = {value: entry for value, entry in held_by.items() if not _is_short(value)}
+    @staticmethod
+    def _told_to_keep(lost: Mapping[str, str], held: Held, record: Together) -> str:
+        """Why a new text may not leave out ``lost`` (:meth:`_lost`): the entry that holds each,
+        or that no copied row states another number."""
+        held_by = {value: entry for value, entry in lost.items() if entry}
         if held_by:
             entries = list(dict.fromkeys(held_by.values()))
             return (
@@ -1185,7 +1185,7 @@ class Rules:
             else ""
         )
         return (
-            f"the new text leaves out the number {_told(lost)}, and no copied row states "
+            f"the new text leaves out the number {_told(list(lost))}, and no copied row states "
             f"another one{shown}; keep it, or copy a row that states the other and name both "
             'in "why"'
         )

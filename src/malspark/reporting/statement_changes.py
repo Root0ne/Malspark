@@ -4,7 +4,7 @@ A new text is the old sentence with changes. :func:`changes` lays the two side b
 and gives each change as a :class:`Part`: the words that go, and what comes in their place. Pure
 wording is no change: an article, a joining word, an ending, the order of plain words, a denial told
 at another place of the same thing. What each part needs before it may be written says
-``statement_questions.Rules.settled``; here stands only what a part is:
+``statement_questions.Rules.settles``; here stands only what a part is:
 
 - what goes *finds* something, or it denies, limits or hedges: by a word for it, as a condition, as
   an item of a denial that stays, or as a word taken out of the middle of a part ("hardly"), since
