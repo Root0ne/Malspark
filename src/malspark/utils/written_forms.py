@@ -521,8 +521,9 @@ _PATH_READ_AS_BREAKS_RE = re.compile(
 _BREAKS_WRITTEN = str.maketrans({"\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"})
 
 
-# A character a JSON text may write as an escape.
-_MAY_BE_ESCAPED_RE = re.compile(r"[^ !#-.0-\[\]-~]")
+# A character a JSON text may write as an escape: a quote, a slash, a backslash, a control
+# character and all beyond ASCII.
+_MAY_BE_ESCAPED_RE = re.compile(r"[\"/\\\x00-\x1f\x7f-\U0010ffff]")
 
 
 def json_document(text: str) -> Any:
