@@ -49,10 +49,28 @@ _BRACE = re.compile(r"[{}]")
 _EMPTY_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
 # A request's first line, by the protocol it names.
 _REQUEST_LINE = re.compile(r"\bhttp/\d", re.IGNORECASE)
-# A port written right behind a host, and one a record gives in a field of that name.
+# A port written right behind a host.
 _PORT_BEHIND = re.compile(r"\]?:(\d{1,5})(?!\w)")
-_PORT_FIELD = re.compile(r'(?:^port: |"port"\s{0,4}:\s{0,4}"?)(\d{1,5})(?!\w)', re.MULTILINE)
-_PORT_OF = {"http": "80", "https": "443"}
+# A field that gives a port or a host by its name, in a record's JSON or in words; and which
+# of the ports is the one the request came from.
+_PORT_FIELD = re.compile(
+    r"(?<![\w.-])((?:source |src |client |local )?[\w.-]{0,40}port)[\"']?\s{0,4}[:=]\s{0,4}"
+    r"[\"']?(\d{1,5})(?!\w)"
+)
+_HOST_FIELD = re.compile(
+    r"(?<![\w.-])(?:[\w.-]{0,40}[_.-])?(?:host|hostname|authority)[\"']?\s{0,4}[:=]\s{0,4}"
+    r"[\"']?(?!\d{1,5}(?![\w.]))[\w\[]"
+)
+_PORT_NAME = re.compile(
+    r"(?:.*[ _.-])?(?:d|dst|dest|destination|remote|server|target|peer|resp)?port"
+)
+_SOURCE_PORT_NAME = re.compile(r"(?:.*[ _.-])?(?:s|src|source|client|local|orig)[ _.-]?port")
+_HOST_NAME = re.compile(r"(?:.*[ _.-])?(?:host|hostname|authority)")
+_PORT_OF = {"http": "80", "https": "443", "ws": "80", "wss": "443", "ftp": "21"}
+# A URL's scheme, its authority without a port, and the port.
+_URL_PORT = re.compile(r"([a-z][a-z0-9+.-]*)(://[^/?#]*?)(?::(\d{1,5}))?(?=[/?#]|$)", re.IGNORECASE)
+# What closes a URL that is a host alone.
+_HOST_ALONE = re.compile(r"/?(?:$|[\s\"'<>|`\\,;)\]}])")
 # How much of the fields around an object of an answer is read with it.
 _AROUND = 1024
 # What ends a URL in a text, and how far back the start of one that holds
@@ -281,41 +299,64 @@ class _UrlParts:
         ):
             return False
         given = "\n".join(_string_leaves(getattr(entry, "args", None)))
-        if any(self._in(one, fold=True, any_port=True) for one in (given, _refanged(given))):
+        if any(self._named_in(one) for one in (given, _refanged(given))):
             return False
         kept = str(getattr(entry, "output", "") or "")
         if not kept or getattr(entry, "truncated", False):
             return True
         return any(self._in(record, fold=False) for record in _records(kept))
 
-    def _in(self, record: str, *, fold: bool, any_port: bool = False) -> bool:
+    def _named_in(self, given: str) -> bool:
+        """Whether a call's arguments name the host and the path, whatever the port."""
+        text = given.lower()
+        return any(True for _at in self._places(text)) and _path_stands(self.path.lower(), text)
+
+    def _in(self, record: str, *, fold: bool) -> bool:
         path = self.path.lower() if fold else self.path
         text = record.lower()
         ports = set(self._ports(text))
         behind = ports - {""}
-        if not ports or not (
-            any_port or (self.port in behind if behind else self._port_apart(text))
-        ):
+        if not ports or not (self.port in behind if behind else self._port_apart(text)):
             return False
         return _path_stands(path, text if fold else record)
 
-    def _ports(self, text: str) -> Iterator[str]:
-        """The port written behind each place ``text`` names the host, ``""`` for none."""
+    def _places(self, text: str) -> Iterator[tuple[int, int]]:
+        """Where ``text`` names the host whole."""
         address = ":" in self.host
         for start in _starts("domain", self.host, text):
             end = start + len(self.host)
             # Without its brackets an address of colons may be a part of a longer one.
-            if address and ":" in (text[start - 1 : start], text[end : end + 1]):
-                continue
-            behind = _PORT_BEHIND.match(text, end)
-            yield str(int(behind[1])) if behind else ""
+            if not (address and ":" in (text[start - 1 : start], text[end : end + 1])):
+                yield start, end
+
+    def _ports(self, text: str) -> Iterator[str]:
+        """The port written behind each place ``text`` names the host asked, ``""`` for none.
+
+        The host of a URL in the record is where the request came from or is sent on to. It
+        is the host asked only where the URL is that host alone and no field names a host.
+        """
+        names_a_host: bool | None = None
+        for start, end in self._places(text):
+            port = _PORT_BEHIND.match(text, end)
+            if _inside_a_url(text, start):
+                if names_a_host is None:
+                    names_a_host = _HOST_FIELD.search(text) is not None
+                if names_a_host or not _HOST_ALONE.match(text, port.end() if port else end):
+                    continue
+            yield str(int(port[1])) if port else ""
 
     def _port_apart(self, text: str) -> bool:
         """Whether a record that names the host without a port is one of the URL's port."""
-        fields = {str(int(one)) for one in _PORT_FIELD.findall(text)}
-        if fields or self.own_port:
-            return not fields or self.port in fields
-        return any(True for _at in _starts("port", self.port, text))
+        asked: set[str] = set()
+        came_from: set[str] = set()
+        for name, port in _PORT_FIELD.findall(text):
+            if _SOURCE_PORT_NAME.fullmatch(name):
+                came_from.add(str(int(port)))
+            elif _PORT_NAME.fullmatch(name):
+                asked.add(str(int(port)))
+        if asked or self.own_port:
+            return not asked or not self.port or self.port in asked
+        return self.port not in came_from and any(True for _at in _starts("port", self.port, text))
 
 
 def _path_stands(path: str, text: str) -> bool:
@@ -359,8 +400,7 @@ def _objects(read: Any) -> Iterator[str]:
             plain = [str(one) for one in node.values() if isinstance(one, str | int | float)]
             texts = [one for one in plain if "\n" in one]
             own = "\n".join(one for one in plain if "\n" not in one)
-            if isinstance(port := node.get("port"), str | int):
-                own += f"\nport: {port}"
+            own += "".join(_named_fields(node))
             # What stands around an object is kept short: a deep answer costs its length.
             around = f"{around[-_AROUND:]}\n{own}" if around else own
             yield around
@@ -372,16 +412,32 @@ def _objects(read: Any) -> Iterator[str]:
             yield from _records(node) if "\n" in node else (f"{around[-_AROUND:]}\n{node}",)
 
 
+def _named_fields(node: dict[Any, Any]) -> Iterator[str]:
+    """The fields of an object that give a host or a port, each as a line with its name."""
+    for key, value in node.items():
+        name = str(key).strip(":").lower()
+        if len(name) > 40 or not isinstance(value, str | int) or "\n" in str(value):
+            continue
+        if any(one.fullmatch(name) for one in (_PORT_NAME, _SOURCE_PORT_NAME, _HOST_NAME)):
+            yield f"\n{name}: {value}"
+
+
 def _spellings(kind: str, value: str) -> list[str]:
     """The spellings a value is searched in: a registry path under each name of its hive, a
-    URL with and without a closing separator."""
+    URL with and without a closing separator, and with and without its scheme's own port."""
     from malspark.reporting.dedupe import REGISTRY_KINDS, hive_spellings
 
     text = str(value or "").strip()
     if kind in REGISTRY_KINDS:
         return hive_spellings(text)
     if kind == "url":
-        return list(dict.fromkeys([text, text.rstrip("/")]))
+        urls = [text]
+        read = _URL_PORT.match(text)
+        usual = _PORT_OF.get(read[1].lower(), "") if read else ""
+        if read and usual and read[3] in (None, usual):
+            bare = f"{read[1]}{read[2]}"
+            urls += [f"{bare}{port}{text[read.end() :]}" for port in ("", f":{usual}")]
+        return list(dict.fromkeys(form for one in urls for form in (one, one.rstrip("/"))))
     return [text]
 
 

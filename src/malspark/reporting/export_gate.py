@@ -16,7 +16,7 @@ way and withholds nothing. The sample's own digests and the verdict are never as
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from typing import Any
 
 from malspark.reporting.models import stated_family
@@ -63,32 +63,52 @@ def exported_family(report: Any) -> str:
     return stated_family(getattr(getattr(report, "attribution", None), "family", None))
 
 
-def names_the_withheld_family(report: Any, objects: Iterable[Any] = ()) -> Callable[[Any], bool]:
+class Naming:
+    """Whether a text holds one of ``names`` as a word of its own.
+
+    A label (a name, a category, a type) in any case. In ``prose`` a name that is a plain
+    word with a capital is not the same word in small letters: "registry hive" names no Hive.
+    """
+
+    def __init__(self, names: Iterable[str]) -> None:
+        listed = sorted({one for one in names if one}, key=len, reverse=True)
+        self._named = re.compile(
+            rf"(?<![^\W_])(?:{'|'.join(map(re.escape, listed))})(?![^\W_])" if listed else r"(?!)",
+            re.IGNORECASE,
+        )
+        self._words = {one.casefold() for one in listed if one.isalpha() and one.istitle()}
+
+    def __call__(self, text: Any, *, prose: bool = False) -> bool:
+        return any(
+            not (prose and found[0].islower() and found[0].casefold() in self._words)
+            for found in self._named.finditer(str(text or ""))
+        )
+
+
+def names_the_withheld_family(report: Any, objects: Iterable[Any] = ()) -> Naming:
     """Whether a text names the family the export withholds, asked of one text at a time.
 
-    By the family's name or an alias of it, as a word of its own in any case: "<family>
-    ransomware" and a scanner's "Ransom.<family>" name it too. The aliases are the names of
-    the malware ``objects`` one of whose names is the family's; a word for a type of malware
-    is none. Never where no family is withheld.
+    By the family's name or an alias of it: "<family> ransomware" and a scanner's
+    "Ransom.<family>" name it too. The aliases are the names of the malware ``objects`` one
+    of whose names is the family's. A word for a type of malware is none, nor is one for the
+    file itself or the file's own name. Never where no family is withheld.
     """
+    from malspark.analysis.coverage import _SELF_WORDS
     from malspark.reporting.renderers.stix_renderer import category_type_words
 
     family = stated_family(getattr(getattr(report, "attribution", None), "family", None))
     if not family or not family_names_nothing(report):
-        return lambda _text: False
-
-    def naming(names: Iterable[str]) -> Callable[[Any], bool]:
-        words = "|".join(re.escape(one.casefold()) for one in names)
-        named = re.compile(rf"(?<![^\W_])(?:{words})(?![^\W_])")
-        return lambda text: named.search(str(text or "").casefold()) is not None
-
-    by_name = naming([family])
+        return Naming(())
+    by_name = Naming([family])
     named = [(one.name, *one.aliases) for one in objects if getattr(one, "type", "") == "malware"]
+    own = str(getattr(getattr(report, "identity", None), "file_name", "") or "").casefold()
+    no_alias = {*_SELF_WORDS, "file", own}
     aliases = [
         alias
         for names in named
         if any(map(by_name, names))
         for alias in map(stated_family, names)
-        if alias and [alias.casefold()] != [word for word, _kind in category_type_words(alias)]
+        if alias.casefold() not in no_alias
+        and [alias.casefold()] != [word for word, _kind in category_type_words(alias)]
     ]
-    return naming([family, *aliases])
+    return Naming([family, *aliases])

@@ -700,14 +700,20 @@ def _rule_name_seed(report: MalwareReport) -> str:
     can reason about the name that will actually be emitted.
     """
     from malspark.reporting.export_gate import family_names_nothing, names_the_withheld_family
+    from malspark.reporting.models import stated_family
+    from malspark.reporting.renderers.stix_renderer import category_type_words
 
     attribution = getattr(report, "attribution", None)
     family = getattr(attribution, "family", None) if attribution is not None else None
     category = getattr(report, "malware_category", None)
     if family_names_nothing(report):
+        if stated_family(family):
+            # The category may hold the family's name or an alias only the judge's bundle
+            # gives: the words it has for a type of malware are kept, and no other.
+            withheld = names_the_withheld_family(report)
+            types = (word for word, _kind in category_type_words(category) if not withheld(word))
+            category = " ".join(dict.fromkeys(types))
         family = None
-    if names_the_withheld_family(report)(category):
-        category = None
     return str(family or category or "unknown")
 
 

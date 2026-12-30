@@ -97,7 +97,7 @@ from malspark.reporting.dedupe import (
     process_identity,
     registry_record,
 )
-from malspark.reporting.export_gate import exported_family, names_the_withheld_family
+from malspark.reporting.export_gate import Naming, exported_family, names_the_withheld_family
 from malspark.reporting.extracted_record import (
     EXTRACTED_SOURCE,
     ONLY_IN_A_TEXT,
@@ -1423,7 +1423,7 @@ class ExtendedSTIXRenderer:
         #    reads it.
         summary = report.executive_summary.strip()
         about = malware_id or sample_hash_id
-        if withheld(summary):
+        if withheld(summary, prose=True):
             self.declined.append(
                 (
                     FAMILY_WITHOUT_EVIDENCE_CODE,
@@ -1554,7 +1554,7 @@ class ExtendedSTIXRenderer:
         report: MalwareReport,
         family: str,
         ledger_order: Mapping[str, int],
-        withheld: Callable[[Any], bool],
+        withheld: Naming,
     ) -> tuple[str, str | None]:
         """Add the export's own malware object for the sample to ``objects``.
 
@@ -1745,7 +1745,7 @@ def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) 
     return word != "benign" and (word == "malware" or bool(family) or stands_in)
 
 
-def _is_named(obj: Any, withheld: Callable[[Any], bool]) -> bool:
+def _is_named(obj: Any, withheld: Naming) -> bool:
     """Whether a judge's malware object is named, or aliased, for a family the export withholds."""
     return isinstance(obj, Malware) and any(map(withheld, (obj.name, *obj.aliases)))
 
@@ -1754,7 +1754,7 @@ def _is_named(obj: Any, withheld: Callable[[Any], bool]) -> bool:
 _REF_ENDINGS = ("_ref", "_refs")
 
 
-def _without_what_names(obj: Any, withheld: Callable[[Any], bool]) -> tuple[Any, str]:
+def _without_what_names(obj: Any, withheld: Naming) -> tuple[Any, str]:
     """A judge's object without its texts that name a family the export withholds, and the
     recorded sentence, ``""`` where it has none.
 
@@ -1769,7 +1769,7 @@ def _without_what_names(obj: Any, withheld: Callable[[Any], bool]) -> tuple[Any,
         value = getattr(obj, name)
         if name in ("pattern", "type", "id", "relationship_type") or name.endswith(_REF_ENDINGS):
             continue
-        if isinstance(value, str) and withheld(value):
+        if isinstance(value, str) and withheld(value, prose=name != "name"):
             update[name] = None
         elif isinstance(value, list) and any(isinstance(v, str) and withheld(v) for v in value):
             update[name] = [v for v in value if not (isinstance(v, str) and withheld(v))]

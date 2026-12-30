@@ -423,6 +423,16 @@ class TestAUrlHeldInParts:
             ("http://{h}/a", '{{"host": "{h}", "port": 8080, "uri": "/a"}}', False),
             ("http://{h}/a", '{{"host": "{h}", "port": 80, "uri": "/a"}}', True),
             ("http://{h}/a", '[{{"host": "{h}", "port": 8080, "uri": "/a"}}, {{"n', False),
+            ("http://{h}/a", '{{"host": "{h}", "dport": 8080, "uri": "/a"}}', False),
+            ("http://{h}/a", '{{"host": "{h}", "sport": 50000, "dport": 80, "uri": "/a"}}', True),
+            ("http://{h}/a", '{{"host": "{h}", "transport": 6, "uri": "/a"}}', True),
+            ("http://{h}:8080/a", '{{"host": "{h}", "dport": 9, "uri": "/a", "n": 8080}}', False),
+            ("http://{h}:8080/a", '{{"host": "{h}", "src_port": 8080, "uri": "/a"}}', False),
+            ("http://{h}:8080/a", '{{"host": "{h}", "destPort": 8080, "uri": "/a"}}', True),
+            ("http://{h}/a", '[{{"host": "{h}", "dst.port": 8080, "uri": "/a"}}, {{"n', False),
+            ("http://{h}/a", "GET /a host={h} source port: 50000 destination port: 81", False),
+            ("http://{h}/a", "GET /a host={h} source port: 50000", True),
+            ("gopher://{h}/a", '{{"host": "{h}", "port": 70, "uri": "/a"}}', True),
         ],
     )
     @pytest.mark.parametrize("host", ["c2.example.com", "192.0.2.7", HOST, "[2001:db8::7]"])
@@ -432,6 +442,40 @@ class TestAUrlHeldInParts:
         searched = SearchedAnswers.of([_request("ev_0001", stated.format(h=host))])
 
         assert searched.stating(url.format(h=host), []) == (["ev_0001"] if held else [])
+
+    @pytest.mark.parametrize(
+        ("stated", "held"),
+        [
+            (f"GET /a HTTP/1.1\r\nHost: b.example\r\nReferer: http://{HOST}/x", False),
+            (f"GET /a HTTP/1.1\r\nHost: b.example\r\nOrigin: http://{HOST}", False),
+            (f"GET /a HTTP/1.1\r\nHost: {HOST}\r\nReferer: http://b.example/x", True),
+            (json.dumps({"host": "b.example", "uri": "/a", "location": f"http://{HOST}/x"}), False),
+            (json.dumps({"host": "b.example", "uri": "/a", "origin": f"http://{HOST}"}), False),
+            (json.dumps({"uri": "/a", "h": {"Host": "b.example", "O": f"http://{HOST}"}}), False),
+            (json.dumps({"ip": "192.0.2.1", "uri": "/a", "from": f"http://{HOST}/x"}), False),
+            (json.dumps({"hostname": "desk", "domain": HOST, "uri": "/a"}), True),
+            (json.dumps({"base": f"http://{HOST}", "paths": ["/a", "/b"]}), True),
+        ],
+    )
+    def test_the_host_of_another_url_in_the_record_is_not_the_one_asked(
+        self, stated: str, held: bool
+    ) -> None:
+        searched = SearchedAnswers.of([_request("ev_0001", stated)])
+
+        assert searched.stating(f"http://{HOST}/a", []) == (["ev_0001"] if held else [])
+
+    @pytest.mark.parametrize("scheme, port", [("http", 80), ("https", 443)])
+    @pytest.mark.parametrize("path", ["", "/", "/a"])
+    def test_its_scheme_s_own_port_written_or_not_is_the_same_url(
+        self, scheme: str, port: int, path: str
+    ) -> None:
+        bare, written = f"{scheme}://{HOST}{path}", f"{scheme}://{HOST}:{port}{path}"
+        for listed, answer in ((bare, written), (written, bare), (written, written)):
+            for text in (f"calls {answer} once", json.dumps({"uri": answer})):
+                searched = SearchedAnswers.of([_request("ev_0001", text)])
+                assert searched.holding("url", listed) == ["ev_0001"], (listed, text)
+        other = SearchedAnswers.of([_request("ev_0001", f"{scheme}://{HOST}:8080{path}")])
+        assert other.holding("url", bare) == other.holding("url", written) == []
 
     @pytest.mark.parametrize(
         ("host", "longer"),
@@ -471,7 +515,10 @@ class TestAUrlHeldInParts:
         (row,) = [one for one in report.consolidated_iocs if one.kind == "url"]
         assert publishes(row.published) and row.evidence_ids == ["ev_0001"]
 
-    @pytest.mark.parametrize("answer", ["GET /a ", "\r\n\r\n", "/a/gate.php?id=71 "])
+    @pytest.mark.parametrize(
+        "answer",
+        ["GET /a ", "\r\n\r\n", "/a/gate.php?id=71 ", f"http://{HOST} ", "a.port-", "src port "],
+    )
     def test_the_reading_is_linear_in_the_answer(self, answer: str) -> None:
         def searched(size: int) -> SearchedAnswers:
             return SearchedAnswers.of([_request("ev_0001", f"{HOST} {answer * size}")])
@@ -596,7 +643,7 @@ class TestAFamily:
             (named,) = [o for o in json.loads(text)["objects"] if o["type"] == "malware"]
             assert named["name"] == "unknown"
             assert named.get("malware_types", []) == (["ransomware"] if " " in category else [])
-        assert _rule_name_seed(report) == "unknown"
+        assert _rule_name_seed(report) == ("ransomware" if " " in category else "unknown")
         rules = build_detection_rules(report)
         assert [one.kind for one in rules] == ["suricata"]
         assert FAMILY.lower() not in f"{rules[0].name}{rules[0].body}".lower()
@@ -615,6 +662,7 @@ class TestAFamily:
             text = _exports(report, Bundle(objects=[judge]))["stix"]
             (made,) = [o for o in json.loads(text)["objects"] if o["type"] == "malware"]
             assert made["name"] == named and "othername" not in text.lower()
+            assert _rule_name_seed(report) == "loader"
 
     def test_a_category_that_only_begins_like_it_is_kept(self) -> None:
         report = self._report(grounded=False)
@@ -639,6 +687,28 @@ class TestAFamily:
         assert FAMILY not in text and "a loader" in text
         assert [code for code, _said in renderer.declined].count(FAMILY_WITHOUT_EVIDENCE_CODE) == 3
         assert kept.description == f"Like {FAMILY}."
+
+    @pytest.mark.parametrize(
+        ("family", "summary", "leaves"),
+        [
+            (FAMILY, "The sample encrypts files. This malware is packed.", True),
+            (FAMILY, f"The sample is {FAMILY.upper()}.", False),
+            ("Hive", "It writes a registry hive.", True),
+            ("Hive", "It is Hive.", False),
+            ("LockThing", "It is lockthing.", False),
+        ],
+    )
+    def test_a_word_of_the_language_is_not_its_name(
+        self, family: str, summary: str, leaves: bool
+    ) -> None:
+        report = self._report(grounded=False)
+        report.attribution.family = family
+        report.identity.file_name = "invoice.exe"
+        report.executive_summary = summary
+        names = ["sample", "Malware", "invoice.exe", "loader"]
+        judge = Malware(name="sample", aliases=[family, *names], malware_types=["x"])
+
+        assert (summary in _exports(report, Bundle(objects=[judge]))["stix"]) is leaves
 
     def test_a_value_that_holds_its_name_is_the_run_s_and_stays(self) -> None:
         pattern = f"[file:name = '{FAMILY}.exe']"
