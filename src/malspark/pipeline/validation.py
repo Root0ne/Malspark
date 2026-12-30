@@ -11655,6 +11655,8 @@ class EntryTexts:
     _echo_free: dict[str, tuple[tuple[str, str | None], ...]] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # Whether an entry's own answer holds a value (:func:`answer_holds`).
+    _answered: dict[tuple[str, str], bool] = field(default_factory=dict, compare=False, repr=False)
     # The texts each entry's byte runs decode to (:meth:`byte_readings_of`).
     _decoded: dict[str, tuple[tuple[str, bool, bool], ...]] = field(
         default_factory=dict, compare=False, repr=False
@@ -11967,6 +11969,7 @@ class EntryTexts:
             _bytes={},
             _decoded={},
             _byte_chances={},
+            _answered={},
         )
 
     def _answer_arguments(self, entry_id: str) -> Any:
@@ -12876,22 +12879,48 @@ def answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
     """Whether an entry's own answer holds ``value``.
 
     A failed call's text is the failure's. An answer that only repeats the value
-    as the call's argument holds it where it says something about it (a lookup's
-    addresses); one that found nothing, or holds nothing beside the echo, does not.
-    Nor does one asked for more than the value: what a search for one word or another
-    found is no find of the word it does not write.
+    from its own call holds it where it says something about what it was asked (a
+    lookup's addresses); one that found nothing, or holds nothing beside the echo,
+    does not. Nor does one asked for this or that (:data:`_ALTERNATION_RE`): what
+    it found is no find of the word it does not write. The call is that of the
+    entry whose answer a repeat holds. Read once for each entry and value.
     """
+    key = (entry_id, value)
+    if key not in entries._answered:
+        entries._answered[key] = _reads_as_an_answer(entries, entry_id, value)
+    return entries._answered[key]
+
+
+def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
+    """:func:`answer_holds`, not kept."""
+    from malspark.agents._indicator_denylists import whole_value_in
+
     if entry_id in entries.failed or not entries.holds(entry_id, value):
         return False
-    if _only_echoed(entries, entry_id, value, fields=False) != ECHO_FREE_HOLDS_NONE:
-        # Outside the echo too, be it inside a longer run: strings stored without a gap.
+    echoed = _only_echoed(entries, entry_id, value, fields=False)
+    if not echoed:
         return True
-    asked = _call_echoes(entries, entry_id)
+    holder = entries.holder_of.get(entry_id) or entry_id
+    if answer_found_nothing(entries.entries.get(holder)):
+        return False
+    if echoed == ECHO_FREE_HOLDS_IT_INSIDE:
+        # Inside a longer run outside the echo: strings stored without a gap.
+        return True
+    spellings = [spelling.strip().lower() for spelling in library_spellings(value)]
     return (
-        any(spelling.strip().lower() in asked for spelling in library_spellings(value))
-        and not answer_found_nothing(entries.entries.get(entry_id))
-        and _values_in_answer(entries, entry_id) > 0
+        any(
+            asked in spellings
+            or not _ALTERNATION_RE.search(asked)
+            and any(whole_value_in(spelling, asked, plain=True) for spelling in spellings)
+            for asked in _call_echoes(entries, holder)
+        )
+        and _values_in_answer(entries, holder) > 0
     )
+
+
+# A search for this or that: a ``|`` with something written against it. One between white space
+# hands a command's output on.
+_ALTERNATION_RE = re.compile(r"(?<![\s|])\||\|(?![\s|])")
 
 
 def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) -> str:

@@ -1776,8 +1776,9 @@ def _where_quoted(
     its own bundle once called a claim unsupported that an entry it was never
     shown carried word for word. A value no entry holds gets no note, nor does
     an entry that only repeats it from its own call (``validation.answer_holds``):
-    a search for a word that found nothing does not hold it. What a failed
-    call says of its failure does stand in its entry. A value that is
+    a search that repeats its word in the field it was asked in and found no
+    such word does not hold it. What a failed call says of its failure does
+    stand in its entry. A value that is
     the path the sandbox started the submitted file from (``started``,
     ``evidence_bundles.sandbox_start_matcher``) carries the words every
     surface writes beside its row.

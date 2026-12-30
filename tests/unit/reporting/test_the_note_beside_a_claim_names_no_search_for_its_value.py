@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from malspark.pipeline.validation import EntryTexts
+from malspark.pipeline.validation import EntryTexts, answer_holds, ledger_absences
 from malspark.reporting.composer import _where_quoted
 from malspark.schemas.evidence import LedgerEntry
 
@@ -25,8 +25,19 @@ def _entry(entry_id: str, answer: Any, **args: Any) -> LedgerEntry:
     )
 
 
-def _note(*entries: LedgerEntry) -> str:
-    return _where_quoted(CLAIM, EntryTexts.from_ledger(entries))
+def _note(*entries: LedgerEntry, claim: str = CLAIM) -> str:
+    return _where_quoted(claim, EntryTexts.from_ledger(entries))
+
+
+def _empty_search(answer: dict[str, Any]) -> LedgerEntry:
+    entry = _entry("ev_0001", answer, pattern="KeyName")
+    facts = {"v": 1, "kind": "strings", "rows": "/rows/*"}
+    return entry.model_copy(update={"facts": facts, "structured": answer})
+
+
+def _asks(entry: LedgerEntry, sentence: str) -> bool:
+    """Whether a sentence that says the value is absent is asked about."""
+    return bool(ledger_absences(sentence, EntryTexts.from_ledger([entry])))
 
 
 @pytest.mark.parametrize("pattern", ["KeyName", "re:(?i)(other|KeyName)"])
@@ -57,6 +68,48 @@ def test_a_search_that_found_it_among_strings_stored_without_a_gap_holds_it() ->
 def test_a_lookup_of_the_value_that_says_something_of_it_holds_it() -> None:
     said = {"name": "KeyName", "seen": 4, "hosts": ["gate.example"]}
     assert "ev_0001" in _note(_entry("ev_0001", said, name="KeyName"))
+
+
+@pytest.mark.parametrize(
+    ("value", "asked", "field"),
+    [
+        ("gate.example", "https://gate.example/a/b.php", "url"),
+        ("Software\\KeyName", "HKCU\\Software\\KeyName", "key"),
+        ("KeyName", "lib.dll!KeyName", "name"),
+        ("KeyName", "*KeyName*", "pattern"),
+        ("KeyName", "strings a | grep KeyName", "command"),
+    ],
+)
+def test_a_lookup_that_says_something_of_what_the_value_stands_in_holds_it(
+    value: str, asked: str, field: str
+) -> None:
+    said = _entry("ev_0001", {field: asked, "seen": 4, "offsets": [4096]}, **{field: asked})
+    assert "ev_0001" in _note(said, claim=f'It names "{value}".')
+    assert _asks(said, f"`{value}` is not in the ledger.")
+
+
+def test_a_repeat_holds_what_the_entry_it_repeats_holds() -> None:
+    first = _entry("ev_0001", {"name": "KeyName", "seen": 4}, name="KeyName")
+    again = first.model_copy(
+        update={"id": "ev_0002", "args": {"evidence_id": "ev_0001"}, "repeated_of": "ev_0001"}
+    )
+    held = EntryTexts.from_ledger([first, again])
+    assert [answer_holds(held, one, "KeyName") for one in ("ev_0001", "ev_0002")] == [True, True]
+
+    empty = _empty_search({"pattern": "KeyName", "rows": [], "scanned": 7})
+    again = empty.model_copy(
+        update={"id": "ev_0002", "args": {"evidence_id": "ev_0001"}, "repeated_of": "ev_0001"}
+    )
+    held = EntryTexts.from_ledger([empty, again])
+    assert [answer_holds(held, one, "KeyName") for one in ("ev_0001", "ev_0002")] == [False, False]
+
+
+@pytest.mark.parametrize("beside", [{"compiled": r"\bKeyName\b"}, {"saved": "findKeyName1"}])
+def test_a_declared_search_without_a_row_holds_nothing(beside: dict[str, str]) -> None:
+    empty = _empty_search({"pattern": "KeyName", "rows": [], "scanned": 7, **beside})
+    assert _note(empty) == ""
+    assert not _asks(empty, "`KeyName` is not in the ledger.")
+    assert not _asks(empty, "`KeyName` is not shown in [ev_0001].")
 
 
 def test_what_a_failed_call_says_stands_in_its_entry() -> None:
