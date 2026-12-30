@@ -802,14 +802,19 @@ class MarkdownRenderer:
         lines.append(
             _row("File name (as submitted)", _code_span(ctx.plain(ident.file_name or "unknown")))
         )
-        lines.append(_row("Size", f"{ident.file_size_bytes:,} bytes"))
+
+        def given(*facts: str) -> str:
+            listed = _ids(ctx.value(one, pipes=True) for one in facts_entries(report, *facts))
+            return f" ({listed})" if listed else ""
+
+        lines.append(_row("Size", f"{ident.file_size_bytes:,} bytes{given('size')}"))
         header = _header_facts(report)
         kind = ctx.value(ident.file_type)
         if header["architecture"]:
             kind += f", {ctx.value(header['architecture'])}"
         if header["is_dll"] is not None:
             kind += ", DLL" if header["is_dll"] else ", executable"
-        lines.append(_row("Type", kind))
+        lines.append(_row("Type", kind + given("file_type", "architecture", "is_dll")))
         platforms = [
             p for p in (report.severity.affected_platforms if report.severity else []) if p
         ]
@@ -819,24 +824,26 @@ class MarkdownRenderer:
         if header["is_dll"] and name.endswith(".exe"):
             lines.append(_row("Name and type", "a DLL submitted under an .exe name"))
         if ident.mime_type:
-            lines.append(_row("MIME", ctx.value(ident.mime_type)))
+            lines.append(_row("MIME", ctx.value(ident.mime_type) + given("mime")))
         if ident.magic_bytes:
-            lines.append(_row("Magic bytes", _code_span(ctx.plain(str(ident.magic_bytes)))))
+            magic = _code_span(ctx.plain(str(ident.magic_bytes)))
+            lines.append(_row("Magic bytes", magic + given("magic_hex")))
         if header["compile_timestamp"]:
             lines.append(
                 _row(
                     "Compile timestamp",
-                    f"{header['compile_timestamp']} (header value; can be forged)",
+                    f"{header['compile_timestamp']} (header value; can be forged)"
+                    + given("compile_timestamp"),
                 )
             )
         if ident.language_or_compiler:
             lines.append(_row("Compiler / language", ctx.value(ident.language_or_compiler)))
         if header["export_name"]:
-            lines.append(
-                _row("Export directory name", _code_span(ctx.plain(str(header["export_name"]))))
-            )
+            exported = _code_span(ctx.plain(str(header["export_name"])))
+            lines.append(_row("Export directory name", exported + given("export_name")))
         if ident.internal_name:
-            lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
+            internal = _code_span(ctx.plain(str(ident.internal_name)))
+            lines.append(_row("Internal name", internal + given("internal_name")))
         signing = ident.signing
         cited = f" ({ctx.value(signing.evidence_id)})" if signing.evidence_id else ""
         lines.append(_row("Signed", f"{signed_words(signing, ctx.value)}{cited}"))
@@ -854,7 +861,9 @@ class MarkdownRenderer:
         static = report.static
         if static is not None and (static.packer_matches or static.packer_hint):
             names = ", ".join(str(m.get("name") or "not recorded") for m in static.packer_matches)
-            lines.append(_row("Packer signatures", ctx.value(names or static.packer_hint)))
+            listed = _ids(ctx.value(i, pipes=True) for i in static.rows_from.get("packer", ()))
+            packers = ctx.value(names or static.packer_hint) + (f" ({listed})" if listed else "")
+            lines.append(_row("Packer signatures", packers))
         lines.append(_row("Reputation", _reputation_line(report)))
         lines.append(_row("Report generated", report.generated_at.isoformat()))
         lines.append("")
@@ -870,7 +879,8 @@ class MarkdownRenderer:
             ("TLSH", hashes.tlsh),
         ):
             if value:
-                lines.append(_row(algo, _code_span(str(value))))
+                fact = algo.lower().replace("sha-", "sha")
+                lines.append(_row(algo, _code_span(str(value)) + given(fact)))
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
@@ -986,18 +996,14 @@ class MarkdownRenderer:
                 note = " _(unresolved: report.flow_voice; no sandbox observation in this run)_"
             else:
                 note = ""
-            lines.append(
-                _prose_step(
-                    index,
-                    # A step whose only sentence the agreement question left out reads
-                    # "-", as the analyst report prints it (T-600).
-                    _cited(
-                        f"{ctx.line(step.action) or '-'} ({mark})", step.evidence_refs, step.action
-                    )
-                    + ctx.cited_row_mark(step)
-                    + note,
-                )
-            )
+            # A step whose only sentence the agreement question left out reads
+            # "-", as the analyst report prints it (T-600).
+            action = ctx.line(step.action) or "-"
+            if whole := entries_of_the_step(step.action, step.evidence_refs):
+                said = f"{action} ({mark}; {WHOLE_STEP}: {_cite(whole)})"
+            else:
+                said = _cited(f"{action} ({mark})", step.evidence_refs, step.action)
+            lines.append(_prose_step(index, said + ctx.cited_row_mark(step) + note))
         return "\n".join(lines)
 
     # ------------------------------------------------------------------
@@ -1031,7 +1037,10 @@ class MarkdownRenderer:
                     static.sections, lambda s: (s.name, s.virtual_address, s.raw_offset)
                 )
             )
-            measured.append(f"_{MEASURED}:_ section entropy {entropies}.")
+            read = _ids(ctx.value(i, pipes=True) for i in static.rows_from.get("sections", ()))
+            measured.append(
+                f"_{MEASURED}:_ section entropy {entropies}" + (f" ({read})." if read else ".")
+            )
         if static is not None and static.packer_matches:
             measured.extend(["", f"_{MEASURED}:_ packer signatures", ""])
             # A confidence column only where a match states one: a column of
@@ -1355,7 +1364,7 @@ class MarkdownRenderer:
         whose, table = _observed_requests(report, ctx.plain, status=True)
         if table:
             said = " ".join(filter(None, (f"_{OBSERVED}:_ requests", whose)))
-            measured.extend(["", said, "", *table])
+            measured.extend(["", said, "", *table, *_evidence_line(requests_source(report))])
         if net is not None and (net.ja3_fingerprints or net.ja3s_fingerprints):
             prints = [f"JA3 {_code_span(_one_line(j))}" for j in net.ja3_fingerprints]
             prints += [f"JA3S {_code_span(_one_line(j))}" for j in net.ja3s_fingerprints]
@@ -1385,6 +1394,7 @@ class MarkdownRenderer:
         ]
         if carved or dropped:
             measured.extend([f"_{PER_ROW}:_ payloads", ""])
+            once = one_source(op.get("evidence_ids") or () for op in dropped[:20])
             measured.append(_row("Name/offset", "Size", "SHA-256", "Type", "Source"))
             measured.append(_divider(5))
             for res in carved[:10]:
@@ -1413,11 +1423,15 @@ class MarkdownRenderer:
                                 dropped_by(op),
                                 _observed_cell(op.get("observed_in"), ctx)
                                 or in_the_first(report).strip(),
+                                "" if once else _ids(op.get("evidence_ids") or ()),
                             )
                             if part
                         ),
                     )
                 )
+            if once:
+                of_the_dropped = " (the dropped files)" if carved else ""
+                measured.extend(["", f"_Evidence: {_ids(once)}{of_the_dropped}_"])
             measured.extend(_left_out(len(carved), 10, "carved payloads"))
             measured.extend(_dropped_left_out(dropped, 20))
         # What the carver's own cap left out, stated beside what it carved.
@@ -1492,7 +1506,9 @@ class MarkdownRenderer:
                 for root in distinct_processes(dyn.process_tree)
                 for line in _process_tree_lines(root, 0, ctx.plain)
             ]
-            lines.extend([_plain_heading("Process tree"), "", *_fenced("\n".join(tree)), ""])
+            lines.extend([_plain_heading("Process tree"), "", *_fenced("\n".join(tree))])
+            listed_by = dict.fromkeys(i for node in dyn.process_tree for i in node.evidence_ids)
+            lines.extend([*_evidence_line(listed_by), ""])
 
         if dyn.detonation_trees:
             from malspark.reporting.renderers.detonation_parts import further_detonation_lines
@@ -1505,18 +1521,20 @@ class MarkdownRenderer:
                 [
                     _plain_heading("File operations"),
                     "",
-                    _row("Path", "Operation", "API"),
-                    _divider(3),
+                    *sourced_table(
+                        ["Path", "Operation", "API"],
+                        [
+                            [
+                                _code_span(_whole(ctx.plain(str(op.get("path", ""))))),
+                                ctx.value(op.get("operation", "-")),
+                                ctx.value(op.get("api", "-")),
+                            ]
+                            for op in files[:40]
+                        ],
+                        [op.get("evidence_ids") or () for op in files[:40]],
+                    ),
                 ]
             )
-            for op in files[:40]:
-                lines.append(
-                    _row(
-                        _code_span(_whole(ctx.plain(str(op.get("path", ""))))),
-                        ctx.value(op.get("operation", "-")),
-                        ctx.value(op.get("api", "-")),
-                    )
-                )
             lines.extend(_left_out(len(files), 40, "file operations"))
             lines.append("")
 
@@ -1525,22 +1543,29 @@ class MarkdownRenderer:
                 [
                     _plain_heading("Registry modifications"),
                     "",
-                    _row("Hive", "Key", "Value", "Operation"),
-                    _divider(4),
+                    *sourced_table(
+                        ["Hive", "Key", "Value", "Operation"],
+                        [_registry_cells(reg, ctx.plain) for reg in dyn.registry_mods[:40]],
+                        [reg.evidence_ids for reg in dyn.registry_mods[:40]],
+                    ),
                 ]
             )
-            lines.extend(_registry_row(reg, ctx.plain) for reg in dyn.registry_mods[:40])
             lines.extend(_left_out(len(dyn.registry_mods), 40, "registry modifications"))
             lines.append("")
 
         mutexes = [
-            str(op.get("name"))
+            op
             for op in dyn.file_operations
             if isinstance(op, dict) and op.get("operation") == "mutex" and op.get("name")
         ]
         if mutexes:
             lines.extend([_plain_heading("Mutexes"), ""])
-            lines.extend(_item(_code_span(ctx.plain(name))) for name in mutexes[:40])
+            once = one_source(op.get("evidence_ids") or () for op in mutexes[:40])
+            for op in mutexes[:40]:
+                listed = "" if once else _ids(op.get("evidence_ids") or ())
+                name = _code_span(ctx.plain(str(op.get("name"))))
+                lines.append(_item(name + (f" ({listed})" if listed else "")))
+            lines.extend(_evidence_line(once))
             lines.extend(_left_out(len(mutexes), 40, "mutexes"))
             lines.append("")
 
@@ -1553,33 +1578,30 @@ class MarkdownRenderer:
             lines.append("")
 
         if dyn.notable_apis:
+            apis = [api for api in dyn.notable_apis[:20] if isinstance(api, dict)]
+            cells = [
+                [
+                    _code_span(ctx.plain(str(api.get("api", "-")))),
+                    _code_span(ctx.plain(str(api.get("process") or "-"))),
+                    api["count"] if isinstance(api.get("count"), int) else "not recorded",
+                ]
+                for api in apis
+            ]
+            lines.extend([_plain_heading("Notable APIs"), ""])
             lines.extend(
-                [_plain_heading("Notable APIs"), "", _row("API", "Process", "Count"), _divider(3)]
+                sourced_table(
+                    ["API", "Process", "Count"],
+                    cells,
+                    [api.get("evidence_ids") or () for api in apis],
+                )
             )
-            for api in dyn.notable_apis[:20]:
-                if isinstance(api, dict):
-                    count = api.get("count")
-                    lines.append(
-                        _row(
-                            _code_span(ctx.plain(str(api.get("api", "-")))),
-                            _code_span(ctx.plain(str(api.get("process") or "-"))),
-                            count if isinstance(count, int) else "not recorded",
-                        )
-                    )
             lines.extend(_left_out(len(dyn.notable_apis), 20, "notable APIs"))
             lines.append("")
 
         # Told apart by what the table prints: the processes are not among it.
         signatures = printed_signatures(dyn.sandbox_signatures)
         if signatures:
-            lines.extend(
-                [
-                    _plain_heading("Sandbox signatures"),
-                    "",
-                    _row("Name", "Severity", "Techniques", "Description"),
-                    _divider(4),
-                ]
-            )
+            lines.extend([_plain_heading("Sandbox signatures"), ""])
             # A hit the table prints once carries every detonation it was in,
             # and the side its rows state together.
             marks: dict[tuple[Any, ...], list[Any]] = {}
@@ -1588,17 +1610,21 @@ class MarkdownRenderer:
                 key = signature_identity_without_processes(sig)
                 marks.setdefault(key, []).extend(marks_of(sig))
                 hits.setdefault(key, []).append(sig)
+            keys = [signature_identity_without_processes(sig) for sig in signatures[:30]]
             lines.extend(
-                _signature_row(
-                    sig,
-                    _observed_cell(
-                        stated_marks(marks.get(signature_identity_without_processes(sig), [])),
-                        ctx,
-                    ),
-                    ctx.plain,
-                    side_of_hits(hits[signature_identity_without_processes(sig)]),
+                sourced_table(
+                    ["Name", "Severity", "Techniques", "Description"],
+                    [
+                        _signature_cells(
+                            sig,
+                            _observed_cell(stated_marks(marks.get(key, [])), ctx),
+                            ctx.plain,
+                            side_of_hits(hits[key]),
+                        )
+                        for sig, key in zip(signatures, keys, strict=False)
+                    ],
+                    [list(dict.fromkeys(i for s in hits[k] for i in s.evidence_ids)) for k in keys],
                 )
-                for sig in signatures[:30]
             )
             lines.extend(_left_out(len(signatures), 30, "sandbox signatures"))
             lines.append("")
@@ -1648,7 +1674,7 @@ class MarkdownRenderer:
                         or "-",
                     )
                 )
-            lines.append("")
+            lines.extend([*_evidence_line(static.rows_from.get("sections", ())), ""])
 
         if static.imports or static.api_capabilities:
             lines.extend([_plain_heading("Imports"), ""])
@@ -1662,6 +1688,7 @@ class MarkdownRenderer:
                     shown = ", ".join(_code_span(ctx.plain(str(f))) for f in functions[:12])
                     more = f" and {len(functions) - 12} more" if len(functions) > 12 else ""
                     lines.append(_row(_code_span(ctx.plain(str(dll))), shown + more))
+                lines.extend(_evidence_line(static.rows_from.get("imports", ())))
                 lines.extend(_left_out(len(by_dll), 40, "libraries"))
                 lines.append("")
             if static.api_capabilities:
@@ -1759,12 +1786,12 @@ class MarkdownRenderer:
                 for name in names[:60]:
                     lines.append(_row(_code_span(ctx.plain(str(name))), "-", "-"))
                 lines.extend(_left_out(len(names), 60, "exports"))
-            lines.append("")
+            lines.extend([*_evidence_line(static.rows_from.get("exports", ())), ""])
 
         if static.permissions:
             lines.extend([_plain_heading("Declared permissions"), ""])
             lines.extend(_item(_code_span(ctx.plain(name))) for name in static.permissions)
-            lines.append("")
+            lines.extend([*_evidence_line(static.rows_from.get("permissions", ())), ""])
 
         if static.embedded_resources:
             # The carver's note is stated with the carved payloads (5.8), not
@@ -1802,20 +1829,29 @@ class MarkdownRenderer:
             )
             lines.append("")
             answers = {_string_key(row): row.published for row in ctx.iocs}
-            lines.append(_row("Value", "Kind", "Notes", "Published"))
-            lines.append(_divider(4))
+            rows: list[list[Any]] = []
             for ioc in static.interesting_strings[:60]:
                 published = ctx.value(answers.get(_string_key(ioc)) or "-")
                 value = _whole(_defanged_text(ctx.plain(ioc.value)))
-                lines.append(
-                    _row(
+                rows.append(
+                    [
                         _code_span(value),
                         # A form row of the IOC table prints its form here too.
                         ctx.value(_form_of(ioc, ctx.forms) or ioc.kind),
                         ctx.value(ioc.notes) if ioc.notes else "-",
                         published,
-                    )
+                    ]
                 )
+            lines.extend(
+                sourced_table(
+                    ["Value", "Kind", "Notes", "Published"],
+                    rows,
+                    [
+                        [ctx.value(ioc.entry, pipes=True)] if ioc.entry else []
+                        for ioc in static.interesting_strings[:60]
+                    ],
+                )
+            )
             lines.extend(_left_out(len(static.interesting_strings), 60, "strings"))
             lines.append("")
 
@@ -1826,7 +1862,9 @@ class MarkdownRenderer:
             lines.extend(_own_functions_lines(report.own_functions, ctx))
 
         if static.pdb_path:
-            lines.extend([f"Debug PDB path: {_code_span(str(static.pdb_path))}", ""])
+            listed = _ids(ctx.value(i, pipes=True) for i in static.rows_from.get("pdb_path", ()))
+            path = _code_span(str(static.pdb_path)) + (f" ({listed})" if listed else "")
+            lines.extend([f"Debug PDB path: {path}", ""])
         if static.obfuscation_indicators:
             lines.append(
                 "Obfuscation indicators: "
@@ -1985,6 +2023,7 @@ class MarkdownRenderer:
                             part
                             for part in (
                                 ctx.context(row),
+                                _held_in(row, ctx),
                                 _observed_cell(row.observed_in, ctx),
                             )
                             if part
@@ -2026,7 +2065,7 @@ class MarkdownRenderer:
                             # "the host of <url>": the URL is defanged too.
                             ctx.context(row),
                             f"recovered by {ctx.recovered(row)}" if row.recovered_by else "",
-                            _held_in(row),
+                            _held_in(row, ctx),
                             _observed_cell(row.observed_in, ctx),
                         )
                         if part
@@ -3179,6 +3218,8 @@ class _Context:
         read = _indicator_rows(report, self._row_words.place)
         self._table_read = read is not None
         self.iocs = self._row_words.rows(read or [])
+        # The entries the build found each value in that names none itself, on first use.
+        self._holders: dict[tuple[str, str], list[str]] | None = None
         # The printed type of each row read from the file's strings that
         # nothing in the run reads as its kind; the kind stays every key.
         self.forms = _string_row_forms(report, self.iocs)
@@ -3715,6 +3756,18 @@ class _Context:
         leaves the table separator to the row; anywhere else ``pipes`` escapes it.
         """
         return _inline_safe(text, pipes=pipes, plain=self.plain)
+
+    def holders_of(self, row: ConsolidatedIOC) -> list[str]:
+        """The entries whose answers hold the row's value whole, as the build recorded them."""
+        from malspark.reporting.ledger_projection import value_key
+
+        if self._holders is None:
+            self._holders = {
+                (one.kind, value_key(one.kind, one.value)): one.held_by
+                for one in self.report.row_entries or ()
+            }
+        kind = str(row.kind or "")
+        return self._holders.get((kind, value_key(kind, row.value)), [])
 
     def line(self, text: Any) -> str:
         """Model prose that has to stay on one line: a list item, a step."""
@@ -7269,15 +7322,61 @@ def _ids(ids: Iterable[Any]) -> str:
     return ", ".join(_one_line(i) for i in ids if str(i).strip())
 
 
-def _held_in(row: ConsolidatedIOC) -> str:
-    """The entries a published row of the IOC table names that its other cells do not."""
-    from malspark.reporting.renderers.stix_renderer import publishes
+# How many of the entries holding a value the run does not publish its row names.
+_HOLDERS_NAMED = 3
 
-    if not publishes(row.published):
-        return ""
+
+def _held_in(row: ConsolidatedIOC, ctx: _Context) -> str:
+    """The entries a row of the IOC table rests on that its other cells do not name.
+
+    A row the run does not publish names none itself: the first of the entries the build
+    found its value in (``MalwareReport.row_entries``) stand for it, the rest counted."""
     said = set(_ids_in([row.published or "", row.recovered_by, row.context]))
-    listed = _ids(i for i in row.evidence_ids if i not in said)
-    return f"held in {listed}" if listed else ""
+    held = [i for i in row.evidence_ids if i not in said]
+    if held or row.evidence_ids:
+        return f"held in {_ids(held)}" if held else ""
+    found = [i for i in ctx.holders_of(row) if i not in said]
+    more = len(found) - _HOLDERS_NAMED
+    listed = _ids(found[:_HOLDERS_NAMED]) + (f" and {more:,} more" if more > 0 else "")
+    return f"held in {listed}" if found else ""
+
+
+def facts_entries(report: MalwareReport, *facts: str) -> list[str]:
+    """The entries the identity's ``facts`` were read from, each once."""
+    read = report.identity.facts_from
+    return list(dict.fromkeys(read[fact] for fact in facts if fact in read))
+
+
+def one_source(entries: Iterable[Sequence[Any]]) -> list[Any]:
+    """The entries every row of a table names alike, or ``[]`` where two rows differ."""
+    kept = {tuple(ids) for ids in entries}
+    return list(*kept) if len(kept) == 1 else []
+
+
+def _evidence_line(ids: Iterable[Any]) -> list[str]:
+    """The line under a table whose every row has the same entries, naming them once."""
+    listed = _ids(ids)
+    return ["", f"_Evidence: {listed}_"] if listed else []
+
+
+def sourced_table(
+    head: Sequence[str],
+    rows: Sequence[Sequence[Any]],
+    entries: Sequence[Sequence[Any]],
+    cite: Callable[[Sequence[Any]], str] | None = None,
+) -> list[str]:
+    """A table whose rows name the entries they were read from (``entries``, one a row).
+
+    Rows of one source name it once, on a line under the table; rows of several get a
+    column. ``cite`` writes a layout's own citation in that column; its caller says a
+    single source above the table (:func:`one_source`). Rows without entries add nothing.
+    """
+    once = one_source(entries)
+    column = any(entries) and not once
+    lines = [_row(*head, *(["Evidence"] if column else [])), _divider(len(head) + column)]
+    for cells, ids in zip(rows, entries, strict=True):
+        lines.append(_row(*cells, *([(cite or _ids)(ids) or "-"] if column else [])))
+    return lines if cite else [*lines, *_evidence_line(once)]
 
 
 def _cite(ids: Iterable[str]) -> str:
@@ -7300,6 +7399,31 @@ def _cited(text: str, ids: Iterable[str], written: str) -> str:
     if cited and not rest:
         return text
     return f"{text} {_cite(rest)}"
+
+
+# What stands before the entries of a step of several sentences, in its mark.
+WHOLE_STEP = "whole step"
+# A citation written after the stop of the sentence it belongs to.
+_CITED_AFTER_THE_STOP = re.compile(r"([.!?])\s*((?:\[ev_\d+(?:,\s*ev_\d+)*\])+)")
+
+
+def entries_of_the_step(action: str, ids: Iterable[Any]) -> list[str]:
+    """The entries of a step to print as the whole step's, or ``[]``.
+
+    Printed after a step of several sentences, they read as the last sentence's
+    alone. They are named as the whole step's where a sentence of it cites nothing,
+    or where an entry of the step stands in no sentence. A step of one sentence and
+    one whose sentences cite every entry between them, each its own, need no word."""
+    from malspark.reporting.composer_pro import sentences
+
+    named = list(dict.fromkeys(_one_line(i).strip() for i in ids if str(i).strip()))
+    parts = sentences(_CITED_AFTER_THE_STOP.sub(r" \2\1", _one_line(action)))
+    if not named or len(parts) < 2:
+        return []
+    cited = [_EV_RE.findall(part) for part in parts]
+    if all(cited) and not set(named).difference(*cited):
+        return []
+    return named
 
 
 def _ids_in(texts: Iterable[str]) -> list[str]:
@@ -7690,6 +7814,8 @@ def _ransomware_block(
         if note.company_id_hash:
             lines.extend([f"Victim/company ID: {_code_span(str(note.company_id_hash))}", ""])
         if note.verbatim_content or from_the_record:
+            if note.held_in and read.text and read.item is None:
+                lines.extend([f"Text {_cite(note.held_in)}:", ""])
             lines.extend(_note_lines(read, ctx, note_limit))
         elif note.sections:
             lines.extend(_prose_item(ctx.line(part)) for part in note.sections)
@@ -9112,8 +9238,17 @@ def in_the_first(report: MalwareReport) -> str:
     return " in the first detonation" if dynamic and dynamic.detonation_trees else ""
 
 
+def commands_entries(report: MalwareReport) -> list[list[str]]:
+    """The entries each command :func:`commands_started_rows` prints was read from."""
+    return [node.evidence_ids for node in started_by_the_sample(report)[0][:20]]
+
+
 def commands_started_rows(
-    report: MalwareReport, plain: Callable[[str], str], tree: str, further: str = ""
+    report: MalwareReport,
+    plain: Callable[[str], str],
+    tree: str,
+    further: str = "",
+    cite: Callable[[Sequence[Any]], str] | None = None,
 ) -> list[str]:
     """The table of the commands the sample started, and under it what the table leaves out.
 
@@ -9125,9 +9260,15 @@ def commands_started_rows(
     commands, _others = started_by_the_sample(report)
     if not commands:
         return []
-    lines = [_row("PID", "Command line"), _divider(2)]
-    for node in commands[:20]:
-        lines.append(_row(process_number(node), _code_span(_whole(plain(node.command_line)))))
+    lines = sourced_table(
+        ["PID", "Command line"],
+        [
+            [process_number(node), _code_span(_whole(plain(node.command_line)))]
+            for node in commands[:20]
+        ],
+        commands_entries(report),
+        cite,
+    )
     lines.extend(_left_out(len(commands), 20, "commands"))
     lines.extend(not_started_by_the_sample_line(report, tree))
     trees = report.dynamic.detonation_trees if report.dynamic else {}
@@ -9932,8 +10073,18 @@ REQUESTS_OF_OTHERS = "that no record places in the sample's process tree"
 TLS_MAKER_UNSTATED = "of connections whose process the record does not name"
 
 
+def requests_source(report: MalwareReport) -> list[str]:
+    """The entries every observed request of the report was read from alike, or ``[]``."""
+    urls = report.network.urls if report.network else []
+    return one_source(request.evidence_ids for request in urls if request.source == "sandbox")
+
+
 def _observed_requests(
-    report: MalwareReport, plain: Callable[[str], str], *, status: bool
+    report: MalwareReport,
+    plain: Callable[[str], str],
+    *,
+    status: bool,
+    cite: Callable[[Sequence[Any]], str] | None = None,
 ) -> tuple[str, list[str]]:
     """Whose the requests the sandbox observed are, for the line above them, and their table.
 
@@ -9942,7 +10093,8 @@ def _observed_requests(
     for all of them. The sample's
     own come first, then those whose maker is not established, the ones to an
     address the sample's tree reached before the rest: a long list of others
-    leaves none of them out.
+    leaves none of them out. Requests of several sources name theirs in a column; the
+    caller says a single one (:func:`requests_source`).
     """
     from malspark.reporting.renderers.stix_renderer import (
         REQUEST_ADDRESS_REACHED,
@@ -9981,8 +10133,9 @@ def _observed_requests(
     def value(text: Any) -> str:
         return _inline_safe(_whole(text or "-"), pipes=False, plain=plain)
 
-    shown = (True, True, status, True, each)
-    head = list(compress(("Method", "URL", "Status", "User-Agent", "Made by"), shown))
+    known = [request.evidence_ids for request, _is_own, _by in rows]
+    shown = (True, True, status, True, each, any(known) and not one_source(known))
+    head = list(compress(("Method", "URL", "Status", "User-Agent", "Made by", "Evidence"), shown))
     lines = [_row(*head), _divider(len(head))]
     for request, _is_own, by in rows[:20]:
         cells = (
@@ -9991,6 +10144,7 @@ def _observed_requests(
             value(request.status),
             value(request.user_agent),
             value(by),
+            (cite or _ids)(request.evidence_ids) or "-",
         )
         lines.append(_row(*compress(cells, shown)))
     return whose, [*lines, *_left_out(len(rows), 20, "requests")]
@@ -10001,9 +10155,11 @@ def _dropped_item(op: Mapping[str, Any]) -> str:
 
     A row with the sandbox's name for the file is that item whatever guest path
     it fills: two entries listing one item, one with the path and one without,
-    name one file. A row with no name is keyed by every field, its path among them.
+    name one file. A row with no name is keyed by every field but its entries, its path
+    among them.
     """
-    held = {k: v for k, v in op.items() if k != "path"} if op.get("name") else dict(op)
+    apart = {"path", "evidence_ids"} if op.get("name") else {"evidence_ids"}
+    held = {k: v for k, v in op.items() if k not in apart}
     return json.dumps(held, sort_keys=True, default=str)
 
 
@@ -10159,14 +10315,14 @@ def _named_value(mech: PersistenceMechanism, plain: Callable[[str], str]) -> str
     return f", value {_code_span(_whole(plain(name)))}"
 
 
-def _registry_row(reg: RegistryMod, plain: Callable[[str], str] = lambda text: text) -> str:
+def _registry_cells(reg: RegistryMod, plain: Callable[[str], str]) -> list[Any]:
     """One registry modification, its key and value name defanged."""
-    return _row(
+    return [
         reg.hive,
         _code_span(_whole(plain(reg.key))),
         _code_span(_whole(plain(reg.value_name or "-"))),
         reg.operation,
-    )
+    ]
 
 
 def _severity_cell(sig: SandboxSignature) -> Any:
@@ -10174,13 +10330,13 @@ def _severity_cell(sig: SandboxSignature) -> Any:
     return "unknown" if sig.severity is None else sig.severity
 
 
-def _signature_row(
+def _signature_cells(
     sig: SandboxSignature,
     observed: str = "",
     plain: Callable[[str], str] = _defanged_text,
     side: bool | None = None,
-) -> str:
-    """A sandbox signature's row: its name, techniques and description are the sandbox's text.
+) -> list[Any]:
+    """A sandbox signature's cells: its name, techniques and description are the sandbox's text.
 
     ``side`` is the side of the sample's process tree the row's hits state
     together (``dedupe.side_of_hits``): its techniques say so where it is outside.
@@ -10196,7 +10352,7 @@ def _signature_row(
     described = value(_whole(sig.description or "-"))
     if observed:
         described = f"{value(sig.description)}; {observed}" if sig.description else observed
-    return _row(value(sig.name), _severity_cell(sig), ttps, described)
+    return [value(sig.name), _severity_cell(sig), ttps, described]
 
 
 def _observed_cell(marks: Any, ctx: Any) -> str:

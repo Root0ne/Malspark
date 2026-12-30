@@ -494,7 +494,7 @@ class TestTheHeaderFactsAreStatedAsTheToolReadThem:
         report = _build([entry("pe_info", self._pe_info(), EvidenceCounter())])
         markdown = MarkdownRenderer().render(report)
         assert "All 2 exports share one address, 0x3ce4." in markdown
-        assert "| Type | unknown, x86-64, DLL |" in markdown
+        assert "| Type | unknown, x86-64, DLL (ev_0001) |" in markdown
 
     def test_one_binary_read_twice_is_one_table(self) -> None:
         """The triage pack and the analyst both call pe_info on the one file."""

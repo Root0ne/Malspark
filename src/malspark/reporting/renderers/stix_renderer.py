@@ -97,6 +97,7 @@ from malspark.reporting.dedupe import (
     process_identity,
     registry_record,
 )
+from malspark.reporting.export_gate import Naming, exported_family, names_the_withheld_family
 from malspark.reporting.extracted_record import (
     EXTRACTED_SOURCE,
     ONLY_IN_A_TEXT,
@@ -234,6 +235,11 @@ UNPUBLISHABLE_PATTERN_CODE = "stix.unpublishable_pattern"
 # unchanged in the judge's own bundle; the IOC table and /iocs print the same
 # answer for the value.
 UNPUBLISHED_VALUE_CODE = "stix.indicator_not_published"
+# A family stated on no evidence of the run (``export_gate``): none is cited, or only
+# ids its evidence index does not hold. The report names it with what was cited; no
+# exported object is named for it, a judge's malware object that carries its name included,
+# and no text of the judge's or summary that names it is exported.
+FAMILY_WITHOUT_EVIDENCE_CODE = "stix.family_without_evidence"
 
 # The sources whose rows are worth a recorded decline. Something a sandbox
 # watched, an agent wrote down or the judge asserted is an observation, and a
@@ -1111,19 +1117,21 @@ class ExtendedSTIXRenderer:
         linked: set[str] = set()
         carried: list[Indicator] = []
         # The judge's malware objects the export declines for a property the
-        # standard requires, and the judge's relationships that name them. The
+        # standard requires, or named for a family without evidence of the run,
+        # and the judge's relationships that name them. The
         # platform's own sample object stands in for such an object, and the
         # relationships move onto it unchanged — confidence, basis and credits
         # as the judge wrote them — so the export's malware object uses what the
         # judge said the sample uses and the judge's number is published.
         stood_in: set[str] = set()
         awaiting_stand_in: list[Any] = []
+        withheld = names_the_withheld_family(report, base_bundle.objects if base_bundle else ())
         if base_bundle is not None and not benign:
             stood_in = {
                 str(obj.id)
                 for obj in base_bundle.objects
                 if getattr(obj, "type", "") == "malware"
-                and _missing_what_the_standard_requires(obj)
+                and (_missing_what_the_standard_requires(obj) or _is_named(obj, withheld))
             }
         # The report's IOC table as §9 prints it (``builder.ioc_table``: rebuilt
         # by the current rule), read once: every indicator below is a published
@@ -1182,15 +1190,30 @@ class ExtendedSTIXRenderer:
                         )
                     )
                     continue
+                if _is_named(obj, withheld):
+                    named = safe_finding_value(getattr(obj, "name", "") or "it")
+                    self.declined.append(
+                        (
+                            FAMILY_WITHOUT_EVIDENCE_CODE,
+                            f"the malware object {named!r} names a family stated on no "
+                            "evidence of this run, so the sample's own object stands in for it "
+                            "in the exported bundle. The object is unchanged in the judge's own "
+                            "bundle.",
+                        )
+                    )
+                    continue
                 incomplete = _missing_what_the_standard_requires(
                     obj, _unasked_findings(report, "stix.is_family_missing")
                 )
                 if incomplete:
                     self.declined.append(Declined(UNPUBLISHABLE_OBJECT_CODE, incomplete))
                     continue
-                if _points_at(obj, gone):
+                carries, left_out = _without_what_names(obj, withheld)
+                if left_out:
+                    self.declined.append((FAMILY_WITHOUT_EVIDENCE_CODE, left_out))
+                if carries is None or _points_at(carries, gone):
                     continue
-                moved, technique = _relinked(obj, remap)
+                moved, technique = _relinked(carries, remap)
                 if technique:
                     linked.add(technique)
                 if _names_any(moved, stood_in):
@@ -1232,13 +1255,25 @@ class ExtendedSTIXRenderer:
         #    the declined one, and what the judge said of the declined one is
         #    not said of it.
         malware_id = None if benign or stood_in else self._find_malware_id(objects)
-        # The family the run states (the judge's, else the sandbox's), or none
+        # The family the run exports (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
-        family = stated_family(report.attribution.family)
+        # One that cites no evidence of the run is not exported either, and that is recorded.
+        family = exported_family(report)
+        said = any(row[0] == FAMILY_WITHOUT_EVIDENCE_CODE for row in self.declined)
+        if stated_family(report.attribution.family) and not (family or benign or said):
+            self.declined.append(
+                (
+                    FAMILY_WITHOUT_EVIDENCE_CODE,
+                    f"the family {safe_finding_value(report.attribution.family)!r} is stated on "
+                    "no evidence of this run, so no exported object is named for it.",
+                )
+            )
         if malware_id is None and mints_malware_object(
             report.verdict, family, stands_in=bool(stood_in)
         ):
-            malware_id, minted_family_id = self._mint_malware(objects, report, family, ledger_order)
+            malware_id, minted_family_id = self._mint_malware(
+                objects, report, family, ledger_order, withheld
+            )
         elif malware_id is not None and family and _malware_named(objects, family) is None:
             # The judge's malware objects stand for this one sample, and the
             # run states a family: the family's own object is added beside
@@ -1388,7 +1423,15 @@ class ExtendedSTIXRenderer:
         #    reads it.
         summary = report.executive_summary.strip()
         about = malware_id or sample_hash_id
-        if summary and about is not None:
+        if withheld(summary, prose=True):
+            self.declined.append(
+                (
+                    FAMILY_WITHOUT_EVIDENCE_CODE,
+                    "the executive summary names a family stated on no evidence of this run, so "
+                    "the export carries no note of it. The report prints it as written.",
+                )
+            )
+        elif summary and about is not None:
             note = Note(
                 abstract=(
                     f"{report.verdict_as_published()} — confidence "
@@ -1511,6 +1554,7 @@ class ExtendedSTIXRenderer:
         report: MalwareReport,
         family: str,
         ledger_order: Mapping[str, int],
+        withheld: Naming,
     ) -> tuple[str, str | None]:
         """Add the export's own malware object for the sample to ``objects``.
 
@@ -1521,6 +1565,10 @@ class ExtendedSTIXRenderer:
 
         # A category the judge states as none names no malware and no type of it.
         category = None if stated_none(report.malware_category) else report.malware_category
+        # One that names a family the export withholds gives the types it names and no more.
+        types = with_category_types([category] if category else [], category)
+        types = [one for one in types if not withheld(one)]
+        category = None if withheld(category) else category
         # The judge's own object named for the family stands for it: the
         # sample's object is then a variant of it, never a second family.
         family_id = _malware_named(objects, family) if family else None
@@ -1531,7 +1579,7 @@ class ExtendedSTIXRenderer:
             # Named for the family the run states, it stands for that
             # family; named for a category or ``unknown``, for this sample.
             is_family=bool(own_family),
-            malware_types=with_category_types([category] if category else [], category),
+            malware_types=types,
             # Named from the family, so the family's own citations are
             # this object's; a name from the category or ``unknown`` has
             # none in the record.
@@ -1695,6 +1743,46 @@ def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) 
     """
     word = str(verdict or "").strip().lower()
     return word != "benign" and (word == "malware" or bool(family) or stands_in)
+
+
+def _is_named(obj: Any, withheld: Naming) -> bool:
+    """Whether a judge's malware object is named, or aliased, for a family the export withholds."""
+    return isinstance(obj, Malware) and any(map(withheld, (obj.name, *obj.aliases)))
+
+
+# How a property that names other objects of the bundle ends.
+_REF_ENDINGS = ("_ref", "_refs")
+
+
+def _without_what_names(obj: Any, withheld: Naming) -> tuple[Any, str]:
+    """A judge's object without its texts that name a family the export withholds, and the
+    recorded sentence, ``""`` where it has none.
+
+    What a pattern compares is a value of the run and stays, and an id only names an
+    object. ``None`` for an object whose type requires such a text; one that is no domain
+    object (a file, a process) states values alone and is kept as it is.
+    """
+    if not isinstance(obj, STIXObject):
+        return obj, ""
+    update: dict[str, Any] = {}
+    for name in type(obj).model_fields:
+        value = getattr(obj, name)
+        if name in ("pattern", "type", "id", "relationship_type") or name.endswith(_REF_ENDINGS):
+            continue
+        if isinstance(value, str) and withheld(value, prose=name != "name"):
+            update[name] = None
+        elif isinstance(value, list) and any(isinstance(v, str) and withheld(v) for v in value):
+            update[name] = [v for v in value if not (isinstance(v, str) and withheld(v))]
+    if not update:
+        return obj, ""
+    whole = any(type(obj).model_fields[name].is_required() for name in update)
+    what = "it" if whole else f"its {', '.join(update)}"
+    said = (
+        f"the {obj.type} {safe_finding_value(obj.id)!r} names a family stated on no evidence of "
+        f"this run, so the export does not carry {what}. The object is unchanged in the judge's "
+        "own bundle."
+    )
+    return (None if whole else obj.model_copy(update=update)), said
 
 
 def _malware_named(objects: list[Any], family: str) -> str | None:
@@ -3418,20 +3506,27 @@ def published_url_hosts(report: Any) -> dict[str, tuple[str, str]]:
     """``{host: (url, source)}`` for every URL this report publishes whose host is a name.
 
     The URLs of the network block the rule publishes, and the judge's URL
-    values the rule publishes (source ``judge``), in that order; the first URL
-    to carry a host is the one named. An address host is not a name and is
-    not carried: it is an ``ip`` row's to answer. Built once per reading
-    (:func:`one_reading`).
+    values the rule publishes (source ``judge``), in that order; one that no
+    answer of the run holds is refused (``row_entries.held_in_no_answer``) and
+    carries none. The first URL to carry a host is the one named. An address
+    host is not a name and is not carried: it is an ``ip`` row's to answer.
+    Built once per reading (:func:`one_reading`).
     """
     return _memo(report, "url_hosts", lambda: _published_url_hosts(report))  # type: ignore[no-any-return]
 
 
 def _published_url_hosts(report: Any) -> dict[str, tuple[str, str]]:
+    from malspark.reporting.row_entries import held_in_no_answer
+
     out: dict[str, tuple[str, str]] = {}
+    # Where some answer's text was not kept the table publishes it and says so.
+    all_read = isinstance(report, MalwareReport) and not report.answers_not_searched
 
     def _carry(url: str, source: str) -> None:
         host = url_host(url)
         if not host or not host_is_public(host):
+            return
+        if all_read and held_in_no_answer(report, "url", url, source):
             return
         try:
             ipaddress.ip_address(host.strip("[]"))

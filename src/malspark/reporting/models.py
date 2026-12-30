@@ -164,6 +164,11 @@ class SampleIdentity(BaseModel):
     is_dll: bool | None = None
     internal_name: str | None = None
     export_name: str | None = None
+    # The entry each fact above was read from, by the fact's name (``md5``, ``size``,
+    # ``file_type``, ``architecture`` …). A fact the router computed or the submission
+    # states names none. Left out of the dump when empty, as on a report stored before
+    # the field existed.
+    facts_from: dict[str, str] = Field(default_factory=dict, exclude_if=lambda value: not value)
 
 
 # ---------------------------------------------------------------------------
@@ -331,6 +336,13 @@ class StaticAnalysis(BaseModel):
     # often the family's own before the industry picked one.
     pdb_path: str | None = None
     obfuscation_indicators: list[str] = Field(default_factory=list)
+    # The entries each table above was read from, by the table's name (``sections``,
+    # ``imports``, ``exports``, ``permissions``, ``packer``, ``pdb_path``): of the
+    # answers that list one row alike, the first. Left out of the dump when empty,
+    # as on a report stored before the field existed.
+    rows_from: dict[str, list[str]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # {behaviour_category: count} over the import table, as the knowledge table
     # stated it when the triage pack asked (``tools.knowledge.api_capability``).
     # ``api_capabilities_evidence_ids`` names the ledger entries it was counted
@@ -426,6 +438,13 @@ def _observed_in() -> Any:
     return Field(default_factory=list, exclude_if=lambda value: not value)
 
 
+# The entries a row the platform fills was read from, the first of the answers that list it
+# alike, of each detonation it was observed in. Empty, and left out of a dump, where the
+# reader had no entry for it and on a report stored before the rows named theirs.
+def _row_entries() -> Any:
+    return Field(default_factory=list, exclude_if=lambda value: not value)
+
+
 class ProcessNode(BaseModel):
     """A node in the process tree, recursively containing children."""
 
@@ -453,6 +472,9 @@ class ProcessNode(BaseModel):
     # its path is the sandbox's, not the sample's doing. Left out of the dump
     # when not marked, as on a report stored before the field existed.
     staged_by_sandbox: bool = Field(default=False, exclude_if=lambda value: not value)
+    # The entry that lists the process, on a process of the job's own detonation; a
+    # further detonation's name theirs apart (``further_detonations.entries_of``).
+    evidence_ids: list[str] = _row_entries()
 
     @model_validator(mode="before")
     @classmethod
@@ -565,6 +587,7 @@ class RegistryMod(BaseModel):
     # process tree. Empty when it named none, and then left out of the dump,
     # as on a report stored before the field existed.
     pids: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    evidence_ids: list[str] = _row_entries()
 
 
 class SandboxSignature(BaseModel):
@@ -594,6 +617,7 @@ class SandboxSignature(BaseModel):
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the hit was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
+    evidence_ids: list[str] = _row_entries()
 
 
 class IndicatorRecord(BaseModel):
@@ -1029,6 +1053,9 @@ class NetworkURL(BaseModel):
     unplaced: UnplacedTraffic | None = Field(default=None, exclude_if=lambda value: value is None)
     # The detonations the request was observed in (``ObservedIn``).
     observed_in: list[ObservedIn] = _observed_in()
+    # Of a request the sandbox recorded: the entries that list it with this method and
+    # user agent.
+    evidence_ids: list[str] = _row_entries()
 
 
 class NamedBeside(BaseModel):
@@ -1750,6 +1777,10 @@ class RansomNote(BaseModel):
     # prints the text from the record. Asked for only where the sandbox extracted
     # a note (``composer._HeldNoteOut``), and left out of the dump elsewhere.
     evidence_ref: SkipJsonSchema[str | None] = Field(default=None, exclude_if=lambda v: not v)
+    # Code's, never the model's: the entries whose answer holds every line of a text the
+    # writer copied itself (``extracted_record.entries_of_the_text``). Absent from the
+    # schema, and left out of the dump when empty.
+    held_in: SkipJsonSchema[list[str]] = Field(default_factory=list, exclude_if=lambda v: not v)
 
 
 class TechnicalSubsection(BaseModel):

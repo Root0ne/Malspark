@@ -144,7 +144,9 @@ def _table(layout: str, report: MalwareReport) -> tuple[str, list[list[str]], st
     while lines[end].startswith("|"):
         rows.append([cell.strip() for cell in re.split(r"(?<!\\)\|", lines[end])[1:-1]])
         end += 1
-    return lines[at], rows, lines[end + 1]
+    # The mark of the entry every row was read in stands before the colon.
+    line = re.sub(r"\[\[\d+\]\]\([^)]*\)(?=:$)", "", lines[at])
+    return line, rows, lines[end + 1]
 
 
 def _said(layout: str, whose: str) -> str:

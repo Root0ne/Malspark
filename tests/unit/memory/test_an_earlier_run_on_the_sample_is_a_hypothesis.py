@@ -451,7 +451,8 @@ class TestTheEarlierRunDecidesNothing:
             earlier = list(case.technique_ids)
 
         assert rounds == [rounds[0]] * 4
-        assert {"T1027", "T1055", "T1105"} <= rounds[0]
+        # What rests on the earlier run alone, or on the judge's word alone, is in no round.
+        assert rounds[0] == {"T1027"}
 
 
 class TestAStoredRunWithTheRecordReplaysTheSame:

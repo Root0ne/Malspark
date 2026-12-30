@@ -16,6 +16,7 @@ import { hasSection, sectionsForTab } from "@/components/analysis/reportSections
 import { dynamicAnalystClaims } from "@/components/analysis/dynamicClaims";
 import AnalystFindings from "@/components/analysis/AnalystFindings";
 import DetonationMark from "@/components/analysis/DetonationMark";
+import EvidenceChips from "@/components/analysis/EvidenceChips";
 import { detonationName, FIRST_DETONATION, observedParts, RAISED_OUTSIDE, writtenText } from "@/lib/detonationMarks";
 import {
   listedSignatures,
@@ -35,6 +36,9 @@ import type { JobRoster } from "@/types";
 
 /** The key a record a further detonation observed carries its mark under (`ObservedIn`). */
 const OBSERVED_IN = "observed_in";
+
+/** The key a record the platform read from an answer names its ledger entries under. */
+const EVIDENCE_IDS = "evidence_ids";
 
 /** How many rows the registry, file and API tables draw before offering more. */
 const STEP = 10;
@@ -426,6 +430,8 @@ function Cell({ value, name }: { value: unknown; name: string }) {
   /* The platform's mark of the detonations that observed the row, said as every tab says it. */
   if (name.endsWith(`, ${OBSERVED_IN}`) && Array.isArray(value) && observedParts(value as ObservedIn[]))
     return <DetonationMark marks={value as ObservedIn[]} />;
+  /* The entries the row was read from open their records, as every other table's do. */
+  if (name.endsWith(`, ${EVIDENCE_IDS}`) && Array.isArray(value)) return <EvidenceChips ids={value as string[]} />;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{writtenText(value)}</>;
   return <StructuredCell value={value} name={name} />;
 }
@@ -460,7 +466,7 @@ function RecordTable({
           <thead>
             <tr className="border-b border-border">
               {columns.map((c) => (
-                <Th key={c}>{c.replace(/_/g, " ")}</Th>
+                <Th key={c}>{c === EVIDENCE_IDS ? "evidence" : c.replace(/_/g, " ")}</Th>
               ))}
             </tr>
           </thead>

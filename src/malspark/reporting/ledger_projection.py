@@ -782,10 +782,19 @@ def _distinct_marked(signatures: list[SandboxSignature]) -> list[SandboxSignatur
     if not any(signature.observed_in for signature in signatures):
         return kept
     marks: dict[tuple[Any, ...], list[ObservedIn]] = {}
+    given: dict[tuple[Any, ...], dict[str, list[str]]] = {}
     for signature in signatures:
-        marks.setdefault(signature_identity(signature), []).extend(marks_of(signature))
+        identity = signature_identity(signature)
+        observed = marks_of(signature)
+        marks.setdefault(identity, []).extend(observed)
+        for mark in observed:
+            given.setdefault(identity, {}).setdefault(mark.detonation, signature.evidence_ids)
     for signature in kept:
-        signature.observed_in = stated_marks(marks[signature_identity(signature)])
+        identity = signature_identity(signature)
+        signature.observed_in = stated_marks(marks[identity])
+        signature.evidence_ids = list(
+            dict.fromkeys(one for ids in given[identity].values() for one in ids)
+        )
     return kept
 
 
@@ -842,10 +851,12 @@ def identity_from_ledger(
     file itself.
     """
     facts: dict[str, Any] = {}
-    for _entry, data in _payloads(ledger, *_IDENTITY_KINDS):
+    read_from: dict[str, str] = {}
+    for entry, data in _payloads(ledger, *_IDENTITY_KINDS):
         for key, value in data.items():
-            if value not in (None, "", [], {}):
-                facts.setdefault(key, value)
+            if value not in (None, "", [], {}) and key not in facts:
+                facts[key] = value
+                read_from[key] = str(entry.id)
 
     computed = _hashes_of(sample_path)
     hashes = FileHashes(
@@ -858,7 +869,8 @@ def identity_from_ledger(
     )
 
     size = int(facts.get("size") or computed.get("size") or 0)
-    header = _header_facts(ledger)
+    header, header_from = _header_facts(ledger)
+    named = {name: read_from[name] for name in _IDENTITY_FACTS if name in read_from}
     return SampleIdentity(
         hashes=hashes,
         file_name=file_name or (Path(sample_path).name if sample_path else None),
@@ -868,8 +880,16 @@ def identity_from_ledger(
         mime_type=_opt(facts.get("mime")),
         magic_bytes=str(facts.get("magic_hex") or computed.get("magic_hex") or ""),
         signing=_signing_from_ledger(ledger),
+        facts_from={**named, **header_from},
         **header,
     )
+
+
+# The facts an identity tool's answer gives the report, under the answer's own names.
+_IDENTITY_FACTS = (
+    *("sha256", "md5", "sha1", "imphash", "ssdeep", "tlsh"),
+    *("size", "file_type", "mime", "magic_hex"),
+)
 
 
 def identity_digests(ledger: list[LedgerEntry]) -> list[tuple[str, frozenset[str]]]:
@@ -903,8 +923,9 @@ def pe_architecture(machine: int) -> str:
     return PE_MACHINES.get(machine, f"machine 0x{machine:x}")
 
 
-def _header_facts(ledger: list[LedgerEntry]) -> dict[str, Any]:
-    """What the format tool read out of the header, as ``SampleIdentity`` fields.
+def _header_facts(ledger: list[LedgerEntry]) -> tuple[dict[str, Any], dict[str, str]]:
+    """What the format tool read out of the header, as ``SampleIdentity`` fields, and the
+    entry each was read from.
 
     Only what the tool stated: an architecture the machine field names (and
     the raw value when this table does not know it), whether the image is a
@@ -912,7 +933,8 @@ def _header_facts(ledger: list[LedgerEntry]) -> dict[str, Any]:
     name, and the header's timestamp. Nothing is inferred from the file name.
     """
     out: dict[str, Any] = {}
-    for _entry, data in _payloads(ledger, "format_info", reader="pe_header"):
+    read_from: dict[str, str] = {}
+    for entry, data in _payloads(ledger, "format_info", reader="pe_header"):
         machine = data.get("machine")
         if isinstance(machine, int) and machine and not isinstance(machine, bool):
             out.setdefault("architecture", pe_architecture(machine))
@@ -928,11 +950,14 @@ def _header_facts(ledger: list[LedgerEntry]) -> dict[str, Any]:
         stamp = data.get("timestamp")
         if isinstance(stamp, int) and stamp > 0 and not isinstance(stamp, bool):
             out.setdefault("compile_timestamp", datetime.fromtimestamp(stamp, tz=UTC))
-    for _entry, data in _payloads(ledger, "format_info"):
+        for name in out:
+            read_from.setdefault(name, str(entry.id))
+    for entry, data in _payloads(ledger, "format_info"):
         bits, endian = data.get("bitness"), data.get("endianness")
-        if bits and endian:
-            out.setdefault("architecture", f"{bits}-bit, {endian}-endian")
-    return out
+        if bits and endian and "architecture" not in out:
+            out["architecture"] = f"{bits}-bit, {endian}-endian"
+            read_from["architecture"] = str(entry.id)
+    return out, read_from
 
 
 # The room a signing check's reason takes: one line of a table cell.
@@ -1093,6 +1118,11 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
     from malspark.analysis.evidence_roots import files_read
 
     file_of = files_read(ledger)
+    # The first entry that gives each row of a table, by the table and the row's key.
+    given: dict[str, dict[Any, str]] = {}
+
+    def _gives(table: str, key: Any, entry: LedgerEntry) -> None:
+        given.setdefault(table, {}).setdefault(key, str(entry.id))
 
     for format_entry, data in _payloads(ledger, "format_info"):
         seen = True
@@ -1110,6 +1140,7 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
                     characteristics=str(row.get("characteristics") or ""),
                 )
             )
+            _gives("sections", _section_key(static.sections[-1]), format_entry)
         of_sample = file_of(format_entry) == ""
         for key, table in (("imports", static.imports), ("delay_imports", static.delay_imports)):
             for row in (data.get(key) or []) if of_sample else []:
@@ -1120,9 +1151,12 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
                         dll=str(row.get("dll") or ""), function=str(row.get("function") or "")
                     )
                 )
+                _gives(key, _import_key(table[-1]), format_entry)
         if of_sample and ("imports" in data or "delay_imports" in data):
             import_reads.append(_import_read_partial(format_entry, data))
-        static.exports.extend(str(name) for name in data.get("exports") or [])
+        for name in data.get("exports") or []:
+            static.exports.append(str(name))
+            _gives("exports", str(name), format_entry)
         for row in data.get("export_rows") or []:
             if isinstance(row, dict):
                 ordinal = row.get("ordinal")
@@ -1139,9 +1173,12 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
         # string, which lists no permission.
         permissions = data.get("permissions")
         if isinstance(permissions, list):
-            static.permissions.extend(str(name) for name in permissions)
+            for name in permissions:
+                static.permissions.append(str(name))
+                _gives("permissions", str(name), format_entry)
         if data.get("pdb_path"):
             static.pdb_path = str(data["pdb_path"])
+            given["pdb_path"] = {"": str(format_entry.id)}
         if isinstance(data.get("packer_signatures"), list):
             static.packer_checked = True
         rows = [row for row in data.get("packer_signatures") or [] if row]
@@ -1150,6 +1187,7 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
         ]
         if packers and not static.packer_hint:
             static.packer_hint = packers[0]
+            _gives("packer", "", format_entry)
             # What ``pe_info`` states: the packer's name and the sections that
             # carry it. No confidence — the tool states none, and the flat 0.50
             # this used to write printed under "Measured" as if it had.
@@ -1293,9 +1331,10 @@ def static_from_ledger(ledger: list[LedgerEntry]) -> StaticAnalysis | None:
     # One binary read twice — the triage pack's pe_info and the analyst's own —
     # is one section table, one import table and one export list. Merging each
     # call's rows printed every section and export twice.
-    static.sections = _once(static.sections, lambda s: (s.name, s.virtual_address, s.raw_offset))
-    static.imports = _once(static.imports, lambda row: (row.dll, row.function))
-    static.delay_imports = _once(static.delay_imports, lambda row: (row.dll, row.function))
+    static.sections = _once(static.sections, _section_key)
+    static.imports = _once(static.imports, _import_key)
+    static.delay_imports = _once(static.delay_imports, _import_key)
+    static.rows_from = {table: list(dict.fromkeys(by.values())) for table, by in given.items()}
     # One whole read holds every row any other read holds; with none, each
     # read says why it may hold part of them.
     static.imports_read = bool(import_reads)
@@ -1501,15 +1540,16 @@ def _resolver_readings(ledger: list[LedgerEntry]) -> Iterator[tuple[str, bool]]:
 
 
 def _not_held(
-    rows: list[dict[str, Any]], held: dict[str, dict[str, Any]], mark: ObservedIn
+    rows: list[dict[str, Any]], held: dict[str, dict[str, Any]], entry: LedgerEntry
 ) -> list[dict[str, Any]]:
     """``rows`` without those an earlier entry already gave (``held``), which then holds these too.
 
     A row is its whole content, compared as canonical JSON: a row that differs
     in any field (a size, a hash) is another row. Each row kept notes the
-    detonation it was observed in (``mark``), and a row given again by a read
-    of another detonation notes that one too (:func:`_state_row_marks`).
+    detonation it was observed in (that of ``entry``) and the entry, and a row given
+    again by a read of another detonation notes that one too (:func:`_state_row_marks`).
     """
+    mark = observed_mark(entry)
     kept: list[dict[str, Any]] = []
     given: dict[str, dict[str, Any]] = {}
     for row in rows:
@@ -1521,18 +1561,23 @@ def _not_held(
             kept.append(row)
             holder = row
         holder.setdefault(_ROW_MARKS, []).append(mark)
+        holder.setdefault(_ROW_GIVEN_BY, {}).setdefault(mark.detonation, str(entry.id))
     for key, row in given.items():
         held.setdefault(key, row)
     return kept
 
 
-# Where a dict row of ``file_operations`` holds its marks while the block is read.
+# Where a dict row of ``file_operations`` holds its marks, and the first entry of each
+# detonation that gave it, while the block is read.
 _ROW_MARKS = "__observed__"
+_ROW_GIVEN_BY = "__given_by__"
 
 
 def _state_row_marks(rows: list[dict[str, Any]]) -> None:
-    """Each dict row's marks as its ``observed_in``, where a later detonation is among them."""
+    """Each dict row's marks as its ``observed_in``, where a later detonation is among them,
+    and the entries that gave it as its ``evidence_ids``."""
     for row in rows:
+        row["evidence_ids"] = list(dict(row.pop(_ROW_GIVEN_BY, None) or {}).values())
         marks = stated_marks(row.pop(_ROW_MARKS, None) or ())
         if marks:
             row["observed_in"] = [mark.model_dump() for mark in marks]
@@ -1554,6 +1599,14 @@ def _pids_of(value: Any) -> list[str]:
         if text and text not in out:
             out.append(text)
     return out
+
+
+def _section_key(section: PESection) -> tuple[Any, ...]:
+    return section.name, section.virtual_address, section.raw_offset
+
+
+def _import_key(row: ImportRow) -> tuple[str, str]:
+    return row.dll, row.function
 
 
 def _once[T](rows: list[T], key: Any) -> list[T]:
@@ -1775,6 +1828,9 @@ def dynamic_from_ledger(
     }
     for entry, data in _payloads(ledger, "sandbox_processes", detonations=True):
         nodes = _process_nodes(data)
+        if not later_detonation_name(entry):
+            for node in nodes:
+                node.evidence_ids = [str(entry.id)]
         if nodes:
             seen = True
             listed.setdefault(later_detonation_name(entry), []).extend(nodes)
@@ -1813,12 +1869,13 @@ def dynamic_from_ledger(
                     ),
                     # The further detonation it was observed in, where it was.
                     observed_in=list(later),
+                    evidence_ids=[str(entry.id)],
                 )
             )
 
     dynamic.sandbox_signatures = _distinct_marked(dynamic.sandbox_signatures)
 
-    for _entry, data in _payloads(ledger, "sandbox_registry"):
+    for entry, data in _payloads(ledger, "sandbox_registry"):
         reader = _reads_all(data)
         for row in data.get("registry") or []:
             if not isinstance(row, dict):
@@ -1837,10 +1894,11 @@ def dynamic_from_ledger(
                     value_name=_opt(row.get("value_name")),
                     new_value=_opt(row.get("value")),
                     pids=_pids_of(row.get("pids")) or (reader if operation == "query" else []),
+                    evidence_ids=[str(entry.id)],
                 )
             )
 
-    for _entry, data in _payloads(ledger, "sandbox_api_calls"):
+    for entry, data in _payloads(ledger, "sandbox_api_calls"):
         for row in data.get("apis") or []:
             if not isinstance(row, dict):
                 continue
@@ -1851,6 +1909,7 @@ def dynamic_from_ledger(
                     "count": _int(row.get("count")),
                     "process": ", ".join(str(p) for p in row.get("processes") or []),
                     "arguments": str(row.get("first_args") or ""),
+                    "evidence_ids": [str(entry.id)],
                 }
             )
 
@@ -1876,9 +1935,7 @@ def dynamic_from_ledger(
                 if made_by:
                     mutex["pids"] = made_by
                 mutexes.append(mutex)
-            dynamic.file_operations.extend(
-                _not_held(mutexes, held_rows, observed_mark(mutex_entry))
-            )
+            dynamic.file_operations.extend(_not_held(mutexes, held_rows, mutex_entry))
 
     # A dumped memory region is no write, and its row says so. The files a
     # further detonation saw written are rows marked with it; the
@@ -1892,9 +1949,7 @@ def dynamic_from_ledger(
         ]
         if dropped:
             seen = True
-            dynamic.file_operations.extend(
-                _not_held(dropped, held_rows, observed_mark(dropped_entry))
-            )
+            dynamic.file_operations.extend(_not_held(dropped, held_rows, dropped_entry))
     _state_row_marks(dynamic.file_operations)
     dynamic.listed_writes = _listed_writes(ledger)
     dynamic.indicator_records, dynamic.indicators_unread = indicator_records(
@@ -2563,6 +2618,8 @@ def network_from_ledger(
                 elif agent and not known_url.user_agent:
                     known_url.user_agent = agent
 
+    _name_the_entries(ledger, urls, reading)
+
     # The job's own capture is of its own detonation.
     marking[0] = ObservedIn(detonation=FIRST_DETONATION)
     # The addresses a conversation of the capture is with, which the rule's
@@ -2701,6 +2758,34 @@ def network_from_ledger(
     for request in network.urls:
         request.observed_in = stated_marks(observed.get(("url", request.url), ()))
     return network if (network.domains or network.ips or network.urls) else None
+
+
+def _name_the_entries(
+    ledger: list[LedgerEntry], urls: Mapping[str, NetworkURL], reading: Any
+) -> None:
+    """Write on each observed request of ``urls`` the entries that list it as its row states it.
+
+    The first network view of each detonation with a request record of the URL, the
+    method and the user agent the row prints. Read from the ledger's views also where
+    the block was read from the job's whole report, which is no entry; a request only
+    that report holds names none. ``reading`` is the reader of the job's report.
+    """
+    from malspark.schemas.sandbox_document import ENTRY_READER_KEY
+
+    given: dict[str, dict[str, str]] = {}
+    for entry, data in _payloads(ledger, "sandbox_network", detonations=True):
+        read_by = reading_of_run(data.get(ENTRY_READER_KEY)) if later_detonation(entry) else reading
+        for row in data.get("http") or []:
+            url = _http_url(row, _first_str(row, "host", "hostname"))
+            key = _fold_url_host(url) if url else ""
+            held = urls.get(key)
+            if held is None or not isinstance(row, dict):
+                continue
+            stated = (_first_str(row, "method").upper(), request_user_agent(row, read_by) or "")
+            if stated == (held.method or "", held.user_agent or ""):
+                given.setdefault(key, {}).setdefault(observed_mark(entry).detonation, entry.id)
+    for key, entries in given.items():
+        urls[key].evidence_ids = [*entries.values()]
 
 
 def _capture_conversation_addresses(ledger: list[LedgerEntry]) -> list[str]:

@@ -659,6 +659,19 @@ def test_a_file_only_others_wrote_and_a_further_record_are_counted() -> None:
     assert "1 further record of a file listed and 1 file written by a process outside" in text
 
 
+def test_a_row_left_to_the_bundle_takes_its_entry_along() -> None:
+    files = [
+        {**row, "evidence_ids": ["ev_0005" if "others" in row["path"] else "ev_0001"]}
+        for row in _FILES
+    ]
+    report = _report(dynamic=DynamicBehavior(file_operations=files))
+    text = _analyst(report)
+    # The rows that stay have one source, said once beside the column's name.
+    assert re.search(r"\| How found\[\[\d+\]\]", text) and "ev_0005" not in text
+    left = [line for line in _bundle(report).splitlines() if "others.log" in line]
+    assert left and any("ev_0005" in line for line in left)
+
+
 def test_many_versions_of_a_file_are_named_by_their_digests_in_one_line() -> None:
     files = [
         {

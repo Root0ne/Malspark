@@ -681,12 +681,15 @@ def row_detonations(report: Any) -> dict[str, frozenset[str]]:
             for mod in dynamic.registry_mods:
                 held += [(own, mod.key), (own, mod.value_name), (own, mod.new_value)]
             for api in dynamic.notable_apis:
-                held += [(own, item) for item in api.values()] if isinstance(api, Mapping) else []
+                if isinstance(api, Mapping):
+                    held += [(own, item) for key, item in api.items() if key != "evidence_ids"]
             for operation in dynamic.file_operations:
                 if isinstance(operation, Mapping):
                     names = _of(operation)
                     held += [
-                        (names, item) for key, item in operation.items() if key != "observed_in"
+                        (names, item)
+                        for key, item in operation.items()
+                        if key not in ("observed_in", "evidence_ids")
                     ]
             for signature in dynamic.sandbox_signatures:
                 names = _of(signature)

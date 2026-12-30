@@ -24,6 +24,7 @@ from malspark.agents.judge_postprocess import (
 from malspark.memory.attck_defense import AttckObject, TechniqueDefense
 from malspark.reporting import builder as builder_module
 from malspark.reporting.builder import MalwareReportBuilder, attck_defense_rows
+from malspark.reporting.export_gate import TECHNIQUE_WITHOUT_A_SOURCE
 from malspark.reporting.misp import build_misp_attributes
 from malspark.reporting.models import MalwareReport, TTPMapping
 from malspark.reporting.navigator_layer import build_layer
@@ -120,7 +121,7 @@ def _judge() -> Bundle:
     return Bundle.model_validate(postprocess_judge_bundle(data))
 
 
-def _report(ledger: list[LedgerEntry] | None = None) -> MalwareReport:
+def _built(ledger: list[LedgerEntry] | None = None) -> MalwareReport:
     return MalwareReportBuilder(
         file_hash="a" * 64,
         file_name="sample.exe",
@@ -137,6 +138,21 @@ def _report(ledger: list[LedgerEntry] | None = None) -> MalwareReport:
         malware_category="loader",
         evidence_ledger=_ledger() if ledger is None else ledger,
     ).build_deterministic()
+
+
+def _report(ledger: list[LedgerEntry] | None = None) -> MalwareReport:
+    """The report as one stored with the judge's own technique published on no entry.
+
+    A run with a ledger withholds such a technique (``reporting.export_gate``), and every
+    surface still prints a stored row that has none.
+    """
+    report = _built(ledger)
+    if all(m.technique_id != JUDGE_ONLY for m in report.ttp_mappings):
+        report.ttp_mappings.append(_mapping(_built([]), JUDGE_ONLY))
+        for cell in report.capability_matrix:
+            if cell.technique_id == JUDGE_ONLY:
+                cell.not_published = ""
+    return report
 
 
 def _mapping(report: MalwareReport, tid: str) -> TTPMapping:
@@ -203,8 +219,12 @@ class TestTheBuilderRecordsTheSet:
 
         assert _mapping(report, CLAIMED).evidence_ids == [*EXPECTED, "ev_0006"]
 
-    def test_a_technique_only_the_judge_names_has_none(self) -> None:
-        assert _mapping(_report(), JUDGE_ONLY).evidence_ids == []
+    def test_a_technique_only_the_judge_names_has_none_and_is_not_published(self) -> None:
+        report = _built()
+
+        assert JUDGE_ONLY not in {m.technique_id for m in report.ttp_mappings}
+        (cell,) = [c for c in report.capability_matrix if c.technique_id == JUDGE_ONLY]
+        assert (cell.evidence_ids, cell.not_published) == ([], TECHNIQUE_WITHOUT_A_SOURCE)
 
     def test_without_a_ledger_the_ids_its_statements_cite(self) -> None:
         ids = _mapping(_report(ledger=[]), CLAIMED).evidence_ids

@@ -35,6 +35,7 @@ const EXPORT_DECIDED: ReadonlySet<string> = new Set([
   "stix.malformed_hash",
   "stix.unpublishable_pattern",
   "stix.indicator_not_published",
+  "stix.family_without_evidence",
   "stix.unpublishable_producer",
   "stix.unpublishable_credit",
   "stix.unpublishable_object",

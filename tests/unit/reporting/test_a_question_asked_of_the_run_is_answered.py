@@ -629,6 +629,9 @@ class TestTheReport:
         # rows of the rich and hostile shapes, their MISP comments and the build's record; and
         # when an endpoint that holds white space came to be said to be no host name: one cell
         # of the hostile Markdown.
+        # Re-pinned when each row the platform reads from the record came to name its entry:
+        # the dump of the rich and hostile shapes (``evidence_ids``, ``facts_from`` and
+        # ``rows_from``) and the tables, facts and digests of their Markdown that print it.
         name, build = shape
         golden = json.loads((GOLDEN / f"{name}.json").read_text(encoding="utf-8"))
         # The build stamps today's date into the report number, and the

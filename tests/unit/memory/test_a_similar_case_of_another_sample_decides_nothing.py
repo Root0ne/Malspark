@@ -214,6 +214,8 @@ class TestTheSimilarCasesDecideNothing:
                 _claim("T1082", "[ev_0002] the listing"),
             ),
         }
+        for technique in runs[SHA][0]["objects"]:
+            technique["description"] = "Read in [ev_0001]."
         ledger = [*self.LEDGER, _failed_entry(2)]
         store = InMemoryStore()
         rounds: dict[str, list[str]] = {SHA: [], OTHER: []}
@@ -234,8 +236,11 @@ class TestTheSimilarCasesDecideNothing:
 
         for sample, published in rounds.items():
             assert published == [published[0]] * 4, sample
-        assert {"T1027", "T1055", "T1082", "T1105"} <= {
-            m["technique_id"] for m in json.loads(rounds[SHA][0])
+        # T1055, whose claim names nothing of the run, is withheld in each (``export_gate``).
+        assert {m["technique_id"] for m in json.loads(rounds[SHA][0])} == {
+            "T1027",
+            "T1082",
+            "T1105",
         }
 
 

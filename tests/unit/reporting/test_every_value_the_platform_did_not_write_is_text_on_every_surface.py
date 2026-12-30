@@ -93,6 +93,9 @@ PROVENANCE: list[tuple[str, str]] = [
     (r"^report\.drafts_not_built", "P"),
     # An extracted item's id as the item reader serves it, and its ledger entries.
     (r"^report\.extracted\[\]\.(ids|entries)\[\]$", "P"),
+    # The ledger entries a row or a fact of the record was read in.
+    (r"^report\.(dynamic|network)\..*\.evidence_ids\[\]$", "P"),
+    (r"^report\.(identity\.facts_from|static\.rows_from|ransom_note\.held_in)", "P"),
     (r"^report\.evidence_index\[\]\.(id|repeated_of)$", "P"),
     (r"^report\.detection_signatures\[\]\.(matched_by\[\]|source_evidence\[\])$", "P"),
     (r"^report\.sections\[\]\.(evidence_ids\[\]|key|source|kind)$", "P"),
