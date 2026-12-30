@@ -738,6 +738,7 @@ def test_an_option_the_command_table_states_is_printed_once() -> None:
     text = _analyst(_report())
     assert text.count("`--quiet`") <= 1 and "says no word" not in text
     assert "stands once" in text and "says no word" in _bundle(_report())
+    assert "_1 flag the command table above states is not repeated" in text
 
 
 # -- every verdict -------------------------------------------------------------

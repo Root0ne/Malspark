@@ -12,28 +12,32 @@
   },
   {
    "function": "malspark.reporting.renderers.analyst:_Analyst.attack",
-   "condition": "section 10 of the analyst report: 'No ATT&CK technique is published in this run.' where no row is published, and the line counting the techniques named and not published, before their list, where any is",
+   "condition": "section 10 of the analyst report: 'No ATT&CK technique is published in this run.' where no row is published, the line counting the techniques named and not published, before their list, where any is, and, under a verdict whose report leaves the notes on its rows to the bundle, the line saying where they are, only where a row left one",
    "basis": [
     "the capability matrix's published and not-published cells",
-    "the published technique list"
+    "the published technique list",
+    "the verdict's shape and the notes the rows of this section left out"
    ],
    "test": [
+    "tests/unit/reporting/test_a_verdict_decides_what_its_report_prints.py::test_a_malware_report_keeps_its_sections_and_leaves_the_record",
     "tests/unit/reporting/test_the_analyst_report_prints_the_findings_and_the_bundle_the_rest.py::TestTheAnalystReport::test_the_attack_table_is_compact_and_prints_published_techniques",
     "tests/unit/reporting/test_mitre_json_describes_a_technique_as_the_attack_table_prints_it.py::test_a_report_that_publishes_no_technique_says_so_and_describes_none"
    ],
-   "text_digest": "0a8238bcec341a550dd93cf87a10a4ec14a53b8dd5edfe91afba3672b7cac47d"
+   "text_digest": "f23cf176f8246b427a5492fffb713a1e1020983a5c9a769357c552a2384c05d2"
   },
   {
    "function": "malspark.reporting.renderers.analyst:_Analyst.c2",
-   "condition": "section 6 of the analyst report: the protocol and endpoints subsection, the configuration table and the commands and flags tables, each table followed by the line counting the rows it leaves out, split by whether each row carries a finding the bundle marks it with, where any is left out; a configuration row the entries it cites hold some of the values of is printed, the others named beside its value (_not_borne_out); what the sandbox extracted by itself stands after the configuration (_extracted), under the configuration heading where no row was written, and behind the sentence that no channel was described or observed where nothing else stands before it",
+   "condition": "section 6 of the analyst report: the protocol and endpoints subsection, the configuration table and the commands and flags tables, each table followed by the line counting the rows it leaves out, split by whether each row carries a finding the bundle marks it with, where any is left out; under a verdict whose report leaves repeated options to the bundle, a flag the command table prints is not printed again and the line below the flags counts those; a configuration row the entries it cites hold some of the values of is printed, the others named beside its value (_not_borne_out); what the sandbox extracted by itself stands after the configuration (_extracted), under the configuration heading where no row was written, and behind the sentence that no channel was described or observed where nothing else stands before it",
    "basis": [
     "the technical analysis's channels, configuration, commands and flags",
     "the unresolved findings naming a configuration row",
     "the flagged statements and the rows' own citations",
     "the values of a configuration row no entry it cites holds",
-    "the sandbox's own extraction: its items and how many were left out"
+    "the sandbox's own extraction: its items and how many were left out",
+    "the verdict's shape and the names the command table prints"
    ],
    "test": [
+    "tests/unit/reporting/test_a_verdict_decides_what_its_report_prints.py::test_an_option_the_command_table_states_is_printed_once",
     "tests/unit/reporting/test_a_row_left_out_is_given_the_reason_its_row_gives.py::TestTheLineIsTrueOfTheRows::test_a_command_and_a_flag_row_matched_by_text_carry_no_finding",
     "tests/unit/reporting/test_a_row_left_out_is_given_the_reason_its_row_gives.py::TestTheLineIsTrueOfTheRows::test_a_row_that_carries_the_finding_under_its_own_citations",
     "tests/unit/reporting/test_a_right_value_is_not_taken_out.py::test_a_row_held_in_part_is_printed_with_the_rest_named",
@@ -41,7 +45,7 @@
     "tests/unit/reporting/test_what_a_sandbox_extracted_is_printed_and_published.py::TestTheTable::test_the_report_says_before_it_that_no_channel_was_described",
     "tests/unit/reporting/test_what_a_sandbox_extracted_is_printed_and_published.py::TestTheTable::test_the_report_s_table_is_short_and_counts_the_rest"
    ],
-   "text_digest": "6fd964eb55dbd5fb4e34c3db667c52571e1c4329bdad3cafcf7adb2087ed6636"
+   "text_digest": "15a70811bfc71ca7a598463ea5a3aa0c7197480e7da8b92cff68847a6e423d18"
   },
   {
    "function": "malspark.reporting.renderers.analyst:_left_out_rows",

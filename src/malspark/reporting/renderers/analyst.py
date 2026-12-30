@@ -2500,7 +2500,8 @@ class _Analyst:
                 [
                     "",
                     "_What is said of a matched rule is in the words of the analyst who looked, "
-                    "the sentences on that rule; the evidence bundle prints each claim whole._",
+                    "the sentences on that rule; the evidence bundle prints each claim in force "
+                    "whole._",
                 ]
             )
         return "\n".join([*lines, "", _behind("signals", ctx.keep)])
