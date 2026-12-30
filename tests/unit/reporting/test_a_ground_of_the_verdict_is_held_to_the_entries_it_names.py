@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from malspark.core.platform_sources import SANDBOX_SOURCE
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.verdict_grounds import (
@@ -20,6 +22,7 @@ from malspark.reporting.verdict_grounds import (
     QUESTION,
     READ_AT_MOST,
     SENTENCE_CHARS,
+    SHOWS_CHARS,
     Record,
     Shown,
     ask_for_grounds,
@@ -30,11 +33,19 @@ from malspark.reporting.verdict_grounds import (
 from malspark.schemas.evidence import build_entry
 from tests.linear_cost import assert_scales
 
-ENTRIES = {
+ENTRIES: dict[str, Any] = {
     "ev_0001": {"strings": ["your files are locked", "vault_note.txt"], "offset": "0x4010"},
     "ev_0002": {"signer": "Example Tools Ltd", "valid": True},
     "ev_0003": {"matches": []},
+    "ev_0005": {
+        "machine": 0x8664,
+        "entropy": 7.999,
+        "imports": [{"name": "OpenOneThing"}, {"name": "OpenTwoThing"}, {"name": "OpenLastThing"}],
+        "authenticode": {"present": False, "subject": None},
+    },
 }
+# The platform's read of the run's second detonation.
+SECOND = {"detonation": "d2", "launched_with": {"arguments": "/go"}, "processes": ["wiper.exe"]}
 
 
 def _record(**more: Any) -> Record:
@@ -61,7 +72,26 @@ def _record(**more: Any) -> Record:
         ok=False,
         error="the reader stopped",
     )
-    entries = EntryTexts.from_ledger([*ledger, failed], None)
+    second = build_entry(
+        entry_id="ev_0006",
+        seq=10,
+        agent="pipeline",
+        tool="read_detonation",
+        args={},
+        server=SANDBOX_SOURCE,
+        source=SANDBOX_SOURCE,
+        output=json.dumps(SECOND),
+    )
+    searched = build_entry(
+        entry_id="ev_0007",
+        seq=11,
+        agent="static",
+        tool="search_strings",
+        args={"pattern": ".locked7"},
+        server=None,
+        output=json.dumps({"pattern": ".locked7", "matches": []}),
+    )
+    entries = EntryTexts.from_ledger([*ledger, failed, second, searched], None)
     return Record(entries, list(entries.entries), **more)
 
 
@@ -69,9 +99,14 @@ def _row(says: Any, *entries: str, points: Any = HARM, **more: Any) -> dict[str,
     return {"says": says, "entries": list(entries), "points": points, **more}
 
 
-HOLDS = _row('It drops "vault_note.txt".', "ev_0001")
-HARMLESS_HOLDS = _row('Its signer is "Example Tools Ltd".', "ev_0002", points=HARMLESS)
-WRONG = _row('It drops "other_note.txt".', "ev_0001")
+HOLDS = _row('It drops "vault_note.txt".', "ev_0001", shows="vault_note.txt")
+HARMLESS_HOLDS = _row(
+    'Its signer is "Example Tools Ltd".',
+    "ev_0002",
+    points=HARMLESS,
+    shows='"signer": "Example Tools Ltd"',
+)
+WRONG = _row('It drops "other_note.txt".', "ev_0001", shows="vault_note.txt")
 
 
 class _Judge:
@@ -101,8 +136,8 @@ class TestOneGround:
         [
             HOLDS,
             HARMLESS_HOLDS,
-            _row("The text stands at offset 16400.", "ev_0001", points=OPEN),
-            _row('It drops "vault_note.txt" [ev_0001].', points=HARM),
+            _row("The text stands at offset 16400.", "ev_0001", points=OPEN, shows="0x4010"),
+            _row('It drops "vault_note.txt" [ev_0001].', points=HARM, shows="vault_note.txt"),
             _row("No rule matched the file.", "ev_0003", points=OPEN),
         ],
         ids=["quoted", "a name", "another spelling", "its id in the sentence", "nothing found"],
@@ -135,7 +170,7 @@ class TestOneGround:
         assert why in _record().held(row).reason
 
     def test_an_entry_that_holds_none_of_the_values_is_named_apart(self) -> None:
-        ground = _record().held(_row('It drops "vault_note.txt".', "ev_0001", "ev_0002"))
+        ground = _record().held({**HOLDS, "entries": ["ev_0001", "ev_0002"]})
         assert (ground.reason, ground.evidence_ids) == ("", ["ev_0001"])
         assert ground.shows_nothing_of_it == ["ev_0002"]
 
@@ -145,6 +180,122 @@ class TestOneGround:
 
         monkeypatch.setattr("malspark.reporting.verdict_grounds.not_held", broken)
         assert "the check of it failed (RuntimeError)" in _record().held(HOLDS).reason
+
+
+class TestTheWordsThatShowIt:
+    @pytest.mark.parametrize(
+        ("shows", "why"),
+        [
+            ("", '"shows" is empty'),
+            (None, '"shows" is empty'),
+            (["vault_note.txt"], '"shows" is empty'),
+            ("a note of ransom", "do not stand in the answer of ev_0001"),
+            ("your files are ... vault_note.txt", "do not stand in the answer of ev_0001"),
+            ("vault.note.txt", "do not stand in the answer of ev_0001"),
+            ("a", "do not stand in the answer of ev_0001"),
+            ("your files " * 20, f"longer than {SHOWS_CHARS} characters"),
+        ],
+    )
+    def test_those_the_entry_does_not_hold_lose_the_ground(self, shows: Any, why: str) -> None:
+        ground = _record().held({**HOLDS, "shows": shows})
+        assert why in ground.reason and ground.shows == ""
+
+    def test_those_it_holds_stand_beside_the_sentence(self) -> None:
+        ground = _record().held({**HOLDS, "shows": "your  files are locked"})
+        assert (ground.reason, ground.shows) == ("", "your files are locked")
+
+    def test_what_a_call_only_asked_for_shows_nothing(self) -> None:
+        said = {"says": 'It names files ".locked7".', "entries": ["ev_0007"], "points": HARM}
+        assert 'does not show ".locked7"' in _record().held({**said, "shows": ".locked7"}).reason
+        # Nor does it stand as the words of an entry beside one that answered.
+        beside = _row('It drops "vault_note.txt".', "ev_0001", "ev_0007", shows=".locked7")
+        assert "do not stand in the answer" in _record().held(beside).reason
+
+    def test_a_denial_needs_none(self) -> None:
+        ground = _record().held(_row('It imports no "OpenOtherThing".', "ev_0005"))
+        assert (ground.reason, ground.shows) == ("", "")
+
+
+class TestWhatASentenceDenies:
+    @pytest.mark.parametrize(
+        "said",
+        [
+            'It imports no "OpenOtherThing".',
+            "Its imports name no OpenOtherThing, ShutThing or CloseThing.",
+            "It has 3 imports and does not import OpenOtherThing.",
+            "It carries no Authenticode signature.",
+        ],
+        ids=["one", "a list", "a value beside it", "a field that holds nothing"],
+    )
+    def test_what_the_entry_does_not_hold_is_denied_truly(self, said: str) -> None:
+        assert _record().held(_row(said, "ev_0005", shows="OpenOneThing")).reason == ""
+
+    @pytest.mark.parametrize(
+        ("said", "value"),
+        [
+            ('It imports no "OpenOneThing".', "OpenOneThing"),
+            ("Its imports name no OpenOtherThing, OpenTwoThing or CloseThing.", "OpenTwoThing"),
+            ("OpenOneThing is never imported.", "OpenOneThing"),
+            ('It has 3 imports and does not import "OpenOneThing".', "OpenOneThing"),
+        ],
+        ids=["one", "one of a list", "before the denial", "beside a true value"],
+    )
+    def test_what_it_holds_is_not(self, said: str, value: str) -> None:
+        reason = _record().held(_row(said, "ev_0005", shows="OpenLastThing")).reason
+        assert f'it denies "{value}", and ev_0005 holds it' == reason
+
+    def test_an_entry_kept_in_part_denies_nothing(self) -> None:
+        entries = replace(_record().entries, partial=frozenset({"ev_0005"}))
+        record = Record(entries, list(entries.entries))
+        reason = record.held(_row('It imports no "OpenOtherThing".', "ev_0005")).reason
+        assert "kept in part" in reason
+
+    def test_no_failed_call_denies_anything(self) -> None:
+        reason = _record().held(_row('It imports no "OpenOtherThing".', "ev_0004")).reason
+        assert "every call it names failed" in reason
+
+
+class TestTheDetonationItSpeaksOf:
+    @pytest.mark.parametrize("nth", ["second", "first"])
+    def test_is_the_one_the_entry_was_read_of(self, nth: str) -> None:
+        row = _row(f'In the {nth} detonation it started "wiper.exe".', "ev_0006")
+        reason = _record().held({**row, "shows": "wiper.exe"}).reason
+        assert reason == (
+            ""
+            if nth == "second"
+            else "ev_0006 was read of detonation d2, and the sentence speaks of another"
+        )
+
+
+class TestAValueTheEntryBearsOut:
+    @pytest.mark.parametrize(
+        ("said", "holds"),
+        [
+            ("Its entropy is 8.00.", True),
+            ("Its entropy is 8.0.", True),
+            ("Its entropy is 7.99.", False),
+            ("Its entropy is 8.", False),
+            ("It has 3 imports.", True),
+            ("It has three imports.", True),
+            ("It has 4 imports.", False),
+            ("It has 3 sections.", False),
+            ("It is a 64-bit program.", True),
+            ("It is a 32-bit program.", False),
+            ("It waits for 64 seconds.", False),
+            ("It encrypts with AES.", False),
+            ("It imports OpenOneThing and encrypts with AES.", False),
+        ],
+    )
+    def test_a_rounded_number_a_count_and_the_word_length(self, said: str, holds: bool) -> None:
+        ground = _record().held(_row(said, "ev_0005", shows="OpenOneThing"))
+        assert (ground.reason == "") is holds, ground.reason
+        if not holds:
+            assert "does not show" in ground.reason and "out of the sentence" in ground.reason
+
+    def test_a_technique_id_is_asked_for_in_words(self) -> None:
+        reason = _record().held({**HOLDS, "says": 'It drops "vault_note.txt" (T1486).'}).reason
+        assert "technique id T1486" in reason and "say in words" in reason
+        assert "A technique id is no value of an entry" in GROUNDS_SYSTEM
 
 
 class TestTheQuestionBack:
@@ -298,11 +449,53 @@ class TestWhatIsPrinted:
         assert [one.points_to for one in shown].count(HARMLESS) == 1
 
 
-def test_a_long_answer_costs_what_its_length_does() -> None:
+HOSTILE = {
+    "a long word list": ("a.b/ ", "vault_note.txt "),
+    "denials": ("no A1, nor B2 and ", "no "),
+    "quotes": ('"x" not ', '"'),
+    "marks": ("_ / : ; ", "\\"),
+    "numbers": ("7.999 of its 3 ", "7.9 "),
+}
+
+
+@pytest.mark.parametrize(("says", "shows"), HOSTILE.values(), ids=HOSTILE)
+def test_a_long_answer_costs_what_its_length_does(says: str, shows: str) -> None:
     record = _record()
 
     def one(size: int) -> Any:
-        rows = _row('"' + "a.b/ " * size, *["ev_0001 " * size], points="x" * size)
-        return lambda: record.held(rows)
+        row = _row('"' + says * size, "ev_0001 " * size, points="x" * size, shows=shows * size)
+        return lambda: record.held(row)
 
-    assert_scales(one, 100_000, lambda call: call())
+    assert_scales(one, 50_000, lambda call: call())
+
+
+@pytest.mark.parametrize(("says", "shows"), HOSTILE.values(), ids=HOSTILE)
+def test_a_hostile_sentence_that_fits_raises_nothing(says: str, shows: str) -> None:
+    said = (says * SENTENCE_CHARS)[:SENTENCE_CHARS]
+    for entry in _record().entries.entries:
+        ground = _record().held(_row(said, entry, shows=(shows * SHOWS_CHARS)[:SHOWS_CHARS]))
+        assert "the check of it failed" not in ground.reason
+
+
+def test_a_long_entry_costs_what_its_length_does() -> None:
+    def one(size: int) -> Any:
+        rows = [{"name": f"Open{n}Thing"} for n in range(size)]
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="static",
+            tool="reader",
+            args={},
+            server=None,
+            output=json.dumps({"imports": rows, "entropy": 7.999}),
+        )
+        said = f"It has {size} imports, no CloseThing or ShutThing, and an entropy of 8.0."
+        row = _row(said, "ev_0001", shows="Open1Thing")
+
+        def held() -> None:
+            entries = EntryTexts.from_ledger([entry], None)
+            assert Record(entries, ["ev_0001"]).held(row).reason == ""
+
+        return held
+
+    assert_scales(one, 4_000, lambda call: call())

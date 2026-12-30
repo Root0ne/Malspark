@@ -2689,9 +2689,10 @@ class VerdictGround(BaseModel):
     """One finding the judge says its verdict rests on, or that speaks against it.
 
     ``points_to`` is the judge's word (:data:`HARM`, :data:`HARMLESS`, :data:`OPEN`), ``""``
-    where it gave none of them. ``shows_nothing_of_it`` are entries the judge named beside the
-    others that hold no value of the sentence. ``reason`` says why the ground is left out of the
-    report, and is absent on one that stands.
+    where it gave none of them. ``shows`` are the words it copied from the answer of one of the
+    entries, a tool's or the sample's text. ``shows_nothing_of_it`` are entries the judge named
+    beside the others that hold no value of the sentence. ``reason`` says why the ground is left
+    out of the report, and is absent on one that stands.
     """
 
     model_config = _STRICT_CONFIG
@@ -2699,6 +2700,7 @@ class VerdictGround(BaseModel):
     sentence: str
     evidence_ids: list[str] = Field(default_factory=list)
     points_to: Literal["harm", "harmless", "open", ""] = ""
+    shows: str = Field(default="", exclude_if=lambda value: not value)
     shows_nothing_of_it: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     reason: str = Field(default="", exclude_if=lambda value: not value)
 

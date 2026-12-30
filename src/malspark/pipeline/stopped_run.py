@@ -291,6 +291,14 @@ def stopped_run_summary(state: dict[str, Any], container: Any, *, note: str) -> 
         if record is not None:
             summary["disclosure"] = record
 
+    def _grounds() -> None:
+        # A report stopped later says whether the judge answered this question.
+        held = getattr(container, "report_in_progress", None)
+        said = (getattr(held, "run_summary", None) or {}).get("verdict_grounds")
+        if said:
+            summary["verdict_grounds"] = said
+
+    _part("grounds", _grounds)
     _part("spend", _spent)
     _part("generation", _generation)
     _part("environment", _environment)
@@ -507,7 +515,6 @@ def _deterministic_report(state: dict[str, Any], container: Any) -> dict[str, An
         ],
     )
     report = builder.build_deterministic()
-    report.verdict_grounds = nodes.grounds_of(state) if judge_ran(state) else None
     if not judge_ran(state):
         # The stored row says ``Unknown``; the report says "not assessed",
         # never the schema's placeholder and never "assessed by the judge".

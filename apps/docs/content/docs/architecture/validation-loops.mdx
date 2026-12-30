@@ -603,21 +603,31 @@ Two producers use it:
   how many statements ended in which way.
 
   The grounds of the verdict (`reporting.verdict_grounds`,
-  `core.reporting.verdict_grounds`, off by default) are a question to the judge
-  after its verdict, never a part of the verdict call. The judge is shown its own
-  assessment and notes and what the verdict call was shown of this run, chosen by
-  `reporting.section_selection` where its window does not hold it whole. A ground
-  holds where every entry it names is one of the run, at least one of their calls
-  answered, its sentence states something an entry can be looked up for, and each value, name
-  and quoted text of the sentence stands in an entry it names. A sentence that states an
-  absence and no value holds where an entry it names found nothing. That the entry
+  `core.reporting.verdict_grounds`, off by default) are a question to the judge after
+  its verdict, never a part of the verdict call. The report node asks it first of all,
+  when the verdict stands in the run's state, so a run stopped while it waits keeps its
+  verdict. The judge is shown its own assessment and notes and what the verdict call was
+  shown of this run, chosen by `reporting.section_selection` where its window does not
+  hold it whole. A ground holds where every entry it names is one of the run, at least
+  one of their calls answered, its sentence states something an entry can be looked up
+  for, each value, name and quoted text the sentence states stands in an entry it names,
+  and the words the judge copied to show it (`shows`, at most 160 characters) stand in
+  the answer of one, beyond what the call itself asked for. A number may be the entry's
+  own number rounded, the count of a list of objects the sentence names, or the 64 of a
+  program whose machine type is a 64-bit one. What a sentence denies with "no", "not" or
+  "never" must stand in none of its entries, one of which was read whole; a denial needs
+  no copied words. Where a sentence names the first or the second detonation, its
+  entries were read of that one. A technique id is no value of an entry. That the entry
   means what the sentence says is the judge's reading; no code tells it. One question
-  goes back at most, with each ground that failed and why, and with the side the
-  verdict needs where no ground that holds has it: harm for Malware and Suspicious, a
-  harmless program for Benign. What still fails is left out of the report and listed
-  in the evidence bundle with the reason, and where the needed side stays empty the
-  report says so. The answer reaches no other field of the report and no export, and
-  a verdict the judge did not state is not asked about.
+  goes back at most, with each ground that failed and why, and with the side the verdict
+  needs where no ground that holds has it: harm for Malware and Suspicious, a harmless
+  program for Benign. A reason names the value not found and says that the sentence may
+  leave it out. What still fails is left out of the report and listed in the evidence
+  bundle with the reason, and where the needed side stays empty the report says so. The
+  answer reaches no other field of the report and no export, and a verdict the judge did
+  not state is not asked about. A call the spend ceiling refuses is counted among the
+  refused ones and exhausts nothing: neither it nor its answer changes what the report's
+  own calls are kept or held to, but for what it spent.
 
   The section agreement round (`reporting.section_agreement`) reads every
   passage the report models wrote against the platform's facts, section 5, the

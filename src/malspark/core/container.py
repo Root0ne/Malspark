@@ -616,6 +616,9 @@ class ServiceContainer:
         # the job completes (``remember_the_run``). A job that fails after its
         # judge leaves no entry behind.
         self.pending_memory_case: Any = None
+        # What the verdict was decided from, held by the judge node for the
+        # question the report node puts to the judge (``reporting.verdict_grounds``).
+        self.grounds_to_ask: Any = None
         # The case an earlier run stored for this job's sample, by sha256,
         # read once (``long_term_memory.earlier_case_of``); ``None`` for none.
         self.earlier_cases: dict[str, Any] = {}

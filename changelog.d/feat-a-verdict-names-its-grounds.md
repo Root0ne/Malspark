@@ -2,10 +2,12 @@
 
 - **The verdict can name the entries it rests on.** With `reporting.verdict_grounds` on (off by
   default), the judge is asked once its verdict is settled which findings it rests on. Each ground
-  is one sentence with its evidence entries and whether it points to harm, to a harmless program,
-  or leaves the question open. Code looks every value of a sentence up in the entries it names;
-  what is not found goes back to the judge once and is then left out of the report and listed in
+  is one sentence with its evidence entries, the words copied from one of them that show it, and
+  whether it points to harm, to a harmless program, or leaves the question open. Code looks every
+  value of a sentence and the copied words up in the entries it names, and what the sentence denies
+  must stand in none of them; what does not hold goes back to the judge once and is then left out of the report and listed in
   the evidence bundle with the reason. Section 1 of the report prints the grounds that hold, those
-  against the verdict included, or says that none bears the verdict out. The answer changes nothing
-  of the verdict or of an export. `scripts/replay/verdict_grounds.py` counts and prices the
+  against the verdict included, each beside its copied words, or says that none bears the verdict
+  out. The answer changes nothing of the verdict or of an export, and a run stopped while the
+  question waits keeps its verdict. `scripts/replay/verdict_grounds.py` counts and prices the
   question over a stored run without sending it.

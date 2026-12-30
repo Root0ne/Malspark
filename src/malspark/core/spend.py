@@ -155,6 +155,10 @@ _TAIL_ORDER = ("verdict", "report", "statement")
 # ended writes from what it gathered (its salvage, or the nudge for it).
 AFTER_EXHAUSTION_KINDS = TAIL_KINDS | {"salvage", "final-answer nudge"}
 
+# Questions beside the job's own calls: made or refused, one changes nothing the meter plans
+# the others by, and says nothing of whether they still fit.
+ASIDE_KINDS = frozenset({"verdict grounds"})
+
 # The calls that are turns of a tool loop, whose prompts are the loop's whole
 # conversation.
 LOOP_KINDS = frozenset({"loop turn", "mediation turn"})
@@ -1347,6 +1351,8 @@ class SpendMeter:
 
     def _learn_locked(self, usage: Mapping[str, Any], name: str, call: str) -> None:
         """What one answered call says of this job's answers and prompts."""
+        if call in ASIDE_KINDS:
+            return
         group = "loop" if call == LOOP_TURN_CALL else "single"
         self._measure_locked(usage, name, group)
         if group == "loop":
@@ -2188,7 +2194,7 @@ class SpendMeter:
             # reached is read against the latch.
             self.reached()
             with self._lock:
-                if not noted and not attempt:
+                if not noted and not attempt and kind not in ASIDE_KINDS:
                     self._note_kind_locked(kind, model, prompt_tokens, cap, holdable, deadline_s)
                     noted = True
                 asked = {
@@ -2222,7 +2228,8 @@ class SpendMeter:
                     self._tail[kind][1] -= 1
                 if not decision.refused:
                     key = self._prompt_key(kind)
-                    if not attempt and prompt_tokens > self._largest_prompt.get(key, 0):
+                    largest = self._largest_prompt.get(key, 0)
+                    if not attempt and kind not in ASIDE_KINDS and prompt_tokens > largest:
                         self._largest_prompt[key] = prompt_tokens
                     made = self._calls_made.setdefault(kind, [0, 0])
                     if not attempt:
@@ -2249,7 +2256,8 @@ class SpendMeter:
                 self._refused += 1
                 self._last_refusal = (said, decision.needs_usd)
             self._note_held(said)
-            self._exhaust_if_nothing_fits(said, now, tail=kind in TAIL_KINDS)
+            if kind not in ASIDE_KINDS:
+                self._exhaust_if_nothing_fits(said, now, tail=kind in TAIL_KINDS)
             stop = SpendCeilingStop(said)
             stop.needs_usd = decision.needs_usd
             raise stop

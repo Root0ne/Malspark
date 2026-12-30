@@ -3,7 +3,7 @@
     python scripts/replay/verdict_grounds.py <run dir> [<run dir> ...] [--model NAME]
         [--window TOKENS] [--reply TOKENS] [--write DIR]
 
-The question is the judge node's own (``reporting.verdict_grounds``), built from the stored
+The question is the run's own (``reporting.verdict_grounds``), built from the stored
 answers of the analysts, the negotiation log, the triage pack of the stored ledger and the
 stored verdict. The run state and the evidence summary are not stored as the judge read them,
 so the question here is shorter than the run's by those.

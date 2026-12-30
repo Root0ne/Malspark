@@ -19,10 +19,13 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.renderers import MarkdownRenderer
 from malspark.reporting.renderers.bundle import render_products
-from malspark.reporting.verdict_grounds import LISTED_TITLE, TITLE
+from malspark.reporting.verdict_grounds import LISTED_TITLE, MEANING, NOT_YET, TITLE
 
 HARMS = VerdictGround(
-    sentence='It drops "vault_note.txt".', evidence_ids=["ev_0001"], points_to=HARM
+    sentence='It drops "vault_note.txt".',
+    evidence_ids=["ev_0001"],
+    points_to=HARM,
+    shows='"dropped": "vault_note.txt"',
 )
 SIGNED = VerdictGround(
     sentence='Its signer is "Example Tools Ltd".', evidence_ids=["ev_0002"], points_to=HARMLESS
@@ -33,6 +36,8 @@ LEFT = VerdictGround(
     points_to=HARM,
     reason='ev_0001 does not show "other_note.txt"',
 )
+
+LEFT_HARMLESS = LEFT.model_copy(update={"points_to": HARMLESS})
 
 
 def _report(verdict: str = "Malware", summary: Any = None, **grounds: Any) -> MalwareReport:
@@ -59,14 +64,52 @@ class TestTheAnalystReport:
         assert lines[0].startswith("- **Points to harm:** It drops")
         assert lines[1].startswith("- **Points to a harmless program:** Its signer")
         assert all("#cite-" in line for line in lines)
+        # The words of the entry on the line of the sentence and its note, a denial's none.
+        assert "The entry reads: `" in lines[0] and "dropped" in lines[0]
+        assert "The entry reads" not in lines[1]
+        assert section.count(MEANING) == 1
         # What does not hold is in the bundle alone, with no mark here.
         assert "other_note" not in section
 
-    def test_one_sentence_where_none_bears_it_out(self) -> None:
-        report = _report("Benign", standing=[HARMS], borne_out=False)
+    @pytest.mark.parametrize(
+        ("grounds", "said"),
+        [
+            (
+                {"standing": [HARMS]},
+                "The judge named no finding that points to a harmless program.",
+            ),
+            (
+                {"standing": [HARMS], "left_out": [LEFT_HARMLESS]},
+                "No finding the judge named as pointing to a harmless program passed the "
+                "platform's check; the evidence bundle lists them with the reasons.",
+            ),
+            (
+                {"standing": [HARMS], "not_read": 4},
+                "None of the judge's findings that were read points to a harmless program. Not "
+                "read: 4 more.",
+            ),
+        ],
+        ids=["none named", "one named and left out", "some not read"],
+    )
+    def test_the_sentence_where_none_bears_it_out_is_true(
+        self, grounds: dict[str, Any], said: str
+    ) -> None:
+        report = _report("Benign", borne_out=False, **grounds)
+        products = render_products(report)
+        for text in (
+            _section_1(products.report_markdown),
+            products.bundle_markdown.rsplit(LISTED_TITLE, 1)[1],
+            MarkdownRenderer().render(report),
+        ):
+            assert text.count(said) == 1
+            assert text.count("The judge named no finding") == said.count(
+                "The judge named no finding"
+            )
+
+    def test_without_a_ground_nothing_is_said_of_their_meaning(self) -> None:
+        report = _report(left_out=[LEFT], borne_out=False)
         section = _section_1(render_products(report).report_markdown)
-        said = "The judge named no finding that points to a harmless program and is shown by"
-        assert section.count(said) == 1 and "vault_note" in section
+        assert TITLE in section and MEANING not in section
 
     def test_the_rest_are_counted_with_a_way_to_them(self) -> None:
         many = [HARMS.model_copy(update={"sentence": f'It reads "f{n}.txt".'}) for n in range(9)]
@@ -86,16 +129,19 @@ class TestTheBundleAndTheSingleFile:
         assert "2 more the judge listed were not read." in part
         assert json.loads(products.bundle_json)
 
-    def test_the_bundle_says_why_there_are_none(self) -> None:
-        text = render_products(_report(summary={"answered": False, "why": "it timed out"}))
-        assert "asked what its verdict rests on: it timed out." in text.bundle_markdown
+    @pytest.mark.parametrize("why", ["the question timed out", NOT_YET])
+    def test_the_bundle_says_why_there_are_none(self, why: str) -> None:
+        text = render_products(_report(summary={"answered": False, "why": why}))
+        said = "asked what its verdict rests on, and no grounds are listed: "
+        assert f"{said}{why}." in text.bundle_markdown
         assert TITLE not in text.report_markdown
 
     def test_the_single_file_prints_those_that_hold(self) -> None:
         report = _report(standing=[HARMS], left_out=[LEFT], borne_out=True)
         text = MarkdownRenderer().render(report)
         assert f"**{TITLE}:**" in text and "Points to harm: It drops" in text
-        assert "[ev_0001]" in text
+        assert "[ev_0001]" in text and text.count(MEANING) == 1
+        assert "The entry reads: `" in text
 
 
 def test_a_report_without_them_dumps_and_reads_as_before() -> None:
@@ -110,7 +156,7 @@ def test_a_report_without_them_dumps_and_reads_as_before() -> None:
 
 def test_a_hostile_sentence_is_text_on_every_page() -> None:
     hostile = 'It holds "<script>x()</script> | **b** [a](http://h.example)".'
-    ground = HARMS.model_copy(update={"sentence": hostile})
+    ground = HARMS.model_copy(update={"sentence": hostile, "shows": f"`{hostile}` ` # x"})
     products = render_products(
         _report(standing=[ground], left_out=[LEFT.model_copy(update={"sentence": hostile})])
     )

@@ -43,13 +43,14 @@ from malspark.reporting.renderers.markdown import (
     _appendix_heading,
     _inline_safe,
     _item,
+    _shown_by,
     heading_under,
     report_title,
     stored_report_id,
 )
 from malspark.reporting.renderers.moved_parts import moved_section
 from malspark.reporting.verdict_grounds import LISTED_TITLE as GROUNDS_TITLE
-from malspark.reporting.verdict_grounds import POINTS_WORDS, no_ground_sentence
+from malspark.reporting.verdict_grounds import MEANING, POINTS_WORDS, no_ground_sentence
 from malspark.schemas.evidence import ENTRY_ID_RE
 
 if TYPE_CHECKING:
@@ -147,7 +148,10 @@ def _grounds_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
     grounds = report.verdict_grounds
     if grounds is None:
         why = ctx.value(_grounds_unanswered(report), pipes=True)
-        lines.append(f"The judge was to be asked what its verdict rests on: {why}.")
+        lines.append(
+            "The judge was to be asked what its verdict rests on, and no grounds are listed: "
+            f"{why}."
+        )
         return "\n".join(lines)
 
     def item(ground: VerdictGround) -> str:
@@ -155,6 +159,7 @@ def _grounds_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
         said = f"{words}: {ctx.value(ground.sentence, pipes=True) or 'no sentence'}"
         if ground.evidence_ids:
             said += f" [{', '.join(_inline_safe(one) for one in ground.evidence_ids)}]"
+        said += _shown_by(ground, ctx)
         if ground.shows_nothing_of_it:
             beside = ", ".join(_inline_safe(one) for one in ground.shows_nothing_of_it)
             said += f"; named beside them, and holding nothing the sentence states: {beside}"
@@ -162,17 +167,13 @@ def _grounds_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
             said += f". Left out: {ctx.value(ground.reason, pipes=True)}"
         return _item(said)
 
-    lines.append(
-        "_Asked once the verdict stood, the judge named these. The platform looked each value "
-        "and name of a sentence up in the entries it names; whether the entry means what the "
-        "sentence says is the judge's reading._"
-    )
+    lines.append(f"_Asked once the verdict stood, the judge named these. {MEANING}_")
     for title, held in (("Printed as holding", grounds.standing), ("Left out", grounds.left_out)):
         if held:
             lines.extend(["", f"**{title}:**", "", *map(item, held)])
     if said := no_ground_sentence(grounds):
         lines.extend(["", said])
-    if grounds.not_read:
+    elif grounds.not_read:
         lines.extend(["", f"{grounds.not_read} more the judge listed were not read."])
     second = ((report.run_summary or {}).get("verdict_grounds") or {}).get("second")
     if second:

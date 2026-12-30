@@ -164,6 +164,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
     TTPMapping,
+    VerdictGround,
     is_open_question_section,
     outcome_words,
     stated_family,
@@ -969,7 +970,12 @@ class MarkdownRenderer:
     def _rests_on(self, report: MalwareReport, ctx: _Context) -> list[str]:
         """The grounds of the verdict the record bears out, or that none does; nothing where
         the judge was not asked or did not answer (``reporting.verdict_grounds``)."""
-        from malspark.reporting.verdict_grounds import POINTS_WORDS, TITLE, no_ground_sentence
+        from malspark.reporting.verdict_grounds import (
+            MEANING,
+            POINTS_WORDS,
+            TITLE,
+            no_ground_sentence,
+        )
 
         grounds = report.verdict_grounds
         if grounds is None:
@@ -979,9 +985,12 @@ class MarkdownRenderer:
             _prose_item(
                 f"{POINTS_WORDS.get(ground.points_to, '')}: "
                 + _cited(ctx.line(ground.sentence), ground.evidence_ids, ground.sentence)
+                + _shown_by(ground, ctx)
             )
             for ground in grounds.standing
         )
+        if grounds.standing:
+            lines.extend(["", f"_{MEANING}_"])
         if said := no_ground_sentence(grounds):
             lines.extend([*([""] if grounds.standing else []), said])
         return lines
@@ -6063,6 +6072,11 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
     if left > 0:
         said = f"{said} and {left:,} more" if said else f"{left:,}, not shown here"
     return said or "-"
+
+
+def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
+    """The words of an entry a ground of the verdict quotes, as they stand after its sentence."""
+    return f" The entry reads: {_quoted_texts([ground.shows], None, ctx)}" if ground.shows else ""
 
 
 def _or_none(count: int) -> str:

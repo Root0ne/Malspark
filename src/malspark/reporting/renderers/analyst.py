@@ -124,6 +124,7 @@ from malspark.reporting.renderers.markdown import (
     _reputation_line,
     _row,
     _sample_check_line,
+    _shown_by,
     _states_ransomware,
     _technique_mark_cell,
     _title_heading,
@@ -177,6 +178,7 @@ from malspark.reporting.verdict_grounds import (
     LISTED_TITLE as GROUNDS_LISTED_TITLE,
 )
 from malspark.reporting.verdict_grounds import (
+    MEANING,
     POINTS_WORDS,
     no_ground_sentence,
 )
@@ -2254,9 +2256,12 @@ class _Analyst:
             _prose_item(
                 f"**{POINTS_WORDS.get(ground.points_to, '')}:** "
                 + self._line(ground.sentence, ground.evidence_ids)
+                + _shown_by(ground, self.ctx)
             )
             for ground in shown
         )
+        if shown:
+            lines.extend(["", f"_{MEANING}_"])
         if said := no_ground_sentence(grounds):
             lines.extend([*([""] if shown else []), said])
         if more := len(grounds.standing) - len(shown):
