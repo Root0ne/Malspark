@@ -376,8 +376,8 @@ class Record:
         parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if absent}
         if each := ", ".join(f"{one} {part}" for one, part in parts.items() if part):
             yield (
-                f"{each}: what it lacks proves nothing; for what is absent name only entries that "
-                "show all their rows"
+                f"{each}: what it lacks proves nothing; say what is absent in a sentence of its "
+                "own, on entries that show all their rows"
             )
         # The values are those a text of nothing does not hold.
         values = not_held(rest, "", ())
@@ -389,9 +389,11 @@ class Record:
                 "sentence"
             )
         if not absent:
-            # A sentence that states no value rests on the entry its copied words stand in.
+            # A sentence that states no value rests on the entries its copied words stand in.
             lacks_all = [one for one in ids if len(lacking[one]) == len(values)]
-            self._set_apart(ground, [one for one in lacks_all if one != source])
+            self._set_apart(
+                ground, [one for one in lacks_all if not self._copied_in(copied, [one], denies)[0]]
+            )
         ground.from_summary = summed
 
     def _other_detonation(self, one: str, spoken: set[str]) -> str:

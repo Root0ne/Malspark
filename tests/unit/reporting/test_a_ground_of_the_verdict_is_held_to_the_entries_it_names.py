@@ -214,6 +214,14 @@ class TestOneGround:
         assert (ground.reason, ground.shows, ground.evidence_ids) == ("", shows, [entry])
         assert ground.shows_nothing_of_it == ["ev_0002"]
 
+    def test_and_on_each_of_several_that_hold_them(self) -> None:
+        row = _row(
+            "No rule matched the file.", "ev_0002", "ev_0003", "ev_0007", shows='"matches": []'
+        )
+        ground = _record().held(row)
+        assert (ground.reason, ground.evidence_ids) == ("", ["ev_0003", "ev_0007"])
+        assert ground.shows_nothing_of_it == ["ev_0002"]
+
     def test_the_entry_the_words_stand_in_is_not(self) -> None:
         ground = _record().held({**HOLDS, "entries": ["ev_0001", "ev_0002"], "shows": "Tools Ltd"})
         assert (ground.reason, ground.evidence_ids) == ("", ["ev_0001", "ev_0002"])
@@ -447,8 +455,8 @@ class TestWhatIsAbsent:
         assert "kept in part" in Record(entries).held(row).reason
         beside = Record(entries).held({**row, "entries": ["ev_0002", "ev_0005"]}).reason
         assert beside == (
-            "ev_0005 is kept in part: what it lacks proves nothing; for what is absent name only "
-            "entries that show all their rows"
+            "ev_0005 is kept in part: what it lacks proves nothing; say what is absent in a "
+            "sentence of its own, on entries that show all their rows"
         )
         assert Record(entries).held({**row, "entries": ["ev_0002"]}).reason == ""
 
