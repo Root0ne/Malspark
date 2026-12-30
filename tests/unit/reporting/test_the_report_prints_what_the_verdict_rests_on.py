@@ -123,7 +123,9 @@ class TestTheAnalystReport:
             assert text.count(said) == 1 and "other_note" not in text
         # Both sentences where none bears it out either.
         section = _section_1(
-            render_products(_report("Benign", left_out=[LEFT, LEFT])).report_markdown
+            render_products(
+                _report("Benign", left_out=[LEFT, LEFT.model_copy(update={"sentence": "It is."})])
+            ).report_markdown
         )
         assert "points to a harmless program. 2 findings the judge named against" in section
 

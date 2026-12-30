@@ -162,7 +162,7 @@ def _grounds_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
         said += _shown_by(ground, ctx)
         if ground.shows_nothing_of_it:
             beside = ", ".join(_inline_safe(one) for one in ground.shows_nothing_of_it)
-            said += f"; named beside them, and holding nothing the sentence states: {beside}"
+            said += f"; named beside them, and not found to show it: {beside}"
         if ground.reason:
             said += f". Left out: {ctx.value(ground.reason, pipes=True)}"
         return _item(said)

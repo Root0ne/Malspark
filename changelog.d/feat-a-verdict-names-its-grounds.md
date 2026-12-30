@@ -6,7 +6,7 @@
   name none of them holds, and whether it points to harm, to a harmless program, or leaves the
   question open. Code looks the copied words and every value of the sentence up in the entries it
   names and in the platform's summary of them, and a name the judge calls absent must stand in none
-  of them, one of which has to show all its rows; what does not hold goes back to the judge once and
+  of them, each of which has to show all its rows; what does not hold goes back to the judge once and
   is then left out of the report and listed in the evidence bundle with the reason. Section 1 of the
   report prints the grounds that hold, those against the verdict included, each beside its copied
   words or the absent name, or says that none bears the verdict out, and counts those against the

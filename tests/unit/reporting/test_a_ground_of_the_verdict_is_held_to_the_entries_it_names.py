@@ -180,7 +180,7 @@ class TestOneGround:
             (_row("It encrypts with AES.", "ev_0001", shows="vault_note.txt"), 'show "AES"'),
             (_row("It drops 2 files.", "ev_0001", shows="vault_note.txt"), 'show "2"'),
             (_row("Its entropy is 8.0.", "ev_0005", shows="7.999"), "write it as the entry does"),
-            (_row("It behaves badly.", "ev_0001", shows="vault_note.txt"), "names no value"),
+            (_row("It behaves badly.", "ev_0001", shows="other_note.txt"), 'the words in "shows"'),
             (_row('It drops "vault_note.txt".', "ev_0004", shows="vault_note.txt"), "every call"),
             (_row(f'It drops "vault_note.txt" {"so " * 200}.', "ev_0001"), str(SENTENCE_CHARS)),
             (_row("# It drops `vault_note.txt`", "ev_0001"), "mark of a page"),
@@ -198,6 +198,20 @@ class TestOneGround:
     def test_an_entry_that_holds_none_of_the_values_is_named_apart(self) -> None:
         ground = _record().held({**HOLDS, "entries": ["ev_0001", "ev_0002"]})
         assert (ground.reason, ground.evidence_ids) == ("", ["ev_0001"])
+        assert ground.shows_nothing_of_it == ["ev_0002"]
+
+    @pytest.mark.parametrize(
+        ("said", "entry", "shows"),
+        [
+            ("It asks for money.", "ev_0001", "your files are locked"),
+            ("No rule matched the file.", "ev_0003", '"matches": []'),
+        ],
+    )
+    def test_a_plain_sentence_rests_on_the_entry_its_words_stand_in(
+        self, said: str, entry: str, shows: str
+    ) -> None:
+        ground = _record().held(_row(said, "ev_0002", entry, shows=shows))
+        assert (ground.reason, ground.shows, ground.evidence_ids) == ("", shows, [entry])
         assert ground.shows_nothing_of_it == ["ev_0002"]
 
     def test_the_entry_the_words_stand_in_is_not(self) -> None:
@@ -362,8 +376,12 @@ class TestWhatIsAbsent:
             ({"absent": "OtherThing"}, "which the sentence does not write"),
             ({"absent": ["OpenOtherThing"] * (ABSENT_AT_MOST + 1)}, f"over {ABSENT_AT_MOST} names"),
             ({"absent": "OpenOtherThing " * 20}, f"one over {SHOWS_CHARS} characters"),
-            ({"says": "It has no child process.", "absent": "child process"}, "is a description"),
-            ({"says": "It is not ransomware.", "absent": "ransomware"}, "is a description"),
+            ({"says": "It has no child process.", "absent": "child process"}, "a description; put"),
+            ({"says": "It is not ransomware.", "absent": "ransomware"}, "as a description"),
+            (
+                {"says": "It names no shutthing.", "absent": "shutthing"},
+                "put it in quotation marks",
+            ),
             ({"absent": [" ", None, '"']}, "it denies something"),
             ({"absent": "OpenOtherThing", "shows": "ShutThing"}, 'the words in "shows"'),
             ({"absent": "OpenOtherThing", "entries": ["ev_0004"]}, "every call it names failed"),
@@ -427,7 +445,12 @@ class TestWhatIsAbsent:
         entries = replace(_record().entries, partial=frozenset({"ev_0005"}))
         row = _row(NO_IMPORT, "ev_0005", absent="OpenOtherThing")
         assert "kept in part" in Record(entries).held(row).reason
-        assert Record(entries).held({**row, "entries": ["ev_0005", "ev_0002"]}).reason == ""
+        beside = Record(entries).held({**row, "entries": ["ev_0002", "ev_0005"]}).reason
+        assert beside == (
+            "ev_0005 is kept in part: what it lacks proves nothing; for what is absent name only "
+            "entries that show all their rows"
+        )
+        assert Record(entries).held({**row, "entries": ["ev_0002"]}).reason == ""
 
 
 class TestADenialWithoutAName:
@@ -638,11 +661,11 @@ class TestWhatIsPrinted:
     def test_what_failed_against_the_verdict_is_counted(self, verdict: str) -> None:
         against, for_it = (HARMLESS, HARM) if verdict == "Malware" else (HARM, HARMLESS)
 
-        def said(*left: tuple[str, str]) -> str:
+        def said(*left: tuple[str, str], sentence: str = "It is {}.") -> str:
             grounds = self._grounds(for_it, verdict=verdict)
             grounds.left_out = [
-                VerdictGround(sentence="It is.", points_to=points, reason=why)
-                for points, why in left
+                VerdictGround(sentence=sentence.format(at), points_to=points, reason=why)
+                for at, (points, why) in enumerate(left)
             ]
             return against_left_out(grounds)
 
@@ -655,6 +678,7 @@ class TestWhatIsPrinted:
             "2 findings the judge named against the verdict did not pass the platform's check; "
             "the evidence bundle lists them with the reasons."
         )
+        assert said(failed, failed, sentence="It is.") == said(failed)
         repeated = (against, "it repeats another ground")
         assert said((for_it, "x"), (OPEN, "x"), ("", "x"), repeated) == ""
 

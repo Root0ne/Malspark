@@ -310,8 +310,9 @@ class Record:
                 yield f'its "absent" names {quoted(name)}, which the sentence does not write'
             if _same(name).strip("()*_`") not in names:
                 yield (
-                    f'its "absent" names {quoted(name)}: that is a description and no name an '
-                    'entry would hold; copy in "shows" words that say so'
+                    f'its "absent" names {quoted(name)}, which reads as a description; put it in '
+                    "quotation marks in the sentence if it is a name an entry would hold, else "
+                    'copy in "shows" words that say so'
                 )
         denies = carries_negation(said)
         if absent and not denies:
@@ -372,16 +373,14 @@ class Record:
                     yield f'its "absent" names {quoted(name)}, and {one} holds it or its words'
             rest = _as_written(name).sub(" ", rest)
         entry_of, cut = self._grounds._entry, self.entries.partial
-        if absent and all(parts := [shown_in_part(entry_of(one), one in cut) for one in ids]):
-            each = ", ".join(map(" ".join, zip(ids, parts, strict=True)))
-            yield f"{each}: what it lacks proves nothing"
+        parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if absent}
+        if each := ", ".join(f"{one} {part}" for one, part in parts.items() if part):
+            yield (
+                f"{each}: what it lacks proves nothing; for what is absent name only entries that "
+                "show all their rows"
+            )
         # The values are those a text of nothing does not hold.
         values = not_held(rest, "", ())
-        if not values and not denies:
-            yield (
-                "it names no value, name or quoted text to look up in the entry; copy what the "
-                "entry shows"
-            )
         lacking = {one: self._lacking(rest, values, one) for one in ids}
         if nowhere := [value for value in values if all(value in lacking[one] for one in ids)]:
             yield (
@@ -389,7 +388,8 @@ class Record:
                 "name the entry that does, write it as the entry does, or leave it out of the "
                 "sentence"
             )
-        if values and not absent:
+        if not absent:
+            # A sentence that states no value rests on the entry its copied words stand in.
             lacks_all = [one for one in ids if len(lacking[one]) == len(values)]
             self._set_apart(ground, [one for one in lacks_all if one != source])
         ground.from_summary = summed
@@ -700,7 +700,8 @@ def against_left_out(grounds: VerdictGrounds) -> str:
     ``""`` for none, whether or not another ground bears the verdict out."""
     for_it = (needed(grounds.verdict), OPEN, "")
     left = [one for one in grounds.left_out if one.points_to not in for_it]
-    failed = sum(one.reason != _REPEATS for one in left)
+    # One that failed twice, or stands twice in the list, is one finding.
+    failed = len({_same(one.sentence) for one in left if one.reason != _REPEATS})
     said = "did not pass the platform's check; the evidence bundle lists"
     if failed > 1:
         return (
