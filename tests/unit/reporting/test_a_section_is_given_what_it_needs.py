@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import random
 import re
+from collections import Counter
 from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
@@ -18,22 +20,27 @@ import pytest
 from langchain_core.messages import BaseMessage
 
 from malspark.agents.tool_fence import quoted_value
+from malspark.reporting.claims_head import CLAIMS_LIST_HEADING, opening
 from malspark.reporting.composer import (
     _SYSTEM,
     CLAIMS_BY_OPENING_HEADING,
     CLAIMS_ELSEWHERE_HEADING,
+    LIST_SELECTED_NOTE,
     SELECTED_NO_READS_NOTE,
     SELECTED_NOTE,
     ReportComposer,
     _captured_view,
+    selected_note,
 )
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.section_selection import (
     CLAIMS_SHARE,
+    ELSEWHERE_CHARS,
     LEFT_OUT,
     LONG_FACT_CHARS,
     Answer,
     Claim,
+    Denials,
     Elsewhere,
     Material,
     Selection,
@@ -313,7 +320,21 @@ class TestWhatStandsOnAClaimGoesWithIt:
         named, _, kind = shown.unnamed.partition(". Named by an objection the mediator upheld: ")
         assert not shown.unnamed or named.partition(": ")[2] == kind
         left = 30 - len(shown.elsewhere)
-        assert not left or shown.unlisted.endswith(f", {left} of them named by an objection")
+        assert not left or shown.unlisted.endswith(
+            ", named by an objection" if left == 1 else f", {left} of them named by an objection"
+        )
+
+    def test_one_claim_left_out_is_spoken_of_as_one(self) -> None:
+        marked = self._marked(1)
+        room = sum(len(row.line) + 1 for row in marked.elsewhere) + len(marked.claims[0].line)
+        shown = select(marked, room, listing=True)
+        while shown.unlisted.startswith("- 2 more"):
+            shown = select(marked, room := room + 20)
+
+        said = "- 1 more claim of the run is not listed here, named by an objection"
+        assert shown.unlisted == said
+        line = labels_line([Claim("a" * 90 + " claim 1", "", "", kinds=(self.KIND,))], 100)
+        assert line.endswith("Named by an objection the mediator upheld: 1")
 
     def test_a_kind_there_is_no_room_for_is_counted(self) -> None:
         claims = [
@@ -387,6 +408,153 @@ class TestACutInsideAQuotedValue:
             assert not re.search(r"SYSTEM|Setup|im_start|<<|\.exe", left)
 
 
+def _shown_text(line: str) -> str:
+    """The words of a claim as a request's line shows them, without what the platform adds."""
+    said = re.search(r'"((?:[^"\\]|\\.)*)"', line)
+    return said.group(1) if said else ""
+
+
+def _stands_alone(material: Material, shown: Selection) -> list[str]:
+    """Each claim shown that states a port a claim in force denies, with neither beside it."""
+    lines = [*shown.claims, *shown.openings, *shown.elsewhere]
+    request = "\n".join(lines)
+    everything = " ".join(
+        claim.words for claim in (*material.claims, *(row.claim for row in material.elsewhere))
+    )
+    denied = set(re.findall(r"(port_\d+) was never seen open", everything))
+    out = []
+    for line in lines:
+        text = _shown_text(line)
+        for port in set(re.findall(r"opens (port_\d+)\b", text)) & denied:
+            if f"{port} was never seen open" not in request and "is denied" not in line:
+                out.append(f"{port}: {line}")
+    return out
+
+
+class TestNoClaimStandsWithoutWhatDeniesIt:
+    """Whatever is shown of a claim, at any room: a value of it that a claim in force denies
+    stands with that denial, or the claim says which one holds it."""
+
+    def _material(self, seed: int) -> Material:
+        draw = random.Random(seed)
+        words: list[tuple[str, str]] = []
+        for n in range(draw.randint(3, 40)):
+            text = f"The routine 0x5{n:05x} writes value_{n}. " + "It goes on so. " * (n % 30)
+            words.append((draw.choice(["static", "network", "dynamic"]), text))
+        for pair in range(draw.randint(1, 4)):
+            lead = "It was read once more. " * draw.randint(0, 9)
+            says = f"{lead}The part_{pair} opens port_{pair}44 and starts relay_{pair}.exe."
+            denies = f"{lead}But port_{pair}44 was never seen open."
+            if draw.random() < 0.4:
+                words.append(("static", f"{says} {'It has many parts. ' * 9}{denies}"))
+            else:
+                words += [("static", says), (draw.choice(["static", "network"]), denies)]
+        draw.shuffle(words)
+        numbers: Counter[str] = Counter()
+        own, others = [], []
+        for agent, text in words:
+            numbers[agent] += 1
+            claim = _claim(numbers[agent], text, agent)
+            if draw.random() < 0.7:
+                own.append(claim)
+            cut = quoted_value(opening(text, ELSEWHERE_CHARS))
+            line = f"- [{claim.label}] {cut} [ev_0001]"
+            others.append(Elsewhere(claim.label, line, replace(claim, line=line)))
+        answers = [Answer(f'- "listing" (source: ev_{n:04d})', _listing(n, 60)) for n in range(3)]
+        return Material(claims=own, elsewhere=others, answers=answers)
+
+    def test_at_every_room(self) -> None:
+        behind = marked = 0
+        for seed in range(60):
+            material = self._material(seed)
+            whole = sum(len(claim.line) + 1 for claim in material.claims) + 12_000
+            for step in range(12):
+                room = 700 + (whole * step) // 11
+                shown = select(material, room, frame=FRAME)
+                assert not _stands_alone(material, shown), (seed, room)
+                assert _length(material, shown) <= max(room * 1.01, 1_400), (seed, room)
+                said = "\n".join([*shown.claims, *shown.openings, *shown.elsewhere])
+                behind += "is denied: [" in said
+                marked += "is denied by " in said or "left out here" in said
+        # Each form was met.
+        assert behind and marked
+
+    def test_a_denial_later_in_the_same_claim(self) -> None:
+        text = (
+            f"The sample opens port_114. {'It has many parts. ' * 30}But port_114 was never seen."
+        )
+        claims = [_claim(n, text.replace("114", f"{n}14")) for n in range(1, 30)]
+        lines = select(Material(claims=claims), 3_000).openings
+
+        assert lines
+        for line in lines:
+            assert "was never seen." in line or "is denied in a part of it left out here)" in line
+
+    def test_many_denials_are_named_by_the_first_and_counted(self) -> None:
+        stated = _claim(1, "The sample opens port_4455.")
+        denying = [_claim(n, "The port_4455 was not open.", "network") for n in range(2, 6)]
+        held = Denials([stated, *reversed(denying)])
+
+        by = " (something of a value of it is denied by network claim 2"
+        assert held.mark(0, None, ()) == f"{by} and 3 more claims)"
+        assert Denials([stated, *denying[:2]]).mark(0, None, ()) == f"{by} and 1 more claim)"
+        assert held.mark(1, None, ()) == "" and held.mark(0, None, {"0x4455"}) == ""
+        many = Denials([stated, *denying, *(_claim(n, denying[0].words) for n in range(9, 400))])
+        assert many.mark(0, None, ()) == f"{by} and over 99 more claims)"
+
+    def test_a_denial_is_read_by_its_clause_and_never_in_what_is_quoted(self) -> None:
+        stated = "It opens port_1, reads C:\\\\part\\\\a.ini and 12,345 rows."
+        for denial, denied in [
+            ("It does not read C:\\\\part\\\\a.ini at all.", True),
+            ("There were no 12,345 rows.", True),
+            ("It never started. Later it opens port_1.", False),
+            ('It writes "no such port, not open" to port_1.', False),
+            ("It starts port_1 with --no-check.", False),
+            ('The "abc" call does not open port_1 for "def".', True),
+            ("It opens port_1, but does not write value_7.", False),
+        ]:
+            mark = Denials([_claim(1, stated), _claim(2, denial)]).mark(0, None, ())
+            assert bool(mark) is denied, denial
+
+
+class TestWhatARequestSaysOfTheChoice:
+    """That it holds a part where one of the section's own rows or claims is left out, of the
+    list of the run's other claims where that alone gave way, and nothing where nothing is."""
+
+    def test_at_every_room(self) -> None:
+        material = _material(claims=8, answers=3, lines=30)
+        material = replace(material, facts=[*material.facts, "- names: " + "part_1.exe, " * 1_200])
+        whole = _length(material, select(material, 900_000, frame=FRAME))
+        met = Counter()
+        for room in [*range(1_000, whole + 40_000, 1_500), whole, whole - 1, whole - 200]:
+            shown = select(material, room, frame=FRAME)
+            note = selected_note(material, shown, reads=True)
+            own_is_whole = (
+                shown.claims == [claim.line for claim in material.claims]
+                and all(given is None or not given[1] and given[0] for given in shown.answers)
+                and shown.pack == material.pack
+                and not shown.facts
+            )
+            wanted = "list" if own_is_whole and shown.unlisted else "none"
+            wanted = wanted if own_is_whole else "part"
+            opens = {"part": SELECTED_NOTE, "list": LIST_SELECTED_NOTE, "none": ""}[wanted]
+            assert note.startswith(opens) and bool(note) is bool(opens), room
+            met[wanted] += 1
+        assert set(met) == {"part", "list", "none"}
+
+    def test_one_row_left_out_is_a_part(self) -> None:
+        material = _material(claims=2, answers=1, lines=30)
+        shown = select(material, 900_000, frame=FRAME)
+        assert selected_note(material, shown, reads=False) == ""
+        shown.answers[0] = ("a row", "(29 of 30 rows)")
+        note = selected_note(material, shown, reads=False)
+        assert note == SELECTED_NOTE + SELECTED_NO_READS_NOTE
+        # A pack shown without its blank lines, an answer without its indentation: all is there.
+        shown.answers[0] = ("every row", "")
+        shown.pack = shown.pack.replace("\n", "\n\n")
+        assert selected_note(material, shown, reads=False) == ""
+
+
 def test_values_are_read_by_their_form() -> None:
     assert values("It calls FUN_00401000 at 0x00401000 with --path, 12,345 and worker.exe.") == {
         "0x401000",
@@ -411,6 +579,16 @@ class TestTheCost:
                 claims=[_claim(n, row) for n in range(size)],
                 answers=[Answer('- "x" (source: ev_0004)', "\n".join([row] * size * 4))],
             )
+
+        assert_scales(_of, 400, lambda material: select(material, 40_000), factor=4)
+
+    @pytest.mark.parametrize("denial", ["The part_1.exe never writes 0x4455. ", 'no "', "no \\"])
+    def test_linear_in_claims_that_all_deny_the_same(self, denial: str) -> None:
+        def _of(size: int) -> Material:
+            rows = [_claim(n, f"It has part_{n}. " + denial * 12) for n in range(size)]
+            stating = [_claim(n, "part_1.exe writes 0x4455.", "peer") for n in range(size)]
+            others = [Elsewhere(c.label, c.line, c) for c in stating[size // 2 :]]
+            return Material(claims=[*rows, *stating[: size // 2]], elsewhere=others)
 
         assert_scales(_of, 400, lambda material: select(material, 40_000), factor=4)
 
@@ -450,7 +628,9 @@ class _Model:
         return SimpleNamespace(content=json.dumps({"text": "An example."}))
 
 
-def _composed(claims: int, pack: str = "", **options: Any) -> tuple[dict[str, str], list[str]]:
+def _composed(
+    claims: int, pack: str = "", more: dict[str, list[str]] | None = None, **options: Any
+) -> tuple[dict[str, str], list[str]]:
     llm = _Model()
     composer = ReportComposer(llm=llm, per_section_timeout=30, **options)  # type: ignore[arg-type]
     rows = [
@@ -460,6 +640,10 @@ def _composed(claims: int, pack: str = "", **options: Any) -> tuple[dict[str, st
         )
         for n in range(claims)
     ]
+    isrs = {"static": SimpleNamespace(claims=rows)}
+    for agent, texts in (more or {}).items():
+        said = [SimpleNamespace(claim=text, evidence_ref="ev_0001") for text in texts]
+        isrs[agent] = SimpleNamespace(claims=said)
     report = MalwareReport(
         identity=SampleIdentity(hashes=FileHashes(sha256="e" * 64)), verdict="Malware"
     )
@@ -469,7 +653,7 @@ def _composed(claims: int, pack: str = "", **options: Any) -> tuple[dict[str, st
         asyncio.run(
             composer.compose(
                 report,
-                isr_reports={"static": SimpleNamespace(claims=rows)},
+                isr_reports=isrs,
                 facts_block=pack or "Facts read before analysis",
             )
         )
@@ -509,6 +693,35 @@ class TestTheRequest:
         assert "static claim" in prompt
         # A heading stands over something, and what is left out is counted.
         assert CLAIMS_ELSEWHERE_HEADING not in prompt or "- [static claim" in prompt
+
+    def test_one_that_leaves_only_the_list_of_the_claims_short_says_so(self) -> None:
+        whole = len(_SYSTEM) + len(_composed(60)[0]["introduction"])
+        for under in (400, 3_000, 8_000):
+            sent, _said = _composed(60, window_tokens=(whole - under) // 3 + 1_000, output_cap=1000)
+            prompt = sent["introduction"]
+
+            assert prompt.count("It goes on so. " * 20) == 60
+            assert SELECTED_NOTE not in prompt and CLAIMS_BY_OPENING_HEADING not in prompt
+            assert LIST_SELECTED_NOTE not in prompt or " not listed here" in prompt
+
+    @pytest.mark.parametrize("window", [3_600, 4_400, 6_000, 8_800, 12_000])
+    def test_a_claim_in_a_shorter_one_never_stands_without_its_denial(self, window: int) -> None:
+        lead = "It was read once more. " * 8
+        more = {
+            "triage": [f"0x4010{n}0 opens port_40{n} and starts relay_{n}.exe." for n in "123"],
+            "network": [f"{lead}0x4010{n}0 does not open port_40{n} at all." for n in "123"],
+        }
+        sent, _said = _composed(60, more=more, window_tokens=window, output_cap=1000)
+
+        met = 0
+        # One that fits is what no window sends, its list of the claims with it.
+        for prompt in (text for text in sent.values() if CLAIMS_LIST_HEADING not in text):
+            for n in "123":
+                denied = f"does not open port_40{n} at all." in prompt
+                for line in re.findall(rf"^- .*opens port_40{n}\b.*$", prompt, re.M):
+                    met += 1
+                    assert denied or "is denied by network claim" in line
+        assert met
 
     def test_a_window_with_no_room_still_shows_the_least_and_says_it_is_past(self) -> None:
         sent, said = _composed(200, window_tokens=2_000, output_cap=2_000)

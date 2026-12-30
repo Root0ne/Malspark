@@ -28,6 +28,7 @@ from malspark.reporting.composer import (
     CLAIMS_BY_OPENING_HEADING,
     HELD_KIND,
     ReportComposer,
+    _claims_by_label,
     _material,
     _Request,
     code_compared_values,
@@ -358,3 +359,40 @@ class TestACorrectionBringsWhatItNames:
     def test_a_label_is_not_another_one_s_beginning(self) -> None:
         assert names_label("see static claim 12 and static claim 1.", "static claim 1")
         assert not names_label("see static claim 12.", "static claim 1")
+
+
+class TestAClaimReadWholeSaysWhatDeniesIt:
+    """A claim in force another one denies something of says so wherever it is read whole."""
+
+    def _isrs(self) -> dict[str, Any]:
+        rows = _isrs()
+        denial = SimpleNamespace(
+            claim=f"The routine never writes value_{UNSEEN - 1}.", evidence_ref="ev_0002"
+        )
+        carried = ClaimEvidence(
+            claim=f"It reads value_{UNSEEN - 2}.",
+            evidence_ref="ev_0002",
+            confidence=0.9,
+            carried_since_round=1,
+        )
+        noted = AgentISR(agent_id="network", domain="network", claims=[carried])
+        return {**rows, "peer": SimpleNamespace(claims=[denial]), "network": noted}
+
+    MARK = " (something of a value of it is denied by peer claim 1)"
+
+    def test_by_its_label(self) -> None:
+        read = _claims_by_label(_report(), self._isrs(), None, None)
+
+        assert read[f"static claim {UNSEEN}"]().endswith(self.MARK)
+        assert "is denied" not in read["peer claim 1"]()
+        # What the platform writes beside a claim is no denial of the analyst's.
+        assert "neither wrote it again nor withdrew it" in read["network claim 1"]()
+        assert "is denied" not in read[f"static claim {UNSEEN - 1}"]()
+
+    def test_in_a_correction(self) -> None:
+        isrs = self._isrs()
+        with patch(f"{__name__}._isrs", lambda: isrs):
+            _first, question = _corrected(f"Compare it with static claim {UNSEEN}.")
+
+        line = next(row for row in question.split("\n") if row.startswith("- [static claim "))
+        assert line.endswith(self.MARK)

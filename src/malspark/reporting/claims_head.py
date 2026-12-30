@@ -115,7 +115,9 @@ def claims_elsewhere(isr_reports: Mapping[str, Any] | None, width: int) -> list[
         cites, mark = _cited(claim), objection_mark(claim)
         line = f"- [{claim.label}] {quoted_value(opening(claim.claim, width))}{cites}"
         line += f" ({mark})" if mark else ""
-        out.append(Elsewhere(claim.label, line, Claim(claim.label, line, claim.claim, cites, mark)))
+        read = f"{claim.claim}\n{claim.evidence_ref or ''}"
+        held = Claim(claim.label, line, claim.claim, cites, mark, read=read)
+        out.append(Elsewhere(claim.label, line, held))
     return out
 
 

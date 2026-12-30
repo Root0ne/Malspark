@@ -37,6 +37,7 @@ from collections.abc import (
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from dataclasses import field as dataclass_field
+from functools import cache
 from types import UnionType
 from typing import Any, Literal, Union, get_args, get_origin
 
@@ -170,6 +171,7 @@ from malspark.reporting.composer_pro import (
 from malspark.reporting.evidence_bundles import (
     EARLIER_LEFT_OUT,
     JUDGE_FACTS,
+    LATER_LABEL,
     LISTED_FACTS,
     PLATFORM_CITED_FACTS,
     PLATFORM_NAMES_FACT,
@@ -220,6 +222,7 @@ from malspark.reporting.section_selection import (
     SHORT_TAIL_CHARS,
     Answer,
     Claim,
+    Denials,
     Elsewhere,
     Material,
     Selection,
@@ -933,23 +936,38 @@ def _claims_by_label(
     started: Callable[[str], bool] | None,
 ) -> dict[str, Callable[[], str]]:
     """What reads each claim of the run in force by its label: the line a section shown it whole
-    has of it, with every note that stands on it, written when it is asked for."""
+    has of it, with every note that stands on it and which claim denies something of it, written
+    when it is asked for."""
+    rows = _claims_text(report, isr_reports)
 
-    def _line(row: Mapping[str, Any]) -> Callable[[], str]:
+    @cache
+    def _denials() -> Denials:
+        # An earlier wording is read by its label and speaks against no other claim, as in the
+        # list of the claims in force.
+        return Denials(
+            [Claim(row["label"], "", _own_words(row)) for row in rows],
+            silent=[at for at, row in enumerate(rows) if row.get(LATER_LABEL)],
+        )
+
+    def _line(at: int, row: Mapping[str, Any]) -> Callable[[], str]:
         def _said() -> str:
             older = list_mark([_older(row)])
-            return _claim_line(row, entries, started) + (f"\n{older}" if older else "")
+            line = _claim_line(row, entries, started) + _denials().mark(at, None, ())
+            return line + (f"\n{older}" if older else "")
 
         return _said
 
-    return {
-        " ".join(row["label"].lower().split()): _line(row)
-        for row in _claims_text(report, isr_reports)
-    }
+    return {" ".join(row["label"].lower().split()): _line(at, row) for at, row in enumerate(rows)}
 
 
 def _claim_words(claim: Mapping[str, Any]) -> str:
     return f"{claim.get('claim', '')} — {claim.get('evidence_ref', '')}"
+
+
+def _own_words(claim: Mapping[str, Any]) -> str:
+    """A claim's words and its evidence as its analyst wrote them, no note of the platform's."""
+    ref = claim.get("evidence_ref", "")
+    return f"{claim.get('claim', '')}\n{getattr(ref, 'own', ref)}"
 
 
 def _tool_head(t: Mapping[str, Any], width: int = 0) -> str:
@@ -1280,6 +1298,19 @@ SELECTED_NO_READS_NOTE = (
     " What is left out cannot be opened from here: never write of it that it was not found or "
     "does not exist."
 )
+# What it is told where the section's own material is whole and only the list of the run's
+# other claims gave way, whose last line counts the ones it lacks.
+LIST_SELECTED_NOTE = (
+    "THE LIST OF THE RUN'S OTHER CLAIMS IS A PART OF IT, chosen by code for its length. This "
+    "section's own material is whole."
+)
+LIST_SELECTED_READS_NOTE = (
+    f' {READ_EVIDENCE_TOOL} opens a claim whole by its label ("static claim 3") in place of an '
+    "entry's id."
+)
+LIST_SELECTED_NO_READS_NOTE = (
+    " A claim it lacks cannot be opened from here: never write of one that it does not exist."
+)
 CLAIMS_BY_OPENING_HEADING = (
     f"CLAIMS OF THIS SECTION BY THEIR OPENING AND WHAT THEY ADD ({LEFT_OUT} marks what is left "
     "out):"
@@ -1328,7 +1359,9 @@ def _material(
             kinds = (*kinds, HELD_KIND)
         line = _claim_line(c, entries, started)
         label = str(c.get("label") or "")
-        return Claim(label, line, words, cited(words), mark, kinds, _noted, _older(c))
+        return Claim(
+            label, line, words, cited(words), mark, kinds, _noted, _older(c), _own_words(c)
+        )
 
     answers = [
         Answer(
@@ -1372,6 +1405,18 @@ def _answer_lines(answer: Answer, given: tuple[str, str] | None) -> list[str]:
             lead = COMPARED_IN_WHOLE_LEAD if note else COMPARED_VALUES_LEAD
             lines.extend(answer.tail.replace(COMPARED_VALUES_LEAD, lead).splitlines())
     return lines
+
+
+def selected_note(material: Material, shown: Selection, *, reads: bool) -> str:
+    """What a request says of the choice made for it: that it holds a part of the section's
+    material, that only the list of the run's other claims does, or nothing."""
+    if material.left_out_by(shown):
+        return SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
+    if shown.unlisted:
+        return LIST_SELECTED_NOTE + (
+            LIST_SELECTED_READS_NOTE if reads else LIST_SELECTED_NO_READS_NOTE
+        )
+    return ""
 
 
 def _selected_text(
@@ -1442,16 +1487,17 @@ class _Request:
         room = min(ASKED_ABOUT_CHARS, self.room - sent - len(ASKED_ABOUT_HEADING) - 100)
         lines: list[str] = []
         brought: list[Claim] = []
-        for claim in self.material.claims:
+        for at, claim in enumerate(self.material.claims):
             if claim.label in self.shown.whole_claims or not claim.label:
                 continue
             if not names_label(question, claim.label):
                 continue
             # What it says of the claims' age stands over them, as over the section's own.
             older = list_mark((c.older for c in (*brought, claim)), above=True)
-            if sum(len(line) + 1 for line in (*lines, claim.line, older)) <= room:
+            line = claim.line + self.material.denials.mark(at, None, ())
+            if sum(len(said) + 1 for said in (*lines, line, older)) <= room:
                 brought.append(claim)
-                lines.append(claim.line)
+                lines.append(line)
         if older := list_mark((claim.older for claim in brought), above=True):
             lines.insert(0, older)
         room -= sum(len(line) + 1 for line in lines)
@@ -2834,7 +2880,6 @@ class ReportComposer:
         state = [block for block in [self._state_block()] if block]
         scope = claims_scope_line(isr_reports)
         reads = reading_model(self) is not None
-        note = SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
         material = _material(
             bundle,
             getattr(self, "_entries", None),
@@ -2847,6 +2892,7 @@ class ReportComposer:
         def _with(shown: Selection) -> _Request:
             others = [CLAIMS_ELSEWHERE_HEADING, *shown.elsewhere] if shown.elsewhere else []
             others += [shown.unlisted] if shown.unlisted else []
+            note = selected_note(material, shown, reads=reads)
             head = [
                 block
                 for block in (*state, shown.pack, *published, scope, "\n".join(others), note)
@@ -2869,6 +2915,7 @@ class ReportComposer:
             """The request with as much of its material as ``room`` holds, ``None`` for none."""
             for listing in (True, False):
                 listed = [""] if listing else []
+                # An opening, so that the longest of the notes on what is left out is counted.
                 bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=listed))
                 left = room - len(_SYSTEM) - len(bare.text) - headings
                 if listing and left < LEAST_SELECTED_CHARS:

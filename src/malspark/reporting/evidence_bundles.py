@@ -291,9 +291,11 @@ def _routed(claim: Mapping[str, Any]) -> str:
 
 class NotedRef(str):
     """A claim's evidence with the notes beside it. ``short`` is those notes in a few words, and
-    their kinds (``claim_coverage.short_notes``), for where the claim is not shown whole."""
+    their kinds (``claim_coverage.short_notes``), for where the claim is not shown whole, and
+    ``own`` the evidence as its analyst wrote it."""
 
     short: tuple[str, tuple[str, ...]] = ("", ())
+    own: str = ""
 
 
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
@@ -338,7 +340,7 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
 
     def _row(claim: Any) -> dict[str, Any]:
         ref = NotedRef(_noted(claim))
-        ref.short = short_notes(claim)
+        ref.short, ref.own = short_notes(claim), str(claim.evidence_ref)
         row: dict[str, Any] = {
             "claim": claim.claim,
             "evidence_ref": ref,

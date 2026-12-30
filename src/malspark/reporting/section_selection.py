@@ -11,6 +11,9 @@ options), the entries it cites and the texts it quotes. No tool, format or word 
    counts more. Of the others the opening, the ids, the notes that stand on the claim and the
    sentences with a new value are shown, first of those that deny what another claim states
    or state something else beside it, and what still does not fit is named by its label.
+   Wherever a claim is shown stating a value that another claim, or a part of it left out,
+   denies something of, that denial is shown too or the shown claim says who holds it
+   (:class:`Denials`); a claim there is no room to say so of is left by its label.
 2. **Tool answers, function code, the facts read before the analysis and a very long fact of
    the section** share one pool of rows. An answer the claims name goes in whole, up to
    :data:`NAMED_SHARE` of what is left; then, each time, the row that adds most for its
@@ -29,7 +32,7 @@ import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from functools import partial
+from functools import cached_property, partial
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.reporting.absence_answers import carries_negation, clauses_of
@@ -46,9 +49,14 @@ LEAST_OPENINGS_CHARS = 400
 # note takes the room of a tool answer's row and never that of another claim's words.
 NOTES_SHARE = 0.10
 # The share of the room of the claims not shown whole that what they deny takes before any is
-# shown for what it adds: the denials of the values the fewest claims state, which name what is
-# denied and not only where it stands.
+# shown for what it adds: first what is denied of a claim shown whole, then the denials of the
+# values the fewest claims state, which name what is denied and not only where it stands.
 DENIALS_SHARE = 0.10
+# The characters of a denial shown behind the claim it speaks against, and how many stand there.
+DENIAL_CHARS = 200
+DENIALS_BEHIND = 2
+# The most claims counted that deny something of what one claim states.
+DENIERS_COUNTED = 100
 # The share of what the claims leave that answers the claims name take whole.
 NAMED_SHARE = 0.30
 # The share kept for the openings of the run's other claims.
@@ -107,6 +115,14 @@ _QUOTE_RE = re.compile(r'(?<!\\)(?:\\\\)*+"')
 _SPLIT_ESCAPE_RE = re.compile(r"(?:\A|[^\\])(?:\\\\)*(\\(?:x[0-9a-fA-F]?|u[0-9a-fA-F]{0,3})?)\Z")
 _LETTER_RE = re.compile(r"[a-z0-9]")
 _LOWER = {ord(c): c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+# Where a sentence ends for what it denies: a denial never reaches into the next one.
+_ENDS_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
+# A value or a quoted text held out of a sentence while its clauses are read.
+_HOLDS_RE = re.compile(
+    r"(?<!\w)(?:`[^`\n]{0,400}+`|\"(?:[^\"\\\n]|\\.){0,400}+\")"
+    rf"|(?P<token>{_TOKEN_RE.pattern})"
+)
+_HELD_RE = re.compile("\x00(\\d+)\x00")
 # A row of the pack's function index opens with the function's address.
 _FUNCTION_ROW_RE = re.compile(r"- 0x[0-9a-f]+")
 # The longest token read as a value, and the letters two quoted texts are first compared by.
@@ -122,7 +138,8 @@ class Claim:
     What stands on the claim goes with every shorter form of it: ``mark`` the debate's notes in
     a few words, ``kinds`` what they are, for a claim named by its label, ``noted`` what the
     platform adds to a text of the claim, and ``older`` the claim's row of
-    ``detonation_scope.list_mark``.
+    ``detonation_scope.list_mark``. ``read`` are the analyst's own words, without what the
+    platform writes among them, read for what the claim states and denies; ``words`` where empty.
     """
 
     label: str
@@ -133,6 +150,7 @@ class Claim:
     kinds: tuple[str, ...] = ()
     noted: Callable[[str], str] | None = field(default=None, compare=False)
     older: tuple[str, int, tuple[str, ...]] = ("", 0, ())
+    read: str = ""
 
     @property
     def agent(self) -> str:
@@ -181,6 +199,33 @@ class Material:
         """The places of the facts long enough to be shown by their rows."""
         return [at for at, fact in enumerate(self.facts) if len(fact) > LONG_FACT_CHARS]
 
+    @cached_property
+    def others(self) -> list[Elsewhere]:
+        """The run's claims that are none of the section's own."""
+        own = {claim.label for claim in self.claims}
+        return [row for row in self.elsewhere if row.label not in own]
+
+    @cached_property
+    def denials(self) -> Denials:
+        """What the claims deny: the section's own by their places, then the others with words."""
+        return Denials([*self.claims, *(row.claim for row in self.others if row.claim)])
+
+    def left_out_by(self, shown: Selection) -> bool:
+        """Whether ``shown`` leaves out or cuts anything of the section's own material."""
+
+        def _lines(pack: str) -> list[str]:
+            return [line for line in pack.split("\n") if line.strip()]
+
+        return bool(
+            shown.openings
+            or shown.unnamed
+            or shown.hidden
+            or shown.facts
+            # An answer shown by all its rows has its text without the indentation.
+            or any(given is not None and (given[1] or not given[0]) for given in shown.answers)
+            or _lines(shown.pack) != _lines(self.pack)
+        )
+
 
 @dataclass
 class Selection:
@@ -190,7 +235,7 @@ class Selection:
     else its rows (``""`` for none) and the note its heading ends with, ``hidden`` the places of
     those not named either, which ``unheaded`` counts; ``facts`` the facts cut to rows, by their
     place; ``elsewhere`` the lines of the run's other claims, and ``unlisted`` the count of the
-    rest.
+    rest. ``denied`` are the values a claim shown denies something of.
     """
 
     claims: list[str] = field(default_factory=list)
@@ -204,6 +249,7 @@ class Selection:
     elsewhere: list[str] = field(default_factory=list)
     unlisted: str = ""
     whole_claims: set[str] = field(default_factory=set)
+    denied: set[str] = field(default_factory=set)
 
 
 def _value(token: str) -> str:
@@ -440,7 +486,8 @@ def labels_line(claims: Sequence[Claim], room: int) -> str:
             of_kind[kind].append(claim)
     for kind, held in of_kind.items():
         said, unnamed = _labels(held, room - len(line) - len(kind) - 30)
-        more = f"{' and ' if said else ''}{unnamed:,}{' more' if said else ' of them'}"
+        of_them = " more" if said else " of them" if len(claims) > 1 else ""
+        more = f"{' and ' if said else ''}{unnamed:,}{of_them}"
         part = f". {kind[:1].upper()}{kind[1:]}: {said}{more if unnamed else ''}"
         # A kind there is no room to say is still counted: a claim never loses what stands on it.
         line += part
@@ -480,20 +527,150 @@ def _opening_line(claim: Claim, text: str) -> str:
 
 
 def _sides(text: str) -> tuple[set[str], set[str]]:
-    """The values ``text`` states something of, and those it denies something of, by clause."""
+    """What ``text`` states something of, and what it denies something of, by clause.
+
+    No value and no quoted text is parted by a mark that ends a clause, and none makes a denial
+    by a word in it: what a source or an option says is no word of the claim's.
+    """
     sides: tuple[set[str], set[str]] = (set(), set())
     if not carries_negation(text):
-        return values(text), set()
-    for clause in clauses_of(text):
-        sides[carries_negation(clause)].update(values(clause))
+        return _stated(text), set()
+    held: list[set[str]] = []
+
+    def _hold(found: re.Match[str]) -> str:
+        token = found["token"]
+        if token is None:
+            stated, rest = _stated(found.group()), ""
+        elif token.isalpha() or not (value := _value(token[:_VALUE_CHARS])):
+            return token
+        else:
+            stated, rest = {value}, token[len(token.rstrip(".:,;")) :]
+        held.append(stated)
+        return f" \x00{len(held) - 1}\x00 {rest}"
+
+    text = _THOUSANDS_RE.sub("", text.replace("\x00", " "))
+    text = text.replace("\\x5f", "_").replace("\\x5c", "\\")
+    for sentence in _ENDS_RE.split(_HOLDS_RE.sub(_hold, text)):
+        for clause in clauses_of(sentence):
+            side = sides[carries_negation(clause)]
+            side.update(values(_HELD_RE.sub(" ", clause)))
+            for place in _HELD_RE.findall(clause):
+                side |= held[int(place)]
     return sides
+
+
+class Denials:
+    """Which claims deny something of which value: every claim read once, by its clauses.
+
+    A claim is named by its place in ``claims``. What is asked of one shown claim is found by
+    the values it states, so no claim is compared with all the others. The ``silent`` speak
+    against no other claim.
+    """
+
+    def __init__(self, claims: Sequence[Claim], silent: Collection[int] = ()) -> None:
+        self.claims = claims
+        self.sides = [_sides(claim.read or claim.words) for claim in claims]
+        self.by_value: dict[str, list[int]] = defaultdict(list)
+        for at in sorted(set(range(len(claims))) - set(silent), key=self._by_label):
+            for value in self.sides[at][1]:
+                self.by_value[value].append(at)
+        # What a mark takes at most, whichever claim it names.
+        longest = max(
+            (len(claims[at].label) for held in self.by_value.values() for at in held), default=0
+        )
+        self.most = len(self._said("x" * longest, DENIERS_COUNTED + 1, own=True))
+
+    def _by_label(self, at: int) -> tuple[str, int, int]:
+        agent, _, number = self.claims[at].label.rpartition(" claim ")
+        return agent, int(number) if number.isdigit() else 0, at
+
+    def shown(self, at: int, text: str | None) -> tuple[set[str], set[str]]:
+        """The two sides of the claim at ``at`` shown as ``text`` (``None``: whole). What the
+        platform writes among its words states and denies nothing for it."""
+        says, denies = self.sides[at]
+        if text is None:
+            return says, denies
+        shown = _sides(text)
+        return shown[0] & (says | denies), shown[1] & denies
+
+    def open(self, stated: Iterable[str], denied: Collection[str]) -> set[str]:
+        """What is denied of ``stated`` by a claim and in nothing shown, as ``denied`` names it."""
+        return {value for value in stated if value in self.by_value and value not in denied}
+
+    def mark(self, at: int, text: str | None, denied: Collection[str]) -> str:
+        """What stands behind the claim at ``at`` shown as ``text`` (``None``: whole), beside
+        ``denied``: which claim denies something of a value it states there, by the first label
+        and the count, and whether a part of it left out does. ``""`` where nothing does."""
+        says, denies = self.shown(at, text)
+        left = self.open(says, denied) - denies
+        own = text is not None and not left.isdisjoint(self.sides[at][1])
+        firsts: list[int] = []
+        by: set[int] = set()
+        for value in left:
+            named = [other for other in self.by_value[value][: DENIERS_COUNTED + 2] if other != at]
+            firsts += named[:1]
+            if len(by) <= DENIERS_COUNTED:
+                by.update(named)
+        if not firsts:
+            return self._said("", 0, own=True) if own else ""
+        label = self.claims[min(firsts, key=self._by_label)].label
+        return self._said(label or "a claim without a label", len(by) - 1, own=own)
+
+    @staticmethod
+    def _said(label: str, more: int, *, own: bool) -> str:
+        parts = ["in a part of it left out here"] if own else []
+        if label:
+            count = f"over {DENIERS_COUNTED - 1}" if more >= DENIERS_COUNTED else f"{more}"
+            others = f" and {count} more claim{'' if more == 1 else 's'}" if more else ""
+            parts.append(f"by {label}{others}")
+        return f" (something of a value of it is denied {' and '.join(parts)})"
+
+    def behind(self, at: int, denied: set[str], room: int) -> str:
+        """The denials ``room`` holds behind the claim at ``at`` shown whole, each a sentence of
+        the claim that denies, or a clause of a long one, with what stands on that claim; what
+        they deny is added to ``denied``."""
+        out = ""
+        for _ in range(DENIALS_BEHIND):
+            left = self.open(self.sides[at][0], denied) - self.sides[at][1]
+            firsts = [(self._by_label(self.by_value[value][0]), value) for value in left]
+            if not firsts:
+                break
+            value = min(firsts)[1]
+            other = self.by_value[value][0]
+            claim = self.claims[other]
+            text = _denying(claim, value)
+            said = f" (something of a value of it is denied: {_opening_line(claim, text)[2:]}"
+            if not text or len(said) + 1 > room:
+                break
+            said += f"{claim.notes(text)})"
+            if len(said) > room:
+                break
+            room -= len(said)
+            denied |= self.shown(other, text)[1]
+            out += said
+        return out
+
+
+def _denying(claim: Claim, value: str) -> str:
+    """The sentence of ``claim`` that denies something of ``value``, its clause where the
+    sentence is long, the mark where text is left out; ``""`` where neither is short enough."""
+    text = " ".join(claim.words.split())
+    for sentence in _SENTENCE_RE.split(text):
+        if value not in _sides(sentence)[1]:
+            continue
+        for part in (sentence, *clauses_of(sentence)):
+            if len(part) <= DENIAL_CHARS and value in _sides(part)[1]:
+                before, _, after = text.partition(part)
+                return f"{f'{LEFT_OUT} ' if before else ''}{part}{f' {LEFT_OUT}' if after else ''}"
+    return ""
 
 
 class _Parts:
     """A claim not shown whole: its opening, and its sentences as they stand to the others'.
 
-    ``against`` are the values another claim states something of and nothing shown denies: a
-    sentence that denies something of one states no new value and is kept all the same.
+    ``against`` are the values another claim, or another sentence of this one, states something
+    of and nothing shown denies: a sentence that denies something of one states no new value and
+    is kept all the same.
     """
 
     def __init__(self, claim: Claim, against: Collection[str], width: int = OPENING_CHARS) -> None:
@@ -545,9 +722,23 @@ class _Parts:
         return self._text(())
 
 
+def _whole(material: Material, room: int, out: Selection) -> list[str]:
+    """Every claim of the section whole, with what a claim that is none of them denies something
+    of it: the denial itself in ``room`` for all, else which claim holds it."""
+    denials = material.denials
+    for _says, denies in denials.sides[: len(material.claims)]:
+        out.denied |= denies
+    lines = []
+    for at, claim in enumerate(material.claims):
+        behind = denials.behind(at, out.denied, room)
+        room -= len(behind)
+        lines.append(claim.line + behind + denials.mark(at, None, out.denied))
+    return lines
+
+
 def _claims(material: Material, room: int, stated: set[str], out: Selection) -> int:
     """The section's claims within ``room``, onto ``out``; the characters they take."""
-    claims = material.claims
+    claims, denials = material.claims, material.denials
     told = [values(claim.line) | _stated(claim.words) for claim in claims]
     stating: dict[str, set[str]] = defaultdict(set)
     for claim, held in zip(claims, told, strict=True):
@@ -559,33 +750,39 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
             return 0.12
         return 1 + 0.5 * (len(stating[value]) - 1) + (1 if value in stated else 0)
 
+    # What each claim denies something of that another claim states something of.
+    sides = denials.sides[: len(claims)]
+    asserted = Counter(value for says, _denies in sides for value in says)
+    # A claim another one denies something of takes the room of the mark that says so.
+    marks = [denials.most if denials.open(says, denies) else 0 for says, denies in sides]
     cover = _Cover(
         [
             held | {f"w:{word.lower()[:7]}" for word in _WORD_RE.findall(claim.line)}
             for claim, held in zip(claims, told, strict=True)
         ],
-        [len(claim.line) + 1 for claim in claims],
+        [len(claim.line) + 1 + mark for claim, mark in zip(claims, marks, strict=True)],
         _weight,
         lead=150,
     )
     spared = room - _labels_room(claims, room)[0] - LEAST_OPENINGS_CHARS
     whole, _left = cover.taken(min(int(room * WHOLE_CLAIMS_SHARE), spared))
     kept = set(whole)
-    out.claims = [claim.line for at, claim in enumerate(claims) if at in kept]
     out.whole_claims = {claims[at].label for at in kept}
     shown = {value for at in kept for value in told[at]}
-    used = sum(len(line) + 1 for line in out.claims)
+    denied = out.denied
+    for at in kept:
+        denied |= sides[at][1]
+    against_whole = {value for at in kept for value in denials.open(sides[at][0], denied)}
+    marked = [at for at in sorted(kept) if denials.open(sides[at][0], denied)]
+    used = sum(len(claims[at].line) + 1 for at in kept)
+    kept_for_marks = sum(marks[at] for at in marked)
     others = [at for at in range(len(claims)) if at not in kept]
     labels_room, kinds_room = _labels_room([claims[at] for at in others], room)
-    left = room - used - labels_room
-    # What each claim denies something of that another claim states something of.
-    sides = [_sides(claim.words) for claim in claims]
-    asserted = Counter(value for says, _denies in sides for value in says)
-    denied = {value for at in kept for value in sides[at][1]}
+    left = room - used - labels_room - kept_for_marks
 
     def _against(at: int) -> set[str]:
-        says, denies = sides[at]
-        return {value for value in denies - denied if asserted[value] > (value in says)}
+        """What it denies something of that another claim states, or another part of it."""
+        return {value for value in sides[at][1] - denied if asserted[value]}
 
     lines: dict[int, str] = {}
     charged: dict[int, tuple[int, int]] = {}
@@ -593,14 +790,14 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
 
     def _give(at: int, *forms: Callable[[], str]) -> None:
         """The first of ``forms`` there is room for, in place of what is shown of the claim."""
-        nonlocal left, spare, denied, shown
+        nonlocal left, spare, shown
         words, notes = charged.get(at, (0, 0))
         for form in forms:
             text = form()
             line = _opening_line(claims[at], text)
             if len(line) >= left + words + spare + notes:
                 continue
-            said = claims[at].notes(text)
+            said = claims[at].notes(text) + denials.mark(at, text, denied)
             line += said
             noted = min(spare + notes, len(said) + len(claims[at].mark))
             if len(line) + 1 - noted <= left + words:
@@ -608,22 +805,33 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
                 spare += notes - noted
                 lines[at], charged[at] = line, (len(line) + 1 - noted, noted)
                 shown |= _stated(line.replace('\\"', '"'))
-                denied |= _sides(text)[1]
+                denied.update(denials.shown(at, text)[1])
                 return
 
     # What contradicts the rest is what a section cannot do without: each denial of what
     # another claim states has its place before any claim is shown for what it adds.
     denying = [
-        (min(asserted[value] for value in against), at)
+        (against.isdisjoint(against_whole), min(asserted[value] for value in against), at)
         for at in others
         if (against := _against(at))
     ]
     budget = left * DENIALS_SHARE
-    for _stated_by, at in sorted(denying):
+    for _apart, _stated_by, at in sorted(denying):
         if budget > 0 and left > OPENING_CHARS and (against := _against(at)):
             before = left
             _give(at, _Parts(claims[at], against).what_it_denies)
             budget -= before - left
+    # A claim shown whole that is still denied something of: the denial alone behind it, else
+    # the mark it has its room for already.
+    behind: dict[int, str] = {}
+    for at in marked:
+        if denials.open(sides[at][0], denied):
+            behind[at] = denials.behind(at, denied, int(max(0, min(budget, left))))
+            behind[at] += denials.mark(at, None, denied)
+        spent = len(behind.get(at, "")) - marks[at]
+        left, budget = left - spent, budget - max(0, spent)
+    out.claims = [claims[at].line + behind.get(at, "") for at in sorted(kept)]
+    used = sum(len(line) + 1 for line in out.claims)
 
     def _order(at: int) -> tuple[bool, int, int]:
         # Then another analyst's word on a thing already shown, then what adds most.
@@ -635,9 +843,12 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
 
     for at in sorted(others, key=_order):
         if left > OPENING_CHARS:
-            parts = _Parts(claims[at], sides[at][1] if at in lines else ())
-            forms = [partial(parts.what_it_adds, shown)]
-            _give(at, *forms, *([] if at in lines else [parts.opening]))
+            says, denies = sides[at]
+            parts = _Parts(claims[at], denies if at in lines else denies & says)
+            forms: list[Callable[[], str]] = [partial(parts.what_it_adds, shown)]
+            if at not in lines:
+                forms += [parts.what_it_denies, parts.opening] if parts.denials else [parts.opening]
+            _give(at, *forms)
     unnamed = [claims[at] for at in others if at not in lines]
     out.openings = [lines[at] for at in sorted(lines)]
     out.unnamed = labels_line(unnamed, labels_room + kinds_room)
@@ -796,13 +1007,17 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
         + sum(len(material.facts[at]) + 1 for at in long_facts)
         + sum(len(a.head) + len(a.body) + len(a.tail) + frame + 3 for a in answers)
     )
-    need = sum(len(claim.line) + 1 for claim in claims)
     claims_room = max(int(room * CLAIMS_SHARE), room - rest - kept_elsewhere)
+    need = sum(len(claim.line) + 1 for claim in claims)
     if need <= claims_room:
-        out.claims = [claim.line for claim in claims]
+        lines = _whole(material, int((claims_room - need) * DENIALS_SHARE), out)
+        need = sum(len(line) + 1 for line in lines)
+    if need <= claims_room:
+        out.claims = lines
         out.whole_claims = {claim.label for claim in claims}
         left = room - need
     else:
+        out.denied = set()
         left = room - _claims(material, claims_room, stated, out)
     # A little more than the share: a line each, and what the pool leaves goes to them too.
     kept_elsewhere = min(elsewhere, int(max(0, left) * ELSEWHERE_SHARE * 1.6))
@@ -958,23 +1173,32 @@ def _pooled(
 
 def _others(material: Material, left: int, out: Selection) -> None:
     """The openings of the run's other claims ``left`` characters hold, onto ``out``."""
-    own = {claim.label for claim in material.claims}
-    others = [row for row in material.elsewhere if row.label not in own]
+    others, denials = material.others, material.denials
     if not others:
         return
     left -= 80
-    sides = [_sides(claim.words) for claim in material.claims]
-    said = {value for says, _denied in sides for value in says}
-    said.difference_update(*(denied for _says, denied in sides))
-    lines, denies = [], []
+    own = len(material.claims)
+    said = denials.open(
+        {value for says, _denies in denials.sides[:own] for value in says}, out.denied
+    )
+    lines, texts, denies = [], [], []
+    # Where each row's claim stands among the denials: behind the section's own.
+    places: list[int | None] = []
+    behind = own
     for row in others:
-        line, parts = row.line, None
-        if row.claim is not None and not _sides(row.claim.words)[1].isdisjoint(said):
-            parts = _Parts(row.claim, said, ELSEWHERE_CHARS)
-            if any(end > parts.first for _start, end in parts.denials):
-                line = _opening_line(row.claim, parts.what_it_denies())
+        line, text, first = row.line, "", False
+        places.append(behind if row.claim is not None else None)
+        if row.claim is not None:
+            text = opening(row.claim.words, ELSEWHERE_CHARS)
+            if first := not denials.sides[behind][1].isdisjoint(said):
+                parts = _Parts(row.claim, said, ELSEWHERE_CHARS)
+                if any(end > parts.first for _start, end in parts.denials):
+                    text = parts.what_it_denies()
+                    line = _opening_line(row.claim, text)
+            behind += 1
         lines.append(line)
-        denies.append(parts is not None)
+        texts.append(text)
+        denies.append(first)
     shown = set()
     for line in (*out.claims, *out.openings, out.pack):
         shown |= values(line)
@@ -984,12 +1208,22 @@ def _others(material: Material, left: int, out: Selection) -> None:
     kept = set()
     # A denial of what the section's own claims state first, then what adds most.
     for at in sorted(range(len(others)), key=lambda at: (not denies[at], -adds[at], at)):
-        if len(lines[at]) + 1 <= left:
-            left -= len(lines[at]) + 1
+        if len(lines[at]) + 1 > left:
+            continue
+        place = places[at]
+        line = lines[at]
+        if place is not None:
+            line += denials.mark(place, texts[at], out.denied)
+        if len(line) + 1 <= left:
+            left -= len(line) + 1
+            lines[at] = line
+            if place is not None:
+                out.denied |= denials.shown(place, texts[at])[1]
             kept.add(at)
     out.elsewhere = [lines[at] for at in sorted(kept)]
     if missing := [row for at, row in enumerate(others) if at not in kept]:
         are = "claim of the run is" if len(missing) == 1 else "claims of the run are"
         marked = sum(bool(row.claim and row.claim.mark) for row in missing)
-        named = f", {marked:,} of them named by an objection" if marked else ""
+        of_them = "" if len(missing) == 1 else f"{marked:,} of them "
+        named = f", {of_them}named by an objection" if marked else ""
         out.unlisted = f"- {len(missing):,} more {are} not listed here{named}"
