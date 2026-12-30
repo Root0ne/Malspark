@@ -414,6 +414,17 @@ class TestTheBuildLine:
         (sent,) = registry.sent_requests()
         assert (sent.effort, sent.effort_setting) == ("medium", "")
 
+    @pytest.mark.parametrize(
+        ("handed", "sent"), [(" medium ", "medium"), (" ", "max")], ids=["spaced", "blank"]
+    )
+    def test_the_effort_named_is_the_one_sent(
+        self, caplog: pytest.LogCaptureFixture, handed: str, sent: str
+    ) -> None:
+        registry = LLMProviderRegistry(_anthropic_settings(effort="max"))
+        built = registry.build_model(role="judge", effort=handed)
+        assert f"effort={sent} from" in self._lines(caplog)[-1]
+        assert built.output_config == {"effort": sent}  # type: ignore[attr-defined]
+
     def test_an_entry_names_itself(self, caplog: pytest.LogCaptureFixture) -> None:
         settings = _anthropic_settings(
             {"reporter": {"provider": "anthropic", "model": MODEL, "effort": "high"}},

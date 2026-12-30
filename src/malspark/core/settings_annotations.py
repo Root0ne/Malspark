@@ -1607,8 +1607,9 @@ ANNOTATIONS: dict[str, Annotation] = {
             "finding up in the entries it names; what is not found is put back to the judge "
             "once, and then left out of the report and listed in the evidence bundle with the "
             "reason. Adds one or two judge calls to the cost of a run, each about as long as "
-            "the verdict's own. Not asked once a spend ceiling is reached, or where the "
-            "model's window leaves no room for an answer. On by default."
+            "the verdict's own. Not asked once a spend ceiling is reached, where the model's "
+            "window leaves no room for an answer, or where what a job timeout leaves would not "
+            "hold it beside the report. On by default."
         ),
         "subgroup": "Report content",
     },

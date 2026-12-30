@@ -725,7 +725,7 @@ class AnthropicProvider(LLMProvider):
         # An agent entry's own effort (``llm.agents.<key>.effort``) arrives
         # as a keyword with the setting it was read from; without one the
         # global ``llm.anthropic.effort`` is sent, as it always was.
-        own_effort = str(kwargs.pop("effort", None) or "")
+        own_effort = str(kwargs.pop("effort", None) or "").strip()
         own_setting = str(kwargs.pop("effort_setting", None) or "the agent entry's effort")
         if own_effort:
             effort, effort_setting = own_effort, own_setting

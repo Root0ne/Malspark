@@ -2321,6 +2321,20 @@ class ServiceContainer:
                 self._narrative_agent_cache.event_sink = self.event_sink
             return self._narrative_agent_cache
 
+    def planned_report_calls(self) -> tuple[int, int]:
+        """The calls the report stage is planned to make, and those of its statement check
+        (:meth:`_plan_the_verdict_and_report`)."""
+        report_calls, statement_calls = 1, 0
+        if bool(getattr(self.config.reporting, "composer_enabled", False)):
+            from malspark.reporting.composer import COMPOSED_SECTIONS
+
+            # And the agreement question asked once the sections are written.
+            report_calls += len(COMPOSED_SECTIONS) + 1
+            rounds = {"question": 1, "reading": 2}
+            mode = str(getattr(self.config.reporting, "statement_check", "off"))
+            statement_calls = rounds.get(mode, 0) * len(COMPOSED_SECTIONS)
+        return report_calls, statement_calls
+
     def _plan_the_verdict_and_report(self, meter: Any) -> None:
         """Tell the spend meter the verdict and report calls this job will make.
 
@@ -2341,15 +2355,7 @@ class ServiceContainer:
         try:
             from malspark.core.model_assignments import assignment_chain_for, model_label_for
 
-            report_calls, statement_calls = 1, 0
-            if bool(getattr(self.config.reporting, "composer_enabled", False)):
-                from malspark.reporting.composer import COMPOSED_SECTIONS
-
-                # And the agreement question asked once the sections are written.
-                report_calls += len(COMPOSED_SECTIONS) + 1
-                rounds = {"question": 1, "reading": 2}
-                mode = str(getattr(self.config.reporting, "statement_check", "off"))
-                statement_calls = rounds.get(mode, 0) * len(COMPOSED_SECTIONS)
+            report_calls, statement_calls = self.planned_report_calls()
             judge_chain = assignment_chain_for(self.config, "judge", role="judge")
             reporter_chain = assignment_chain_for(self.config, REPORTER_AGENT_KEY, role="judge")
             reporter_room = self._prompt_allowance(reporter_chain)

@@ -946,3 +946,17 @@ class TestTheRequestCarriesItsOwnTimeout:
 
         (meter,) = [cb for cb in healed.callbacks if isinstance(cb, RateMeter)]
         assert meter.rates is rates and meter.model == SLOW
+
+
+def test_the_average_call_takes_its_prompt_read_in() -> None:
+    rates = GenerationRates()
+    assert rates.mean_call_seconds("m") is None
+    for _ in range(2):
+        # A server's own times, and the wall clock around them.
+        rates.observe("m", 100, 10.0, "llama.cpp timings.predicted_n/predicted_ms")
+        rates.observe_whole("m", 100, 32.0)
+    assert rates.mean_call_seconds("m") == 32.0
+    rates.observe("n", 100, 10.0, "ollama eval_count/eval_duration")
+    rates.observe_whole("n", 100, 10.0, "ollama eval_count/eval_duration")
+    rates.observe_prompt("n", 500, 5.0, "ollama prompt_eval_count/prompt_eval_duration")
+    assert rates.mean_call_seconds("n") == 15.0

@@ -1343,11 +1343,13 @@ changes neither the verdict nor an export.
 It adds one or two judge calls, each about as long as the verdict's own. They
 take nothing a spend ceiling keeps for the verdict and the report, and none is
 made once the ceiling is reached or where the model's window leaves no room for an
-answer. Where the question was not asked, failed or
-was cut off, or the run was stopped before the answer, the report is the one
-without it, and `run_summary.verdict_grounds` says why. `python
-scripts/replay/verdict_grounds.py <run dir>` counts and prices the question for
-a stored run and sends nothing; see
+answer. With a job timeout (`core.job_timeout`) the question is asked only where the
+time left holds it beside the report, each call still to come taken at the average
+the run measured. Where the question was not asked, failed or was cut off, or the
+run was stopped before the answer, the report is the one without it, and
+`run_summary.verdict_grounds` says why. `python
+scripts/replay/verdict_grounds.py <run dir>` counts and prices the question for a
+stored run and sends nothing; see
 [Replay](/docs/replay/#the-grounds-of-a-stored-verdict). The rules are under
 [validation loops](/docs/architecture/validation-loops/).
 
