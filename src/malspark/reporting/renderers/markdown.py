@@ -3269,14 +3269,14 @@ class _Context:
         tool = self.value(row.tool) or "tool"
         return f"{self.value(row.agent)} ({tool})" if row.agent else tool
 
-    def left_out(self, subject: str) -> bool:
+    def left_out(self, subject: str, *, but: str = "") -> bool:
         """Whether the agreement question left a sentence of the passage ``subject`` out
-        (``section_agreement.LEFT_OUT_CODES``), so an empty field of it was written, not
-        missing (T-600)."""
+        (``section_agreement.LEFT_OUT_CODES``, without the code ``but``), so an empty field of it
+        was written, not missing (T-600)."""
         from malspark.reporting.section_agreement import LEFT_OUT_CODES
 
         return any(
-            row.get("code") in LEFT_OUT_CODES and str(row.get("subject") or "") == subject
+            row.get("code") in LEFT_OUT_CODES - {but} and str(row.get("subject") or "") == subject
             for row in self.unresolved
         )
 
@@ -7991,7 +7991,8 @@ def _endpoint(value: str) -> str:
 # cell nobody filled in; the model was asked for a purpose where the evidence or
 # an analyst's claim states one, so an empty one is a purpose not stated.
 PURPOSE_NOT_STATED = "not stated"
-# What it says where the agreement question left the purpose the model wrote out (T-600).
+# What it says where the agreement question left the purpose the model wrote out (T-600); where
+# the statement check did, the cell says what every other one says (:data:`FIELD_LEFT_OUT`).
 PURPOSE_LEFT_OUT = "left out by the agreement question"
 
 
@@ -8010,6 +8011,7 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     each one it publishes.
     """
     from malspark.reporting.renderers.stix_renderer import publishes
+    from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE
     from malspark.reporting.stated_host_values import identifier_values, typed_kind
 
     published = _published_in(ctx)
@@ -8043,6 +8045,8 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
                 ctx.cell(item.purpose)
                 if item.purpose.strip()
                 else PURPOSE_LEFT_OUT
+                if ctx.left_out(f"host_identifiers.{index + 1}", but=STATEMENT_LEFT_OUT_CODE)
+                else FIELD_LEFT_OUT
                 if ctx.left_out(f"host_identifiers.{index + 1}")
                 else PURPOSE_NOT_STATED,
                 cited,

@@ -311,6 +311,7 @@ WALKED: tuple[str, ...] = (
     "agents/open_looks_turn.py",
     "reporting/question_round.py",
     "reporting/section_agreement.py",
+    "reporting/statement_round.py",
     "reporting/unread_denials.py",
     "reporting/composer_pro.py",
     "extractors/act_rows.py",
@@ -346,6 +347,12 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     ("agents/callees_question.py", "callees_asked_record"): frozenset(
         {"left_unread", "around", "ran"}
     ),
+    # What became of a statement, in this module's own words: every sentence that ends a row is
+    # built in one of the functions walked as message builders, each value through the helper.
+    ("reporting/statement_round.py", "_row"): frozenset({"end"}),
+    # Who gave the row: one of this module's two phrases ("the reading", "its writer").
+    ("reporting/statement_round.py", "_Round._nearest"): frozenset({"by"}),
+    ("reporting/statement_round.py", "_Round._named"): frozenset({"by"}),
     # How many more denials stand beside the one quoted.
     ("reporting/unread_denials.py", "denial_without_reading_violations"): frozenset({"more"}),
     # A bullet's place in the summary, counted from one.
@@ -569,6 +576,11 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         "_unheld_row",
         "_not_found_in",
         "_id_not_found",
+        # What became of a statement of the report, each value and id through the helper.
+        "_follows",
+        "_nearest",
+        "_named",
+        "_said_by_the_check",
     }
 )
 

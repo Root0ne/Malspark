@@ -692,6 +692,13 @@ is assembled from what the run gathered rather than recomputed beside it:
   configuration at 30 items, the commands at 40, the flags at 30, the channels
   at 6): an answer past its cap leaves "report section '…' was trimmed: the
   report keeps the first N of the M items the report model wrote".
+* **A statement without evidence does not stand** where
+  `core.reporting.statement_check` is on (`reporting/statement_round.py`; off by
+  default). Between the composer and the section agreement question, every
+  statement a model wrote is held to the ledger: its evidence is looked for,
+  its writer is asked once, and only what stays without evidence is left out and
+  listed in the evidence bundle with the reason. The rules are under
+  [validation loops](/docs/architecture/validation-loops/).
 * A missing parser degrades a run only for a sample of the format it parses:
   the pack skips `macho_info` on a PE, and a server's
   `…_unavailable` reason about a format tool the sample does not need is not

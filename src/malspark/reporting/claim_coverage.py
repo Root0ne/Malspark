@@ -410,6 +410,11 @@ def _in_force_row(claim: ClaimInForce) -> ClaimInForceRow:
     )
 
 
+def in_force_rows(isr_reports: Mapping[str, Any] | None) -> list[ClaimInForceRow]:
+    """The rows of :func:`record_claims` for a reader of the claims before it has run."""
+    return [_in_force_row(claim) for claim in claims_in_force(isr_reports)]
+
+
 def earlier_wordings(claims: Sequence[Any]) -> dict[tuple[str, int], int]:
     """The claims that are an earlier wording of one beside them: ``{(analyst, number): later}``.
 

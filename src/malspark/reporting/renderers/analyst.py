@@ -1957,7 +1957,9 @@ class _Analyst:
                 )
             )
         else:
-            self.left += len(report.key_findings) - len(findings)
+            # One left with no sentence is counted by its record.
+            written = sum(1 for f in report.key_findings if f.text.strip())
+            self.left += written - len(findings)
             self._prints("key_findings", "executive_summary")
         # Each bullet by its place in the list, as the agreement question names it (T-881).
         listed = self.ta.capability_summary if self.ta is not None and bullets else []
@@ -2003,6 +2005,7 @@ class _Analyst:
         answers = list(getattr(report, "question_answers", None) or [])
         if answers:
             lines.extend(["", "### Questions asked of this run", ""])
+            self._prints("question_answers")
             for number, answer in enumerate(answers, 1):
                 asked = re.sub(r"(?=#)", "\\\\", self.ctx.value(answer.question, pipes=True))
                 said = f"**Q{number}. {asked}** — {outcome_words(answer.outcome)}"
@@ -2242,6 +2245,10 @@ class _Analyst:
             "discovery",
             "payloads",
             "encryption_scheme",
+            "capabilities_narrative",
+            "service_process_kill",
+            "shadow_copy_destruction",
+            "ransom_note",
         )
         number = iter(range(1, 100))
 

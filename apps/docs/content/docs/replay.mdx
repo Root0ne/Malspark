@@ -220,6 +220,29 @@ withdrew and left with values the answer states nowhere, the merge the run's log
 them, and each claim the current rule keeps in force with the revision block
 nearest it. It reads the stored run only and calls no model.
 
+## The statement check over a stored run
+
+```bash
+python scripts/replay/statement_round.py <run dir> [<run dir> ...]
+python scripts/replay/statement_round.py <run dir> --scripted out --out DIR
+STATEMENT_ROUND_API_KEY=... python scripts/replay/statement_round.py <run dir> \
+  --provider NAME --model NAME --limit-usd N --out DIR --go
+```
+
+runs the report stage's statement check (`reporting.statement_round`) over a
+stored report and its ledger, whatever `core.reporting.statement_check` was in
+the run. The first form sends nothing: it builds the requests and prints how many
+there are, their tokens and their price. `--mode question` does the same for the
+smaller mode. `--scripted` answers in the model's place, `hold` finding every
+statement carried and `out` none, and shows with `--out` what the report reads
+like when the most is left out.
+
+`--go` sends the requests to a provider and costs money. It needs a price limit,
+an output directory and the key in `STATEMENT_ROUND_API_KEY`. Per run the
+directory gets every request with its raw answer, usage and the money spent by then,
+every change with the reason, and the report and the evidence bundle before and after. The
+stored run is only read.
+
 ## Comparing two refs
 
 ```bash

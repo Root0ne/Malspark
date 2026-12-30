@@ -140,12 +140,15 @@ TIER_COUNT_MARGIN = 1.5
 # ``repeats`` and ``no_room``.
 SPEND_CAP = "spend"
 
-# The calls that spend the reserve kept for them: the verdict and a report
-# section (or the narrative round). Every other call spends above it.
-TAIL_KINDS = frozenset({"verdict", "report"})
+# The calls that spend the reserve kept for them: the verdict, a report
+# section (or the narrative round) and a call of the statement check. Every
+# other call spends above it.
+TAIL_KINDS = frozenset({"verdict", "report", "statement"})
 
-# The planned calls, in the order a job makes them.
-_TAIL_ORDER = ("verdict", "report")
+# The planned calls, in the order they are kept for. The statement check's are
+# planned only where the check is on, and are never kept from the verdict and
+# the report.
+_TAIL_ORDER = ("verdict", "report", "statement")
 
 # The calls still made once the spend is exhausted, when they fit what is
 # left: the verdict and the report, and the answer a tool loop the ceiling
@@ -178,6 +181,9 @@ TAIL_CALLS = {
     "questions": "report",
     # The report's agreement question (``reporting.section_agreement.AGREEMENT_CALL``).
     "agreement": "report",
+    # The report's statement check (``reporting.statement_round``).
+    "statement reading": "statement",
+    "statement question": "statement",
     # A follow-up question asked of a finished run (``reporting.follow_up.FOLLOW_UP_CALL``).
     "follow-up": "report",
 }
@@ -357,9 +363,17 @@ def _holdable(llm: Any) -> bool:
 
 
 def spend_bound(
-    ledger: Any, llm: Any, prompt_chars: int, cap_tokens: int, slot: Any = None
+    ledger: Any,
+    llm: Any,
+    prompt_chars: int,
+    cap_tokens: int,
+    slot: Any = None,
+    call: str = "",
 ) -> int | None:
     """A report call's output cap under the spend ceiling, or ``None`` for its own.
+
+    ``call`` is its name on the token ledger, whose planned kind it is counted as
+    (:data:`TAIL_CALLS`).
 
     Raises :class:`SpendCeilingStop` when the call is not to be made. With
     ``slot`` the call's worst case is reserved under it until
@@ -372,7 +386,7 @@ def spend_bound(
     from malspark.llm.generation_rate import model_name_of
 
     return meter.admit(
-        kind="report",
+        kind=TAIL_CALLS.get(call, "report"),
         model=model_name_of(llm),
         prompt_chars=int(prompt_chars),
         cap_tokens=int(cap_tokens),
@@ -403,6 +417,13 @@ def spend_preview(ledger: Any, llm: Any, prompt_chars: int, cap_tokens: int) -> 
         )
     except Exception:  # noqa: BLE001 — a preview is a question, never a failure
         return None
+
+
+def spend_plan_ended(ledger: Any, kind: str) -> None:
+    """The planned calls of ``kind`` still to come are not made: nothing is kept for them."""
+    meter = _meter_of(ledger)
+    if meter is not None:
+        meter.end_plan(kind)
 
 
 def spend_release(ledger: Any, slot: Any) -> None:
@@ -1668,6 +1689,11 @@ class SpendMeter:
                 if kind in TAIL_KINDS and count > 0:
                     self._tail[kind] = [str(model or ""), count, max(0, allowed), max(0, cap)]
 
+    def end_plan(self, kind: str) -> None:
+        """No further planned call of ``kind`` comes: its round is over."""
+        with self._lock:
+            self._tail.pop(kind, None)
+
     def _cache_share_locked(self, name: str) -> float | None:
         total, cached = self._inputs.get(name, [0, 0])
         for inputs in self._loop_inputs.values():
@@ -1857,7 +1883,7 @@ class SpendMeter:
     # ── Before a call ─────────────────────────────────────────────────────
 
     def _minimum_locked(self, kind: str, name: str, cap: int) -> tuple[int, str]:
-        if kind == "report":
+        if kind in TAIL_KINDS and kind != "verdict":
             # A report call demands the answer the reserve kept for it, so
             # what was kept is what makes it.
             planned, said = self._planned_answer_locked(kind, name, cap)
@@ -1933,6 +1959,8 @@ class SpendMeter:
         )
         committed = self._settled + sum(self._in_flight.values()) + others
         kept_for = _TAIL_ORDER[: _TAIL_ORDER.index(kind)] if in_line else _TAIL_ORDER
+        if tail and kind != "statement":
+            kept_for = tuple(kept for kept in kept_for if kept != "statement")
         reserve = self._reserve_locked(
             now, taking=kind if tail else "", retrying=retrying, kinds=kept_for
         )[0]
@@ -1961,6 +1989,8 @@ class SpendMeter:
             # Its even share of what is left for it and the calls planned
             # after it, and never under the smallest answer it can give.
             after = _TAIL_ORDER[_TAIL_ORDER.index(kind) :]
+            if kind != "statement":
+                after = tuple(planned for planned in after if planned != "statement")
             calls = sum(self._tail[planned][1] for planned in after if planned in self._tail)
             calls += 1 if again else 0
             share = available / max(1, calls) - input_cost

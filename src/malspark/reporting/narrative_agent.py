@@ -1117,6 +1117,7 @@ class NarrativeAgent:
         slot: Any = None,
         preview: bool = False,
         what: str = "narrative round's",
+        call: str = "",
     ) -> tuple[int | None, str]:
         """The ``max_tokens`` one call of this round is held to, and the limit that set it.
 
@@ -1144,7 +1145,7 @@ class NarrativeAgent:
         if preview:
             held = spend_preview(ledger, self.llm, chars, cap)
         else:
-            held = spend_bound(ledger, self.llm, chars, cap, slot=slot)
+            held = spend_bound(ledger, self.llm, chars, cap, slot=slot, call=call)
         if held is not None and (bound is None or held < bound):
             bound = held
             why = f"the spend ceiling's hold: what {spend_left_said(ledger)} pays for"
@@ -1577,7 +1578,7 @@ class NarrativeAgent:
         from malspark.llm.context_window import output_bound_kwargs
 
         slot = object()
-        bound, why = self._call_limit(turns, slot=slot, what=what)
+        bound, why = self._call_limit(turns, slot=slot, what=what, call=call)
         if bound is not None:
             logger.info("NarrativeAgent: output limit on this %s call: %d — %s.", call, bound, why)
         try:
@@ -1637,7 +1638,7 @@ class NarrativeAgent:
         async def _turn(conversation: list[Any]) -> Any:
             held = bound
             if sent[0]:
-                held, _why = self._call_limit(conversation, slot=slot, what=what)
+                held, _why = self._call_limit(conversation, slot=slot, what=what, call=call)
             sent[0] += 1
             kwargs = output_bound_kwargs(self.llm, held) if held is not None else {}
             return await reading.ainvoke(conversation, **kwargs)

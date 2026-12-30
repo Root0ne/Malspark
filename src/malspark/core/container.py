@@ -2324,25 +2324,32 @@ class ServiceContainer:
         The verdict is one call on the judge's model; the report is one call
         for each section the composer writes and one for its agreement question
         (when it is on), and one for the narrative round, on the reporter's
-        model. Each is planned with the prompt the window accounting allows
-        it: its model's window less its output budget, from what is already
-        known of the window (nothing is asked of a server here), and ``0``
-        where no window is known. The meter keeps what they will cost aside
-        from the tool phases. Never raises.
+        model. Where the statement check is on, its calls are planned beside
+        them: a question for each composed section and, on ``reading``, a
+        reading for each; a check that needs more takes what is left. Each is
+        planned with the prompt the window accounting allows it: its model's
+        window less its output budget, from what is already known of the window
+        (nothing is asked of a server here), and ``0`` where no window is
+        known. The meter keeps what they will cost aside from the tool phases.
+        Never raises.
         """
         if meter is None or getattr(meter, "ceiling_usd", None) is None:
             return
         try:
             from malspark.core.model_assignments import assignment_chain_for, model_label_for
 
-            report_calls = 1
+            report_calls, statement_calls = 1, 0
             if bool(getattr(self.config.reporting, "composer_enabled", False)):
                 from malspark.reporting.composer import COMPOSED_SECTIONS
 
                 # And the agreement question asked once the sections are written.
                 report_calls += len(COMPOSED_SECTIONS) + 1
+                rounds = {"question": 1, "reading": 2}
+                mode = str(getattr(self.config.reporting, "statement_check", "off"))
+                statement_calls = rounds.get(mode, 0) * len(COMPOSED_SECTIONS)
             judge_chain = assignment_chain_for(self.config, "judge", role="judge")
             reporter_chain = assignment_chain_for(self.config, REPORTER_AGENT_KEY, role="judge")
+            reporter_room = self._prompt_allowance(reporter_chain)
             meter.plan_tail(
                 {
                     "verdict": (
@@ -2354,11 +2361,26 @@ class ServiceContainer:
                     "report": (
                         self._reporter_model_label(),
                         report_calls,
-                        self._prompt_allowance(reporter_chain),
+                        reporter_room,
                         self._output_cap_of(reporter_chain),
                     ),
                 }
             )
+            if statement_calls:
+                from malspark.llm.context_window import tokens_for_chars
+                from malspark.reporting.statement_questions import REQUEST_CHARS
+
+                asked = tokens_for_chars(REQUEST_CHARS)
+                meter.plan_tail(
+                    {
+                        "statement": (
+                            self._reporter_model_label(),
+                            statement_calls,
+                            min(reporter_room, asked) if reporter_room else asked,
+                            self._output_cap_of(reporter_chain),
+                        )
+                    }
+                )
         except Exception as exc:  # noqa: BLE001 — a plan never costs a job
             logger.debug("the verdict and report were not planned for the spend meter: %s", exc)
 
