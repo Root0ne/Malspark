@@ -18,7 +18,7 @@ The writer then gives one decision for each open statement, a section's together
 request of their own, and is asked once more where the answer was refused. A statement goes only
 where its writer and a reader find nothing that carries it, and never one that opens a list or a
 paragraph that stands (``statement_nature.leads_in``). When a new sentence that speaks against the
-first one is written says ``statement_questions.Rules.gives_way``, and nothing else does. What
+first one is written, and how much of it, says ``statement_questions.Rules.settles``. What
 denies something or leaves it open has no row by its nature, and stays
 unless the reader found no row for a fact beside it (``statement_questions.Rules.by_nature``). A
 statement nothing answered stays and is recorded as not settled, and so does one whose answer
@@ -62,6 +62,7 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting import statement_questions as asked
 from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE, _procedure_check
+from malspark.reporting.statement_changes import Part
 from malspark.reporting.statement_entries import NOTHING_YET
 from malspark.reporting.statement_nature import (
     finds_beside,
@@ -124,10 +125,15 @@ NOT_SETTLED_CODE = "statement.not_settled"
 _SEARCHED_ROWS = 12
 # The number of the first row added for a statement by its writer's answer: below any other's.
 _NAMED_ROWS = -10
-# What a reader is told beside the rows of a sentence its writer wants to give way to another.
-_COPY_WHAT_IS_OTHERWISE = (
-    'Where a row says otherwise, copy into "words" the part of the sentence it speaks against.'
+# What a reader is told of the parts of a sentence its writer wants to give way.
+_COPY_THE_PARTS = (
+    'Copy into "words", under "otherwise" too, each of these parts that a row speaks against or '
+    'that no row carries, with "..." between two.'
 )
+_BEARS_IT_OUT = 'Answer "otherwise" only where the row you copy bears out what would be written.'
+# The parts told of one sentence at most, and the characters of each.
+_PARTS_TOLD = 6
+_PART_CHARS = 300
 # Failed calls after which no further one is made.
 _FAILED_CALLS = 3
 # The characters the heads of a request's two parts take.
@@ -368,7 +374,7 @@ class _Round:
             found.open = True
             words = asked.quoted(held.words)
             found.unit.missing = held.words if held.status == asked.NOT_IN_ENTRY else ""
-            found.unit.contradicted = held.status == asked.OTHERWISE
+            found.unit.objection = held
             found.unit.void = found.unit.warned = ""
             found.unit.says = (
                 f"THE CHECK SAYS: {held.entry} says otherwise: {words}"
@@ -464,8 +470,8 @@ class _Round:
             if more
             else ""
         )
-        if wrote.against and wrote.text:
-            says = f"{says} {_COPY_WHAT_IS_OTHERWISE}".strip()
+        if wrote.open:
+            says = f"{says} {_what_would_change(wrote.open)}".strip()
         return replace(
             unit, reading=replace(reading, rows=rows), says=says, void="", warned="", after=""
         )
@@ -770,8 +776,10 @@ class _Round:
             return _row(NOT_SETTLED_CODE, one, end), "not read again"
         if look is not None:
             because += f"; a reader: {_said_by_the_check(look)}"
-        if self.rules.gives_way(found.unit, wrote, judged):
-            return self._written_anew(one, wrote, because, write)
+        if (settled := self.rules.settles(found.unit, wrote, judged)) is not None:
+            if settled.text != wrote.text:
+                because += "; what neither its row nor the reader settles stands as it stood"
+            return self._written_anew(one, settled, because, write)
         otherwise = judged.status == asked.OTHERWISE
         words = judged.words if judged.status == asked.NOT_IN_ENTRY else ""
         unit = replace(found.unit, missing=words)
@@ -783,11 +791,9 @@ class _Round:
             if self.rules.by_nature(found.unit):
                 # The reader's word alone does not turn a denial its writer stands by.
                 return self._kept(one, because), "stands without a row"
-        # Its writer gave a row that stands, for the sentence or for what is left of it, or the
-        # record holds what the new text left out and the reader objects to none of that.
-        held = not wrote.void and wrote.status != asked.WITHDRAWN
-        held = held or any(value not in (judged.objects or words) for value in wrote.seek)
-        if wrote.against and held:
+        # Its writer gave a row for the sentence or for a new text, and the reader does not object
+        # to all of what is left open.
+        if wrote.against and not self.rules.falls(wrote, judged):
             end = f"stands, since a reader does not bear out what its writer gave: {because}"
             return _row(NOT_SETTLED_CODE, one, end), "not settled by two"
         write.leave_out(one)
@@ -866,6 +872,22 @@ def _row(code: str, one: Statement, end: str, *, answered: bool = False) -> Viol
         stood=safe_finding_value(one.text, whole=True),
         answered=answered,
     )
+
+
+def _what_would_change(parts: Sequence[Part]) -> str:
+    """The parts of a sentence its writer would change without a row that settles them, as a
+    reader is told them."""
+    said = []
+    for part in parts[:_PARTS_TOLD]:
+        gone, comes = (asked.quoted(text[:_PART_CHARS]) for text in (part.gone, part.comes))
+        if part.added:
+            said.append(f"add {comes}")
+        else:
+            said.append(f"write {comes} for {gone}" if part.comes else f"take out {gone}")
+    if len(parts) > _PARTS_TOLD:
+        said.append(f"change {len(parts) - _PARTS_TOLD} more parts")
+    told = f"Its writer would {'; '.join(said)}. {_COPY_THE_PARTS}"
+    return f"{told} {_BEARS_IT_OUT}" if any(part.unshown for part in parts) else told
 
 
 def _searched(reader: Reader, reading: Reading, words: str) -> Reading | None:

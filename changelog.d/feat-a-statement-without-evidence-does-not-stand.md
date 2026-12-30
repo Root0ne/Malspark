@@ -7,8 +7,9 @@
   entry it did not name gets it, and the writer is asked about the rest. A
   statement that stays without evidence is left out of the report and listed in
   the evidence bundle with the reason. A sentence its writer corrects or cuts needs
-  a row that shows the new one, and keeps every value the evidence holds; up to three
-  entries may be named for one sentence. No sentence goes and no denial is turned round
+  a row that shows the new one, and changes only the parts a row or a second reader
+  objects to: the others stay as they stood. Up to three entries may be named for one
+  sentence. No sentence goes and no denial is turned round
   until a second reading, with the nearest rows of the whole evidence, finds nothing for
   it either; where that reading fails, the sentence stands and the report says so. The verdict, the severity, the family and the
   category are never left out, the limitations only where the evidence says

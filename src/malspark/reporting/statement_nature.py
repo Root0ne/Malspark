@@ -11,8 +11,7 @@ and the statement check (``reporting.statement_round``) must not take their sile
 - :func:`gives_advice`: it says what somebody should do, which no row of a run shows;
 - :func:`leads_in`: it counts or points at what is told after it and names none of it.
 
-Beside them :func:`denial_changed` says whether a sentence written anew still denies what the
-first one denied, and :func:`found_in` what a sentence finds beside what it denies.
+Beside them :func:`found_in` says what a sentence finds beside what it denies.
 
 The words of a denial, a doubt and an unsettled reading are those the agreement question reads
 (``section_agreement``, ``entry_denials``); here stand the ones it has no use for. No tool,
@@ -74,6 +73,8 @@ _NAMES_WHAT_OPENS = re.compile(rf"\b{_OPENED}\b", re.IGNORECASE)
 _HOW_SURE = re.compile(
     r"\b(?:low|moderate|medium|high)(?:[- ]to[- ]\w+)?[- ]confidence\b", re.IGNORECASE
 )
+# Where a thing stands ("appears in the listing"), which is no doubt.
+_STANDS_THERE = re.compile(r"\bappear(?:s|ed)?\s+(?:in|at|on|under|among|within)\b", re.IGNORECASE)
 # What a finding is told apart from ("by name, not through the table"): no denial of the finding.
 _TOLD_APART = re.compile(
     r"(?<=\w)(?:,(?:\s+and)?|\s+and|\s+but)\s+not\s+(?!only\b)[^,;:.()]*", re.IGNORECASE
@@ -90,7 +91,7 @@ def stands_by_nature(sentence: str, judged: Collection[str] = ()) -> bool:
     said = _TOLD_APART.sub("", sentence)
     return bool(
         _leaves_open(said)
-        or new_hedge("", _HOW_SURE.sub(" ", said))
+        or new_hedge("", _STANDS_THERE.sub(" ", _HOW_SURE.sub(" ", said)))
         or of_the_report(sentence, judged)
     )
 
@@ -126,32 +127,14 @@ _SPEAKS_AGAINST = re.compile(
 )
 _ASSESSES = re.compile(r"\bassess(?:e[sd]|ment)?\b", re.IGNORECASE)
 _WAYS = (_leaves_open, _LIMITS.search, _NOT_DONE.search, _SPEAKS_AGAINST.search)
-# The share of a denied clause's words a new clause holds that is still about the same thing.
-_SAME_DENIAL = 0.3
-# The denied clauses of a sentence that are compared, and those told in other words than the
-# sentence's own (a bracket's joined to its clause) that are looked for.
-_DENIED_PARTS = 40
+# The denied clauses told in other words than the sentence's own (a bracket's joined to its
+# clause) that are looked for.
 _MISSED = 8
 
 
 def denies(sentence: str) -> bool:
     """Whether ``sentence`` denies something in any of the ways it can, "only" among them."""
     return any(way(sentence) for way in _WAYS)
-
-
-def denial_changed(old: str, new: str) -> bool:
-    """Whether ``new`` no longer denies what ``old`` does: a way of denying went, a denied clause
-    lost a part of its words, or an assessment the first one gave went. A clause that went whole
-    beside another that stays is a part cut out, no denial turned."""
-    if any(way(old) and not way(new) for way in (*_WAYS, _ASSESSES.search)):
-        return True
-    left = {content_words(part) for part in denied_parts(new)[:_DENIED_PARTS]}
-    for part in denied_parts(old)[:_DENIED_PARTS]:
-        words = content_words(part)
-        share = max((len(words & held) / len(words) for held in left if words), default=1.0)
-        if _SAME_DENIAL <= share < 1:
-            return True
-    return False
 
 
 # An act joined to a denial by a verb of its own: "it calls OpenThing and creates no task".
@@ -186,8 +169,12 @@ _JOINED_BEFORE = re.compile(r"^\W*(?:;|(?:and|but|while|whereas|so)\b)", re.IGNO
 
 def finds_beside(sentence: str) -> bool:
     """Whether ``sentence`` finds something joined to what it denies ("it calls OpenThing and has
-    no persistence"). A frame ("in the sandbox run, no ...") or a subject is no finding."""
-    rest, at, missed = _DONE_WITHOUT.sub("", _TOLD_APART.sub("", sentence)), 0, 0
+    no persistence"), or done without something ("it deletes the files without a prompt"). A frame
+    ("in the sandbox run, no ...") or a subject is no finding."""
+    apart = _TOLD_APART.sub("", sentence)
+    rest, at, missed = _DONE_WITHOUT.sub("", apart), 0, 0
+    if rest != apart and _is_a_finding(rest):
+        return True
     for part in _denied(rest):
         if (begins := rest.find(part, at)) < 0:
             if (missed := missed + 1) > _MISSED:
@@ -267,6 +254,12 @@ _ARRANGES = re.compile(
     r"|below|used)\b",
     re.IGNORECASE,
 )
+# Those of them that are what the sentence says, and not what it is said of.
+_ARRANGED_BY = re.compile(
+    r"\b(?:falls?|fell|comes?|splits?|divided?|grouped|sorted|arranged|described|listed|used"
+    r"|follows?)\b",
+    re.IGNORECASE,
+)
 _A_NAME = re.compile(r"[^A-Za-z]|[a-z][A-Z]")
 # The words beside those of the arrangement: what is arranged, and before a list one more.
 _ARRANGED = 1
@@ -283,7 +276,7 @@ def leads_in(sentence: str) -> bool:
     ahead = _AHEAD.search(sentence)
     if names or not (counts or ahead or _POINTS.search(sentence)):
         return False
-    if not ahead and not _ARRANGES.search(sentence):
+    if not ahead and not _ARRANGED_BY.search(sentence):
         return False
     told = content_words(_ARRANGES.sub(" ", sentence)) - set(_NUMBERS)
     return len(told) <= (_ARRANGED_AHEAD if ahead else _ARRANGED)

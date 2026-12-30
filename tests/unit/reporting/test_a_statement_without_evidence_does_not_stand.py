@@ -532,7 +532,8 @@ def test_a_decision_that_breaks_a_rule_is_asked_again(answer: dict[str, Any], re
 
 def test_a_cut_takes_a_part_out_and_keeps_the_citation() -> None:
     cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
-    report, done, _ = _asked("It calls OpenThing and stops the printer [ev_0001].", cut)
+    old = "It calls OpenThing and stops the printer [ev_0001]."
+    report, done, _ = _mixed("and stops the printer", cut, body=old)
     assert _body(report) == "It calls OpenThing [ev_0001]." and _codes(done) == [
         "statement.changed"
     ]
@@ -571,7 +572,12 @@ def test_what_a_cut_leaves_stands_only_on_a_row_that_shows_it(old: str, new: str
     assert _body(report) == "" and _codes(done) == ["statement.left_out"]
     assert done.tally.unresolved[0]["stood"] == old
 
-    report, done, reporter = _asked(old, {**cut, **OPENS})
+    # With one it takes its place where a row speaks against the whole of the first.
+    report = _report(old)
+    objects = {"answer": "otherwise", **PORT, "words": old}
+    reporter = _Reporter(_by(OpenThing=objects, sample=objects, key=objects), lambda *_: whole)
+    whole = {**cut, **OPENS}
+    done = _check(report, reporter)
     assert _body(report) == f"{new[:-1]} [ev_0001]." and _codes(done) == ["statement.changed"]
     assert len(reporter.calls("statement question")) == 1
 
@@ -600,7 +606,8 @@ def test_what_a_cut_leaves_of_a_denial_needs_no_row_and_cites_none_that_shows_no
     old = "No call of OpenThing was observed, and it stops the printer."
     new = "No call of OpenThing was observed."
     for row in ({}, PORT, {"entry": "ev_0001", "row": "no such row is here"}):
-        report, done, _ = _asked(old, {"decision": "cut", "text": new, **row})
+        cut = {"decision": "cut", "text": new, **row}
+        report, done, _ = _mixed("and it stops the printer", cut, body=old)
         assert _body(report) == new and _codes(done) == ["statement.changed"]
 
 
@@ -1615,7 +1622,7 @@ def test_a_cut_sentence_keeps_its_mark_unless_the_marked_words_went(
     report.flagged_statements.append(
         FlaggedStatement(sentence=said, code="report.some_check", label=label)
     )
-    read = _by(OpenThing={"answer": "otherwise", **PORT})
+    read = _by(OpenThing={"answer": "not_in_entry", "words": "and stops the printer"})
     cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
     _check(report, _Reporter(read, _by(OpenThing=cut)))
     assert (report.flagged_statements[0].sentence == _body(report)) is marked
@@ -1644,7 +1651,7 @@ def test_a_sentence_written_anew_is_marked_for_a_value_the_run_does_not_publish(
     )
     row = {"entry": "ev_0001", "row": '"name": "OpenThing", "at": "0x4021", "times": 1'}
     reporter = _Reporter(
-        _by(OpenThing={"answer": "otherwise", **row}),
+        _by(OpenThing={"answer": "otherwise", "words": said, **row}),
         _by(OpenThing={"decision": decision, "text": text, **row}),
     )
     _check(report, reporter, entries=entries)

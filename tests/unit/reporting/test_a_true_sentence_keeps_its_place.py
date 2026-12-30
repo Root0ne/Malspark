@@ -7,6 +7,7 @@ Every value here is synthetic.
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 import pytest
@@ -14,9 +15,9 @@ import pytest
 from malspark.core.spend import SpendCeilingStop
 from malspark.reporting.models import ConfigItem, KeyFinding, SeverityAssessment
 from malspark.reporting.renderers.bundle import render_products
+from malspark.reporting.statement_changes import changes, places_of
 from malspark.reporting.statement_nature import (
     affirms,
-    denial_changed,
     finds_beside,
     found_in,
     gives_advice,
@@ -24,7 +25,7 @@ from malspark.reporting.statement_nature import (
     only_limits,
     stands_by_nature,
 )
-from malspark.reporting.statement_questions import _tells_it_otherwise, speaks_of_what_is_denied
+from malspark.reporting.statement_questions import speaks_of_what_is_denied
 from malspark.reporting.statement_reading import list_sizes, whole_object
 from malspark.reporting.statement_values import (
     addresses_in,
@@ -179,9 +180,10 @@ def test_a_value_the_record_holds_does_not_go_with_a_new_sentence() -> None:
     assert _codes(done) == ["statement.entry_named"]
 
 
-def test_a_value_no_entry_holds_goes_with_a_new_sentence() -> None:
+def test_a_value_no_entry_holds_goes_where_a_reader_finds_no_row_for_it() -> None:
     cut = {"decision": "cut", "text": "It calls OpenThing.", **OPENS}
-    report, done, _ = _asked("It calls OpenThing for other.exe.", cut)
+    none = {"answer": "not_in_entry", "words": "for other.exe"}
+    report, done, _ = _asked("It calls OpenThing for other.exe.", cut, _by(It=none))
     assert _body(report) == "It calls OpenThing [ev_0001]."
     assert _codes(done) == ["statement.changed"]
 
@@ -195,12 +197,14 @@ def test_a_count_gives_way_only_to_another_a_copied_row_states() -> None:
 
     counted = {"entry": "ev_0005", "row": '"helpers": 9'}
     other = {"decision": "corrected", "text": "It starts 9 helpers.", **counted}
-    for why, code in (("nine and not seven", "statement.changed"), ("so", "statement.left_out")):
+    # Named in the answer, the two numbers settle it; else a reader is asked about the first one.
+    for why, readings in (("nine and not seven", 0), ("so", 1)):
         report = _report(body)
         reporter = _Reporter(_finds_nothing, _by(It=other | {"why": why}))
         entries = (*ENTRIES, _entry(5, {"helpers": 9}))
         done = _check(report, reporter, "question", entries)
-        assert _codes(done) == [code], why
+        assert _codes(done) == ["statement.changed"], why
+        assert len(reporter.calls("statement reading")) == readings, why
 
 
 def test_what_the_judge_decided_stays_in_a_new_sentence() -> None:
@@ -299,7 +303,15 @@ def test_that_there_is_nothing_else_is_shown_by_no_row_alone(
 def test_a_new_denial_needs_the_row_that_shows_it() -> None:
     nearest = {"decision": "corrected", "text": "It opens no listener.", **PORT}
     _report_, _done, reporter = _asked("It opens a listener.", nearest)
-    assert _why(reporter).startswith("the row does not show what the new text denies")
+    assert _why(reporter).startswith(
+        'the new text says "no", which neither the first sentence nor a copied row does; leave it '
+        "out, or copy the row that shows it"
+    )
+    # One that shows it lets the denial come.
+    empty = {"entry": "ev_0002", "row": '"hosts": []'}
+    wrote = {"decision": "corrected", "text": "It contacts no hosts.", **empty}
+    report, _done, reporter = _asked("It contacts hosts.", wrote)
+    assert _body(report) == "It contacts no hosts [ev_0002]." and len(reporter.asked) == 1
 
 
 def test_a_true_denial_is_not_cut_away_since_no_row_was_found_for_it() -> None:
@@ -441,40 +453,253 @@ def test_a_sentence_gives_way_where_the_reader_objects_to_what_goes(
     report = _report(old)
     reporter = _Reporter(lambda *_: reads, lambda *_: wrote)
     done = _check(report, reporter, "question", ENTRIES)
-    assert 'copy into "words" the part of the sentence' in reporter.calls("statement reading")[0]
+    assert "Its writer would write" in reporter.calls("statement reading")[0]
     assert (old[:-1] in _body(report)) is not gives_way
     assert _codes(done) == ["statement.changed" if gives_way else ENDS_UNSETTLED]
 
 
+HELPER = {"entry": "ev_0003", "row": '"pid": 91, "name": "helper.exe"'}
+FILES = {"entry": "ev_0007", "row": '"files": 3'}
+KEYS = {"entry": "ev_0007", "row": '"keys": 9'}
+WITH_COUNTS = (*WITH_A_TASK, _entry(7, {"files": 3, "keys": 9}))
+STANDS, GOES = "stands", "goes"
+FOUR = "It encrypts documents, deletes backups, stops databases and listens on port 80."
+NO_TWO = "It has no helper.exe and creates no scheduled task."
+
+
+def _none(words: str) -> dict[str, Any]:
+    return {"answer": "not_in_entry", "words": words}
+
+
+def _other(row: dict[str, str], words: str = "") -> dict[str, Any]:
+    return {"answer": "otherwise", "words": words, **row}
+
+
+def _new(text: str, *rows: dict[str, str], cut: bool = False, why: str = "so") -> dict[str, Any]:
+    said = "cut" if cut else "corrected"
+    return {"decision": said, "text": text, "evidence": list(rows), "why": why}
+
+
+@pytest.mark.parametrize("mode", ["question", "reading"])
 @pytest.mark.parametrize(
-    ("old", "new", "status", "asked"),
+    ("old", "wrote", "said", "end"),
     [
-        ("The write was blocked at worker.exe.", "The write was made at worker.exe.", 1, True),
-        ("It avoids the network.", "It uses the network.", 1, True),
-        ("It hardly uses the network.", "It uses the network.", 0, True),
-        ("It runs worker.exe if port 4443 is open.", "It runs worker.exe.", 0, True),
-        ("All hosts run worker.exe.", "Many hosts run worker.exe.", 1, True),
-        # A part that goes whole, and a value alone that changes.
-        ("It runs worker.exe on two hosts.", "It runs worker.exe.", 0, False),
-        ("It reads files and runs worker.exe.", "It runs worker.exe.", 0, False),
-        ("It runs worker.exe on port 80.", "It runs worker.exe on port 4443.", 1, False),
-        # The copied row says the new word itself.
-        ("It drops worker.exe.", "The name is worker.exe.", 1, False),
+        # A part goes with a reader's word on it, a short number like any other.
+        (
+            "It writes 3 files and 7 keys.",
+            _new("It writes 3 files.", FILES, cut=True),
+            _none("7 keys"),
+            "It writes 3 files.",
+        ),
+        (
+            "It writes 3 files and 7 keys.",
+            _new("It writes 3 files.", FILES, cut=True),
+            _none("writes 3 files and 7 keys"),
+            "It writes 3 files.",
+        ),
+        (
+            "It calls OpenThing and stops two services.",
+            _new("It calls OpenThing.", OPENS),
+            _none("and stops two services"),
+            "It calls OpenThing.",
+        ),
+        (
+            "It calls OpenThing from gone.exe.",
+            _new("It calls OpenThing.", OPENS, cut=True),
+            _none("from gone.exe"),
+            "It calls OpenThing.",
+        ),
+        (
+            "It starts worker.exe and stops two services, gone.exe among them.",
+            _new("It starts worker.exe.", WORKER, cut=True),
+            _none("and stops two services, gone.exe among them"),
+            "It starts worker.exe.",
+        ),
+        # An objection covers its own words: what nobody objects to is put back.
+        (
+            FOUR,
+            _new("It listens on port 4443.", PORT, why="4443, not 80"),
+            _other(PORT, "listens on port 80"),
+            FOUR.replace("80", "4443"),
+        ),
+        (
+            FOUR,
+            _new("It listens on port 4443.", PORT, why="4443, not 80"),
+            _none("deletes backups"),
+            "It encrypts documents, stops databases and listens on port 4443.",
+        ),
+        (
+            "It opens port 80 and encrypts documents.",
+            _new("It opens port 4443.", PORT, why="4443, not 80"),
+            _other(PORT, "opens port 80"),
+            "It opens port 4443 and encrypts documents.",
+        ),
+        # An act told anew beside a number: the number alone is not written into the first one.
+        (
+            "It starts worker.exe on port 80.",
+            _new("It listens on port 4443.", PORT, why="4443, not 80"),
+            _other(PORT, "on port 80"),
+            STANDS,
+        ),
+        # A denial goes only with a row against that very denial.
+        (
+            "It has no persistence and calls OpenThing.",
+            _new("It calls OpenThing.", OPENS, cut=True),
+            _none("has no persistence and"),
+            STANDS,
+        ),
+        (NO_TWO, _new("It has helper.exe.", HELPER), _none(NO_TWO), STANDS),
+        (
+            NO_TWO,
+            _new("It has helper.exe and creates a scheduled task.", HELPER),
+            _other(HELPER, "has no helper.exe"),
+            STANDS,
+        ),
+        (
+            NO_TWO,
+            _new("It has helper.exe and creates a scheduled task.", HELPER, CREATED),
+            _other(HELPER, NO_TWO),
+            "It has helper.exe and creates a scheduled task.",
+        ),
+        (
+            "Neither helper.exe nor a scheduled task was seen.",
+            _new("Helper.exe and a scheduled task was seen.", HELPER),
+            _other(HELPER),
+            STANDS,
+        ),
+        (
+            "It has no persistence and opens port 80.",
+            _new("It opens port 4443.", PORT, why="4443, not 80"),
+            _none("has no persistence"),
+            "It has no persistence and opens port 4443.",
+        ),
+        # A limit nobody confirmed does not come: it is refused, then left away.
+        (
+            "It calls OpenThing and GoneThing.",
+            _new("It only calls OpenThing.", OPENS),
+            _none("and GoneThing"),
+            "It calls OpenThing.",
+        ),
+        (
+            "It calls OpenThing and GoneThing.",
+            _new("It calls OpenThing exclusively.", OPENS),
+            _other(OPENS, "and GoneThing"),
+            "It calls OpenThing.",
+        ),
+        (
+            "It runs worker.exe.",
+            _new("It runs worker.exe and deletes the backups.", WORKER),
+            _none("runs worker.exe"),
+            STANDS,
+        ),
+        # A word that limits, known to a list or not, gives way to no silence.
+        *(
+            (old, _new("It starts worker.exe.", WORKER, cut=cut), said, end)
+            for old, words in (
+                ("It hardly starts worker.exe.", "hardly"),
+                ("It almost starts worker.exe.", "almost"),
+                ("It starts worker.exe if the disk is full.", "if the disk is full"),
+                ("It possibly starts worker.exe.", "possibly"),
+                ("It starts worker.exe if run twice.", "if run twice"),
+            )
+            for cut in (True, False)
+            for said, end in (
+                (_none(words), STANDS),
+                (_other(WORKER, words), "It starts worker.exe."),
+            )
+        ),
+        # What neither its writer nor a reader finds goes; nothing else goes with it.
+        (
+            "It injects code into worker.exe.",
+            _new("It starts worker.exe.", WORKER),
+            _none("injects code into"),
+            GOES,
+        ),
+        (
+            "The write was blocked at worker.exe.",
+            _new("The write was made at worker.exe.", WORKER),
+            _none("was blocked"),
+            GOES,
+        ),
+        (
+            "It injects code into worker.exe and calls OpenThing.",
+            _new("It starts worker.exe and calls OpenThing.", WORKER, OPENS),
+            _none("injects code into"),
+            STANDS,
+        ),
+        (
+            "It injects code into worker.exe.",
+            _new("It starts worker.exe.", WORKER),
+            _other(WORKER, "injects code into"),
+            "It starts worker.exe.",
+        ),
     ],
 )
-def test_an_act_told_by_another_word_is_asked_about(
-    old: str, new: str, status: int, asked: bool
+def test_a_new_text_is_settled_part_by_part(
+    mode: str, old: str, wrote: dict[str, Any], said: dict[str, Any], end: str
 ) -> None:
-    assert _tells_it_otherwise(old, new, ("cut", "corrected")[status], [WORKER["row"]]) is asked
+    report = _report(old)
+    reporter = _Reporter(lambda *_: said, lambda *_: wrote)
+    done = _check(report, reporter, mode, WITH_COUNTS)
+    body = re.sub(r" \[ev_[^\]]*\]", "", _body(report))
+    assert body == {STANDS: old, GOES: ""}.get(end, end)
+    if end == STANDS:
+        assert set(_codes(done)) <= {"statement.kept", ENDS_UNSETTLED} and _body(report) == old
+    elif end != GOES:
+        assert _codes(done) == ["statement.changed"]
 
 
-def test_a_denial_no_list_knows_gives_way_to_no_silence() -> None:
-    body = "The write was blocked at worker.exe."
-    new = {"decision": "corrected", "text": "The write was made at worker.exe.", **WORKER}
-    said = {"answer": "not_in_entry", "words": "was blocked"}
-    report = _report(body)
-    done = _check(report, _Reporter(lambda *_: said, lambda *_: new), "question", ENTRIES)
-    assert _body(report) == body and _codes(done) == [ENDS_UNSETTLED]
+def test_a_reader_is_told_the_parts_that_would_go() -> None:
+    wrote = _new("It starts worker.exe.", WORKER)
+    said = _none("injects code into")
+    _report_, _done, reporter = _asked("It injects code into worker.exe.", wrote, _by(It=said))
+    (reading,) = reporter.calls("statement reading")
+    assert (
+        'Its writer would write "starts" for "injects code into". Copy into "words", under '
+        '"otherwise" too, each of these parts that a row speaks against or that no row carries, '
+        'with "..." between two. Answer "otherwise" only where the row you copy bears out what '
+        "would be written." in reading
+    )
+    old = " ".join(f"It calls Thing{n}, and" for n in range(9)) + " it calls OpenThing."
+    _report_, _done, reporter = _asked(old, _new("It calls OpenThing.", OPENS), lambda *_: None)
+    assert "change 3 more parts." in reporter.calls("statement reading")[0]
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "gone"),
+    [
+        # Pure wording: an ending, an article, a joining word, the order, a denial told elsewhere.
+        ("The files are read, and then written.", "Files were read and written.", []),
+        ("No window was seen.", "A window was not seen.", []),
+        ("Neither the key nor the name was seen.", "The key was read, but the name was not seen.",
+         ["Neither"]),
+        ("It makes no job at start and makes no job at stop.",
+         "It makes a job at start and makes no job at stop.", ["no"]),
+        # Each part of a run by itself, with what says how it is meant.
+        ("It reads files, we assess it runs, with low confidence.", "It reads files.",
+         ["we assess it runs, with low confidence."]),
+        ("It stops a, b and c.exe and runs.", "It runs.", ["stops a,", "and c.exe and"]),
+        ("It has 3 files and 7 keys.", "It has 7 files and 3 keys.", ["3", "7"]),
+        ("It waits 30 seconds.", "It waits 30 minutes.", ["seconds."]),
+        ("It fills 30 % of it and 30 files.", "It fills 30 files.", ["30 % of it and"]),
+    ],
+)  # fmt: skip
+def test_two_texts_are_laid_side_by_side_part_by_part(old: str, new: str, gone: list[str]) -> None:
+    assert [part.gone for part in changes(old, new).parts if part.needs] == gone
+    assert changes(old, old).parts == ()
+
+
+def test_copied_words_name_the_words_of_a_sentence_once() -> None:
+    old = "It opens port 80 and writes 80 files to 0x8020.".split()
+    for copied, places in (
+        ("writes 80 files", {5, 6, 7}),
+        ("80", set()),
+        ("opens port 80 ... files", {1, 2, 3, 7}),
+        ("802", set()),
+        ("not there", set()),
+        ("rites 80", {5, 6}),
+    ):
+        assert places_of(copied, old) == places, copied
 
 
 def test_a_denial_whose_reader_gives_no_answer_stays() -> None:
@@ -525,6 +750,8 @@ def test_a_sentence_goes_only_where_a_reader_finds_nothing_too(
         ("It disables the firewall and wipes only the backups.", "wipes only the backups", False),
         ("It kills the unprotected agents at start.", "kills the unprotected agents", False),
         ("It encrypts documents and has no window.", "encrypts documents and has no window", False),
+        ("It deletes the backups without a prompt.", "deletes the backups without a prompt", False),
+        ("The same name appears in the listing.", "The same name appears in the listing", False),
         ("It is the only caller.", "the only", True),
         ("In the sandbox run, no window was seen.", "In the sandbox run, no window", True),
     ],
@@ -668,25 +895,6 @@ def test_how_sure_a_finding_is_and_what_it_is_told_apart_from_free_no_finding() 
 
 
 @pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        ("It is the only caller.", "It is a caller."),
-        ("The file is unpacked.", "The file is available."),
-        ("The code refutes the label.", "The code has the label."),
-        ("It does not call CloseThing.", "It does call CloseThing."),
-        ("We assess that it runs at sign-in.", "It runs at sign-in."),
-    ],
-)
-def test_a_denial_that_went_is_told(old: str, new: str) -> None:
-    assert denial_changed(old, new) and not denial_changed(old, old)
-
-
-def test_a_denied_part_that_goes_whole_beside_one_that_stays_turns_nothing() -> None:
-    old = "The note is a text file, not a program, so it does not run at sign-in."
-    assert not denial_changed(old, "The note is a text file, not a program.")
-
-
-@pytest.mark.parametrize(
     ("said", "row", "cites"),
     [
         # What it finds beside the denial has a row.
@@ -721,6 +929,7 @@ def test_a_lead_in_counts_and_names_nothing() -> None:
         "Both routines encrypt documents.",
         "The two services are stopped before encryption.",
         "Two hosts were contacted.",
+        "Both steps encrypt.",
     ):
         assert not leads_in(act), act
 
@@ -789,7 +998,10 @@ def test_the_bundle_says_of_the_judge_s_sentence_that_the_report_left_it_out() -
         (addresses_in, "0053568c 0x4021 "),
         (found_in, "a file, not a program, with no name, "),
         (leads_in, "these two groups of OpenThing "),
-        (lambda text: denial_changed(text, text), "it is not packed, and only read, "),
+        (lambda text: changes(text, text + "x"), "it is not packed, and only read, "),
+        (lambda text: changes(text, "It runs."), "no 0x4021 or 7 keys, and only read, "),
+        (lambda text: changes("It runs.", text), "no 0x4021 or 7 keys, and only read, "),
+        (lambda text: places_of("a b..." * 40, text.split()), "ab a bb "),
         (lambda text: values_gone(text, "OtherThing"), "OpenThing 0x4021 "),
         (lambda text: list_sizes("[" + "[1]," * (len(text) // 4) + "1]", ["1"], ["one"]), "abcd"),
         (lambda text: values_gone(text, text), "30 seconds and 3 files, 4 keys "),
@@ -798,8 +1010,6 @@ def test_the_bundle_says_of_the_judge_s_sentence_that_the_report_left_it_out() -
         (only_limits, "only the unpacked one lacks it, "),
         (gives_advice, "the hosts should be isolated "),
         (lambda text: speaks_of_what_is_denied(text, text), "no task, was: created; "),
-        (lambda text: _tells_it_otherwise(text, text + "x", "corrected", [text]), "it runs so, "),
-        (lambda text: _tells_it_otherwise(text + "x", text, "cut", []), "it hardly runs, "),
         (lambda text: whole_object('"a": 1', '{"a": 1, "b": "' + text + '"}'), "abcd"),
     ],
 )

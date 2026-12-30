@@ -19,11 +19,11 @@ what a row says; code decides what an answer may do (:class:`Rules`):
 
 - an answer may name up to :data:`ROWS` rows, each with its entry: the statement's values are held
   by the entries of all of them together, by their answers and by what was called with what;
-- a sentence written anew loses no value the record holds, and none the judge decided. A count
-  gives way only to another one a copied row states;
-- one that no longer denies what the first one denied, tells its act by another word, or says
-  another thing altogether, waits for a second voice (``Held.against``): the round's short reading
-  of the first sentence. When it may be written then says :meth:`Rules.gives_way` alone;
+- a sentence written anew is the first one with changes, and each part that goes or comes is settled
+  by itself (``statement_changes``): a number by a copied row that states another one, any other
+  part by a reader of the first sentence who objects to that very part (``Held.against``). What
+  comes is said by a copied row or stands for what a row speaks against, and no denial and no limit
+  comes without its row. What is written then says :meth:`Rules.settles` alone;
 - an entry is cited for a denial only where its row shows the absence, and for what is said to be
   all there is ("only") only where a reader finds so, too. That a row holds the words of a denial
   shows nothing: it may speak against it.
@@ -44,18 +44,23 @@ from typing import TYPE_CHECKING, Any
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
 from malspark.reporting.absence_answers import (
-    CLAUSE_SPLIT,
-    PREPOSITIONS,
     carries_negation,
     content_words,
     said_of,
 )
 from malspark.reporting.entry_denials import checkable_values, stated_values, value_held
 from malspark.reporting.section_agreement import _asked_of_a_rewrite, _uncited
+from malspark.reporting.statement_changes import (
+    JOINS_STATEMENTS,
+    MARKS,
+    NAMES_A_THING,
+    Changes,
+    Part,
+    changes,
+    places_of,
+)
 from malspark.reporting.statement_nature import (
     affirms,
-    denial_changed,
-    denies,
     finds_beside,
     found_in,
     limits,
@@ -253,9 +258,9 @@ class Unit:
     after: str = ""
     # What the check found, for the writer; what a first reading found, for the reader.
     says: str = ""
-    # The words of it the reader found in no row, and whether it found one that says otherwise.
+    # The words of it the reader found in no row, and the whole of what a first reading objects to.
     missing: str = ""
-    contradicted: bool = False
+    objection: Held | None = None
     # Why its last answer could not be used, and what follows if the next one cannot either.
     void: str = ""
     warned: str = ""
@@ -452,10 +457,11 @@ class Held:
     # It waits for a reader: the new sentence speaks against the first one, or its row may not
     # show all a sentence denies or limits.
     against: bool = False
-    # The new sentence turns a denial of the first one, or tells its act by another word.
-    turned: bool = False
     # The values another row is asked for; of a sentence written anew those it leaves out.
     seek: tuple[str, ...] = ()
+    # What a sentence written anew changes, and those changes its rows do not settle.
+    changes: Changes | None = None
+    open: tuple[Part, ...] = ()
     # The words of the sentence the reader's row speaks against, where it copied them.
     objects: str = ""
 
@@ -563,8 +569,6 @@ _BLOCKS = (
     re.compile(r"[ \t]*\[[^\[\]]{1,1000}\]:"),
 )
 _MARKUP = re.compile(r"```|~~~|<!--|</?[a-z][^<>]{0,200}>|\||\]\(", re.IGNORECASE)
-# What stands around a word and is no part of it.
-_MARKS = ".,;:!?()[]{}<>\"'“”‘’*`—–"
 # An empty list or value, or a "no" of the tool's own, in a row.
 _NOTHING_HELD = re.compile(
     r"[:=]\s*\W{0,2}(?:\[\s*\]|\{\s*\}|(?:null|none|false|no|0)(?![\w.])|(?:\\?[\"']){2}(?=\W|$))"
@@ -803,7 +807,7 @@ class Rules:
                     "the row that does beside it, or choose another decision"
                 ),
             )
-        if not any(numbers_in(value) or _NAMES_A_THING.search(value) for value in lacks):
+        if not any(numbers_in(value) or NAMES_A_THING.search(value) for value in lacks):
             held = self._without_what_adds_nothing(held, found, record)
             refused = "" if self._cites(unit, held.entries) else self._refuses_to_cite(unit, held)
             doubt = not refused and self._in_doubt(unit.sentence, held.named, record)
@@ -841,69 +845,176 @@ class Rules:
         return replace(held, entry=kept[0], entries=kept, named=named)
 
     def _anew(self, held: Held, unit: Unit, record: Together) -> Held:
-        """A sentence written anew, held to its rows and to what the first one said."""
+        """A sentence written anew, held to its rows and to what the first one said: each part of
+        it that goes or comes is settled by itself (:meth:`_settled`), and what neither the rows
+        nor a first reading settle waits for a reader."""
         text, new = held.text, plain(held.text)
-        void, against, turned = "", False, False
-        seek: tuple[str, ...] = ()
+        void = ""
         if held.status == CORRECTED:
             void = self._not_shown(unit, text, held.named, record)
-        if not void and not held.citable and carries_negation(new) and not denies(unit.sentence):
-            void = "the row does not show what the new text denies; copy one that does"
-        if not void and not unit.contradicted:
-            void, seek = self._loses(unit.sentence, held, record)
-            turned = denial_changed(unit.sentence, new) or _tells_it_otherwise(
-                unit.sentence, new, held.status, [row for _entry, row in held.named]
+        void = void or self._loses_the_judge_s(unit.sentence, new)
+        if refused := void or self._refused(unit, text, held.entries):
+            return replace(held, void=refused)
+
+        def _shows_none(clause: str) -> bool:
+            return any(
+                shows_an_absence(clause, row, record.platform_says(row, entry))
+                for entry, row in held.named
             )
-            # A name that went may belong to the first sentence's fault, which a reader can tell.
-            against = bool(seek)
-            if not void:
-                against = (
-                    turned
-                    or (held.status == CORRECTED and _says_another_thing(unit.sentence, new))
-                    or self._in_doubt(new, held.named, record, new=True)
+
+        found = changes(unit.sentence, new, [row for _entry, row in held.named], _shows_none)
+        lost = self._lost(unit.sentence, held)
+        waits = tuple(
+            part
+            for part in found.parts
+            if not self._borne_out(part, held)
+            and not (unit.objection and self._settled(part, found, unit.objection))
+        )
+        for part in waits:
+            if part.reaches or (part.added and not part.beside):
+                void = void or (
+                    f"the new text says {_told(part.unshown)}, which neither the first sentence "
+                    f"nor a copied row does; leave {_it(part.unshown)} out, or copy the row that "
+                    f"shows {_it(part.unshown)}"
                 )
-        refused = self._refused(unit, text, held.entries)
+        # A name that went may belong to the first sentence's fault, which a reader can tell.
+        seek = tuple(value for value in lost if _goes_with(value, waits, found))
+        if not void and seek:
+            void = self._told_to_keep(seek, held, record)
+        doubt = not unit.objection and self._in_doubt(new, held.named, record, new=True)
         return replace(
             held,
-            void=void or refused,
-            seek=seek,
-            against=against and not refused,
-            turned=turned,
+            void=void,
+            seek=tuple(value for value in seek if lost[value]),
+            against=bool(waits) or doubt,
+            changes=found,
+            open=waits,
         )
 
-    def gives_way(self, unit: Unit, wrote: Held, judged: Held) -> bool:
-        """Whether a sentence gives way to the new text its writer proposed and a reader was asked
-        about (``Held.against``). This is the one place that says so. All of it must hold:
-
-        - the reader's answer can be used, and objects to the first sentence: a row says
-          otherwise, or words of it are in no row and the new text says none of them;
-        - its objection is to what the new text takes away: each value the record holds and the
-          new text leaves out (``wrote.seek``) stands in the words it objects to;
-        - where the new text turns a denial, or tells the act by another word (``wrote.turned``),
-          a row says otherwise of that very part. That no row was found turns nothing.
-
-        Of a sentence that states one thing only, a row that says otherwise is of that thing."""
-        if not wrote.text or not wrote.against or judged.void:
+    @staticmethod
+    def _borne_out(part: Part, held: Held) -> bool:
+        """Whether the writer's rows settle a part without a reader: a number gives way to another
+        one they state, both named in the answer."""
+        if part.plain or part.unshown or not all(numbers_in(value) for value in part.values):
             return False
-        old, new = unit.sentence, plain(wrote.text)
-        if judged.status == NOT_IN_ENTRY:
-            objects = judged.words
-            if wrote.turned or not is_gone(objects, old, wrote.text):
-                return False
-        elif judged.status == OTHERWISE:
-            objects = judged.objects
+        numbers = set[Any]().union(*(numbers_in(value) for value in part.values))
+        rows = set[Any]().union(*(numbers_in(row) for _entry, row in held.named))
+        others = (numbers_in(part.comes) - numbers) & rows
+        return bool(others) and numbers <= numbers_in(f"{held.why} {plain(held.text)}")
+
+    @staticmethod
+    def _settled(part: Part, found: Changes, judged: Held) -> bool:
+        """Whether a reader's answer settles one part of a new text. An objection covers its own
+        words and no other: each word that goes stands in it. That no row was found is enough for
+        what finds something, where the copied rows say all that comes for it; what denies, limits
+        or hedges, and what is told in words of the writer's own, takes a row that says
+        otherwise. A denial or a limit that came with no row to show it is settled by nobody: the
+        reader was asked about the first sentence."""
+        if part.reaches:
+            return False
+        old = found.old
+        if judged.status == OTHERWISE and not judged.objects:
+            # Of a sentence that states one thing only, the row is of that thing, but it need not
+            # be of a name told with other words ("starts worker.exe on port 80").
+            one = not JOINS_STATEMENTS.search(" ".join(old))
+            places = frozenset(range(len(old)) if one and not (part.plain and part.values) else ())
         else:
+            said = judged.objects if judged.status == OTHERWISE else judged.words
+            places = places_of(said, old)
+        if judged.status == OTHERWISE:
+            if part.needs:
+                return part.needs <= places
+            return any(part.clause[0] <= at < part.clause[1] for at in places)
+        return (
+            judged.status == NOT_IN_ENTRY
+            and part.finds
+            and not part.unshown
+            and bool(part.needs)
+            and part.needs <= places
+        )
+
+    def settles(self, unit: Unit, wrote: Held, judged: Held) -> Held | None:
+        """What is written of the new text of ``wrote`` after a reader ``judged`` the first
+        sentence, ``None`` for nothing. This is the one place that says so.
+
+        Each part the writer's rows did not settle is settled by the reader or taken back. The new
+        text stands whole where none is taken back. Else it stands without those, where the
+        sentence is whole again without them: words that were only taken out are put back, and
+        words that were only added are left away. Where one put back is no part of its own
+        ("hardly"), nothing else of the sentence may have changed but parts of their own that
+        went. Of the words the reader found no row for and the new text still says, the copied rows
+        must hold the names and half of all."""
+        found = wrote.changes
+        if found is None or judged.void or judged.status not in (OTHERWISE, NOT_IN_ENTRY):
+            return None
+        back = [part for part in wrote.open if not self._settled(part, found, judged)]
+        done = [part for part in found.parts if part not in back]
+        rows = [row for _entry, row in wrote.named]
+        if back and (
+            not done
+            or not all(part.undone for part in back)
+            or not (
+                all(part.own or part.added for part in back)
+                or all(part.own and not part.comes for part in done)
+            )
+        ):
+            return None
+        if judged.status == NOT_IN_ENTRY:
+            # What denies has no row by its nature, and stays for that.
+            told = {
+                n
+                for part in found.parts
+                if part in done or not part.finds
+                for n in range(*part.span)
+            }
+            left = [found.old[n] for n in sorted(places_of(judged.words, found.old) - told)]
+            shown = said_of(_spaced(" ".join(rows)))
+            stays = content_words(" ".join(left))
+            if 2 * shown.count(stays) < len(stays) or not_held(
+                " ".join(left), "", rows, forms=True
+            ):
+                return None
+        elif judged.objects and done:
+            places = places_of(judged.objects, found.old)
+            if not any(part.needs & places for part in done):
+                # What the reader objects to stands in the new text as well.
+                return None
+        if not back:
+            return replace(wrote, void="")
+        text = found.without(back)
+        nothing = Together()
+        entries = tuple(
+            dict.fromkeys(
+                entry
+                for entry, row in wrote.named
+                if self._citable(text, row, entry, nothing)
+                and not self._in_doubt(text, [(entry, row)], nothing, new=True)
+            )
+        )
+        if self._refused(unit, text, entries):
+            return None
+        return replace(wrote, text=text, entries=entries, entry=(*entries, "")[0], void="")
+
+    @staticmethod
+    def falls(wrote: Held, judged: Held) -> bool:
+        """Whether a sentence goes though its new text is not written. The reader objects to each
+        clause of it that finds something, and either finds no row for a finding the writer took
+        out, or a row says otherwise of all that was left open of a text refused twice."""
+        found = wrote.changes
+        if found is None:
             return False
-        if any(_same(value) not in _same(objects) for value in wrote.seek):
-            return False
-        if judged.status == NOT_IN_ENTRY or not wrote.turned:
-            return True
-        if not objects:
-            return not _JOINS_STATEMENTS.search(old)
-        if denial_changed(old, new) and not denies(objects):
-            return False
-        gone = content_words(old) - content_words(new)
-        return not gone or 2 * len(gone & content_words(objects)) >= len(gone)
+        otherwise = judged.status == OTHERWISE
+        places = places_of(judged.objects if otherwise else judged.words, found.old)
+        asked = wrote.open if otherwise else [one for one in found.parts if one.needs & places]
+        return (
+            bool(asked)
+            and all(part.needs <= places and (otherwise or part.finds) for part in asked)
+            and (bool(wrote.void) or not otherwise)
+            and all(
+                any(begin <= at < end for at in places) or not affirms(said)
+                for begin, end, said in found.clauses()
+            )
+        )
 
     def _texts_of(self, entries: Iterable[str], record: Together) -> list[str]:
         """What ``entries`` hold: their answers, their rows as shown, and what was called with
@@ -1030,50 +1141,54 @@ class Rules:
         said = [f"{entry} holds {quoted(value[:80])}" for value, entry in held if entry]
         return f" ({'; '.join(said[:3])})" if said else ""
 
-    def _loses(self, old: str, held: Held, record: Together) -> tuple[str, tuple[str, ...]]:
-        """Why a sentence written anew may not leave out what it does of the ``old`` one, with the
-        names it leaves out. The judge's words need no row and stay; a name goes only where no
-        entry holds it; a number too short to be looked for only for another one a copied row
-        states, never for the rows an excerpt happens to show."""
-        names, numbers = values_gone(old, plain(held.text))
+    def _loses_the_judge_s(self, old: str, new: str) -> str:
+        """Why a sentence written anew may not leave out what it does of the judge's words, which
+        need no row, "" where it leaves out none."""
+        names, numbers = values_gone(old, new)
         judged = [value for value in (*names, *numbers) if self._judges(value, old)]
-        if judged:
-            return (
-                f"the new text leaves out {_told(judged)}, which the judge decided and which "
-                f"{'needs' if len(judged) == 1 else 'need'} no row; keep {_it(judged)}"
-            ), ()
-        # The two numbers of one thing: the new one stands in a copied row, and both are named.
-        told = numbers_in(f"{held.why} {plain(held.text)}")
-        rows = set[Any]().union(*(numbers_in(row) for _entry, row in held.named))
-        another = (numbers_in(plain(held.text)) - numbers_in(old)) & rows
-        kept = [value for value in numbers if not (another and numbers_in(value) <= told)]
-        looked_for = [value for value in kept if _LONG_NUMBER.match(value)]
-        short = [value for value in kept if value not in looked_for]
-        held_by = {
-            value: entry for value in (*names, *looked_for) if (entry := self._holding(value))
-        }
+        if not judged:
+            return ""
+        return (
+            f"the new text leaves out {_told(judged)}, which the judge decided and which "
+            f"{'needs' if len(judged) == 1 else 'need'} no row; keep {_it(judged)}"
+        )
+
+    def _lost(self, old: str, held: Held) -> dict[str, str]:
+        """The values of ``old`` a new text leaves out and an entry holds, each with that entry,
+        and those too short to be looked for, with ""."""
+        names, numbers = values_gone(old, plain(held.text))
+        lost: dict[str, str] = {}
+        for value in (*names, *numbers):
+            short = value not in names and _is_short(value)
+            entry = "" if short else self._holding(value)
+            if short or entry:
+                lost[value] = entry
+        return lost
+
+    def _told_to_keep(self, lost: Sequence[str], held: Held, record: Together) -> str:
+        """Why a new text may not leave out ``lost``: the entry that holds each, or that no copied
+        row states another number."""
+        held_by = {value: entry for value in lost if (entry := self._holding(value))}
+        held_by = {value: entry for value, entry in held_by.items() if not _is_short(value)}
         if held_by:
-            lost = list(held_by)
-            entries = ", ".join(dict.fromkeys(held_by.values()))
+            entries = list(dict.fromkeys(held_by.values()))
             return (
-                f"the new text leaves out {_told(lost)}, which {entries} "
-                f"{'holds' if len(set(held_by.values())) == 1 else 'hold'}; keep {_it(lost)}, and "
+                f"the new text leaves out {_told(list(held_by))}, which {', '.join(entries)} "
+                f"{'holds' if len(entries) == 1 else 'hold'}; keep {_it(list(held_by))}, and "
                 "name that row beside the other"
-            ), tuple(lost)
-        if short:
-            parts = [entry for entry, _row in held.named if record.in_part(entry)]
-            shown = (
-                f"; {', '.join(dict.fromkeys(parts))} is shown in part, so the rows you see are no "
-                "count of it"
-                if parts
-                else ""
             )
-            return (
-                f"the new text leaves out the number {_told(short)}, and no copied row states "
-                f"another one{shown}; keep it, or copy a row that states the other and name both "
-                'in "why"'
-            ), ()
-        return "", ()
+        parts = [entry for entry, _row in held.named if record.in_part(entry)]
+        shown = (
+            f"; {', '.join(dict.fromkeys(parts))} is shown in part, so the rows you see are no "
+            "count of it"
+            if parts
+            else ""
+        )
+        return (
+            f"the new text leaves out the number {_told(lost)}, and no copied row states "
+            f"another one{shown}; keep it, or copy a row that states the other and name both "
+            'in "why"'
+        )
 
     def _not_shown(
         self, unit: Unit, text: str, rows: Sequence[tuple[str, str]], record: Together
@@ -1127,9 +1242,6 @@ class Rules:
 _LONG_NUMBER = re.compile(r"(?:0x)?[0-9a-f]{3}|\d[\d,.]*\d[\d,.]*\d", re.IGNORECASE)
 
 
-# What only one thing is called, or a number: no word by itself, capital or not, and no short
-# name in capitals alone ("API").
-_NAMES_A_THING = re.compile(r"^(?!(?:[A-Z]?[a-z]+|[A-Z]{2,4}s?)$)(?=.*[^\W_])", re.DOTALL)
 # A value this long may stand in a copied row joined to what is written beside it.
 _IN_A_ROW = 6
 # A number under this is held by almost any text.
@@ -1140,10 +1252,20 @@ _AS_SURE = 0.005
 _OF_IT = 0.5
 # Where one field of a copied row ends and the next begins.
 _FIELDS = re.compile(r"[,;{}\n]")
-# What joins two statements in one sentence.
-_JOINS_STATEMENTS = re.compile(
-    rf"{CLAUSE_SPLIT.pattern}|\b(?:and|or|while|whereas)\b", re.IGNORECASE
-)
+
+
+def _is_short(value: str) -> bool:
+    """Whether a number is too short to be looked for in an entry."""
+    return bool(numbers_in(value)) and not _LONG_NUMBER.match(value)
+
+
+def _goes_with(value: str, waits: Sequence[Part], found: Changes) -> bool:
+    """Whether a value a new text leaves out goes with one of the parts that wait, or with none
+    that is told ("30 seconds", of which the unit went)."""
+    said = _same(value)
+    return any(said in _same(part.gone) for part in waits) or (
+        bool(waits) and not any(said in _same(part.gone) for part in found.parts)
+    )
 
 
 def _spaced(row: str) -> str:
@@ -1179,82 +1301,6 @@ def _it(values: Sequence[str]) -> str:
 
 def _stand(values: Sequence[str]) -> str:
     return "is" if len(values) == 1 else "are"
-
-
-# The share of the first sentence's words one written anew keeps at least to be about the same.
-_SAME_THING = 0.5
-
-
-def _says_another_thing(old: str, new: str) -> bool:
-    """Whether ``new`` keeps fewer than half of the words ``old`` is about."""
-    said = content_words(old)
-    return len(said & content_words(new)) < _SAME_THING * len(said)
-
-
-_JOINED = re.compile(r"(?<=\w)-(?=\w)")
-# Words that say how far a statement reaches, which are no word of what it is about.
-_HOW_MANY = frozenset("all most some each every both either any few many".split())
-# What a part of a sentence begins with that says under which condition the rest is true.
-_CONDITIONS = frozenset(
-    "if unless except excluding when until once after before instead rather than".split()
-)
-_OPENS_A_PART = (PREPOSITIONS | frozenset("and or but which that who because so while".split())) - (
-    _CONDITIONS
-)
-
-
-def _told_by(text: str) -> set[str]:
-    """The plain words ``text`` says a thing with, its values left out."""
-    values = {word for value in checkable_values(text) for word in content_words(value)}
-    many = _HOW_MANY.intersection(re.findall(r"[a-z]+", text.lower()))
-    return set(content_words(text) - values) | many
-
-
-def _tells_it_otherwise(old: str, new: str, status: str, rows: Iterable[str]) -> bool:
-    """Whether ``new`` may say another thing of the same values than ``old``: a corrected sentence
-    has a plain word for one of the first that no copied row holds, and a cut one lost a word from
-    within a part ("hardly") or a condition. No list knows every word that denies ("was blocked",
-    "avoids"), so a reader is asked."""
-    if status == CUT:
-        return _cut_within(old, new)
-    # A word joined to another ("name-recovered") is both.
-    old, new = (_JOINED.sub(" ", text) for text in (old, new))
-    was, now = _told_by(old), _told_by(new)
-    lost = [word for word in was if not said_of(new).holds(word)]
-    gained = [word for word in now if not said_of(old).holds(word)]
-    shown = said_of(_spaced(" ".join(rows)))
-    return bool(lost) and any(not shown.holds(word) for word in gained)
-
-
-def _cut_within(old: str, new: str) -> bool:
-    """Whether a cut took words that are no part of their own: one that begins after a mark or
-    with a word that opens a part, or ends with a mark or a word that joins two."""
-    left = iter([word.strip(_MARKS) for word in new.lower().split()])
-    keeps = next(left, None)
-    gone: list[str] = []
-    before = ""
-    for word in [*old.lower().split(), ""]:
-        if word and word.strip(_MARKS) != keeps:
-            gone.append(word)
-            continue
-        if gone:
-            opens, ends = gone[0].strip(_MARKS), gone[-1]
-            whole = (
-                before[-1:] in _PART_ENDS
-                or gone[0][:1] in _PART_ENDS
-                or opens in _OPENS_A_PART
-                or ends[-1:] in _PART_ENDS
-                or ends in ("and", "or", "but")
-            )
-            if not whole or opens in _CONDITIONS:
-                return True
-        gone, before = [], word
-        keeps = next(left, None)
-    return False
-
-
-# A mark after which a new part of a sentence begins.
-_PART_ENDS = tuple(",;:)(—–")
 
 
 def _stand_in(words: str, sentence: str) -> bool:
@@ -1299,16 +1345,11 @@ def _still_says(words: str, old: str, new: str) -> bool:
     return not all(word in held for word in left.split())
 
 
-def is_gone(words: str, old: str, new: str) -> bool:
-    """Whether ``new``, written for ``old``, says none of ``words``, which stand in ``old``."""
-    return _stand_in(words, old) and not _still_says(words, old, new)
-
-
 def _cut_wrongly(old: str, new: str) -> str:
     """Why ``new`` is not ``old`` with words taken out, "" where it is: its words are those of the
     first in their order, each whole between its spaces."""
     was, now = (
-        [word for said in text.lower().split() if (word := said.strip(_MARKS))]
+        [word for said in text.lower().split() if (word := said.strip(MARKS))]
         for text in (old, new)
     )
     left = iter(was)

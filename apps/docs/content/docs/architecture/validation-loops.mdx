@@ -587,10 +587,14 @@ Two producers use it:
   denies one thing and states another stays whole there. A corrected sentence states no number,
   in digits or as a word, and no name, host or path that neither the first one nor
   its entry holds, each compared whole; an amount like "several" or "dozens" needs
-  the same word or a number that bears it out. A new sentence keeps every name and
-  number of the first that any entry holds, and what the judge decided; a count gives
-  way only to another one that a copied row states and the answer names beside it, never
-  to the number of rows an excerpt shows. A cut takes whole words out and changes
+  the same word or a number that bears it out. A new sentence keeps what the judge decided.
+  It is laid beside the first one word by word (`reporting.statement_changes`), and each part
+  that goes or comes is settled by itself. A number gives way to another one that a copied row
+  states and the answer names beside it, never to the number of rows an excerpt shows; every
+  other part that goes takes a reader's objection to that very part. A name or a number that any
+  entry holds is asked for again before that. What comes has to stand in a copied row or in
+  place of a part a row speaks against; a denial or a word like "only" that no row shows is
+  refused. A cut takes whole words out and changes
   none, and names the row that shows what is left: whether the rest is
   still true without the part that went is read from the record, not from the sentence.
   Only a rest that has no row by its nature stands without one. A sentence written
@@ -605,16 +609,18 @@ Two producers use it:
 
   No sentence goes, and no denial is turned round, on the writer's word alone. A
   sentence it withdraws or answers twice with nothing that holds, one it wrote anew
-  without what the first one denied, limited ("only") or told as an assessment, one whose
-  act it tells by another word ("was blocked", "was made"), and one that says "only" or
+  with a part its rows do not settle, and one that says "only" or
   denies what its row speaks of, is read once by the reader, with the nearest rows of the whole ledger and each row the writer
   named in the whole of its object. In `question` what the writer lets stand though it
   neither denies nor leaves open is read so before the last request. Where the reader
   finds a row, the sentence gets its entry; where it finds that no fact is stated, the
-  sentence stays. Such a new sentence is written (`Rules.gives_way`) only where the reader
-  objects to what it takes away: a row says otherwise of that part, or, where nothing is
-  turned round, no row was found for it. A value the ledger holds goes only with words the
-  reader objects to. Else the first sentence stands. A reading that failed, was cut off, was
+  sentence stays. The reader is told the parts that would change and copies those it objects to;
+  an objection covers its own words and no other part (`Rules.settles`). That no row was found
+  is enough for a part that finds something; a part that denies, limits or hedges goes only
+  where a row says otherwise. A part nobody objects to is put back into the new sentence, and an
+  added one nothing shows is left away, where the sentence is whole again that way; else the first
+  sentence stands and is recorded as not settled. A sentence whose only finding its writer took
+  out and the reader found no row for goes (`Rules.falls`). A reading that failed, was cut off, was
   not made or twice named no row that stands says nothing of the sentence, which stands, and
   the degradation reasons count it. Only what neither finds a row for is left out
   (`statement.left_out`): it goes whole, and its full words are in the evidence bundle,
