@@ -300,7 +300,9 @@ class TestNothingElseIsHeld:
 
 class TestTheReadingIsBounded:
     @pytest.mark.parametrize(
-        "text", ["[" * 200_000, '{"a": ' * 100_000, json.dumps({"r": "[" * 100_000}), '"\\ud800"']
+        "text",
+        ["[" * 200_000, '{"a": ' * 100_000, json.dumps({"r": "[" * 100_000}), '"\\ud800"'],
+        ids=["lists", "objects", "lists in a string", "half a surrogate pair"],
     )
     def test_a_hostile_text_raises_nothing(self, text: str) -> None:
         assert not _held(text, NAME)
