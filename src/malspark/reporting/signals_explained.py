@@ -40,11 +40,12 @@ _PLACE = re.compile(r"0x[0-9a-fA-F]+")
 _WRITTEN = re.compile(r"(?:0x|(?<=[A-Za-z][._]))([0-9a-fA-F]{4,16})\b")
 _QUOTED_NAME = re.compile(r'"([^"]+)"')
 # Words with which a sentence doubts, turns, says that something was not looked at, or takes a
-# denial back. A list ends somewhere: what it misses still stands in the row, or the row says
-# that it prints the claim in part.
+# denial back. A list ends somewhere: what it misses stands in the row, or the row says how many
+# sentences of its claim and how many further claims on its rule it leaves out.
 _RESERVED = re.compile(
     r"\b(?:may|might|could(?:n['\u2019]t)?|can(?:not|['\u2019]t)|possibl[ey]|perhaps|probabl[ey]|"
-    r"likely|unlikely|presumably|apparently|appears?|seems?|suspect(?:ed|s)?|assum\w*|"
+    r"likely|unlikely|presumably|apparently|seems?|"
+    r"appears?(?!\s+(?:in|at|on|among|anywhere)\b)|suspect(?:ed|s)?|assum\w*|"
     r"provisional\w*|tentative\w*|doubt\w*|guess\w*|hypothes\w*|pending|inconclusive|"
     r"insufficient\w*|incomplete\w*|ambiguous|partly|partial\w*|but|however|yet|although|though|"
     r"still|nevertheless|nonetheless|except|unless|whether|withdr[ae]w\w*|retract\w*|"
@@ -248,12 +249,6 @@ def _place_of(row: RuleStanding, part: str) -> str:
     return f"{where}; also {beside}" if where and beside else where or beside
 
 
-def _holds_a_doubt(claim: ClaimInForceRow | None, row: RuleStanding) -> bool:
-    """Whether ``claim``, which neither denies nor supports the match, leaves it open."""
-    said = excerpt(claim.claim, row) if claim is not None else None
-    return said is not None and said.reserved
-
-
 def _rule_signal(
     row: RuleStanding,
     claims: Mapping[str, ClaimInForceRow],
@@ -270,60 +265,59 @@ def _rule_signal(
     reasons: dict[str, None] = {}
     whole = False
     named: set[int] = set()
+    # Every claim in force on the rule: one that can be no row may still hold a doubt.
+    on_it = {label for label in row.named_by if label in claims}
     for of_technique, denied in enumerate((row.denied_by, row.technique_denied_by)):
         for label in _LABEL.finditer(denied):
             claim = claims.get(label.group("claim").strip())
             if claim is None:
                 continue
+            on_it.add(label.group("claim").strip())
+            part = label.group("places") or ""
+            # As the claim is stored: what the report does not print may be the doubt.
+            stored = excerpt(claim.claim, row, part)
+            if stored is not None and stored.reserved:
+                reasons[RESERVED] = None
             entries = tuple(
                 sorted(
                     {e.lower() for e in entry_ids_in(f"{claim.claim}\n{claim.evidence_ref}")}
                     & indexed
                 )
             )
-            if not set(entries) - own:
-                continue
-            part = label.group("places") or ""
             text, dropped = printed(claim.claim)
             said = excerpt(text, row, part)
-            if said is None:
+            if said is None or not set(entries) - own:
                 continue
-            if dropped:
-                # What the report does not print may be the doubt.
-                stored = excerpt(claim.claim, row, part)
-                doubts = said.reserved or (stored is not None and stored.reserved)
-                said = Excerpt(said.text, said.left + dropped, doubts)
-            if said.reserved:
-                reasons[RESERVED] = None
             if not of_technique:
                 whole = whole or not part
                 named |= _addresses(part)
             rank = (0 if opened & set(entries) else 1, of_technique, 1 if part else 0)
-            found.append((rank, part, said, entries))
+            found.append((rank, part, Excerpt(said.text, said.left + dropped), entries))
     if not found:
         return None
     _rank, part, said, entries = min(found, key=lambda one: one[0])
     if said.left:
         # A sentence left out may hold a doubt in words no list has.
         reasons[SHORTENED] = None
-    if RESERVED not in reasons and any(
-        _holds_a_doubt(claims.get(label), row) for label in row.named_by
-    ):
+    others = (excerpt(claims[label].claim, row) for label in row.named_by if label in claims)
+    if RESERVED not in reasons and any(other and other.reserved for other in others):
         reasons[OTHERS_RESERVED] = None
     if not whole and not named:
         reasons[TECHNIQUE_ONLY] = None
     elif not whole and len(named) < row.places:
         reasons[denied_in_part(row.places)] = None
-    finding = said.text
+    left = []
     if said.left:
-        finding += f" ({said.left} sentence{'' if said.left == 1 else 's'} left out)"
+        left.append(f"{said.left} sentence{'' if said.left == 1 else 's'} left out")
+    if further := len(on_it) - 1:
+        left.append(f"{further} further claim{'' if further == 1 else 's'} on this rule")
     return Explained(
         names=(row.rule,),
         entries=entries,
         engine=row.tool,
         techniques=tuple(row.techniques),
         place=_place_of(row, part),
-        finding=finding,
+        finding=f"{said.text} ({'; '.join(left)})" if left else said.text,
         open=tuple(reasons),
     )
 

@@ -452,6 +452,7 @@ def test_a_doubt_in_other_words_leaves_the_rule_open(doubt: str) -> None:
         DENIAL,
         "The `open remote shell` label is refuted: the routine maps numbers to fixed names.",
         "The `open remote shell` hit doesn't start a command; it is a constant-pattern match.",
+        "The `open remote shell` hit is a table: no command text appears in the file.",
     ],
 )
 def test_a_plain_denial_clears_the_rule(denial: str) -> None:
@@ -472,6 +473,24 @@ def test_a_doubt_of_a_claim_that_only_names_the_rule_leaves_it_open(
     report = _with_signals((DENIAL, "ev_0003"), (other, "ev_0002"), named_by=["static claim 2"])
     why = "`open remote shell` (another claim on it holds a doubt or a reservation)"
     assert (why in _limits(report)) is is_open
+
+
+@pytest.mark.parametrize("entry", ["", "ev_0004", "ev_0002"])
+def test_a_doubt_of_a_second_denial_is_read_whatever_it_cites(entry: str) -> None:
+    second = "The `open remote shell` hit is not supported, but the caller was not read."
+    report = _with_signals(
+        (DENIAL, "ev_0003"), (second, entry), denied_by="static claim 1, static claim 2"
+    )
+    assert "a claim on it holds a doubt or a reservation" in _limits(report)
+    assert "(1 further claim on this rule)" in _signals(report)
+
+
+def test_a_row_counts_the_further_claims_on_its_rule() -> None:
+    other = "Nobody has looked at who reaches the `open remote shell` hit."
+    given = [(DENIAL, "ev_0003"), (other, "ev_0002"), (other, "")]
+    named = ["static claim 2", "static claim 3", "static claim 9"]
+    assert "(2 further claims on this rule)" in _signals(_with_signals(*given, named_by=named))
+    assert "further claim" not in _signals(_with_signals(*given))
 
 
 def test_a_doubt_the_report_does_not_print_leaves_the_rule_open() -> None:
