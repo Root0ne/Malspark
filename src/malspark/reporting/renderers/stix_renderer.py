@@ -43,6 +43,7 @@ from malspark.agents._indicator_denylists import (
     IOC_FILE_EXTENSIONS,
     IOC_OS_RESOURCE_PREFIXES,
     first_holders,
+    lines_read_alike,
     malformed_hash_in,
     on_a_denied_url_host,
     whole_path_in,
@@ -186,6 +187,7 @@ from malspark.schemas.stix_pattern import (
 )
 from malspark.tools.call_sites import passed_to_words
 from malspark.tools.strings import _KNOWN_TLDS, CUT_QUOTED, URL_MAY_END_EARLIER
+from malspark.utils.written_forms import json_strings
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -9493,9 +9495,11 @@ def _recorded_text(
 
 
 def _as_read(value: Any) -> str:
-    """One leaf of a record as text, an argument list printed with its escapes read as well."""
+    """One leaf of a record as text, an argument list printed with its escapes read as well, and
+    one that is a JSON document with its own strings decoded: they count as the leaf does."""
     text = str(value)
-    return f"{text}\n{text.replace(chr(92) * 2, chr(92))}" if chr(92) * 2 in text else text
+    read = f"{text}\n{text.replace(chr(92) * 2, chr(92))}" if chr(92) * 2 in text else text
+    return "\n".join([read, *map(lines_read_alike, json_strings(text))])
 
 
 def _listed(value: Any) -> list[Any]:
@@ -9629,7 +9633,8 @@ def _written_strings(text: str) -> str:
 
 
 def _leaves(value: Any) -> Iterator[str]:
-    """Every string and number a JSON value holds, its keys included, in order."""
+    """Every string and number a JSON value holds, its keys included, in order; behind a string
+    that is a JSON document itself, its own strings decoded (``written_forms.json_strings``)."""
     stack = [value]
     while stack:
         held = stack.pop()
@@ -9641,6 +9646,8 @@ def _leaves(value: Any) -> Iterator[str]:
             stack.extend(reversed(held))
         elif held is not None and not isinstance(held, bool):
             yield str(held)
+            if isinstance(held, str):
+                yield from map(lines_read_alike, json_strings(held))
 
 
 def _steps_run(entry: Any) -> int:

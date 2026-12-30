@@ -457,7 +457,7 @@ def _read_holds(texts: list[tuple[str, str]], known: dict[str, bool], value: str
     stands in. Read once per value.
     """
     from malspark.agents._indicator_denylists import whole_value_in
-    from malspark.pipeline.validation import library_spellings
+    from malspark.pipeline.validation import _strings_hold, library_spellings
     from malspark.utils.written_forms import written_forms
 
     if value not in known:
@@ -471,6 +471,10 @@ def _read_holds(texts: list[tuple[str, str]], known: dict[str, bool], value: str
             form.lower() in lowered and whole_value_in(form, text)
             for text, lowered in texts
             for form in forms
+        ) or any(
+            _strings_hold(lowered, library_spellings(spelled))
+            for _text, lowered in texts
+            for spelled in _spellings(value)
         )
     return known[value]
 

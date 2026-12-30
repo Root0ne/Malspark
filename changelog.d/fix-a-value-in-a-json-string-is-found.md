@@ -1,0 +1,9 @@
+### Fixed
+
+- **A value alone on a line inside a string of a JSON answer is found there.** An answer that is JSON
+  writes a line break inside a string as an escape, whose letter touched the value, so a citation of
+  an entry that holds the value whole was asked about, and a value in JSON carried as a string of
+  another JSON answer was not published. Such an answer is now also read decoded, once for each level
+  it really has. A text that is not JSON is read as before, a path's backslashes are never line
+  breaks, and a value inside a longer run is still held by no entry. What an answer repeats of its
+  own call is told apart at each level too.
