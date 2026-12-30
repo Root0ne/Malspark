@@ -202,6 +202,7 @@ from malspark.reporting.extracted_record import (
     read_note,
 )
 from malspark.reporting.judge_decision import is_benign
+from malspark.reporting.ledger_projection import FIRST_DETONATION
 from malspark.reporting.models import (
     C2Channel,
     CliFlag,
@@ -1299,6 +1300,18 @@ SELECTED_NO_READS_NOTE = (
     " What is left out cannot be opened from here: never write of it that it was not found or "
     "does not exist."
 )
+# What the marks of the detonations say, where a run has more than one.
+SELECTED_DETONATIONS_NOTE = (
+    " (d1), (d2) before a row name the detonation of the sample it was recorded in, d1 the job's "
+    "own: a process, a value or an absence of one is never told of another."
+)
+# What a section is told of a running text its claims speak of that found no room, and how many
+# of them the line names.
+OWN_TEXT_LEFT = (
+    "NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT, open it before you write: {texts}."
+)
+OWN_TEXT_LEFT_NO_READS = "NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT: {texts}."
+OWN_TEXTS_NAMED = 3
 # What it is told where the section's own material is whole and only the list of the run's
 # other claims gave way, whose last line counts the ones it lacks.
 LIST_SELECTED_NOTE = (
@@ -1334,9 +1347,28 @@ LEAST_SELECTED_CHARS = 6_000
 # The characters a tool's, a symbol's or a function's name takes in the heading of an answer
 # of a selected request.
 HEAD_NAME_CHARS = 200
-# How far below a model's price step a selected request aims, for what a rate measured over
-# the whole run says of one request.
-BELOW_THE_STEP = 0.95
+# How far below a model's price step a selected request aims: one request takes up to an eighth
+# more tokens for its characters than the mean of its run says.
+BELOW_THE_STEP = 0.88
+
+
+def sandbox_detonations(report: MalwareReport) -> dict[str, str]:
+    """The detonation each sandbox entry of the report was recorded in, by the entry's id.
+
+    Empty for a run of one detonation, which has none to tell apart.
+    """
+    from malspark.analysis.detonation_reads import own_detonation_read
+
+    out: dict[str, str] = {}
+    later = False
+    for row in getattr(report, "evidence_index", None) or ():
+        if row.observed_in:
+            names = [mark.detonation for mark in row.observed_in]
+            out[row.id] = names[0]
+            later = later or names[0] != FIRST_DETONATION
+        elif own_detonation_read(row):
+            out[row.id] = FIRST_DETONATION
+    return out if later else {}
 
 
 def _material(
@@ -1347,6 +1379,8 @@ def _material(
     pack: str = "",
     elsewhere: Sequence[Elsewhere] = (),
     standing: str = "",
+    detonations: Mapping[str, str] | None = None,
+    reads: bool = True,
 ) -> Material:
     """A section's whole material as the selection weighs it: the lines and texts it is shown."""
 
@@ -1386,6 +1420,8 @@ def _material(
         facts=_facts_part(bundle),
         elsewhere=elsewhere,
         standing=standing,
+        detonations=detonations or {},
+        reads=reads,
     )
 
 
@@ -1412,12 +1448,25 @@ def selected_note(material: Material, shown: Selection, *, reads: bool) -> str:
     """What a request says of the choice made for it: that it holds a part of the section's
     material, that only the list of the run's other claims does, or nothing."""
     if material.left_out_by(shown):
-        return SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
+        said = SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
+        said += SELECTED_DETONATIONS_NOTE if material.detonations else ""
+        return said + _own_text_left(shown, reads)
     if shown.unlisted:
         return LIST_SELECTED_NOTE + (
             LIST_SELECTED_READS_NOTE if reads else LIST_SELECTED_NO_READS_NOTE
         )
     return ""
+
+
+def _own_text_left(shown: Selection, reads: bool) -> str:
+    """The line that says which running text the section's claims speak of is not in its request."""
+    if not shown.own_left:
+        return ""
+    more = len(shown.own_left) - OWN_TEXTS_NAMED
+    texts = "; ".join(shown.own_left[:OWN_TEXTS_NAMED]) + (
+        f"; and {more:,} more" if more > 0 else ""
+    )
+    return "\n" + (OWN_TEXT_LEFT if reads else OWN_TEXT_LEFT_NO_READS).format(texts=texts)
 
 
 def _selected_text(
@@ -1442,6 +1491,8 @@ def _selected_text(
             lines.append(shown.unnamed)
         if earlier := bundle.get(EARLIER_LEFT_OUT):
             lines.append(_earlier_line(earlier))
+        if cited_in := material.cited_detonations(shown):
+            lines.append(cited_in)
         lines.append("")
     tools = len(bundle.get("tool_outputs") or [])
     pairs = [
@@ -2889,6 +2940,8 @@ class ReportComposer:
             pack=str(getattr(self, "_facts_block", "") or ""),
             elsewhere=claims_elsewhere(isr_reports, ELSEWHERE_CHARS),
             standing="\n".join([*state, *published, instruction]),
+            detonations=sandbox_detonations(report),
+            reads=reads,
         )
 
         def _with(shown: Selection) -> _Request:

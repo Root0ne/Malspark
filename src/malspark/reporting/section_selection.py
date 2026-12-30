@@ -67,6 +67,38 @@ HEADS_SHARE = 0.35
 STANDING_SHARE = 0.35
 # The characters of a row, about: short lines are joined up to it, a line of twice as many cut.
 ROW_CHARS = 160
+# From this length on a quoted value or an answer that reads as one text is a running text:
+# whole or not there (:func:`reads_as_text`).
+TEXT_CHARS = 2 * ROW_CHARS
+# A value, a record or an item of a list up to this long is never parted, nor is a block of
+# code up to that one: a condition with what it sets, in each of its branches.
+TOGETHER_CHARS = 640
+BLOCK_CHARS = 400
+# A listing of code inside one value is no running text past this: its rows are its lines.
+CODE_CHARS = 4_000
+# What the running texts the section's claims speak of take before any other row: a share of
+# the pool, or a few thousand characters where the pool is small, and never more than a third
+# of it. How many of the claims speak of such a text at least, and how many texts are weighed.
+OWN_TEXTS_SHARE = 0.05
+OWN_TEXTS_CHARS = 4_000
+OWN_TEXTS_MOST = 0.35
+OWN_CLAIMS = 2
+# How many values of a text a claim states that speaks of it, or one phrase it quotes; the
+# claims counted to a value.
+VALUES_OF_A_TEXT = 3
+CLAIMS_COUNTED = 200
+TEXTS_WEIGHED = 400
+# The characters of a text's beginning that name it where it is not shown, how many places of a
+# request are named so, and what they may take together.
+TEXT_BEGINS_CHARS = 60
+TEXTS_NAMED = 40
+TEXTS_NAMED_SHARE = 0.03
+# The entries of one detonation named in the line under the section's claims.
+CITED_NAMED = 40
+# The characters of what a list is a list of, said again before a row taken out of it.
+LIST_HEAD_CHARS = 260
+# How far a list may stand behind the beginning of the record that says so.
+RECORD_CHARS = 2_000
 # A line of the pack up to this long stands whole; a fact of the section above this is rows.
 STANDING_LINE_CHARS = 500
 LONG_FACT_CHARS = 12_000
@@ -128,6 +160,30 @@ _HOLDS_RE = re.compile(
     rf"|(?P<token>{_TOKEN_RE.pattern})"
 )
 _HELD_RE = re.compile("\x00(\\d+)\x00")
+# A quoted value from its first quote to its last, on one line.
+_VALUE_SPAN = r'(?<![^\s(\[{:,=<>|])"(?:[^"\\\n]|\\.)*+"(?=[\s,;:)\]}@<|.]|\Z)'
+_VALUE_RE = re.compile(_VALUE_SPAN)
+# What a long line is parted by: its values, its brackets and the marks its parts end with.
+_LINE_PARTS_RE = re.compile(
+    rf"(?P<value>{_VALUE_SPAN})|[\[{{\]}}]|(?<= )\|(?= )|: |[;,](?= |[\"{{\[])"
+)
+_COUNTED_RE = re.compile(r"\d[\d,]* of [\d,]+[^()]{0,60}\)\Z")
+# Where a line of a text ends, written out or as it is; where one text runs into the next with
+# nothing between them; and the marks a script is full of.
+_LINE_ENDS_RE = re.compile(r"(?:\\+[nr])+|[\r\n]+")
+_JOINS_RE = re.compile(r"[a-z0-9)\]][A-Z][a-z]|[)\]][a-z]")
+_SCRIPT_MARKS_RE = re.compile(r"[;{}|$]")
+_SPACES_RE = re.compile(r"\s+|(?:\\+[nrt])+")
+_CODE_END_RE = re.compile(r"[;{}]\s*(?://.*)?\Z")
+_WORDS_RE = re.compile(r"[A-Za-z]{2,}[,.:;]?(?: +[A-Za-z(\"']{2,}[,.:;)\"']*){3}")
+# A line that opens a block and says of itself nothing: what it belongs to stands before it.
+_BARE_OPENER_RE = re.compile(r"\W*[A-Za-z]+\W*[{(\[]\Z")
+# An option alone on its line: what it does stands on the next.
+_OPTION_ALONE_RE = re.compile(r"(?:--?|/)[A-Za-z?][\w?-]*(?:[ =][<\[]?[\w.-]+[>\]]?)?:?\Z")
+# The detonation a passage of the platform's names, by its number or its short name.
+_DETONATION_RE = re.compile(
+    r"\bdetonation (\d+)\b|\bdetonation d(\d+)\b|(?<![\w/])d(\d+)/[a-z]+:\d"
+)
 # A row of the pack's function index opens with the function's address.
 _FUNCTION_ROW_RE = re.compile(r"- 0x[0-9a-f]+")
 # The longest token read as a value, and the letters two quoted texts are first compared by.
@@ -198,6 +254,46 @@ class Material:
     elsewhere: Sequence[Elsewhere] = ()
     standing: str = ""
     asked: str = ""
+    # The detonation each sandbox entry was recorded in (``d1``, ``d2``), by the entry's id;
+    # empty where the run has one alone. And whether an entry can be opened from the request.
+    detonations: Mapping[str, str] = field(default_factory=dict)
+    reads: bool = True
+
+    @cached_property
+    def marked_pack(self) -> str:
+        """The pack, each line of an entry of the job's own detonation saying so: a line of a
+        later one opens with it."""
+        if not self.detonations:
+            return self.pack
+        return "\n".join(self.marked(line) for line in self.pack.split("\n"))
+
+    def marked(self, line: str) -> str:
+        """``line`` of the pack with the detonation its entry was recorded in."""
+        found = ENTRY_ID_RE.search(line[:24])
+        mark = self.detonations.get(found.group(0), "") if found else ""
+        if not mark or _DETONATION_RE.match(line[line.find("]") + 2 :]):
+            return line
+        assert found is not None
+        end = line.find("] ", found.end())
+        return line if end < 0 else f"{line[: end + 2]}({mark}) {line[end + 2 :]}"
+
+    def cited_detonations(self, shown: Selection) -> str:
+        """Which detonation each sandbox entry the claims shown cite was recorded in, one line."""
+        if not self.detonations:
+            return ""
+        by: dict[str, dict[str, None]] = defaultdict(dict)
+        for line in (*shown.claims, *shown.openings):
+            for found in ENTRY_ID_RE.finditer(line):
+                if mark := self.detonations.get(found.group(0)):
+                    by[mark].setdefault(found.group(0))
+        if not by:
+            return ""
+        said = "; ".join(
+            f"{mark}: {', '.join(sorted(ids)[:CITED_NAMED])}"
+            + (f" and {len(ids) - CITED_NAMED:,} more" if len(ids) > CITED_NAMED else "")
+            for mark, ids in sorted(by.items())
+        )
+        return f"- The detonation each sandbox entry cited here was recorded in: {said}"
 
     @property
     def long_facts(self) -> list[int]:
@@ -228,7 +324,7 @@ class Material:
             or shown.facts
             # An answer shown by all its rows has its text without the indentation.
             or any(given is not None and (given[1] or not given[0]) for given in shown.answers)
-            or _lines(shown.pack) != _lines(self.pack)
+            or _lines(shown.pack) != _lines(self.marked_pack)
         )
 
 
@@ -240,7 +336,8 @@ class Selection:
     else its rows (``""`` for none) and the note its heading ends with, ``hidden`` the places of
     those not named either, which ``unheaded`` counts; ``facts`` the facts cut to rows, by their
     place; ``elsewhere`` the lines of the run's other claims, and ``unlisted`` the count of the
-    rest. ``denied`` are the values a claim shown denies something of.
+    rest. ``denied`` are the values a claim shown denies something of. ``own_left`` name the
+    running texts the section's claims are about that found no room (:meth:`_TextLeft.named`).
     """
 
     claims: list[str] = field(default_factory=list)
@@ -255,6 +352,7 @@ class Selection:
     unlisted: str = ""
     whole_claims: set[str] = field(default_factory=set)
     denied: set[str] = field(default_factory=set)
+    own_left: list[str] = field(default_factory=list)
 
 
 def _value(token: str) -> str:
@@ -341,7 +439,7 @@ def _cut_run(text: str, quoted: _Quoted) -> Iterator[str]:
     width, at = ROW_CHARS, 0
     while len(text) - at > width + ROW_CHARS:
         ahead = text[at : at + width + 2 * ROW_CHARS]
-        end = width
+        end, broken = width, 0
         held = [(a, b) for _text, a, b in quoted.within(ahead) if a < end]
         if held:
             start, stop = min(held)
@@ -354,6 +452,12 @@ def _cut_run(text: str, quoted: _Quoted) -> Iterator[str]:
                     break
             if split := _SPLIT_ESCAPE_RE.search(ahead[max(0, end - 40) : end]):
                 end -= len(split.group(1))
+            # A listing written on one line is parted at a line of its own where one ends near.
+            for line_end in _LINE_ENDS_RE.finditer(ahead, end // 2, min(len(ahead), end + 4)):
+                if line_end.end() <= end:
+                    broken = line_end.end()
+            if broken:
+                end = broken
         yield text[at : at + end]
         at += end
         width = 2 * ROW_CHARS
@@ -361,38 +465,242 @@ def _cut_run(text: str, quoted: _Quoted) -> Iterator[str]:
         yield text[at:]
 
 
-def rows_of(text: str, quoted: _Quoted) -> Iterator[str]:
-    """The rows of ``text``: its lines, short ones joined, a long one cut where its parts end."""
-    held = ""
-    for line in text.split("\n"):
-        line = line.strip()
-        if not line:
+def reads_as_text(value: str) -> bool:
+    """Whether a long value is one text a reader takes as a whole: a usage text, a note, a
+    script, a configuration, a report of a tool.
+
+    Its lines are short; or it is written in words; or it has the marks of a script. A run of a
+    program's texts with nothing between them is none of these, and a long listing of code is
+    read by its lines.
+    """
+    ends = len(_LINE_ENDS_RE.findall(value))
+    if len(value) > CODE_CHARS:
+        lines = [line for line in _LINE_ENDS_RE.split(value) if line.strip()]
+        if sum(bool(_CODE_END_RE.search(line)) for line in lines) > len(lines) * 0.4:
+            return False
+    if ends >= 3 and len(value) <= 200 * (ends + 1):
+        return True
+    hundreds = len(value) / 100
+    spaces = len(_SPACES_RE.findall(value))
+    if spaces >= 10 * hundreds and len(_JOINS_RE.findall(value)) <= 0.5 * hundreds:
+        return True
+    return spaces >= 3 * hundreds and len(_SCRIPT_MARKS_RE.findall(value)) >= 2 * hundreds
+
+
+def _is_code(lines: Sequence[str]) -> bool:
+    return sum(bool(_CODE_END_RE.search(line)) for line in lines) > len(lines) * 0.25
+
+
+def _body_is_text(body: str) -> bool:
+    """Whether a whole answer is one running text, with no quotes of its own around it."""
+    if len(body) < TEXT_CHARS or body.lstrip()[:1] in ("{", "[", '"'):
+        return False
+    lines = [line for line in body[:40_000].split("\n") if line.strip()]
+    if len(lines) < 3 or _is_code(lines) or len(body) > 200 * (body.count("\n") + 1):
+        return False
+    return sum(bool(_WORDS_RE.search(line)) for line in lines) >= len(lines) * 0.5
+
+
+@dataclass(frozen=True)
+class _Piece:
+    """One row as it is cut out of a text: whether it is a running text, and what the list it
+    stands in is a list of."""
+
+    text: str
+    whole: bool = False
+    head: str = ""
+
+
+def _long_line(line: str, quoted: _Quoted) -> Iterator[_Piece]:
+    """The rows of one long line, none ending inside a value, a record or an item of a list that
+    is up to :data:`TOGETHER_CHARS` long; a running text is a row of its own."""
+    # Where a row may end, and the values that are rows of their own, by where they begin.
+    ends: list[int] = []
+    alone: dict[int, tuple[int, bool]] = {}
+    # The open brackets with where each one's own record begins; what a list is a list of, from
+    # where on it is.
+    opened: list[int] = []
+    heads: list[tuple[int, str]] = [(0, "")]
+    item = after = 0
+    last_alone = -1
+
+    def _together(start: int) -> None:
+        while ends and ends[-1] > start:
+            ends.pop()
+
+    for found in _LINE_PARTS_RE.finditer(line):
+        at, end, mark = found.start(), found.end(), found.group()
+        if found["value"]:
+            if len(mark) >= TEXT_CHARS and (
+                (text := reads_as_text(mark)) or len(mark) > TOGETHER_CHARS
+            ):
+                alone[at] = end, text
+                last_alone = at
+                item = end
+            after = end
+        elif mark in "[{":
+            before = line[opened[-1] : at] if opened and at - opened[-1] <= RECORD_CHARS else ""
+            opened.append(at)
+            if mark == "[" and before.startswith("{"):
+                name = before[1:].strip().removesuffix(":")
+                if len(name) > LIST_HEAD_CHARS:
+                    named = _DETONATION_RE.search(name)
+                    name = named.group() if named else ""
+                heads.append((end, name))
+            else:
+                heads.append((end, heads[-1][1]))
+            item = max(item, at) if mark == "[" else item
+        elif mark in "]}":
+            if opened:
+                start = opened.pop()
+                if end - start <= TOGETHER_CHARS and last_alone < start:
+                    _together(start)
+                heads.append((end, ""))
+        elif mark == "|":
+            if at - item <= TOGETHER_CHARS:
+                _together(item)
+            ends.append(end + 1)
+            item = after = end + 1
+        elif mark == ": ":
+            said = line[after:at].strip(" ;,|)")
+            listed = _COUNTED_RE.search(line[max(0, at - 90) : at])
+            if len(said) <= LIST_HEAD_CHARS and (
+                listed or (line[end : end + 1] == '"' and re.search(r"\d", said))
+            ):
+                heads.append((end, line[after:at].strip(" ;,|")))
+            after = end
+        else:
+            ends.append(end)
+            after = end
+    yield from _parted(line, ends, alone, heads, quoted)
+
+
+def _parted(
+    line: str,
+    ends: Sequence[int],
+    alone: Mapping[int, tuple[int, bool]],
+    heads: Sequence[tuple[int, str]],
+    quoted: _Quoted,
+) -> Iterator[_Piece]:
+    """``line`` cut at ``ends`` and around the values that stand ``alone``, short parts joined."""
+    cuts = sorted({*ends, *alone, *(end for end, _text in alone.values()), len(line)} - {0})
+    start = begun = place = 0
+
+    def _head(at: int) -> str:
+        nonlocal place
+        while place + 1 < len(heads) and heads[place + 1][0] <= at:
+            place += 1
+        return heads[place][1]
+
+    for cut in cuts:
+        size, own = cut - begun, alone.get(begun)
+        if own is None and size <= TOGETHER_CHARS and cut - start <= ROW_CHARS:
+            begun = cut
             continue
-        if len(line) > 2 * ROW_CHARS:
+        if begun > start:
+            yield _Piece(line[start:begun], head=_head(start))
+        start = begun
+        if own is not None:
+            if own[1]:
+                yield _Piece(line[begun:cut], True, _head(begun))
+            else:
+                head = _head(begun)
+                yield from (_Piece(part, head=head) for part in _cut_run(line[begun:cut], quoted))
+            start = cut
+        elif size > TOGETHER_CHARS:
+            head = _head(begun)
+            yield from (_Piece(part, head=head) for part in _cut_run(line[begun:cut], quoted))
+            start = cut
+        elif size > ROW_CHARS:
+            yield _Piece(line[begun:cut], head=_head(begun))
+            start = cut
+        begun = cut
+    if start < len(line):
+        yield _Piece(line[start:], head=_head(start))
+
+
+def _blocks(lines: Sequence[str]) -> dict[int, int]:
+    """The blocks of ``lines`` up to :data:`BLOCK_CHARS` long, the outermost ones, by their
+    first line and their last: a condition with what it sets, in every branch of it, and a
+    record with its fields; an option alone on its line with the line that says what it does."""
+    before = [0]
+    for line in lines:
+        before.append(before[-1] + len(line) + 1)
+    found: dict[int, int] = {}
+    closed: dict[int, int] = {}
+    opened: list[int] = []
+    for at, line in enumerate(lines):
+        if _OPTION_ALONE_RE.match(line) and at + 1 < len(lines):
+            if not lines[at + 1].startswith(("-", "/")):
+                found[at] = at + 1
+        plain = _VALUE_RE.sub("", line) if '"' in line else line
+        for mark in re.findall(r"[\[{(\])}]", plain):
+            if mark in "[{(":
+                start = at
+                if closed.get(at) is not None:
+                    start = closed[at]
+                elif at and (plain == mark or _BARE_OPENER_RE.match(plain)):
+                    start = closed.get(at - 1, at - 1 if plain == mark else at)
+                opened.append(start)
+            elif opened:
+                start = opened.pop()
+                if before[at + 1] - before[start] <= BLOCK_CHARS:
+                    closed[at] = start
+                    if start < at:
+                        found[start] = at
+                else:
+                    closed.pop(at, None)
+    return found
+
+
+def _named_openers(lines: Sequence[str]) -> list[str]:
+    """What each line's list is a list of: the name the innermost open bracket stands behind."""
+    out: list[str] = []
+    opened: list[str] = []
+    for line in lines:
+        out.append(next((name for name in reversed(opened[-3:]) if name), ""))
+        if line[-1:] in "[{":
+            name = line[:-1].strip()
+            named = name.startswith('"') and name.endswith(":") and len(name) <= ROW_CHARS
+            opened.append(name.removesuffix(":") if named else "")
+        elif line[:1] in ("]", "}") and opened:
+            opened.pop()
+    return out
+
+
+def rows_of(text: str, quoted: _Quoted) -> Iterator[_Piece]:
+    """The rows of ``text``: its lines, short ones joined and those of a short block too, a long
+    one parted where its parts end. An answer that is one running text is one row."""
+    if "\n" in text and _body_is_text(text):
+        yield _Piece(text.strip("\n"), True)
+        return
+    lines = [line for raw in text.split("\n") if (line := raw.strip())]
+    blocks = _blocks(lines) if len(lines) > 1 else {}
+    named = _named_openers(lines) if len(lines) > 1 else [""]
+    held, head, at = "", "", 0
+    while at < len(lines):
+        line = lines[at]
+        last = blocks.get(at, at)
+        if last == at and len(line) > 2 * ROW_CHARS:
             if held:
-                yield held
+                yield _Piece(held, head=head)
                 held = ""
-            part = ""
-            for piece in _BREAKS_RE.split(line):
-                if len(piece) > 2 * ROW_CHARS:
-                    if part:
-                        yield part
-                        part = ""
-                    *cut, piece = _cut_run(piece, quoted)
-                    yield from cut
-                if part and len(part) + len(piece) > ROW_CHARS:
-                    yield part
-                    part = ""
-                part += piece
-            if part:
-                yield part
+            yield from (
+                piece if piece.head else _Piece(piece.text, piece.whole, named[at])
+                for piece in _long_line(line, quoted)
+            )
+            at += 1
             continue
-        if held and len(held) + len(line) > ROW_CHARS:
-            yield held
+        part = "\n".join(lines[at : last + 1])
+        if held and len(held) + len(part) > ROW_CHARS:
+            yield _Piece(held, head=head)
             held = ""
-        held += line + "\n"
+        if not held:
+            head = named[at]
+        held += part + "\n"
+        at = last + 1
     if held:
-        yield held
+        yield _Piece(held, head=head)
 
 
 class _Cover:
@@ -416,6 +724,7 @@ class _Cover:
     ) -> None:
         self.told, self.sizes, self.weight = told, sizes, weight
         self.lead, self.again = lead, again
+        self.gone: set[int] = set()
         self.shown = {value for held in told for value in held if value in shown}
         self.units: dict[str, list[int]] = defaultdict(list)
         self.worth = [(more or {}).get(at, 0.0) for at in range(len(told))]
@@ -442,7 +751,7 @@ class _Cover:
 
     def taken(self, room: int, *, least: int = 0) -> tuple[list[int], int]:
         """The units taken, in the order they were, and the room they leave."""
-        queue = [(-self._gain(at), at) for at in range(len(self.told))]
+        queue = [(-self._gain(at), at) for at in range(len(self.told)) if at not in self.gone]
         heapq.heapify(queue)
         out = []
         while queue and room > least:
@@ -457,6 +766,7 @@ class _Cover:
                 continue
             room -= self.sizes[at]
             out.append(at)
+            self.gone.add(at)
             self.show(self.told[at])
         return out, room
 
@@ -890,45 +1200,115 @@ class _Row:
     # Whether the row begins, and ends, inside a quoted value of its line.
     begins_quoted: bool = False
     ends_quoted: bool = False
+    # Whether it is a running text, and what the list it stands in is a list of.
+    whole: bool = False
+    head: str = ""
 
     @property
     def more(self) -> float:
         """What it counts beside its values: the first row of a unit, and where a run begins."""
-        begins = RUN_BEGINS if _RUN_BEGINS_RE.search(self.text) else 0.0
+        begins = RUN_BEGINS if not self.whole and _RUN_BEGINS_RE.search(self.text) else 0.0
         return begins if self.place else FIRST_ROW + begins
+
+    @property
+    def key(self) -> tuple[str, int]:
+        return self.kind, self.unit
+
+
+@dataclass(frozen=True)
+class _TextLeft:
+    """A running text of a unit: where it stands, how long it is, what it begins with, how many
+    of the section's claims speak of it, and the row that holds it where one can."""
+
+    unit: tuple[str, int]
+    place: int
+    chars: int
+    begins: str
+    same: int
+    claims: int
+    row: _Row | None
+    told: frozenset[str]
+
+    def named(self, entry: str, reads: bool, elsewhere: bool) -> str:
+        """What its place says where it is not shown."""
+        said = f'a text of {self.chars:,} characters that begins "{self.begins}"'
+        if elsewhere:
+            return f"[{said} stands whole elsewhere in this request]"
+        where = f", in {entry}" if entry else ""
+        call = f': read_evidence {{"evidence_id": "{entry}"}}' if entry and reads else ""
+        return f"[not shown, {said}{where}{call}]"
+
+
+def _text_begins(text: str) -> str:
+    """The first words of a running text, as a quoted value can hold them."""
+    plain = " ".join(_SPACES_RE.sub(" ", text[: 4 * TEXT_BEGINS_CHARS].lstrip('"')).split())
+    return re.sub(r'[\\"]+', " ", str(opening(plain, TEXT_BEGINS_CHARS))).strip()
 
 
 class _Pool:
     """The rows of the units not shown whole, the best of them held (:data:`POOL_ROOMS`)."""
 
-    def __init__(self, room: int, quoted: _Quoted, weight: Callable[[str], float]) -> None:
+    def __init__(
+        self,
+        room: int,
+        quoted: _Quoted,
+        weight: Callable[[str], float],
+        spoken: Callable[[Collection[str]], int] = lambda told: 0,
+    ) -> None:
         self.room, self.quoted, self.weight = max(0, room) * POOL_ROOMS, quoted, weight
+        self.spoken, self.most = spoken, max(0, room)
         self.count: Counter[tuple[str, int]] = Counter()
+        self.first: dict[tuple[str, int], _Row] = {}
+        self.marks: dict[tuple[str, int], str] = {}
+        self.texts: list[_TextLeft] = []
+        # The running texts of what is shown whole beside the pool.
+        self.stand: Counter[int] = Counter()
         self.held: list[tuple[float, int, _Row, frozenset[str]]] = []
         self.chars = 0
         self.seen = 0
 
-    def add(self, kind: str, unit: int, text: str) -> None:
+    def stands(self, text: str) -> None:
+        """Take note of the running texts of ``text``, which is shown whole."""
+        if len(text) >= TEXT_CHARS:
+            self.stand.update(
+                hash(_letters(piece.text)[0]) for piece in rows_of(text, self.quoted) if piece.whole
+            )
+
+    def _told(self, text: str) -> frozenset[str]:
+        told = _told(text)
+        told.update(f"p:{quoted}" for quoted, _a, _b in self.quoted.within(text))
+        return frozenset(told)
+
+    def add(self, kind: str, unit: int, text: str, mark: str = "") -> None:
         inside = False
-        for place, row in enumerate(rows_of(text, self.quoted)):
-            begins = inside
+        self.marks[kind, unit] = mark
+        for place, piece in enumerate(rows_of(text, self.quoted)):
+            row, begins = piece.text, inside
             if kind != "answer":
                 inside ^= len(_QUOTE_RE.findall(row)) % 2 == 1
             self.count[kind, unit] += 1
-            told = _told(row)
-            told.update(f"p:{quoted}" for quoted, _a, _b in self.quoted.within(row))
-            unit_row = _Row(kind, unit, place, row, begins, inside)
+            told = self._told(row)
+            unit_row = _Row(kind, unit, place, row, begins, inside, piece.whole, piece.head)
+            if not place and not piece.whole:
+                self.first[kind, unit] = unit_row
+            if piece.whole and len(self.texts) < TEXTS_WEIGHED:
+                self.texts.append(
+                    _TextLeft(
+                        (kind, unit),
+                        place,
+                        len(row),
+                        _text_begins(row),
+                        hash(_letters(row)[0]),
+                        self.spoken(told),
+                        unit_row if len(row) <= self.most else None,
+                        told,
+                    )
+                )
+            if len(row) > self.most:
+                continue
             worth = sum(self.weight(value) for value in told) + unit_row.more
             self.seen += 1
-            heapq.heappush(
-                self.held,
-                (
-                    worth / (len(row) + 40),
-                    -self.seen,
-                    unit_row,
-                    frozenset(told),
-                ),
-            )
+            heapq.heappush(self.held, (worth / (len(row) + 40), -self.seen, unit_row, told))
             self.chars += len(row)
             while self.chars > self.room and self.held:
                 self.chars -= len(heapq.heappop(self.held)[2].text)
@@ -936,11 +1316,25 @@ class _Pool:
     def size(self, row: _Row) -> int:
         """What a row takes where it is shown: a break, and the mark of what may be left out."""
         quotes = row.begins_quoted + row.ends_quoted
-        return len(row.text) + (1 if self.count[row.kind, row.unit] == 1 else 6 + quotes)
+        if self.count[row.key] == 1:
+            return len(row.text) + 1
+        mark = self.marks[row.key]
+        return len(row.text) + 6 + quotes + (len(mark) + 3 if mark else 0)
 
-    def taken(self, room: int, shown: set[str]) -> dict[tuple[str, int], dict[int, _Row]]:
+    def taken(
+        self,
+        room: int,
+        shown: set[str],
+        own: Sequence[_Row],
+        named: Callable[[_TextLeft, bool], str],
+    ) -> _Shown:
+        """The rows ``room`` holds, the running texts of ``own`` before any other."""
         held = sorted(self.held, key=lambda row: -row[1])
         rows = [row for _worth, _seen, row, _told_ in held]
+        out = _Shown(self, named, room)
+        for row in own:
+            out.add(row, own=True)
+            shown |= self._told(row.text)
         cover = _Cover(
             [told for _worth, _seen, _row, told in held],
             [self.size(row) for row in rows],
@@ -950,38 +1344,149 @@ class _Pool:
             more={at: row.more for at, row in enumerate(rows)},
             shown=shown,
         )
-        out: dict[tuple[str, int], dict[int, _Row]] = defaultdict(dict)
-        for at in cover.taken(room, least=200)[0]:
-            row = rows[at]
-            out[row.kind, row.unit][row.place] = row
+        forced = {(row.key, row.place) for row in own}
+        cover.gone = {at for at, row in enumerate(rows) if (row.key, row.place) in forced}
+        # What a list is a list of, the first row of a unit and the names of the texts left out
+        # are counted once the rows are known; the room they leave is filled again.
+        for _ in range(3):
+            left = room - out.length()
+            if left <= 200:
+                break
+            took = cover.taken(left, least=200)[0]
+            if not took:
+                break
+            for at in took:
+                out.add(rows[at])
+            out.fit(room)
         shown |= cover.shown
         return out
 
 
-def _joined(rows: Mapping[int, _Row], of: int, *, on_one_line: bool = False) -> str:
+class _Shown:
+    """The rows taken of each unit, and what they take where they stand."""
+
+    def __init__(self, pool: _Pool, named: Callable[[_TextLeft, bool], str], room: int) -> None:
+        self.pool, self.named = pool, named
+        self.rows: dict[tuple[str, int], dict[int, _Row]] = defaultdict(dict)
+        self.order: list[_Row] = []
+        self.sizes: dict[tuple[str, int], int] = {}
+        self.texts: dict[tuple[str, int], dict[int, _TextLeft]] = defaultdict(dict)
+        for text in pool.texts:
+            self.texts[text.unit][text.place] = text
+        # The places that say what is left out there: those the claims speak of most.
+        most = min(TEXTS_NAMED, max(1, int(room * TEXTS_NAMED_SHARE / (3 * TEXT_BEGINS_CHARS))))
+        ranked = sorted(pool.texts, key=lambda text: (-text.claims, -text.chars))
+        self.says = {(text.unit, text.place) for text in ranked[:most]}
+        self.whole = Counter(pool.stand)
+
+    def add(self, row: _Row, *, own: bool = False) -> None:
+        unit = self.rows[row.key]
+        unit[row.place] = row
+        if not own:
+            self.order.append(row)
+        if text := self.texts.get(row.key, {}).get(row.place):
+            self.whole[text.same] += 1
+        # A row of the pack or of a long fact stands behind the words that name its line.
+        first = self.pool.first.get(row.key)
+        if row.kind != "answer" and first is not None:
+            unit.setdefault(0, first)
+        self.sizes.pop(row.key, None)
+
+    def _drop(self, row: _Row) -> None:
+        unit = self.rows[row.key]
+        if unit.pop(row.place, None) is None:
+            return
+        if text := self.texts.get(row.key, {}).get(row.place):
+            self.whole[text.same] -= 1
+        if set(unit) == {0} and row.kind != "answer":
+            unit.clear()
+        if not unit:
+            del self.rows[row.key]
+        self.sizes.pop(row.key, None)
+
+    def fit(self, room: int) -> None:
+        """Without the rows taken last, as far as what is shown passes ``room``."""
+        while self.order and (over := self.length() - room) > 0:
+            while self.order and over > 0:
+                row = self.order.pop()
+                self._drop(row)
+                over -= len(row.text)
+
+    def length(self) -> int:
+        for key, rows in self.rows.items():
+            if key not in self.sizes:
+                self.sizes[key] = len(self.written(key, rows)) + 1
+        return sum(size for key, size in self.sizes.items() if key in self.rows)
+
+    def written(self, key: tuple[str, int], rows: Mapping[int, _Row]) -> str:
+        """The rows shown of a unit, in their order, what is left out between two of them said."""
+        named = {
+            place: self.named(text, self.whole[text.same] > 0)
+            for place, text in self.texts.get(key, {}).items()
+            if place not in rows and (key, place) in self.says
+        }
+        return _joined(
+            rows, self.pool.count[key], named, self.pool.marks[key], on_one_line=key[0] != "answer"
+        )
+
+
+def _joined(
+    rows: Mapping[int, _Row],
+    of: int,
+    named: Mapping[int, str] | None = None,
+    mark: str = "",
+    *,
+    on_one_line: bool = False,
+) -> str:
     """The rows shown, in their order, the mark where text is left out between two of them.
 
+    ``named`` are the lines that stand in place of a running text left out, by its place. After
+    a gap the ``mark`` of the detonation the unit was recorded in is said again, and what the
+    list the next row stands in is a list of, where the row before was of another.
     ``on_one_line`` a value cut by the mark is closed before it and opened again after it: what
     stands between two quotes stays a quoted value.
     """
-    said, last = [], -1
+    said: list[str] = []
+    last, head = -1, ""
+    named = named or {}
+    between = " " if on_one_line else "\n"
+
+    def _gap(start: int, end: int) -> None:
+        """What stands for the rows from ``start`` up to ``end``."""
+        if on_one_line and last >= 0 and rows[last].ends_quoted:
+            said.append('"')
+        at = start
+        for place in sorted(place for place in named if start <= place < end):
+            if place > at:
+                said.append(LEFT_OUT + between)
+            said.append(named[place] + between)
+            at = place + 1
+        if at < end:
+            said.append(LEFT_OUT + between)
+
     for place in sorted(rows):
         row = rows[place]
         if place != last + 1:
-            if on_one_line and last >= 0 and rows[last].ends_quoted:
-                said.append('"')
-            said.append(LEFT_OUT + (" " if on_one_line else "\n"))
+            _gap(last + 1, place)
+            before = rows[last].text if last >= 0 else ""
+            of_list = "" if row.head == head or row.head in before else row.head
+            detonation = _DETONATION_RE.search(row.head)
+            of_mark = "d" + next(filter(None, detonation.groups())) if detonation else mark
+            if of_mark and not _DETONATION_RE.match(row.text.lstrip(' "')):
+                said.append(f"({of_mark}{f', {of_list}' if of_list else ''}) ")
+            elif of_list:
+                said.append(f"({of_list}) ")
             if on_one_line and row.begins_quoted:
                 said.append('"')
+        head = row.head
         if on_one_line:
-            said.append(row.text.replace("\n", " "))
+            text = row.text.replace("\n", " ")
+            said.append(text.lstrip() if said and said[-1].endswith(" ") else text)
         else:
             said.append(row.text if row.text.endswith("\n") else row.text + "\n")
         last = place
     if last != of - 1:
-        if on_one_line and last >= 0 and rows[last].ends_quoted:
-            said.append('"')
-        said.append(LEFT_OUT)
+        _gap(last + 1, of)
     return "".join(said).rstrip()
 
 
@@ -1019,7 +1524,7 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
     out = Selection()
     room = max(0, int(room))
     claims, answers = material.claims, material.answers
-    pack = [line for line in material.pack.split("\n") if line.strip()]
+    pack = [line for line in material.marked_pack.split("\n") if line.strip()]
     long_facts = set(material.long_facts)
     stated = values(material.standing)
     for at, fact in enumerate(material.facts):
@@ -1028,7 +1533,7 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
     elsewhere = sum(len(row.line) + 1 for row in material.elsewhere) if listing else 0
     kept_elsewhere = min(elsewhere, int(room * ELSEWHERE_SHARE))
     rest = (
-        len(material.pack)
+        len(material.marked_pack)
         + sum(len(material.facts[at]) + 1 for at in long_facts)
         + sum(len(a.head) + len(a.body) + len(a.tail) + frame + 3 for a in answers)
     )
@@ -1048,7 +1553,7 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
     kept_elsewhere = min(elsewhere, int(max(0, left) * ELSEWHERE_SHARE * 1.6))
     if rest <= left - kept_elsewhere:
         out.answers = [None] * len(answers)
-        out.pack = material.pack
+        out.pack = material.marked_pack
         left -= rest
     else:
         left = kept_elsewhere + _pooled(
@@ -1083,6 +1588,22 @@ def _pooled(
     for line in (*out.claims, *out.openings):
         shown |= _told(line)
     quoted = _Quoted([*claims, *asked])
+    # Which of the section's claims state what, for the running texts they speak of.
+    stating: dict[str, list[int]] = defaultdict(list)
+    for number, claim in enumerate((*claims, *asked)):
+        for value in _told(claim.line) | {
+            f"p:{_letters(a or b)[0]}" for a, b in _QUOTED_RE.findall(claim.words)
+        }:
+            if len(stating[value]) < CLAIMS_COUNTED:
+                stating[value].append(number)
+
+    def _spoken(told: Collection[str]) -> int:
+        """How many claims quote a text that tells ``told``, or state several values of it."""
+        by: Counter[int] = Counter()
+        for value in told:
+            for number in stating.get(value, ()):
+                by[number] += VALUES_OF_A_TEXT if value.startswith("p:") else 1
+        return sum(count >= VALUES_OF_A_TEXT for count in by.values())
 
     def _weight(value: str) -> float:
         if value.startswith("p:"):
@@ -1140,18 +1661,55 @@ def _pooled(
             budget -= cost
             left -= cost
             shown |= _told(answers[at].body)
-    pool = _Pool(left, quoted, _weight)
+    pool = _Pool(left, quoted, _weight, _spoken)
+    of_entry: list[str] = []
+    entry = ""
+    for line in pack:
+        if found := ENTRY_ID_RE.search(line[:24]):
+            entry = found.group(0)
+        of_entry.append(entry)
     for at, line in enumerate(pack):
-        if at not in standing:
-            pool.add("pack", at, line)
+        if at in standing:
+            pool.stands(line)
+        else:
+            pool.add("pack", at, line, material.detonations.get(of_entry[at], ""))
     for at in headed:
-        if at not in whole:
-            pool.add("answer", at, answers[at].body)
+        if at in whole:
+            pool.stands(answers[at].body)
+        else:
+            pool.add("answer", at, answers[at].body, _origin(material, answers[at].head))
     for at in sorted(long_facts):
         pool.add("fact", at, material.facts[at])
         left -= 120
-    taken = pool.taken(left, shown)
-    used = sum(pool.size(row) for rows in taken.values() for row in rows.values())
+
+    def _named(text: _TextLeft, elsewhere: bool = False) -> str:
+        kind, at = text.unit
+        found = ENTRY_ID_RE.search(answers[at].head) if kind == "answer" else None
+        entry = of_entry[at] if kind == "pack" else found.group(0) if found else ""
+        return text.named(entry, material.reads, elsewhere)
+
+    # The running texts the section's claims speak of go in first and whole, the one most of
+    # them speak of before the others.
+    mine: dict[int, _TextLeft] = {}
+    spoken = [
+        text for text in pool.texts if text.claims >= min(OWN_CLAIMS, len(claims) + len(asked)) > 0
+    ]
+    for text in sorted(spoken, key=lambda text: (-text.claims, text.chars)):
+        mine.setdefault(text.same, text)
+    budget = max(left * OWN_TEXTS_SHARE, min(OWN_TEXTS_CHARS, left * OWN_TEXTS_MOST))
+    own: list[_Row] = []
+    for text in mine.values():
+        if text.row is not None and text.chars + 40 <= budget:
+            budget -= text.chars + 40
+            own.append(text.row)
+    given = pool.taken(left, shown, own, _named)
+    taken = given.rows
+    used = given.length()
+    out.own_left = [
+        _named(text)[1:-1].removeprefix("not shown, ")
+        for text in mine.values()
+        if not given.whole[text.same]
+    ]
     for at in range(len(answers)):
         if at in out.hidden:
             out.answers.append(("", ""))
@@ -1168,7 +1726,7 @@ def _pooled(
             used += 0 if at in whole else max(0, blanks) + frame
         elif rows:
             some = f"({len(rows):,} of {of:,} rows)" if len(rows) < of else ""
-            out.answers.append((_joined(rows, of), some))
+            out.answers.append((given.written(("answer", at), rows), some))
             used += frame
         else:
             out.answers.append(("", f"(not shown, {len(answers[at].body):,} characters)"))
@@ -1178,7 +1736,7 @@ def _pooled(
         if at in standing or len(rows) == pool.count["pack", at]:
             lines.append(line)
         elif rows:
-            lines.append(_joined(rows, pool.count["pack", at], on_one_line=True))
+            lines.append(given.written(("pack", at), rows))
         else:
             left_out.append(at)
     if left_out:
@@ -1189,11 +1747,17 @@ def _pooled(
         name = material.facts[at][:80].partition(":")[0]
         if len(rows) == of:
             continue
-        said = _joined(rows, of, on_one_line=True) if rows else ""
+        said = given.written(("fact", at), rows) if rows else ""
         if 0 not in rows:
             said = f"{name}: {said}"
         out.facts[at] = f"{said} ({len(rows):,} of {of:,} rows)"
     return max(0, left - used)
+
+
+def _origin(material: Material, head: str) -> str:
+    """The detonation the entry an answer's heading names was recorded in."""
+    found = ENTRY_ID_RE.search(head)
+    return material.detonations.get(found.group(0), "") if found else ""
 
 
 def _others(material: Material, left: int, out: Selection) -> None:
