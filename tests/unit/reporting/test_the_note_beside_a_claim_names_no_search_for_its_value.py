@@ -78,6 +78,9 @@ def test_a_lookup_of_the_value_that_says_something_of_it_holds_it() -> None:
         ("KeyName", "lib.dll!KeyName", "name"),
         ("KeyName", "*KeyName*", "pattern"),
         ("KeyName", "strings a | grep KeyName", "command"),
+        ("KeyName", "test -f b||grep KeyName a", "command"),
+        ("KeyName", "strings a.exe| grep KeyName", "command"),
+        ("KeyName", "| KeyName | 4 |", "row"),
     ],
 )
 def test_a_lookup_that_says_something_of_what_the_value_stands_in_holds_it(
@@ -86,6 +89,24 @@ def test_a_lookup_that_says_something_of_what_the_value_stands_in_holds_it(
     said = _entry("ev_0001", {field: asked, "seen": 4, "offsets": [4096]}, **{field: asked})
     assert "ev_0001" in _note(said, claim=f'It names "{value}".')
     assert _asks(said, f"`{value}` is not in the ledger.")
+
+
+def test_an_item_asked_about_before_the_run_s_items_are_set_is_read_again() -> None:
+    from types import SimpleNamespace
+
+    from malspark.pipeline.nodes import with_item_texts
+
+    before = EntryTexts.from_ledger([_entry("ev_0001", {"rows": []})])
+    assert not answer_holds(before, "ev_0001", "KeyName")
+    after = with_item_texts(before, SimpleNamespace())
+    assert before._answered and not after._answered
+
+
+def test_an_id_in_capitals_is_the_same_entry() -> None:
+    held = EntryTexts.from_ledger(
+        [_entry("ev_0001", {"name": "KeyName", "seen": 4}, name="KeyName")]
+    )
+    assert answer_holds(held, "EV_0001", "KeyName")
 
 
 def test_a_repeat_holds_what_the_entry_it_repeats_holds() -> None:

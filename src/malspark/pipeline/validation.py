@@ -12885,9 +12885,9 @@ def answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
     it found is no find of the word it does not write. The call is that of the
     entry whose answer a repeat holds. Read once for each entry and value.
     """
-    key = (entry_id, value)
+    key = (str(entry_id).strip().lower(), value)
     if key not in entries._answered:
-        entries._answered[key] = _reads_as_an_answer(entries, entry_id, value)
+        entries._answered[key] = _reads_as_an_answer(entries, *key)
     return entries._answered[key]
 
 
@@ -12918,9 +12918,9 @@ def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
     )
 
 
-# A search for this or that: a ``|`` with something written against it. One between white space
-# hands a command's output on.
-_ALTERNATION_RE = re.compile(r"(?<![\s|])\||\|(?![\s|])")
+# A search for this or that: one ``|`` with something written against it on both sides. One beside
+# white space hands a command's output on or parts a table's cells, and two are a condition.
+_ALTERNATION_RE = re.compile(r"(?<=[^\s|])\|(?=[^\s|])")
 
 
 def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) -> str:

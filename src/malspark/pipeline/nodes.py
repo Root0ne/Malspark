@@ -3544,7 +3544,7 @@ def with_item_texts(entries: Any, items: Any) -> Any:
     """``entries`` (``EntryTexts``) reading a cited sandbox item through ``items``' texts."""
     if entries is None or items is None:
         return entries
-    return dataclasses.replace(entries, items=items)
+    return dataclasses.replace(entries, items=items, _answered={})
 
 
 def sandbox_item_citations(state: AnalysisState, container: Any) -> Any:
