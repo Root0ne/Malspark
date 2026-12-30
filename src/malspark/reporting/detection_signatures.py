@@ -3269,7 +3269,9 @@ def _observed_named(observed: list[str]) -> str:
     """The clause a Sigma draft's description names its later-detonation values in, or ``""``."""
     if not observed:
         return ""
-    return ". Selected values read from a later detonation alone: " + "; ".join(observed)
+    return ". Selected values read from a later detonation and not from the first: " + "; ".join(
+        observed
+    )
 
 
 def _files_named(left_out: list[tuple[str, str]]) -> str:
@@ -3292,7 +3294,7 @@ def _without_event_named(kept: list[tuple[str, Basis]], a_run_is_recorded: bool)
         return ""
     out = ""
     if not a_run_is_recorded:
-        out = f". {NO_RUN[0].upper()}{NO_RUN[1:]}, so no event of a selected value was"
+        out = f". {NO_RUN[0].upper()}{NO_RUN[1:]}, so none of a selected value"
     for basis, words in WITHOUT_EVENT.items():
         named = [_one_line(value) for value, rests in kept if rests == basis]
         if named and (a_run_is_recorded or basis != "text"):

@@ -86,7 +86,8 @@ _ACCOUNT_RE = re.compile(
     r"(?<![\w\\/.:%$*?-])([A-Z0-9][A-Z0-9_-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])"
 )
 _NAMED_ACCOUNT_RE = re.compile(
-    r"(?<![\w\\-])(?:user|username|account|login|logon)(?:[ \t]*[:=][ \t]*|[ \t]+)[\"']?"
+    r"(?:(?<![\w\\-])(?:user|username|account|login|logon)(?:[ \t]*[:=][ \t]*|[ \t]+)"
+    r"|(?<!\S)(?:--?|/)[A-Za-z]{1,24}:)[\"']?"
     r"([A-Za-z0-9][\w-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])",
     re.IGNORECASE,
 )

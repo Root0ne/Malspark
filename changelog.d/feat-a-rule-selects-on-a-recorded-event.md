@@ -3,9 +3,9 @@
 - **Sigma and Suricata drafts say what was read of each value from a run.** A value
   read from its records only in another act (a key opened, a file renamed) or only of a
   process outside the sample's tree is left out, with the reason. Any other
-  stays and is marked "with no event read from a run" in the rule and the report,
-  or as named in a record of a sandbox or another tool where one holds its name;
-  where no run was read the draft says so. A name or an address
+  stays and is marked "with no matching sandbox event read" in the rule and the report,
+  or as standing in the output of a sandbox or another tool where one holds its name;
+  where no sandbox event was read at all the draft says so. A name or an address
   that the file's own code is cited for stays also where only another process asked
   for it, and is marked as that.
 

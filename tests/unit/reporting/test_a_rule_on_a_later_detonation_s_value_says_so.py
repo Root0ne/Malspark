@@ -88,8 +88,8 @@ class TestOneDetonation:
     # says so.
     PINNED = {
         "yara": "6a9871561fc1a492699bff72348cf19fe82bd845e3023b9b27371dbf8e829b16",
-        "sigma": "96099fb419c1e9d3d49d9383249c2cc2964d716d11f00f53881debf8f9f9f509",
-        "suricata": "5ab140a9f62847207483d813269e313a77135b9ca977c627e03c98507de8846a",
+        "sigma": "a52fbe6787b44d48b4d54b29cde5e2301469f65ac6287f058af930d0006fb249",
+        "suricata": "e391ea433a6a505a8b93828c53a9b457ade7e39e2f50bf88a5dd20d7ff9b01d1",
     }
 
     def test_every_draft_is_the_one_drafted_before(self) -> None:

@@ -3,7 +3,7 @@
 One test for every kind of rule: an event of the sample's own processes selects a
 value; another act on it, or another process's, leaves it out with the reason; a
 value only a text or read code holds stays and is marked as one no event was read of;
-where no run was read the draft says that. A registry value is matched by its end
+where no sandbox event was read the draft says that. A registry value is matched by its end
 and a key with its closing separator, a name only an anonymity network resolves by
 its look-up, and two samples of one family give rule names that load together.
 
@@ -167,6 +167,14 @@ class TestARegistryValue:
         (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "sigma"]
         assert KEY_ONLY_LOOKED_AT in why
 
+    def test_one_another_process_set_and_the_sample_opened_says_whose_acts_it_tells(self) -> None:
+        value = f"{RUN_KEY}\\ExampleVal7731"
+        acts = (_acted(value, "set", by="40"), _acted(value, "opened"))
+        report = _report(_row("registry_value", value), acts=acts)
+        assert _drafts(report, "sigma") == []
+        (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "sigma"]
+        assert KEY_ONLY_LOOKED_AT in why and "acts of other processes aside" in why
+
     def test_one_looked_at_and_set_is_selected(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         report = _report(_row("registry_value", value), acts=(_acted(value, "opened", "set"),))
@@ -256,7 +264,7 @@ class TestARegistryValue:
     def test_without_a_run_the_draft_says_there_was_none(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, rule = _sigma(_report(_row("registry_value", value), ran=False))
-        assert "No run was read" in body["description"]
+        assert "No sandbox event was read, so none of a selected value" in body["description"]
         assert NO_EVENT_READ not in body["description"] and rule.no_event_read == NO_RUN
 
     def test_a_value_is_matched_by_its_end_and_a_key_with_its_separator(self) -> None:
@@ -633,7 +641,7 @@ class TestTraffic:
     def test_a_name_only_the_file_holds_is_marked(self) -> None:
         report = _report(_row("domain", "c2.example7731.net"))
         body = self._body(report)
-        assert "# With no event read from a run.\nalert dns" in body
+        assert "# With no matching sandbox event read.\nalert dns" in body
 
     def test_a_name_only_another_process_asked_for_is_left_out(self) -> None:
         other = NetworkDomain(
@@ -686,7 +694,7 @@ class TestTraffic:
             _row("domain", "c2.example7731.net"), _row("domain", "d2.example7731.net"), ran=False
         )
         body = self._body(report)
-        assert body.count("# No run was read.") == 1
+        assert body.count("# No sandbox event was read.") == 1
         assert NO_EVENT_READ[1:] not in body
 
     @pytest.mark.parametrize("scheme", ["http", "https"])

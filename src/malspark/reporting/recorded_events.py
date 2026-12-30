@@ -15,7 +15,7 @@ test for every kind of rule (:meth:`RunEvents.standing`):
   such event read there, is kept and said to be so (:class:`RunRecords`), as is
   a key they name only as what a path lies under;
 * any other value an entry or a source is named for is kept and said to be one
-  no event was read of; where no run was read the draft says that;
+  no event was read of; where no sandbox event was read at all the draft says that;
 * a value with neither is left out, with the reason.
 
 Each of these words says what was read here, never what the run did not do: a
@@ -62,17 +62,19 @@ _SAID_ACTS: tuple[tuple[RegistryAct, frozenset[str]], ...] = (
 
 # Why an element is in no rule, as a draft counts it. These and the words below say what was
 # read, which holds whatever a record in an unknown form states besides.
-KEY_ONLY_LOOKED_AT = "read from the run's records only as opened or read by the sample"
+KEY_ONLY_LOOKED_AT = (
+    "read from the run's records only as opened or read, acts of other processes aside"
+)
 ANOTHER_PROCESS_S = (
     "read from the run's records only of a process outside the sample's process tree"
 )
-NOTHING_HOLDS_IT = "named with no entry and no source"
+NOTHING_HOLDS_IT = "stated without an evidence entry or a source"
 # What a draft says beside an element it keeps without an event of a run. Short: a Suricata
 # draft writes one above each rule, inside its size.
-NO_EVENT_READ = "with no event read from a run"
-NAMED_ONLY = "named in or cited from a record, no such event read"
+NO_EVENT_READ = "with no matching sandbox event read"
+NAMED_ONLY = "in or cited from tool output, no matching event read"
 ANOTHER_S_TRAFFIC = "read only as another process's, and cited from the file's own code"
-NO_RUN = "no run was read"
+NO_RUN = "no sandbox event was read"
 
 Basis = Literal["event", "named", "text", "another"]
 WITHOUT_EVENT: dict[Basis, str] = {

@@ -261,6 +261,10 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "C:\\x.exe --as FERNHOLLOW\\admin",
             "D:\\Tools User: fernhollow\\kim",
             "runas /user:FERNHOLLOW\\kim cmd",
+            "runas /u:FERNHOLLOW\\kim cmd",
+            "net use \\\\srv\\IPC$ /u:FERNHOLLOW\\kim",
+            "greywren.exe -user:FERNHOLLOW\\kim",
+            "schtasks /create /tn a /ru:FERNHOLLOW\\kim",
         ],
     )
     def test_an_account_or_a_user_s_folder(self, text: str) -> None:

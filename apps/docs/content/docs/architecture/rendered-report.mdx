@@ -1221,7 +1221,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   credential behind its English name or a short form of it (`password`, `pwd`),
   its switch or an account (`NAME:secret`), or with a key's shape, base64 of 32
   bytes among them; an account behind a domain in capitals (`DOMAIN\name`), or in
-  any letters behind a word such as `user`, and the folder of a user; and, from the
+  any letters behind a word such as `user` or a switch with a colon (`/u:`), and the
+  folder of a user; and, from the
   record, an argument the run was started with, the name of a user, a host, a victim
   or a signer, and a text of an extracted note. **What still passes** is what no form
   marks and no record names, among others: a victim's or a person's name inside a
@@ -1294,10 +1295,10 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   traffic to it was read (the system's resolver often asks for the sample), and the rule
   and the Precision line say so. Any other value stays with a mark that says what
   was read, never what the run did not do, since a record in a form nobody knows
-  may hold the event: "with no event read from a run"; "named in or cited from a record,
-  no such event read" where a sandbox's answer
+  may hold the event: "with no matching sandbox event read"; "in or cited from tool
+  output, no matching event read" where a sandbox's answer
   or whole report holds the name whole, or the answer of a tool that nothing says
-  read the file alone; and "no run was read" where that is so. The blocks of a
+  read the file alone; and "no sandbox event was read" where that is so. The blocks of a
   report on the file, the job and the platform itself are not asked
   (`sandbox_document.is_a_run_block`). What a sandbox's
   words say was done with a registry path is read from the signature's indicator
