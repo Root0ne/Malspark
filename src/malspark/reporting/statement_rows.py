@@ -1276,6 +1276,18 @@ class RunRows:
             read.first,
         )
 
+    def named_row(self, key: str, text: str, number: int) -> FoundRow | None:
+        """``text`` of an entry as one more row beside a statement, under a ``number`` of its own
+        (below those of :class:`Together`), ``None`` for an entry with no rows here."""
+        if (held := self._key(key)) is None:
+            return None
+        read = self._read[held]
+        failed = held in self.entries.failed
+        size = read.last - read.first
+        return FoundRow(
+            held, _quoted(text), self._detonation(held), failed, number, size, read.first
+        )
+
     def _detonation(self, key: str) -> str:
         return detonation_read(self.entries.entries.get(key), self._later)
 
