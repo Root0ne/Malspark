@@ -169,7 +169,7 @@ _HOLDS_RE = re.compile(
 )
 _HELD_RE = re.compile("\x00(\\d+)\x00")
 # A quoted value from its first quote to its last, on one line.
-_VALUE_SPAN = r'(?<![^\s(\[{:,=<>|])"(?:[^"\\\n]|\\.)*+"(?=[\s,;:)\]}@<|.]|\Z)'
+_VALUE_SPAN = r'(?<![^\s(\[{:,=<>|])"(?:[^"\\\n]|\\.)*+"(?=[\s,;:)\]}|@<.]|\Z)'
 _VALUE_RE = re.compile(_VALUE_SPAN)
 # What a long line is parted by: its values, its brackets and the marks its parts end with.
 _LINE_PARTS_RE = re.compile(
@@ -1334,11 +1334,12 @@ class _Pool:
         shown: set[str],
         own: Sequence[_Row],
         named: Callable[[_TextLeft, bool], str],
+        frame: int,
     ) -> _Shown:
         """The rows ``room`` holds, the running texts of ``own`` before any other."""
         held = sorted(self.held, key=lambda row: -row[1])
         rows = [row for _worth, _seen, row, _told_ in held]
-        out = _Shown(self, named, room)
+        out = _Shown(self, named, room, frame)
         for row in own:
             out.add(row, own=True)
             shown |= self._told(row.text)
@@ -1372,8 +1373,10 @@ class _Pool:
 class _Shown:
     """The rows taken of each unit, and what they take where they stand."""
 
-    def __init__(self, pool: _Pool, named: Callable[[_TextLeft, bool], str], room: int) -> None:
-        self.pool, self.named = pool, named
+    def __init__(
+        self, pool: _Pool, named: Callable[[_TextLeft, bool], str], room: int, frame: int
+    ) -> None:
+        self.pool, self.named, self.frame = pool, named, frame
         self.rows: dict[tuple[str, int], dict[int, _Row]] = defaultdict(dict)
         self.order: list[_Row] = []
         self.sizes: dict[tuple[str, int], int] = {}
@@ -1423,7 +1426,8 @@ class _Shown:
     def length(self) -> int:
         for key, rows in self.rows.items():
             if key not in self.sizes:
-                self.sizes[key] = len(self.written(key, rows)) + 1
+                framed = self.frame if key[0] == "answer" else 0
+                self.sizes[key] = len(self.written(key, rows)) + 1 + framed
         return sum(size for key, size in self.sizes.items() if key in self.rows)
 
     def written(self, key: tuple[str, int], rows: Mapping[int, _Row]) -> str:
@@ -1635,7 +1639,7 @@ def _pooled(
     budget, headed = left * HEADS_SHARE, []
     for at, answer in enumerate(answers):
         cost = len(answer.head) + 40
-        if len(answer.tail) <= SHORT_TAIL_CHARS:
+        if answer.tail and len(answer.tail) <= SHORT_TAIL_CHARS:
             cost += len(answer.tail) + 40
         if cost > budget:
             out.hidden.add(at)
@@ -1710,7 +1714,7 @@ def _pooled(
         if text.row is not None and text.chars + 40 <= budget:
             budget -= text.chars + 40
             own.append(text.row)
-    given = pool.taken(left, shown, own, _named)
+    given = pool.taken(left, shown, own, _named, frame)
     taken = given.rows
     used = given.length()
     out.own_left = [
@@ -1729,13 +1733,12 @@ def _pooled(
             + _long_tail(answers[at])
             - sum(len(row.text) for row in rows.values())
         )
-        if at in whole or (len(rows) == of and blanks + frame + used <= left):
+        if at in whole or (len(rows) == of and blanks + used <= left):
             out.answers.append(None)
-            used += 0 if at in whole else max(0, blanks) + frame
+            used += 0 if at in whole else max(0, blanks)
         elif rows:
             some = f"({len(rows):,} of {of:,} rows)" if len(rows) < of else ""
             out.answers.append((given.written(("answer", at), rows), some))
-            used += frame
         else:
             out.answers.append(("", f"(not shown, {len(answers[at].body):,} characters)"))
     lines, left_out = [], []

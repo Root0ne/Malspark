@@ -1540,7 +1540,7 @@ class _Request:
         """
         if self.material is None or self.shown is None or self.room is None:
             return ""
-        room = min(ASKED_ABOUT_CHARS, self.room - sent - len(ASKED_ABOUT_HEADING) - 100)
+        room = min(ASKED_ABOUT_CHARS, self.room - sent) - len(ASKED_ABOUT_HEADING) - 100
         lines: list[str] = []
         brought: list[Claim] = []
         for at, claim in enumerate(self.material.claims):
