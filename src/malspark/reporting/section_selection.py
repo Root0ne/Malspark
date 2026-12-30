@@ -19,7 +19,8 @@ options), the entries it cites and the texts it quotes. No tool, format or word 
    :data:`NAMED_SHARE` of what is left; then, each time, the row that adds most for its
    length, a value a claim states counting more.
    A running text (a usage text, a note, a script, one listing) is one row: whole, or its
-   place says how long it is, what it begins with and which entry holds it. Those that the
+   place says how long it is, what it begins with and which entry holds it, those the claims
+   speak of most before the others (:data:`TEXTS_NAMED`). Those that the
    section's claims speak of go in before any other row, and one there is no room for is
    told in :attr:`Selection.own_left`. A row is parted nowhere but between two things: an
    option stays with what it does, a constant with the condition that sets it, and a row taken
@@ -1234,7 +1235,6 @@ class _TextLeft:
     same: int
     claims: int
     row: _Row | None
-    told: frozenset[str]
 
     def named(self, entry: str, reads: bool, elsewhere: bool) -> str:
         """What its place says where it is not shown."""
@@ -1308,7 +1308,6 @@ class _Pool:
                         hash(_letters(row)[0]),
                         self.spoken(told),
                         unit_row if len(row) <= self.most else None,
-                        told,
                     )
                 )
             if len(row) > self.most:
