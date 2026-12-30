@@ -518,7 +518,7 @@ class _Round:
             held = said[one.unit.id]
             missing = one.unit.missing
             if held.status == asked.TAKES_OLD and not (
-                missing and self._objects_to_a_part(one.unit, missing, every=False)
+                missing and not self._stands_without(one.unit, missing)
             ):
                 held = replace(held, status=asked.HOLDS)
             if not held.void and held.status in (asked.NO_FINDING, asked.HOLDS):
@@ -869,7 +869,7 @@ class _Round:
         words = unit.sentence if judged.status == asked.NEITHER else judged.words
         part = "stands, though no row was found for a part of it, as "
         if judged.status == asked.TAKES_OLD:
-            end = f"{part}a reader did not take the wording without that part: {because}"
+            end = f"{part}a reader did not take the new wording: {because}"
             return _row(NOT_SETTLED_CODE, one, end), "a part without a row"
         if not otherwise and self._stands_without(unit, words):
             return self._kept(one, because), "stands without a row"
@@ -882,7 +882,7 @@ class _Round:
         if judged.status == asked.NEITHER and unit.missing:
             # The reader who objected to a part alone did not object to the rest.
             words = unit.missing
-            end = f"{part}a reader did not take the wording without that part: {because}"
+            end = f"{part}a reader did not take the new wording: {because}"
         else:
             end = f"{part}its writer gave no wording without that part: {because}"
         if not otherwise and self._objects_to_a_part(unit, words):

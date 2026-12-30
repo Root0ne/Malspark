@@ -550,16 +550,23 @@ def test_a_new_sentence_is_written_whole_or_not_at_all_as_a_reader_of_both_says(
             assert "got no answer from a reader on 1 statements" in done.degradations[0]
 
 
-def test_a_denial_that_comes_new_needs_the_row_that_shows_it() -> None:
+def test_a_denial_that_comes_new_is_not_written_on_a_row_of_the_very_thing() -> None:
     done_ = "A scheduled task was created at logon."
     searched = {"entry": "ev_0002", "row": '"hosts": []'}
+    signed = {"signature_status": "unsigned", "signed": True, "autostart": "disabled"}
+    entries = (*WITH_A_TASK, _entry(9, signed))
+    status = {"entry": "ev_0009", "row": '"signature_status": "unsigned"'}
+    is_signed = {"entry": "ev_0009", "row": '"signed": true'}
+    started = {"entry": "ev_0009", "row": '"autostart": "disabled"'}
     for old, new, row, written in (
         (done_, NO_TASK, CREATED, False),
-        (done_, NO_TASK, PORT, False),
+        ("The file is signed.", "The file is not signed.", is_signed, False),
+        # The row may tell the absence in words of its own, or be the nearest there is.
+        ("The file is signed.", "The file is not signed.", status, True),
+        ("The service starts by itself.", "The service does not start by itself.", started, True),
         ("It reads three hosts.", "It reads no hosts.", searched, True),
         # What the first wording denies, too, is no change.
         (f"{NO_TASK[:-1]}, and it stops the printer.", NO_TASK, PORT, True),
-        (f"{NO_TASK[:-1]}, and it stops the printer.", "It opened no window.", PORT, False),
     ):
         report = _report(old)
         reporter = _Reporter(
@@ -567,12 +574,12 @@ def test_a_denial_that_comes_new_needs_the_row_that_shows_it() -> None:
             lambda *_, new=new, row=row: _new(new, row),
             lambda *_, row=row: {"answer": "new", **row},
         )
-        done = _check(report, reporter, "question", WITH_A_TASK)
+        done = _check(report, reporter, "question", entries)
         assert _uncited(report) == (new if written else old), (old, new)
         if not written:
             assert _codes(done) == [ENDS_UNSETTLED] and done.degradations
             again = reporter.calls("statement choice")[1]
-            assert "does not show that what this wording denies was looked for" in again
+            assert "the row shows the very thing that this wording denies" in again
 
 
 def test_each_statement_of_a_request_is_read_in_the_order_it_was_shown_in(
@@ -704,6 +711,32 @@ NOWHERE = {"decision": "other_row", "entry": "ev_0003", "row": "no such row is h
             2,
         ),
         ("The loaders start worker.exe silently.", [OUT, OUT], "silently", "new", UNCITED, 2),
+        # The run holds what is left in another form, in a call, or as two names in one.
+        *(
+            (f"It {does} and steals passwords.", [OUT, OUT], "steals passwords", "new", UNCITED, 2)
+            for does in (
+                "starts an OpenThing-based loader",
+                "reads a.bin",
+                "calls OpenThing/ReadThing",
+            )
+        ),
+        (
+            "It calls OpenThing/CloseThing and steals passwords.",
+            [OUT],
+            "steals passwords",
+            "new",
+            GOES,
+            1,
+        ),
+        # Two answers of a reader that do not agree carry nothing.
+        (
+            "It starts gone.exe and steals passwords.",
+            [{"decision": "stands"}, _new("It starts worker.exe.", WORKER)],
+            "steals passwords",
+            "both",
+            UNCITED,
+            2,
+        ),
         # No row for any of it, or for all that is said of its subject.
         (STEALS, [OUT, LESS], STEALS, "new", GOES, 1),
         ("The dropped loader steals passwords.", [OUT], "steals passwords", "new", GOES, 1),
@@ -770,6 +803,10 @@ def test_what_is_left_beside_words_without_a_row_is_a_finding_or_their_subject()
         ("It starts gone.exe and steals passwords.", "steals passwords", False),
         ("It starts gone.exe by worker.exe and steals.", "and steals", False),
         ("It starts 3 helpers and steals passwords.", "steals passwords", True),
+        # What is left names something, and tells nothing of it.
+        ("Credential theft through OpenThing and CloseThing.", "Credential theft", False),
+        ("Keylogger inside worker.exe and helper.exe.", "Keylogger", False),
+        ("The sample spread worker.exe.", "spread", False),
     ):
         held = lambda value: "gone" not in value  # noqa: E731
         assert finds_more_than(words, sentence, held) is finds, (sentence, words)

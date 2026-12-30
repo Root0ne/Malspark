@@ -220,12 +220,12 @@ PAIR_PROMPT = (
     '- "1" or "2": the rows bear out this one better. The other says something they speak against '
     "or do not show, or leaves out something they bear out.\n"
     '- "both": the rows bear out each of the two.\n'
-    '- "open": the rows do not tell which is right.\n'
-    '- "neither": no row bears out any part of either.\n'
+    '- "open": the rows bear out a part, but do not tell which of the two is right; or neither '
+    "wording states a fact of the file.\n"
+    '- "neither": they state facts of the file, and no row bears out any part of either.\n'
     "\n"
     "- An assessment, a conclusion or a word on the report or its verdict is no fault unless a "
     "row speaks against it, and a wording that drops it is not the better one.\n"
-    '- Where neither wording states a fact of the file, answer "open".\n'
     "- A label, a score, a rule's or signature's match or a technique's name does not show the "
     "thing itself.\n"
     "- That no row was found is no proof that a thing is absent, but it bears out a sentence that "
@@ -648,6 +648,7 @@ class Rules:
     sure: tuple[float, ...] = ()
     # Where a value was found in the run's entries, "" for nowhere.
     _found: dict[str, str] = field(default_factory=dict, repr=False)
+    _formed: dict[str, bool] = field(default_factory=dict, repr=False)
 
     def holder(self, entry: str) -> str:
         """The entry that holds ``entry``'s answer: itself, or the first of its repeats."""
@@ -725,8 +726,8 @@ class Rules:
     def chosen(self, answer: Mapping[str, Any], unit: Unit, record: Together) -> Held:
         """Which of two wordings a reader takes (:meth:`Unit.beside`), with a copied row that is
         held to what it was shown as every other. Where it takes both, the first one stands; where
-        it says the rows do not tell, none does. What the new one alone denies needs the row that
-        shows it: the nearest one, or one of the very thing denied, bears out no change."""
+        it says the rows do not tell, none does. A row that shows the very thing the new one alone
+        denies bears out no change."""
         said, why = str(answer.get("answer") or "").strip().lower(), str(answer.get("why") or "")
         if said in (NEITHER, OPEN):
             return Held(said, why=why)
@@ -739,11 +740,9 @@ class Rules:
             return Held(void=f"{void}, or choose another answer")
         row = str(answer.get("row") or "")
         citable = self._citable(text, row, entry, record)
-        if new and not citable and denies_more(text, unit.sentence):
-            void = (
-                "the row does not show that what this wording denies was looked for and not found"
-            )
-            return Held(void=f"{void}; copy one that does, or choose another answer")
+        if new and speaks_of_what_is_denied(text, row) and denies_more(text, unit.sentence):
+            void = "the row shows the very thing that this wording denies"
+            return Held(void=f"{void}; copy one that bears it out, or choose another answer")
         took = TAKES_NEW if new else TAKES_OLD
         return Held(took, entry, (entry,), words=row, why=why, citable=citable)
 
@@ -1055,9 +1054,27 @@ class Rules:
         return finds_more_than(
             words,
             unit.sentence,
-            lambda value: self._judges(value, unit.sentence) or bool(self._holding(value)),
+            lambda value: self._judges(value, unit.sentence) or self._held_in_a_form(value),
             every=every,
         )
+
+    def _held_in_a_form(self, value: str) -> bool:
+        """Whether the run holds ``value`` as an entry, its call or a new text may write it
+        ("OpenThing-based"), or each of the names it joins ("OpenThing/CloseThing")."""
+        if self._holding(value):
+            return True
+        if value not in self._formed:
+            keys = dict.fromkeys((*self.entries.texts, *self.entries.entries))
+            joined = value.split("/")
+            self._formed[value] = any(
+                not not_held(value, "", self._texts_of((key,), Together()), forms=True)
+                for key in keys
+            ) or (
+                len(joined) > 1
+                and all(map(NAMES_A_THING.search, joined))
+                and all(map(self._held_in_a_form, joined))
+            )
+        return self._formed[value]
 
     def _where(self, values: Iterable[str], but: Iterable[str] = ()) -> str:
         """Which entries hold ``values``, as the end of a reason."""
@@ -1253,18 +1270,19 @@ def finds_more_than(
     what is left of it tells an act, or was joined to them, and is not their subject alone. Where
     it names or numbers something, the run has to hold that (``held``): ``every`` such value, or one
     of them. A rest with such a value is a finding without a verb read in it, where the ``words``
-    are none."""
+    end the sentence and tell no act ("The loaders start worker.exe" before "silently")."""
     said = (sentence if _stand_in(words, sentence) else _shown(sentence)).split()
     ends = [0]
     for word in said:
         ends.append(ends[-1] + len(_letters(word)))
     whole = "".join(map(_letters, said))
-    left, joined = [True] * len(said), False
+    left, joined, at_the_end = [True] * len(said), False, False
     for part in re.split(r"\.\.\.|…", words):
         if not (copied := _letters(part)) or (at := whole.find(copied)) < 0:
             continue
         first, last = bisect_right(ends, at) - 1, bisect_left(ends, at + len(copied))
         left[first:last] = [False] * (last - first)
+        at_the_end = last == len(said)
         around = [word.lower() for word in said[max(first - 1, 0) : last + 1]]
         opens = around[1:2] if first else []
         joined = joined or bool(
@@ -1282,7 +1300,9 @@ def finds_more_than(
     ]
     if values and held is not None and not (all if every else any)(map(held, values)):
         return False
-    names = bool(values) and held is not None and _TELLS.search(f"{words} it") is None
+    names = (
+        bool(values) and held is not None and at_the_end and _TELLS.search(f"{words} it") is None
+    )
     return joined or names or _TELLS.search(rest) is not None
 
 
