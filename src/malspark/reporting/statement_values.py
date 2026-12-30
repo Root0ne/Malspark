@@ -4,7 +4,9 @@ A sentence written anew states no value its entry does not hold (:func:`not_held
 number, in digits or in words, a quoted text, a host, a path, a name (``checkable_values``). It is
 compared whole: "17" does not stand in ``[1, 7]``, nor "402" in ``0x4021``. The words of a number
 are read as a class: "twenty-one", "a dozen", "the third", "twice". One that gives no exact number
-("several", "hundreds") needs itself or a number that bears it out.
+("several", "hundreds") needs itself or a number that bears it out. With ``forms`` an address is
+one value however it is written ("0x53568c", "0x0053568c", "0053568c"), and a name goes on being
+itself before a word joined to it.
 
 Every reader is one pass over its text.
 """
@@ -242,25 +244,59 @@ def _named(text: str) -> list[tuple[str, str]]:
     return out
 
 
-def not_held(new: str, old: str, texts: Iterable[str]) -> list[str]:
+# An address as a listing writes it: after "0x", or without it with a letter among its digits,
+# padded, or longer than an amount is.
+_AN_ADDRESS = re.compile(
+    r"(?<![0-9a-z])(?:0x([0-9a-f]{1,16})"
+    r"|((?=\d*[a-f]|0)(?=[a-f]*\d)[0-9a-f]{6,16}|\d{8,16}))(?![0-9a-z])",
+    re.IGNORECASE,
+)
+_JOINED_WORD = re.compile(r"(?<=\w)-[a-z]+$")
+
+
+def addresses_in(text: str) -> set[str]:
+    """The addresses ``text`` writes, each by its digits without what pads them: "0x53568c",
+    "0053568c" and the end of "DAT_0053568c" are one."""
+    found = (match.group(1) or match.group(2) for match in _AN_ADDRESS.finditer(text))
+    return {said.lower().lstrip("0") or "0" for said in found}
+
+
+def _address(value: str) -> str:
+    """The digits of an address that is the whole of ``value``, "" for any other value."""
+    return next(iter(addresses_in(value)), "") if _AN_ADDRESS.fullmatch(value) else ""
+
+
+def not_held(new: str, old: str, texts: Iterable[str], *, forms: bool = False) -> list[str]:
     """The values ``new`` states that neither ``old`` states nor one of an entry's ``texts``
-    holds, in order."""
+    holds, in order. ``forms`` reads an address in each of its spellings, and a name before a
+    word joined to it ("OpenThing-based")."""
     held = "\n".join(texts)
     said, was = _same(held), _same(old)
-    out = [
-        name
-        for name, own in _named(new)
-        if not any(
-            _stands_whole(_same(one), text)
-            for one in dict.fromkeys((name, own))
-            for text in (was, said)
+    known_at = addresses_in(f"{old}\n{held}") if forms else frozenset[str]()
+
+    def _stands(name: str, own: str) -> bool:
+        ways = [name, own]
+        if forms:
+            if _address(name) in known_at:
+                return True
+            ways.append(_JOINED_WORD.sub("", name))
+            if (cut := name.lstrip(".…")) != name and name.startswith(("..", "…")):
+                # The end of a longer name, as its writer shortened it.
+                return bool(cut) and (_same(cut) in said or _same(cut) in was)
+        return any(
+            _stands_whole(_same(one), text) for one in dict.fromkeys(ways) for text in (was, said)
         )
-    ]
+
+    out = [name for name, own in _named(new) if not _stands(name, own)]
     told = f"{old}\n{_BREAKS.sub(' ', held)}"
     counts = numbers_in(told)
     # "One" is an article as often as a number, and "first" says "at first".
     known = {*counts, *_places_in(told).values(), Decimal(1)}
-    out += [m.group() for m in _NUMBER.finditer(new) if _value(m.group()) not in known]
+    out += [
+        m.group()
+        for m in _NUMBER.finditer(new)
+        if _value(m.group()) not in known and _address(m.group()) not in known_at
+    ]
     if Decimal(1) not in counts:
         # "Once" with no clause after it says how often, which "one" need not.
         out += [m.group() for m in _ONLY_ONCE.finditer(new)]
@@ -272,3 +308,15 @@ def not_held(new: str, old: str, texts: Iterable[str]) -> list[str]:
         m.group() for m in _LOOSE_AMOUNT.finditer(new) if not _borne_out(m.group(), loose, amounts)
     ]
     return list(dict.fromkeys(out))
+
+
+def values_gone(old: str, new: str) -> tuple[list[str], list[str]]:
+    """The names and the numbers ``old`` states that ``new`` does not, each in order. A place in
+    an order and an amount that gives no exact number are neither."""
+    names = {name for name, _own in _named(old)}
+    numbers = {match.group() for match in _NUMBER.finditer(old)}
+    left = not_held(old, new, (), forms=True)
+    return (
+        [value for value in left if value in names],
+        [value for value in left if value in numbers and value not in names],
+    )

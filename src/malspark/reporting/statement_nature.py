@@ -7,7 +7,12 @@ and the statement check (``reporting.statement_round``) must not take their sile
 - :func:`of_the_report`: it speaks of the report, its decision and how sure it is, or of how far
   its analysis went, in the words of one short closed list with the values of its own verdict. A
   word from outside it, a finding or a number of anything else makes it one about the file;
-- :func:`only_names_its_topic`: a few words that open a paragraph, as a heading does.
+- :func:`only_names_its_topic`: a few words that open a paragraph, as a heading does;
+- :func:`gives_advice`: it says what somebody should do, which no row of a run shows;
+- :func:`leads_in`: it counts or points at what is told after it and names none of it.
+
+Beside them :func:`denial_changed` says whether a sentence written anew still denies what the
+first one denied, and :func:`found_in` what a sentence finds beside what it denies.
 
 The words of a denial, a doubt and an unsettled reading are those the agreement question reads
 (``section_agreement``, ``entry_denials``); here stand the ones it has no use for. No tool,
@@ -19,8 +24,8 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable
 
-from malspark.reporting.absence_answers import _NUMBERS, carries_negation
-from malspark.reporting.entry_denials import checkable_values, new_hedge
+from malspark.reporting.absence_answers import _NUMBERS, carries_negation, content_words
+from malspark.reporting.entry_denials import checkable_values, denied_parts, new_hedge
 from malspark.reporting.section_agreement import (
     _UNSETTLED_ABSENCE,
     _denies_something,
@@ -60,23 +65,142 @@ _REMAINS_OPEN = re.compile(
     re.IGNORECASE,
 )
 _NAMES_WHAT_OPENS = re.compile(rf"\b{_OPENED}\b", re.IGNORECASE)
+# How sure its writer is: a finding told with it is a finding all the same.
+_HOW_SURE = re.compile(
+    r"\b(?:low|moderate|medium|high)(?:[- ]to[- ]\w+)?[- ]confidence\b", re.IGNORECASE
+)
+# What a finding is told apart from ("by name, not through the table"): no denial of the finding.
+_TOLD_APART = re.compile(
+    r"(?<=\w)(?:,(?:\s+and)?|\s+and|\s+but)\s+not\s+(?!only\b)[^,;:.()]*", re.IGNORECASE
+)
+# What a finding was done without ("ran it with no arguments").
+_DONE_WITHOUT = re.compile(r"\s+(?:with\s+no|without)\s+[^,;:.()]*", re.IGNORECASE)
 
 
 def stands_by_nature(sentence: str, judged: Collection[str] = ()) -> bool:
     """Whether ``sentence`` may stand without a row: it denies something, leaves something open
     or doubtful, says to what a finding is limited, or speaks of the report itself, whose decision
-    is told by the words ``judged``."""
+    is told by the words ``judged``. How sure its writer is of a finding, and what a finding is
+    told apart from, free it from no row."""
+    said = _TOLD_APART.sub("", sentence)
+    return bool(
+        _leaves_open(said)
+        or new_hedge("", _HOW_SURE.sub(" ", said))
+        or of_the_report(sentence, judged)
+    )
+
+
+def _leaves_open(sentence: str) -> bool:
     remains = _REMAINS_OPEN.search(sentence)
     return bool(
         _denies_something(sentence)
         or carries_negation(sentence)
         or _UNSETTLED_ABSENCE.search(sentence)
         or _unsettled_by_reading(sentence)
-        or new_hedge("", sentence)
         or _LEFT_OPEN.search(sentence)
         or (remains and not _NAMES_WHAT_OPENS.search(remains.group("subject")))
-        or of_the_report(sentence, judged)
     )
+
+
+# The ways a sentence denies beside a "no": it says how far a thing reaches, that something was
+# not done to it, or that a reading does not hold. A finding may be told with each of them, so
+# they free no sentence from its row, but a sentence written anew must not lose them.
+_LIMITS = re.compile(
+    r"\b(?:only|solely|exclusively|merely|nothing\s+but|(?:limited|confined|restricted)\s+to)\b",
+    re.IGNORECASE,
+)
+_NOT_DONE = re.compile(
+    r"\bun(?:packed|obfuscated|encrypted|encoded|signed|protected|compressed|modified|altered"
+    r"|changed|related|used|reachable|touched)\b",
+    re.IGNORECASE,
+)
+_SPEAKS_AGAINST = re.compile(
+    r"\b(?:refut(?:es?|ed)|rul(?:es?|ed)\s+out|disprov(?:es?|ed)|contradict(?:s|ed)?"
+    r"|exclud(?:es?|ed)|lack(?:s|ed)?|fail(?:s|ed)?\s+to|free\s+of)\b",
+    re.IGNORECASE,
+)
+_ASSESSES = re.compile(r"\bassess(?:e[sd]|ment)?\b", re.IGNORECASE)
+_WAYS = (_leaves_open, _LIMITS.search, _NOT_DONE.search, _SPEAKS_AGAINST.search)
+# The share of a denied clause's words a new clause holds that is still about the same thing.
+_SAME_DENIAL = 0.3
+# The denied clauses of a sentence that are compared, and those told in other words than the
+# sentence's own (a bracket's joined to its clause) that are looked for.
+_DENIED_PARTS = 40
+_MISSED = 8
+
+
+def denies(sentence: str) -> bool:
+    """Whether ``sentence`` denies something in any of the ways it can, "only" among them."""
+    return any(way(sentence) for way in _WAYS)
+
+
+def denial_changed(old: str, new: str) -> bool:
+    """Whether ``new`` no longer denies what ``old`` does: a way of denying went, a denied clause
+    lost a part of its words, or an assessment the first one gave went. A clause that went whole
+    beside another that stays is a part cut out, no denial turned."""
+    if any(way(old) and not way(new) for way in (*_WAYS, _ASSESSES.search)):
+        return True
+    left = {content_words(part) for part in denied_parts(new)[:_DENIED_PARTS]}
+    for part in denied_parts(old)[:_DENIED_PARTS]:
+        words = content_words(part)
+        share = max((len(words & held) / len(words) for held in left if words), default=1.0)
+        if _SAME_DENIAL <= share < 1:
+            return True
+    return False
+
+
+def found_in(sentence: str) -> str:
+    """What ``sentence`` finds beside what it denies: "the file was run" of "the file was run with
+    no arguments", "a text file" of "a text file, not a program"."""
+    rest = _DONE_WITHOUT.sub("", _TOLD_APART.sub("", sentence))
+    found, at, missed = [], 0, 0
+    for part in denied_parts(rest):
+        if (begins := rest.find(part, at)) >= 0:
+            found.append(rest[at:begins])
+            at = begins + len(part)
+        elif (missed := missed + 1) > _MISSED:
+            break
+    return " ".join([*found, rest[at:]])
+
+
+def affirms(sentence: str) -> bool:
+    """Whether ``sentence`` finds something beside what it denies (:func:`found_in`)."""
+    return len(content_words(found_in(sentence))) >= _LEAST_FOUND
+
+
+# The words a finding is told by, at least.
+_LEAST_FOUND = 2
+
+
+# Those who are told what to do, or what is to be handled, before the first mark of a sentence.
+_ADVICE = re.compile(
+    r"^[^,;:.()]{0,200}\b(?:(?:hosts?|systems?|machines?|devices?|endpoints?|networks?|accounts?"
+    r"|credentials?|passwords?|backups?|defenders?|responders?|analysts?|administrators?"
+    r"|operators?|teams?|users?|organi[sz]ations?|(?:mis)?match(?:es)?|cop(?:y|ies)|recovery"
+    r"|restoration|containment|response)\b[^,;:.()]{0,200}\bshould\b"
+    r"|we\s+(?:recommend|advise)\b)",
+    re.IGNORECASE,
+)
+
+
+def gives_advice(sentence: str) -> bool:
+    """Whether ``sentence`` says what is to be done with a host, a copy or an account, or by those
+    who look after them: no finding on the file, wherever it stands."""
+    return _ADVICE.search(sentence) is not None
+
+
+# What points at the things told after or before a sentence.
+_POINTS = re.compile(r"\b(?:these|those|such|following|below|both|as\s+follows)\b", re.IGNORECASE)
+_A_NAME = re.compile(r"[^A-Za-z]|[a-z][A-Z]")
+
+
+def leads_in(sentence: str) -> bool:
+    """Whether ``sentence`` only opens what stands after it ("The paths fall into three groups."):
+    it counts or points at things and names none of them."""
+    values = checkable_values(sentence)
+    counts = [value for value in values if value.lower() in _NUMBERS]
+    names = [value for value in values if value not in counts and _A_NAME.search(value)]
+    return not names and bool(counts or _POINTS.search(sentence))
 
 
 # ---------------------------------------------------------------------------
