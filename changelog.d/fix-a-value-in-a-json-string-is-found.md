@@ -7,3 +7,7 @@
   it really has. A text that is not JSON is read as before, a path written from its drive on keeps
   its backslashes, and a value inside a longer run is still held by no entry. What an answer repeats
   of its own call is told apart at each level too.
+- **The note beside a claim names no entry that only searched for the value.** A section is told
+  which entries hold what a claim quotes. A search that did not find a word repeats it, and was named
+  as an entry that holds it. A sentence that says such a search found no such word is no longer asked
+  about either.

@@ -12872,19 +12872,24 @@ def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> boo
     return _only_echoed(entries, holder, value, fields=True) == ECHO_FREE_HOLDS_IT_INSIDE
 
 
-def _answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
+def answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
     """Whether an entry's own answer holds ``value``.
 
     A failed call's text is the failure's. An answer that only repeats the value
     as the call's argument holds it where it says something about it (a lookup's
     addresses); one that found nothing, or holds nothing beside the echo, does not.
+    Nor does one asked for more than the value: what a search for one word or another
+    found is no find of the word it does not write.
     """
     if entry_id in entries.failed or not entries.holds(entry_id, value):
         return False
-    if not _only_echoed(entries, entry_id, value, fields=False):
+    if _only_echoed(entries, entry_id, value, fields=False) != ECHO_FREE_HOLDS_NONE:
+        # Outside the echo too, be it inside a longer run: strings stored without a gap.
         return True
+    asked = _call_echoes(entries, entry_id)
     return (
-        not answer_found_nothing(entries.entries.get(entry_id))
+        any(spelling.strip().lower() in asked for spelling in library_spellings(value))
+        and not answer_found_nothing(entries.entries.get(entry_id))
         and _values_in_answer(entries, entry_id) > 0
     )
 
@@ -17168,7 +17173,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
     * an address, an entry id or a value "not in the ledger": false when an
       answered entry holds it (for an address, an entry given it whose answer
       names another address, or a decompile of it; for a value, one that found
-      something, never an empty search that repeats it: :func:`_answer_holds`);
+      something, never an empty search that repeats it: :func:`answer_holds`);
     * a value "not confirmed by", "not shown in" or "not listed in" the entry
       the sentence cites: false when that entry holds the value. The entry is
       the object the statement writes (:func:`_confirming_entries`); "not listed
@@ -17338,7 +17343,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         [
                             i
                             for i in entries.texts
-                            if i in candidates and _answer_holds(entries, i, value)
+                            if i in candidates and answer_holds(entries, i, value)
                         ],
                     )
                 )
@@ -17353,7 +17358,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         entry_id
                         for entry_id in dict.fromkeys(cited)
                         if entry_id not in entries.partial
-                        and _answer_holds(entries, entry_id, value)
+                        and answer_holds(entries, entry_id, value)
                         and not (place and _part_lacks(entries, entry_id, place, value))
                     ],
                 )
