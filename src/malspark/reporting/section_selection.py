@@ -35,6 +35,7 @@ from dataclasses import dataclass, field
 from functools import cached_property, partial
 
 from malspark.agents.tool_fence import quoted_value
+from malspark.pipeline.claim_drops import _refanged
 from malspark.reporting.absence_answers import carries_negation, clauses_of
 from malspark.reporting.claims_head import opening
 from malspark.schemas.evidence import ENTRY_ID_RE
@@ -117,6 +118,10 @@ _LETTER_RE = re.compile(r"[a-z0-9]")
 _LOWER = {ord(c): c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
 # Where a sentence ends for what it denies: a denial never reaches into the next one.
 _ENDS_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
+# What one value has in common with another spelling of it: a URL's host, a host or an address
+# before its port, and the last part of a path where that has an extension.
+_HOST_RE = re.compile(r"[a-z][a-z0-9+.-]*://([^/\\:]+)|([a-z0-9-]+(?:\.[a-z0-9-]+)+):\d{1,5}\Z")
+_FILE_RE = re.compile(r"[\\/]([^\\/]+\.[a-z0-9]{1,8})\Z")
 # A value or a quoted text held out of a sentence while its clauses are read.
 _HOLDS_RE = re.compile(
     r"(?<!\w)(?:`[^`\n]{0,400}+`|\"(?:[^\"\\\n]|\\.){0,400}+\")"
@@ -526,12 +531,27 @@ def _opening_line(claim: Claim, text: str) -> str:
     return f"- {label}{quoted_value(text)}{claim.cites}{mark}"
 
 
+def _met(value: str) -> str:
+    """What ``value`` is met by in another claim, which may write it in another spelling."""
+    if host := _HOST_RE.match(value):
+        return host.group(1) or host.group(2)
+    file = _FILE_RE.search(value)
+    return file.group(1) if file else value
+
+
 def _sides(text: str) -> tuple[set[str], set[str]]:
-    """What ``text`` states something of, and what it denies something of, by clause.
+    """What ``text`` states something of, and what it denies something of, by clause, each value
+    as another claim's is compared with it (:func:`_met`).
 
     No value and no quoted text is parted by a mark that ends a clause, and none makes a denial
     by a word in it: what a source or an option says is no word of the claim's.
     """
+    says, denies = _by_clause(_refanged(text))
+    return {_met(value) for value in says}, {_met(value) for value in denies}
+
+
+def _by_clause(text: str) -> tuple[set[str], set[str]]:
+    """:func:`_sides`, each value as it is written."""
     sides: tuple[set[str], set[str]] = (set(), set())
     if not carries_negation(text):
         return _stated(text), set()
@@ -557,6 +577,10 @@ def _sides(text: str) -> tuple[set[str], set[str]]:
             for place in _HELD_RE.findall(clause):
                 side |= held[int(place)]
     return sides
+
+
+# What a mark says of the claim it names: true of any clause a denial was read in.
+_NAMED_THERE = "a clause with a negation there names a value, host or file of this claim"
 
 
 class Denials:
@@ -618,17 +642,17 @@ class Denials:
 
     @staticmethod
     def _said(label: str, more: int, *, own: bool) -> str:
-        parts = ["in a part of it left out here"] if own else []
+        parts = ["a part of this claim left out here"] if own else []
         if label:
             count = f"over {DENIERS_COUNTED - 1}" if more >= DENIERS_COUNTED else f"{more}"
             others = f" and {count} more claim{'' if more == 1 else 's'}" if more else ""
-            parts.append(f"by {label}{others}")
-        return f" (something of a value of it is denied {' and '.join(parts)})"
+            parts.append(f"{label}{others}")
+        return f" (compare {' and '.join(parts)}: {_NAMED_THERE})"
 
     def behind(self, at: int, denied: set[str], room: int) -> str:
         """The denials ``room`` holds behind the claim at ``at`` shown whole, each a sentence of
-        the claim that denies, or a clause of a long one, with what stands on that claim; what
-        they deny is added to ``denied``."""
+        the claim that denies, or a clause of a long one, with what stands on that claim and the
+        mark of a value it states there itself; what they deny is added to ``denied``."""
         out = ""
         for _ in range(DENIALS_BEHIND):
             left = self.open(self.sides[at][0], denied) - self.sides[at][1]
@@ -639,14 +663,15 @@ class Denials:
             other = self.by_value[value][0]
             claim = self.claims[other]
             text = _denying(claim, value)
-            said = f" (something of a value of it is denied: {_opening_line(claim, text)[2:]}"
+            said = f" (compare, {_NAMED_THERE}: {_opening_line(claim, text)[2:]}"
             if not text or len(said) + 1 > room:
                 break
-            said += f"{claim.notes(text)})"
+            denies = self.shown(other, text)[1]
+            said += f"{claim.notes(text)}{self.mark(other, text, denied | denies)})"
             if len(said) > room:
                 break
             room -= len(said)
-            denied |= self.shown(other, text)[1]
+            denied |= denies
             out += said
         return out
 

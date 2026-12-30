@@ -378,16 +378,19 @@ class TestAClaimReadWholeSaysWhatDeniesIt:
         noted = AgentISR(agent_id="network", domain="network", claims=[carried])
         return {**rows, "peer": SimpleNamespace(claims=[denial]), "network": noted}
 
-    MARK = " (something of a value of it is denied by peer claim 1)"
+    MARK = (
+        " (compare peer claim 1: a clause with a negation there names a value, host or file of "
+        "this claim)"
+    )
 
     def test_by_its_label(self) -> None:
         read = _claims_by_label(_report(), self._isrs(), None, None)
 
         assert read[f"static claim {UNSEEN}"]().endswith(self.MARK)
-        assert "is denied" not in read["peer claim 1"]()
+        assert "(compare" not in read["peer claim 1"]()
         # What the platform writes beside a claim is no denial of the analyst's.
         assert "neither wrote it again nor withdrew it" in read["network claim 1"]()
-        assert "is denied" not in read[f"static claim {UNSEEN - 1}"]()
+        assert "(compare" not in read[f"static claim {UNSEEN - 1}"]()
 
     def test_in_a_correction(self) -> None:
         isrs = self._isrs()

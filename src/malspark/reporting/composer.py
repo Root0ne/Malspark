@@ -1301,7 +1301,7 @@ SELECTED_NO_READS_NOTE = (
 # What it is told where the section's own material is whole and only the list of the run's
 # other claims gave way, whose last line counts the ones it lacks.
 LIST_SELECTED_NOTE = (
-    "THE LIST OF THE RUN'S OTHER CLAIMS IS A PART OF IT, chosen by code for its length. This "
+    "THE LIST OF THE RUN'S OTHER CLAIMS IS NOT COMPLETE: code chose the ones that fit. This "
     "section's own material is whole."
 )
 LIST_SELECTED_READS_NOTE = (

@@ -408,10 +408,15 @@ class TestACutInsideAQuotedValue:
             assert not re.search(r"SYSTEM|Setup|im_start|<<|\.exe", left)
 
 
-def _shown_text(line: str) -> str:
-    """The words of a claim as a request's line shows them, without what the platform adds."""
-    said = re.search(r'"((?:[^"\\]|\\.)*)"', line)
-    return said.group(1) if said else ""
+NAMED_THERE = "a clause with a negation there names a value, host or file of this claim"
+OWN_PART = f"(compare a part of this claim left out here: {NAMED_THERE})"
+
+
+def _shown_texts(line: str) -> list[tuple[str, str]]:
+    """The words of each claim a request's line shows, a denial quoted behind another claim too,
+    each with what the platform adds up to the next."""
+    parts = re.split(r'"((?:[^"\\]|\\.)*)"', line)
+    return list(zip(parts[1::2], parts[2::2], strict=True))
 
 
 def _stands_alone(material: Material, shown: Selection) -> list[str]:
@@ -424,10 +429,10 @@ def _stands_alone(material: Material, shown: Selection) -> list[str]:
     denied = set(re.findall(r"(port_\d+) was never seen open", everything))
     out = []
     for line in lines:
-        text = _shown_text(line)
-        for port in set(re.findall(r"opens (port_\d+)\b", text)) & denied:
-            if f"{port} was never seen open" not in request and "is denied" not in line:
-                out.append(f"{port}: {line}")
+        for text, behind in _shown_texts(line):
+            for port in set(re.findall(r"opens (port_\d+)\b", text)) & denied:
+                if f"{port} was never seen open" not in request and "(compare " not in behind:
+                    out.append(f"{port}: {line}")
     return out
 
 
@@ -445,6 +450,10 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
             lead = "It was read once more. " * draw.randint(0, 9)
             says = f"{lead}The part_{pair} opens port_{pair}44 and starts relay_{pair}.exe."
             denies = f"{lead}But port_{pair}44 was never seen open."
+            if draw.random() < 0.4:
+                # What denies one value states another that a third claim denies.
+                denies = f"{denies[:-1]}, 0x401{pair}00 opens port_{pair}55 instead."
+                words.append(("dynamic", f"{lead}The port_{pair}55 was never seen open at all."))
             if draw.random() < 0.4:
                 words.append(("static", f"{says} {'It has many parts. ' * 9}{denies}"))
             else:
@@ -474,8 +483,8 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
                 assert not _stands_alone(material, shown), (seed, room)
                 assert _length(material, shown) <= max(room * 1.01, 1_400), (seed, room)
                 said = "\n".join([*shown.claims, *shown.openings, *shown.elsewhere])
-                behind += "is denied: [" in said
-                marked += "is denied by " in said or "left out here" in said
+                behind += "(compare, " in said
+                marked += "(compare " in said
         # Each form was met.
         assert behind and marked
 
@@ -488,19 +497,65 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
 
         assert lines
         for line in lines:
-            assert "was never seen." in line or "is denied in a part of it left out here)" in line
+            assert "was never seen." in line or OWN_PART in line
 
     def test_many_denials_are_named_by_the_first_and_counted(self) -> None:
         stated = _claim(1, "The sample opens port_4455.")
         denying = [_claim(n, "The port_4455 was not open.", "network") for n in range(2, 6)]
         held = Denials([stated, *reversed(denying)])
 
-        by = " (something of a value of it is denied by network claim 2"
-        assert held.mark(0, None, ()) == f"{by} and 3 more claims)"
-        assert Denials([stated, *denying[:2]]).mark(0, None, ()) == f"{by} and 1 more claim)"
+        by, there = " (compare network claim 2", f": {NAMED_THERE})"
+        assert held.mark(0, None, ()) == f"{by} and 3 more claims{there}"
+        assert Denials([stated, *denying[:2]]).mark(0, None, ()) == f"{by} and 1 more claim{there}"
         assert held.mark(1, None, ()) == "" and held.mark(0, None, {"0x4455"}) == ""
         many = Denials([stated, *denying, *(_claim(n, denying[0].words) for n in range(9, 400))])
-        assert many.mark(0, None, ()) == f"{by} and over 99 more claims)"
+        assert many.mark(0, None, ()) == f"{by} and over 99 more claims{there}"
+
+    @pytest.mark.parametrize(
+        ("stated", "denied"),
+        [
+            ("host1.bad.example", "host1[.]bad[.]example"),
+            ("hxxp://host1[.]bad[.]example/a", "http://host1.bad.example/b"),
+            ("https://host1.bad.example:8443/a", "host1.bad.example"),
+            ("203.0.113.7:4455", "203.0.113[.]7"),
+            ("C:\\\\Temp\\\\run_1.exe", "run_1.exe"),
+            ("/tmp/work/run_1.sh", "RUN_1.sh"),
+        ],
+    )
+    def test_a_value_is_met_in_another_spelling(self, stated: str, denied: str) -> None:
+        lead = "It was read once more. " * 60
+        for one, other in ((stated, denied), (denied, stated)):
+            says = _claim(1, f"It uses {one} then.")
+            denies = _claim(2, f"{lead}No {other} was ever used.", "network")
+            assert Denials([says, denies]).mark(0, None, ())
+
+            shown = select(Material(claims=[says, denies]), 900)
+
+            lines = [*shown.claims, *shown.openings]
+            line = next(line for line in lines if "It uses " in line)
+            assert "was ever used." in "".join(lines) or "(compare network claim 2" in line
+
+    def test_a_folder_or_another_file_of_one_is_another_value(self) -> None:
+        for one, other in [("C:\\a\\run_1.exe", "C:\\a\\run_2.exe"), ("x_1\\Run", "y_1\\Run")]:
+            claims = [_claim(1, f"It uses {one} then."), _claim(2, f"No {other} was ever used.")]
+            assert Denials(claims).mark(0, None, ()) == ""
+
+    def test_a_denial_shown_behind_a_claim_names_what_speaks_against_it(self) -> None:
+        texts = [
+            "The 0x401010 opens port_401 quickly.",
+            "The 0x401010 does not open port_401, it writes pipe_501 instead.",
+            "The pipe_501 was never written.",
+        ]
+        held = Denials([_claim(n, text, f"a{n}") for n, text in enumerate(texts, 1)])
+
+        said = held.behind(0, set(), 2_000)
+
+        mark = f" (compare a3 claim 3: {NAMED_THERE})"
+        assert said.startswith(f" (compare, {NAMED_THERE}: [a2 claim 2] ") and said.endswith(
+            f"{mark})"
+        )
+        # With no room for that mark the denial is not quoted, and the claim is marked itself.
+        assert held.behind(0, set(), len(said) - 1) == ""
 
     def test_a_denial_is_read_by_its_clause_and_never_in_what_is_quoted(self) -> None:
         stated = "It opens port_1, reads C:\\\\part\\\\a.ini and 12,345 rows."
@@ -720,7 +775,7 @@ class TestTheRequest:
                 denied = f"does not open port_40{n} at all." in prompt
                 for line in re.findall(rf"^- .*opens port_40{n}\b.*$", prompt, re.M):
                     met += 1
-                    assert denied or "is denied by network claim" in line
+                    assert denied or "(compare network claim" in line
         assert met
 
     def test_a_window_with_no_room_still_shows_the_least_and_says_it_is_past(self) -> None:
