@@ -116,7 +116,7 @@ FAULT_REACHES: dict[str, frozenset[str]] = {
 ROLE_GROUPS: dict[str, set[str]] = {
     "static": {"analyst", "revision"},
     "analyst": {"analyst", "revision"},
-    "judge": {"judge", "technique_question"},
+    "judge": {"judge", "technique_question", "verdict_grounds"},
     "mediator": {"mediator", "mediator_extract"},
     "reporter": {"narrative", "composer", "agreement"},
 }

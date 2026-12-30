@@ -603,7 +603,7 @@ Two producers use it:
   how many statements ended in which way.
 
   The grounds of the verdict (`reporting.verdict_grounds`,
-  `core.reporting.verdict_grounds`, off by default) are a question to the judge after
+  `core.reporting.verdict_grounds`, on by default) are a question to the judge after
   its verdict, never a part of the verdict call. The report node asks it first of all,
   when the verdict stands in the run's state, so a run stopped while it waits keeps its
   verdict. The judge is shown its own assessment and notes and what the verdict call was
@@ -615,16 +615,22 @@ Two producers use it:
   what the call itself asked for, or in the platform's summary of it: the line of the
   facts that opens with the entry's id, as the judge's request held it. The ground
   records which (`from_summary`), and the report says so. A name in `absent` is one the
-  look-up reads as a value in the sentence, never a description, and stands in no entry
-  named, each of which was read whole: an entry the platform cut, or one that shows a
-  page of its rows, proves no absence, and neither does a summary. A sentence with a
-  word of denial and no `absent` holds only where its copied words say no themselves: a
-  denial, `false`, `null`, `0`, or an empty list or text. Every other value, name and
-  quoted text of the sentence stands in an entry it names, or in its summary, as written
-  there: nothing is rounded or counted. A sentence that states none of them, "It deletes
-  itself.", rests on its copied words and on the entries they stand in. Where a sentence
-  names the first or the second detonation, its entries were read of that one. A
-  technique id is no value of an entry.
+  look-up reads as a value in the sentence, never a description, and stands in no
+  entry named (several names given as one text are read as a list where the sentence
+  writes each), each of which was read whole: an entry the platform cut, or one that
+  shows a page of its rows, proves no absence, and neither does a summary. The same
+  holds for a sentence that says "only", "alone" or "no other", and a name the sentence
+  joins to an absent one ("no A, B or C") has to stand in `absent` too. A sentence
+  with a word of denial and no `absent` holds only where its copied words say no
+  themselves: a denial, `false`, `null`, `0`, or an empty list or text. Where an entry
+  only lacks a thing, a list that does not hold it, the judge is asked to say what the
+  entry does hold. Every other value, name and quoted text of the sentence stands in
+  an entry it names, or in its summary, as written there: nothing is rounded or
+  counted. An ending (`.onion`) stands where a longer name ends with it, and a name
+  counts with or without the underscores around it. A sentence that states none of
+  them, "It deletes itself.", rests on its copied words and on the entries they stand
+  in. Where a sentence names the first or the second detonation, its entries were read
+  of that one. A technique id is no value of an entry.
   That the entry means what the sentence says, and which words of a sentence `absent`
   belongs to, is the judge's reading; no code tells it. One question goes back at most,
   with each ground that failed and why, and with the side the verdict needs where no
@@ -633,10 +639,12 @@ Two producers use it:
   out. What still fails is left out of the report and listed in the evidence bundle with
   the reason. Where the needed side stays empty the report says so, and it counts the
   grounds against the verdict that did not pass. The answer reaches no other field of
-  the report and no export, and a verdict the judge did not state is not asked about. A
-  call the spend ceiling refuses is counted among the refused ones and exhausts nothing:
-  neither it nor its answer changes what the report's own calls are kept or held to, but
-  for what it spent.
+  the report and no export, and a verdict the judge did not state is not asked about.
+  A question that leaves no room for an answer in the model's window is not sent, nor
+  is one the time left of a job timeout would not hold beside the report. A
+  call the spend ceiling refuses is counted among the refused ones and exhausts
+  nothing: neither it nor its answer changes what the report's own calls are kept or
+  held to, but for what it spent.
 
   The section agreement round (`reporting.section_agreement`) reads every
   passage the report models wrote against the platform's facts, section 5, the

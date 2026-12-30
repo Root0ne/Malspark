@@ -445,15 +445,46 @@ def _plan_the_grounds(container: Any, why_not: str, bundle: Any, verdict: str, *
     return grounds.not_asked(why_not or grounds.NOT_YET)
 
 
+def _too_little_time_for_the_grounds(container: Any, state: Any, judge: Any) -> str:
+    """Why the job's time limit leaves no room for the question and its one question back beside
+    the report; ``""`` where it does, or where no limit is set.
+
+    Each call still to come is taken at the average this run measured of its model's calls, one
+    after another. With nothing measured, any time left is room.
+    """
+    from malspark.pipeline.detonations import _seconds_left
+
+    left = _seconds_left(container, state)
+    if left is None:
+        return ""
+    from malspark.llm.generation_rate import model_name_of
+
+    rates = container.get_generation_rates()
+    writer = container.get_narrative_agent()
+    calls = ((judge, 2), (writer, sum(container.planned_report_calls()) if writer else 0))
+    needs = sum(
+        number * (rates.mean_call_seconds(model_name_of(agent.llm)) or 0.0)
+        for agent, number in calls
+        if number
+    )
+    if left > 0 and left >= needs:
+        return ""
+    return (
+        f"not asked: the job's time limit leaves {max(0, int(left))} seconds, and the question "
+        f"and the report may take {int(needs)}"
+    )
+
+
 async def _ask_what_the_verdict_rests_on(
-    container: Any, summary: Mapping[str, Any], ledger: Sequence[Any], texts: Any
+    container: Any, state: Any, summary: Mapping[str, Any], ledger: Sequence[Any], texts: Any
 ) -> tuple[Any, dict[str, Any] | None]:
     """The grounds the judge names for its verdict and what the run summary says of the
     question; ``(None, None)`` where nothing is to be asked (:func:`_plan_the_grounds`).
 
     Called at the start of the report node: the verdict stands in the state, so a run stopped
-    while the question waits keeps it. ``texts`` is what a ground may name. Reads the bundle and
-    writes nothing on it. Never raises but for a cancelled job.
+    while the question waits keeps it. ``texts`` is what a ground may name. Not asked where the
+    job's time limit would not hold it beside the report. Reads the bundle and writes nothing on
+    it. Never raises but for a cancelled job.
     """
     if not _asks_for_grounds(container):
         return None, None
@@ -469,6 +500,9 @@ async def _ask_what_the_verdict_rests_on(
     try:
         bundle, verdict, shown = held
         judge = container.get_judge_agent(role="judge")
+        if short := _too_little_time_for_the_grounds(container, state, judge):
+            logger.warning("report_node: the grounds were %s.", short)
+            return None, grounds.not_asked(short)
         question, part, facts = await asyncio.to_thread(
             judge.grounds_question, bundle, verdict, ledger=ledger, **shown
         )
@@ -9479,7 +9513,7 @@ def make_report_node(
 
         # What the judge says its verdict rests on, as ``reporting.verdict_grounds`` says.
         _grounds, _grounds_said = await _ask_what_the_verdict_rests_on(
-            container, run_summary_state, _ledger, _entry_texts
+            container, state, run_summary_state, _ledger, _entry_texts
         )
         if _grounds_said is not None:
             report.verdict_grounds = _grounds

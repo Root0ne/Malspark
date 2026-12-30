@@ -229,6 +229,15 @@ class GenerationRates:
             row = self._models.get(str(model))
             return row.rate() if row is not None else None
 
+    def mean_call_seconds(self, model: str) -> float | None:
+        """How long one answered call of ``model`` took on the average, its prompt read with it
+        where a clock measured that, or ``None``."""
+        with self._lock:
+            row = self._models.get(str(model))
+            if row is None or not row.calls:
+                return None
+            return max(row.whole_seconds, row.seconds + row.prompt_seconds) / row.calls
+
     def prompt_read_said(self, model: str) -> str:
         """Whether the single rate a deadline is sized at takes in the prompt read, in words.
 

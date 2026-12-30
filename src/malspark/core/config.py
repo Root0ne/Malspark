@@ -4806,7 +4806,7 @@ class ReportingConfig(BaseModel):
     # Whether the judge is asked, once its verdict is settled, what the verdict rests on
     # (``reporting.verdict_grounds``): a call of its own, whose answer changes no decision. Each
     # ground is held to the entries it names, and the report prints those that hold.
-    verdict_grounds: bool = False
+    verdict_grounds: bool = True
     # What one report section may generate, in tokens. 0, the default, takes
     # the reporter's ``judge_max_tokens`` where the operator set it, else the
     # derivation every role's cap follows (``context_window.derived_reply``):

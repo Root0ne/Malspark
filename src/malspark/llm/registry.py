@@ -291,7 +291,12 @@ class LLMProviderRegistry:
 
         from malspark.llm.effort import effort_in_force
 
-        _, effort_said = effort_in_force(self._config, provider_name)
+        # An effort the caller hands over is the one sent; the setting stands only without one.
+        own_effort = str(kwargs.get("effort") or "").strip() or None
+        own_setting = kwargs.get("effort_setting")
+        _, effort_said = effort_in_force(
+            self._config, provider_name, own_effort, own_setting or "the caller"
+        )
         logger.info(f"Building {provider_name}/{model_name} (role={role}, effort={effort_said})")
         _cap_for_provider(kwargs, provider_name)
         provider = provider_cls(config=self._config)
@@ -306,6 +311,8 @@ class LLMProviderRegistry:
                 position=0,
                 provider=provider_name,
                 model=model_name,
+                own_effort=own_effort,
+                own_setting=own_setting,
                 provider_cls=provider_cls,
             ).sampling
         else:

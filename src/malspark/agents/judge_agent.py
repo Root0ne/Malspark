@@ -7106,8 +7106,9 @@ class JudgeAgent(BudgetMeter):
         """The judge's answer to a question asked once its verdict stands, or ``""`` and why.
 
         A call of its own, admitted under the spend ceiling as ``call`` and bounded as the
-        verdict's is, offering ``read_evidence`` over ``ledger`` where the model binds it. An
-        answer the output limit cut is none. Never raises but for a cancelled job.
+        verdict's is, offering ``read_evidence`` over ``ledger`` where the model binds it. Not
+        sent where the window leaves no room an answer could close in, and an answer the
+        output limit cut is none. Never raises but for a cancelled job.
         """
         from malspark.llm.context_window import output_bound_kwargs
         from malspark.llm.fallback import restart_models
@@ -7115,6 +7116,10 @@ class JudgeAgent(BudgetMeter):
         slot = object()
         try:
             cap = self._output_cap().tokens or None
+            left = self._output_left(turns)
+            if left is not None and left < min(cap or _LEAST_VERDICT_TOKENS, _LEAST_VERDICT_TOKENS):
+                self.logger.warning("%s not asked: it fills the model's window.", what)
+                return "", "not asked: it leaves no room for an answer in the model's window"
             configured = _seconds_or_none(loop_limits("judge")[0])
             wait = self._verdict_timeout(configured, _prompt_chars(turns), call=f"judge:{call}")
             reads, reading = self._reading_model(ledger)

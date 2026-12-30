@@ -699,8 +699,8 @@ is assembled from what the run gathered rather than recomputed beside it:
   its writer is asked once, and only what stays without evidence is left out and
   listed in the evidence bundle with the reason. The rules are under
   [validation loops](/docs/architecture/validation-loops/).
-* **The verdict names what it rests on** where `core.reporting.verdict_grounds` is
-  on (`reporting/verdict_grounds.py`; off by default). The first section prints the
+* **The verdict names what it rests on** unless `core.reporting.verdict_grounds` is
+  turned off (`reporting/verdict_grounds.py`; on by default). The first section prints the
   grounds the judge named and the entries show, at most six of them unless more speak against
   the verdict: those are all printed. The words the judge copied from an entry or from the
   platform's summary of it, and a name it says is not in it, stand beside each sentence and its

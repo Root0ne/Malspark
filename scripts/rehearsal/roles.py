@@ -13,7 +13,8 @@ answered the same way:
 * the **mediator** names no contradiction and states its agreement;
 * the **judge** answers a STIX bundle with its assessment, one attack-pattern
   per technique the analysts claimed and an indicator only for a value the run
-  holds verbatim; the **technique question** keeps every technique it is asked;
+  holds verbatim; the **technique question** keeps every technique it is asked,
+  and the **grounds question** names one ground, in the words of an entry;
 * the **narrative** and each **composer section** answer the JSON object their
   request shows, citing ids the request carries;
 * the **agreement** question finds no sentence that says otherwise and lists
@@ -111,6 +112,7 @@ _UNUSUAL_STOPS = {
     "mediator_extract": "refusal",
     "judge": "refusal",
     "technique_question": "refusal",
+    "verdict_grounds": "refusal",
     "narrative": "pause_turn",
     "composer": "pause_turn",
     "agreement": "pause_turn",
@@ -123,6 +125,7 @@ class Markers:
     """The product's own words a request's role is read from, taken from its prompt constants."""
 
     technique_question: str
+    verdict_grounds: str
     mediator_extract: str
     mediator: str
     judge: str
@@ -161,7 +164,7 @@ def markers() -> Markers:
     from malspark.agents.prompt_fragments import no_tool_call_question
     from malspark.agents.static_analyst import _extract_load_hint
     from malspark.pipeline.validation import FEEDBACK_PREAMBLE, RetryDrops, retry_drop_question
-    from malspark.reporting import composer, narrative_agent, section_agreement
+    from malspark.reporting import composer, narrative_agent, section_agreement, verdict_grounds
 
     keep = re.search(r"KEEP <label>: <reason>", retry_drop_question(RetryDrops()))
     if keep is None:
@@ -176,6 +179,7 @@ def markers() -> Markers:
     ).splitlines()[0]
     return Markers(
         technique_question=_head(TECHNIQUE_QUESTION_SYSTEM),
+        verdict_grounds=_head(verdict_grounds.GROUNDS_SYSTEM),
         mediator_extract=_head(MEDIATION_EXTRACTION_SYSTEM),
         mediator=_head(MEDIATOR_SYSTEM_HEAD),
         judge=_head(JUDGE_VERDICT_SYSTEM),
@@ -283,6 +287,7 @@ def role_of(request: wire.Request) -> str:
     found = markers()
     for role in (
         "technique_question",
+        "verdict_grounds",
         "mediator_extract",
         "mediator",
         "judge",
@@ -317,7 +322,9 @@ def instance_of(role: str, request: wire.Request) -> str:
 
 
 # The roles each pipeline stage's model calls answer as. ``deadline_hit``
-# aimed at a stage holds only these calls, so the deadline lands in it.
+# aimed at a stage holds only these calls, so the deadline lands in it. The
+# judge's grounds question opens the report stage and is in none of them: held,
+# it would keep every such deadline from the calls that write the report.
 STAGE_ROLES: dict[str, frozenset[str]] = {
     "analysis": frozenset({"analyst"}),
     "debate": frozenset({"mediator", "mediator_extract", "revision"}),
@@ -465,6 +472,8 @@ class Brain:
             )
         if role == "technique_question":
             return _as_schema_call(request, self._technique_answer(request))
+        if role == "verdict_grounds":
+            return wire.Reply(thinking="Reading what was decided from.", text=self._grounds(facts))
         if role == "narrative":
             labels = list(dict.fromkeys(_CLAIM_LABEL.findall(request.all_text)))
             return _as_schema_call(request, self._narrative(facts, labels))
@@ -689,6 +698,21 @@ class Brain:
             for tid in asked
         ]
         return json.dumps(rows)
+
+    @staticmethod
+    def _grounds(facts: _Facts) -> str:
+        """One ground for the verdict: an address with the entry whose line holds it, else the
+        words of the first line."""
+        rows = [
+            {"says": f'It holds the address "{url}".', "entries": [entry], "shows": url}
+            for entry, _tool, value in facts.lines
+            for url in facts.urls
+            if url in value
+        ] or [
+            {"says": "The run read what it is made of.", "entries": [entry], "shows": value[:120]}
+            for entry, _tool, value in facts.lines
+        ]
+        return json.dumps({"answers": [{**row, "points": "harm"} for row in rows[:1]]})
 
     # ---------------------------------------------------------------- reports
 

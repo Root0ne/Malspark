@@ -9,20 +9,29 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import time
 import uuid
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, SystemMessage
 from pydantic import BaseModel
 
 from malspark.agents.judge_agent import JudgeAgent
 from malspark.core.spend import SpendCeilingStop
 from malspark.pipeline.nodes import grounds_of, make_judge_node, make_report_node
 from malspark.pipeline.stopped_run import partial_report, stopped_run_summary
-from malspark.pipeline.validation import ValidationTally
-from malspark.reporting.verdict_grounds import GROUNDS_CALL, GROUNDS_SYSTEM, NOT_YET, UNREADABLE
+from malspark.pipeline.validation import EntryTexts, ValidationTally
+from malspark.reporting.verdict_grounds import (
+    GROUNDS_CALL,
+    GROUNDS_SYSTEM,
+    NOT_YET,
+    UNREADABLE,
+    Record,
+    ask_for_grounds,
+)
 from malspark.schemas.evidence import EvidenceCounter
 from tests.unit.agents.test_the_judges_calls_may_read_the_ledger import _bundle_json
 from tests.unit.pipeline.test_degraded_mode_at_the_judge_node import _Container, _state
@@ -198,6 +207,7 @@ ANSWERS: dict[str, tuple[Any, ...]] = {
         [],
     ),
     "no answer": (RuntimeError("the connection was lost"),),
+    "an answer with no JSON": (AIMessage(content="It rests on the strings."),),
 }
 
 
@@ -323,8 +333,12 @@ class TestWhatItLeaves:
                 ),
                 "the answer was cut off at its output limit",
             ),
+            (
+                AIMessage(content="It rests on the strings."),
+                "the answer holds no list of grounds",
+            ),
         ],
-        ids=["lost", "cut off"],
+        ids=["lost", "cut off", "no JSON"],
     )
     def test_no_answer_is_said_and_leaves_no_grounds(
         self, reporting: Any, answer: Any, why: str
@@ -343,6 +357,104 @@ class TestWhatItLeaves:
         assert not llm.asked()
         why = result["run_summary"]["verdict_grounds"]["why"]
         assert why == "not asked: the spend ceiling is exhausted"
+
+    @pytest.mark.parametrize("tokens", [1_500, 8_000, 200_000])
+    def test_a_window_too_small_for_an_answer_is_not_asked(
+        self, reporting: Any, monkeypatch: Any, tokens: int
+    ) -> None:
+        """A local model's window may not hold the question; the report is as without it."""
+        window = SimpleNamespace(tokens=200_000)
+        budget = SimpleNamespace(derives=True, chars_per_token=4, window=window)
+        monkeypatch.setattr(JudgeAgent, "_context_budget", lambda _self: budget)
+
+        def report(on: bool) -> tuple[dict[str, Any], _Llm]:
+            window.tokens = 200_000
+            left, llm, judging = _judged(on, [HOLDS])
+            window.tokens = tokens
+            _held, result = _reported(reporting, left, judging)
+            assert result is not None
+            return result, llm
+
+        (off, _llm), (on, llm) = report(False), report(True)
+        said = on["run_summary"]["verdict_grounds"]
+        assert _numbered(on["malware_report"]) == _numbered(off["malware_report"])
+        if tokens == 1_500:
+            assert not llm.asked() and "verdict_grounds" not in on["malware_report"]
+            assert said["why"] == "not asked: it leaves no room for an answer in the model's window"
+        else:
+            assert len(llm.asked()) == 1 and said["answered"] is True
+
+    @pytest.mark.parametrize(("cap", "asked"), [(400, 1), (1_024, 0), (8_000, 0)])
+    def test_an_answer_shorter_than_the_least_needs_no_more_room_than_its_cap(
+        self, monkeypatch: Any, cap: int, asked: int
+    ) -> None:
+        judge, llm = self._with_room_for(monkeypatch, [500], cap)
+        turns = [SystemMessage(content=GROUNDS_SYSTEM)]
+        text, why = asyncio.run(
+            judge.answer_after_the_verdict(turns, ledger=[], call=GROUNDS_CALL, what="The question")
+        )
+        assert len(llm.calls) == asked and bool(text) is bool(asked)
+        assert bool(asked) or why.startswith("not asked: it leaves no room for an answer")
+
+    def test_the_question_back_is_not_sent_into_a_full_window(self, monkeypatch: Any) -> None:
+        judge, llm = self._with_room_for(monkeypatch, [9_000, 500], 8_000)
+
+        async def send(turns: list[Any]) -> tuple[str, str]:
+            answered: tuple[str, str] = await judge.answer_after_the_verdict(
+                turns, ledger=[], call=GROUNDS_CALL, what="The question"
+            )
+            return answered
+
+        record = Record(EntryTexts.from_ledger([], None))
+        grounds, said = asyncio.run(ask_for_grounds(send, "Why?", "Malicious", record))
+        assert len(llm.asked()) == 1 and said["answered"] is True
+        assert said["second"] == "not asked: it leaves no room for an answer in the model's window"
+        assert grounds is not None and len(grounds.left_out) == 1
+
+    @staticmethod
+    def _with_room_for(monkeypatch: Any, left: list[int], cap: int) -> tuple[JudgeAgent, _Llm]:
+        """A judge of the output cap ``cap`` whose window leaves ``left`` tokens, call by call."""
+        llm = _Llm([WRONG], [WRONG])
+        judge = JudgeAgent(llm=llm)  # type: ignore[arg-type]
+        room = iter(left)
+        monkeypatch.setattr(judge, "_output_left", lambda _turns: next(room))
+        capped = SimpleNamespace(tokens=cap, sentence="")
+        monkeypatch.setattr(judge, "_output_cap", lambda: capped)
+        return judge, llm
+
+    @pytest.mark.parametrize(
+        ("limit", "ran", "mean", "asked"),
+        [
+            (None, 9_000.0, 40.0, True),
+            (3_600, 600.0, 40.0, True),
+            (3_600, 3_300.0, 40.0, False),
+            (3_600, 3_300.0, None, True),
+            (3_600, 3_700.0, None, False),
+        ],
+        ids=["no limit", "room", "too little", "nothing measured", "none left"],
+    )
+    def test_a_job_whose_time_would_not_hold_it_beside_the_report_is_not_asked(
+        self, reporting: Any, limit: Any, ran: float, mean: Any, asked: bool
+    ) -> None:
+        """Two calls of the question and ten of the report, at 40 seconds a call."""
+        left, llm, judging = _judged(True, [HOLDS])
+        reporting.config.job_timeout = limit
+        reporting.planned_report_calls.return_value = (8, 2)
+
+        async def writes(*_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        reporting.get_narrative_agent.return_value = _writer(writes)
+        reporting.get_generation_rates.return_value.mean_call_seconds.return_value = mean
+        left["run_started_at"] = time.time() - ran
+        _held, result = _reported(reporting, left, judging)
+        assert result is not None and len(llm.asked()) == int(asked)
+        said = result["run_summary"]["verdict_grounds"]
+        assert said["answered"] is asked
+        if not asked:
+            assert said["why"].startswith("not asked: the job's time limit leaves ")
+            needs = int(12 * (mean or 0))
+            assert said["why"].endswith(f"and the question and the report may take {needs}")
 
     def test_a_run_taken_up_again_without_the_question_says_so(self, reporting: Any) -> None:
         left, llm, judging = _judged(True, [HOLDS])
@@ -386,6 +498,12 @@ class TestAVerdictThatIsNotAskedAbout:
         left, llm, judging = _judged(True)
         assert left["run_summary"]["verdict_grounds"] == {"answered": False, "why": why}
         assert getattr(judging, "grounds_to_ask", None) is None and not llm.asked()
+
+
+def test_it_is_asked_unless_it_is_turned_off() -> None:
+    from malspark.core.config import ReportingConfig
+
+    assert ReportingConfig().verdict_grounds is True
 
 
 def test_the_meter_refuses_the_question_once_the_ceiling_is_reached() -> None:
