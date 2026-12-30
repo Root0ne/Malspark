@@ -14,6 +14,7 @@ import pytest
 
 from malspark.core.platform_sources import SANDBOX_SOURCE
 from malspark.pipeline.validation import EntryTexts
+from malspark.reporting.absence_answers import rules_out_the_rest
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.verdict_grounds import (
     ABSENT_AT_MOST,
@@ -368,6 +369,7 @@ class TestWhatIsAbsent:
             "OpenOtherThing, ShutThing, CloseThing",
             "OpenOtherThing, ShutThing, and CloseThing",
             '"OpenOtherThing"; "ShutThing" or "CloseThing"',
+            "OpenOtherThing, ShutThing nor CloseThing",
             ["OpenOtherThing", "ShutThing and CloseThing"],
         ],
     )
@@ -385,6 +387,55 @@ class TestWhatIsAbsent:
         said = f'It holds no "{name}".' if " " in name else f"It holds no {name} rows."
         ground = _record().held(_row(said, "ev_0005", absent=name))
         assert (ground.reason, ground.absent) == ("", [name])
+
+    @pytest.mark.parametrize(
+        "absent", ["ShutThing, CloseThing", ["ShutThing", "CloseThing"]], ids=["a text", "a list"]
+    )
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "It imports no ShutThing, CloseThing or OpenOneThing.",
+            "It imports no OpenOneThing, ShutThing, or CloseThing.",
+            "It imports no ShutThing, no CloseThing and no `OpenOneThing`.",
+            "It imports no ShutThing, CloseThing and OpenOneThing.",
+            "It imports neither ShutThing nor CloseThing nor OpenOneThing.",
+            "No ShutThing, CloseThing or OpenOneThing is imported.",
+            "No ShutThing, CloseThing and OpenOneThing is imported.",
+            "It imports neither the ShutThing nor the CloseThing nor the OpenOneThing.",
+            "ShutThing, CloseThing and OpenOneThing are not imported.",
+            "OpenOneThing, ShutThing and CloseThing are not imported.",
+        ],
+    )
+    def test_every_name_the_sentence_denies_is_given(self, said: str, absent: Any) -> None:
+        reason = _record().held(_row(said, "ev_0005", absent=absent)).reason
+        assert reason.startswith('its "absent" leaves out "OpenOneThing", which the sentence joins')
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "It imports no ShutThing, but OpenOneThing.",
+            "It imports no ShutThing, and OpenOneThing stands in its imports.",
+            "It imports no ShutThing and OpenOneThing is imported.",
+            "It imports no ShutThing, OpenOneThing only.",
+            "It imports no ShutThing, and OpenOneThing and OpenTwoThing are imported.",
+            "It imports OpenOneThing and no ShutThing.",
+            "It imports OpenOneThing or OpenTwoThing, and no ShutThing.",
+            "It imports OpenOneThing, and ShutThing is not imported.",
+            "It imports OpenOneThing, not ShutThing.",
+            "It imports no ShutThing; OpenOneThing is there.",
+            "It imports no ShutThing, the OpenOneThing import is there.",
+            "Beside OpenOneThing, ShutThing is not imported.",
+            "It imports no ShutThing, 0x8664 being its machine.",
+        ],
+    )
+    def test_a_name_it_affirms_beside_them_is_not_asked_for(self, said: str) -> None:
+        row = _row(said, "ev_0005", absent="ShutThing", shows="OpenOneThing")
+        assert _record().held(row).reason == ""
+
+    @pytest.mark.parametrize("name", ["OpenOneThing, ShutThing", "ShutThing or OpenOneThing"])
+    def test_one_quoted_text_of_several_names_hides_none(self, name: str) -> None:
+        reason = _record().held(_row(f'It holds no "{name}".', "ev_0005", absent=name)).reason
+        assert 'ev_0005 holds "OpenOneThing"; quote each name by itself' in reason
 
     @pytest.mark.parametrize("absent", [".onion", ".onion address"])
     def test_an_ending_an_entry_holds_is_not_absent(self, absent: str) -> None:
@@ -438,6 +489,10 @@ class TestWhatIsAbsent:
             (
                 {"says": "It imports no ShutThing.", "absent": "ShutThing, CloseThing"},
                 'gives "ShutThing, CloseThing" as one name; give a list',
+            ),
+            (
+                {"says": "It imports no ShutThing.", "absent": "ShutThing nor CloseThing"},
+                'gives "ShutThing nor CloseThing" as one name; give a list',
             ),
             (
                 {
@@ -575,10 +630,71 @@ class TestADenialWithoutAName:
             assert 'in place of the denial what the entry does hold ("the process tree' in reason
 
     def test_what_the_entry_does_hold_stands_in_its_place(self) -> None:
-        said = 'The process tree holds only "wiper.exe".'
+        said = 'The process tree holds "wiper.exe".'
         row = _row(said, "ev_0006", shows='"processes": ["wiper.exe"]')
         assert _record().held(row).reason == ""
-        assert "the process tree holds only" in GROUNDS_SYSTEM
+
+
+class TestThatThereIsNothingBeside:
+    """ "Only" denies the rest, which an entry shown in part does not show."""
+
+    ANSWERS = {
+        "whole": {"processes": ["a.exe"], "total": 1},
+        "a page": {"processes": ["a.exe"], "total": 40, "next_offset": 1},
+        "truncated": {"processes": ["a.exe"], "truncated": True},
+    }
+
+    def _held(self, said: str, form: str, cut: bool = False) -> VerdictGround:
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="static",
+            tool="a_tool_nobody_declared",
+            args={},
+            server=None,
+            output=json.dumps(self.ANSWERS[form]),
+        )
+        texts = EntryTexts.from_ledger([entry], None)
+        texts = replace(texts, partial=frozenset({"ev_0001"})) if cut else texts
+        return Record(texts).held(_row(said, "ev_0001", shows='"a.exe"'))
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            'The process tree holds only "a.exe".',
+            'It is solely "a.exe" that runs.',
+            'It runs just "a.exe".',
+            '"a.exe" runs alone.',
+            'The tree is exclusively "a.exe".',
+        ],
+    )
+    def test_is_shown_by_a_whole_entry_alone(self, said: str) -> None:
+        whole = self._held(said, "whole")
+        assert (whole.reason, whole.shows) == ("", '"a.exe"')
+        proves = "what it lacks proves nothing"
+        assert f"ev_0001 shows 1 of 40 rows: {proves}" in self._held(said, "a page").reason
+        assert f"ev_0001 may be kept in part: {proves}" in self._held(said, "truncated").reason
+        assert f"ev_0001 is kept in part: {proves}" in self._held(said, "whole", cut=True).reason
+
+    @pytest.mark.parametrize("words", ["nothing but", "no other than", "nothing else than"])
+    def test_a_word_of_denial_beside_it_asks_for_its_own_proof(self, words: str) -> None:
+        reason = self._held(f'It runs {words} "a.exe".', "a page").reason
+        assert reason.startswith("it denies something")
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            'The process tree holds "a.exe".',
+            'It starts "a.exe" just after it runs.',
+            'It runs "a.exe" from read-only memory.',
+        ],
+    )
+    def test_a_sentence_that_rules_nothing_out_stands_on_a_part(self, said: str) -> None:
+        assert self._held(said, "a page").reason == ""
+
+    def test_the_word_in_a_quoted_text_is_the_files(self) -> None:
+        assert rules_out_the_rest("It runs only once.")
+        assert not rules_out_the_rest('It shows "for members only".')
 
 
 class TestTheDetonationItSpeaksOf:

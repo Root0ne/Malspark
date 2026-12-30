@@ -187,20 +187,37 @@ def _borne_out(amount: str, words: set[str], numbers: Collection[Decimal | str])
     )
 
 
-# The ending of a file's or a host's name (".onion", ".4b7f"), no fraction of a number.
+# The ending of a file's or a host's name (".onion", ".4b7f"), no fraction of a number. What
+# follows a number's dot (".5x" in "1.5x") is none either (:func:`_after_a_number`).
 _ENDING = re.compile(rf"\.(?!\d[\d.]*{_UNIT}?(?!\w))\w", re.IGNORECASE)
+
+
+# The characters before a dot in which a number's beginning is looked for.
+_NUMBER_REACH = 64
+
+
+def _after_a_number(text: str, at: int) -> bool:
+    """Whether what stands before ``at`` in ``text`` is a number or a version ("1", "v1.2"), no
+    end of a name ("a1")."""
+    before = text[max(at - _NUMBER_REACH, 0) : at]
+    head = before.rstrip("0123456789.")
+    if not before[len(head) :].strip("."):
+        return False
+    if head.endswith("v"):
+        head = head[:-1]
+    return not (head[-1:].isalnum() or head.endswith("_"))
 
 
 def _stands_whole(value: str, text: str) -> bool:
     """Whether ``value`` stands in ``text`` (both as :func:`_same`), no part of a longer name.
-    An ending stands where a longer name ends with it: ".onion" in "x.onion"."""
+    An ending stands where a longer name ends with it: ".onion" in "x.onion". A name written
+    with a dot before it (".text") is told from an ending by nothing, and is read as one."""
     dotted, ending = "." in value, _ENDING.match(value) is not None
     at = text.find(value)
     while at >= 0:
         before, after = text[at - 1 : at], text[at + len(value) : at + len(value) + 2]
-        begins = ending or not (
-            before.isalnum() or before == "_" or (dotted and before in (".", "-"))
-        )
+        begins = not (before.isalnum() or before == "_" or (dotted and before in (".", "-")))
+        begins = begins or (ending and not (value[1].isdigit() and _after_a_number(text, at)))
         # A break written as an escape in an entry's text ends no name: "\\nOpenThing".
         begins = begins or (before in ("n", "r", "t") and text[at - 2 : at - 1] == "\\")
         ends = not (after[:1].isalnum() or after[:1] == "_") and not (

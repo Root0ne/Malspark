@@ -44,12 +44,12 @@ from malspark.reporting.section_agreement import LEFT_OUT_CODES
 from malspark.reporting.statement_nature import judged_words, of_the_report, stands_by_nature
 from malspark.reporting.statement_reading import Reader
 from malspark.reporting.statement_round import StatementRound, check_statements
-from malspark.reporting.statement_values import not_held
+from malspark.reporting.statement_values import _stands_whole, not_held
 from malspark.reporting.statements import statements_of
 from malspark.schemas.evidence import LedgerEntry, build_entry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 from tests.credential_shapes import prefixed_key
-from tests.linear_cost import assert_ratio
+from tests.linear_cost import assert_ratio, assert_scales
 from tests.unit.reporting.test_one_verbatim_text_is_one_passage_wherever_it_prints import _twice
 
 CALLS = {"calls": [{"name": "OpenThing", "at": "0x4021"}, {"name": "ReadThing", "at": "0x4055"}]}
@@ -1474,6 +1474,32 @@ def test_an_ending_and_a_name_with_its_own_underscores_are_held(text: str, lacks
     held = "http://examplevault.onion/x a.tiff.4b7f 10.5kb 2.5 _DAT_00001280 = 1; __start_it(); "
     assert not_held(text, "", [f"{held} OneThing OtherThing onion example"]) == lacks
     assert not_held(text, f"It was {held} OneThing OtherThing onion example", []) == lacks
+
+
+@pytest.mark.parametrize(
+    ("value", "held", "stands"),
+    [
+        (".5x", "grew 1.5x", False),
+        (".5kbps", "at 1.5kbps", False),
+        (".5mbit", "at 1.5mbit", False),
+        (".5e3", "is 1.5e3", False),
+        (".2rc1", "the build v1.2rc1", False),
+        (".1.2rc1", "the build 3.1.2rc1", False),
+        (".5x", f"grew {'1' * 100}.5x", False),
+        (".4b7f", "a.tiff.4b7f", True),
+        (".4b7f", "report1.4b7f", True),
+        (".7z", "backup.7z", True),
+        (".7z", "part_1.7z", True),
+        (".onion", "examplevault.onion", True),
+        (".onion", "examplevault2.onion", True),
+    ],
+)
+def test_the_rest_of_a_number_is_no_ending(value: str, held: str, stands: bool) -> None:
+    assert not_held(f'It holds "{value}".', "", [held]) == ([] if stands else [value])
+
+
+def test_an_ending_after_numbers_costs_one_pass() -> None:
+    assert_scales(lambda size: "1.1x" * size, 2_000, lambda text: _stands_whole(".1x", text))
 
 
 @pytest.mark.parametrize(

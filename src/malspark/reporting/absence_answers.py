@@ -34,6 +34,13 @@ _NEGATION = re.compile(
     r"|n't\b",
     re.IGNORECASE,
 )
+# A word that says there is nothing beside what is named: true only of what was read whole.
+_NOTHING_BESIDE = re.compile(
+    r"(?<!\bnot )(?<![\w-])(?:only|solely|exclusively|alone|nothing\s+(?:but|else)|no\s+other"
+    r"|just(?!\s+(?:after|before|as|like|above|below|under|over)\b))(?![\w-])",
+    re.IGNORECASE,
+)
+_QUOTED = re.compile(r"\"[^\"]*\"|“[^”]*”|`[^`]*`")
 # Where a clause ends inside a sentence: a mark, a citation's bracket, or a word
 # that joins two clauses.
 CLAUSE_SPLIT = re.compile(
@@ -82,6 +89,12 @@ QUOTE_FLOOR = 12
 def carries_negation(text: str) -> bool:
     """Whether the text denies something (:data:`_NEGATION`)."""
     return _NEGATION.search(text) is not None
+
+
+def rules_out_the_rest(text: str) -> bool:
+    """Whether the text says there is nothing beside what it names (:data:`_NOTHING_BESIDE`),
+    in words of its own and not in a quoted text."""
+    return _NOTHING_BESIDE.search(_QUOTED.sub(" ", text)) is not None
 
 
 def clauses_of(sentence: str) -> list[str]:

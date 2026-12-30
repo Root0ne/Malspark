@@ -36,8 +36,8 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from malspark.analysis.detonation_reads import later_detonation_name
 from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import scrub
-from malspark.reporting.absence_answers import carries_negation
-from malspark.reporting.entry_denials import value_held
+from malspark.reporting.absence_answers import carries_negation, rules_out_the_rest
+from malspark.reporting.entry_denials import checkable_values, value_held
 from malspark.reporting.ledger_projection import shown_in_part
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.prose_decisions import _TECHNIQUE_RE
@@ -57,7 +57,7 @@ from malspark.reporting.statement_questions import (
 )
 from malspark.reporting.statement_reading import row_stands
 from malspark.reporting.statement_rows import detonation_read
-from malspark.reporting.statement_values import _same, _stands_whole, not_held
+from malspark.reporting.statement_values import _NUMBER, _named, _same, _stands_whole, not_held
 from malspark.reporting.statements import cited_in
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.judgement import BENIGN_VERDICT, VERDICT_VALUES, verdict_word
@@ -328,6 +328,12 @@ class Record:
         denies = carries_negation(said)
         if absent and not denies:
             yield 'it gives "absent" and denies nothing; say so with "no", "not" or "never"'
+        if absent and (more := _denied_beside(said, absent)):
+            yield (
+                f'its "absent" leaves out {", ".join(map(quoted, more[:3]))}, which the sentence '
+                "joins to a name it denies; give every name the sentence denies, or say of the "
+                "others in a sentence of their own what the entry holds"
+            )
         if denies and not absent and not (carries_negation(copied) or _SAYS_NO.search(copied)):
             yield (
                 'it denies something: give in "absent" the name the entry does not hold, copy in '
@@ -382,9 +388,17 @@ class Record:
             for one in ids:
                 if self._holds(one, name):
                     yield f'its "absent" names {quoted(name)}, and {one} holds it or its words'
+                if part := self._part_held(one, name):
+                    yield (
+                        f'its "absent" names {quoted(name)}, and {one} holds {quoted(part)}; '
+                        "quote each name by itself, and give as a list those the entry does not "
+                        "hold"
+                    )
             rest = _as_written(name).sub(" ", rest)
         entry_of, cut = self._grounds._entry, self.entries.partial
-        parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if absent}
+        # That there is nothing beside what is named is a denial as well.
+        whole = bool(absent) or rules_out_the_rest(said)
+        parts = {one: shown_in_part(entry_of(one), one in cut) for one in ids if whole}
         if each := ", ".join(f"{one} {part}" for one, part in parts.items() if part):
             yield (
                 f"{each}: what it lacks proves nothing; say what is absent in a sentence of its "
@@ -450,6 +464,15 @@ class Record:
             return True
         return not self._grounds._asked_for(entry, name) and value_held(self.entries, entry, name)
 
+    def _part_held(self, entry: str, name: str) -> str:
+        """The one of several names in the text ``name`` an entry holds whole, ``""`` for none."""
+        if self._grounds._gave_nothing(entry):
+            return ""
+        answer = self._answer(entry)
+        named = (one for one in _parts_of(name) if checkable_values(one) == [one])
+        held = (one for one in named if any(map(str.isalpha, one)))
+        return next((one for one in held if not not_held(f'"{one}"', "", [answer])), "")
+
     def _lacking(self, said: str, values: Sequence[str], entry: str) -> set[str]:
         """The ``values`` of ``said`` neither one entry holds, as a text or in another spelling,
         nor its summary. An answer that found nothing only repeats what it was asked."""
@@ -499,7 +522,7 @@ def _is_named(name: str, said: str, names: Collection[str]) -> bool:
 
 
 # What parts the names given as one text.
-_BETWEEN_NAMES = re.compile(r"[,;]\s*(?:(?:and|or)\s)?|\s(?:and|or)\s", re.IGNORECASE)
+_BETWEEN_NAMES = re.compile(r"[,;]\s*(?:(?:and|or|nor)\s)?|\s(?:and|or|nor)\s", re.IGNORECASE)
 
 
 def _parts_of(text: str) -> list[str]:
@@ -518,6 +541,77 @@ def _one_by_one(said: str, absent: Sequence[str]) -> list[str]:
         named = bool(parts) and all(_is_named(part, said, names) for part in parts)
         out += parts if named else [text]
     return out
+
+
+# What joins two names of one list, with the marks around them; a "no" in it denies what follows.
+_JOINS = re.compile(
+    r"[\"'`”’*)]*(?P<by>\s*,\s*(?:(?:and|or|nor)\s)?|\s(?:and/or|and|or|nor)\s)\s*"
+    r"(?P<no>(?:no|not)\s+)?(?:any\s+|(?<=or\s)(?:the|an?)\s+)?[\"'`“‘*(]*",
+    re.IGNORECASE,
+)
+# What follows a name that opens a clause of its own: "no A, and B is called".
+_OWN_CLAUSE = re.compile(
+    r"[\"'`”’*]*\s+(?:(?:is|was|has|does|did|can|could|being|only|alone|instead)\b"
+    r"|[a-z]+(?:[a-rt-z]s|ed)\s+\w)",
+    re.IGNORECASE,
+)
+_OF_SEVERAL = re.compile(r"[\"'`”’*]*\s+(?:are|were|do|have)\b", re.IGNORECASE)
+# A number that counts nothing after it.
+_LISTED_NUMBER = re.compile(r"[\"'`”’*)]*\s*(?:$|[.,;]|(?:and|or|nor)\b)", re.IGNORECASE)
+
+
+def _places_of(said: str) -> list[tuple[int, int, str]]:
+    """Where ``said`` writes each of its names, in order: begin, end, and the name."""
+    names = {name for name, _own in _named(said)}
+    names |= {
+        found.group()
+        for found in _NUMBER.finditer(said)
+        if found.group()[0].isdigit() and _LISTED_NUMBER.match(said, found.end())
+    }
+    places: list[tuple[int, int, str]] = []
+    for name in sorted(names, key=lambda one: (-len(one), one)):
+        words = r"\s+".join(map(re.escape, name.split()))
+        for found in re.finditer(rf"(?<![^\W_])_*{words}_*(?![^\W_])", said):
+            if all(found.end() <= begin or found.start() >= end for begin, end, _ in places):
+                places.append((*found.span(), name))
+    return sorted(places)
+
+
+def _denied_beside(said: str, absent: Sequence[str]) -> list[str]:
+    """The names ``said`` joins to one of ``absent`` by a comma, "and", "or" or "nor", and so
+    denies with it, that ``absent`` lacks. A clause of its own joined to them is left aside."""
+    given = {_bare(name) for name in absent}
+    out: list[str] = []
+    lists: list[list[tuple[int, int, str, str]]] = []
+    for begin, end, name in _places_of(said):
+        joint = _JOINS.fullmatch(said, lists[-1][-1][1], begin) if lists else None
+        by = " ".join(joint["by"].lower().split()) if joint else ""
+        if joint and joint["no"]:
+            # "It holds A and no B" affirms the first; "no A, no B" denies both.
+            joint, by = (joint if _bare(lists[-1][-1][2]) in given else None), "nor"
+        if joint:
+            lists[-1].append((begin, end, name, by))
+        else:
+            lists.append([(begin, end, name, "")])
+    for held in lists:
+        begin, end, by = held[0][0], held[-1][1], held[-1][3]
+        before = carries_negation(said[:begin])
+        # "No A and B is there" denies its whole subject.
+        opens = before and carries_negation(said[:begin].split(maxsplit=1)[0])
+        if by and not by.endswith("or"):
+            if (_OWN_CLAUSE.match(said, end) and not opens) or (by == ", and" and len(held) == 2):
+                held = held[:-1]
+            elif _OF_SEVERAL.match(said, end):
+                # "A and B are not there" denies both; "no A, and B and C are" the first alone.
+                if before and not opens:
+                    continue
+                before = True
+        first = next((at for at, one in enumerate(held) if _bare(one[2]) in given), None)
+        if first is None:
+            continue
+        joined = held if before or by.endswith("or") else held[first:]
+        out += [one[2] for one in joined if _bare(one[2]) not in given]
+    return list(dict.fromkeys(out))
 
 
 # How an entry says no without a word of denial: a value of nothing.
