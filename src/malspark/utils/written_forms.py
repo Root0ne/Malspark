@@ -26,6 +26,7 @@ import re
 import sys
 import unicodedata
 from collections.abc import Iterable
+from typing import Any
 
 # How the triage pack writes a character that would break its line or its
 # quoting. One table, read by the pack when it writes a string and by every
@@ -508,6 +509,64 @@ def _json_read(text: str) -> str | None:
     return value if isinstance(value, str) and value != text else None
 
 
+# A path a JSON text writes with single backslashes: its reader takes each backslash with the
+# letter behind it for a line break or a tab. It opens with a drive, a variable or a separator of
+# its own, and goes on over the characters those escapes stand for. Dots open none: a listing
+# writes ``.`` and ``..`` on lines of their own, before its names.
+_PATH_READ_AS_BREAKS_RE = re.compile(
+    r"(?:(?<![^\W_])[a-z]:|%[\w()]+%|(?<![^\s\"'`(=])\\[^\s\\/\"'`]++)"
+    r"(?:[\b\t\n\f\r][^\s\b\\/\"'`]++)++",
+    re.IGNORECASE,
+)
+_BREAKS_WRITTEN = str.maketrans({"\b": "\\b", "\t": "\\t", "\n": "\\n", "\f": "\\f", "\r": "\\r"})
+
+
+# A character a JSON text may write as an escape: a quote, a slash, a backslash, a control
+# character and all beyond ASCII.
+_MAY_BE_ESCAPED_RE = re.compile(r"[\"/\\\x00-\x1f\x7f-\U0010ffff]")
+
+
+def json_document(text: str) -> Any:
+    """The JSON object or list ``text`` is as a whole, or ``None``."""
+    if text.lstrip()[:1] not in ("{", "["):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):
+        return None
+
+
+def json_strings(text: str) -> tuple[str, ...]:
+    """The strings of a JSON document that read otherwise in it, as the characters they are.
+
+    Its values, in order, that hold a character JSON may write as an escape: any other string
+    reads the same in the document. A string that is a document itself is read for its own
+    strings instead, every one of them: once for each level a text really has. ``()`` for a
+    text that is no such document, or escapes nothing. A path written with single backslashes
+    from its drive on keeps them (``C:\\new`` is no ``C:`` before a line ``ew``). Linear: each
+    level more doubles the backslashes that write it.
+    """
+    out: list[str] = []
+    if "\\" not in text:
+        # Nothing in it is escaped.
+        return ()
+    # Each value with whether it stands in a document written as a string.
+    stack: list[tuple[Any, bool]] = [(json_document(text), False)]
+    while stack:
+        node, inner = stack.pop()
+        if isinstance(node, dict):
+            stack.extend((item, inner) for item in reversed(node.values()))
+        elif isinstance(node, list):
+            stack.extend((item, inner) for item in reversed(node))
+        elif not isinstance(node, str) or not (inner or _MAY_BE_ESCAPED_RE.search(node)):
+            continue
+        elif (document := json_document(node)) is not None:
+            stack.append((document, True))
+        else:
+            out.append(_PATH_READ_AS_BREAKS_RE.sub(lambda m: m[0].translate(_BREAKS_WRITTEN), node))
+    return tuple(out)
+
+
 # The escapes the pack writes, read back: ``\x``, ``\u`` and ``\U`` by their code
 # point and the short forms of ``PACK_ESCAPES``. A text stored before the last
 # two were written has ``\x`` with as many hex digits as the code point takes.
@@ -583,6 +642,13 @@ def pack_reads(text: str) -> tuple[str, ...]:
     return tuple(readings)
 
 
+def plain_readings(value: str) -> tuple[str, ...]:
+    """``value`` as written, then each value the escapes it carries spell (JSON's, the pack's)."""
+    text = str(value or "")
+    read = (text, _json_read(text), *pack_reads(text))
+    return tuple(dict.fromkeys(one for one in read if one))
+
+
 def _wider_escapes(text: str) -> str:
     """``text`` with each character above U+00FF the pack writes out in the ``\\x`` of an older
     stored text, which has as many digits as the code point takes; ``text`` where it has none."""
@@ -612,10 +678,7 @@ def written_forms(value: str) -> tuple[str, ...]:
     text = str(value or "")
     if not text:
         return ()
-    bases = [text]
-    for read in (_json_read(text), *pack_reads(text)):
-        if read and read not in bases:
-            bases.append(read)
+    bases = plain_readings(text)
     forms: list[str] = []
     for base in bases:
         # A text escaped before it was lower-cased — the run's corpus is — keeps

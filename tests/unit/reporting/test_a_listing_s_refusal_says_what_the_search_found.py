@@ -280,7 +280,7 @@ BUILT: list[tuple[str, str, str, list[LedgerEntry], list[str]]] = [
                 output='{"key": "HKLM\\\\Software\\\\ExampleVendor7731\\\\Agent\\\\Setup"}',
             )
         ],
-        [],
+        ["ev_0001 (reg_dump)"],
     ),
     (
         "B5 UTF-16 text",

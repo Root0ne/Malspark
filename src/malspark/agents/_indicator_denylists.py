@@ -14,6 +14,7 @@ the audit surface (what's deny / what's allow) is easy to read.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from urllib.parse import urlsplit
 
@@ -353,7 +354,7 @@ _ESCAPE_LETTERS = frozenset('nrt"\\/bf')
 _ENDS_A_PATH_COMPONENT = "\\/ \t\"'"
 
 
-def whole_value_in(literal: str, haystack: str) -> bool:
+def whole_value_in(literal: str, haystack: str, *, plain: bool = False) -> bool:
     """Whether ``literal`` appears in ``haystack`` as a value of its own.
 
     Containment by substring says a truncated MD5 is present whenever the whole
@@ -385,8 +386,13 @@ def whole_value_in(literal: str, haystack: str) -> bool:
     ``192.168.1.1`` and ``evil.com`` is not found inside ``notevil.com``,
     ``sub.evil.com`` or ``evil.com.br`` — except at the end of a value, where a
     ``.`` that nothing continues is the sentence's full stop.
+
+    ``plain`` is for a text whose escapes are read already
+    (``written_forms.json_strings``): a backslash in it is a backslash and
+    bounds nothing as an escape, and a letter of any alphabet goes on through a
+    value.
     """
-    return next(whole_value_starts(literal, haystack), None) is not None
+    return next(whole_value_starts(literal, haystack, plain=plain), None) is not None
 
 
 def whole_path_in(literal: str, haystack: str) -> bool:
@@ -402,11 +408,11 @@ def whole_path_in(literal: str, haystack: str) -> bool:
     return any(True for _start in whole_path_starts(literal, haystack))
 
 
-def whole_path_starts(literal: str, haystack: str) -> Iterator[int]:
+def whole_path_starts(literal: str, haystack: str, *, plain: bool = False) -> Iterator[int]:
     """Where :func:`whole_path_in` finds ``literal`` in ``haystack``, left to right."""
     lowered = str(literal or "").lower()
-    for start in whole_value_starts(lowered, haystack):
-        if not _leads_a_longer_path(haystack, start + len(lowered)):
+    for start in whole_value_starts(lowered, haystack, plain=plain):
+        if not _leads_a_longer_path(haystack, start + len(lowered), plain):
             yield start
 
 
@@ -416,7 +422,7 @@ def whole_path_starts(literal: str, haystack: str) -> Iterator[int]:
 _OPENS_NO_COMPONENT = frozenset("\"'<>|*?;,)]}")
 
 
-def _leads_a_longer_path(haystack: str, end: int) -> bool:
+def _leads_a_longer_path(haystack: str, end: int, plain: bool = False) -> bool:
     """Whether a path separator at ``end`` joins a further component to the value before it.
 
     A backslash that opens an escape (``\\n`` after a value in JSON text) ends
@@ -433,6 +439,7 @@ def _leads_a_longer_path(haystack: str, end: int) -> bool:
         return False
     if (
         after == "\\"
+        and not plain
         and haystack[end + 1 : end + 2] not in ("\\", "/")
         and _is_an_escape(haystack, end)
     ):
@@ -493,7 +500,7 @@ def _a_lone_separator(haystack: str, index: int, value: str) -> bool:
     return value[:1] not in _ESCAPE_LETTERS or _separates_a_path(haystack, index)
 
 
-def whole_value_starts(literal: str, haystack: str) -> Iterator[int]:
+def whole_value_starts(literal: str, haystack: str, *, plain: bool = False) -> Iterator[int]:
     """Where ``literal`` starts in ``haystack`` as a value of its own, left to right.
 
     :func:`whole_value_in`'s boundary rule, asked of every occurrence rather
@@ -507,11 +514,46 @@ def whole_value_starts(literal: str, haystack: str) -> Iterator[int]:
     continues = _continuation_for(lowered)
     start = haystack.find(lowered)
     while start != -1:
-        if _opens_a_value(haystack, start, continues) and _closes_a_value(
-            haystack, start + len(lowered), continues
+        if _opens_a_value(haystack, start, continues, plain) and _closes_a_value(
+            haystack, start + len(lowered), continues, plain
         ):
             yield start
         start = haystack.find(lowered, start + 1)
+
+
+def runs_read_alike(text: str) -> str:
+    """A decoded text (``written_forms.json_strings``) for a search that is not told so (``plain``).
+
+    Left out is each run between white space that such a search would read otherwise: one where a
+    backslash with a letter passes for an escape, and one where a letter beyond ASCII, which goes
+    on through a value, stands beside a letter, a digit or ``_`` and would bound it. White space
+    bounds a value for both, so what stands beside a run left out is read as it was.
+    """
+    if "\\" not in text and text.isascii():
+        return text
+    return _RUN_RE.sub(lambda run: "" if _is_read_otherwise(run[0].lower()) else run[0], text)
+
+
+def _is_read_otherwise(run: str) -> bool:
+    return any(
+        _is_an_escape(run, found.start()) for found in _BACKSLASH_AND_LETTER_RE.finditer(run)
+    ) or any(
+        _a_letter_beyond_ascii(found[0]) and _touches_a_name(run, found.start())
+        for found in _BEYOND_ASCII_RE.finditer(run)
+    )
+
+
+def _touches_a_name(run: str, at: int) -> bool:
+    return any(
+        _NAME_CHARACTER_RE.match(beside)
+        for beside in (run[max(0, at - 1) : at], run[at + 1 : at + 2])
+    )
+
+
+_RUN_RE = re.compile(r"\S+")
+_BACKSLASH_AND_LETTER_RE = re.compile(r"\\[a-z]")
+_BEYOND_ASCII_RE = re.compile(r"[^\x00-\x7f]")
+_NAME_CHARACTER_RE = re.compile(r"[a-z0-9_]")
 
 
 # What runs on into a value inside a longer run of text: a letter or a digit.
@@ -756,19 +798,29 @@ def _continuation_for(value: str) -> re.Pattern[str]:
     return _CONTINUES_A_COMPONENT_RE
 
 
-def _opens_a_value(haystack: str, start: int, continues: re.Pattern[str]) -> bool:
+def _a_letter_beyond_ascii(character: str) -> bool:
+    """Whether a character outside ASCII goes on through a value: any but a mark, a sign or a
+    space (a format character that shows nothing too, which hides that the value goes on)."""
+    return character > "\x7f" and unicodedata.category(character)[0] not in "PSZ"
+
+
+def _opens_a_value(
+    haystack: str, start: int, continues: re.Pattern[str], plain: bool = False
+) -> bool:
     """Whether a value may begin at ``start`` rather than continue a longer one."""
     if start == 0 or not continues.match(haystack[start - 1]):
-        return True
-    return _after_an_escape(haystack, start)
+        return not (plain and start and _a_letter_beyond_ascii(haystack[start - 1]))
+    return not plain and _after_an_escape(haystack, start)
 
 
-def _closes_a_value(haystack: str, end: int, continues: re.Pattern[str]) -> bool:
+def _closes_a_value(
+    haystack: str, end: int, continues: re.Pattern[str], plain: bool = False
+) -> bool:
     """Whether a value may end at ``end`` rather than run on into a longer one."""
     after = haystack[end : end + 1]
     if not after or not continues.match(after):
-        return True
-    if _before_an_escape(haystack, end):
+        return not (plain and after and _a_letter_beyond_ascii(after))
+    if not plain and _before_an_escape(haystack, end):
         return True
     if after != _TERMINAL_DOT:
         return False

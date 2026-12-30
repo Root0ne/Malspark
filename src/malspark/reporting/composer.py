@@ -1774,20 +1774,30 @@ def _where_quoted(
     platform adds is a fact it can state: the entries whose text holds each
     value the claim quotes. A section shown only the claim and the facts of
     its own bundle once called a claim unsupported that an entry it was never
-    shown carried word for word. A value no entry holds gets no note. A value
-    that is the path the sandbox started the submitted file from (``started``,
+    shown carried word for word. A value no entry holds gets no note, nor does
+    an entry that only repeats it from its own call (``validation.answer_holds``):
+    a search that repeats its word in the field it was asked in and found no
+    such word does not hold it. What a failed call says of its failure does
+    stand in its entry. A value that is
+    the path the sandbox started the submitted file from (``started``,
     ``evidence_bundles.sandbox_start_matcher``) carries the words every
     surface writes beside its row.
     """
     if entries is None:
         return ""
+    from malspark.pipeline.validation import answer_holds
     from malspark.schemas.sandbox_report import STAGED_WORDS
 
     notes: list[str] = []
     for value in quoted_values(line):
-        holders = entries.holding(value)
+        held = (
+            one
+            for one in entries.holding(value)
+            if one in entries.failed or answer_holds(entries, one, value)
+        )
+        holders = list(itertools.islice(held, 4))
         if holders:
-            where = ", ".join(entries.named(entry_id) for entry_id in holders[:4])
+            where = ", ".join(entries.named(entry_id) for entry_id in holders)
             staged = f" ({STAGED_WORDS})" if started is not None and started(value) else ""
             notes.append(f"{quoted_value(value)}{staged} is in {where}")
     return f" ({WHERE_QUOTED_LEAD}{'; '.join(notes)})" if notes else ""

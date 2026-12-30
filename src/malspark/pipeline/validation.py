@@ -123,8 +123,14 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.judgement import BENIGN_VERDICT, SEVERITY_RATINGS, VERDICT_VALUES
 from malspark.schemas.stix_pattern import read_comparisons
+from malspark.utils.kept_readings import KeptReadings
 from malspark.utils.marked_cut import marked_cut
-from malspark.utils.written_forms import code_literal_forms, written_forms
+from malspark.utils.written_forms import (
+    code_literal_forms,
+    json_strings,
+    plain_readings,
+    written_forms,
+)
 
 # How many alternatives a suggestion list carries. Three is what fits in one
 # line of feedback; a longer list reads as a menu and the model picks from the
@@ -11649,6 +11655,8 @@ class EntryTexts:
     _echo_free: dict[str, tuple[tuple[str, str | None], ...]] = field(
         default_factory=dict, compare=False, repr=False
     )
+    # Whether an entry's own answer holds a value (:func:`answer_holds`).
+    _answered: dict[tuple[str, str], bool] = field(default_factory=dict, compare=False, repr=False)
     # The texts each entry's byte runs decode to (:meth:`byte_readings_of`).
     _decoded: dict[str, tuple[tuple[str, bool, bool], ...]] = field(
         default_factory=dict, compare=False, repr=False
@@ -11780,7 +11788,8 @@ class EntryTexts:
         is also held by the entry's pair of the two (:func:`field_pair_in`). An
         entry of :attr:`code_listings` also holds the value as a C string literal
         inside its JSON writes it (:func:`code_literal_forms`), on the whole-value
-        path only. With ``as_bytes``, asked by the cited-entry tests of
+        path only. A text that is JSON is also read by its strings decoded
+        (:func:`_strings_hold`). With ``as_bytes``, asked by the cited-entry tests of
         :func:`wrong_entry_citations` and :func:`cited_id_violations`, the entry
         also holds a value its text writes as bytes (:meth:`holds_as_bytes`).
         """
@@ -11788,7 +11797,8 @@ class EntryTexts:
         if not text:
             return False
         listing = str(entry_id).strip().lower() in self.code_listings
-        if _text_holds(text, value, fields=fields, listing=listing):
+        parts = self.parts_of(entry_id)
+        if _text_holds(text, value, fields=fields, listing=listing, parts=parts):
             return True
         return as_bytes and self.holds_as_bytes(entry_id, value)
 
@@ -11959,6 +11969,7 @@ class EntryTexts:
             _bytes={},
             _decoded={},
             _byte_chances={},
+            _answered={},
         )
 
     def _answer_arguments(self, entry_id: str) -> Any:
@@ -12012,7 +12023,8 @@ class EntryTexts:
         A text holds a value only where every letter-and-digit run of one of
         its spellings is a whole run of the text — the value's own ends are
         bounded by characters that end a run, or by an escape, which is why
-        the runs are read both as written and with the escapes taken out. Read
+        the runs are read as written, with the escapes taken out, and in the
+        decoded strings of a JSON text (:func:`_strings_read`). Read
         once per report into a lookup, so a table of many rows checked against
         a ledger of many entries costs a set intersection per row, not a scan
         of every entry's text.
@@ -12024,6 +12036,11 @@ class EntryTexts:
                 for run in {
                     *_TEXT_RUN_RE.findall(lowered),
                     *_TEXT_RUN_RE.findall(_ESCAPE_PAIR_RE.sub(" ", lowered)),
+                    *(
+                        run
+                        for part in self.parts_of(entry_id)
+                        for run in _TEXT_RUN_RE.findall(_strings_read(part))
+                    ),
                 }:
                     runs.setdefault(run, set()).add(entry_id)
             # The empty run marks the lookup as built, for a ledger of no text too.
@@ -12276,7 +12293,7 @@ _DIGIT_GROUP_RE = re.compile(r",\d{3}(?![0-9A-Za-z])")
 _GROUPED_NUMBER_TAIL_RE = re.compile(r"(?:^|[\s:=\"'(\[])\d{1,3}(?:,\d{3})*$")
 
 
-def field_pair_in(pair: str, text: str) -> bool:
+def field_pair_in(pair: str, text: str, *, plain: bool = False) -> bool:
     """Whether ``text`` writes ``pair`` (a spelling of :func:`field_value_spellings`) whole.
 
     Each part is bounded on its own side as a single part is, the colon, slash
@@ -12290,7 +12307,8 @@ def field_pair_in(pair: str, text: str) -> bool:
     not pair ``size`` with ``1``. Only a number of one to three digits that
     begins where a value begins is read so; ``port=8080,443`` and hex or
     decimal values keep the comma as a bound. Decided residual: ``ports: 80``
-    in ``80,443`` reads as ``80,443``, one number.
+    in ``80,443`` reads as ``80,443``, one number. ``plain`` is for a text whose
+    escapes are read already (:func:`whole_value_in`).
     """
     from malspark.agents._indicator_denylists import (
         _CONTINUES_A_COMPONENT_RE,
@@ -12302,8 +12320,8 @@ def field_pair_in(pair: str, text: str) -> bool:
     while start != -1:
         end = start + len(pair)
         if (
-            _opens_a_value(text, start, _CONTINUES_A_COMPONENT_RE)
-            and _closes_a_value(text, end, _CONTINUES_A_COMPONENT_RE)
+            _opens_a_value(text, start, _CONTINUES_A_COMPONENT_RE, plain)
+            and _closes_a_value(text, end, _CONTINUES_A_COMPONENT_RE, plain)
             and not (_GROUPED_NUMBER_TAIL_RE.search(pair) and _DIGIT_GROUP_RE.match(text, end))
         ):
             return True
@@ -12616,14 +12634,15 @@ def wrong_entry_citations(
     if payload is None or entries is None or not (entries.texts or entries.items is not None):
         return []
     from malspark.reporting.absence_answers import QUOTE_FLOOR
-    from malspark.reporting.unread_denials import denies_value
+    from malspark.reporting.unread_denials import DeniedActs, denies_value
 
     data = payload if isinstance(payload, dict) else getattr(payload, "__dict__", {}) or {}
-    wrong: dict[_WrongGroup, list[str]] = {}
+    # The values of each group, once each and in order.
+    wrong: dict[_WrongGroup, dict[str, None]] = {}
     # Where each group's values are written, in order: the sentence, or the
     # row's own text under its citations (:func:`cited_row_text`), each with
     # the values found there.
-    written: dict[_WrongGroup, dict[str, list[str]]] = {}
+    written: dict[_WrongGroup, dict[str, dict[str, None]]] = {}
     # Where in the answer each group is written: the sentence, or the row's own string.
     spans: dict[_WrongGroup, list[Span]] = {}
     # Each value a cited entry holds only inside a longer run, by the entries
@@ -12631,6 +12650,15 @@ def wrong_entry_citations(
     runs: dict[tuple[str, tuple[str, ...]], tuple[str, tuple[str, bool] | None]] = {}
     # Those of them whose run can be strings stored one behind the other.
     among_joined: set[tuple[str, tuple[str, ...]]] = set()
+    # The denied acts of the one text in hand, and the texts of ``spans`` in order.
+    in_hand: dict[int, DeniedActs] = {}
+    asked_in: list[str] = []
+
+    def _acts_of(text: str) -> DeniedActs:
+        if id(text) not in in_hand:
+            in_hand.clear()
+            in_hand[id(text)] = DeniedActs([text])
+        return in_hand[id(text)]
 
     def _ask(
         value: str, cited: Sequence[str], where: str, span: Span, by_record: bool = False
@@ -12657,7 +12685,7 @@ def wrong_entry_citations(
             return
         text, begin, end = span
         if denies_value(text, value, begin, end) and not _denied_beside_its_row(
-            [value], holders, entries, [span]
+            [value], holders, entries, _acts_of(text).beside([span])
         ):
             # No entry holds what the sentence says is not there; one whose row shows
             # the denied act is still asked about.
@@ -12685,13 +12713,10 @@ def wrong_entry_citations(
         inside = placed in runs
         recorded = placed in among_joined and len(value) >= QUOTE_FLOOR
         group = (tuple(known), tuple(holders), blank, by_record, inside, recorded)
-        values = wrong.setdefault(group, [])
-        if value not in values:
-            values.append(value)
-        found = written.setdefault(group, {}).setdefault(where, [])
-        if value not in found:
-            found.append(value)
+        wrong.setdefault(group, {})[value] = None
+        written.setdefault(group, {}).setdefault(where, {})[value] = None
         spans.setdefault(group, []).append(span)
+        asked_in.append(text)
 
     def _read_prose(text: Any) -> None:
         read = _text_of(text)
@@ -12746,9 +12771,12 @@ def wrong_entry_citations(
             _walk(data.get(key))
 
     violations: list[Violation] = []
-    for group, values in wrong.items():
+    acts = DeniedActs(asked_in)
+    for group, stated_there in wrong.items():
         cited, holders = group[0], group[1]
+        values = list(stated_there)
         places = written.get(group, {})
+        denial_of = acts.beside(spans.get(group, []))
         found = {
             (holder, value): _found_in(entries, holder, value)
             for value in values
@@ -12767,9 +12795,7 @@ def wrong_entry_citations(
             )
             # A denial of the act a row of the sample's shows is a question of its own.
             for value in values:
-                denied = _denied_beside_its_row(
-                    [value], holders, entries, spans.get(group, []), alone=True
-                )
+                denied = _denied_beside_its_row([value], holders, entries, denial_of, alone=True)
                 if denied:
                     violations.append(
                         Violation(
@@ -12787,11 +12813,11 @@ def wrong_entry_citations(
             Violation(
                 code=CITATION_WRONG_ENTRY_CODE,
                 message=_wrong_entry_message(group, values, runs, entries, found),
-                shown=_denied_beside_its_row(values, holders, entries, spans.get(group, [])),
+                shown=_denied_beside_its_row(values, holders, entries, denial_of),
                 path="citation",
                 quoted=tuple(places),
                 labels=tuple(
-                    _not_found_whole_label(stated, cited, holders, entries, found)
+                    _not_found_whole_label(list(stated), cited, holders, entries, found)
                     for stated in places.values()
                 ),
                 values=tuple(values),
@@ -12806,7 +12832,7 @@ def _denied_beside_its_row(
     values: Sequence[str],
     holders: Sequence[str],
     entries: EntryTexts,
-    spans: Sequence[Span],
+    denial_of: Callable[[str], str],
     *,
     alone: bool = False,
 ) -> str:
@@ -12814,17 +12840,14 @@ def _denied_beside_its_row(
     row of the sample's process tree and the text denies the act that row shows; else ``""``.
 
     The row by the platform's own mark on it (``sandbox_report.SAMPLE_TREE_KEY``), the denial
-    by :func:`~malspark.reporting.unread_denials.denied_act_beside`: an id added to such a
-    sentence leaves its denial standing beside the row. ``alone`` is a question that asks
-    nothing about the citation.
+    by ``denial_of`` (:meth:`~malspark.reporting.unread_denials.DeniedActs.beside`): an id
+    added to such a sentence leaves its denial standing beside the row. ``alone`` is a question
+    that asks nothing about the citation.
     """
     from malspark.reporting.entry_denials import held_rows
-    from malspark.reporting.unread_denials import denied_act_beside
 
     for value in values:
-        denial = next(
-            (said for text, a, b in spans if (said := denied_act_beside(text, a, b, value))), ""
-        )
+        denial = denial_of(value)
         if not denial:
             continue
         for holder in holders:
@@ -12852,21 +12875,52 @@ def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> boo
     return _only_echoed(entries, holder, value, fields=True) == ECHO_FREE_HOLDS_IT_INSIDE
 
 
-def _answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
+def answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
     """Whether an entry's own answer holds ``value``.
 
     A failed call's text is the failure's. An answer that only repeats the value
-    as the call's argument holds it where it says something about it (a lookup's
-    addresses); one that found nothing, or holds nothing beside the echo, does not.
+    from its own call holds it where it says something about what it was asked (a
+    lookup's addresses); one that found nothing, or holds nothing beside the echo,
+    does not. Nor does one asked for this or that (:data:`_ALTERNATION_RE`): what
+    it found is no find of the word it does not write. The call is that of the
+    entry whose answer a repeat holds. Read once for each entry and value.
     """
+    key = (str(entry_id).strip().lower(), value)
+    if key not in entries._answered:
+        entries._answered[key] = _reads_as_an_answer(entries, *key)
+    return entries._answered[key]
+
+
+def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
+    """:func:`answer_holds`, not kept."""
+    from malspark.agents._indicator_denylists import whole_value_in
+
     if entry_id in entries.failed or not entries.holds(entry_id, value):
         return False
-    if not _only_echoed(entries, entry_id, value, fields=False):
+    echoed = _only_echoed(entries, entry_id, value, fields=False)
+    if not echoed:
         return True
+    holder = entries.holder_of.get(entry_id) or entry_id
+    if answer_found_nothing(entries.entries.get(holder)):
+        return False
+    if echoed == ECHO_FREE_HOLDS_IT_INSIDE:
+        # Inside a longer run outside the echo: strings stored without a gap.
+        return True
+    spellings = [spelling.strip().lower() for spelling in library_spellings(value)]
     return (
-        not answer_found_nothing(entries.entries.get(entry_id))
-        and _values_in_answer(entries, entry_id) > 0
+        any(
+            asked in spellings
+            or not _ALTERNATION_RE.search(asked)
+            and any(whole_value_in(spelling, asked, plain=True) for spelling in spellings)
+            for asked in _call_echoes(entries, holder)
+        )
+        and _values_in_answer(entries, holder) > 0
     )
+
+
+# A search for this or that: one ``|`` with something written against it on both sides. One beside
+# white space hands a command's output on or parts a table's cells, and two are a condition.
+_ALTERNATION_RE = re.compile(r"(?<=[^\s|])\|(?=[^\s|])")
 
 
 def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) -> str:
@@ -13098,8 +13152,9 @@ def _found_in(entries: EntryTexts, holder: str, value: str) -> _Found:
     """How the search found ``value`` in ``holder``: whole, or only inside a longer run.
 
     The places are those of :meth:`EntryTexts.holds` (each spelling, a code
-    listing's literal too), read in each text the entry was read in, and in
-    the texts joined where no single one holds the value.
+    listing's literal too), read in each text the entry was read in and in its
+    decoded strings (:func:`_strings_read`), and in the texts joined where no
+    single one holds the value.
     """
     from malspark.agents._indicator_denylists import whole_value_starts
 
@@ -13121,6 +13176,14 @@ def _found_in(entries: EntryTexts, holder: str, value: str) -> _Found:
                     places.append((text, start, start + len(form), json_notation))
         if places:
             break
+    said = _read_spellings(library_spellings(value))
+    places.extend(
+        (string, start, start + len(form), False)
+        for text in texts
+        for form in said
+        for string in strings_writing(text, form)
+        for start in whole_value_starts(form, string, plain=True)
+    )
     if not places:
         return _Found(whole=True)
     if any(_touched_by_none(*place) for place in places):
@@ -13466,13 +13529,15 @@ def _echo_holders(value: str, cited: Sequence[str], entries: EntryTexts) -> tupl
     for entry_id in holding:
         echoes = _call_echoes(entries, entry_id)
         arguments = _call_arguments(entries, entry_id)
-        rest = "\n".join(
+        parts = tuple(
             _without_call_echoes(text, arguments) for text in entries.separate_texts(entry_id)
         )
-        # Read as the entry is read: a listing's literal is one without the echo too.
-        if EntryTexts(texts={entry_id: rest}, code_listings=entries.code_listings).holds(
-            entry_id, value, fields=True
-        ):
+        rest = "\n".join(parts)
+        # Read as the entry is read: a listing's literal is one without the echo too, and each
+        # text a document of its own.
+        if EntryTexts(
+            texts={entry_id: rest}, parts={entry_id: parts}, code_listings=entries.code_listings
+        ).holds(entry_id, value, fields=True):
             return ()
         if value.lower() in rest.lower():
             # Held inside a longer text outside the echo: the answer holds it.
@@ -13501,7 +13566,11 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
     no JSON object or array is returned as it is: without key paths an echo
     cannot be told from a match. So is one that writes a key twice in one
     object: a parser keeps the last of the two, and what the first held would
-    be read as absent.
+    be read as absent. A string that is a JSON object or array itself is read
+    the same way: what a value is found in decoded (:func:`_strings_hold`) is
+    where its echo is looked for. Its key paths are counted from its own root,
+    unless it stands in a row of the answer; a block of text a tool server
+    writes its answer in (:func:`_a_text_block`) is no row.
 
     With ``launch``, the launch text of the further detonation the entry
     reads, what states that launch text is taken out too
@@ -13516,10 +13585,13 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
             raise ValueError("a key written twice")
         return read
 
-    try:
-        parsed: Any = _json.loads(text, object_pairs_hook=_each_key_once)
-    except (ValueError, TypeError):
-        parsed = None
+    def _read(text: str) -> Any:
+        try:
+            return _json.loads(text, object_pairs_hook=_each_key_once)
+        except (ValueError, TypeError):
+            return None
+
+    parsed = _read(text)
     if isinstance(parsed, dict | list):
         placed = _argument_places(arguments)
         whole = _folded(arguments) if isinstance(arguments, dict) and arguments else None
@@ -13548,13 +13620,38 @@ def _without_call_echoes(text: str, arguments: Any = None, *, launch: str = "") 
                 return kept
             if isinstance(node, list):
                 # A list's item is a row of the answer: no key path runs through it.
-                return [_drop(item, ()) for item in node]
+                return [
+                    {**item, "text": _drop(item["text"], ((),))}
+                    if _a_text_block(item)
+                    else _drop(item, ())
+                    for item in node
+                ]
+            if isinstance(node, str) and node.lstrip()[:1] in ("{", "["):
+                try:
+                    document = _read(node)
+                    if not isinstance(document, dict | list):
+                        return node
+                    rest = _drop(document, ((),) if at else ())
+                except RecursionError:
+                    return node
+                return node if rest == document else _json.dumps(rest, ensure_ascii=False)
             return node
 
         if launch.strip():
             parsed = _launch_dropped(parsed, launch)
         return _json.dumps(_drop(parsed, ((),)), ensure_ascii=False, indent=1)
     return str(text or "")
+
+
+def _a_text_block(item: Any) -> bool:
+    """Whether a list's item is a block of text as a tool server's answer writes one (the Model
+    Context Protocol's ``TextContent``): what it says is the answer, not a row of it."""
+    return (
+        isinstance(item, dict)
+        and str(item.get("type")).lower() == "text"
+        and isinstance(item.get("text"), str)
+        and item.keys() <= {"type", "text", "annotations", "_meta"}
+    )
 
 
 # The field a read of a further detonation states its launch text in
@@ -13634,11 +13731,72 @@ def _launch_dropped(node: Any, launch: str) -> Any:
     return _walk(node)
 
 
-def _text_holds(text: str, value: str, *, fields: bool = False, listing: bool = False) -> bool:
+# What stands between two strings read as one text: it bounds a value, and no spelling that
+# holds it is asked.
+_BETWEEN_STRINGS = "\0"
+
+
+# The decoded strings of a JSON document (``written_forms.json_strings``) in lower case, as one
+# text; ``""`` for a text that is none. Every value asked of a run's answers reads the same ones:
+# they are kept while they and their documents fit, which the answers of a run do.
+_strings_read = KeptReadings(
+    lambda part: _BETWEEN_STRINGS.join(json_strings(part)).lower(), characters=16_000_000
+)
+
+
+def strings_writing(part: str, form: str) -> Iterator[str]:
+    """Those of :data:`_strings_read`'s strings that write ``form`` anywhere, each for itself:
+    a text to read with ``plain``."""
+    form = form.lower()
+    if not form or _BETWEEN_STRINGS in form:
+        return
+    read = _strings_read(part)
+    at = read.find(form)
+    while at != -1:
+        end = read.find(_BETWEEN_STRINGS, at)
+        end = end if end != -1 else len(read)
+        yield read[read.rfind(_BETWEEN_STRINGS, 0, at) + 1 : end]
+        at = read.find(form, end)
+
+
+def _read_spellings(spellings: Iterable[str]) -> list[str]:
+    """What ``spellings`` say in a decoded text: each as written, and as the escapes in it read."""
+    return [
+        read
+        for spelling in spellings
+        for read in plain_readings(spelling)
+        if _BETWEEN_STRINGS not in read
+    ]
+
+
+def _strings_hold(part: str, spellings: Iterable[str], pairs: Iterable[str] = ()) -> bool:
+    """Whether a string of a JSON document, read decoded, holds one of ``spellings`` whole, or a
+    field's name with its value as ``pairs`` spell the two (:func:`field_pair_in`)."""
+    from malspark.agents._indicator_denylists import whole_value_in
+
+    read = _strings_read(part)
+    return bool(read) and (
+        any(whole_value_in(form, read, plain=True) for form in _read_spellings(spellings))
+        or any(field_pair_in(form, read, plain=True) for form in _read_spellings(pairs))
+    )
+
+
+def _text_holds(
+    text: str,
+    value: str,
+    *,
+    fields: bool = False,
+    listing: bool = False,
+    parts: Sequence[str] = (),
+) -> bool:
     """Whether one text holds ``value`` as :meth:`EntryTexts.holds` reads an entry's text.
 
     Each spelling whole (``whole_value_in``), a code listing's literal too
-    (``listing``), and with ``fields`` a field name's pair with its value.
+    (``listing``), and with ``fields`` a field name's pair with its value. A
+    text that is a JSON document is read as stored, then by its decoded strings
+    (:func:`_strings_hold`): a word alone on a line of one touches the letters
+    of the escapes around it as stored. ``parts`` are the texts ``text`` joins,
+    each a document of its own.
     """
     from malspark.agents._indicator_denylists import whole_value_in
 
@@ -13654,11 +13812,14 @@ def _text_holds(text: str, value: str, *, fields: bool = False, listing: bool = 
         for form in code_literal_forms(spelling)
     ):
         return True
-    return fields and any(
+    if fields and any(
         field_pair_in(form, text)
         for spelling in field_value_spellings(value)
         for form in written_forms(spelling)
-    )
+    ):
+        return True
+    pairs = field_value_spellings(value) if fields else ()
+    return any(_strings_hold(part, library_spellings(value), pairs) for part in parts or (text,))
 
 
 # What an entry's text holds of a value its own lookup finds whole only in the
@@ -15187,6 +15348,13 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
             for spelling in _stated_spellings(rest)
             for form in written_forms(spelling.lower())
             for start in whole_value_starts(form, text)
+        ) or any(
+            # A hive's name ends at a separator as a JSON text writes one.
+            _last_hive(string[_line_start(string, start) : start].replace("\\", "\\\\")) == label
+            for part in entries.parts_of(ref)
+            for form in _read_spellings(_stated_spellings(rest))
+            for string in strings_writing(part, form)
+            for start in whole_value_starts(form, string, plain=True)
         )
 
     def _literal_held(literal: str, among: set[str], numbers: bool) -> bool:
@@ -17034,7 +17202,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
     * an address, an entry id or a value "not in the ledger": false when an
       answered entry holds it (for an address, an entry given it whose answer
       names another address, or a decompile of it; for a value, one that found
-      something, never an empty search that repeats it: :func:`_answer_holds`);
+      something, never an empty search that repeats it: :func:`answer_holds`);
     * a value "not confirmed by", "not shown in" or "not listed in" the entry
       the sentence cites: false when that entry holds the value. The entry is
       the object the statement writes (:func:`_confirming_entries`); "not listed
@@ -17204,7 +17372,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         [
                             i
                             for i in entries.texts
-                            if i in candidates and _answer_holds(entries, i, value)
+                            if i in candidates and answer_holds(entries, i, value)
                         ],
                     )
                 )
@@ -17219,7 +17387,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         entry_id
                         for entry_id in dict.fromkeys(cited)
                         if entry_id not in entries.partial
-                        and _answer_holds(entries, entry_id, value)
+                        and answer_holds(entries, entry_id, value)
                         and not (place and _part_lacks(entries, entry_id, place, value))
                     ],
                 )
@@ -18826,17 +18994,26 @@ class Haystack:
 
         Read by ``agents._indicator_denylists.evidence_holds_value``: whole, at
         its boundaries, where a host after ``@`` and a name after a lone
-        backslash in plain text are values of their own.
+        backslash in plain text are values of their own; or whole in a decoded
+        string of a part that is JSON (:func:`_strings_hold`).
         """
         from malspark.agents._indicator_denylists import evidence_holds_value
 
         forms = written_forms(value)
-        return any(evidence_holds_value(form, part) for part in self.parts for form in forms)
+        return any(
+            evidence_holds_value(form, part) for part in self.parts for form in forms
+        ) or any(_strings_hold(part, (value,)) for part in self.parts)
 
     def holds_token(self, value: str) -> bool:
-        """Whether ``value`` stands between two boundaries rather than inside a run."""
+        """Whether ``value`` stands between two boundaries rather than inside a run.
+
+        A string of a part that is JSON is read decoded too: the last character of
+        an escape such as ``\\u0000`` would read as one more digit of the value.
+        """
         forms = written_forms(value)
-        return any(_token_in(form, part) for part in self.parts for form in forms)
+        return any(_token_in(form, part) for part in self.parts for form in forms) or any(
+            _token_in(value, _strings_read(part)) for part in self.parts
+        )
 
 
 def _token_in(lowered: str, part: str) -> bool:

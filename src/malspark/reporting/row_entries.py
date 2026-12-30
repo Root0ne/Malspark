@@ -251,12 +251,14 @@ def _holding(entries: Any, kind: str, value: str) -> list[str]:
     for spelled in spellings:
         candidates |= set(entries.may_hold(spelled))
     forms = _forms(spellings)
-    held = partial(_held_whole, kind, forms)
+    held = partial(_held_whole, kind, forms, spellings=[one.lower() for one in spellings])
     out: list[str] = []
     for entry_id, entry in entries.entries.items():
         if entry_id not in candidates or entry_id in entries.failed:
             continue
-        if not held(entries.text_of(entry_id)) or _given(entry, held):
+        # Each text the entry was read in is a document of its own.
+        texts = dict.fromkeys((entries.text_of(entry_id), *entries.parts_of(entry_id)))
+        if not any(map(held, texts)) or _given(entry, held):
             continue
         if kind == "url" and _in_another_case_only(entry, spellings):
             continue
@@ -469,22 +471,34 @@ def _forms(spellings: Iterable[str]) -> list[str]:
     )
 
 
-def _held_whole(kind: str, forms: Iterable[str], text: str) -> bool:
-    """Whether ``text`` (lower case) holds one of ``forms`` as a value of its own.
+def _held_whole(
+    kind: str, forms: Iterable[str], text: str, *, spellings: Iterable[str] = ()
+) -> bool:
+    """Whether ``text`` (lower case) holds one of ``forms`` as a value of its own, or, where it
+    is a JSON document, one of its decoded strings one of ``spellings``.
 
     A path is no holder of its leading directory, nor a URL of a shorter one or
     of one it names.
     """
-    return any(True for form in forms for _start in _starts(kind, form, text))
+    from malspark.pipeline.validation import strings_writing
+
+    if any(True for form in forms for _start in _starts(kind, form, text)):
+        return True
+    return any(
+        True
+        for spelled in spellings
+        for string in strings_writing(text, spelled)
+        for _start in _starts(kind, spelled, string, plain=True)
+    )
 
 
-def _starts(kind: str, form: str, text: str) -> Iterator[int]:
+def _starts(kind: str, form: str, text: str, *, plain: bool = False) -> Iterator[int]:
     from malspark.agents._indicator_denylists import whole_path_starts, whole_value_starts
 
     if kind not in ("path", "url"):
-        yield from whole_value_starts(form, text)
+        yield from whole_value_starts(form, text, plain=plain)
         return
-    for start in whole_path_starts(form, text):
+    for start in whole_path_starts(form, text, plain=plain):
         if kind == "path" or not (
             _URL_GOES_ON.match(text, start + len(form)) or _inside_a_url(text, start)
         ):
@@ -526,8 +540,10 @@ def _in_another_case_only(entry: Any, spellings: Iterable[str]) -> bool:
 def _given(entry: Any, held: Any) -> bool:
     """Whether the call's own arguments give the value, as written or defanged."""
     from malspark.pipeline.validation import _refanged, _string_leaves
+    from malspark.utils.written_forms import json_strings
 
-    given = "\n".join(_string_leaves(getattr(entry, "args", None))).lower()
+    leaves = _string_leaves(getattr(entry, "args", None))
+    given = "\n".join(one for leaf in leaves for one in (leaf, *json_strings(leaf))).lower()
     return bool(given) and (held(given) or held(_refanged(given)))
 
 

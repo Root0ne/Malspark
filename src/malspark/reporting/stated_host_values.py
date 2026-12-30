@@ -1336,14 +1336,19 @@ def _in_a_url(text: str, start: int) -> bool:
     return "://" in text[cut + 1 : start]
 
 
-def _opening(text: str, start: int, separators: bool, prefixes: Sequence[str]) -> str:
-    """What stands before an occurrence, as a delimiter class, or ``""``."""
+def _opening(
+    text: str, start: int, separators: bool, prefixes: Sequence[str], plain: bool = False
+) -> str:
+    """What stands before an occurrence, as a delimiter class, or ``""``; in a ``plain`` text
+    (its escapes read already) a backslash with a letter is no line break."""
     if start == 0:
         return _STRONG
     before = text[start - 1]
     if before in _QUOTES:
         return _QUOTE
-    if before in _LINE_BREAKS or text[max(0, start - 2) : start] in _ESCAPED_BREAKS:
+    if before in _LINE_BREAKS:
+        return _BREAK
+    if not plain and text[max(0, start - 2) : start] in _ESCAPED_BREAKS:
         return _BREAK
     if separators and before in _SEPARATORS:
         return _STRONG
@@ -1361,7 +1366,7 @@ def _is_name_char(char: str) -> bool:
     return char.isalnum() or char == "_"
 
 
-def _a_list_ends(text: str, end: int) -> bool:
+def _a_list_ends(text: str, end: int, plain: bool = False) -> bool:
     """Whether the list mark at ``end`` closes a quoted value: what follows it, past one
     space, is a quote (as written or escaped), a closing bracket, a line break (as
     written or escaped) or the text's end."""
@@ -1373,12 +1378,12 @@ def _a_list_ends(text: str, end: int) -> bool:
         or rest[0] in _QUOTES
         or rest[0] in ")]"
         or rest[0] in _LINE_BREAKS
-        or rest[:2] in ('\\"', *_ESCAPED_BREAKS)
+        or (not plain and rest[:2] in ('\\"', *_ESCAPED_BREAKS))
     )
 
 
-def _closing(text: str, end: int, separators: bool) -> str:
-    """What stands after an occurrence, as a delimiter class, or ``""``."""
+def _closing(text: str, end: int, separators: bool, plain: bool = False) -> str:
+    """What stands after an occurrence, as a delimiter class, or ``""``; ``plain`` as before."""
     if end >= len(text):
         return _STRONG
     after = text[end]
@@ -1390,7 +1395,7 @@ def _closing(text: str, end: int, separators: bool) -> str:
         return _BREAK
     if separators and after in _SEPARATORS:
         return _STRONG
-    if after == "\\" and text[end + 1 : end + 2] in ('"', "n", "r", "t"):
+    if after == "\\" and not plain and text[end + 1 : end + 2] in ('"', "n", "r", "t"):
         # An escaped quote or line break after it ends a JSON string; the
         # same key test holds for an escaped quote.
         if text[end + 1 : end + 2] == '"' and text[end + 2 : end + 9].lstrip(" ").startswith(":"):
@@ -1420,6 +1425,7 @@ def delimited_in(
     after_colon: bool = False,
     separators: bool = True,
     prefixes: Sequence[str] = (),
+    plain: bool = False,
 ) -> bool:
     """Whether ``name`` stands in ``text`` as a value of its own, delimited at both ends.
 
@@ -1439,7 +1445,8 @@ def delimited_in(
     ``prefixes`` are the kind's own namespaces (``global\\``), which open a
     name written under them. An occurrence inside a URL is never a host value.
     ``after_colon`` asks for a stream name, which follows the ``:`` that ends
-    its file's name (``a.exe:x``). One pass over the occurrences.
+    its file's name (``a.exe:x``). ``plain`` is for a text whose escapes are read
+    already. One pass over the occurrences.
     """
     if not name or not text:
         return False
@@ -1449,12 +1456,12 @@ def delimited_in(
         if after_colon:
             opened = _STRONG if start > 0 and text[start - 1] == ":" else ""
         else:
-            opened = _opening(text, start, separators, prefixes)
-        closed = _closing(text, end, separators) if opened else ""
+            opened = _opening(text, start, separators, prefixes, plain)
+        closed = _closing(text, end, separators, plain) if opened else ""
         if (
             opened
             and closed in _ADMITS[opened]
-            and (opened != _QUOTE or closed != _LIST or _a_list_ends(text, end))
+            and (opened != _QUOTE or closed != _LIST or _a_list_ends(text, end, plain))
             and not _in_a_url(text, start)
         ):
             return True
@@ -1598,7 +1605,8 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     A cited entry the index reads as a code listing stored as JSON
     (``EntryTexts.code_listings``) is also read in the spellings a C string
     literal inside it writes (``written_forms.code_literal_forms``), under the
-    same delimiting.
+    same delimiting. A text that is a JSON document is also read by its strings
+    decoded (``validation.strings_writing``), the value there as itself.
 
     A cited entry this reading finds the value whole in only in the echo of
     its own call (``validation.held_only_in_its_echo``: whole in a text with
@@ -1625,7 +1633,11 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     named (:func:`_stands_inside`): the value is published on them.
     """
     from malspark.agents._indicator_denylists import whole_value_in
-    from malspark.pipeline.validation import ECHO_FREE_HOLDS_IT, ECHO_FREE_HOLDS_IT_INSIDE
+    from malspark.pipeline.validation import (
+        ECHO_FREE_HOLDS_IT,
+        ECHO_FREE_HOLDS_IT_INSIDE,
+        strings_writing,
+    )
 
     value = str(getattr(item, "value", "") or "").strip()
     if not value or len(value) > MAX_VALUE_CHARS or entries is None:
@@ -1636,6 +1648,8 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     # Each text read in the spellings of :func:`encodings`, a code listing
     # stored as JSON in its literal's too.
     spelt = {listing: _Spellings(lowered, bare, stream, kind, listing) for listing in (False, True)}
+    # What a string of a JSON text says, read decoded, is the value as itself.
+    decoded = _Spellings(lowered, bare, stream, kind, listing=False, plain=True)
     listings: frozenset[str] = getattr(entries, "code_listings", frozenset())
     cited = _cited(getattr(item, "evidence_refs", None) or [])
     candidates: set[str] = set()
@@ -1662,10 +1676,23 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
                 return _delimited_value_in(text, read, separators=paths)
             return any(whole_value_in(form, text) for form in read.forms)
 
+        def _whole_in_a_string(text: str, paths: bool = paths) -> bool:
+            # The same in a string of a JSON text, read decoded: the value as itself.
+            if stream or _delimited_shape(kind):
+                return any(
+                    _delimited_value_in(string, decoded, separators=paths, plain=True)
+                    for form in (*decoded.forms, *decoded.names, *decoded.stream)
+                    for string in strings_writing(text, form)
+                )
+            return any(
+                whole_value_in(lowered, string, plain=True)
+                for string in strings_writing(text, lowered)
+            )
+
         def _held_in_one(text: str, forms: list[str] = forms) -> bool:
             # This scan's whole test of one text: the value whole, or one whole
             # argument of a command line the text records.
-            if _whole_in(text):
+            if _whole_in(text) or _whole_in_a_string(text):
                 return True
             return (
                 _delimited_shape(kind)
@@ -1679,7 +1706,7 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
 
         held = False
         if ref.lower() in candidates or _is_item(entries, ref):
-            held = _whole_in(text)
+            held = _whole_in(text) or any(map(_whole_in_a_string, _parts_of(entries, ref)))
         lines: list[tuple[str, ...]] = []
         if not held and _delimited_shape(kind) and any(form in text for form in forms):
             lines = _command_lines_of(entries, ref)
@@ -1919,15 +1946,20 @@ def _named_parts(kind: HostKind | None, lowered: str) -> tuple[str, str]:
     return "", ""
 
 
-def _delimited_value_in(text: str, read: _Spellings, *, separators: bool) -> bool:
+def _delimited_value_in(
+    text: str, read: _Spellings, *, separators: bool, plain: bool = False
+) -> bool:
     """Whether ``text`` holds the value whole and delimited at both ends (:func:`delimited_in`),
     in a spelling of ``read``; a stream also as the name after its file's colon."""
     if read.stream:
-        return any(delimited_in(form, text, separators=False) for form in read.forms) or any(
-            delimited_in(form, text, after_colon=True, separators=False) for form in read.stream
+        return any(
+            delimited_in(form, text, separators=False, plain=plain) for form in read.forms
+        ) or any(
+            delimited_in(form, text, after_colon=True, separators=False, plain=plain)
+            for form in read.stream
         )
     return any(
-        delimited_in(form, text, separators=separators, prefixes=read.prefixes)
+        delimited_in(form, text, separators=separators, prefixes=read.prefixes, plain=plain)
         for form in [*read.forms, *read.names]
     )
 
@@ -2582,22 +2614,28 @@ class _Spellings:
     The value, its bare name, its stream and its kind's namespaces, each in
     every spelling of :func:`encodings`; with ``listing``, each also as a C
     string literal inside a JSON code listing writes it
-    (``written_forms.code_literal_forms``).
+    (``written_forms.code_literal_forms``). ``plain``: each as itself alone, for
+    a text whose escapes are read already.
     """
 
-    def __init__(self, value: str, bare: str, stream: str, kind: Any, listing: bool) -> None:
-        self.forms = _spelt(value, listing)
-        self.names = _spelt(bare, listing) if bare else []
-        self.stream = _spelt(stream, listing) if stream else []
+    def __init__(
+        self, value: str, bare: str, stream: str, kind: Any, listing: bool, plain: bool = False
+    ) -> None:
+        def _spelt(one: str) -> list[str]:
+            return [one] if plain else _as_texts_write(one, listing)
+
+        self.forms = _spelt(value)
+        self.names = _spelt(bare) if bare else []
+        self.stream = _spelt(stream) if stream else []
         # The kind's own namespaces, in every spelling a text writes them in.
         self.prefixes = [
             form
             for prefix in (kind.namespaces if kind is not None else ())
-            for form in _spelt(prefix, listing)
+            for form in _spelt(prefix)
         ]
 
 
-def _spelt(value: str, listing: bool) -> list[str]:
+def _as_texts_write(value: str, listing: bool) -> list[str]:
     """:func:`encodings` of ``value``, and with ``listing`` its code literal's spellings."""
     from malspark.utils.written_forms import code_literal_forms
 

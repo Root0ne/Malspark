@@ -2858,7 +2858,7 @@ def _held_outside_records(
         return True
     if id(entry) not in outside:
         rest = without_record_parts(entry.structured, parts)
-        outside[id(entry)] = " ".join(_strings_in(rest)).lower()
+        outside[id(entry)] = " ".join(_said_in(rest)).lower()
     if isinstance(row, NetworkIP):
         kind, value = "ip", row.address
     elif isinstance(row, NetworkDomain):
@@ -2911,6 +2911,17 @@ def _strings_in(value: Any) -> Iterator[str]:
             yield from _strings_in(item)
     elif value is not None and not isinstance(value, bool):
         yield str(value)
+
+
+def _said_in(value: Any) -> Iterator[str]:
+    """:func:`_strings_in`, each string that is a JSON document itself followed by its own
+    strings read decoded (``written_forms.json_strings``)."""
+    from malspark.agents._indicator_denylists import runs_read_alike
+    from malspark.utils.written_forms import json_strings
+
+    for held in _strings_in(value):
+        yield held
+        yield from map(runs_read_alike, json_strings(held))
 
 
 def answers_kept_apart(
@@ -2967,12 +2978,12 @@ def tool_sightings(
             entry.tool,
             " ".join(
                 [
-                    *_strings_in(entry.structured),
-                    read_text(entry),
-                    (kept_apart or {}).get(entry.id, ""),
+                    *_said_in(entry.structured),
+                    *_said_in(read_text(entry)),
+                    *_said_in((kept_apart or {}).get(entry.id, "")),
                 ]
             ).lower(),
-            " ".join(_strings_in(entry.args)).lower(),
+            " ".join(_said_in(entry.args)).lower(),
         )
         for entry in ledger or []
         if entry.ok
