@@ -580,7 +580,7 @@ def _by_clause(text: str) -> tuple[set[str], set[str]]:
 
 
 # What a mark says of the claim it names: true of any clause a denial was read in.
-_NAMED_THERE = "a clause with a negation there names a value, host or file of this claim"
+_NAMED_THERE = "a clause with a negation there names a value, host or file name of this claim"
 
 
 class Denials:

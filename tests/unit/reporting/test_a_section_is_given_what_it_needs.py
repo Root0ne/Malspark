@@ -408,7 +408,7 @@ class TestACutInsideAQuotedValue:
             assert not re.search(r"SYSTEM|Setup|im_start|<<|\.exe", left)
 
 
-NAMED_THERE = "a clause with a negation there names a value, host or file of this claim"
+NAMED_THERE = "a clause with a negation there names a value, host or file name of this claim"
 OWN_PART = f"(compare a part of this claim left out here: {NAMED_THERE})"
 
 

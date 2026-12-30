@@ -379,8 +379,8 @@ class TestAClaimReadWholeSaysWhatDeniesIt:
         return {**rows, "peer": SimpleNamespace(claims=[denial]), "network": noted}
 
     MARK = (
-        " (compare peer claim 1: a clause with a negation there names a value, host or file of "
-        "this claim)"
+        " (compare peer claim 1: a clause with a negation there names a value, host or file "
+        "name of this claim)"
     )
 
     def test_by_its_label(self) -> None:
