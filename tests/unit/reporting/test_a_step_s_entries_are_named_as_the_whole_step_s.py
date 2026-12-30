@@ -49,10 +49,10 @@ def test_the_mark_names_the_entries_of_a_step_whose_sentences_cite_nothing() -> 
     report = _report(f"{OPENING} Reads its index.", "ev_0001", "ev_0002")
 
     assert _bundle(report) == (
-        f"1. {OPENING} Reads its index. (assessed; entries for the whole step: [ev_0001, ev_0002])"
+        f"1. {OPENING} Reads its index. (assessed; whole step: [ev_0001, ev_0002])"
     )
     line = _analyst(report)
-    assert line.startswith(f"1. {OPENING} Reads its index. _(assessed; entries for the whole step:")
+    assert line.startswith(f"1. {OPENING} Reads its index. _(assessed; whole step:")
     assert line.endswith(")_")
     assert line.count("#cite-") == 1
 
@@ -63,7 +63,7 @@ def test_a_sentence_that_cites_an_entry_keeps_it() -> None:
     assert _bundle(report).startswith(f"1. {OPENING} Reads its index [ev_0002]. (assessed; ")
     line = _analyst(report)
     assert line.count("#cite-") == 2
-    assert line.index("Reads its index[[") < line.index("entries for the whole step")
+    assert line.index("Reads its index[[") < line.index("whole step")
 
 
 @pytest.mark.parametrize(

@@ -339,6 +339,13 @@ def test_a_name_the_judge_keeps_that_no_entry_holds_is_not_published() -> None:
     assert not publishes(row.published)
 
 
+@pytest.mark.parametrize("asked", [ASKED, []], ids=["asked", "not-asked"])
+def test_a_url_another_tool_s_answer_states_in_parts_is_published_on_it(asked: Any) -> None:
+    row = _row(_build([_capture(asked), HTTP_TOOL], _listing(), JUDGED), URL)
+    assert publishes(row.published)
+    assert row.evidence_ids == ["ev_0003"]
+
+
 APART = "what a capture's conversation asked its peer for"
 
 

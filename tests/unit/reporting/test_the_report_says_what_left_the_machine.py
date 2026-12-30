@@ -359,11 +359,11 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # haiku4 and run7 re-pinned when the mark of an execution step of several sentences came to name
 # the step's entries as the whole step's: those step lines are the only change.
 STORED_RENDERS = {
-    "run7": ("3e48311ca6b0409e", "48e746c583cd09e7"),
+    "run7": ("7f06d13d98a934ec", "891c22de42024635"),
     "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
     "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47"),
     "local8": ("38dddb879a1b17c9", "0b4b0c45199bcb71"),
-    "haiku4": ("bd9088e5126e11af", "1450b7a8c6612396"),
+    "haiku4": ("845e7ae4fd602b1d", "eed976ef35dbdb83"),
 }
 
 

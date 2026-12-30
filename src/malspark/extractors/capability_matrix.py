@@ -47,10 +47,16 @@ from dataclasses import dataclass, field
 from functools import cache
 from typing import Any, NamedTuple
 
+from malspark.agents._indicator_denylists import whole_value_in
 from malspark.analysis.corroboration import corroborated as stands_on_two
 from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import RootCount, layers_and_roots, run_roots
-from malspark.analysis.technique_ids import says_no_technique, written_technique_id
+from malspark.analysis.stated_absence import absences_of
+from malspark.analysis.technique_ids import (
+    says_no_technique,
+    technique_ids_in,
+    written_technique_id,
+)
 from malspark.analysis.technique_rows import TechniqueRows
 from malspark.core.logger import logger
 from malspark.extractors.act_rows import (
@@ -62,7 +68,7 @@ from malspark.extractors.act_rows import (
 )
 from malspark.reporting.export_gate import TECHNIQUE_WITHOUT_A_SOURCE, names_nothing
 from malspark.reporting.models import CapabilityCell, MalwareReport, TTPMapping
-from malspark.reporting.row_entries import SearchedAnswers, names_stated
+from malspark.reporting.row_entries import SearchedAnswers, affirmed, names_stated
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
 from malspark.schemas.isr_models import (
     ABSENCE_TECHNIQUE_MARKER,
@@ -270,7 +276,7 @@ def build_capability_matrix(
     described = _judge_technique_descriptions(stix_output)
     # The run's answers as they are searched, read once and only where a technique asks:
     # none of a call that only looked the catalogue up.
-    searched = [e for e in ledger or () if _entry_id(e) in (entry_order or {})]
+    searched = [e for e in ledger or () if (eid := _entry_id(e)) and eid in (entry_order or {})]
     answers = cache(lambda: SearchedAnswers.of(searched, corpus))
     earlier = earlier_run_techniques(stix_output)
     similar = similar_case_techniques(stix_output)
@@ -382,10 +388,9 @@ def build_capability_matrix(
             and decided.declined_by_check not in ("", NO_ROW_CODE)
             and not info.get("claimed")
         )
-        # The entries found for a technique whose own statements cite nothing:
+        # What is found for a technique whose own statements cite nothing:
         # looked for before it is withheld for that.
-        found: list[str] = []
-        found_note = ""
+        found = _Found()
         if not valid:
             not_published = unknown_id_reason(tid)
         elif out_of_scope.get(tid) and not refused_map:
@@ -416,21 +421,17 @@ def build_capability_matrix(
             [eid for eid in evidence_ids if eid not in absent],
             [s for s in held if s not in absent and not ENTRY_ID_RE.fullmatch(str(s).strip())],
         ):
-            found, found_note = _looked_up(
-                tid,
-                described.get(tid, ""),
-                searched,
-                isr_reports,
-                answers,
-                [eid for eid in info.get("retry_cited") or () if eid in (entry_order or {})],
+            found = _looked_up(
+                tid, info, described.get(tid, ""), searched, isr_reports, answers, absent
             )
-            not_published = "" if found else TECHNIQUE_WITHOUT_A_SOURCE
+            not_published = "" if found.entries or found.items else TECHNIQUE_WITHOUT_A_SOURCE
         else:
             not_published = ""
         notes: list[str] = []
-        if found:
-            evidence_ids = [*evidence_ids, *found]
-            notes.extend([found_note] if found_note else [])
+        if found.entries or found.items:
+            evidence_ids = list(dict.fromkeys([*evidence_ids, *found.entries]))
+            held = list(dict.fromkeys([*held, *found.items]))
+            notes.extend([found.note] if found.note else [])
         if ledger and info.get("claimed") and "sources" not in row:
             # No corroboration record speaks for a technique an analyst claimed:
             # the count above is the analysts' independent statements alone, and
@@ -798,20 +799,27 @@ TAGGED_BY_A_SIGNATURE_NOTE = (
 )
 
 
+# Beside one the judge's description of which cites the entries itself.
+CITED_BY_THE_JUDGE_NOTE = (
+    "no statement of an analyst cites an entry that shows it; the ones named are those the "
+    "judge's description of it cites"
+)
+
+
 def names_held_note(names: Sequence[str]) -> str:
     """Beside a published technique whose statements cite nothing of the run, where answers
-    hold the names the judge's description of it states."""
+    hold the names those statements, or the judge's description of it, write."""
     shown = ", ".join(f"'{marked_cut(name, 80)}'" for name in names[:NAMES_SHOWN])
     more = f" and {len(names) - NAMES_SHOWN} more" if len(names) > NAMES_SHOWN else ""
     return (
-        "no statement naming it cites an entry that shows it; the ones named hold what the "
-        f"judge's description of it names: {shown}{more}"
+        "no statement naming it cites an entry that shows it; the ones named hold what those "
+        f"statements or the judge's description of it name: {shown}{more}"
     )
 
 
 def claim_names_it_note(layer: str, name: str) -> str:
     """Beside a published technique whose statements cite nothing of the run, where a claim
-    under another technique, or none, names it or what the judge's description names."""
+    under another technique, or none, names it or what its statements name."""
     return (
         "no statement naming it cites an entry that shows it; the ones named are those a claim "
         f"of the {layer} analyst cites that names '{marked_cut(name, 80)}'"
@@ -1169,6 +1177,13 @@ def _collect_techniques(
                     row.setdefault("earlier", []).append(with_beside_note(str(quote), claim))
                 elif quote and quote not in row["evidence"]:
                     row["evidence"].append(str(quote))
+                row.setdefault("said", []).append(
+                    (
+                        str(getattr(claim, "claim", "") or ""),
+                        str(getattr(claim, "evidence_ref", "") or ""),
+                        absences_of(claim) or frozenset(),
+                    )
+                )
                 if not unbacked:
                     statement, cited = _claim_statement(str(layer), claim)
                     row.setdefault("statements", []).append(statement)
@@ -1177,8 +1192,7 @@ def _collect_techniques(
                 else:
                     # Still listed among the row's statements, with its note;
                     # never counted as a layer's own statement.
-                    statement, (_said, ids) = _claim_statement(str(layer), claim)
-                    row.setdefault("retry_cited", []).extend(ids)
+                    statement, _cited = _claim_statement(str(layer), claim)
                     row.setdefault("retry_statements", []).append(
                         (statement, claim.added_by_retry_in_round)
                     )
@@ -1224,6 +1238,10 @@ def _collect_techniques(
                             row["evidence"].append(detail)
                         row.setdefault("statements", []).append(said)
                     row.setdefault("cited", []).append(cited)
+                    title = str(getattr(finding, "title", "") or "")
+                    row.setdefault("said", []).append(
+                        (f"{title}\n{detail}", "", absences_of(finding) or frozenset())
+                    )
 
     # 4. The techniques the judge mapped to ledger entries when asked after its
     # verdict: an id an agent checked or a tool named that nothing carried, a
@@ -1241,6 +1259,7 @@ def _collect_techniques(
         row["layers"].append(_JUDGE_SOURCE)
         if decision.reason.strip():
             row["evidence"].append(decision.reason.strip())
+            row.setdefault("said", []).append((decision.reason, "", frozenset()))
     # 5. What the checks decided. A kept technique rests on the entry the
     # judge named a row of too; one the judge mapped and a check refused, on no
     # row that can show the act among them, stands in the matrix with why it is
@@ -1251,6 +1270,8 @@ def _collect_techniques(
         if tid in techniques and kept.decision == "keep" and kept.evidence_id:
             if not kept.declined_by_check:
                 techniques[tid]["kept_entry"] = kept.evidence_id.lower()
+        if tid in techniques and kept.decision == "keep" and not kept.declined_by_check:
+            techniques[tid].setdefault("said", []).append((kept.reason, "", frozenset()))
     for refused in review.checked_decisions if review is not None else []:
         tid = refused.technique_id.strip().upper()
         if not refused.declined_by_check or tid in techniques:
@@ -1308,67 +1329,125 @@ def _entry_id(entry: Any) -> str:
     return str(written).strip().lower()
 
 
+class _Found(NamedTuple):
+    """What was found for a technique whose statements cite nothing that shows it: entries,
+    sandbox items, and the note saying how."""
+
+    entries: Sequence[str] = ()
+    items: Sequence[str] = ()
+    note: str = ""
+
+
 def _looked_up(
     technique_id: str,
+    info: Mapping[str, Any],
     described: str,
     ledger: Sequence[Any],
     isr_reports: dict[str, Any] | None,
     answers: Callable[[], SearchedAnswers],
-    retry_cited: Sequence[str],
-) -> tuple[list[str], str]:
-    """The entries found for a technique whose statements cite none, and the note saying how.
+    absent: Collection[str],
+) -> _Found:
+    """What the run holds for a technique whose statements cite nothing that shows it.
 
-    What a claim a tool-less retry added cites stands first, with no note here: the row says
-    whose claim it is. Then the sandbox signatures that tag it are asked, then the answers
-    that hold what the judge's description of it names, those the analysts' claims cite
-    before the rest, then the claims whose words name it, or one of those names
-    (:func:`_claims_naming`).
-    ``([], "")`` where none finds any.
+    Asked in this order, the first that finds any decides: the ids its own statements
+    write anywhere, then those the judge's description of it writes; the sandbox signatures
+    that tag it; what a claim under another technique cites that names it
+    (:func:`_claims_naming`); the answers that hold what its own statements and that
+    description name (:meth:`SearchedAnswers.naming`), those the analysts' claims cite
+    first among equals; what a claim cites that writes a name of theirs no word, file or
+    path is (:attr:`StatedNames.distinctive`). Words
+    that deny something, or leave it open, are not read (``row_entries.affirmed``), and
+    neither an entry of ``absent``, cited to state an absence, nor a failed call is found.
     """
+    from malspark.analysis.sandbox_sections import item_ids_in, item_index_of
     from malspark.reporting.detonation_marks import entries_tagging
 
-    if retry_cited:
-        return list(dict.fromkeys(retry_cited)), ""
-    if tagged := entries_tagging(technique_id, ledger):
-        return tagged, TAGGED_BY_A_SIGNATURE_NOTE
-    names = names_stated(described)
+    out = {str(one).strip().lower() for one in absent}
+    order = {
+        _entry_id(entry): at
+        for at, entry in enumerate(ledger)
+        if getattr(entry, "ok", True) is not False
+    }
+
+    def kept(ids: Iterable[str]) -> list[str]:
+        held = {str(one).strip().lower() for one in ids} - out
+        return sorted((one for one in held if one in order), key=order.__getitem__)
+
+    own = [text for text in map(_asserted, info.get("said") or ()) if text]
+    index = None
+    for texts, note in ((own, ""), ([affirmed(described)], CITED_BY_THE_JUDGE_NOTE)):
+        entries = kept(eid for text in texts for eid in entry_ids_in(text))
+        items = [one for text in texts for one in item_ids_in(text) if one not in out]
+        if items:
+            index = index or item_index_of(ledger)
+            items = [one for one in dict.fromkeys(items) if index is not None and index.known(one)]
+        if entries or items:
+            return _Found(entries, items, note)
+    if tagged := kept(entries_tagging(technique_id, ledger)):
+        return _Found(tagged, note=TAGGED_BY_A_SIGNATURE_NOTE)
     claims = [
-        (str(getattr(isr, "domain", None) or agent or "agent"), _claim_statement("", claim)[1])
+        (
+            str(getattr(isr, "domain", None) or agent or "agent"),
+            str(getattr(claim, "technique_id", None) or "").strip().upper(),
+            _claim_statement("", claim)[1],
+        )
         for agent, isr in (isr_reports or {}).items()
         for claim in getattr(isr, "claims", None) or []
     ]
+    if (found_in := _claims_naming(technique_id, claims, kept)).entries:
+        return found_in
+    names = [one for one in map(names_stated, [*own, described]) if one]
     if names:
-        cited = [eid for _layer, (_said, ids) in claims for eid in ids]
-        found, held = answers().naming(names, cited)
+        cited = [eid for _layer, _own, (_text, ids) in claims for eid in ids]
+        found, held = answers().naming(names, cited, out)
         if found:
-            return found, names_held_note(held)
-    return _claims_naming([technique_id, *names], claims, ledger)
+            return _Found(found, note=names_held_note(held))
+    distinctive = [name for one in names for name in one.distinctive]
+    return _claims_naming(
+        "", claims, kept, distinctive, lambda name: answers().holding("word", name)
+    )
+
+
+def _asserted(said: tuple[str, str, Collection[str]]) -> str:
+    """What one statement asserts: its words and its evidence line without what they deny,
+    and without the ids it cites for an absence. Nothing where its words assert nothing."""
+    words, line, absent = said
+    asserted = affirmed(words)
+    if not asserted.strip() and words.strip():
+        return ""
+    text = f"{asserted}\n{affirmed(line)}"
+    return ENTRY_ID_RE.sub(lambda m: "" if m[0].lower() in absent else m[0], text)
 
 
 def _claims_naming(
-    names: Sequence[str], claims: Sequence[tuple[str, tuple[str, list[str]]]], ledger: Sequence[Any]
-) -> tuple[list[str], str]:
-    """What the first claim cites whose words name one of ``names``, and the note saying so.
+    technique_id: str,
+    claims: Sequence[tuple[str, str, tuple[str, list[str]]]],
+    kept: Callable[[Iterable[str]], list[str]],
+    names: Sequence[str] = (),
+    holding: Callable[[str], Iterable[str]] = lambda _name: (),
+) -> _Found:
+    """What the first claim cites whose words name ``technique_id``, else one of ``names``,
+    outside what they deny.
 
-    A name written only in a clause that denies something names nothing here, and a
-    claim that cites no entry of the run that answered is passed over.
+    Of the entries such a claim cites, those that hold the name (``holding``), where one does.
+    One that names a further technique beside its own is passed over for the id: nothing
+    says which of them an entry it cites is for.
     """
-    from malspark.agents._indicator_denylists import whole_value_starts
-    from malspark.reporting.absence_answers import negated_clauses
-
-    answered = {_entry_id(entry) for entry in ledger if getattr(entry, "ok", True) is not False}
-
-    def written(name: str, text: str) -> int:
-        return sum(1 for _start in whole_value_starts(name.lower(), text.lower()))
-
-    for name in names:
-        for layer, (said, ids) in claims:
-            held = [eid for eid in ids if eid.strip().lower() in answered]
-            if not held or not written(name, said):
+    if technique_id:
+        for layer, own, (said, ids) in claims:
+            others = set(technique_ids_in(said)) - {own}
+            if others != {technique_id.upper()} or not (held := kept(ids)):
                 continue
-            if written(name, said) > sum(written(name, one) for one in negated_clauses(said)):
-                return held, claim_names_it_note(layer, name)
-    return [], ""
+            if whole_value_in(technique_id, affirmed(said).lower()):
+                return _Found(held, note=claim_names_it_note(layer, technique_id))
+    if names:
+        asserted = [(layer, affirmed(said).lower(), ids) for layer, _own, (said, ids) in claims]
+        for name in names:
+            for layer, text, ids in asserted:
+                if whole_value_in(name, text) and (cited := kept(ids)):
+                    there = [one for one in cited if one in kept(holding(name))]
+                    return _Found(there or cited, note=claim_names_it_note(layer, name))
+    return _Found()
 
 
 class _Statement(NamedTuple):

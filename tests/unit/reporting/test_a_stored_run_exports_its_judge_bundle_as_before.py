@@ -179,7 +179,7 @@ STORED_EXPORTS = {
 # support notes, are the only change.
 # Re-pinned when the mark of an execution step of several sentences came to name the step's
 # entries as the whole step's; the STIX did not change.
-HAIKU4_RENDERS = ("bd9088e5126e11af", "1450b7a8c6612396", "254b4a9a786b7d4f")
+HAIKU4_RENDERS = ("845e7ae4fd602b1d", "eed976ef35dbdb83", "254b4a9a786b7d4f")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

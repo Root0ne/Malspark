@@ -10,6 +10,7 @@ here is synthetic.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -133,7 +134,10 @@ def test_a_function_says_which_entries_hold_its_code_where_the_reading_is_given(
     assert "2 functions of the program's own code; an agent opened the code of 1." in text
     assert "| ev_0050, ev_0061 |" in text
     assert "| not opened by any agent |" in text
-    assert ": 2; an agent opened the code of 1; the evidence bundle" in _printed(own, "analyst")
+    head = _printed(own, "analyst")
+    assert re.search(
+        r": 2\[\[\d+\]\]\(\S+\); an agent opened the code of 1; the evidence bundle", head
+    )
 
 
 def test_a_function_not_listed_whole_is_said_to_be() -> None:
@@ -191,7 +195,9 @@ def test_texts_without_an_address_are_not_counted_as_none() -> None:
 def test_the_analyst_report_says_how_many_and_where_they_stand() -> None:
     text = _printed(own_functions([_entry(_index())]), "analyst")
 
-    assert "Functions of the program's own code, read from the file: 2; " in text
+    assert re.search(
+        r"Functions of the program's own code, read from the file: 2\[\[\d+\]\]\(\S+\); ", text
+    )
     assert "evidence-bundle.html#sec-static-properties" in text
     assert "main.first" not in text
 

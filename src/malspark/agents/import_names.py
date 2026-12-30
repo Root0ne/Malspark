@@ -157,6 +157,12 @@ def _export_names() -> frozenset[str]:
     return frozenset(n for names in _exports().values() for n in names if _SHAPE.search(n))
 
 
+def is_export_name(name: str) -> bool:
+    """Whether ``name`` is a function a common Windows module exports, its ``A`` or ``W`` form
+    counting for the bare name."""
+    return not _export_names().isdisjoint((name, f"{name}A", f"{name}W"))
+
+
 def names_not_imported(text: str, table: ImportTable | None) -> list[str]:
     """The export names that stand whole in ``text`` and not in ``table``, once each, in order."""
     if table is None:

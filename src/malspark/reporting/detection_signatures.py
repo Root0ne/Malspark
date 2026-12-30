@@ -703,7 +703,7 @@ def _rule_name_seed(report: MalwareReport) -> str:
 
     attribution = getattr(report, "attribution", None)
     family = getattr(attribution, "family", None) if attribution is not None else None
-    if family_names_nothing(attribution):
+    if family_names_nothing(report):
         family = None
     return str(family or getattr(report, "malware_category", None) or "unknown")
 
@@ -736,12 +736,13 @@ def _family_grounded_reason(report: MalwareReport) -> str | None:
     found YARA was unconditionally emitting ``Malspark_AutoGen_unknown``
     even when family_grounded=false because the YARA gate was missing.
     """
+    from malspark.reporting.export_gate import family_names_nothing
+
     attribution = getattr(report, "attribution", None)
     if attribution is None:
         return None
     family = getattr(attribution, "family", None)
-    grounded = getattr(attribution, "family_grounded", True)
-    if family and grounded is False:
+    if family and family_names_nothing(report):
         return f"ungrounded family '{family}' (D11 guardrail)"
 
     # The guardrail was still being defeated from the other

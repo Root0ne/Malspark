@@ -7402,7 +7402,7 @@ def _cited(text: str, ids: Iterable[str], written: str) -> str:
 
 
 # What stands before the entries of a step of several sentences, in its mark.
-WHOLE_STEP = "entries for the whole step"
+WHOLE_STEP = "whole step"
 # A citation written after the stop of the sentence it belongs to.
 _CITED_AFTER_THE_STOP = re.compile(r"([.!?])\s*((?:\[ev_\d+(?:,\s*ev_\d+)*\])+)")
 

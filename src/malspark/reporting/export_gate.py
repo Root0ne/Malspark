@@ -19,6 +19,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from malspark.reporting.models import stated_family
+from malspark.schemas.evidence import ENTRY_ID_RE
 
 # Why a technique its statements tie to nothing of the run is not published.
 TECHNIQUE_WITHOUT_A_SOURCE = (
@@ -34,16 +35,28 @@ def names_nothing(entries: Iterable[Any] | None, items: Iterable[Any] = ()) -> b
     return not any(str(one).strip() for held in (entries, items) for one in held)
 
 
-def family_names_nothing(attribution: Any) -> bool:
-    """Whether the run states a family and cites no evidence for it (``family_grounded``)."""
-    return getattr(attribution, "family_grounded", True) is False
+def family_names_nothing(report: Any) -> bool:
+    """Whether the run states a family and cites none of its own entries for it.
 
-
-def exported_family(attribution: Any) -> str:
-    """The family an export names, or ``""``: none stated, or one with no evidence cited.
-
-    The report prints a family of the second kind and says that no evidence is cited.
+    A cited id the evidence index does not hold is no evidence. Without an index nothing
+    can be asked of the ids, and whether any was cited decides (``family_grounded``).
     """
-    if family_names_nothing(attribution):
+    attribution = getattr(report, "attribution", None)
+    if getattr(attribution, "family_grounded", True) is False:
+        return True
+    cited = getattr(attribution, "family_evidence_ids", None)
+    index = getattr(report, "evidence_index", None)
+    if not cited or not index:
+        return False
+    named = {one.lower() for text in cited for one in ENTRY_ID_RE.findall(str(text))}
+    return not any(str(entry.id).lower() in named for entry in index)
+
+
+def exported_family(report: Any) -> str:
+    """The family an export names, or ``""``: none stated, or one that cites no entry of the run.
+
+    The report prints a family of the second kind, with what was cited for it.
+    """
+    if family_names_nothing(report):
         return ""
-    return stated_family(getattr(attribution, "family", None))
+    return stated_family(getattr(getattr(report, "attribution", None), "family", None))

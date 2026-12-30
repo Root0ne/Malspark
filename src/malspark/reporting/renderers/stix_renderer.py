@@ -235,8 +235,9 @@ UNPUBLISHABLE_PATTERN_CODE = "stix.unpublishable_pattern"
 # unchanged in the judge's own bundle; the IOC table and /iocs print the same
 # answer for the value.
 UNPUBLISHED_VALUE_CODE = "stix.indicator_not_published"
-# A family stated with no evidence cited (``export_gate``). The report names it and
-# says so; no exported object is named for it, a judge's malware object included.
+# A family stated on no evidence of the run (``export_gate``): none is cited, or only
+# ids its evidence index does not hold. The report names it with what was cited; no
+# exported object is named for it, a judge's malware object that carries its name included.
 FAMILY_WITHOUT_EVIDENCE_CODE = "stix.family_without_evidence"
 
 # The sources whose rows are worth a recorded decline. Something a sandbox
@@ -1115,8 +1116,8 @@ class ExtendedSTIXRenderer:
         linked: set[str] = set()
         carried: list[Indicator] = []
         # The judge's malware objects the export declines for a property the
-        # standard requires, or named for a family no evidence is cited for, and
-        # the judge's relationships that name them. The
+        # standard requires, or named for a family without evidence of the run,
+        # and the judge's relationships that name them. The
         # platform's own sample object stands in for such an object, and the
         # relationships move onto it unchanged — confidence, basis and credits
         # as the judge wrote them — so the export's malware object uses what the
@@ -1195,9 +1196,10 @@ class ExtendedSTIXRenderer:
                     self.declined.append(
                         (
                             FAMILY_WITHOUT_EVIDENCE_CODE,
-                            f"the malware object {named!r} names a family no evidence is cited "
-                            "for, so the sample's own object stands in for it in the exported "
-                            "bundle. The object is unchanged in the judge's own bundle.",
+                            f"the malware object {named!r} names a family stated on no "
+                            "evidence of this run, so the sample's own object stands in for it "
+                            "in the exported bundle. The object is unchanged in the judge's own "
+                            "bundle.",
                         )
                     )
                     continue
@@ -1253,15 +1255,15 @@ class ExtendedSTIXRenderer:
         malware_id = None if benign or stood_in else self._find_malware_id(objects)
         # The family the run exports (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
-        # One stated with no evidence cited is not exported either, and that is recorded.
-        family = exported_family(report.attribution)
+        # One that cites no evidence of the run is not exported either, and that is recorded.
+        family = exported_family(report)
         said = any(row[0] == FAMILY_WITHOUT_EVIDENCE_CODE for row in self.declined)
         if stated_family(report.attribution.family) and not (family or benign or said):
             self.declined.append(
                 (
                     FAMILY_WITHOUT_EVIDENCE_CODE,
-                    f"the family {safe_finding_value(report.attribution.family)!r} is stated with "
-                    "no evidence cited, so no exported object is named for it.",
+                    f"the family {safe_finding_value(report.attribution.family)!r} is stated on "
+                    "no evidence of this run, so no exported object is named for it.",
                 )
             )
         if malware_id is None and mints_malware_object(
@@ -1727,11 +1729,17 @@ def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) 
 
 
 def _named_for_a_withheld_family(obj: Any, report: MalwareReport) -> bool:
-    """Whether a judge's malware object is named for a family the export does not carry."""
+    """Whether a judge's malware object is named for a family the export does not carry.
+
+    Its name, or an alias, holds the family's name as a word of its own, in any case:
+    "<family> ransomware" and a scanner's "Ransom.<family>" name it too.
+    """
     family = stated_family(report.attribution.family)
-    if not family or not family_names_nothing(report.attribution):
+    if not family or not family_names_nothing(report):
         return False
-    return _malware_named([obj], family) is not None
+    named = re.compile(rf"(?<![^\W_]){re.escape(family.strip().casefold())}(?![^\W_])")
+    said = [getattr(obj, "name", None), *(getattr(obj, "aliases", None) or ())]
+    return any(named.search(str(one or "").casefold()) for one in said)
 
 
 def _malware_named(objects: list[Any], family: str) -> str | None:
@@ -3455,20 +3463,27 @@ def published_url_hosts(report: Any) -> dict[str, tuple[str, str]]:
     """``{host: (url, source)}`` for every URL this report publishes whose host is a name.
 
     The URLs of the network block the rule publishes, and the judge's URL
-    values the rule publishes (source ``judge``), in that order; the first URL
-    to carry a host is the one named. An address host is not a name and is
-    not carried: it is an ``ip`` row's to answer. Built once per reading
-    (:func:`one_reading`).
+    values the rule publishes (source ``judge``), in that order; one that no
+    answer of the run holds is refused (``row_entries.held_in_no_answer``) and
+    carries none. The first URL to carry a host is the one named. An address
+    host is not a name and is not carried: it is an ``ip`` row's to answer.
+    Built once per reading (:func:`one_reading`).
     """
     return _memo(report, "url_hosts", lambda: _published_url_hosts(report))  # type: ignore[no-any-return]
 
 
 def _published_url_hosts(report: Any) -> dict[str, tuple[str, str]]:
+    from malspark.reporting.row_entries import held_in_no_answer
+
     out: dict[str, tuple[str, str]] = {}
+    # Where some answer's text was not kept the table publishes it and says so.
+    all_read = isinstance(report, MalwareReport) and not report.answers_not_searched
 
     def _carry(url: str, source: str) -> None:
         host = url_host(url)
         if not host or not host_is_public(host):
+            return
+        if all_read and held_in_no_answer(report, "url", url, source):
             return
         try:
             ipaddress.ip_address(host.strip("[]"))

@@ -9,12 +9,13 @@
 ### Changed
 
 - **A step of the execution flow says that its entries cover the whole step.** The mark
-  reads "assessed; entries for the whole step: …"; a sentence that cites entries itself
+  reads "assessed; whole step: …"; a sentence that cites entries itself
   keeps them.
 - **A finding that names nothing of the run is in no export.** A technique, an indicator or
   a family with no ledger entry and no sandbox item behind it is left out of the STIX
   bundle, MISP, the ATT&CK layer, the published rows of the indicator feed and the drafted
-  rules alike, and the report keeps it with the reason. Its entry is looked for first, for
-  a technique also in the sandbox signatures that tag it, the answers that hold what the
-  judge's description names, and the claims that name it. The sample's own digests and the
+  rules alike, and the report keeps it with the reason. Its entry is looked for first:
+  for a technique, the ids written anywhere in what was said of it, the sandbox signatures
+  that tag it, the claims that name it, and the answers that hold what its own statements
+  name; for a URL, also a request that states its host and its path apart. The sample's own digests and the
   verdict are never withheld.

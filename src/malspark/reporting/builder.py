@@ -479,14 +479,13 @@ class MalwareReportBuilder:
         report.consolidated_iocs = build_consolidated_iocs(report)
         # The entries that hold each value no other record ties to one: found
         # here, where the ledger is, and read from the report ever after.
-        from malspark.reporting.row_entries import row_entries, with_their_entries
+        from malspark.reporting.row_entries import row_entries
 
         report.row_entries = row_entries(
             report, report.consolidated_iocs, deciding, deciding_corpus
         )
-        report.consolidated_iocs = with_record(
-            with_their_entries(report.consolidated_iocs, report), report
-        )
+        # Read again with the record: the host of a URL the record refuses is asked on its own.
+        report.consolidated_iocs = build_consolidated_iocs(report)
         _names_read_by_their_form(report)
         # A form row is exported as the text its entry holds: each read of
         # another entry records its value as that entry spells it.
@@ -791,6 +790,7 @@ class MalwareReportBuilder:
         # benign and the family has a source behind it; otherwise the category.
         # "Unknown", "generic" and the like are no name.
         from malspark.reporting.detection_signatures import _PLACEHOLDER_NAMES, is_benign
+        from malspark.reporting.export_gate import family_names_nothing
 
         family = report.attribution.family if report.attribution else None
         family = family.strip() if isinstance(family, str) else ""
@@ -798,7 +798,7 @@ class MalwareReportBuilder:
             family
             and family.lower() not in _PLACEHOLDER_NAMES | _FAMILY_PLACEHOLDERS
             and not is_benign(report)
-            and report.attribution.family_grounded
+            and not family_names_nothing(report)
         )
         # Without a family, the category names the sample, title-cased, unless the judge
         # states it as none (``category_words``).
