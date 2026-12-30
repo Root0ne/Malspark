@@ -15,7 +15,8 @@
   a family with no ledger entry and no sandbox item behind it is left out of the STIX
   bundle, MISP, the ATT&CK layer, the published rows of the indicator feed and the drafted
   rules alike, and the report keeps it with the reason. Its entry is looked for first:
-  for a technique, the ids written anywhere in what was said of it, the sandbox signatures
-  that tag it, the claims that name it, and the answers that hold what its own statements
-  name; for a URL, also a request that states its host and its path apart. The sample's own digests and the
+  for a technique, the ids written anywhere in what was said of it and the sandbox
+  signatures that tag it; for a URL, also a request that states its host, with its port,
+  and its path apart. The name of a family left out does not leave through the malware
+  category, a text of the judge's or the summary either. The sample's own digests and the
   verdict are never withheld.

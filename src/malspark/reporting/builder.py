@@ -308,7 +308,6 @@ class MalwareReportBuilder:
             # Every call, repeats included: a statement citing a repeat cites
             # the entry that holds its answer, and its roots are that entry's.
             ledger=self.evidence_ledger,
-            corpus=self.evidence_corpus,
             # The verdict as every surface of the report reads it: the judge's,
             # stated with a confidence, else not stated. Under Benign no
             # technique is published.

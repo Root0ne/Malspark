@@ -272,15 +272,7 @@ def _same_place(one: int, other: int) -> bool:
 
 def addresses_in(text: str) -> frozenset[int]:
     """The value of every code location ``text`` names (:func:`_address_re`)."""
-    return frozenset(addresses_named(text))
-
-
-def addresses_named(text: str) -> dict[int, str]:
-    """Every code location ``text`` names, by its value, as first written."""
-    found: dict[int, str] = {}
-    for m in _address_re().finditer(text):
-        found.setdefault(_address(m.group(1)), m.group(0))
-    return found
+    return frozenset(_address(m.group(1)) for m in _address_re().finditer(text))
 
 
 @dataclass(frozen=True)

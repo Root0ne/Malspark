@@ -15,7 +15,8 @@ way and withholds nothing. The sample's own digests and the verdict are never as
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import re
+from collections.abc import Callable, Iterable
 from typing import Any
 
 from malspark.reporting.models import stated_family
@@ -60,3 +61,34 @@ def exported_family(report: Any) -> str:
     if family_names_nothing(report):
         return ""
     return stated_family(getattr(getattr(report, "attribution", None), "family", None))
+
+
+def names_the_withheld_family(report: Any, objects: Iterable[Any] = ()) -> Callable[[Any], bool]:
+    """Whether a text names the family the export withholds, asked of one text at a time.
+
+    By the family's name or an alias of it, as a word of its own in any case: "<family>
+    ransomware" and a scanner's "Ransom.<family>" name it too. The aliases are the names of
+    the malware ``objects`` one of whose names is the family's; a word for a type of malware
+    is none. Never where no family is withheld.
+    """
+    from malspark.reporting.renderers.stix_renderer import category_type_words
+
+    family = stated_family(getattr(getattr(report, "attribution", None), "family", None))
+    if not family or not family_names_nothing(report):
+        return lambda _text: False
+
+    def naming(names: Iterable[str]) -> Callable[[Any], bool]:
+        words = "|".join(re.escape(one.casefold()) for one in names)
+        named = re.compile(rf"(?<![^\W_])(?:{words})(?![^\W_])")
+        return lambda text: named.search(str(text or "").casefold()) is not None
+
+    by_name = naming([family])
+    named = [(one.name, *one.aliases) for one in objects if getattr(one, "type", "") == "malware"]
+    aliases = [
+        alias
+        for names in named
+        if any(map(by_name, names))
+        for alias in map(stated_family, names)
+        if alias and [alias.casefold()] != [word for word, _kind in category_type_words(alias)]
+    ]
+    return naming([family, *aliases])

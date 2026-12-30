@@ -22,9 +22,9 @@ from __future__ import annotations
 import json
 import re
 from collections import Counter
-from collections.abc import Collection, Iterable, Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
-from functools import cache, cached_property, partial
+from functools import partial
 from typing import Any
 
 from malspark.reporting.models import ConsolidatedIOC, RowEntries
@@ -39,11 +39,6 @@ _RECORDED_IN_PARTS = frozenset({"sandbox", "persistence", "static"})
 HELD_IN_NO_ANSWER = (
     "held whole in no tool answer this run kept, answers to a call that was given it apart"
 )
-# How many names of one statement are searched for, and how many entries it is given.
-_NAMES_SEARCHED = 20
-_ENTRIES_NAMED = 3
-# How far from its base a code location of an image is looked for.
-_IMAGE = 1 << 28
 # What goes on with a URL after its last character: a query, a fragment, a
 # port, an escape. A path that goes on is asked of the separator.
 _URL_GOES_ON = re.compile(r"/?[?#&=%@+~$]|:\d")
@@ -54,6 +49,10 @@ _BRACE = re.compile(r"[{}]")
 _EMPTY_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
 # A request's first line, by the protocol it names.
 _REQUEST_LINE = re.compile(r"\bhttp/\d", re.IGNORECASE)
+# A port written right behind a host, and one a record gives in a field of that name.
+_PORT_BEHIND = re.compile(r"\]?:(\d{1,5})(?!\w)")
+_PORT_FIELD = re.compile(r'(?:^port: |"port"\s{0,4}:\s{0,4}"?)(\d{1,5})(?!\w)', re.MULTILINE)
+_PORT_OF = {"http": "80", "https": "443"}
 # How much of the fields around an object of an answer is read with it.
 _AROUND = 1024
 # What ends a URL in a text, and how far back the start of one that holds
@@ -62,16 +61,6 @@ _URL_ENDS = re.compile(r"[\s\x00-\x1f\"'<>|`\\]")
 _URL_BEFORE = 4096
 # What stands between two URLs of a list, or before the second of ``[<URL>](<URL>)``.
 _LISTS_THE_NEXT = frozenset(",;([{)]}")
-# A program's name and an option of it, as a command line writes them.
-_COMMAND = re.compile(
-    r"(?<![\w/\\.:%-])[A-Za-z][\w.]{1,40} (?:/[A-Za-z]\w{1,40}|--?[A-Za-z][\w-]{1,40})(?![\w/\\.])"
-)
-# A word with capitals inside it, and the marks no plain word or file name holds.
-_OWN_CAPITALS = re.compile(r"(?=\w*[a-z])\w*[A-Z]\w*[A-Z]\w*")
-_MARKS = re.compile(r"[=&\[\]{}<>$|#@]")
-_ONE_WORD = re.compile(r"\w+")
-# What stands behind a field's name in an answer written as JSON.
-_FIELD_NAME_ENDS = re.compile(r'\\?"\s{0,4}:')
 # A URL's scheme and host, which are one in any case; its path is not.
 _URL_HEAD = re.compile(r"[^:]*:(?:\\?/){2}[^/?#\\]*")
 
@@ -148,89 +137,6 @@ def _answered(ledger: Iterable[Any]) -> list[Any]:
     ]
 
 
-def affirmed(text: str) -> str:
-    """``text`` without what it denies or leaves open: the clauses that assert something
-    (``coverage.asserted_clauses``, ``statement_nature.leaves_open``), each without its
-    parts that deny (``absence_answers``)."""
-    from malspark.analysis.coverage import asserted_clauses
-    from malspark.reporting.absence_answers import negated_clauses
-    from malspark.reporting.statement_nature import leaves_open
-
-    kept: list[str] = []
-    for clause in asserted_clauses(str(text or "")):
-        if leaves_open(clause):
-            continue
-        at = 0
-        for part in negated_clauses(clause):
-            start = clause.find(part, at)
-            kept.append(clause[at:start])
-            at = start + len(part)
-        kept.append(clause[at:] + "\n")
-    return " ".join(kept)
-
-
-@dataclass(frozen=True)
-class StatedNames:
-    """The names one statement writes outside what it denies, as an answer is searched for them.
-
-    ``functions`` are names a program calls a function by (``import_names.is_export_name``),
-    ``commands`` a program written with an option of it, which are two names in one,
-    ``places`` the code locations by their value, ``others`` the rest: what it quotes, an
-    indicator, a file, any other name in a function's shape.
-    """
-
-    functions: tuple[str, ...] = ()
-    commands: tuple[str, ...] = ()
-    places: tuple[tuple[int, str], ...] = ()
-    others: tuple[str, ...] = ()
-
-    @property
-    def distinctive(self) -> list[str]:
-        """Those of ``others`` that are no word, file or path: written with a program's own
-        capitals, or with the marks of a field, a format or a pattern."""
-        return [
-            one
-            for one in self.others
-            if _OWN_CAPITALS.fullmatch(one) or (_MARKS.search(one) and "\\" not in one)
-        ]
-
-    def __bool__(self) -> bool:
-        return bool(self.functions or self.commands or self.places or self.others)
-
-
-def names_stated(text: str) -> StatedNames:
-    """The names ``text`` affirms (:func:`affirmed`), once each, at most
-    :data:`_NAMES_SEARCHED` of a kind. A number is none: many answers hold it by chance, and
-    so is a round one written as an address, a size or a flag."""
-    from malspark.agents.import_names import is_export_name
-    from malspark.pipeline.validation import decidable, literal_values, quoted_values
-    from malspark.reporting.claim_coverage import addresses_named, code_names
-
-    said = affirmed(text)
-    named = [word for (kind, _key), word in code_names(said).items() if kind == "name"]
-    places = {at: word for at, word in addresses_named(said).items() if _is_a_place(at)}
-    quoted = quoted_values(said)
-    commands = dict.fromkeys(one for one in quoted if _COMMAND.search(one))
-    commands.update(dict.fromkeys(found[0] for found in _COMMAND.finditer(said)))
-    found = dict.fromkeys([*named, *quoted, *literal_values(said)])
-    words = [one for one in found if decidable(one) and one not in places.values()]
-    functions = [one for one in words if is_export_name(one)]
-    others = [one for one in words if one not in functions and one not in commands]
-    return StatedNames(
-        tuple(functions[:_NAMES_SEARCHED]),
-        tuple(list(commands)[:_NAMES_SEARCHED]),
-        tuple(list(places.items())[:_NAMES_SEARCHED]),
-        tuple(others[:_NAMES_SEARCHED]),
-    )
-
-
-def _is_a_place(value: int) -> bool:
-    """Whether a number written as an address is one place: no single digit with zeros behind
-    it (a size, a flag) and no mask."""
-    digits = f"{value:x}"
-    return value > 0xFFF and len(digits.rstrip("0")) > 1 and set(digits) != {"f"}
-
-
 @dataclass(frozen=True)
 class SearchedAnswers:
     """The run's answers as a value is searched for in them.
@@ -284,113 +190,6 @@ class SearchedAnswers:
         first = {one.lower() for one in cited}
         return list(dict.fromkeys([one for one in found if one.lower() in first] or found))
 
-    def naming(
-        self, statements: Iterable[StatedNames], cited: Iterable[str], absent: Collection[str]
-    ) -> tuple[list[str], list[str]]:
-        """The entries that show what a statement names, and the names they hold.
-
-        An entry shows it where it holds a function's name or a command, or is the read of
-        a code location the statement names (:meth:`_read_at`). Any other name, a library, a
-        program, a file or a quoted word, shows it beside a second one of the same
-        statement, neither a part of the other; the locations an answer only lists count as
-        one such name together, since a list of functions holds them all. Of the entries
-        that do, the ones that hold the most names, a location's own read before a mention
-        of it and an entry among ``cited`` before the rest: at most :data:`_ENTRIES_NAMED`,
-        in ledger order. An answer holds a name as it holds a row's value
-        (:func:`_holding`). None of ``absent``.
-        """
-        held: dict[str, dict[str, None]] = {}
-        read: dict[str, set[int]] = {}
-        listed: dict[str, dict[str, None]] = {}
-        shows: set[str] = set()
-        holders = cache(lambda kind, name: tuple(self.holding(kind, name)))
-        for names in statements:
-            of_this: dict[str, dict[str, None]] = {}
-            for name in (*names.functions, *names.commands):
-                for one in holders("name", name):
-                    of_this.setdefault(one, {})[name] = None
-                    shows.add(one)
-            for name in names.others:
-                for one in holders("word", name):
-                    of_this.setdefault(one, {})[name] = None
-            located: set[str] = set()
-            for at, name in names.places:
-                at = self._place(at)
-                for one in self._places.get(at, ()):
-                    listed.setdefault(one, {})[name] = None
-                    located.add(one)
-                for one in self._read_at.get(at, ()):
-                    read.setdefault(one, set()).add(at)
-                    shows.add(one)
-            for one, found in of_this.items():
-                held.setdefault(one, {}).update(found)
-                if one not in shows and (one in located or _two_apart(found)):
-                    shows.add(one)
-        rested_on = {str(one).strip().lower() for one in cited}
-        out = {str(one).strip().lower() for one in absent}
-        rank = {
-            one: (
-                len(held.get(one, ())) + 3 * len(read.get(one, ())) + (one in listed),
-                one.lower() in rested_on,
-            )
-            for one in shows
-            if one.lower() not in out
-        }
-        issued = dict.fromkeys(str(entry.id) for entry in self.answered)
-        most = max(rank.values(), default=None)
-        ids = [one for one in issued if most is not None and rank.get(one) == most]
-        ids = ids[:_ENTRIES_NAMED]
-        said = [*(held.get(one, {}) for one in ids), *(listed.get(one, {}) for one in ids)]
-        return ids, list(dict.fromkeys(name for names_of in said for name in names_of))
-
-    @cached_property
-    def _bases(self) -> tuple[int, ...]:
-        from malspark.pipeline.validation import image_bases_in
-
-        return tuple(sorted((one for one in image_bases_in(self.answered) if one), reverse=True))
-
-    def _place(self, value: int) -> int:
-        """A code location as an offset from the image base an answer of the run states: a
-        tool writes one from the base, another from the start of the image."""
-        return next((value - one for one in self._bases if one <= value < one + _IMAGE), value)
-
-    @cached_property
-    def _places(self) -> dict[int, list[str]]:
-        """Each code location an answer names (:meth:`_place`), with the entries that name it."""
-        from malspark.reporting.claim_coverage import addresses_in
-
-        found: dict[int, list[str]] = {}
-        for entries in self.entries:
-            for entry_id, entry in entries.entries.items():
-                if entry_id not in entries.failed:
-                    for at in {*map(self._place, addresses_in(entries.answer_of(entry_id)))}:
-                        found.setdefault(at, []).append(str(entry.id))
-        return found
-
-    @cached_property
-    def _read_at(self) -> dict[int, list[str]]:
-        """Each code location a call asked for, with the entries whose answer is its read.
-
-        An answer that names no more than the location it was asked for may say that
-        nothing is there.
-        """
-        from malspark.pipeline.validation import _string_leaves
-        from malspark.reporting.claim_coverage import addresses_in
-
-        named = Counter(one for ids in self._places.values() for one in ids)
-        found: dict[int, list[str]] = {}
-        for entry in self.answered:
-            for at in {*map(self._place, addresses_in("\n".join(_string_leaves(entry.args))))}:
-                if named[str(entry.id)] > 1 and str(entry.id) in self._places.get(at, ()):
-                    found.setdefault(at, []).append(str(entry.id))
-        return found
-
-
-def _two_apart(names: Iterable[str]) -> bool:
-    """Whether two of ``names`` say two things: neither is written inside the other."""
-    lowered = sorted({name.lower() for name in names}, key=len)
-    return any(one not in other for at, one in enumerate(lowered) for other in lowered[at + 1 :])
-
 
 def _identity_holders(entries: Iterable[Any], digest: str) -> set[str]:
     """The entries of the identity tools whose answer gives ``digest`` as a field of its own.
@@ -434,10 +233,7 @@ def _holding(entries: Any, kind: str, value: str) -> list[str]:
     for entry_id, entry in entries.entries.items():
         if entry_id not in candidates or entry_id in entries.failed:
             continue
-        # What the platform wrote beside an answer names what the answer does not hold too.
-        of_a_name = kind in ("name", "word")
-        text = entries.answer_of(entry_id) if of_a_name else entries.text_of(entry_id)
-        if not held(text) or _given(entry, held):
+        if not held(entries.text_of(entry_id)) or _given(entry, held):
             continue
         if kind == "url" and _in_another_case_only(entry, spellings):
             continue
@@ -449,11 +245,13 @@ def _holding(entries: Any, kind: str, value: str) -> list[str]:
 
 @dataclass(frozen=True)
 class _UrlParts:
-    """A URL as a record of a request states it: its host, with a port it names, and its path
-    with the query, in the case it is written in."""
+    """A URL as a record of a request states it: its host, its port, and its path with the
+    query, in the case it is written in. ``own_port`` is whether the port is the scheme's
+    own, which a record need not write."""
 
     host: str
     port: str
+    own_port: bool
     path: str
 
     @classmethod
@@ -462,13 +260,14 @@ class _UrlParts:
 
         try:
             read = urlsplit(url.strip())
-            host, port = (read.hostname or "").rstrip("."), read.port
+            host, port = (read.hostname or "").rstrip("."), str(read.port or "")
         except ValueError:
             return None
         if not host:
             return None
+        usual = _PORT_OF.get(read.scheme.lower(), "")
         path = (read.path or "/") + (f"?{read.query}" if read.query else "")
-        return cls(host, str(port or ""), path)
+        return cls(host, port or usual, port in ("", usual), path)
 
     def stated_in(self, entries: Any, entry_id: str, entry: Any) -> bool:
         from malspark.pipeline.validation import _refanged, _string_leaves
@@ -482,21 +281,41 @@ class _UrlParts:
         ):
             return False
         given = "\n".join(_string_leaves(getattr(entry, "args", None)))
-        if self._in(given, fold=True) or self._in(_refanged(given), fold=True):
+        if any(self._in(one, fold=True, any_port=True) for one in (given, _refanged(given))):
             return False
         kept = str(getattr(entry, "output", "") or "")
         if not kept or getattr(entry, "truncated", False):
             return True
         return any(self._in(record, fold=False) for record in _records(kept))
 
-    def _in(self, record: str, *, fold: bool) -> bool:
+    def _in(self, record: str, *, fold: bool, any_port: bool = False) -> bool:
         path = self.path.lower() if fold else self.path
         text = record.lower()
-        return (
-            any(True for _at in _starts("domain", self.host, text))
-            and (not self.port or any(True for _at in _starts("port", self.port, text)))
-            and _path_stands(path, text if fold else record)
-        )
+        ports = set(self._ports(text))
+        behind = ports - {""}
+        if not ports or not (
+            any_port or (self.port in behind if behind else self._port_apart(text))
+        ):
+            return False
+        return _path_stands(path, text if fold else record)
+
+    def _ports(self, text: str) -> Iterator[str]:
+        """The port written behind each place ``text`` names the host, ``""`` for none."""
+        address = ":" in self.host
+        for start in _starts("domain", self.host, text):
+            end = start + len(self.host)
+            # Without its brackets an address of colons may be a part of a longer one.
+            if address and ":" in (text[start - 1 : start], text[end : end + 1]):
+                continue
+            behind = _PORT_BEHIND.match(text, end)
+            yield str(int(behind[1])) if behind else ""
+
+    def _port_apart(self, text: str) -> bool:
+        """Whether a record that names the host without a port is one of the URL's port."""
+        fields = {str(int(one)) for one in _PORT_FIELD.findall(text)}
+        if fields or self.own_port:
+            return not fields or self.port in fields
+        return any(True for _at in _starts("port", self.port, text))
 
 
 def _path_stands(path: str, text: str) -> bool:
@@ -540,6 +359,8 @@ def _objects(read: Any) -> Iterator[str]:
             plain = [str(one) for one in node.values() if isinstance(one, str | int | float)]
             texts = [one for one in plain if "\n" in one]
             own = "\n".join(one for one in plain if "\n" not in one)
+            if isinstance(port := node.get("port"), str | int):
+                own += f"\nport: {port}"
             # What stands around an object is kept short: a deep answer costs its length.
             around = f"{around[-_AROUND:]}\n{own}" if around else own
             yield around
@@ -591,23 +412,13 @@ def _starts(kind: str, form: str, text: str) -> Iterator[int]:
     from malspark.agents._indicator_denylists import whole_path_starts, whole_value_starts
 
     if kind not in ("path", "url"):
-        # One word of a program's text is held inside a path or a qualified name too.
-        single = kind in ("name", "word") and _ONE_WORD.fullmatch(form)
-        for start in _word_starts(form, text) if single else whole_value_starts(form, text):
-            # A word in the place of a field's name is the answer's form, not what it says.
-            if kind != "word" or not _FIELD_NAME_ENDS.match(text, start + len(form)):
-                yield start
+        yield from whole_value_starts(form, text)
         return
     for start in whole_path_starts(form, text):
         if kind == "path" or not (
             _URL_GOES_ON.match(text, start + len(form)) or _inside_a_url(text, start)
         ):
             yield start
-
-
-def _word_starts(word: str, text: str) -> Iterator[int]:
-    """Where ``word`` stands in ``text`` with no letter, digit or underscore beside it."""
-    return (found.start() for found in re.finditer(rf"(?<!\w){re.escape(word)}(?!\w)", text))
 
 
 def _inside_a_url(text: str, start: int) -> bool:

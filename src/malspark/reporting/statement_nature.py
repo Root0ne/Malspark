@@ -62,26 +62,19 @@ _REMAINS_OPEN = re.compile(
 _NAMES_WHAT_OPENS = re.compile(rf"\b{_OPENED}\b", re.IGNORECASE)
 
 
-def leaves_open(sentence: str) -> bool:
-    """Whether ``sentence`` leaves what it is about open, or says to what it is limited."""
-    remains = _REMAINS_OPEN.search(sentence)
-    return bool(
-        _LEFT_OPEN.search(sentence)
-        or (remains and not _NAMES_WHAT_OPENS.search(remains.group("subject")))
-    )
-
-
 def stands_by_nature(sentence: str, judged: Collection[str] = ()) -> bool:
     """Whether ``sentence`` may stand without a row: it denies something, leaves something open
     or doubtful, says to what a finding is limited, or speaks of the report itself, whose decision
     is told by the words ``judged``."""
+    remains = _REMAINS_OPEN.search(sentence)
     return bool(
         _denies_something(sentence)
         or carries_negation(sentence)
         or _UNSETTLED_ABSENCE.search(sentence)
         or _unsettled_by_reading(sentence)
         or new_hedge("", sentence)
-        or leaves_open(sentence)
+        or _LEFT_OPEN.search(sentence)
+        or (remains and not _NAMES_WHAT_OPENS.search(remains.group("subject")))
         or of_the_report(sentence, judged)
     )
 

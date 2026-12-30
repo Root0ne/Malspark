@@ -19,18 +19,20 @@ import pytest
 
 from app.services.report_service import ioc_feed_rows
 from malspark.extractors.capability_matrix import (
+    CITED_BY_THE_JUDGE_NOTE,
     TAGGED_BY_A_SIGNATURE_NOTE,
-    _claims_naming,
     build_capability_matrix,
 )
+from malspark.pipeline.limit_rulings import Ruling, ruling_note
 from malspark.reporting.builder import MalwareReportBuilder, build_consolidated_iocs
-from malspark.reporting.detection_signatures import _rule_name_seed
+from malspark.reporting.detection_signatures import _rule_name_seed, build_detection_rules
 from malspark.reporting.detonation_marks import entries_tagging
 from malspark.reporting.export_gate import (
     TECHNIQUE_WITHOUT_A_SOURCE,
     exported_family,
     family_names_nothing,
     names_nothing,
+    names_the_withheld_family,
 )
 from malspark.reporting.misp import build_misp_attributes
 from malspark.reporting.models import MalwareReport
@@ -40,14 +42,20 @@ from malspark.reporting.renderers.layout import ANALYST, FULL
 from malspark.reporting.renderers.stix_renderer import (
     FAMILY_WITHOUT_EVIDENCE_CODE,
     ExtendedSTIXRenderer,
+    _without_what_names,
     published_url_hosts,
     publishes,
 )
-from malspark.reporting.row_entries import HELD_IN_NO_ANSWER, SearchedAnswers, names_stated
+from malspark.reporting.row_entries import HELD_IN_NO_ANSWER, SearchedAnswers
 from malspark.schemas.evidence import LedgerEntry
-from malspark.schemas.isr_models import AgentISR, Artifact, ClaimEvidence
+from malspark.schemas.isr_models import (
+    AgentISR,
+    Artifact,
+    ClaimEvidence,
+    carried_beside_marker,
+)
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
-from malspark.schemas.stix_models import Bundle, Malware
+from malspark.schemas.stix_models import Bundle, Indicator, Malware, Note
 from tests.linear_cost import assert_scales_grown
 
 TECHNIQUE = "T1055"
@@ -90,13 +98,17 @@ def _judge(*technique_ids: str, said: str = "") -> dict[str, Any]:
 
 
 def _claims(
-    tid: str | None, ref: str, said: str = "the sample writes code into another process"
+    tid: str | None,
+    ref: str,
+    said: str = "the sample writes code into another process",
+    **over: Any,
 ) -> dict[str, AgentISR]:
     claim = ClaimEvidence(
         claim=said,
         evidence_ref=ref,
         confidence=0.8,
         technique_id=tid,
+        **over,
     )
     return {"static": AgentISR(agent_id="static", domain="static", claims=[claim])}
 
@@ -170,61 +182,16 @@ class TestATechnique:
         assert row.evidence_ids == ["ev_0002"]
         assert TAGGED_BY_A_SIGNATURE_NOTE in report.capability_matrix[0].note
 
-    def test_one_an_answer_holds_the_judge_s_names_for_is_published_on_that_answer(self) -> None:
-        calls = {"calls": ["OpenProcess", "WriteProcessMemory"]}
-        report = _built(
-            _entry("ev_0001", "example_reader", {"calls": ["OpenProcess"]}),
-            _entry("ev_0002", "example_reader", calls),
-            _entry("ev_0003", "example_reader", calls, args={"asked": "WriteProcessMemory"}),
-            stix=_judge(TECHNIQUE, said="Uses OpenProcess and WriteProcessMemory on a host."),
-        )
-
-        (row,) = report.ttp_mappings
-        assert row.evidence_ids == ["ev_0002"]
-        note = report.capability_matrix[0].note
-        assert "'OpenProcess'" in note and "'WriteProcessMemory'" in note
-
-    @pytest.mark.parametrize(
-        ("said", "published"),
-        [
-            (f"The buffer is called in the same process, a possible {TECHNIQUE}.", True),
-            (f"The buffer is never passed on, so this is not {TECHNIQUE}.", False),
-        ],
-    )
-    def test_one_a_claim_under_another_technique_names_takes_that_claim_s_entries(
-        self, said: str, published: bool
-    ) -> None:
-        report = _built(
-            IMPORTS, stix=_judge(TECHNIQUE), isr=_claims(OTHER, "[ev_0001] the listing", said)
-        )
-
-        rows = {row.technique_id: row.evidence_ids for row in report.ttp_mappings}
-        assert rows.get(TECHNIQUE) == (["ev_0001"] if published else None)
-
     def test_an_entry_that_only_looked_the_technique_up_speaks_for_nothing(self) -> None:
         looked = _entry(
             "ev_0001", "attck_lookup", {"valid": True}, args={"technique_id": TECHNIQUE}
         )
         report = _built(
             looked,
-            stix=_judge(TECHNIQUE, said="Uses `T1055` as written."),
-            isr=_claims(OTHER, "[ev_0001]", f"the table lists {TECHNIQUE}"),
+            stix=_judge(TECHNIQUE, said="Uses `T1055` as written [ev_0001]."),
         )
 
         assert TECHNIQUE not in {row.technique_id for row in report.ttp_mappings}
-
-    def test_the_search_is_linear_in_the_claims_and_their_words(self) -> None:
-        def claims(size: int) -> list[Any]:
-            return [("static", OTHER, (f"no {TECHNIQUE}, " * size, ["ev_0001"]))]
-
-        assert_scales_grown(claims, 400, lambda grown: _claims_naming(TECHNIQUE, grown, list))
-
-    @pytest.mark.parametrize(
-        "text",
-        ["Reads `a b` and `c d`, not `e f`. ", "x-y ", "a.b/c\\d ", "'", "--a /b ", "0x140001000 "],
-    )
-    def test_the_names_a_statement_writes_are_read_in_linear_time(self, text: str) -> None:
-        assert_scales_grown(lambda size: text * size, 400, names_stated)
 
     def test_a_run_with_no_ledger_withholds_none(self) -> None:
         _cells, rows = build_capability_matrix(stix_output=_judge(TECHNIQUE), isr_reports=None)
@@ -250,60 +217,74 @@ def _published(report: MalwareReport) -> dict[str, list[str]]:
     return {row.technique_id: list(row.evidence_ids) for row in report.ttp_mappings}
 
 
-class TestWhatATechniqueSOwnStatementsName:
-    """An entry the run holds is found by what was written, and nothing weak stands for one."""
-
-    def test_the_claim_s_own_words_are_read_where_it_writes_no_id(self) -> None:
-        report = _built(
-            WRITES,
-            stix=_judge(TECHNIQUE),
-            isr=_claims(
-                TECHNIQUE,
-                "the import table lists WriteProcessMemory",
-                "imports WriteProcessMemory to inject",
-            ),
-        )
-
-        assert _published(report) == {TECHNIQUE: ["ev_0001"]}
+class TestWhereATechniqueSSourceIsLookedFor:
+    """In what is cited for the technique itself, and never in the words of a statement."""
 
     def test_an_id_the_judge_s_description_writes_is_its_entry(self) -> None:
         report = _built(IMPORTS, stix=_judge(TECHNIQUE, said="Injects code [ev_0001]."))
 
         assert _published(report) == {TECHNIQUE: ["ev_0001"]}
+        assert CITED_BY_THE_JUDGE_NOTE in report.capability_matrix[0].note
 
-    def test_an_id_the_run_does_not_have_is_no_entry(self) -> None:
-        report = _built(IMPORTS, stix=_judge(TECHNIQUE, said="Injects code [ev_0999]."))
+    @pytest.mark.parametrize(
+        "said", ["Injects code [ev_0999].", "No code injection was found in [ev_0001]."]
+    )
+    def test_an_id_the_run_does_not_have_or_cited_for_an_absence_is_no_entry(
+        self, said: str
+    ) -> None:
+        assert _published(_built(IMPORTS, stix=_judge(TECHNIQUE, said=said))) == {}
+
+    @pytest.mark.parametrize(
+        "said",
+        [
+            "Uses WriteProcessMemory to inject.",
+            "Runs example.exe -install at 0x140001000.",
+            "Starts example.exe, which reads second.dat.",
+        ],
+    )
+    def test_an_entry_that_holds_a_name_of_its_statements_is_not_its_source(
+        self, said: str
+    ) -> None:
+        names = ["WriteProcessMemory", "example.exe -install", "0x140001000", "second.dat"]
+        listing = _entry("ev_0001", "example_reader", {"rows": names})
+        report = _built(
+            listing, stix=_judge(TECHNIQUE, said=said), isr=_claims(TECHNIQUE, "", said)
+        )
 
         assert _published(report) == {}
 
     @pytest.mark.parametrize(
         "said",
         [
-            "Resolves a 'function' at run time.",
-            "Loads kernel32.dll for it.",
-            "WriteProcessMemory is not used.",
-            "No call of WriteProcessMemory was seen.",
-            "It is unclear whether WriteProcessMemory is called.",
-            "Starts example.exe on the host.",
+            f"{TECHNIQUE} is ruled out",
+            f"the {TECHNIQUE} mapping is withdrawn",
+            f"deletes copies rather than {TECHNIQUE}",
+            f"the buffer is called in the same process, a possible {TECHNIQUE}",
         ],
     )
-    def test_a_plain_name_alone_and_a_denied_one_find_nothing(self, said: str) -> None:
-        listing = _entry(
-            "ev_0001",
-            "example_reader",
-            {"calls": ["WriteProcessMemory", "function", "kernel32.dll", "example.exe"]},
-        )
+    def test_a_claim_under_another_technique_that_names_it_is_not_its_source(
+        self, said: str
+    ) -> None:
+        report = _built(IMPORTS, stix=_judge(TECHNIQUE), isr=_claims(OTHER, "[ev_0001]", said))
 
-        assert _published(_built(listing, stix=_judge(TECHNIQUE, said=said))) == {}
+        assert _published(report) == {OTHER: ["ev_0001"]}
 
-    def test_two_plain_names_one_entry_holds_find_it(self) -> None:
-        report = _built(
-            _entry("ev_0001", "example_reader", {"rows": ["example.exe"]}),
-            _entry("ev_0002", "example_reader", {"rows": ["example.exe", "second.dat"]}),
-            stix=_judge(TECHNIQUE, said="Starts example.exe, which reads second.dat."),
-        )
+    @pytest.mark.parametrize(
+        ("record", "published"),
+        [
+            ({}, True),
+            ({"limit_rulings": [ruling_note(1, Ruling(2, True, "it names both sides"))]}, True),
+            ({"kept_after_absence_question": True}, False),
+            ({"carried_beside": carried_beside_marker(1, 2, [])}, False),
+        ],
+    )
+    def test_a_claim_a_retry_added_is_a_source_while_the_record_leaves_it_standing(
+        self, record: dict[str, Any], published: bool
+    ) -> None:
+        read_by_another = _entry("ev_0001", "pe_imports", {"imports": []}, agent="dynamic")
+        claims = _claims(TECHNIQUE, "[ev_0001]", added_by_retry_in_round=1, **record)
 
-        assert _published(report) == {TECHNIQUE: ["ev_0002"]}
+        assert bool(_published(_built(read_by_another, isr=claims))) is published
 
     def test_an_entry_cited_for_an_absence_is_evidence_nowhere(self) -> None:
         report = _built(
@@ -419,6 +400,62 @@ class TestAUrlHeldInParts:
     def test_a_part_of_it_or_another_request_s_part_does_not(self, answer: str) -> None:
         assert SearchedAnswers.of([_request("ev_0001", answer)]).stating(ASKED, []) == []
 
+    @pytest.mark.parametrize(
+        ("url", "stated", "held"),
+        [
+            ("http://{h}:8080/a", "GET /a HTTP/1.1\r\nHost: {h}:8080", True),
+            ("http://{h}:8080/a", "GET /a HTTP/1.1\r\nHost: {h}", False),
+            ("http://{h}:8080/a", "GET /a HTTP/1.1\r\nHost: {h}:80801", False),
+            ("http://{h}:8080/a", "GET /a HTTP/1.1\r\nHost: {h}:9090\r\nLength: 8080", False),
+            ("http://{h}/a", "GET /a HTTP/1.1\r\nHost: {h}:8080", False),
+            ("http://{h}/a", "GET /a HTTP/1.1\r\nHost: {h}:80", True),
+            ("http://{h}/a", "to {h}:8080/tcp: GET /a HTTP/1.1 | Host: {h}", False),
+            ("http://{h}:8080/a", "to {h}:8080/tcp: GET /a HTTP/1.1 | Host: {h}", True),
+            ("https://{h}/a", "GET /a HTTP/1.1\r\nHost: {h}:443", True),
+            ("http://{h}:80/a", "GET /a HTTP/1.1\r\nHost: {h}", True),
+            ("https://{h}:443/a", "GET /a HTTP/1.1\r\nHost: {h}", True),
+            ("http://u:p@{h}:8080/a", "GET /a HTTP/1.1\r\nHost: {h}:8080", True),
+            ("http://{h}:8080/a", '{{"host": "{h}:8080", "uri": "/a"}}', True),
+            ("http://{h}:8080/a", '{{"host": "{h}", "port": 8080, "uri": "/a"}}', True),
+            ("http://{h}:8080/a", '{{"host": "{h}", "dport": "8080", "uri": "/a"}}', True),
+            ("http://{h}:8080/a", '{{"host": "{h}", "port": 80, "uri": "/a", "n": 8080}}', False),
+            ("http://{h}/a", '{{"host": "{h}:8080", "uri": "/a"}}', False),
+            ("http://{h}/a", '{{"host": "{h}", "port": 8080, "uri": "/a"}}', False),
+            ("http://{h}/a", '{{"host": "{h}", "port": 80, "uri": "/a"}}', True),
+            ("http://{h}/a", '[{{"host": "{h}", "port": 8080, "uri": "/a"}}, {{"n', False),
+        ],
+    )
+    @pytest.mark.parametrize("host", ["c2.example.com", "192.0.2.7", HOST, "[2001:db8::7]"])
+    def test_a_host_with_its_port_is_one_place(
+        self, host: str, url: str, stated: str, held: bool
+    ) -> None:
+        searched = SearchedAnswers.of([_request("ev_0001", stated.format(h=host))])
+
+        assert searched.stating(url.format(h=host), []) == (["ev_0001"] if held else [])
+
+    @pytest.mark.parametrize(
+        ("host", "longer"),
+        [
+            (HOST, f"x{HOST}"),
+            (HOST, f"x.{HOST}"),
+            (HOST, f"{HOST}.example"),
+            ("[2001:db8::7]", "[fe80:2001:db8::7]"),
+            ("[2001:db8::7]", "2001:db8::7"),
+        ],
+    )
+    def test_a_longer_host_that_holds_it_is_another(self, host: str, longer: str) -> None:
+        searched = SearchedAnswers.of(
+            [_request("ev_0001", f"GET /a HTTP/1.1\r\nHost: {longer}:8080")]
+        )
+
+        assert searched.stating(f"http://{host}:8080/a", []) == []
+
+    def test_a_call_given_the_host_and_the_path_holds_nothing_whatever_its_port(self) -> None:
+        entry = _request("ev_0001", f"GET /a HTTP/1.1\r\nHost: {HOST}:8080")
+        entry.args = {"host": HOST, "port": 8080, "path": "/a"}
+
+        assert SearchedAnswers.of([entry]).stating(f"http://{HOST}:8080/a", []) == []
+
     def test_the_entries_the_listing_cites_are_asked_first(self) -> None:
         answer = f"GET /a/gate.php?id=7 HTTP/1.1\r\nHost: {HOST}"
         searched = SearchedAnswers.of([_request("ev_0001", answer), _request("ev_0002", answer)])
@@ -486,8 +523,8 @@ class TestTheHostOfARefusedUrl:
 
 
 class TestAFamily:
-    def _report(self, *, grounded: bool) -> MalwareReport:
-        report = _built(IMPORTS)
+    def _report(self, entry: LedgerEntry = IMPORTS, *, grounded: bool) -> MalwareReport:
+        report = _built(entry)
         report.malware_category = "loader"
         report.attribution.family = FAMILY
         report.attribution.family_source = "judge"
@@ -544,6 +581,78 @@ class TestAFamily:
         text = _exports(self._report(grounded=False), Bundle(objects=[judge]))["stix"]
 
         assert judge.name in text
+
+    @pytest.mark.parametrize("category", [f"{FAMILY} ransomware", f"Ransom.{FAMILY.upper()}"])
+    def test_its_name_does_not_leave_through_the_category(self, category: str) -> None:
+        rows = [{"kind": "url", "value": URL, "offset": 64}]
+        listing = _entry("ev_0001", "iocs_from_file", {"iocs": rows, "total": 1})
+        report = self._report(listing, grounded=False)
+        report.malware_category = category
+        judge = Malware(name=FAMILY, malware_types=["downloader"], is_family=True)
+
+        for base in (None, Bundle(objects=[judge])):
+            text = _exports(report, base)["stix"]
+            assert FAMILY.lower() not in text.lower()
+            (named,) = [o for o in json.loads(text)["objects"] if o["type"] == "malware"]
+            assert named["name"] == "unknown"
+            assert named.get("malware_types", []) == (["ransomware"] if " " in category else [])
+        assert _rule_name_seed(report) == "unknown"
+        rules = build_detection_rules(report)
+        assert [one.kind for one in rules] == ["suricata"]
+        assert FAMILY.lower() not in f"{rules[0].name}{rules[0].body}".lower()
+
+    @pytest.mark.parametrize(
+        ("name", "aliases"), [(FAMILY, ["OtherName", "loader"]), ("OtherName", [FAMILY])]
+    )
+    def test_an_alias_the_judge_gives_it_does_not_leave_through_the_category(
+        self, name: str, aliases: list[str]
+    ) -> None:
+        report = self._report(grounded=False)
+        judge = Malware(name=name, aliases=aliases, malware_types=["x"], is_family=True)
+
+        for category, named in (("Othername loader", "unknown"), ("loader", "loader")):
+            report.malware_category = category
+            text = _exports(report, Bundle(objects=[judge]))["stix"]
+            (made,) = [o for o in json.loads(text)["objects"] if o["type"] == "malware"]
+            assert made["name"] == named and "othername" not in text.lower()
+
+    def test_a_category_that_only_begins_like_it_is_kept(self) -> None:
+        report = self._report(grounded=False)
+        report.malware_category = f"{FAMILY}x loader"
+
+        assert f"{FAMILY}x loader" in _exports(report)["stix"]
+
+    def test_its_name_does_not_leave_through_a_text_of_the_judge_s_or_the_summary(self) -> None:
+        report = self._report(grounded=False)
+        report.executive_summary = f"The sample is {FAMILY}."
+        kept = Malware(
+            name="a loader",
+            description=f"Like {FAMILY}.",
+            malware_types=["dropper"],
+            is_family=False,
+        )
+        note = Note(content=f"See {FAMILY}.", object_refs=[kept.id])
+        base = Bundle(objects=[kept, note])
+        renderer = ExtendedSTIXRenderer()
+        text = renderer.render(report, base).model_dump_json()
+
+        assert FAMILY not in text and "a loader" in text
+        assert [code for code, _said in renderer.declined].count(FAMILY_WITHOUT_EVIDENCE_CODE) == 3
+        assert kept.description == f"Like {FAMILY}."
+
+    def test_a_value_that_holds_its_name_is_the_run_s_and_stays(self) -> None:
+        pattern = f"[file:name = '{FAMILY}.exe']"
+        judge = Indicator(name=f"{FAMILY} file", pattern=pattern)
+        withheld = names_the_withheld_family(self._report(grounded=False))
+        made, said = _without_what_names(judge, withheld)
+
+        assert (made.name, made.pattern) == (None, pattern) and "name" in said
+
+    def test_a_published_family_leaves_through_all_of_them(self) -> None:
+        report = self._report(grounded=True)
+        report.executive_summary = f"The sample is {FAMILY}."
+
+        assert f"The sample is {FAMILY}." in _exports(report)["stix"]
 
     def test_one_that_cites_only_an_id_the_run_does_not_have_is_in_no_export(self) -> None:
         report = self._report(grounded=True)

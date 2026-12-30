@@ -699,13 +699,16 @@ def _rule_name_seed(report: MalwareReport) -> str:
     Single source of truth for the YARA and Sigma naming fallbacks so the gate
     can reason about the name that will actually be emitted.
     """
-    from malspark.reporting.export_gate import family_names_nothing
+    from malspark.reporting.export_gate import family_names_nothing, names_the_withheld_family
 
     attribution = getattr(report, "attribution", None)
     family = getattr(attribution, "family", None) if attribution is not None else None
+    category = getattr(report, "malware_category", None)
     if family_names_nothing(report):
         family = None
-    return str(family or getattr(report, "malware_category", None) or "unknown")
+    if names_the_withheld_family(report)(category):
+        category = None
+    return str(family or category or "unknown")
 
 
 def _rule_name_component(report: MalwareReport) -> str:
