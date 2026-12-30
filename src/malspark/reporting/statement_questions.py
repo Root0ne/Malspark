@@ -702,23 +702,38 @@ def _stand_in(words: str, sentence: str) -> bool:
     return all(_letters(part) in said for part in re.split(r"\.\.\.|…", words))
 
 
+def _by_words(text: str) -> str:
+    """``text`` as its words, each its letters and digits alone, with a space around each."""
+    return f" {' '.join(said for word in text.split() if (said := _letters(word)))} "
+
+
 def _still_says(words: str, old: str, new: str) -> bool:
     """Whether ``new``, which is ``old`` or what a cut leaves of it, still says any of ``words``,
     which stand in ``old``: it holds them, or a word, in its order, that ``old`` without them
     does not."""
-    if _stand_in(words, new):
-        return True
-    rest = _letters(old)
-    for part in re.split(r"\.\.\.|…", words):
-        if said := _letters(part):
-            rest = rest.replace(said, " ", 1)
-    at = 0
-    for word in new.split():
-        if said := _letters(word):
-            if (found := rest.find(said, at)) < 0:
+    parts = [part for part in re.split(r"\.\.\.|…", words) if _letters(part)]
+    rest, left = _by_words(old), _by_words(new)
+    said = [_by_words(part) for part in parts]
+    if not all(part in rest for part in said):
+        # The words begin or end inside a word of the sentence: read by their letters.
+        said = [_letters(part) for part in parts]
+        rest, left = _letters(old), _letters(new)
+        if all(part in left for part in said):
+            return True
+        for part in said:
+            rest = rest.replace(part, " ", 1)
+        at = 0
+        for word in _by_words(new).split():
+            if (found := rest.find(word, at)) < 0:
                 return True
-            at = found + len(said)
-    return False
+            at = found + len(word)
+        return False
+    if all(part in left for part in said):
+        return True
+    for part in said:
+        rest = rest.replace(part, " ", 1)
+    held = iter(rest.split())
+    return not all(word in held for word in left.split())
 
 
 def _cut_wrongly(old: str, new: str) -> str:

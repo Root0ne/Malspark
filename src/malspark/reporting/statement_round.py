@@ -357,10 +357,14 @@ class _Round:
 
         async def _read(units: Sequence[Unit]) -> set[str]:
             """Those of ``units`` that state no fact or that a row carries, as the reader says."""
-            quiet = copy.copy(self.reporter)
-            quiet.ledger_reads = None
-            plain = [replace(unit, says="", void="", warned="", after="") for unit in units]
-            answers, _ = await self._ask(quiet, plain, READING_CALL, once=True)
+            try:
+                quiet = copy.copy(self.reporter)
+                quiet.ledger_reads = None
+                plain = [replace(unit, says="", void="", warned="", after="") for unit in units]
+                answers, _ = await self._ask(quiet, plain, READING_CALL, once=True)
+            except Exception as exc:  # noqa: BLE001 — without it the last request goes on
+                logger.warning("statement check: the short reading failed (%s).", _fault(exc))
+                return set()
             settled = {
                 key: held
                 for key, held in answers.items()
@@ -779,7 +783,7 @@ class _Writing:
         self.cited: dict[str, str] = {}
         # And those a part was cut out of.
         self.cut: dict[str, str] = {}
-        # The sentences of a section written anew, by the words they had.
+        # The sentences of a section and the steps written anew, by the words they had.
         self.new: dict[str, str] = {}
         self.listed: dict[tuple[str, int], tuple[Statement, Any, str]] = {}
 
@@ -811,7 +815,7 @@ class _Writing:
             self._list(one, entry)
         if cut:
             self.cut[" ".join(one.text.split())] = text
-        if one.kind == SECTION and text:
+        if text and (one.kind == SECTION or one.place.startswith("execution_flow.")):
             self.new[" ".join(one.text.split())] = text
 
     def cite(self, one: Statement, entry: str) -> bool:
@@ -906,8 +910,9 @@ class _Writing:
         _without_empty_items(self.report)
 
     def _mark_what_is_not_published(self) -> None:
-        """Mark each sentence of a section written anew for the values in it this run does not
-        publish, as the section's own answer was (``validation.unpublished_value_violations``)."""
+        """Mark each sentence of a section and each step written anew for the values in it this
+        run does not publish, as the section's own answer was
+        (``validation.unpublished_value_violations``)."""
         if not self.new:
             return
         try:

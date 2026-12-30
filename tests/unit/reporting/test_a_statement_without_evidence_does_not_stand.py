@@ -29,6 +29,7 @@ from malspark.reporting.models import (
     DefensiveRecommendation,
     FileHashes,
     FlaggedStatement,
+    FlowStep,
     HostIdentifier,
     KeyFinding,
     MalwareReport,
@@ -460,8 +461,37 @@ def test_words_that_went_with_a_cut_are_told_from_those_that_stay() -> None:
         ("reads it, ... runs it", "It opens C:\\new\\temp and does not stop.", False),
         ("reads it, ... runs it", "It opens C:\\new\\temp and runs it and does not stop.", True),
         ("then runs it", old, True),
+        # Named from inside a word.
+        ("hen runs it", "It opens C:\\new\\temp and reads it, and does not stop.", False),
+        ("hen runs it", "It opens C:\\new\\temp, then runs and does not stop.", True),
     ]:
         assert questions._still_says(words, old, new) is still, (words, new)
+
+
+@pytest.mark.parametrize(
+    ("old", "words", "new", "still"),
+    [
+        (
+            "It never stops, writes 5 files and 55 logs.",
+            "writes 5 files",
+            "It never stops, 5 logs.",
+            1,
+        ),
+        ("It reads 0x100, 0x10, and no host.", "0x10", "It reads 0x100, and no host.", 0),
+        (
+            "It opens port 4431, port 44 and no file.",
+            "port 44",
+            "It opens port 4431 and no file.",
+            0,
+        ),
+        ("It has mysvc.exe, svc.exe and no a.txt.", "svc.exe", "It has mysvc.exe and no a.txt.", 0),
+        ("It has mysvc.exe, svc.exe and no a.txt.", "mysvc.exe", "It has svc.exe and no a.txt.", 0),
+    ],
+)
+def test_a_value_is_not_found_inside_a_longer_one(
+    old: str, words: str, new: str, still: int
+) -> None:
+    assert questions._still_says(words, old, new) is bool(still)
 
 
 def test_a_corrected_statement_says_what_the_row_holds() -> None:
@@ -1549,6 +1579,39 @@ def test_a_sentence_written_anew_is_marked_for_a_value_the_run_does_not_publish(
     assert all(HOST in one.label for one in marks)
     analyst = render_products(report).report_markdown
     assert ("not a published indicator" in analyst) is marked
+
+
+def test_a_step_written_anew_is_marked_for_a_value_the_run_does_not_publish() -> None:
+    step = FlowStep(order=1, action=f"It contacts {HOST} 3 times.", evidence_refs=["ev_0001"])
+    report = _report(execution_flow=[step])
+    entries = (_entry(1, {"host": HOST, "times": 1}), ENTRIES[1])
+    row = {"entry": "ev_0001", "row": f'"host": "{HOST}", "times": 1'}
+    new = {"decision": "corrected", "text": f"It contacts {HOST} 1 time.", **row}
+    _check(
+        report,
+        _Reporter(_by(times={"answer": "otherwise", **row}), _by(times=new)),
+        entries=entries,
+    )
+    flow = report.technical_analysis.execution_flow  # type: ignore[union-attr]
+    (mark,) = report.flagged_statements
+    assert mark.code == "report.unpublished_value" and mark.sentence == flow[0].action
+    assert "1 time" in mark.sentence and HOST in mark.label
+
+
+def test_a_fault_of_the_short_reading_ends_no_round(monkeypatch: pytest.MonkeyPatch) -> None:
+    from malspark.reporting.statement_round import _Round
+
+    packed = _Round._packed
+
+    def _breaks(self: Any, units: Any, prompt: int, by_section: bool) -> Any:
+        if not by_section:
+            raise ValueError("broken")
+        return packed(self, units, prompt, by_section)
+
+    monkeypatch.setattr(_Round, "_packed", _breaks)
+    report = _report("It calls OpenThing.")
+    done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
+    assert _codes(done) == ["statement.left_out"] and done.degradations == []
 
 
 def test_a_check_that_has_nobody_to_ask_says_so() -> None:
