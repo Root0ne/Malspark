@@ -97,6 +97,7 @@ from malspark.reporting.dedupe import (
     process_identity,
     registry_record,
 )
+from malspark.reporting.export_gate import exported_family, family_names_nothing
 from malspark.reporting.extracted_record import (
     EXTRACTED_SOURCE,
     ONLY_IN_A_TEXT,
@@ -234,6 +235,9 @@ UNPUBLISHABLE_PATTERN_CODE = "stix.unpublishable_pattern"
 # unchanged in the judge's own bundle; the IOC table and /iocs print the same
 # answer for the value.
 UNPUBLISHED_VALUE_CODE = "stix.indicator_not_published"
+# A family stated with no evidence cited (``export_gate``). The report names it and
+# says so; no exported object is named for it, a judge's malware object included.
+FAMILY_WITHOUT_EVIDENCE_CODE = "stix.family_without_evidence"
 
 # The sources whose rows are worth a recorded decline. Something a sandbox
 # watched, an agent wrote down or the judge asserted is an observation, and a
@@ -1111,7 +1115,8 @@ class ExtendedSTIXRenderer:
         linked: set[str] = set()
         carried: list[Indicator] = []
         # The judge's malware objects the export declines for a property the
-        # standard requires, and the judge's relationships that name them. The
+        # standard requires, or named for a family no evidence is cited for, and
+        # the judge's relationships that name them. The
         # platform's own sample object stands in for such an object, and the
         # relationships move onto it unchanged — confidence, basis and credits
         # as the judge wrote them — so the export's malware object uses what the
@@ -1123,7 +1128,10 @@ class ExtendedSTIXRenderer:
                 str(obj.id)
                 for obj in base_bundle.objects
                 if getattr(obj, "type", "") == "malware"
-                and _missing_what_the_standard_requires(obj)
+                and (
+                    _missing_what_the_standard_requires(obj)
+                    or _named_for_a_withheld_family(obj, report)
+                )
             }
         # The report's IOC table as §9 prints it (``builder.ioc_table``: rebuilt
         # by the current rule), read once: every indicator below is a published
@@ -1182,6 +1190,17 @@ class ExtendedSTIXRenderer:
                         )
                     )
                     continue
+                if kind == "malware" and _named_for_a_withheld_family(obj, report):
+                    named = safe_finding_value(getattr(obj, "name", "") or "it")
+                    self.declined.append(
+                        (
+                            FAMILY_WITHOUT_EVIDENCE_CODE,
+                            f"the malware object {named!r} names a family no evidence is cited "
+                            "for, so the sample's own object stands in for it in the exported "
+                            "bundle. The object is unchanged in the judge's own bundle.",
+                        )
+                    )
+                    continue
                 incomplete = _missing_what_the_standard_requires(
                     obj, _unasked_findings(report, "stix.is_family_missing")
                 )
@@ -1232,9 +1251,19 @@ class ExtendedSTIXRenderer:
         #    the declined one, and what the judge said of the declined one is
         #    not said of it.
         malware_id = None if benign or stood_in else self._find_malware_id(objects)
-        # The family the run states (the judge's, else the sandbox's), or none
+        # The family the run exports (the judge's, else the sandbox's), or none
         # for a placeholder: "Unknown" is no family to export an object for.
-        family = stated_family(report.attribution.family)
+        # One stated with no evidence cited is not exported either, and that is recorded.
+        family = exported_family(report.attribution)
+        said = any(row[0] == FAMILY_WITHOUT_EVIDENCE_CODE for row in self.declined)
+        if stated_family(report.attribution.family) and not (family or benign or said):
+            self.declined.append(
+                (
+                    FAMILY_WITHOUT_EVIDENCE_CODE,
+                    f"the family {safe_finding_value(report.attribution.family)!r} is stated with "
+                    "no evidence cited, so no exported object is named for it.",
+                )
+            )
         if malware_id is None and mints_malware_object(
             report.verdict, family, stands_in=bool(stood_in)
         ):
@@ -1695,6 +1724,14 @@ def mints_malware_object(verdict: Any, family: str, *, stands_in: bool = False) 
     """
     word = str(verdict or "").strip().lower()
     return word != "benign" and (word == "malware" or bool(family) or stands_in)
+
+
+def _named_for_a_withheld_family(obj: Any, report: MalwareReport) -> bool:
+    """Whether a judge's malware object is named for a family the export does not carry."""
+    family = stated_family(report.attribution.family)
+    if not family or not family_names_nothing(report.attribution):
+        return False
+    return _malware_named([obj], family) is not None
 
 
 def _malware_named(objects: list[Any], family: str) -> str | None:

@@ -192,6 +192,29 @@ def _tagging(technique_id: str, name: str, tagged: Iterable[str]) -> TaggingSign
     return None
 
 
+def entries_tagging(technique_id: str, ledger: Iterable[Any]) -> list[str]:
+    """The entries that list a sandbox signature tagging ``technique_id``, in ledger order.
+
+    By the rule a technique is marked by (:func:`_tagging`), of every detonation. A
+    signature raised outside the sample's process tree and a repeated answer count for none.
+    """
+    from malspark.analysis.technique_ids import technique_ids_in
+    from malspark.reporting.ledger_projection import _payloads
+    from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
+
+    return [
+        str(entry.id)
+        for entry, data in _payloads(list(ledger), "sandbox_signatures", detonations=True)
+        if not entry.repeated_of
+        and any(
+            isinstance(row, dict)
+            and row.get(SAMPLE_TREE_KEY) is not False
+            and _tagging(technique_id, "", technique_ids_in(row.get("technique_ids")))
+            for row in data.get("signatures") or []
+        )
+    ]
+
+
 def with_technique_marks(mappings: list[TTPMapping], report: MalwareReport) -> None:
     """Each published technique a further detonation's sandbox signatures tag, marked in place.
 

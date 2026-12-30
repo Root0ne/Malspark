@@ -33,7 +33,8 @@ from malspark.reporting.asked_names import AskedNames
 from malspark.reporting.builder import MalwareReportBuilder
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
-from malspark.reporting.renderers.stix_renderer import sandbox_facts_for_the_judge
+from malspark.reporting.renderers.stix_renderer import publishes, sandbox_facts_for_the_judge
+from malspark.reporting.row_entries import HELD_IN_NO_ANSWER
 from malspark.schemas.evidence import LedgerEntry, build_entry, not_shown_record
 from malspark.schemas.isr_models import AgentISR, Artifact
 from tests.linear_cost import assert_scales
@@ -295,8 +296,12 @@ def _row(report: Any, value: str) -> Any:
 @pytest.mark.parametrize("capture", CAPTURES)
 @pytest.mark.parametrize("case", CASES)
 def test_the_report_reads_as_it_does_without_the_names(
-    case: str, capture: str, remembered: bool
+    case: str, capture: str, remembered: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    # A published value that only such a name holds names the capture as its entry, and one
+    # nothing holds is withheld (the test below): left out here, on both sides.
+    monkeypatch.setattr("malspark.reporting.export_gate.names_nothing", lambda *_held: False)
+    monkeypatch.setattr("malspark.reporting.row_entries._asked_in", lambda *_row: [])
     given = dict(CASES[case])
     beside = given.pop("beside", [])
 
@@ -323,7 +328,15 @@ def test_a_name_the_judge_keeps_is_published_beside_the_capture_that_carried_it(
     report = _build([_capture(ASKED)], _listing(), JUDGED)
     (domain,) = [d for d in report.network.domains if d.fqdn == NAME]
     assert domain.source == "analyst"
-    assert _row(report, NAME).published == "yes: kept as an indicator by the judge's indicator"
+    row = _row(report, NAME)
+    assert row.published == "yes: kept as an indicator by the judge's indicator"
+    assert row.evidence_ids == ["ev_0001"]
+
+
+def test_a_name_the_judge_keeps_that_no_entry_holds_is_not_published() -> None:
+    row = _row(_build([_capture([])], _listing(), JUDGED), NAME)
+    assert HELD_IN_NO_ANSWER in str(row.published)
+    assert not publishes(row.published)
 
 
 APART = "what a capture's conversation asked its peer for"

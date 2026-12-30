@@ -1,0 +1,20 @@
+### Added
+
+- **A row the platform prints from the record names its entry.** Process tree, commands,
+  requests, dropped files, file and registry operations, mutexes, signatures, sections,
+  imports, exports, permissions, the file's own facts and the text of a ransom note say
+  which ledger entry they were read in: one line where a whole table has one source, a
+  column only where its rows differ.
+
+### Changed
+
+- **A step of the execution flow says that its entries cover the whole step.** The mark
+  reads "assessed; entries for the whole step: …"; a sentence that cites entries itself
+  keeps them.
+- **A finding that names nothing of the run is in no export.** A technique, an indicator or
+  a family with no ledger entry and no sandbox item behind it is left out of the STIX
+  bundle, MISP, the ATT&CK layer, the published rows of the indicator feed and the drafted
+  rules alike, and the report keeps it with the reason. Its entry is looked for first, for
+  a technique also in the sandbox signatures that tag it, the answers that hold what the
+  judge's description names, and the claims that name it. The sample's own digests and the
+  verdict are never withheld.

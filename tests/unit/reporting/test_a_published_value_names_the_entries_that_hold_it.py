@@ -216,7 +216,7 @@ def test_a_url_is_one_value_with_and_without_its_closing_separator() -> None:
     assert _ids(report, URL) == ["ev_0001", "ev_0002"]
 
 
-def test_a_published_value_no_answer_holds_says_so() -> None:
+def test_a_value_no_answer_holds_is_not_published_and_says_so() -> None:
     report = _built(_sweep(("url", URL)))
     report.row_entries = [
         one.model_copy(update={"held_by": []}) for one in report.row_entries or []
@@ -224,7 +224,8 @@ def test_a_published_value_no_answer_holds_says_so() -> None:
 
     (row,) = [r for r in build_consolidated_iocs(report) if r.value == URL]
     assert row.evidence_ids == []
-    assert HELD_IN_NO_ANSWER in row.context
+    assert not publishes(row.published)
+    assert HELD_IN_NO_ANSWER in str(row.published)
 
 
 def test_a_report_stored_without_the_record_reads_as_it_did() -> None:
@@ -234,4 +235,4 @@ def test_a_report_stored_without_the_record_reads_as_it_did() -> None:
     assert "row_entries" not in report.model_dump(mode="json")
     (row,) = [r for r in build_consolidated_iocs(report) if r.value == URL]
     assert row.evidence_ids == []
-    assert HELD_IN_NO_ANSWER not in row.context
+    assert publishes(row.published)

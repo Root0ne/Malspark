@@ -308,6 +308,7 @@ class MalwareReportBuilder:
             # Every call, repeats included: a statement citing a repeat cites
             # the entry that holds its answer, and its roots are that entry's.
             ledger=self.evidence_ledger,
+            corpus=self.evidence_corpus,
             # The verdict as every surface of the report reads it: the judge's,
             # stated with a confidence, else not stated. Under Benign no
             # technique is published.
@@ -483,7 +484,9 @@ class MalwareReportBuilder:
         report.row_entries = row_entries(
             report, report.consolidated_iocs, deciding, deciding_corpus
         )
-        report.consolidated_iocs = with_their_entries(report.consolidated_iocs, report)
+        report.consolidated_iocs = with_record(
+            with_their_entries(report.consolidated_iocs, report), report
+        )
         _names_read_by_their_form(report)
         # A form row is exported as the text its entry holds: each read of
         # another entry records its value as that entry spells it.

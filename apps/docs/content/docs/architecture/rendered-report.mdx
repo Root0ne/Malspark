@@ -34,7 +34,17 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   band of the number it gives. Model prose
   ends with its citations, or with *no evidence cited* and one sentence saying
   to check it; the renderer adds tags, citations and words around the model's
-  text and changes none of it. Every numbered section, every §5 subsection and
+  text and changes none of it. A step of the execution flow states once which
+  entries the whole step rests on — *(assessed; entries for the whole step: …)* —
+  and a sentence in it that cites entries itself keeps them
+  (`entries_of_the_step`). A row the platform reads from the record names the
+  entry whose answer it was read in, carried from the reader that fills it
+  (`evidence_ids` on the row, `facts_from` on the identity block, `rows_from` on
+  the static one): one *Evidence* line under a table all of whose rows have one
+  source, an *Evidence* column only where they differ, and a ransom note's
+  entry in front of its text (`RansomNote.held_in`). A value the platform
+  computed itself, or one stored before its entry was recorded, names none.
+  Every numbered section, every §5 subsection and
   the §10 and §12 subsections are printed; one with nothing in the run prints
   one line in the platform's voice that says whether nothing was found or
   nothing looked, naming what did look — "Nothing recorded in this run: the

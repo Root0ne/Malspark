@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterable, Iterator, Sequence
+from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
@@ -33,10 +35,13 @@ _NETWORK_KINDS = frozenset({"domain", "ip", "url", "email"})
 # The rows whose value a record of the sandbox or of the file's structure
 # states in parts (a key and a value name), so a text need not hold it whole.
 _RECORDED_IN_PARTS = frozenset({"sandbox", "persistence", "static"})
-# What a row says where the search found its value in no answer.
+# Why a row whose value the search found in no answer is not published.
 HELD_IN_NO_ANSWER = (
     "held whole in no tool answer this run kept, answers to a call that was given it apart"
 )
+# How many names of one statement are searched for, and how many entries it is given.
+_NAMES_SEARCHED = 20
+_ENTRIES_NAMED = 3
 # What goes on with a URL after its last character: a query, a fragment, a
 # port, an escape. A path that goes on is asked of the separator.
 _URL_GOES_ON = re.compile(r"/?[?#&=%@+~$]|:\d")
@@ -61,8 +66,6 @@ def row_entries(
     name the file by one of them (:func:`_identity_holders`); one no answer
     holds is the router's own and is not recorded.
     """
-    from malspark.analysis.evidence_roots import reading_branch
-    from malspark.pipeline.validation import EntryTexts
     from malspark.reporting.ledger_projection import value_key
     from malspark.reporting.renderers.stix_renderer import publishes
 
@@ -79,23 +82,99 @@ def row_entries(
             asked.setdefault((kind, value_key(kind, row.value)), (row.value, published))
     if not asked:
         return []
-    answered = [
-        _with_its_answer(entry)
-        for entry in ledger or ()
-        if getattr(entry, "ok", True) is not False
-        and not getattr(entry, "repeated_of", None)
-        and reading_branch(entry) != "reference"
-    ]
-    entries = EntryTexts.from_ledger(answered, corpus).with_launch_echoes()
+    searched = SearchedAnswers.of(ledger, corpus)
+    answered = searched.answered
     out: list[RowEntries] = []
     for (kind, key), (value, published) in asked.items():
-        held = _holding(entries, kind, value)
+        held = searched.holding(kind, value)
         if (kind, key) in own:
             found = {*held, *_identity_holders(answered, value)}
             held = [str(entry.id) for entry in answered if str(entry.id) in found]
         if held or (published and (kind, key) not in own):
             out.append(RowEntries(kind=kind, value=value, held_by=held))
     return out
+
+
+def _answered(ledger: Iterable[Any]) -> list[Any]:
+    """The entries whose answers are searched: no failed call, repeat or knowledge base's."""
+    from malspark.analysis.evidence_roots import reading_branch
+
+    return [
+        _with_its_answer(entry)
+        for entry in ledger or ()
+        if getattr(entry, "ok", True) is not False
+        and not getattr(entry, "repeated_of", None)
+        and reading_branch(entry) != "reference"
+    ]
+
+
+def names_stated(text: str) -> list[str]:
+    """The names ``text`` states that an answer can be searched for, once each, at most
+    :data:`_NAMES_SEARCHED`: what it quotes, an indicator, a program's name for a function
+    or a field. A number is none: many answers hold it by chance."""
+    from malspark.pipeline.validation import decidable, literal_values, quoted_values
+    from malspark.reporting.claim_coverage import code_names
+
+    named = [word for (kind, _key), word in code_names(text).items() if kind == "name"]
+    found = [*quoted_values(text), *literal_values(text), *named]
+    return [one for one in dict.fromkeys(found) if decidable(one)][:_NAMES_SEARCHED]
+
+
+@dataclass(frozen=True)
+class SearchedAnswers:
+    """The run's answers as a value is searched for in them.
+
+    ``entries`` is their text by entry id: one index, and a further one for each more
+    answer an id was given, so none stands in the place of another.
+    """
+
+    answered: list[Any]
+    entries: list[Any]
+
+    @classmethod
+    def of(cls, ledger: Iterable[Any], corpus: Any = None) -> SearchedAnswers:
+        from malspark.pipeline.validation import EntryTexts
+
+        answered = _answered(ledger)
+        given: Counter[str] = Counter()
+        of_an_id: list[list[Any]] = [[]]
+        for entry in answered:
+            at = given[str(entry.id)]
+            given[str(entry.id)] += 1
+            if at == len(of_an_id):
+                of_an_id.append([])
+            of_an_id[at].append(entry)
+        return cls(
+            answered,
+            [EntryTexts.from_ledger(one, corpus).with_launch_echoes() for one in of_an_id],
+        )
+
+    def holding(self, kind: str, value: str) -> list[str]:
+        """The entries whose answers hold ``value`` whole (:func:`_holding`), each once."""
+        found = [one for entries in self.entries for one in _holding(entries, kind, value)]
+        if len(self.entries) == 1:
+            return found
+        return [one for one in dict.fromkeys(str(e.id) for e in self.answered) if one in found]
+
+    def naming(self, names: Sequence[str], cited: Iterable[str]) -> tuple[list[str], list[str]]:
+        """The entries whose answers hold the most of ``names``, and the names they hold.
+
+        Of the entries that hold one, those among ``cited``, else any. An answer holds a
+        name as it holds a row's value (:func:`_holding`). At most
+        :data:`_ENTRIES_NAMED`, in ledger order.
+        """
+        held: dict[str, list[str]] = {}
+        for name in names:
+            for entry_id in self.holding("name", name):
+                held.setdefault(entry_id, []).append(name)
+        rested_on = {str(one).strip().lower() for one in cited}
+        among = {one: found for one, found in held.items() if one.lower() in rested_on} or held
+        most = max((len(found) for found in among.values()), default=0)
+        issued = dict.fromkeys(str(entry.id) for entry in self.answered)
+        ids = [one for one in issued if most and len(among.get(one, ())) == most]
+        ids = ids[:_ENTRIES_NAMED]
+        said = {name for one in ids for name in among[one]}
+        return ids, [name for name in names if name in said]
 
 
 def _identity_holders(entries: Iterable[Any], digest: str) -> set[str]:
@@ -239,16 +318,30 @@ def _given(entry: Any, held: Any) -> bool:
     return bool(given) and (held(given) or held(_refanged(given)))
 
 
+def _asked_in(row: ConsolidatedIOC, report: Any) -> list[str]:
+    """The captures that hold the row's value only as what a conversation asked its peer for."""
+    from malspark.reporting.ledger_projection import sighting_keys
+
+    keys = sighting_keys(str(row.kind or ""), row.value)
+    return [entry for key in keys for entry, _tool in report.peers_asked.get(key) or ()]
+
+
 def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[ConsolidatedIOC]:
     """``rows`` with each published one that names no entry given those the record holds for it.
 
     The host of a published URL takes the URL's entries as well: it is
-    published on them. A row whose value the search found in no answer says
-    so. Rows are as they were on a report stored without the record.
+    published on them. A row whose value the search found in no answer is not
+    published, and its answer says so (``export_gate``); where the run kept no
+    text of some answer, it is published and its context says so. The sample's own
+    digests are not asked, nor a row the sandbox, a persistence record or the
+    file's structure states in parts. Rows are as they were on a report stored
+    without the record.
     """
     from malspark.extractors.network_extractor import url_host
+    from malspark.reporting.export_gate import names_nothing
     from malspark.reporting.extracted_record import extracted_addresses
     from malspark.reporting.ledger_projection import value_key
+    from malspark.reporting.publish_parts import refused
     from malspark.reporting.renderers.stix_renderer import publishes
 
     rows = list(rows)
@@ -284,13 +377,21 @@ def with_their_entries(rows: Iterable[ConsolidatedIOC], report: Any) -> list[Con
             continue
         held = _held(row)
         found = {*(held or ())}
+        if held is not None and not held:
+            # Only a conversation's own request holds it: the capture is its entry.
+            found.update(_asked_in(row, report))
         if row.kind == "domain":
             found.update(of_a_url.get(row.value.strip().lower().rstrip("."), ()))
         ids = sorted(found & order.keys(), key=lambda one: order[one])
         if ids:
             row = row.model_copy(update={"evidence_ids": ids})
-        elif held is not None and row.source not in _RECORDED_IN_PARTS:
-            said = "; ".join(part for part in (row.context, HELD_IN_NO_ANSWER) if part)
-            row = row.model_copy(update={"context": said, "description": said})
+        elif order and row.source not in _RECORDED_IN_PARTS | {"identity"} and names_nothing(held):
+            if report.answers_not_searched:
+                # An answer nothing kept the text of may hold it: said, and not refused.
+                said = "; ".join(part for part in (row.context, HELD_IN_NO_ANSWER) if part)
+                row = row.model_copy(update={"context": said, "description": said})
+            else:
+                answer = refused(HELD_IN_NO_ANSWER)
+                row = row.model_copy(update={"published": answer})
         out.append(row)
     return out
