@@ -44,7 +44,7 @@ CLAIMS_LIST_HEADING = (
 # The heading where the material was selected: the section's own claims stand below it.
 CLAIMS_ELSEWHERE_HEADING = (
     "WHAT THE ANALYSTS STATE BESIDE THIS SECTION'S OWN CLAIMS ([analyst claim number], its "
-    "opening, the entries it cites; a parser's fact outranks it). " + _LOOK_HERE_FIRST
+    "opening or all of it, the entries it cites; a parser's fact outranks it). " + _LOOK_HERE_FIRST
 )
 
 
@@ -116,7 +116,9 @@ def claims_elsewhere(isr_reports: Mapping[str, Any] | None, width: int) -> list[
         line = f"- [{claim.label}] {quoted_value(opening(claim.claim, width))}{cites}"
         line += f" ({mark})" if mark else ""
         read = f"{claim.claim}\n{claim.evidence_ref or ''}"
-        held = Claim(claim.label, line, claim.claim, cites, mark, read=read)
+        whole = f"- [{claim.label}] {quoted_value(f'{claim.claim} — {claim.evidence_ref or ""}')}"
+        whole += f" ({mark})" if mark else ""
+        held = Claim(claim.label, whole, claim.claim, cites, mark, read=read)
         out.append(Elsewhere(claim.label, line, held))
     return out
 

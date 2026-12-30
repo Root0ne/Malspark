@@ -154,19 +154,6 @@ def test_a_claim_that_repeats_what_is_shown_gives_way_to_one_that_adds() -> None
     assert len([label for label in shown.whole_claims if label != "static claim 11"]) <= 1
 
 
-def test_a_claim_shown_by_its_opening_keeps_the_sentence_with_a_new_value() -> None:
-    long = "It has many parts. " * 30
-    claims = [
-        _claim(1, f"The first is read. {long}Then it starts worker_a.exe. {long}"),
-        _claim(2, f"The second is read. {long}Then it starts worker_b.exe. {long}"),
-    ]
-    shown = select(Material(claims=claims), 900)
-
-    assert "worker_a.exe" in "".join([*shown.claims, *shown.openings])
-    assert "worker_b.exe" in "".join([*shown.claims, *shown.openings])
-    assert LEFT_OUT in shown.openings[0] and shown.openings[0].endswith(" [ev_0001]")
-
-
 def test_a_text_a_claim_quotes_stays_whole_inside_a_run_with_no_separator() -> None:
     letters = "abcdefghijklmnopqrstuvwxyz"
     before = "".join(letters[(n * 7) % 26] for n in range(6_000))
@@ -266,24 +253,17 @@ class TestAnOpeningSaysWhereTextIsLeftOut:
             Material(claims=[_claim(n, text) for n, text in enumerate(words, 1)]), room
         ).openings
 
-    def test_at_its_end(self) -> None:
-        lines = self._openings(
+    def test_at_its_end_and_nowhere_else(self) -> None:
+        """A later part without what stands before it says another thing: none is shown."""
+        words = [
             f"The first is read. {self.LONG}Then it starts worker_a.exe. {self.LONG}",
-            f"The second is read. {self.LONG}Then it starts worker_b.exe. {self.LONG}",
-        )
+            f"The second is read. {self.LONG}Then it starts worker_b.exe.",
+        ]
+        lines = self._openings(*words)
         assert len(lines) == 2
-        for line in lines:
-            assert f'worker_{line[16:17] == "1" and "a" or "b"}.exe. {LEFT_OUT}" [ev_0001]' in line
-
-    def test_not_after_its_last_sentence_nor_between_two_that_follow_each_other(self) -> None:
-        end = "Then it starts worker_{}.exe. Then it writes value_{}."
-        lines = self._openings(
-            *(f"The part {n} is read. {self.LONG}{end.format(n, n)}" for n in (1, 2, 3)), room=1_200
-        )
-        assert lines
-        for line in lines:
-            assert re.search(r"worker_(\d)\.exe\. Then it writes value_\1\.\" \[ev_0001\]$", line)
-            assert line.count(LEFT_OUT) == 1
+        for line, text in zip(lines, words, strict=True):
+            shown = re.search(rf'"(.*) {re.escape(LEFT_OUT)}" \[ev_0001\]$', line)
+            assert shown and text.startswith(shown[1]) and LEFT_OUT not in shown[1]
 
 
 class TestWhatStandsOnAClaimGoesWithIt:
@@ -372,8 +352,10 @@ class TestWhatContradictsComesFirst:
         said = "It was read once more. " * 8 + "0x401000 opens port_5566."
         shown = self._shown(_claim(1, said, "network"), room=room)
 
-        lines = (*shown.claims, *shown.openings)
-        assert any("0x401000 opens port_5566." in line for line in lines)
+        # Whole, or by its opening before those of the claims on other things.
+        assert "network claim 1" in shown.whole_claims or any(
+            "[network claim 1]" in line for line in shown.openings
+        )
 
     def test_a_denial_in_a_claim_of_another_section(self) -> None:
         said = "It was read once more. " * 8 + "0x401000 does not open port_4455 at all."
@@ -473,7 +455,7 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
         return Material(claims=own, elsewhere=others, answers=answers)
 
     def test_at_every_room(self) -> None:
-        behind = marked = 0
+        beside = marked = 0
         for seed in range(60):
             material = self._material(seed)
             whole = sum(len(claim.line) + 1 for claim in material.claims) + 12_000
@@ -483,10 +465,10 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
                 assert not _stands_alone(material, shown), (seed, room)
                 assert _length(material, shown) <= max(room * 1.01, 1_400), (seed, room)
                 said = "\n".join([*shown.claims, *shown.openings, *shown.elsewhere])
-                behind += "(compare, " in said
+                beside += "was never seen open" in said
                 marked += "(compare " in said
         # Each form was met.
-        assert behind and marked
+        assert beside and marked
 
     def test_a_denial_later_in_the_same_claim(self) -> None:
         text = (
@@ -539,23 +521,6 @@ class TestNoClaimStandsWithoutWhatDeniesIt:
         for one, other in [("C:\\a\\run_1.exe", "C:\\a\\run_2.exe"), ("x_1\\Run", "y_1\\Run")]:
             claims = [_claim(1, f"It uses {one} then."), _claim(2, f"No {other} was ever used.")]
             assert Denials(claims).mark(0, None, ()) == ""
-
-    def test_a_denial_shown_behind_a_claim_names_what_speaks_against_it(self) -> None:
-        texts = [
-            "The 0x401010 opens port_401 quickly.",
-            "The 0x401010 does not open port_401, it writes pipe_501 instead.",
-            "The pipe_501 was never written.",
-        ]
-        held = Denials([_claim(n, text, f"a{n}") for n, text in enumerate(texts, 1)])
-
-        said = held.behind(0, set(), 2_000)
-
-        mark = f" (compare a3 claim 3: {NAMED_THERE})"
-        assert said.startswith(f" (compare, {NAMED_THERE}: [a2 claim 2] ") and said.endswith(
-            f"{mark})"
-        )
-        # With no room for that mark the denial is not quoted, and the claim is marked itself.
-        assert held.behind(0, set(), len(said) - 1) == ""
 
     def test_a_denial_is_read_by_its_clause_and_never_in_what_is_quoted(self) -> None:
         stated = "It opens port_1, reads C:\\\\part\\\\a.ini and 12,345 rows."

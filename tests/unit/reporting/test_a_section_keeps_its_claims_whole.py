@@ -1,0 +1,205 @@
+"""A section that is given a selection of its material keeps its own claims whole.
+
+A claim is shown whole or by its opening, never with a hole in it; the code a claim names is
+shown by the rows that decide; and the request says once what a place left out does not mean.
+"""
+
+from __future__ import annotations
+
+import re
+
+import pytest
+
+from malspark.pipeline.validation import EntryTexts
+from malspark.reporting.composer import (
+    SELECTED_NO_READS_NOTE,
+    SELECTED_NOTE,
+    SELECTED_READS_NOTE,
+    _material,
+    selected_note,
+)
+from malspark.reporting.section_selection import (
+    ALL_CLAIMS_SHARE,
+    LEFT_OUT,
+    WHERE_QUOTED_LEAD,
+    Answer,
+    Claim,
+    Elsewhere,
+    Material,
+    select,
+)
+from malspark.schemas.evidence import LedgerEntry
+from tests.linear_cost import assert_scales
+
+PLACE = "0x401000"
+
+
+def _claim(number: int, words: str, agent: str = "static") -> Claim:
+    label = f"{agent} claim {number}"
+    return Claim(label, f'- [{label}] "{words}"', words, " [ev_0002]")
+
+
+def _claims(count: int) -> list[Claim]:
+    return [
+        _claim(
+            n,
+            f"The part {n} is read. It writes value_{n}. " + "It goes on in the same way. " * 12,
+        )
+        for n in range(count)
+    ]
+
+
+def _listing(lines: int) -> str:
+    return "\n".join(f"  v{n} = part_{n}.name_{n};" for n in range(lines))
+
+
+ANSWERS = [Answer(f'- "listing" (source: ev_{n:04d})', _listing(300)) for n in range(10, 16)]
+
+
+class TestTheClaims:
+    def test_all_stand_whole_before_any_tool_answer(self) -> None:
+        claims = _claims(60)
+        need = sum(len(claim.line) + 1 for claim in claims)
+        shown = select(Material(claims=claims, answers=ANSWERS), int(need / ALL_CLAIMS_SHARE) + 50)
+
+        assert shown.claims == [claim.line for claim in claims]
+        assert not shown.openings and not shown.unnamed
+        assert any(given and given[0] for given in shown.answers)
+
+    @pytest.mark.parametrize("room", [3_000, 6_000, 12_000, 25_000])
+    def test_one_is_whole_or_its_opening(self, room: int) -> None:
+        claims = _claims(60)
+        others = [
+            _claim(
+                n, f"The part {n} was seen. {'It is so. ' * 30}It never writes value_{n}.", "net"
+            )
+            for n in range(60)
+        ]
+        rows = [Elsewhere(c.label, f'- [{c.label}] "The part…" [ev_0002]', c) for c in others]
+        shown = select(Material(claims=claims, answers=ANSWERS, elsewhere=rows), room)
+
+        words = {claim.label: claim.words for claim in (*claims, *others)}
+        for line in (*shown.claims, *shown.openings, *shown.elsewhere):
+            label, text = re.match(r'- \[([^\]]+)\] "([^"]*)"', line).groups()  # type: ignore[union-attr]
+            begins = text.removesuffix("…").removesuffix(f" {LEFT_OUT}")
+            assert LEFT_OUT not in begins and words[label].startswith(begins)
+
+    def test_another_section_s_that_denies_one_of_them_goes_in_whole(self) -> None:
+        own = _claim(1, "The option --quick reads 9 parts.")
+        words = "The names do not fit the code. " + "It was read once more. " * 9
+        said = f"{words}So --quick does not read 9 parts. — [ev_0007] `rate = 0x3f9e;`"
+        other = Claim("net claim 1", f'- [net claim 1] "{said}"', words, read=said)
+        plain = [_claim(n, f"It reads part_{n}.", "peer") for n in range(400)]
+        rows = [Elsewhere(c.label, f'- [{c.label}] "It…"', c) for c in (*plain, other)]
+        shown = select(Material(claims=[own], answers=ANSWERS, elsewhere=rows), 30_000)
+
+        assert any(line.startswith(other.line) for line in shown.elsewhere)
+
+    def _noted(self, ref: str) -> Claim:
+        rows = [
+            LedgerEntry(id=f"ev_000{n}", agent="static", tool=tool, output=output)
+            for n, tool, output in (
+                (1, "strings", "alpha_part.exe and beta_part.exe"),
+                (2, "imports", "beta_part.exe"),
+            )
+        ]
+        claim = {
+            "label": "static claim 1",
+            "claim": 'It names "alpha_part.exe" and "beta_part.exe".',
+            "evidence_ref": ref,
+        }
+        return _material({"claims": [claim]}, EntryTexts.from_ledger(rows, None), None).claims[0]
+
+    def test_the_note_on_a_whole_one_repeats_no_entry_it_cites(self) -> None:
+        assert WHERE_QUOTED_LEAD in self._noted("ev_0002").line
+        # Both values are in an entry the claim cites.
+        assert self._noted("ev_0001").whole == self._noted("ev_0001").line.split(" (the run")[0]
+        # One is held by an entry it does not cite: that one stays named, the other goes.
+        whole = self._noted("ev_0002").whole
+        note = whole.partition(f"({WHERE_QUOTED_LEAD}")[2]
+        assert "alpha_part.exe" in note and "ev_0001 (strings)" in note
+        assert "beta_part.exe" not in note and whole.endswith(")")
+
+    def test_a_value_the_note_says_more_of_stays(self) -> None:
+        note = f' ({WHERE_QUOTED_LEAD}"C:\\\\a.exe" (started from here) is in ev_0002 (events))'
+        claim = _claim(1, "It ran C:\\\\a.exe — ev_0002")
+        claim = Claim(claim.label, claim.line + note, claim.words)
+        assert claim.whole == claim.line
+
+
+def _code(rows: int = 160) -> str:
+    """A function of many like rows, a few of which decide."""
+    lines = [f"  field_{n} = table_{n}.name_{n} + base_{n};" for n in range(rows)]
+    lines[40] = '  iVar1 = compare(pcVar1,"-V");'
+    lines[80] = "  if (command == 8) {"
+    lines[120] = "  uVar2 = FUN_00402000(param_1,param_2);"
+    return "void FUN_00401000(void) {\n" + "\n".join(lines) + "\n}"
+
+
+DECIDING = ('compare(pcVar1,"-V")', "command == 8", "FUN_00402000(param_1")
+
+
+class TestTheCodeOfAFunction:
+    def _given(self, words: str, room: int = 3_000) -> tuple[str, str]:
+        answer = Answer(f'- "decompile" ["{PLACE}"] (source: ev_0009)', _code())
+        given = select(Material(claims=[_claim(1, words)], answers=[answer]), room).answers[0]
+        assert given is not None
+        return given
+
+    def test_one_a_claim_names_shows_what_it_compares_and_calls(self) -> None:
+        rows, note = self._given(f"The function {PLACE} calls FUN_00402000.")
+
+        assert all(line in rows for line in DECIDING)
+        assert re.fullmatch(r"\(\d+ of \d+ rows\)", note)
+
+    def test_the_caller_of_one_a_claim_names_shows_the_call(self) -> None:
+        rows, _note = self._given("The function 0x402000 parts a line.")
+
+        assert DECIDING[2] in rows
+
+    def test_the_heading_counts_those_left_out(self) -> None:
+        lines = "\n".join(f"  if (command == {n}) {{ run_{n}(); }}" for n in range(2, 300))
+        answer = Answer(f'- "decompile" ["{PLACE}"] (source: ev_0009)', f"{lines}\n")
+        claim = _claim(1, f"The function {PLACE} runs a command.")
+        given = select(Material(claims=[claim], answers=[answer]), 3_000).answers[0]
+
+        assert given is not None
+        shown, of, left = map(int, re.findall(r"\d+", given[1]))
+        assert given[1].endswith(" left out that compare or call what a claim speaks of)")
+        assert left == of - shown
+
+
+@pytest.mark.parametrize("reads", [True, False])
+def test_what_a_place_left_out_does_not_mean_is_said_once(reads: bool) -> None:
+    material = Material(claims=_claims(40), answers=ANSWERS)
+    note = selected_note(material, select(material, 9_000), reads=reads)
+
+    assert note == SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
+    assert note.count("no ground to write") == note.count("leave the point out") == 1
+    assert ("read_evidence" in note) is reads
+
+
+@pytest.mark.parametrize(
+    "piece",
+    [
+        '"a" is in ev_0001 (x); ',
+        '"',
+        '"a" is in ',
+        "ev_1, ",
+        "(",
+        "a(",
+        "== ",
+        "case(",
+        '\\"',
+        "a.",
+    ],
+)
+def test_the_cost_is_linear_in_a_hostile_text(piece: str) -> None:
+    def _of(size: int) -> Material:
+        text = piece * (size // len(piece))
+        line = f'- [static claim 1] "x" ({WHERE_QUOTED_LEAD}{text}'
+        claims = [Claim("static claim 1", line, "x"), _claim(2, f"The function {PLACE} runs.")]
+        body = "\n".join(["  a = 1;", "  b = 2;", text])
+        return Material(claims=claims, answers=[Answer(f'- "code" ["{PLACE}"]', body)])
+
+    assert_scales(_of, 20_000, lambda material: select(material, 3_000), factor=4)
