@@ -139,12 +139,14 @@ def test_a_run_keeps_every_answer_and_says_what_it_changed(
     assert {(one["key"], one["asked"]["model"]) for one in seen} == {
         ("stand-in", "claude-haiku-5-5")
     }
-    kept = [json.loads(line) for line in (out / "family-1" / "answers.jsonl").open()]
+    kept = [
+        json.loads(line) for line in (out / "family-1" / "answers.jsonl").open(encoding="utf-8")
+    ]
     assert [row["call"] for row in kept] == ["statement reading", "statement question"]
     assert all(row["usage"]["input_tokens"] == 1000 for row in kept)
     assert 0 < kept[0]["usd spent so far"] < kept[1]["usd spent so far"]
-    changes = json.loads((out / "family-1" / "changes.json").read_text())
+    changes = json.loads((out / "family-1" / "changes.json").read_text(encoding="utf-8"))
     assert [row["code"] for row in changes] == ["statement.left_out"]
-    assert "ReadThing" in (out / "family-1" / "report-before.md").read_text()
-    assert "ReadThing" not in (out / "family-1" / "report-after.md").read_text()
+    assert "ReadThing" in (out / "family-1" / "report-before.md").read_text(encoding="utf-8")
+    assert "ReadThing" not in (out / "family-1" / "report-after.md").read_text(encoding="utf-8")
     assert (run / "report.json").read_bytes() == before

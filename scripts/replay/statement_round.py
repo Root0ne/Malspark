@@ -33,7 +33,6 @@ import copy
 import json
 import os
 import re
-import resource
 import sys
 import time
 from collections import Counter
@@ -305,7 +304,6 @@ def main(argv: list[str] | None = None) -> int:
         else:
             row["usd spent so far"] = round(meter.spent(), 4)
         row["cpu seconds"] = round(time.process_time() - begun, 1)
-        row["peak MB"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss // 1024
         if done.degradations:
             row["not done"] = done.degradations
         print(json.dumps(row, ensure_ascii=False))
