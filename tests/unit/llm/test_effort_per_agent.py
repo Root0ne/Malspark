@@ -403,6 +403,17 @@ class TestTheBuildLine:
         LLMProviderRegistry(_anthropic_settings()).build_model(role="judge")
         assert "effort=unset, the provider's default" in self._lines(caplog)[-1]
 
+    @pytest.mark.parametrize("settings", [{}, {"effort": "max"}], ids=["none set", "one set"])
+    def test_an_effort_the_caller_hands_over_is_the_one_named(
+        self, caplog: pytest.LogCaptureFixture, settings: dict[str, Any]
+    ) -> None:
+        registry = LLMProviderRegistry(_anthropic_settings(**settings))
+        built = registry.build_model(role="judge", agent="judge", effort="medium")
+        assert "effort=medium from the caller)" in self._lines(caplog)[-1]
+        assert built.output_config == {"effort": "medium"}  # type: ignore[attr-defined]
+        (sent,) = registry.sent_requests()
+        assert (sent.effort, sent.effort_setting) == ("medium", "")
+
     def test_an_entry_names_itself(self, caplog: pytest.LogCaptureFixture) -> None:
         settings = _anthropic_settings(
             {"reporter": {"provider": "anthropic", "model": MODEL, "effort": "high"}},
