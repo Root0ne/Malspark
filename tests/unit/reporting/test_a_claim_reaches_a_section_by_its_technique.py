@@ -12,7 +12,13 @@ from typing import Any
 
 import pytest
 
-from malspark.reporting.composer import _FENCE_CHARS, _bundle_text, _material, _selected_text
+from malspark.reporting.composer import (
+    _FENCE_CHARS,
+    SelectedFrame,
+    _bundle_text,
+    _material,
+    _selected_text,
+)
 from malspark.reporting.evidence_bundles import TECHNIQUES, bundle_for
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.section_selection import Material, Selection, select
@@ -124,12 +130,12 @@ def test_the_added_claims_leave_the_tool_answers_their_room(window: int) -> None
     even = room // (5 + 9)
     assert _tool_text(after, 10**6) >= 0.9 * _tool_text(before, even)
     named = len(after.claims) + len(after.openings)
-    text = _selected_text("evasion_antiforensics", bundle, material, after)
+    text = _selected_text(SelectedFrame.of("evasion_antiforensics", bundle), material, after)
     assert (f"- {65 - named} more claim" in text) is bool(65 - named)
     # The claims its own words route stand first where they are shown.
     if len(after.claims) == 65:
         assert after.claims[:5] == [claim.line for claim in material.claims[:5]]
-    bare = _selected_text("evasion_antiforensics", bundle, material, Selection())
+    bare = _selected_text(SelectedFrame.of("evasion_antiforensics", bundle), material, Selection())
     assert len(text) - len(bare) <= room
 
 
@@ -140,5 +146,5 @@ def test_claims_all_left_out_are_counted_aloud() -> None:
     material = _material(bundle, None, None)
     shown = select(material, 0)
     assert shown.claims == [] and shown.openings == []
-    text = _selected_text("evasion_antiforensics", bundle, material, shown)
+    text = _selected_text(SelectedFrame.of("evasion_antiforensics", bundle), material, shown)
     assert "- 30 more claims of this section are not shown" in text
