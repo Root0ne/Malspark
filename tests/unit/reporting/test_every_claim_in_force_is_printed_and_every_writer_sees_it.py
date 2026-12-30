@@ -28,11 +28,13 @@ from malspark.reporting.claims_head import (
     CLAIMS_LIST_HEADING,
     OPENING_CHARS,
     REASON_CHARS,
+    claims_elsewhere,
     claims_list_lines,
     claims_list_text,
     opening,
 )
 from malspark.reporting.composer import (
+    SELECTED_NOTE,
     ReportComposer,
     _bundle_text,
     _CliFlagsOut,
@@ -51,6 +53,7 @@ from malspark.reporting.renderers.markdown import (
     CLAIMS_IN_FORCE_TITLE,
     MarkdownRenderer,
 )
+from malspark.reporting.section_selection import Material, select
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence, carried_beside_marker
 from tests.linear_cost import assert_scales
 
@@ -206,18 +209,23 @@ class TestTheListInTheHead:
         assert opening("x" * 500) == "x" * OPENING_CHARS + "…"
         assert opening("short\nclaim") == "short claim"
 
-    def test_a_small_room_lists_the_first_and_counts_the_rest(self) -> None:
-        lines = claims_list_lines(_isrs(*(_claim(f"Claim {n} is made.") for n in range(50))))
-        whole, listed = claims_list_text(lines)
-        assert listed == 50 and "not listed" not in whole
+    def test_a_small_room_lists_some_and_counts_the_rest(self) -> None:
+        isrs = _isrs(*(_claim(f"Claim {n} is made.") for n in range(50)))
+        rows = claims_elsewhere(isrs, OPENING_CHARS)
+        whole = [row.line for row in rows]
+        assert whole == claims_list_lines(isrs)
 
-        text, listed = claims_list_text(lines, len(whole) - 1)
-        assert 0 < listed < 50 and len(text) <= len(whole) - 1
-        assert f"- {50 - listed} of the 50 claims" in text
+        shown = select(Material(elsewhere=rows), sum(map(len, whole)))
+        assert 0 < len(shown.elsewhere) < 50 and set(shown.elsewhere) < set(whole)
+        left = 50 - len(shown.elsewhere)
+        assert shown.unlisted == f"- {left} more claims of the run are not listed here"
 
-        text, listed = claims_list_text(lines, -100)
-        assert listed == 0 and text.startswith("- 50 of the 50 claims")
-        assert claims_list_text([], None) == ("", 0)
+        shown = select(Material(elsewhere=rows), 0)
+        assert shown.elsewhere == [] and shown.unlisted.startswith("- 50 more claims")
+        assert select(Material(), 0).unlisted == ""
+
+    def test_a_run_with_no_claim_has_no_list(self) -> None:
+        assert claims_list_text([]) == ""
 
     def test_linear_in_the_claims(self) -> None:
         def _of(count: int) -> Any:
@@ -309,7 +317,7 @@ class TestAClaimAnObjectionNamesSaysSo:
         reason = "ev_0001 shows the wait the other analyst denies; the claim that it waits stands."
         isrs = _isrs(_claim("It waits.", limit_rulings=_ruled((1, True), reason=reason)))
 
-        text, _listed = claims_list_text(claims_list_lines(isrs))
+        text = claims_list_text(claims_list_lines(isrs))
 
         assert f'{UPHELD_MARK}: "{reason}"' in text
         assert (
@@ -525,16 +533,16 @@ class TestAWriterSeesWhatItsSectionIsNotShown:
     def test_a_small_window_shows_the_section_s_own_claims_first(self) -> None:
         isrs = _isrs(_claim(FLAGS), *(_claim(f"It writes value {n}.") for n in range(400)))
         whole = self._prompt(isrs, window_tokens=1_000_000, output_cap=1000)
-        assert "are not listed here" not in whole
+        assert "are not listed here" not in whole and CLAIMS_LIST_HEADING in whole
 
         small = self._prompt(isrs, window_tokens=8_000, output_cap=1000)
-        assert "of the 401 claims the analysts state in this run are not listed here" in small
+        assert "more claims of the run are not listed here" in small
         assert FLAGS in small.partition("section follows.")[2]
 
     def test_without_claims_the_head_holds_no_list(self) -> None:
         assert claims_list_lines({}) == [] and claims_list_lines(None) == []
 
-    def test_sections_whose_windows_list_different_numbers_share_no_head(self) -> None:
+    def test_a_section_given_a_selection_shares_no_head(self) -> None:
         from tests.unit.reporting.test_the_composer_writes_its_sections_at_once import (
             _isr,
             _Recorder,
@@ -573,8 +581,11 @@ class TestAWriterSeesWhatItsSectionIsNotShown:
                     heads[head] = heads.get(head, 0) + 1
             # A head is noted only where another section repeats it.
             assert all(count > 1 for count in heads.values())
-            sizes.add(len(set(composer._claims_listed.values())))
-        assert max(sizes) > 1
+            assert not any(SELECTED_NOTE in head for head in heads)
+            selected = [m for m in llm.seen if SELECTED_NOTE in str(m.content)]
+            assert not any(m.response_metadata.get(SHARED_HEAD) for m in selected)
+            sizes.add(len(selected) > 0)
+        assert sizes == {True, False}
 
 
 def test_an_earlier_wording_is_left_out_where_its_later_one_is_shown() -> None:

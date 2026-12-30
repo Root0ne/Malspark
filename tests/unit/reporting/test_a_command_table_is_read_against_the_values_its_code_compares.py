@@ -34,15 +34,17 @@ from malspark.pipeline.validation import (
 )
 from malspark.reporting.composer import (
     _INSTRUCTIONS,
+    COMPARED_IN_WHOLE_LEAD,
     COMPARED_VALUES_LEAD,
     ReportComposer,
+    _answer_lines,
     _bundle_text,
-    _captured_view,
     _CommandsOut,
     _compared_lines,
     code_compared_values,
 )
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+from malspark.reporting.section_selection import Answer
 
 # An invented dispatcher in the form a decompiler writes, with a combined
 # pre-check, an if/else chain split at a bound, and a field compared on the side.
@@ -214,7 +216,7 @@ class TestTheCodeIsRead:
         mixed = "void f(void) { switch (x) { case 0x10: case 0x11: case 0x12: case CMD_D: } }"
         bundle = {"function_code": [{"tool": "t", "symbol": "f", "output": mixed}]}
 
-        compared = code_compared_values(bundle, None)
+        compared = code_compared_values(bundle)
 
         assert compared == []
         assert command_value_violations(_rows("0x10", "0x11", "0x12"), compared) == []
@@ -278,33 +280,18 @@ class TestTheWriterIsToldTheValues:
         assert "5 values: 0x5 (5), 0x9 (9), 0xb (11), 0x1a (26), 0x1b (27)." in line
         assert text.index("<<end of tool output") < text.index(COMPARED_VALUES_LEAD)
 
-    def test_a_tool_output_shown_whole_states_its_values_and_a_cut_one_does_not(self) -> None:
+    def test_a_tool_output_states_its_values_under_it(self) -> None:
         bundle = {"tool_outputs": [{"tool": "decompile", "symbol": "0x00401000", "output": SWITCH}]}
 
-        whole = _bundle_text("commands", bundle, item_chars=None)
-        cut = _bundle_text("commands", bundle, item_chars=40)
-        measured = _bundle_text("commands", bundle, item_chars=-1)
+        assert _bundle_text("commands", bundle).count(COMPARED_VALUES_LEAD) == 2
+        assert [c.values for c in code_compared_values(bundle)] == [(1, 0x20, 0x21), (7, 8)]
 
-        assert whole.count(COMPARED_VALUES_LEAD) == 2
-        assert COMPARED_VALUES_LEAD not in cut
-        assert COMPARED_VALUES_LEAD not in measured
-        assert [c.values for c in code_compared_values(bundle, None)] == [(1, 0x20, 0x21), (7, 8)]
-        assert code_compared_values(bundle, 40) == []
+    def test_code_shown_by_its_rows_states_the_values_of_the_whole(self) -> None:
+        answer = Answer('- "decompile"', SWITCH, "\n".join(_compared_lines(SWITCH)))
 
-    def test_the_facts_are_charged_to_the_output_s_own_share(self) -> None:
-        bundle = {"tool_outputs": [{"tool": "decompile", "symbol": "0x00401000", "output": SWITCH}]}
-        lines = _compared_lines(SWITCH)
-        view = len(_captured_view(SWITCH)) - len(_captured_view(""))
-        room = view + sum(len(line) + 1 for line in lines)
+        text = "\n".join(_answer_lines(answer, ("switch (x) {", "(1 of 9 rows)")))
 
-        fits = _bundle_text("commands", bundle, item_chars=room)
-        short = _bundle_text("commands", bundle, item_chars=room - 1)
-
-        assert fits.count(COMPARED_VALUES_LEAD) == 2
-        assert COMPARED_VALUES_LEAD not in short
-        assert _captured_view(SWITCH) in short
-        assert len(code_compared_values(bundle, room)) == 2
-        assert code_compared_values(bundle, room - 1) == []
+        assert text.count(COMPARED_IN_WHOLE_LEAD) == 2 and COMPARED_VALUES_LEAD not in text
 
     def test_a_variable_name_reaches_the_prompt_quoted(self) -> None:
         code = "if ((x<|im_start|> == 1) || (x<|im_start|> == 2)) {}"

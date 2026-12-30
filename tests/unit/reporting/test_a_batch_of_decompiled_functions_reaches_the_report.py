@@ -226,7 +226,7 @@ def test_an_entry_the_index_does_not_name_for_the_tool_and_agent_is_not_cited() 
     assert all(row.cites == [] for row in function_table(unindexed))
 
 
-def test_the_composer_shows_each_function_whole_and_keeps_the_answers_share() -> None:
+def test_the_composer_shows_each_function_whole() -> None:
     report = _report(_capture("batch_decompile", BATCH, 7, BATCH_FACTS))
     home = bundle_for(CODE_HOME_SECTION, report)
     text = _bundle_text(CODE_HOME_SECTION, home)
@@ -240,8 +240,6 @@ def test_the_composer_shows_each_function_whole_and_keeps_the_answers_share() ->
     assert f'"0x402000" — "ev_0008 (function 0x402000)" — {len(BEACON.strip())} characters' in (
         elsewhere
     )
-    # The measuring pass the window's share is reckoned on leaves the block out.
-    assert FUNCTION_CODE_HEADING not in _bundle_text(CODE_HOME_SECTION, home, None, -1)
 
 
 def test_a_function_in_two_batches_and_two_spellings_is_one_body_with_both_cites() -> None:
@@ -597,7 +595,7 @@ def test_a_constant_that_is_an_offset_from_the_image_base_names_no_function() ->
     assert "function_code" not in bundle_for("command_and_control", report)
 
 
-def test_code_that_takes_a_prompt_past_the_window_is_stated() -> None:
+def test_code_past_the_window_is_shown_by_its_rows() -> None:
     import asyncio
     from types import SimpleNamespace
     from unittest.mock import patch
@@ -614,25 +612,33 @@ def test_code_that_takes_a_prompt_past_the_window_is_stated() -> None:
     report = _report(_capture("batch_decompile", big, 7, BATCH_FACTS))
     report.verdict = "Malware"
 
+    sent: list[str] = []
+
     class _Answers:
         def with_structured_output(self, schema: type, **_: Any) -> Any:  # pragma: no cover
             raise RuntimeError("structured output is unavailable")
 
         async def ainvoke(self, messages: Any, **_: Any) -> Any:
+            sent.append(str(messages[1].content))
             return SimpleNamespace(content=json.dumps({"text": "An example."}))
 
     composer = ReportComposer(
         llm=_Answers(),  # type: ignore[arg-type]
         per_section_timeout=5,
-        window_tokens=40_000,
+        window_tokens=20_000,
         output_cap=1000,
     )
     with patch(
         "malspark.reporting.composer.structured_output_supported_for_llm", return_value=False
     ):
         asyncio.run(composer.compose(report, isr_reports={}))
-    said = "\n".join(composer.degradations)
-    assert "The commands section's prompt with the code of the functions it is shown" in said
+    commands = next(text for text in sent if "for the commands section follows" in text)
+    assert len(commands) < (20_000 - 1000) * 3
+    for place in ("0x401000", "0x402000", "0x403000"):
+        assert f'"{place}"] (cite as "' in commands
+    # One of the three finds room whole; the others are shown by rows, and say how many.
+    assert len(re.findall(r"\) \([\d,]+ of 224 rows\):", commands)) == 2
+    assert not [said for said in composer.degradations if "exceeds" in said]
 
 
 def test_an_answer_nested_past_the_decoder_never_costs_the_report() -> None:

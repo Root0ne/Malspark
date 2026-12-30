@@ -354,7 +354,7 @@ def test_the_head_note_rides_on_the_section_request(concurrent: bool) -> None:
     heads = {str(m.content)[: m.response_metadata[SHARED_HEAD]] for m in seen}
     # The head: the facts, the techniques and the network indicators the report publishes,
     # then the claims in force.
-    claims, _listed = claims_list_text(claims_list_lines(_isr()))
+    claims = claims_list_text(claims_list_lines(_isr()))
     published = [_published_techniques(report), _published_indicators(composer._answers)]
     assert all(published)
     assert heads == {"\n\n".join(["FACTS", *published, claims, ""])}

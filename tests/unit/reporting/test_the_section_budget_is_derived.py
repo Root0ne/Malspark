@@ -11,6 +11,7 @@ and the worker log say how it was reached.
 from __future__ import annotations
 
 import inspect
+import re
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -24,6 +25,7 @@ from malspark.core.config import Settings
 from malspark.core.container import ServiceContainer
 from malspark.llm.context_window import WindowFact
 from malspark.llm.generation_rate import GenerationRates
+from malspark.reporting import composer as composer_module
 from malspark.reporting.composer import ReportComposer
 
 # A hosted model whose vendor declares its maximum output in the vendored table.
@@ -221,45 +223,30 @@ class TestAnOperatorsOwnBudget:
         assert composer.window_tokens == 16384
 
 
-class TestTheToolAnswersShareTheWindow:
-    """A section's tool answers get what the window leaves, not a fixed 1,200 characters."""
+class TestTheMaterialSharesTheWindow:
+    """A section's material gets what the window leaves, not a fixed count of characters."""
 
-    def test_the_share_is_the_room_left_divided_evenly(self) -> None:
+    def test_the_room_is_what_the_window_leaves_after_the_reply(self) -> None:
         composer, _built = _composer(16384)
         from malspark.llm.context_window import CHARS_PER_TOKEN
-        from malspark.reporting.composer import _fitted
 
-        room = (16384 - 4096) * CHARS_PER_TOKEN - 1000
-        assert composer._items_room(1000) == room
-        long = {"tool_outputs": [{"tool": "x", "output": "y" * 10**5}] * 3}
-        assert _fitted(long, None, room) == (long, room // 3)
-
-    def test_a_full_window_shows_no_answer_and_says_so(self) -> None:
-        from malspark.reporting.composer import NO_ROOM_FOR_THE_ANSWER, _bundle_text, _fitted
-
-        composer, _built = _composer(16384)
-        bundle = {"tool_outputs": [{"tool": "x", "output": "y" * 50}]}
-        bundle, chars = _fitted(bundle, None, composer._items_room(10**7))
-        text = _bundle_text("payloads", bundle, None, chars)
-
-        assert chars == 0
-        assert NO_ROOM_FOR_THE_ANSWER in text
+        assert composer._room_chars() == (16384 - 4096) * CHARS_PER_TOKEN
+        fits = (16384 - 4096) * CHARS_PER_TOKEN - len(composer_module._SYSTEM)
+        assert not composer._passes_its_room("x" * fits, composer_module._IntroOut)
+        assert composer._passes_its_room("x" * (fits + 1), composer_module._IntroOut)
 
     def test_no_window_shows_each_answer_whole(self) -> None:
-        from malspark.reporting.composer import _bundle_text, _fitted
-
         composer = ReportComposer(llm=None, per_section_timeout=5)  # type: ignore[arg-type]
-        bundle = {"tool_outputs": [{"tool": "x", "output": "y" * 5000}]}
-        bundle, chars = _fitted(bundle, None, composer._items_room(100))
-        text = _bundle_text("payloads", bundle, None, chars)
 
-        assert chars is None
-        assert "y" * 5000 in text
+        assert not composer._passes_its_room("y" * 10**7, composer_module._IntroOut)
 
     def test_the_derivation_is_said(self) -> None:
         composer, _built = _composer(16384)
 
-        assert "tool answers share what the 16384-token window leaves" in composer.budget_note
+        assert (
+            "A section is given its whole material where the 16384-token window holds it beside "
+            "the output budget, at 3 characters a token, else a selection of it"
+        ) in composer.budget_note
 
 
 class TestTheClaimsShareTheWindow:
@@ -286,29 +273,8 @@ class TestTheClaimsShareTheWindow:
 
         assert len(bundle["claims"]) == 40
 
-    def test_each_claim_is_shown_within_its_share_and_a_cut_says_so(self) -> None:
-        from malspark.reporting.composer import _bundle_text
-        from malspark.utils.marked_cut import CUT_MARK
-
-        claims = [{"claim": "x" * 200, "evidence_ref": "ev_0001"} for _ in range(25)]
-
-        text = _bundle_text("introduction", {"claims": claims}, None, 60)
-
-        # Each claim is one quoted value: its quotes beside the share it fills.
-        shown = [line for line in text.splitlines() if line.startswith('- "x')]
-        assert len(shown) == 25
-        assert all(line.endswith(CUT_MARK + '"') and len(line) <= 64 for line in shown)
-
-    def test_a_full_window_says_there_was_no_room_for_a_claim(self) -> None:
-        from malspark.reporting.composer import NO_ROOM_FOR_THE_ANSWER, _bundle_text
-
-        bundle = {"claims": [{"claim": "x", "evidence_ref": ""}]}
-
-        assert f"- {NO_ROOM_FOR_THE_ANSWER}" in _bundle_text("introduction", bundle, None, 0)
-
-    def test_a_built_prompt_shows_every_claim_within_the_window(self) -> None:
+    def test_a_built_prompt_names_every_claim_within_the_window(self) -> None:
         from malspark.llm.context_window import CHARS_PER_TOKEN
-        from malspark.utils.marked_cut import CUT_MARK
 
         claim = "The sample writes example value {} under its settings key. " + "x" * 260
         isrs = {
@@ -322,15 +288,12 @@ class TestTheClaimsShareTheWindow:
         sent = _compose(isrs, window_tokens=4000, output_cap=1000)
 
         prompt = sent["introduction"]
-        shown = [
-            line
-            for line in prompt.splitlines()
-            if line.startswith("- [static claim ") and "The sample writes" in line
-        ]
-        assert len(shown) == 40
-        assert all(line.endswith(CUT_MARK + '"') for line in shown)
-        # The system text shares the room with the human turn
-        # (``ReportComposer._items_room`` counts both).
+        shown = [line for line in prompt.splitlines() if line.startswith("- [static claim ")]
+        whole = [line for line in shown if "x" * 260 in line]
+        assert 0 < len(whole) < len(shown)
+        unnamed = 40 - len(shown)
+        assert not unnamed or f"- {unnamed} more claims of this section are not shown" in prompt
+        # The system text shares the room with the human turn.
         from malspark.reporting.composer import _SYSTEM
 
         whole = len(_SYSTEM) + len(prompt)
@@ -370,7 +333,7 @@ def _compose(isr_reports: dict[str, Any], report: Any = None, **composer: int) -
 
 
 class TestTheFactsEnterWhole:
-    """No count cuts a section's facts; a section whose facts alone overflow says so."""
+    """No count cuts a section's facts; one longer than the window is shown by its rows."""
 
     def test_every_network_value_reaches_the_configuration_section(self) -> None:
         from malspark.reporting.evidence_bundles import bundle_for
@@ -408,7 +371,7 @@ class TestTheFactsEnterWhole:
             "ExamplePack (signature)"
         )
 
-    def test_facts_that_overflow_the_window_record_a_degradation(self) -> None:
+    def test_a_fact_that_overflows_the_window_is_shown_by_its_rows(self) -> None:
         from malspark.reporting.models import (
             FileHashes,
             MalwareReport,
@@ -430,10 +393,11 @@ class TestTheFactsEnterWhole:
 
         sent = _compose({}, report, window_tokens=4000, output_cap=1000)
 
-        assert "section's prompt without its claims and tool answers" in sent["_degradations"]
-        assert "relay2999.example.net" in "".join(
-            v for k, v in sent.items() if k != "_degradations"
-        )
+        # The one fact line is shown by its rows, and the line says how many of them.
+        prompt = sent["configuration"]
+        line = next(line for line in prompt.splitlines() if line.startswith("- domains: ["))
+        assert re.search(r"\(\d+ of [\d,]+ rows\)$", line)
+        assert line.count(".example.net") > 20
 
 
 class TestAWindowTheBudgetFills:

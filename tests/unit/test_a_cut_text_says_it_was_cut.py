@@ -15,7 +15,8 @@ from unittest.mock import patch
 
 from malspark.agents.base_agent import evidence_ref_text
 from malspark.pipeline.events import claims_to_payload
-from malspark.reporting.composer import _bundle_text
+from malspark.reporting.composer import _answer_lines
+from malspark.reporting.section_selection import LEFT_OUT, Answer, Material, select
 from malspark.utils.marked_cut import CUT_MARK, cut_at_word, marked_cut
 
 # The shape of the stored evidence that was printed as prose: a line longer
@@ -67,16 +68,14 @@ class TestWhereItIsShown:
         assert row["evidence_ref"].endswith(CUT_MARK)
 
     def test_a_section_is_shown_a_cut_tool_answer_as_cut(self) -> None:
-        # The share the section's window leaves each answer (here 1,000
-        # characters) is where the cut falls, and the cut is marked.
-        text = _bundle_text(
-            "payloads",
-            {"tool_outputs": [{"tool": "decompile_function", "output": "z" * 5000}]},
-            None,
-            1000,
-        )
+        # Where an answer finds no room whole its rows are shown: the heading counts them and
+        # each place where text is left out is marked.
+        answer = Answer('- "decompile_function"', "z" * 5000)
+        shown = select(Material(answers=[answer]), 1000).answers[0]
 
-        assert f"{'z' * 10}{CUT_MARK}" in text
+        assert shown is not None
+        text = "\n".join(_answer_lines(answer, shown))
+        assert "rows):" in text.splitlines()[0] and f"zz\n{LEFT_OUT}" in text
 
     def test_the_attack_table_shows_a_long_procedure_whole(self) -> None:
         """The matrix may wrap a statement; it never cuts one, so there is no mark to add."""

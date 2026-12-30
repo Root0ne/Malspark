@@ -1629,11 +1629,12 @@ _NAMED_VALUES = 8
 def check_value_violations(
     payload: Any, claims: Sequence[str] | Mapping[str, Sequence[str]]
 ) -> list[Violation]:
-    """A text that names the code of a check a claim it was shown states, without what it tests.
+    """A text that names the code of a check a claim of its section states, without what it tests.
 
-    ``claims`` are the claims the section was shown, or, for the ATT&CK
-    procedures, each published technique's claims by its id (a procedure is
-    held to its own technique's claims). A claim that states a check
+    ``claims`` are the section's claims, whatever its request shows of them, or, for the
+    ATT&CK procedures, each published technique's claims by its id (a procedure is
+    held to its own technique's claims). A claim with a label (:class:`LabelledClaim`) is
+    named by it. A claim that states a check
     (:func:`_check_of`) is read against the texts of the answer that name its
     code (:func:`_answer_units`): each API-style name and compared number it
     states that none of those texts carries is asked for, as one question per
@@ -1675,7 +1676,7 @@ def check_value_violations(
                 groups.append((rows, own))
     else:
         groups = [(list(range(len(units))), claims)]
-    found: list[tuple[int, str, str, _Check, list[str], frozenset[str | int]]] = []
+    found: list[tuple[int, str, str, _Check, list[str], frozenset[str | int], str]] = []
     for rows, own in groups:
         for claim in own:
             check = _check_of(claim)
@@ -1698,11 +1699,12 @@ def check_value_violations(
                     check,
                     [*names, *(written for written, _value in dropped)],
                     frozenset([name.lower() for name in names] + [v for _w, v in dropped]),
+                    getattr(claim, "label", ""),
                 )
             )
     # A claim asking a text for no more than another claim asks of it about the
     # same code is not asked again; the larger question is kept, whichever came first.
-    kept: list[tuple[int, str, str, _Check, list[str], frozenset[str | int]]] = []
+    kept: list[tuple[int, str, str, _Check, list[str], frozenset[str | int], str]] = []
     for row in sorted(found, key=lambda r: -len(r[5])):
         if not any(
             row[1] == other[1] and row[3].places == other[3].places and row[5] <= other[5]
@@ -1710,7 +1712,8 @@ def check_value_violations(
         ):
             kept.append(row)
     out: list[Violation] = []
-    for _order, path, where, check, missing, _wanted in sorted(kept, key=lambda r: r[0]):
+    unnamed = "a claim on its technique" if by_technique else "a claim of this section"
+    for _order, path, where, check, missing, _wanted, label in sorted(kept, key=lambda r: r[0]):
         listed = ", ".join(missing[:_NAMED_VALUES])
         if len(missing) > _NAMED_VALUES:
             listed += f" and {len(missing) - _NAMED_VALUES} more"
@@ -1718,8 +1721,9 @@ def check_value_violations(
             Violation(
                 code=VALUE_NOT_CARRIED_CODE,
                 message=(
-                    f"The text at {safe_finding_value(where)} names code of which a claim you "
-                    f"were shown states a check: {safe_finding_value(quoted_claim(check.said))}. "
+                    f"The text at {safe_finding_value(where)} names code of which "
+                    f"{safe_finding_value(label) or unnamed} states a check: "
+                    f"{safe_finding_value(quoted_claim(check.said))}. "
                     f"It does not carry {safe_finding_value(listed)}, what that check tests. "
                     "Where the text describes that check, carry each value it tests, or say "
                     "why the evidence does not hold it; where it names the code for another "
@@ -1733,10 +1737,22 @@ def check_value_violations(
     return out
 
 
+class LabelledClaim(str):
+    """A claim's words with the label its section's request names it by."""
+
+    label: str = ""
+
+
+def _labelled(words: str, label: str) -> LabelledClaim:
+    claim = LabelledClaim(words)
+    claim.label = label
+    return claim
+
+
 def shown_claim_texts(bundle: Mapping[str, Any]) -> list[str]:
-    """The words of each claim a section's bundle shows it, in order."""
+    """The words of each claim of a section's bundle, in order, each with its label."""
     return [
-        str(row.get("claim") or "")
+        _labelled(str(row.get("claim") or ""), str(row.get("label") or ""))
         for row in bundle.get("claims") or []
         if isinstance(row, Mapping) and str(row.get("claim") or "").strip()
     ]

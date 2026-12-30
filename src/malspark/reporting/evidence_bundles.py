@@ -247,10 +247,6 @@ _OWN_SECTION = frozenset().union(*_SECTION_TECHNIQUES.values())
 # The key of a claim that lists technique ids (``ClaimInForce.technique_ids``), which route
 # it; a claim listing none has no such key.
 TECHNIQUES = "technique_ids"
-# The key of a claim a section is shown by its technique alone, no keyword of the section
-# standing in it: what such claims take of a section's window is bounded
-# (``section_room.claims_fitting``).
-BY_TECHNIQUE = "by_technique"
 # The key of a claim the mediator ruled on at the round limit
 # (``ClaimEvidence.limit_rulings``) that holds its evidence without the
 # rulings' notes. Their reasons name entries and functions the claim itself
@@ -293,6 +289,15 @@ def _routed(claim: Mapping[str, Any]) -> str:
     return f"{claim.get('claim', '')} {ref}"
 
 
+class NotedRef(str):
+    """A claim's evidence with the notes beside it. ``short`` is those notes in a few words, and
+    their kinds (``claim_coverage.short_notes``), for where the claim is not shown whole, and
+    ``own`` the evidence as its analyst wrote it."""
+
+    short: tuple[str, tuple[str, ...]] = ("", ())
+    own: str = ""
+
+
 def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> list[dict[str, str]]:
     """Every claim in force as ``{claim, evidence_ref, agent, label}``, in the answers' order.
 
@@ -301,8 +306,9 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     :data:`ROUTED_REF`, its evidence without that note, and one listing technique
     ids holds them (:data:`TECHNIQUES`): both route it. An earlier wording names the label
     of its later one (:data:`LATER_LABEL`), and one a later detonation reported after says
-    which (:data:`WRITTEN_BEFORE`). The composer renders the fields above, and says the last
-    once over the claims.
+    which (:data:`WRITTEN_BEFORE`). The evidence holds its notes in short too
+    (:class:`NotedRef`). The composer renders the fields above, and says
+    :data:`WRITTEN_BEFORE` once over the claims.
 
     ``label`` names the claim by its analyst and its number in the answer in
     force (``claim_coverage.claim_label``): the name the coverage check reads
@@ -311,7 +317,12 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
     """
     import dataclasses
 
-    from malspark.reporting.claim_coverage import claim_label, claims_in_force, earlier_wordings
+    from malspark.reporting.claim_coverage import (
+        claim_label,
+        claims_in_force,
+        earlier_wordings,
+        short_notes,
+    )
     from malspark.schemas.isr_models import carried_note, retry_added_marker
 
     claims = claims_in_force(isr_reports)
@@ -328,9 +339,11 @@ def _claims_text(report: MalwareReport, isr_reports: dict[str, Any] | None) -> l
         return f"{ref} ({carried})" if carried else ref
 
     def _row(claim: Any) -> dict[str, Any]:
+        ref = NotedRef(_noted(claim))
+        ref.short, ref.own = short_notes(claim), str(claim.evidence_ref)
         row: dict[str, Any] = {
             "claim": claim.claim,
-            "evidence_ref": _noted(claim),
+            "evidence_ref": ref,
             "agent": claim.agent,
             "label": claim.label,
         }
@@ -483,15 +496,12 @@ def _filter_claims(
     claims: list[dict[str, Any]], keywords: tuple[str, ...], section: str = ""
 ) -> list[dict[str, Any]]:
     """The claims shown to ``section``, in the answers' order: by the technique each lists and
-    its tactic (:func:`_classified_for`), marked :data:`BY_TECHNIQUE`, and by ``keywords``
-    for one that is not."""
-    out: list[dict[str, Any]] = []
-    for claim in claims:
-        if mentions(_routed(claim), keywords):
-            out.append(claim)
-        elif section and _classified_for(claim, section):
-            out.append({**claim, BY_TECHNIQUE: True})
-    return out
+    its tactic (:func:`_classified_for`), and by ``keywords`` for one that is not."""
+    return [
+        claim
+        for claim in claims
+        if mentions(_routed(claim), keywords) or (section and _classified_for(claim, section))
+    ]
 
 
 def _section_claims(claims: list[dict[str, Any]], section: str) -> list[dict[str, Any]]:
@@ -585,8 +595,8 @@ def _filter_tool_outputs(
                         "tool": name,
                         "symbol": str(o.get("symbol") or ""),
                         **({"entry": _entry(o, index)} if index is not None else {}),
-                        # Whole: the composer shares the section's window
-                        # among the answers it shows (``composer._fitted``).
+                        # Whole: the composer selects what a request shows of it
+                        # where the section's window does not hold it.
                         "output": "" if batch else str(o.get("output") or ""),
                         **({"embedded_text": embedded} if embedded else {}),
                     }
@@ -1357,8 +1367,7 @@ def _with_functions(
     ``function_code``: the functions whose code the section shows, each
     whole, with every entry that listed it; ``function_index``: one row for
     each function another section shows, so the section can still cite it
-    (:func:`function_table`). Neither is a tool answer the section's window
-    is shared among (``composer._fitted``). A section that reads no
+    (:func:`function_table`). A section that reads no
     code, and a run with no batch, gets neither key.
     """
     if section not in _CODE_SECTIONS:

@@ -317,12 +317,15 @@ class TestAWriterOfTheReport:
 
     def test_a_small_window_keeps_it_where_the_list_gives_way(self) -> None:
         isrs = self._isrs(D2)
-        isrs["static"].claims.extend(_isr("static", *([D2] * 400)).claims)
+        isrs["static"].claims.extend(_isr("static", *([D2] * 700)).claims)
         llm = _Model(FLAG)
         _author(llm, isrs, window_tokens=8_000, output_cap=1000)
         prompt = str(llm.sent[0][1].content)
-        assert "claims the analysts state in this run are not listed here" in prompt
-        assert "Every claim in force was written before detonation 2" in prompt
+        assert "more claims of the run are not listed here" in prompt
+        head, _, bundle = prompt.partition("The evidence for the cli_flags section")
+        assert "Every claim in force was written before detonation 2" in head
+        # And over the section's own claims, whichever of them it is shown whole.
+        assert "static claim 1 was written before detonation 2 was reported" in bundle
 
     def test_the_narrative_round_reads_it_over_its_claims(self) -> None:
         marked, plain = (claims_in_force_lines(self._isrs(older)) for older in (D2, []))

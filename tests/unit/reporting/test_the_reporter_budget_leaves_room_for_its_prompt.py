@@ -126,14 +126,14 @@ class TestAMaximumOutputPastTheWindow:
         assert composer._room_chars() == (200000 - 50000) * CHARS_PER_TOKEN
 
     def test_a_section_is_written_with_its_claims(self) -> None:
-        from malspark.reporting.composer import NO_ROOM_FOR_THE_ANSWER
+        from malspark.reporting.composer import SELECTED_NOTE
 
         _narrative, composer, _judge = _stage(200000, DEEPSEEK)
 
         prompt, degradations = _compose_one(composer)
 
         assert "The sample writes example value 4." in prompt
-        assert NO_ROOM_FOR_THE_ANSWER not in prompt
+        assert SELECTED_NOTE not in prompt
         assert not [reason for reason in degradations if "window" in reason]
 
     def test_an_operators_value_still_wins(self) -> None:

@@ -34,10 +34,11 @@ from malspark.pipeline.validation import (
     feedback_text,
     ledger_absence_contradictions,
 )
-from malspark.reporting.composer import _bundle_text
+from malspark.reporting.composer import HELD_KIND, _bundle_text, _material
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.narrative_agent import NarrativeAgent, build_prompt_text
 from malspark.reporting.question_round import question_prompt_text
+from malspark.reporting.section_selection import select
 from malspark.schemas.evidence import build_entry
 from tests.linear_cost import TIME_RATIO_LIMIT, assert_ratio
 
@@ -356,12 +357,19 @@ class TestTheOtherPromptsCarryTheNote:
             report, "", "", isrs
         )
 
-    def test_a_sections_note_shares_the_claims_room(self) -> None:
+    def test_a_sections_note_stands_with_a_claim_shown_whole(self) -> None:
         bundle = {"claims": [{"claim": "Routine 0xb984 has not been read.", "evidence_ref": ""}]}
-        whole = _bundle_text("payloads", bundle, _entries())
-        tight = _bundle_text("payloads", bundle, _entries(), item_chars=40)
-        measured = _bundle_text("payloads", bundle, _entries(), item_chars=-1)
 
-        assert ABSENCE_HELD_LEAD in whole
-        assert ABSENCE_HELD_LEAD not in tight
-        assert ABSENCE_HELD_LEAD not in measured
+        assert ABSENCE_HELD_LEAD in _bundle_text("payloads", bundle, _entries())
+        # And with one shown in part, where the part says it.
+        words = " It goes on so." * 90
+        for claim, room, held in (
+            (f"Routine 0xb984 has not been read.{words}", 700, True),
+            (f"It starts.{words} Routine 0xb984 has not been read.", 700, True),
+            (f"It starts.{words} Routine 0xb984 has not been read.", 270, False),
+        ):
+            rows = [{"label": "static claim 1", "claim": claim, "evidence_ref": ""}]
+            material = _material({"claims": rows}, _entries(), None)
+            (line,) = select(material, room).openings
+            assert (ABSENCE_HELD_LEAD in line) is ("0xb984" in line) is held
+            assert HELD_KIND in select(material, 0).unnamed.lower()

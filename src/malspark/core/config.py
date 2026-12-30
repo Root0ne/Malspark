@@ -4809,6 +4809,12 @@ class ReportingConfig(BaseModel):
     # a live report when the model's answer outgrew it.
     composer_section_max_tokens: Annotated[int, Field(ge=0)] = 0
     composer_per_section_timeout: Annotated[int, Field(ge=1)] = 120
+    # Whether a section's request also aims at the prompt length past which its
+    # model bills every token of a request higher. On, a section whose whole
+    # request passes it is given the selection of its material that a section
+    # past the window is given; a model without such a step, or without a
+    # price, is asked as before. Off, the default, only the window bounds it.
+    sections_aim_at_price_step: bool = False
     # The sample lookups every report links to, whatever the run used: each a
     # URL template (``{sha256}``, ``{md5}``, ``{sha1}``), the name it is linked
     # under and its note. Shipped with the two every report linked before, as

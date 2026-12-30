@@ -33,6 +33,11 @@ Sized by the job's answer guardrail where it has one. A read is answered from
 the ledger and filed nowhere: the entry it reads is already the run's, and a
 report built over a fixed ledger could not cite a new one.
 
+**A claim by its label.** A request that names an analyst's claim without showing it
+whole says that its label (``static claim 3``) reads it in place of an id. Whoever builds
+such requests hands :attr:`LedgerReads.claims` the claims; without them a label is an
+unknown id as any other is.
+
 **A model that cannot bind it** is asked in the call it always was, with no
 tool, and the run's degradation reasons say so once per agent.
 """
@@ -117,6 +122,14 @@ class LedgerReads:
         self._sizer = sizer
         self.tally = tally
         self._container = container
+        # What a claim's label reads, by the label in lower case.
+        self.claims: Mapping[str, Callable[[], str]] = {}
+
+    def claim(self, label: str) -> str:
+        """The claim ``label`` names, whole, or ``""`` for none this ledger's reader was handed."""
+        words = str(label or "").strip().strip("[]").lower().split()
+        said = self.claims.get(" ".join(words))
+        return said() if said is not None else ""
 
     @cached_property
     def tool(self) -> Any:
@@ -256,9 +269,10 @@ class LedgerReads:
                 text = str(self.tool.invoke(dict(args) if isinstance(args, Mapping) else args))
         except Exception as exc:  # noqa: BLE001 — a malformed call is answered, not raised
             return json.dumps(tool_error(BAD_ARGUMENT, str(exc), tool=READ_EVIDENCE_TOOL))
-        holder = self.holder(str(_field(args, "evidence_id") or "")) if args else ""
+        wanted = str(_field(args, "evidence_id") or "") if args else ""
+        holder = self.holder(wanted)
         if not holder:
-            return text
+            return self._claim_read(args, wanted) or text
         narrowing = narrowing_arguments(getattr(self.tool, "args", None) or ())
         cut = int(answer.cut or 0)
         paged = bool(_field(args, "offset") or _field(args, "limit"))
@@ -279,6 +293,19 @@ class LedgerReads:
             notice = served_repeat_notice(READ_EVIDENCE_TOOL, holder, narrowing, failed=True)
             said += f"\n\n{notice}"
         return said
+
+    def _claim_read(self, args: Any, label: str) -> str:
+        """The claim ``label`` names as a read answers it, ``""`` for none: whole, or the page
+        asked for, within the job's guardrail as every answer is."""
+        from malspark.agents.tool_answer_clearing import paged_answer
+
+        said = self.claim(label)
+        if not said:
+            return ""
+        offset, limit = _field(args, "offset") or 0, _field(args, "limit")
+        if offset or limit is not None:
+            said = paged_answer(said, None, int(offset), limit)
+        return said if self._sizer is None else str(self._sizer._apply_output_guardrail(said, ()))
 
     def _count(self, call: str, *, found: bool = True, refused: bool = False) -> None:
         tally = self.tally
@@ -364,7 +391,7 @@ class LedgerReads:
                 else:
                     said = self.read(args, again=asked[key] > 1)
                     wanted = str(args.get("evidence_id") or "") if isinstance(args, Mapping) else ""
-                    self._count(call or what, found=bool(self.holder(wanted)))
+                    self._count(call or what, found=bool(self.holder(wanted) or self.claim(wanted)))
                 answers.append(
                     ToolMessage(
                         content=said,

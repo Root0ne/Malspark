@@ -2440,7 +2440,7 @@ class ServiceContainer:
                 for a in chain:
                     tokens = budgets[a.label][0]
                     by_provider[a.provider] = min(by_provider.get(a.provider, tokens), tokens)
-                # A section's tool answers are sized for the tightest window of
+                # A section's request is sized for the tightest window of
                 # the list, since any model of it may be the one that answers.
                 # A window nothing reported is left out: it is not a fact to
                 # size evidence against.
@@ -2458,9 +2458,14 @@ class ServiceContainer:
                     from malspark.llm.context_window import CHARS_PER_TOKEN
 
                     budget_note += (
-                        f". A section's tool answers share what the {window_tokens}-token "
-                        "window leaves after the output budget and the rest of the section's "
-                        f"prompt, at {CHARS_PER_TOKEN} characters a token, evenly"
+                        ". A section is given its whole material where the "
+                        f"{window_tokens}-token window holds it beside the output budget, at "
+                        f"{CHARS_PER_TOKEN} characters a token, else a selection of it"
+                    )
+                if rc.sections_aim_at_price_step:
+                    budget_note += (
+                        ". A section whose request passes the prompt length its model is "
+                        "priced higher above is given a selection too"
                     )
                 composer_llm = registry.build_model_for_agent(
                     REPORTER_AGENT_KEY,
@@ -2491,6 +2496,8 @@ class ServiceContainer:
                     windows_by_model={
                         label: window for label, (_tokens, _why, window) in budgets.items()
                     },
+                    aim_at_price_step=rc.sections_aim_at_price_step,
+                    input_meter=getattr(self, "input_meter", None),
                 )
                 self._report_composer_cache.event_sink = self.event_sink
             return self._report_composer_cache
