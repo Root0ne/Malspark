@@ -179,6 +179,11 @@ def _codes(done: StatementRound) -> list[str]:
     return [row["code"] for row in done.tally.unresolved]
 
 
+def _finds_nothing(sentence: str, _text: str) -> dict[str, Any]:
+    """A reader that finds no row for any sentence it is shown."""
+    return {"answer": "not_in_entry", "words": sentence}
+
+
 HOLDS = {"answer": "holds", **OPENS}
 MISSING = {"answer": "not_in_entry", "words": "OpenThing"}
 
@@ -583,15 +588,9 @@ def test_what_a_cut_leaves_stands_only_on_a_row_that_shows_it(old: str, new: str
         ("OpenThing asks evil.example.com.", "OpenThing asks example.com.", "changes none"),
         ("OpenThing reads A1 and B1.", "OpenThing reads B1 and A1.", "changes none"),
         ("OpenThing reads A1.", "OpenThing reads A1.", "changes none"),
-        ("It does not call OpenThing.", "It does call OpenThing.", "what the sentence denies"),
-        (
-            "It calls OpenThing and does not call CloseThing.",
-            "It calls OpenThing.",
-            "what the sentence denies",
-        ),
     ],
 )
-def test_a_cut_takes_whole_words_out_and_never_a_denial(old: str, new: str, why: str) -> None:
+def test_a_cut_takes_whole_words_out_and_changes_none(old: str, new: str, why: str) -> None:
     cut = {"decision": "cut", "text": new, **OPENS}
     _report_, _done, reporter = _asked(old, cut, {"decision": "withdrawn"})
     assert why in reporter.calls("statement question")[1].split("could not be used: ")[1]
@@ -765,7 +764,7 @@ def test_nothing_is_asked_after_the_price_limit() -> None:
 
 def _all_out(report: MalwareReport) -> StatementRound:
     out = lambda _sentence, _text: {"decision": "withdrawn"}  # noqa: E731
-    return _check(report, _Reporter(None, out), mode="question")
+    return _check(report, _Reporter(_finds_nothing, out), mode="question")
 
 
 def test_a_lead_in_goes_with_the_last_of_its_items() -> None:
@@ -902,7 +901,7 @@ def test_no_credential_reaches_what_the_round_records(caplog: pytest.LogCaptureF
             return await super().ask(turns, call=call, what=what)
 
     with caplog.at_level("DEBUG"):
-        tally = _node(report, _Fails(None, answers), "question")
+        tally = _node(report, _Fails(_finds_nothing, answers), "question")
     rows = {row["code"]: row for row in tally.unresolved}
     assert {"statement.left_out", "statement.kept", "statement.not_settled"} <= set(rows)
     assert "It calls OpenThing with http" in rows["statement.left_out"]["stood"]
@@ -951,9 +950,14 @@ def test_the_sections_requests_run_together_and_each_section_is_asked_apart() ->
             running[0] -= 1
             return await super().ask(turns, call=call, what=what)
 
-    reporter = _Counts(None, _by(OpenThing={"decision": "withdrawn"}))
+    reporter = _Counts(_finds_nothing, _by(OpenThing={"decision": "withdrawn"}))
     _check(report, reporter, mode="question", at_once=None)
-    assert len(reporter.asked) == 2 and running[1] == 2
+    # The two sections' questions run together; the reader reads both sentences in one request.
+    assert [call for call, _text in reporter.asked] == [
+        *["statement question"] * 2,
+        "statement reading",
+    ]
+    assert running[1] == 2
     assert finding.text == ""
 
 
@@ -1021,11 +1025,11 @@ def test_a_denial_or_an_open_point_is_never_left_out_for_a_refused_answer(
     assert not any("the sentence is left out" in text for _call, text in reporter.asked)
 
 
-def test_without_a_reading_an_advice_is_told_from_a_fact_before_it_is_left_out() -> None:
-    advice = "The host that ran OpenThing should be isolated."
+def test_what_states_no_fact_is_told_from_a_fact_before_that_is_left_out() -> None:
+    advice = "The next paragraph tells what OpenThing is for."
     body = f"{advice} It calls ReadThing. It stops the printer."
     report = _report(body)
-    read = _by(isolated={"answer": "no_finding"}, ReadThing=READS, printer=PRINTER)
+    read = _by(paragraph={"answer": "no_finding"}, ReadThing=READS, printer=PRINTER)
     reporter = _Reporter(
         read, _by(OpenThing={"decision": "stands"}, printer={"decision": "stands"})
     )
@@ -1043,10 +1047,32 @@ def test_without_a_reading_an_advice_is_told_from_a_fact_before_it_is_left_out()
     } == {True}
 
 
-def test_a_reading_that_fails_spares_nothing_and_stops_nothing() -> None:
-    report = _report("The host that ran OpenThing should be isolated.")
+def test_a_reading_that_fails_leaves_the_statement_and_stops_nothing() -> None:
+    report = _report("It calls OpenThing.")
     done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
-    assert _body(report) == "" and _codes(done) == ["statement.left_out"]
+    assert _body(report) == "It calls OpenThing." and _codes(done) == ["statement.not_settled"]
+    assert "no reader answered" in done.tally.unresolved[0]["message"]
+    assert done.summary["not read again"] == 1
+
+
+@pytest.mark.parametrize(
+    "advice",
+    [
+        "The host that ran OpenThing should be isolated.",
+        "Any match should be compared with the SHA-256 of this file before action.",
+        "We recommend that OpenThing be blocked.",
+    ],
+)
+def test_advice_is_asked_of_nobody_in_any_section(advice: str) -> None:
+    report = _report(advice)
+    reporter = _Reporter()
+    done = _check(report, reporter, "question")
+    assert _body(report) == advice and reporter.asked == []
+    assert _codes(done) == ["statement.kept"]
+    # What a program does to a host is a finding, "should" or not.
+    fact = "OpenThing checks whether it should run."
+    done = _check(_report(fact), _Reporter(_finds_nothing, _by(OpenThing=NO_ROW)), "question")
+    assert _codes(done) == ["statement.left_out"]
 
 
 @pytest.mark.parametrize("answer", [NO_ROW, {"decision": "stands"}])
@@ -1112,7 +1138,7 @@ def test_a_fact_beside_a_word_of_the_report_is_still_a_fact(said: str) -> None:
     report = _report(said)
     report.malware_category = "ransomware"
     out = lambda _sentence, _text: {"decision": "stands"}  # noqa: E731
-    done = _check(report, _Reporter(None, out), "question")
+    done = _check(report, _Reporter(_finds_nothing, out), "question")
     # Code writes no sentence: what holds both goes whole, and its full words are recorded.
     assert _body(report) == "" and "statement.left_out" in _codes(done)
     assert said in [row["stood"] for row in done.tally.unresolved]
@@ -1300,7 +1326,7 @@ def test_a_statement_without_evidence_goes_whole_and_is_recorded_whole(
 ) -> None:
     report = _report(said)
     report.malware_category = "ransomware"
-    done = _check(report, _Reporter(None, lambda _sentence, _text: answer), "question")
+    done = _check(report, _Reporter(_finds_nothing, lambda _sentence, _text: answer), "question")
     assert _body(report) == ""
     row = next(row for row in done.tally.unresolved if row["subject"] == "discovery")
     assert row["code"] == "statement.left_out" and row["stood"] == said
@@ -1380,7 +1406,7 @@ def test_a_place_that_cannot_be_written_stands_and_the_others_are_written(
         bin={"decision": "withdrawn"},
         ReadThing={"decision": "withdrawn"},
     )
-    done = _check(report, _Reporter(None, answers), "question")
+    done = _check(report, _Reporter(_finds_nothing, answers), "question")
     assert report.key_findings[0].text == ""
     failed = [row for row in done.tally.unresolved if "the check failed" in row["message"]]
     if name == "written_back":
@@ -1663,7 +1689,7 @@ def test_a_fault_of_the_short_reading_ends_no_round(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(_Round, "_packed", _breaks)
     report = _report("It calls OpenThing.")
     done = _check(report, _Reporter(None, _by(OpenThing={"decision": "stands"})), "question")
-    assert _codes(done) == ["statement.left_out"] and done.degradations == []
+    assert _codes(done) == ["statement.not_settled"] and done.degradations == []
 
 
 def test_a_check_that_has_nobody_to_ask_says_so() -> None:

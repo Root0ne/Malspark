@@ -17,6 +17,13 @@ what a row says; code decides what an answer may do (:class:`Rules`):
   speaks of the report itself (``statement_nature``), and so do the words of it the reader found
   no row for (:meth:`Rules.by_nature`).
 
+- an answer may name up to :data:`ROWS` rows, each with its entry: the statement's values are held
+  by the entries of all of them together, by their answers and by what was called with what;
+- a sentence written anew loses no value the record holds, and none the judge decided. A count
+  gives way only to another one a copied row states;
+- one that no longer denies what the first one denied, or says another thing altogether, waits for
+  a second voice (``Held.against``): the round's short reading of the first sentence.
+
 An answer that fails its rule is void, and the reason is what the next question says
 (:class:`Held`). Nothing here asks a model or changes a report (``reporting.statement_round``).
 """
@@ -25,18 +32,29 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from malspark.agents.tool_fence import quoted_value
 from malspark.pipeline.events import safe_finding_value
-from malspark.reporting.absence_answers import carries_negation
-from malspark.reporting.entry_denials import stated_values
+from malspark.reporting.absence_answers import carries_negation, content_words, said_of
+from malspark.reporting.entry_denials import stated_values, value_held
 from malspark.reporting.section_agreement import _asked_of_a_rewrite, _uncited
-from malspark.reporting.statement_nature import stands_by_nature
-from malspark.reporting.statement_reading import Reading, Together, row_stands
-from malspark.reporting.statement_values import not_held, numbers_in
+from malspark.reporting.statement_nature import (
+    affirms,
+    denial_changed,
+    found_in,
+    stands_by_nature,
+)
+from malspark.reporting.statement_reading import Reading, Together, list_sizes, row_stands
+from malspark.reporting.statement_values import (
+    _same,
+    addresses_in,
+    not_held,
+    numbers_in,
+    values_gone,
+)
 from malspark.reporting.statements import (
     _HEADING,
     _LIST_ITEM,
@@ -142,29 +160,34 @@ WRITER_PROMPT = (
     "\n"
     "Look for the row yourself first. Then choose one decision for each unit:\n"
     '- "other_row": the sentence is right as it stands, and you can copy the row that '
-    "shows it.\n"
+    "shows it, or two or three rows that show it together, each with its entry.\n"
     '- "stands": the sentence is right and has no row by its nature: it says that '
     "something was not found, not observed or not settled and no row shows that thing, "
     "or it speaks of this report or its analysis. Never for a sentence that states a "
     "number, a name or an act of the file.\n"
     '- "corrected": the record says it differently. Write the sentence again with what '
-    "the record says, and copy the row that shows the new statement. Add nothing else.\n"
+    "the record says, and copy the row that shows the new statement. Add nothing else, and "
+    'keep every value the record holds; where a number changes, "why" names both.\n'
     '- "cut": one part is not carried and the rest is. Write the sentence without that '
     "part, change no other word, and copy the row that shows what is left.\n"
     '- "withdrawn": nothing in the record carries any part of it.\n'
+    "The verdict, its confidence, the severity and the family are the judge's and need no "
+    "row: keep them.\n"
     'What you write for "corrected" or "cut" has to be true by itself, as its row shows '
     "it: keep who says it, under what condition, and what is denied.\n"
     "\n"
     "Do not withdraw or cut what the record carries: a true finding must not be lost. Do "
     'not keep what it does not carry. "row" is copied character by character from one '
     'entry, at most 200 characters, and "entry" is the id of that entry; "other_row", '
-    '"corrected" and "cut" need both.\n'
+    '"corrected" and "cut" need both, and "evidence" holds up to three such pairs.\n'
     "\n"
     "Answer with JSON only, one object for each unit, every unit once:\n"
     '{"answers":[{"id":"u001","decision":"cut","text":"the whole new sentence, empty for '
-    'other_row, stands and withdrawn","entry":"ev_0000","row":"...","why":"at most 15 '
-    'words"}]}'
+    'other_row, stands and withdrawn","evidence":[{"entry":"ev_0000","row":"..."}],"why":'
+    '"at most 15 words"}]}'
 )
+# The rows one answer may name for a statement.
+ROWS = 3
 
 # The characters of one request, its instructions included: about 62,000 tokens of a record as
 # most are, and under 100,000, above which a model may cost several times as much, of the
@@ -210,8 +233,9 @@ class Unit:
     after: str = ""
     # What the check found, for the writer; what a first reading found, for the reader.
     says: str = ""
-    # The words of it the reader found in no row.
+    # The words of it the reader found in no row, and whether it found one that says otherwise.
     missing: str = ""
+    contradicted: bool = False
     # Why its last answer could not be used, and what follows if the next one cannot either.
     void: str = ""
     warned: str = ""
@@ -393,7 +417,9 @@ class Held:
     """An answer as code holds it: what it says, or in ``void`` why it says nothing."""
 
     status: str = ""
+    # The entry of its row, and of each of its rows where it names several.
     entry: str = ""
+    entries: tuple[str, ...] = ()
     # The words not carried or the row, as copied; the sentence as the writer has it.
     words: str = ""
     text: str = ""
@@ -401,6 +427,12 @@ class Held:
     void: str = ""
     # Whether the statement may cite the entry: not a denial beside the nearest row.
     citable: bool = True
+    # The rows it named that stand, each with its entry, whatever became of the answer.
+    named: tuple[tuple[str, str], ...] = ()
+    # The new sentence speaks against the first one, and stands only where a reader does, too.
+    against: bool = False
+    # The values another row is asked for.
+    seek: tuple[str, ...] = ()
 
 
 # What the writer is told with the last request about a statement of the file it gave no
@@ -456,9 +488,21 @@ def answers_of(text: str, ids: Sequence[str], name: str) -> dict[str, dict[str, 
         if unit is None:
             continue
         first = out.setdefault(unit, one)
-        if any(first.get(key) != one.get(key) for key in (name, "text", "entry", "row", "words")):
+        if any(first.get(key) != one.get(key) for key in (name, "text", "words")) or (
+            rows_named(first) != rows_named(one)
+        ):
             unlike.add(unit)
     return {unit: one for unit, one in out.items() if unit not in unlike}
+
+
+def rows_named(answer: Mapping[str, Any]) -> list[dict[str, str]]:
+    """The rows an answer names, each with its entry: the list it gives, or its one row."""
+    given = answer.get("evidence")
+    listed = [
+        one for one in (given if isinstance(given, list) else [given]) if isinstance(one, dict)
+    ]
+    rows = [{key: str(one.get(key) or "") for key in ("entry", "row")} for one in (*listed, answer)]
+    return [one for one in rows if one["entry"].strip() or one["row"].strip()][:ROWS]
 
 
 def _letters(text: str) -> str:
@@ -509,6 +553,8 @@ class Rules:
     checks: dict[str, Callable[[str], list[Violation]]] = field(default_factory=dict)
     # The words the judge's decision is told by (``statement_nature.judged_words``).
     judged: frozenset[str] = frozenset()
+    # Where a value was found in the run's entries, "" for nowhere.
+    _found: dict[str, str] = field(default_factory=dict, repr=False)
 
     def holder(self, entry: str) -> str:
         """The entry that holds ``entry``'s answer: itself, or the first of its repeats."""
@@ -580,19 +626,38 @@ class Rules:
         if void:
             return Held(void=f"{void}, or choose another answer")
         citable = self._citable(unit.sentence, row, entry, record)
-        return Held(said, entry, words=row, why=why, citable=citable)
+        return Held(said, entry, (entry,), words=row, why=why, citable=citable)
 
     def _citable(self, sentence: str, row: str, entry: str, record: Together) -> bool:
-        return not carries_negation(sentence) or shows_an_absence(
-            sentence, row, record.platform_says(row, entry)
+        """Whether ``sentence`` may cite the entry of ``row``: what it finds beside a denial has a
+        row, and a denial alone one that shows it or speaks of the same thing."""
+        return (
+            not carries_negation(sentence)
+            or affirms(sentence)
+            or shows_an_absence(sentence, row, record.platform_says(row, entry))
+            or _speaks_of_it(sentence, row)
         )
+
+    def _rows_of(
+        self, said: str, sentence: str, answer: Mapping[str, Any], record: Together
+    ) -> tuple[list[tuple[str, str]], str]:
+        """The rows of an answer that show what it says of ``sentence``, each with its entry
+        (:meth:`_shown_by`), or why none of them does."""
+        held: list[tuple[str, str]] = []
+        void = ""
+        for one in rows_named(answer) or [{}]:
+            entry, why = self._shown_by(said, sentence, one, record)
+            if entry:
+                held.append((entry, one["row"]))
+            void = void or why
+        return held, "" if held else void
 
     def writer(self, answer: Mapping[str, Any], unit: Unit, record: Together) -> Held:
         """The writer's decision, held to the record and to the sentence it is about. A void
         one keeps its status: the writer did answer."""
         said = str(answer.get("decision") or "").strip().lower()
         text = " ".join(str(answer.get("text") or "").split())
-        row, why = str(answer.get("row") or ""), str(answer.get("why") or "")
+        why = str(answer.get("why") or "")
         if said == WITHDRAWN:
             return Held(said, why=why)
         if said == STANDS:
@@ -619,55 +684,233 @@ class Rules:
                 void="the new text begins a list, a table or a heading, or holds a mark of a page; "
                 "write a plain sentence",
             )
-        if said == CUT:
-            entry, void = self._left_of_it(unit, plain(text), answer, record)
-            void = void or self._refused(unit, text, entry)
-            return Held(said, entry, words=row, text=text, why=why, void=void)
-        stated = plain(text) if said == CORRECTED else unit.sentence
-        entry, void = self._shown_by(said, stated, answer, record)
+        stated = unit.sentence if said == OTHER_ROW else plain(text)
+        if said == CUT and (void := _cut_wrongly(unit.sentence, stated)):
+            return Held(said, void=void)
+        rows, void = self._rows_of(said, stated, answer, record)
+        if void and said == CUT:
+            void = self._without_a_row(unit, stated, answer, void)
         if void:
             return Held(said, void=f"{void}, or choose another decision")
+        cited = [entry for entry, row in rows if self._citable(stated, row, entry, record)]
+        held = Held(
+            said,
+            next(iter(cited or [entry for entry, _row in rows]), ""),
+            tuple(dict.fromkeys(cited or [entry for entry, _row in rows])),
+            words=rows[0][1] if rows else "",
+            why=why,
+            citable=bool(cited),
+            named=tuple(rows),
+        )
         if said == OTHER_ROW:
-            citable = self._citable(unit.sentence, row, entry, record)
-            return Held(said, entry, words=row, why=why, citable=citable)
-        void = self._not_shown(unit, text, entry, record) or self._refused(unit, text, entry)
-        return Held(said, entry, words=row, text=text, why=why, void=void)
+            return self._carried(held, unit, record)
+        held = replace(held, text=text, entries=held.entries if cited else ())
+        held = replace(held, entry=held.entry if cited else "")
+        return self._anew(held, unit, record)
 
-    def _left_of_it(
-        self, unit: Unit, left: str, answer: Mapping[str, Any], record: Together
-    ) -> tuple[str, str]:
-        """The entry that shows what a cut leaves of a sentence, or why the cut is void. A rest
-        that has no row by its nature may stand without one."""
-        if void := _cut_wrongly(unit.sentence, left):
-            return "", void
-        row = str(answer.get("row") or "")
-        entry, void = self._shown_by(CUT, left, answer, record)
-        if not void:
-            return (entry if self._citable(left, row, entry, record) else ""), ""
+    def _without_a_row(self, unit: Unit, left: str, answer: Mapping[str, Any], void: str) -> str:
+        """Why what a cut leaves of a sentence may not stand without a row that shows it: a rest
+        that has none by its nature may."""
         if self.by_nature(unit, left):
-            return "", ""
-        if not row.strip():
-            return "", "name the row that shows what is left of the sentence"
-        return "", f"{void}, or choose another decision"
+            return ""
+        if not any(one["row"].strip() for one in rows_named(answer)):
+            return "name the row that shows what is left of the sentence"
+        return void
 
-    def _not_shown(self, unit: Unit, text: str, entry: str, record: Together) -> str:
-        """Why ``entry`` does not carry a sentence written anew: the values new in it."""
+    def _carried(self, held: Held, unit: Unit, record: Together) -> Held:
+        """A sentence that stands as written on the rows ``held`` names: void where their entries
+        do not hold a name or a number of it, or where a check refuses its text with them. A word
+        any text may use is no name, a count may be that of a list an entry holds, and what the
+        sentence denies stands in no entry of it."""
+        lacks = self._lacks(found_in(unit.sentence), "", held.entries, record)
+        rows = _same("\n".join(row for _entry, row in held.named))
+        sizes = self._sizes_of(held.entries) if lacks else set()
+        lacks = [
+            value
+            for value in lacks
+            if not (_IN_A_ROW <= len(value) and _same(value) in rows)
+            and not (numbers_in(value) & sizes)
+        ]
+        if not any(numbers_in(value) or _NAMES_A_THING.search(value) for value in lacks):
+            refused = "" if self._cites(unit, held.entries) else self._refuses_to_cite(unit, held)
+            return replace(held, void=refused)
+        where = self._where(lacks, held.entries)
+        rows = "the row does not carry" if len(held.named) == 1 else "the rows do not carry"
+        void = (
+            f"{rows} the whole sentence: {_told(lacks)} {_stand(lacks)} not in "
+            f"{', '.join(held.entries)}{where}; name a further row beside it that shows it, or "
+            "choose another decision"
+        )
+        return replace(held, void=void, seek=tuple(lacks))
+
+    def _anew(self, held: Held, unit: Unit, record: Together) -> Held:
+        """A sentence written anew, held to its rows and to what the first one said."""
+        text, new = held.text, plain(held.text)
+        void, against = "", False
+        seek: tuple[str, ...] = ()
+        if held.status == CORRECTED:
+            void = self._not_shown(unit, text, held.named, record)
+        if not void and not unit.contradicted:
+            void, seek = self._loses(unit.sentence, held, record)
+            # A name that went may belong to the first sentence's fault, which a reader can tell.
+            against = bool(seek)
+            if not void:
+                against = denial_changed(unit.sentence, new) or (
+                    held.status == CORRECTED and _says_another_thing(unit.sentence, new)
+                )
+        refused = self._refused(unit, text, held.entries)
+        return replace(held, void=void or refused, seek=seek, against=against and not refused)
+
+    def _texts_of(self, entries: Iterable[str], record: Together) -> list[str]:
+        """What ``entries`` hold: their answers, their rows as shown, and what was called with
+        what, the tool's name by its words, too."""
+        keys = dict.fromkeys(entries)
+        out = [self.entries.texts.get(key, "") for key in keys]
+        out += [piece.text for piece in record.pieces() if piece.entry in keys]
+        for key in keys:
+            entry = self.entries.entries.get(key)
+            tool = str(getattr(entry, "tool", "") or "")
+            args = getattr(entry, "args", None) or {}
+            out += [tool, tool.replace("_", " ")]
+            out.append(json.dumps(args, ensure_ascii=False, default=str) if args else "")
+        return out
+
+    def _sizes_of(self, entries: Iterable[str]) -> set[Any]:
+        return set[Any]().union(*(list_sizes(self.entries.texts.get(key, "")) for key in entries))
+
+    def _cites(self, unit: Unit, entries: Iterable[str]) -> bool:
+        one = unit.statement
+        named = (*one.cites, *(one.of_record if one.kind == RECORD else ()))
+        return set(entries) <= {*named, *map(self.holder, named)}
+
+    def _refuses_to_cite(self, unit: Unit, held: Held) -> str:
+        """Why a check of the section's text refuses the sentence with the entries of ``held``
+        cited, "" where none does or where the entries are listed beside it."""
+        one = unit.statement
+        if one.kind == RECORD or not held.citable:
+            return ""
+        found = self._raised(one, cited_with(one.text, held.entries))
+        if not found:
+            return ""
+        return (
+            f"a check of the section's text refuses {', '.join(held.entries)} for this sentence: "
+            f"{found[0].message.rstrip('.')}; name the row of the entry that holds it, too, or "
+            "choose another decision"
+        )
+
+    def _raised(self, one: Statement, text: str) -> list[Violation]:
+        """What the checks of a section's text raise of ``text`` and not of the statement."""
+        found = self.findings(one.place, text)
+        before = {finding.code for finding in self.findings(one.place, one.text)} if found else ()
+        return [finding for finding in found if finding.code not in before]
+
+    def _lacks(self, text: str, old: str, entries: Iterable[str], record: Together) -> list[str]:
+        """The values ``text`` states that neither ``old`` nor ``entries`` hold, without those the
+        judge decided, which no entry does."""
+        found = not_held(text, old, self._texts_of(entries, record), forms=True)
+        return [value for value in found if not self._judges(value, text)]
+
+    def _judges(self, value: str, sentence: str) -> bool:
+        """Whether ``value`` is the judge's in ``sentence``: a word of its decision, or the number
+        that says how sure it is."""
+        words = re.findall(r"\w+", value.lower())
+        if value.lower() in self.judged or (words and self.judged.issuperset(words)):
+            return True
+        said = re.escape(value)
+        return bool(
+            re.search(rf"\bconfidence\s+(?:(?:is|of|at)\s+)?{said}(?!\w)", sentence)
+            or re.search(rf"(?<!\w){said}\s+(?:overall\s+)?confidence\b", sentence)
+        )
+
+    def _holding(self, value: str, but: Iterable[str] = ()) -> str:
+        """The first entry of the run that holds ``value``, "" for none."""
+        if value not in self._found:
+            at = addresses_in(value) if value[:2].lower() == "0x" else set()
+            self._found[value] = next(
+                (
+                    key
+                    for key, text in self.entries.texts.items()
+                    if self.holder(key) == key
+                    and (value_held(self.entries, key, value) or (at and at <= addresses_in(text)))
+                ),
+                "",
+            )
+        found = self._found[value]
+        return "" if found in set(but) else found
+
+    def _where(self, values: Iterable[str], but: Iterable[str] = ()) -> str:
+        """Which entries hold ``values``, as the end of a reason."""
+        held = [(value, self._holding(value, but)) for value in values]
+        said = [f"{entry} holds {quoted(value[:80])}" for value, entry in held if entry]
+        return f" ({'; '.join(said[:3])})" if said else ""
+
+    def _loses(self, old: str, held: Held, record: Together) -> tuple[str, tuple[str, ...]]:
+        """Why a sentence written anew may not leave out what it does of the ``old`` one, with the
+        names it leaves out. The judge's words need no row and stay; a name goes only where no
+        entry holds it; a number too short to be looked for only for another one a copied row
+        states, never for the rows an excerpt happens to show."""
+        names, numbers = values_gone(old, plain(held.text))
+        judged = [value for value in (*names, *numbers) if self._judges(value, old)]
+        if judged:
+            return (
+                f"the new text leaves out {_told(judged)}, which the judge decided and which "
+                f"{'needs' if len(judged) == 1 else 'need'} no row; keep {_it(judged)}"
+            ), ()
+        # The two numbers of one thing: the new one stands in a copied row, and both are named.
+        told = numbers_in(f"{held.why} {plain(held.text)}")
+        rows = set[Any]().union(*(numbers_in(row) for _entry, row in held.named))
+        another = (numbers_in(plain(held.text)) - numbers_in(old)) & rows
+        kept = [value for value in numbers if not (another and numbers_in(value) <= told)]
+        looked_for = [value for value in kept if _LONG_NUMBER.match(value)]
+        short = [value for value in kept if value not in looked_for]
+        held_by = {
+            value: entry for value in (*names, *looked_for) if (entry := self._holding(value))
+        }
+        if held_by:
+            lost = list(held_by)
+            entries = ", ".join(dict.fromkeys(held_by.values()))
+            return (
+                f"the new text leaves out {_told(lost)}, which {entries} "
+                f"{'holds' if len(set(held_by.values())) == 1 else 'hold'}; keep {_it(lost)}, and "
+                "name that row beside the other"
+            ), tuple(lost)
+        if short:
+            parts = [entry for entry, _row in held.named if record.in_part(entry)]
+            shown = (
+                f"; {', '.join(dict.fromkeys(parts))} is shown in part, so the rows you see are no "
+                "count of it"
+                if parts
+                else ""
+            )
+            return (
+                f"the new text leaves out the number {_told(short)}, and no copied row states "
+                f"another one{shown}; keep it, or copy a row that states the other and name both "
+                'in "why"'
+            ), ()
+        return "", ()
+
+    def _not_shown(
+        self, unit: Unit, text: str, rows: Sequence[tuple[str, str]], record: Together
+    ) -> str:
+        """Why the entries of ``rows`` do not carry a sentence written anew: the values new in
+        it."""
         if not text or _words(plain(text)) == _words(unit.sentence):
             return "a corrected sentence differs from the first"
         if len(text) > len(unit.sentence) + _LONGER:
             return "a corrected sentence is one sentence, and no longer than it needs to be"
-        shown = (piece.text for piece in record.pieces() if piece.entry == entry)
-        new = not_held(plain(text), unit.sentence, [self.entries.texts.get(entry, ""), *shown])
+        entries = list(dict.fromkeys(entry for entry, _row in rows))
+        new = self._lacks(plain(text), unit.sentence, entries, record)
         if not new:
             return ""
-        named = ", ".join(quoted(value[:80]) for value in new[:3])
-        return f"the new text states {named}, which {entry} does not show"
+        shows = "does not show" if len(entries) == 1 else "do not show"
+        said = f"the new text states {_told(new)}, which {', '.join(entries)} {shows}"
+        return f"{said}{self._where(new, entries)}"
 
-    def _refused(self, unit: Unit, text: str, entry: str) -> str:
+    def _refused(self, unit: Unit, text: str, entries: Sequence[str]) -> str:
         """The first finding the checks of a section's text raise of a new one that the old one
         does not raise, "" for none."""
         one = unit.statement
-        written = written_anew(one, text, entry)
+        written = written_anew(one, text, entries)
         if _words(plain(written)) == _words(plain(one.text)):
             return "the new sentence is the first one"
         unknown = [
@@ -679,9 +922,7 @@ class Rules:
             return f"the new text cites {', '.join(unknown[:3])}, which this run did not issue"
         if one.text.lstrip().startswith("|") and written.count("|") != one.text.count("|"):
             return "the sentence is a table row: keep its cells"
-        found = self.findings(one.place, written)
-        before = {finding.code for finding in self.findings(one.place, one.text)} if found else ()
-        found = [finding for finding in found if finding.code not in before]
+        found = self._raised(one, written)
         return f"a check of the section's text refuses it: {found[0].message}" if found else ""
 
     def _issued(self, entry: str) -> bool:
@@ -692,6 +933,47 @@ class Rules:
         found = _asked_of_a_rewrite(text, self.citable, self.items, self.entries)
         check = self.checks.get(place)
         return [*found, *(check(text) if check is not None else ())]
+
+
+# A number long enough to be looked for: almost any text holds one of one or two digits.
+_LONG_NUMBER = re.compile(r"(?:0x)?[0-9a-f]{3}|\d[\d,.]*\d[\d,.]*\d", re.IGNORECASE)
+
+
+# What only one thing is called, or a number: no word by itself, capital or not, and no short
+# name in capitals alone ("API").
+_NAMES_A_THING = re.compile(r"^(?!(?:[A-Z]?[a-z]+|[A-Z]{2,4}s?)$)(?=.*[^\W_])", re.DOTALL)
+# A value this long may stand in a copied row joined to what is written beside it.
+_IN_A_ROW = 6
+# The share of a denial's words a row holds that speaks of what it denies.
+_OF_IT = 0.5
+
+
+def _speaks_of_it(sentence: str, row: str) -> bool:
+    """Whether ``row`` holds at least half of the words a denial is about."""
+    words = content_words(sentence)
+    return 0 < _OF_IT * len(words) <= said_of(row.replace("_", " ")).count(words)
+
+
+def _told(values: Sequence[str]) -> str:
+    return ", ".join(quoted(value[:80]) for value in values[:3])
+
+
+def _it(values: Sequence[str]) -> str:
+    return "it" if len(values) == 1 else "them"
+
+
+def _stand(values: Sequence[str]) -> str:
+    return "is" if len(values) == 1 else "are"
+
+
+# The share of the first sentence's words one written anew keeps at least to be about the same.
+_SAME_THING = 0.5
+
+
+def _says_another_thing(old: str, new: str) -> bool:
+    """Whether ``new`` keeps fewer than half of the words ``old`` is about."""
+    said = content_words(old)
+    return len(said & content_words(new)) < _SAME_THING * len(said)
 
 
 def _stand_in(words: str, sentence: str) -> bool:
@@ -736,9 +1018,14 @@ def _still_says(words: str, old: str, new: str) -> bool:
     return not all(word in held for word in left.split())
 
 
+def is_gone(words: str, old: str, new: str) -> bool:
+    """Whether ``new``, written for ``old``, says none of ``words``, which stand in ``old``."""
+    return _stand_in(words, old) and not _still_says(words, old, new)
+
+
 def _cut_wrongly(old: str, new: str) -> str:
     """Why ``new`` is not ``old`` with words taken out, "" where it is: its words are those of the
-    first in their order, each whole between its spaces, and a denial is still one."""
+    first in their order, each whole between its spaces."""
     was, now = (
         [word for said in text.lower().split() if (word := said.strip(_MARKS))]
         for text in (old, new)
@@ -746,8 +1033,6 @@ def _cut_wrongly(old: str, new: str) -> str:
     left = iter(was)
     if not now or now == was or not all(word in left for word in now):
         return "a cut takes words out and changes none; to say it differently, correct the sentence"
-    if carries_negation(old) and not carries_negation(new):
-        return "the cut takes out what the sentence denies; keep that, or correct the sentence"
     return ""
 
 
@@ -804,14 +1089,14 @@ def _only_cites(inside: str) -> bool:
     return not re.sub(r"[\s,;]+", "", ENTRY_ID_RE.sub("", inside))
 
 
-def written_anew(statement: Statement, text: str, entry: str = "") -> str:
+def written_anew(statement: Statement, text: str, entries: Iterable[str] = ()) -> str:
     """What stands at the statement's place with ``text`` for it: without the label the question
-    showed before it, citing what the statement cited and, where its sentences cite, ``entry``."""
+    showed before it, citing what the statement cited and, where its sentences cite, ``entries``."""
     said = plain(text)
     label = f"{plain(statement.subject)}:" if statement.subject else ""
     if label and said.lower().startswith(label.lower()):
         said = said[len(label) :].strip()
     cites = list(statement.cites)
-    if entry and entry not in cites and (cites or statement.kind != RECORD):
-        cites.append(entry)
+    if cites or statement.kind != RECORD:
+        cites += [entry for entry in entries if entry not in cites]
     return cited_with(said, cites) if said else ""
