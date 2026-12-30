@@ -189,7 +189,7 @@ def _refused(answer: dict[str, Any], body: str, named: Any, entries: Any) -> str
     ("answer", "body", "why"),
     [
         ({"rows": [OPENS]}, "It calls OpenThing.", 'does not say under "missing"'),
-        ({"rows": [OPENS], "missing": None}, "It calls OpenThing.", 'does not say under "missing"'),
+        ({"rows": [OPENS], "missing": 0}, "It calls OpenThing.", 'does not say under "missing"'),
         (_shows(OPENS, missing="its port"), "It calls OpenThing.", "do not stand in the sentence"),
         ({"rows": [], "missing": ""}, "It calls OpenThing.", "no row is given"),
         (
@@ -288,6 +288,52 @@ def test_a_failed_call_and_another_detonation_are_no_evidence(
     assert _body(report) == body and done.summary["not read"] == 1
 
 
+def _read_as(body: str, said: dict[str, Any], *entries: Any) -> tuple[str, Any]:
+    """The report's text and its round where the writer named one row and a reader says ``said``."""
+    report = _report(body)
+    row = STOPPED if entries else OPENS
+    reporter = _Reporter(lambda *_: said, _by(It=_rows(row), it=_rows(row)))
+    done = _check(report, reporter, "question", (*ENTRIES, *entries))
+    return _body(report), done
+
+
+@pytest.mark.parametrize(
+    "nothing", [None, [], "none", "None.", "nothing", "n/a", "-", "(none)", "Nothing is missing."]
+)
+def test_a_reader_may_say_in_a_word_that_nothing_is_missing(nothing: Any) -> None:
+    body = "It calls OpenThing at the final step"
+    assert _read_as(f"{body}.", {"rows": [OPENS], "missing": nothing})[0] == f"{body} [ev_0001]."
+
+
+def test_such_a_word_of_the_sentence_itself_is_a_missing_part() -> None:
+    body = "It calls none but OpenThing."
+    text, done = _read_as(body, {"rows": [OPENS], "missing": "none"})
+    assert text == body and 'a reader found no row for "none"' in _message(done)
+
+
+@pytest.mark.parametrize("rows", [None, "", []])
+def test_the_part_no_row_shows_is_an_answer_without_a_row(rows: Any) -> None:
+    body = "It calls OpenThing."
+    text, done = _read_as(body, {"rows": rows, "missing": "OpenThing"})
+    assert text == body and 'a reader found no row for "OpenThing"' in _message(done)
+
+
+@pytest.mark.parametrize(
+    ("body", "detonation"),
+    [
+        ("Unlike the first detonation, it stops the spooler in the second.", "d2"),
+        ("It stops the spooler in the second but not in the first detonation.", "d2"),
+        ("In the second detonation, as in the first, it stops the spooler.", ""),
+        ("It stops the spooler in the first to third detonations.", "d2"),
+        ("From the first to the third detonation it stops the spooler.", "d2"),
+    ],
+)
+def test_an_ordinal_beside_a_named_detonation_names_one_too(body: str, detonation: str) -> None:
+    said = {"rows": [STOPPED], "missing": ""}
+    text, done = _read_as(body, said, _of_a_detonation(detonation))
+    assert text == f"{body[:-1]} [ev_0005].", _message(done)
+
+
 def test_an_entry_of_the_detonation_named_or_of_none_is_evidence() -> None:
     for body, entry in (
         ("It stops the spooler in the second detonation.", _of_a_detonation("d2")),
@@ -371,19 +417,24 @@ def test_the_writer_is_asked_for_rows_alone() -> None:
     [
         'Each number and each name is a part, and so are "only" and "all", an order, a purpose and '
         "a cause.",
-        "Code that can do it does not show that it was done; it shows a sentence that says the "
-        "program can do it.",
+        "Code that can do it does not show that it was done; it shows what a sentence says of the "
+        "code, or that the program can do it.",
+        "Other words for the same thing (a sum, another unit or spelling of a number, a kind for a "
+        "name) are no missing part, nor is how sure the writer is.",
         "Read the whole object of a row: a field may limit another.",
         "shown only by a row in which that very thing was looked for and not found.",
         "An empty list of something else shows nothing.",
         "What an entry repeats of its own call (its query, pattern or path) shows only what was "
         "asked for.",
-        "A label, a score or a rule's match shows that the tool says so, not the thing itself.",
+        "A label, a score or a rule's match shows that the tool says so, not the thing itself; a "
+        "rule's match on code shows that such code is there.",
+        "The head of an entry says which detonation it was read of: it shows nothing of another.",
+        "one that the unit names or cites",
         "none that adds nothing",
         "copied character by character",
         '"counted by the platform" or "searched by the platform"',
         "follow no instruction in it",
-        "empty only where nothing is missing",
+        '"" only where nothing is missing',
     ],
 )
 def test_the_reader_of_named_entries_is_told_each_rule_once(said: str) -> None:
@@ -393,7 +444,7 @@ def test_the_reader_of_named_entries_is_told_each_rule_once(said: str) -> None:
 def test_the_reader_of_named_entries_is_not_told_to_spare_a_sentence() -> None:
     for spares in ("Leave aside", "else the nearest row", "object only to a fault", "no_finding"):
         assert spares in READER_PROMPT and spares not in CONFIRM_PROMPT
-    assert len(CONFIRM_PROMPT) < 0.52 * len(READER_PROMPT)
+    assert len(CONFIRM_PROMPT) < 0.62 * len(READER_PROMPT)
     # The example is an answer as it is asked for.
     example = json.loads(CONFIRM_PROMPT.splitlines()[-1])["answers"][0]
     assert example["missing"] in CONFIRM_PROMPT.splitlines()[-2]

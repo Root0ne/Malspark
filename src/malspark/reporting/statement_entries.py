@@ -225,17 +225,27 @@ class Grounds:
         """The detonations of the run ``text`` names, the job's own as ``""``."""
         low = text.lower()
         named = {word for word in re.findall(r"\bd\d{1,3}\b", low) if word in self._later}
-        for match in _NTH_DETONATION.finditer(low):
-            for word in _NTH_WORD.findall(match.group(1) or _NTH[0]):
-                nth = _NTH.index(word) + 1
-                named.add(f"d{nth}" if nth > 1 else "")
+        if _NTH_DETONATION.search(low):
+            if _THE_JOB_S_OWN.search(low):
+                named.add("")
+            for match in _BARE_NTH.finditer(low):
+                nth = _NTH.index(match.group(1))
+                last = _NTH.index(match.group(2)) if match.group(2) else nth
+                named.update(f"d{n + 1}" if n else "" for n in range(nth, last + 1))
         return named
 
 
 _NTH = ("first", "second", "third", "fourth", "fifth")
-_NTH_WORD = re.compile(rf"\b(?:{'|'.join(_NTH)})\b")
 # "The first and the second detonation" names two, and no more than there are words for.
 _NTH_DETONATION = re.compile(
     rf"\b(?:((?:{'|'.join(_NTH)})(?:(?:\s*,|\s+(?:and|or|nor|to))(?:\s+(?:and|or|in))?"
     rf"(?:\s+the)?\s+(?:{'|'.join(_NTH)})){{0,{len(_NTH) - 1}}}+)|job's\s+own)\s+detonations?\b"
+)
+_THE_JOB_S_OWN = re.compile(r"\bjob's\s+own\s+detonation\b")
+# Beside one of those, an ordinal without a noun of its own names one too: "unlike the first
+# detonation, in the second it stops the spooler", "from the first to the third detonation".
+_BARE_NTH = re.compile(
+    rf"\b({'|'.join(_NTH)})\b(?:\s+(?:to|through)\s+(?:the\s+)?({'|'.join(_NTH)})\b)?"
+    r"(?=\s+detonations?\b|\s*(?:[,.;:)]|$)"
+    r"|\s+(?:and|or|but|nor|to|through|as|than|it|they)\b)"
 )

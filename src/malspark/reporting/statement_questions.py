@@ -186,7 +186,9 @@ CONFIRM_PROMPT = (
     '- Each number and each name is a part, and so are "only" and "all", an order, a purpose and '
     "a cause.\n"
     "- An act told as done is a part. Code that can do it does not show that it was done; it "
-    "shows a sentence that says the program can do it.\n"
+    "shows what a sentence says of the code, or that the program can do it.\n"
+    "- Other words for the same thing (a sum, another unit or spelling of a number, a kind for a "
+    "name) are no missing part, nor is how sure the writer is.\n"
     '- The sentence before only tells what "it" or "these" means.\n'
     "\n"
     "WHAT SHOWS A PART\n"
@@ -195,12 +197,14 @@ CONFIRM_PROMPT = (
     "looked for and not found. An empty list of something else shows nothing.\n"
     "- What an entry repeats of its own call (its query, pattern or path) shows only what was "
     "asked for.\n"
-    "- A label, a score or a rule's match shows that the tool says so, not the thing itself.\n"
+    "- A label, a score or a rule's match shows that the tool says so, not the thing itself; a "
+    "rule's match on code shows that such code is there.\n"
+    "- The head of an entry says which detonation it was read of: it shows nothing of another.\n"
     "\n"
     'THE ANSWER. "rows": each row that shows a part, and none that adds nothing, copied character '
-    'by character, at most 200 characters, with the id of its entry. "missing": what these rows '
-    'do not show, copied from the sentence, "..." between two parts; empty only where nothing is '
-    "missing.\n"
+    "by character, at most 200 characters, with the id of its entry, one that the unit names or "
+    'cites. "missing": what these rows do not show, copied from the sentence, "..." between two '
+    'parts; "" only where nothing is missing.\n'
     "\n"
     "Answer with JSON only, one object for each unit, every unit once. For "
     '"The installer copies three files to stop the printer service." and a record that shows no '
@@ -482,8 +486,8 @@ def answers_of(text: str, ids: Sequence[str], name: str) -> dict[str, dict[str, 
     number ("u07" is "u007"), and one answer to one statement is that statement's. Two answers
     to one that differ are none."""
     given = [one for one in _objects(text) if isinstance(one, dict)]
-    # An empty list is an answer: no row.
-    got = [one for one in given if one.get(name) not in (None, "")]
+    # An empty list is an answer: no row. So is the part no row shows, by itself.
+    got = [one for one in given if any(one.get(key) not in (None, "") for key in (name, "missing"))]
     known = {_number(one): one for one in ids}
     out: dict[str, dict[str, Any]] = {}
     unlike: set[str] = set()
@@ -684,13 +688,18 @@ class Rules:
     def confirmed(self, answer: Mapping[str, Any], unit: Unit, _record: Together) -> Held:
         """The answer of a reader of the entries named for a statement: the rows that show all of
         it, each held to what was shown for this one, or the part it found no row for."""
-        sentence, missing = unit.sentence, answer.get("missing")
+        sentence, missing = unit.sentence, answer.get("missing", 0)
+        if missing is None or missing == [] or _says_nothing(missing, sentence):
+            missing = ""
         if not isinstance(missing, str):
             return Held(void='the answer does not say under "missing" what the rows do not show')
         if missing.strip():
             if any(_stand_in(missing, said, 1) for said in (sentence, _shown(sentence))):
                 return Held(NOT_IN_ENTRY, words=missing)
-            return Held(void='the words under "missing" do not stand in the sentence')
+            return Held(
+                void='the words under "missing" do not stand in the sentence; copy them from it, '
+                'or leave "missing" empty where the rows show all of it'
+            )
         own = Together()
         own.add(unit.reading)
         shown = {piece.entry for piece in own.pieces()}
@@ -698,12 +707,15 @@ class Rules:
         for one in rows_named(answer):
             entry, void = self._shown_by(HOLDS, sentence, one, own)
             if not void and entry not in shown:
-                void = f"{entry} was not named for this sentence"
+                void = f"{entry} was not named for this sentence; copy a row of one that was"
             if void := void or self._grounds.no_evidence(entry, sentence):
                 return Held(void=f"{void}, or say what is missing without it")
             rows.append((entry, one["row"]))
         if not rows:
-            return Held(void='no row is given, and nothing under "missing"')
+            return Held(
+                void='no row is given, and nothing under "missing"; copy the rows that show the '
+                'sentence, or the whole sentence under "missing"'
+            )
         kept = [one for one in rows if self._citable(sentence, one[1], one[0], own)]
         if not kept:
             return Held(HOLDS, rows[0][0], citable=False)
@@ -973,6 +985,20 @@ def _stand_in(words: str, sentence: str, least: int = 3) -> bool:
         return False
     said = _letters(sentence)
     return all(_letters(part) in said for part in re.split(r"\.\.\.|…", words))
+
+
+def _says_nothing(words: Any, sentence: str) -> bool:
+    """Whether a word given as the missing part says that nothing is: "none" is what many write
+    where an empty text was asked for. Not where the sentence itself has the word."""
+    if not isinstance(words, str) or not _NOTHING_RE.fullmatch(words):
+        return False
+    word = words.strip(" .()\"'").lower()
+    return not re.search(rf"(?<!\w){re.escape(word)}(?!\w)", sentence.lower()) if word else True
+
+
+_NOTHING_RE = re.compile(
+    r"\W{0,3}(?:none|nothing|null|nil|n/?a|(?:nothing|none) (?:is )?missing)?\W{0,3}", re.IGNORECASE
+)
 
 
 def _marks_a_block(new: str, old: str) -> bool:
