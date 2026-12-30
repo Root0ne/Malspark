@@ -1588,12 +1588,12 @@ ANNOTATIONS: dict[str, Annotation] = {
         "description": (
             "Looks for the evidence entry behind each statement of the report that names none, "
             "once the composer has written the sections. off: no check. question: the report "
-            "model is asked which entry shows the statement, and the entry is written behind it "
-            "where a second reading finds that it shows all the statement says. reading: the "
-            "report model first reads every statement against its entries, and is asked about "
-            "those it finds no row for. No statement is changed or left out: one without "
-            "evidence stands and is listed in the evidence bundle with the reason. Both add "
-            "report calls to the cost of a run, reading the most. "
+            "model is asked which entry shows the statement, and an entry is written behind it "
+            "where a second reading gives a row of it and finds no part of the statement "
+            "missing. reading: the report model first reads every statement against its entries, "
+            "and is asked about those it finds no row for. No statement is changed or left out: "
+            "one without evidence stands and is listed in the evidence bundle with the reason. "
+            "Both add report calls to the cost of a run, reading the most. "
             "Under a spend ceiling the calls are made one after another and have no time limit "
             "of their own: reading can take hours on a long report unless a job timeout is set."
         ),

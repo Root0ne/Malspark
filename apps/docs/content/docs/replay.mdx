@@ -232,16 +232,20 @@ STATEMENT_ROUND_API_KEY=... python scripts/replay/statement_round.py <run dir> \
 runs the report stage's statement check (`reporting.statement_round`) over a
 stored report and its ledger, whatever `core.reporting.statement_check` was in
 the run. The first form sends nothing: it builds the requests and prints how many
-there are, their tokens and their price. `--mode question` does the same for the
-smaller mode. `--scripted` answers in the model's place, `hold` finding every
+there are, their tokens and their price. The mode is `question`; `--mode reading`
+does the same for the one that reads every statement first. `--scripted` answers in the model's place, `hold` finding every
 statement carried and `out` none, and shows with `--out` what the report and the
 evidence bundle read like then.
 
 `--go` sends the requests to a provider and costs money. It needs a price limit,
-an output directory and the key in `STATEMENT_ROUND_API_KEY`. Per run the
+an output directory and the key in `STATEMENT_ROUND_API_KEY`. Each request is held
+at the most it can cost with 40,000 tokens of output and is sent with that limit. Per run the
 directory gets every request with its raw answer, usage and the money spent by then,
 every statement that got an entry or stays without one, with the reason, and the
-report and the evidence bundle before and after. The stored run is only read.
+report and the evidence bundle before and after. A run that stopped goes on with the
+same command and the same directory: a request answered before, by the same model and
+with the same text, is not sent again, and the price limit counts what this start
+spends. The stored run is only read.
 
 ## The grounds of a stored verdict
 

@@ -107,10 +107,15 @@ type Script = Callable[[str, str], dict[str, Any] | None]
 
 
 class _Reporter:
-    """The report model, scripted: ``read`` and ``write`` answer a sentence given as shown."""
+    """The report model, scripted: ``read`` and ``write`` answer a sentence given as shown, and
+    ``read`` the reader of the entries named, too, in the form that is asked for there."""
 
     def __init__(self, read: Script | None = None, write: Script | None = None) -> None:
-        self.scripts = {"statement reading": read, "statement question": write}
+        self.scripts = {
+            "statement reading": read,
+            "statement question": write,
+            "statement confirmation": read,
+        }
         self.degradations: list[str] = []
         self.ledger_reads = "the read of the ledger"
         self.asked: list[tuple[str, str]] = []
@@ -127,6 +132,8 @@ class _Reporter:
         assert script is not None, f"{call} was not to be asked"
         for unit, sentence in _UNIT.findall(text):
             if (said := script(sentence, text)) is not None:
+                if call == "statement confirmation" and "answer" in said:
+                    said = _shows(said, missing=said.get("words", sentence))
                 out.append({"id": unit, "why": "because", **said})
         return AIMessage(content=self.spoil(call, json.dumps({"answers": out})))
 
@@ -144,6 +151,14 @@ def _by(**answers: dict[str, Any] | list[dict[str, Any] | None]) -> Script:
         return {"answer": "no_finding", "rows": []}
 
     return _say
+
+
+def _shows(*rows: dict[str, str], missing: str = "") -> dict[str, Any]:
+    """The answer of a reader of the entries named: the rows that show the sentence and what is
+    missing, which is nothing of one that holds."""
+    given = [{key: one[key] for key in ("entry", "row")} for one in rows if one.get("row")]
+    holds = any(one.get("answer") == "holds" for one in rows)
+    return {"rows": given, "missing": "" if holds else missing}
 
 
 def _rows(*rows: dict[str, str]) -> dict[str, Any]:
@@ -235,7 +250,7 @@ def test_the_reader_is_offered_no_tool_and_the_writer_is() -> None:
     assert reporter.offered == [
         ("statement reading", None),
         ("statement question", "the read of the ledger"),
-        ("statement reading", None),
+        ("statement confirmation", None),
     ]
 
 
@@ -381,18 +396,19 @@ def test_an_entry_is_named_where_its_writer_gives_a_row_and_a_reader_finds_it_sh
     (row,) = done.tally.unresolved
     assert "now cites ev_0001, as named by its writer and a reader" in row["message"]
     assert (row["answered"], row["stood"]) == ("true", "It calls OpenThing.")
-    second = reporter.calls("statement reading")[1]
+    (second,) = reporter.calls("statement confirmation")
     # The reader is shown the entry named and no other.
-    assert "Named for it: ev_0001. Judge by the whole object of a row" in second
+    assert "\nNamed for it: ev_0001." in second
     assert "ENTRY ev_0001" in second and "ENTRY ev_0002" not in second
 
 
 @pytest.mark.parametrize(
     ("look", "why"),
     [
-        (MISSING, "a reader of it: no row was found for 'OpenThing' ('because')"),
-        ({"answer": "otherwise", **OPENS}, "a reader of it: ev_0001 says otherwise ('because')"),
-        ({"answer": "no_finding"}, "a reader of it: the sentence states no fact of the file"),
+        (MISSING, 'a reader found no row for "OpenThing"'),
+        # A part is missing beside a row that shows the rest.
+        ({"rows": [OPENS], "missing": "It calls"}, 'a reader found no row for "It calls"'),
+        ({"rows": [], "missing": "It ... Thing."}, 'a reader found no row for "It ... Thing."'),
     ],
 )
 def test_an_entry_a_reader_does_not_find_to_show_the_sentence_is_not_written(
@@ -644,7 +660,10 @@ def test_without_a_reading_only_what_names_no_entry_is_asked_about() -> None:
     report = _report("It calls OpenThing. It listens [ev_0002].", configuration=[row])
     reporter = _Reporter(_by(OpenThing=HOLDS), _by(OpenThing=_rows(OPENS)))
     done = _check(report, reporter, mode="question")
-    assert [call for call, _text in reporter.asked] == ["statement question", "statement reading"]
+    assert [call for call, _text in reporter.asked] == [
+        "statement question",
+        "statement confirmation",
+    ]
     assert _UNIT.findall(reporter.asked[0][1]) == [("u001", '"It calls OpenThing."')]
     assert "THE CHECK SAYS" not in reporter.asked[0][1]
     assert _body(report) == "It calls OpenThing [ev_0001]. It listens [ev_0002]."
@@ -745,7 +764,7 @@ def test_the_sections_requests_run_together_and_each_section_is_asked_apart() ->
     # The two sections' questions run together; the reader reads both sentences in one request.
     assert [call for call, _text in reporter.asked] == [
         *["statement question"] * 2,
-        "statement reading",
+        "statement confirmation",
     ]
     assert running[1] == 2
 
@@ -1243,7 +1262,7 @@ def test_a_denial_cites_a_row_that_shows_it_and_not_the_nearest_one() -> None:
     done = _check(report, nearest, "question")
     assert _body(report) == said and _codes(done) == ["statement.without_evidence"]
     assert (
-        "it denies something, and the row its writer and a reader gave of ev_0002 does not show it"
+        "it denies something, and the row a reader gave of ev_0002 does not show it"
         in done.tally.unresolved[0]["message"]
     )
 

@@ -11,8 +11,9 @@ as ``reporting.statement_check`` says:
 
 The writer is asked for the row that shows the sentence, or for none, a section's together, and
 once more where the row it gave could not be used. Then a reader is shown the sentence with the
-entries of those rows alone, and says whether they show all of it. Only then is the entry written
-behind the sentence, as its section's writers cite.
+entries of those rows alone, and gives the rows that show it together and the part they do not
+show. Only where nothing is missing are the entries of its rows written behind the sentence, as
+its section's writers cite; one named of which it gave no row is not.
 
 No statement is changed, and none is left out: one for which no entry holds stands as its writer
 wrote it and is recorded as one without evidence, with the reason. One that got no usable answer
@@ -23,7 +24,7 @@ Never asked about, only recorded: the family, the category and a text in which n
 written; and, unless the reader found a row that says otherwise, the limitations, advice, and what
 speaks of the judge's decision or of how far the analysis went (``statement_nature``).
 
-The texts of the two questions and the rules that hold their answers are ``statement_questions``.
+The texts of the questions and the rules that hold their answers are ``statement_questions``.
 Every entry named, and every statement that stays without one, is a row of the run's validation
 record, which the bundle lists.
 """
@@ -54,7 +55,7 @@ from malspark.reporting.statement_nature import (
     only_names_its_topic,
 )
 from malspark.reporting.statement_questions import Held, Request, Rules, Unit
-from malspark.reporting.statement_reading import Reader, Reading, whole_object
+from malspark.reporting.statement_reading import Reader, Reading
 from malspark.reporting.statements import (
     ADVICE,
     RECORD,
@@ -78,9 +79,11 @@ type Mode = Literal["question", "reading"]
 
 # Who the run's record names for the round's rows.
 STATEMENTS_PRODUCER = "statements"
-# What the token ledger names its two calls: a statement read, and its writer asked.
+# What the token ledger names its calls: a statement read, its writer asked, and the entries its
+# writer named read.
 READING_CALL = "statement reading"
 QUESTION_CALL = "statement question"
+CONFIRM_CALL = "statement confirmation"
 
 # A statement has an entry named for it that it did not name.
 ENTRY_NAMED_CODE = "statement.entry_named"
@@ -352,7 +355,8 @@ class _Round:
         await self._confirm([one for one in found if one.wrote and one.wrote.entries])
 
     async def _confirm(self, found: Sequence[_Found]) -> None:
-        """Have a reader say of each statement whether the entries its writer named show it."""
+        """Have a reader give of each statement the rows that show it, of the entries its writer
+        named, and what they do not show."""
         found = [
             one
             for one in found
@@ -366,7 +370,7 @@ class _Round:
             units = [
                 await asyncio.to_thread(self._with_its_rows, self.reader, one) for one in found
             ]
-            said = await self._ask(quiet, units, READING_CALL)
+            said = await self._ask(quiet, units, CONFIRM_CALL)
         except Exception as exc:  # noqa: BLE001 — without it the statements stand as written
             logger.warning("statement check: the second reading failed (%s).", _fault(exc))
             self.faults[f"the reading failed: {type(exc).__name__}"] = None
@@ -388,18 +392,14 @@ class _Round:
         for entry, row in wrote.named:
             if entry in shown_whole:
                 continue
-            held = self.rules.entries.entries.get(self.rules.holder(entry))
-            whole = whole_object(row, str(getattr(held, "output", "") or ""))
+            whole = self.rules.object_of(entry, row)
             self.added -= 1
             if (named := reader.run.named_row(entry, whole or row, self.added)) is not None:
                 more.append(named)
         return replace(
             unit,
             reading=replace(unit.reading, rows=replace(rows, found=tuple(more))),
-            says=(
-                f"Named for it: {', '.join(entries)}. Judge by the whole object of a row: a field "
-                "may limit another."
-            ),
+            says=f"Named for it: {', '.join(entries)}.",
             void="",
             after="",
         )
@@ -417,6 +417,7 @@ class _Round:
         prompt, name, check = {
             READING_CALL: (asked.READER_PROMPT, "answer", self.rules.reader),
             QUESTION_CALL: (asked.WRITER_PROMPT, "rows", self.rules.writer),
+            CONFIRM_CALL: (asked.CONFIRM_PROMPT, "rows", self.rules.confirmed),
         }[call]
         out = {unit.id: asked.NOT_READ for unit in units}
         todo = list(units)
@@ -629,21 +630,24 @@ class _Round:
         if wrote.void:
             why = safe_finding_value(wrote.void, whole=True)
             return _without(one, f"{said}; its writer named no row that stands: {why}")
-        entries = ", ".join(safe_finding_value(entry) for entry in wrote.entries)
-        look = found.look
+        named = dict(wrote.named)
+        entries = ", ".join(safe_finding_value(entry) for entry in named)
+        look, by = found.look, "its writer and a reader"
         if look is None or look.void:
-            end = f"stands: its writer named {entries}, and no reader answered whether that shows "
-            return _row(NOT_SETTLED_CODE, one, f"{end}the sentence"), "not read again"
+            why = "no reader answered whether that shows the sentence"
+            if look is not None and look.void != asked.NOT_READ.void:
+                void = safe_finding_value(look.void, whole=True)
+                why = f"the answer of a reader of it could not be used: {void}"
+            end = f"stands: its writer named {entries}, and {why}"
+            return _row(NOT_SETTLED_CODE, one, end), "not read again"
         if look.status != asked.HOLDS:
-            said = _said_by_the_check(look)
-            return _without(one, f"its writer named {entries}; a reader of it: {said}")
-        if look.entry not in dict(wrote.named) and not self._names(one, look.entry):
-            # A row of an entry shown for another statement: nobody held this one to it.
-            because = f"its writer named {entries}; a reader gave no row of it"
+            part = asked.quoted(safe_finding_value(look.words))
+            because = f"its writer named {entries}; a reader found no row for {part}"
             return _without(one, because)
-        # Every row that shows a part of it is cited.
-        shown = wrote.entries if wrote.citable else look.entries
-        return self._borne_out(one, look, shown, "its writer and a reader", write)
+        if not named.keys() & set(look.entries):
+            # Rows of the entries it cites itself, or none that shows its denial.
+            by = "a reader"
+        return self._borne_out(one, look, look.entries, by, write)
 
     def _borne_out(
         self, one: Statement, held: Held, entries: Sequence[str], by: str, write: _Writing

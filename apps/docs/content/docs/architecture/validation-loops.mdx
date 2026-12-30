@@ -550,7 +550,7 @@ Two producers use it:
   block with a claim it did not add (`added_by_retry_in_round` is compared). The
   ATT&CK table, the matrix and `ttp_mappings` keep one row per technique.
 
-  The statement check (`reporting.statement_round`, its two questions and the
+  The statement check (`reporting.statement_round`, its questions and the
   rules that hold their answers in `reporting.statement_questions`) runs before
   the section agreement round where `core.reporting.statement_check` is
   `question` or `reading`; it ships `off`. It names the entry a statement rests on. It
@@ -568,19 +568,25 @@ Two producers use it:
   it together, or none. A sentence that denies something or leaves it open is answered with the
   row that shows it was looked for, an empty list or a total, or with none. A reader is then shown the
   sentence with the entries named for it and those it cites, each named row in the whole of its
-  object, and says whether they show all of it. Only where it finds that they do is the entry
-  written behind the sentence (`statement.entry_named`).
+  object. It gives the rows that show the sentence together, and the part of the sentence they do
+  not show: a number, a name, "only", an order, a purpose, a cause, or an act the row shows
+  as possible and not as done. Only where no part is missing are the entries of its rows written
+  behind the sentence (`statement.entry_named`). An entry the writer named and the reader gave no
+  row of is not written.
 
-  A row counts only where it stands word for word in the entry. A line the platform counted or
+  A row counts only where it stands word for word in the entry. An entry whose call failed
+  is no evidence, for a denial neither, and an entry of a detonation is none for a sentence that names
+  another one. A line the platform counted or
   searched shows a number, or that something was not found, and never that the entry holds a name.
-  A name or a number of the sentence that the entries named do not hold, in their answers, their
-  tool or its arguments, is told with the entry that holds it, and a further row is asked for. An
+  A name or a number of the sentence that the entries the writer named do not hold, in their
+  answers, their tool or its arguments, is told with the entry that holds it, and a further row is
+  asked for. The reader's rows have to hold it themselves, each in the whole of its object, or in
+  the calls they answer. An
   address is one value in each of its spellings, and a value written with its middle left out
   ("1234abcd...89abcdef") one that begins and ends so. A number goes with the
   word after it: "30 seconds" is not "30 minutes". A small count is borne out by a copied row,
   by the list that row stands in or by a list called as the things counted, not by a number
-  anywhere in the entry. An entry that holds none of the sentence's values, where another holds
-  them all, is cited only for a word that no other row says. The one confidence that needs no
+  anywhere in the entry. The one confidence that needs no
   row is the report's own. A denial that finds nothing beside it gets an entry only where the
   row shows it: a search that found nothing, an empty list or value, a denial of its
   own. A row that speaks of the very thing denied may contradict the sentence and is never
@@ -589,7 +595,8 @@ Two producers use it:
 
   A sentence for which no entry holds stands as its writer wrote it and is listed in the evidence
   bundle as one without evidence, with the reason (`statement.without_evidence`): its writer found
-  no row, none it named stands, or the reader does not find that it shows the sentence. One no usable
+  no row, none it named stands, or the reader found no row for a part of the sentence, which the
+  reason names. One no usable
   answer came for, from the writer or from the reader, is recorded as not settled
   (`statement.not_settled`), and the report's degradation reasons say how many and why. A request
   answered for fewer than half of its statements counts as not answered.

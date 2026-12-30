@@ -3,8 +3,10 @@
 - **A statement of the report that names no evidence can be given its entry.** With
   `core.reporting.statement_check` on `question`, the writer of the report is
   asked which evidence entry shows each statement that names none, and up to three
-  may be named for one. The entry is written behind the statement only where the row
-  stands in it and a second reading finds that it shows all the statement says. On `reading`,
+  may be named for one. An entry is written behind the statement only where a second
+  reading gives a row that stands in it and finds no part of the statement missing. The
+  entry of a failed call, or of another detonation than the one the statement names, is
+  never written. On `reading`,
   every statement is first read against the entries of the run, one that rests on an
   entry it did not name gets it, and the writer is asked about those no row was found
   for. No statement is changed or left out: one for which no entry holds stands as

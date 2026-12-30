@@ -4799,9 +4799,9 @@ class ReportingConfig(BaseModel):
     composer_enabled: bool = True
     # Whether each statement of the report is held to the run's record once the sections are
     # written (``reporting.statement_round``): "question" asks the writer which entry shows
-    # each statement that names none, and a reader whether it does; "reading" has every
-    # statement read against its rows first. No statement is changed or left out, and the
-    # bundle lists those that stay without evidence.
+    # each statement that names none, and a reader for the rows of it that show the statement
+    # and what they leave out; "reading" has every statement read against its rows first. No
+    # statement is changed or left out, and the bundle lists those that stay without evidence.
     statement_check: Literal["off", "question", "reading"] = "off"
     # Whether the judge is asked, once its verdict is settled, what the verdict rests on
     # (``reporting.verdict_grounds``): a call of its own, whose answer changes no decision. Each

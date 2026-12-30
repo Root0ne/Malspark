@@ -191,6 +191,17 @@ class Grounds:
                 self._reasons[key] = ""
         return self._reasons[key]
 
+    def no_evidence(self, key: str, text: str) -> str:
+        """Why an entry can show nothing of ``text``, "" where it may: its call failed, or it was
+        read of another detonation than the one ``text`` names."""
+        if self._gave_nothing(key) == ITS_CALL_FAILED:
+            return f"the call of {key} failed, so it shows nothing"
+        entry, spoken = self._entry(key), self._detonations_named(text)
+        read = detonation_read(entry, True)
+        if read and spoken and later_detonation_name(entry) not in spoken:
+            return f"{key} was read of {read}, and the sentence names another"
+        return ""
+
     def _held(self, key: str, value: str) -> bool:
         if (key, value) not in self._holds:
             self._holds[key, value] = value_held(self.entries, key, value)

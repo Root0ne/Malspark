@@ -188,6 +188,7 @@ TAIL_CALLS = {
     # The report's statement check (``reporting.statement_round``).
     "statement reading": "statement",
     "statement question": "statement",
+    "statement confirmation": "statement",
     # A follow-up question asked of a finished run (``reporting.follow_up.FOLLOW_UP_CALL``).
     "follow-up": "report",
 }
