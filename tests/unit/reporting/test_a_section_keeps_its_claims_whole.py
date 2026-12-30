@@ -13,6 +13,7 @@ import pytest
 
 from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.composer import (
+    CLAIMS_BY_OPENING_HEADING,
     SELECTED_NO_READS_NOTE,
     SELECTED_NOTE,
     SELECTED_READS_NOTE,
@@ -20,7 +21,9 @@ from malspark.reporting.composer import (
     selected_note,
 )
 from malspark.reporting.section_selection import (
-    ALL_CLAIMS_SHARE,
+    _COMPARES_RE,
+    CLAIMS_SHARE,
+    DECIDING_LEFT,
     LEFT_OUT,
     WHERE_QUOTED_LEAD,
     Answer,
@@ -61,7 +64,7 @@ class TestTheClaims:
     def test_all_stand_whole_before_any_tool_answer(self) -> None:
         claims = _claims(60)
         need = sum(len(claim.line) + 1 for claim in claims)
-        shown = select(Material(claims=claims, answers=ANSWERS), int(need / ALL_CLAIMS_SHARE) + 50)
+        shown = select(Material(claims=claims, answers=ANSWERS), int(need / CLAIMS_SHARE) + 50)
 
         assert shown.claims == [claim.line for claim in claims]
         assert not shown.openings and not shown.unnamed
@@ -103,6 +106,30 @@ class TestTheClaims:
 
         assert "static claim 99" not in select(material, 12_000).whole_claims
         assert "static claim 99" in select(replace(material, task=task), 12_000).whole_claims
+
+    def test_a_word_of_the_task_many_claims_use_counts_nothing(self) -> None:
+        """Plain words are in every task and in most claims: names and values go before them."""
+        plain = [
+            _claim(n, f"What the program does from its state, part {n}. " + "It goes on so. " * 20)
+            for n in range(100, 140)
+        ]
+        material = Material(claims=[*_claims(60), *plain], answers=ANSWERS)
+        task = "State what the program does from its start."
+
+        chosen = select(material, 12_000).whole_claims
+        assert chosen and select(replace(material, task=task), 12_000).whole_claims == chosen
+
+    def test_the_openings_are_of_the_claims_that_count_most(self) -> None:
+        said = "The order of the steps: one, then two. " + "It goes on so. " * 400
+        material = Material(
+            claims=[*_claims(60), _claim(99, said)],
+            answers=ANSWERS,
+            task="List the steps of the program in their order.",
+        )
+        shown = select(material, 9_000)
+
+        assert shown.unnamed and "static claim 99" not in shown.whole_claims
+        assert any("[static claim 99]" in line for line in shown.openings)
 
     def _noted(self, ref: str) -> Claim:
         rows = [
@@ -166,6 +193,19 @@ class TestTheCodeOfAFunction:
 
         assert DECIDING[2] in rows
 
+    def test_the_caller_of_one_a_claim_names_by_its_name_shows_the_call(self) -> None:
+        call = "  iVar1 = install_service(param_1,param_2);"
+        body = _code().replace("  field_140 = table_140.name_140 + base_140;", call)
+        answer = Answer('- "decompile" ["main"] (source: ev_0009)', body)
+        for words, decides in (
+            ("The function install_service sets it up.", 1),
+            ("The function remove_service is not called.", 0),
+        ):
+            given = select(Material(claims=[_claim(1, words)], answers=[answer]), 3_000)
+            shown = given.answers[0]
+            assert shown is not None
+            assert (call.strip() in shown[0]) is bool(decides)
+
     def test_the_heading_counts_those_left_out(self) -> None:
         lines = "\n".join(f"  if (command == {n}) {{ run_{n}(); }}" for n in range(2, 300))
         answer = Answer(f'- "decompile" ["{PLACE}"] (source: ev_0009)', f"{lines}\n")
@@ -174,8 +214,54 @@ class TestTheCodeOfAFunction:
 
         assert given is not None
         shown, of, left = map(int, re.findall(r"\d+", given[1]))
-        assert given[1].endswith(" left out that compare or call what a claim speaks of)")
+        assert given[1].endswith(f", {DECIDING_LEFT.format(count=left)})")
         assert left == of - shown
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "if (x == 0xFF) {",
+        "if (x == 0xC0000005) {",
+        "if (x == 0xff) {",
+        "if (x == L'V') {",
+        "if (x == 'a') {",
+        "if (8 == x) {",
+        "if (x == PAGE_EXECUTE) {",
+        "if (x == -1) {",
+        "if (x < 0.5) {",
+        "if (x == 8U) {",
+        "case 5:",
+        'iVar1 = strcmp(p,"-s");',
+        'if (strcmp(p,"-s") == 0) {',
+    ],
+)
+def test_a_row_that_decides(row: str) -> None:
+    assert _COMPARES_RE.search(row)
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "if (a == b) {",
+        "if (a == bad) {",
+        "if (x == count) {",
+        "if (x == 0) {",
+        "if (x == NULL) {",
+        "if (x == '\\0') {",
+        "if (x == DAT_00401000) {",
+        'puts("hello");',
+        'log_message(1, "started");',
+        "vector<abc> v;",
+        "array<8> v;",
+        "x <<= 4;",
+        "y = x >> 8;",
+        "p->f = 3;",
+        "switch (x) {",
+    ],
+)
+def test_a_row_that_does_not(row: str) -> None:
+    assert not _COMPARES_RE.search(row)
 
 
 @pytest.mark.parametrize("reads", [True, False])
@@ -186,6 +272,14 @@ def test_what_a_place_left_out_does_not_mean_is_said_once(reads: bool) -> None:
     assert note == SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
     assert note.count("no ground to write") == note.count("leave the point out") == 1
     assert ("read_evidence" in note) is reads
+    # A tool can have cut its answer itself: what it cut nobody read.
+    assert "stands in this run's record" in note and "or the tool itself cut it" in note
+    assert "was read in this run" not in note
+
+
+def test_the_heading_of_the_openings_says_what_the_rest_of_a_claim_can_do() -> None:
+    assert "can limit or take back what the opening says" in CLAIMS_BY_OPENING_HEADING
+    assert "open the claim before you state it, or leave it out" in CLAIMS_BY_OPENING_HEADING
 
 
 @pytest.mark.parametrize(
@@ -201,6 +295,10 @@ def test_what_a_place_left_out_does_not_mean_is_said_once(reads: bool) -> None:
         "case(",
         '\\"',
         "a.",
+        "0",
+        "== 0",
+        "(0.",
+        "A_",
     ],
 )
 def test_the_cost_is_linear_in_a_hostile_text(piece: str) -> None:

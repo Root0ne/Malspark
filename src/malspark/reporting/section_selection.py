@@ -6,21 +6,22 @@ the analysis and the openings of the run's other claims are shown whole wherever
 in the material and nothing else: the values a text states (numbers, addresses, names, paths,
 options), the entries it cites and the texts it quotes. No tool, format or word is named here.
 
-1. **Claims** are all shown whole, before any tool answer, where they fit
-   :data:`ALL_CLAIMS_SHARE` of the room. Else they take about :data:`CLAIMS_SHARE` of it: each
-   time the claim is taken that adds most values nothing shown states yet for its length; a
-   value several analysts state counts more, and so does a claim that denies what another one
-   states or that uses words of the section's task few claims use. A claim is shown whole or by
-   its opening, its ids and the notes that stand on it, never with a part left out in between,
-   and what still does not fit is named by its label. Wherever a claim is shown stating a value
+1. **Claims** are all shown whole, before any tool answer, where they fit :data:`CLAIMS_SHARE`
+   of the room. Else they take about that much of it: each time the claim is taken that adds
+   most values nothing shown states yet for its length; a value several analysts state counts
+   more, and so does a claim that denies what another one states or that uses a word of the
+   section's task few claims use. Those that count most of the rest are shown by their opening,
+   their ids and the notes that stand on them, never with a part left out in between, and what
+   still does not fit is named by its label. Wherever a claim is shown stating a value
    that another claim, or a part of it left out, denies something of, the shown claim says who
    holds that (:class:`Denials`) if it is not shown too.
 2. **Tool answers, function code, the facts read before the analysis and a very long fact of
    the section** share one pool of rows. An answer the claims name goes in whole, up to
    :data:`NAMED_SHARE` of what is left; then, each time, the row that adds most for its
    length, a value a claim states counting more. Of the code of a function a claim names, the
-   rows that compare with a constant count more, of any code those that call a function a claim
-   names, and the heading says how many of these it leaves out (:data:`DECIDING_LEFT`).
+   rows that compare with a constant or ask a call about a text count more, of any code those
+   that call a function a claim names, and the heading says how many of these it leaves out
+   (:data:`DECIDING_LEFT`).
    A running text (a usage text, a note, a script, one listing) is one row: whole, or its
    place says how long it is, what it begins with and which entry holds it, those the claims
    speak of most before the others (:data:`TEXTS_NAMED`). Those that the
@@ -53,12 +54,11 @@ from malspark.reporting.absence_answers import carries_negation, clauses_of
 from malspark.reporting.claims_head import opening
 from malspark.schemas.evidence import ENTRY_ID_RE
 
-# The share of the room the section's claims may take to be all shown whole, before any tool
-# answer. Where they do not fit it, the share they take then, and the part of that for the claims
-# shown whole; the rest is for the others' openings.
-ALL_CLAIMS_SHARE = 0.60
-CLAIMS_SHARE = 0.50
-WHOLE_CLAIMS_SHARE = 0.70
+# The share of the room the section's claims take before any tool answer: all of them whole where
+# they fit it, else this part of it for the claims shown whole and the rest for the others'
+# openings, which state little for their length.
+CLAIMS_SHARE = 0.40
+WHOLE_CLAIMS_SHARE = 0.90
 # What they leave the openings at least, beside the labels: one opening and a sentence.
 LEAST_OPENINGS_CHARS = 400
 # What the notes that stand on those claims take beside that share, as a share of it, so that a
@@ -67,8 +67,10 @@ NOTES_SHARE = 0.10
 # What a claim counts more that denies something of what another claim states: what contradicts
 # the rest is what a section cannot do without.
 DENIES = 4.0
-# What a word of the section's task counts in a claim that uses it, by how few claims do.
-TASK_WORD = 6.0
+# What a word of the section's task counts in a claim that uses it, by how few claims do, and how
+# few they must be: fewer than the number of the claims to this power. The others are plain words.
+TASK_WORD = 2.0
+FEW_CLAIMS = 0.4
 # The most claims counted that deny something of what one claim states.
 DENIERS_COUNTED = 100
 # The share of what the claims leave that answers the claims name take whole. A small one: the
@@ -140,11 +142,15 @@ FIRST_ROW = 1.5
 # And the row a long quoted run begins in: a listing that quotes such a run at a place refers to
 # what stands there, and the texts behind it are the program's next ones.
 RUN_BEGINS = 40.0
-# And a row of code that compares with a constant, in a function a claim names, or that calls a
-# function a claim names: what decides, and who calls what the section is about.
+# And a row of code that compares with a constant or asks a call about a text, in a function a
+# claim names, or that calls a function a claim names: what decides, and who calls what the
+# section is about.
 DECIDES = 2.0
 # How the heading of such code says how many of these rows it leaves out.
-DECIDING_LEFT = "{count:,} left out that compare or call what a claim speaks of"
+DECIDING_LEFT = (
+    "{count:,} left out that compare with a constant, ask a call about a text or call a function "
+    "a claim names"
+)
 
 # The mark of text left out between two rows.
 LEFT_OUT = "[…]"
@@ -198,11 +204,18 @@ _HELD_RE = re.compile("\x00(\\d+)\x00")
 # A quoted value from its first quote to its last, on one line.
 _VALUE_SPAN = r'(?<![^\s(\[{:,=<>|])"(?:[^"\\\n]|\\.)*+"(?=[\s,;:)\]}|@<.]|\Z)'
 _VALUE_RE = re.compile(_VALUE_SPAN)
-# A row of code that compares with a constant which is not zero: a number, a character or a text,
-# in the comparison, in a case of a switch or handed to the call that compares.
+# A row of code that compares with a constant which is not zero, on either side: a number, a
+# character, a text or a name in capitals that is no place of the program's; that is a case of a
+# switch; or that uses what a call answers it hands a text, as a comparison of texts is written.
+_CONSTANT = (
+    r"(?:-?(?:0[xX]0*[1-9a-fA-F][0-9a-fA-F]*|(?=[0-9.]*[1-9])[0-9][0-9.]*(?:[eE]-?[0-9]+)?)"
+    r"[uUlLfF]{0,3}\b|[LuU]?(?:'(?!\\0')[^'\n]{1,10}'|\"[^\"\n]{0,200}\")"
+    r"|(?!NULL\b|FALSE\b|[A-Z]+_[0-9a-fA-F]{6,}\b)[A-Z][A-Z0-9_]{2,}\b)"
+)
 _COMPARES_RE = re.compile(
-    r"(?:[=!<>]=|(?<![<>-])[<>]) ?(?:-?(?:0x)?0*[1-9a-f][0-9a-fA-F]*\b|'(?!\\0'))"
-    r"|\bcase\b|\w\([^;\"]{0,200}\""
+    rf"(?:[=!]=|(?<![<>-])[<>]=?(?![<>=])) ?{_CONSTANT}(?![\w.]*>)"
+    rf"|(?:\(|&&|\|\||\breturn) ?{_CONSTANT} ?(?:[=!]=|[<>]=?(?![<>=]))"
+    r"|\bcase [^\s:][^:\n]{0,60}:|(?:[=(!]|&&|\|\||\breturn) ?[\w.]++\([^;\"]{0,200}\""
 )
 _CALLED_RE = re.compile(r"(?<![\w.])([\w.]++)\(")
 # What a long line is parted by: its values, its brackets and the marks its parts end with.
@@ -1139,9 +1152,10 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
         task & {word.lower() for word in _WORD_RE.findall(c.read or c.words)} for c in claims
     ]
     using = Counter(word for words in in_task for word in words)
+    few = {word for word, count in using.items() if count < len(claims) ** FEW_CLAIMS}
     more = {
         at: DENIES * any(value in asserted for value in sides[at][1])
-        + TASK_WORD * sum(math.log(len(claims) / using[word]) for word in sorted(words))
+        + TASK_WORD * sum(math.log(len(claims) / using[word]) for word in sorted(words & few))
         for at, words in enumerate(in_task)
     }
     cover = _Cover(
@@ -1171,13 +1185,13 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
     labels_room, kinds_room = _labels_room([claims[at] for at in others], room)
     left = room - used - labels_room
 
-    def _order(at: int) -> tuple[bool, int, int]:
-        # Another analyst's word on a thing already shown, then what adds most.
+    def _order(at: int) -> tuple[bool, float, int]:
+        # Another analyst's word on a thing already shown, then what counts most beside it.
         new = told[at] - shown
         beside = new and any(
             value in shown and stating[value] != {claims[at].agent} for value in told[at] - new
         )
-        return not beside, -len(new), at
+        return not beside, -cover.worth[at], at
 
     lines: dict[int, str] = {}
     spare = max(0, int(room * NOTES_SHARE) - kinds_room)
@@ -1280,7 +1294,7 @@ class _Pool:
     ) -> None:
         self.room, self.quoted, self.weight = max(0, room) * POOL_ROOMS, quoted, weight
         self.spoken, self.most = spoken, max(0, room)
-        # The places the claims name, whose calls count more.
+        # What the claims name: a call of a function among it counts more.
         self.places = places
         self.count: Counter[tuple[str, int]] = Counter()
         self.deciding: Counter[tuple[str, int]] = Counter()
@@ -1306,8 +1320,8 @@ class _Pool:
         return frozenset(told)
 
     def _decides(self, row: str, named: bool) -> bool:
-        """Whether a row of code compares with a constant, in a function a claim names, or calls
-        a function a claim names."""
+        """Whether a row of code compares with a constant or asks a call about a text, in a
+        function a claim names, or calls a function a claim names, by its address or its name."""
         return (named and _COMPARES_RE.search(row) is not None) or any(
             _value(name) in self.places for name in _CALLED_RE.findall(row)
         )
@@ -1605,7 +1619,7 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
         + sum(len(material.facts[at]) + 1 for at in long_facts)
         + sum(len(a.head) + len(a.body) + len(a.tail) + frame + 3 for a in answers)
     )
-    claims_room = max(int(room * ALL_CLAIMS_SHARE), room - rest - kept_elsewhere)
+    claims_room = max(int(room * CLAIMS_SHARE), room - rest - kept_elsewhere)
     need = sum(len(claim.whole) + 1 for claim in claims)
     if need <= claims_room:
         lines = _whole(material, out)
@@ -1616,7 +1630,6 @@ def select(material: Material, room: int, *, frame: int = 0, listing: bool = Tru
         left = room - need
     else:
         out.denied = set()
-        claims_room = max(int(room * CLAIMS_SHARE), room - rest - kept_elsewhere)
         left = room - _claims(material, claims_room, stated, out)
     # A little more than the share: a line each, and what the pool leaves goes to them too.
     kept_elsewhere = min(elsewhere, int(max(0, left) * ELSEWHERE_SHARE * 1.6))
@@ -1649,13 +1662,16 @@ def _pooled(
         if claim.label in out.whole_claims
         for value in values(claim.whole)
     }
-    claimed = set(stated)
+    claimed: set[str] = set()
     cited: Counter[str] = Counter()
     asked = [Claim("", material.asked, material.asked)] if material.asked else []
     for claim in (*claims, *asked):
         told = _told(claim.whole)
         claimed |= told
         cited.update({value for value in told if value.startswith(("ev_", "0x"))})
+    # What the claims name, a function by its address or its name among it.
+    spoken_of = frozenset(claimed)
+    claimed |= stated
     shown = set(stated)
     for line in (*out.claims, *out.openings):
         shown |= _told(line)
@@ -1733,7 +1749,7 @@ def _pooled(
             budget -= cost
             left -= cost
             shown |= _told(answers[at].body)
-    pool = _Pool(left, quoted, _weight, _spoken, cited.keys())
+    pool = _Pool(left, quoted, _weight, _spoken, spoken_of)
     of_entry: list[str] = []
     entry = ""
     for line in pack:

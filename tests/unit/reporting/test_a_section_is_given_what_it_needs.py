@@ -349,13 +349,13 @@ class TestWhatContradictsComesFirst:
 
     @pytest.mark.parametrize("room", [2_400, 5_000, 8_000])
     def test_another_value_for_the_same_thing(self, room: int) -> None:
-        said = "It was read once more. " * 8 + "0x401000 opens port_5566."
+        said = "0x401000 opens port_5566. " + "It was read once more. " * 8
         shown = self._shown(_claim(1, said, "network"), room=room)
 
-        # Whole, or by its opening before those of the claims on other things.
-        assert "network claim 1" in shown.whole_claims or any(
-            "[network claim 1]" in line for line in shown.openings
-        )
+        # The other value stands beside the first one, before the claims on other things.
+        assert "static claim 1" in shown.whole_claims and shown.unnamed
+        lines = (*shown.claims, *shown.openings)
+        assert any("0x401000 opens port_5566." in line for line in lines)
 
     def test_a_denial_in_a_claim_of_another_section(self) -> None:
         said = "It was read once more. " * 8 + "0x401000 does not open port_4455 at all."
