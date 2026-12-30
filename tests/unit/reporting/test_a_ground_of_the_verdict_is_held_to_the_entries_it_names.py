@@ -17,6 +17,7 @@ from malspark.pipeline.validation import EntryTexts
 from malspark.reporting.absence_answers import rules_out_the_rest
 from malspark.reporting.models import HARM, HARMLESS, OPEN, VerdictGround, VerdictGrounds
 from malspark.reporting.verdict_grounds import (
+    _IN_PLACE_OF_A_DENIAL,
     ABSENT_AT_MOST,
     GROUNDS_SYSTEM,
     PART_SHOWN,
@@ -633,6 +634,10 @@ class TestADenialWithoutAName:
         said = 'The process tree holds "wiper.exe".'
         row = _row(said, "ev_0006", shows='"processes": ["wiper.exe"]')
         assert _record().held(row).reason == ""
+        # The form asked for denies nothing itself.
+        for asked in (GROUNDS_SYSTEM, _IN_PLACE_OF_A_DENIAL):
+            assert "the process tree holds one.exe and two.exe" in asked
+            assert "holds only" not in asked
 
 
 class TestThatThereIsNothingBeside:

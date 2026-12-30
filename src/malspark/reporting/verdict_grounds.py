@@ -87,7 +87,7 @@ GROUNDS_SYSTEM = (
     '- "absent": only where the sentence denies something: the name these entries do not hold, '
     "quoted in the sentence as an entry writes it, or a list of at most six. Never a "
     'description: for "it starts no other program" say what the entry does hold, "the process '
-    'tree holds only ...", and copy that.\n'
+    'tree holds one.exe and two.exe", and copy that.\n'
     '- "points": what the finding speaks for: "harm", "harmless", or "open" where it settles '
     'neither. A scanner or rule set that matched nothing is "open", never "harmless".\n'
     'A ground has "shows", "absent" or both.\n'
@@ -101,7 +101,8 @@ GROUNDS_SYSTEM = (
     "sentence in the entries it names. Write each as the entry does, and none it does not hold: "
     "say what it means in plain words instead. A folder, a key or an account is named so too, "
     'not by its kind. A name in "absent" is looked up too, and fails '
-    "where an entry holds it or shows only a part of its rows. A sentence with "
+    "where an entry holds it or shows only a part of its rows. A sentence that says "
+    '"only" fails on such a part as well. A sentence with '
     '"no", "not" or "never" needs "absent", or words in "shows" that say no themselves. A '
     'detonation is named as "the first detonation" or "the second detonation", and is the one '
     "the entry was read of. A ground that does not pass is not printed.\n"
@@ -497,7 +498,7 @@ def _listed(row: Mapping[str, Any], key: str, most: int) -> list[str]:
 # What is asked for where no words of an entry say no: a list that lacks a thing never does.
 _IN_PLACE_OF_A_DENIAL = (
     "state in place of the denial what the entry does hold "
-    '("the process tree holds only ...") and copy it in "shows"'
+    '("the process tree holds one.exe and two.exe") and copy it in "shows"'
 )
 
 
