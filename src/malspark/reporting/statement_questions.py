@@ -14,7 +14,8 @@ what a row says; code decides what an answer may do (:class:`Rules`):
   first states no value its entry does not hold (``statement_values``), the second has the first
   one's words in their order and keeps its denial;
 - a statement stands without a row only where it denies something, leaves something open or
-  speaks of the report itself (``statement_nature``).
+  speaks of the report itself (``statement_nature``), and so do the words of it the reader found
+  no row for (:meth:`Rules.by_nature`).
 
 An answer that fails its rule is void, and the reason is what the next question says
 (:class:`Held`). Nothing here asks a model or changes a report (``reporting.statement_round``).
@@ -209,6 +210,8 @@ class Unit:
     after: str = ""
     # What the check found, for the writer; what a first reading found, for the reader.
     says: str = ""
+    # The words of it the reader found in no row.
+    missing: str = ""
     # Why its last answer could not be used, and what follows if the next one cannot either.
     void: str = ""
     warned: str = ""
@@ -549,6 +552,17 @@ class Rules:
             "found, and the sentence says neither; copy a row of the entry itself"
         )
 
+    def by_nature(self, unit: Unit, text: str = "") -> bool:
+        """Whether a statement, or the ``text`` a cut leaves of it, may stand without a row:
+        by its nature, and no fact beside a denial that the reader found in no row stands with
+        it. The words it named are gone from the text, or have no row by their own nature."""
+        missing, text = unit.missing, text or unit.sentence
+        return stands_by_nature(text, self.judged) and (
+            not missing
+            or stands_by_nature(missing, self.judged)
+            or not _still_says(missing, unit.sentence, text)
+        )
+
     def reader(self, answer: Mapping[str, Any], unit: Unit, record: Together) -> Held:
         """The reader's answer, held to what it was shown."""
         said = str(answer.get("answer") or "").strip().lower()
@@ -582,12 +596,15 @@ class Rules:
         if said == WITHDRAWN:
             return Held(said, why=why)
         if said == STANDS:
-            if stands_by_nature(unit.sentence, self.judged):
+            if self.by_nature(unit):
                 return Held(said, why=why)
-            return Held(
-                said,
-                void="the sentence states something of the file, which needs a row",
-            )
+            void = "the sentence states something of the file, which needs a row"
+            if stands_by_nature(unit.sentence, self.judged):
+                void = (
+                    f"no row was found for {quoted(unit.missing)}: copy the row that shows it, "
+                    "correct it or cut it; where the sentence denies it, copy the nearest row"
+                )
+            return Held(said, void=void)
         if said not in (OTHER_ROW, CORRECTED, CUT):
             return Held(void="the decision is none of those given")
         if said != OTHER_ROW and unit.statement.change != "anew":
@@ -603,7 +620,7 @@ class Rules:
                 "write a plain sentence",
             )
         if said == CUT:
-            entry, void = self._left_of_it(unit.sentence, plain(text), answer, record)
+            entry, void = self._left_of_it(unit, plain(text), answer, record)
             void = void or self._refused(unit, text, entry)
             return Held(said, entry, words=row, text=text, why=why, void=void)
         stated = plain(text) if said == CORRECTED else unit.sentence
@@ -617,17 +634,17 @@ class Rules:
         return Held(said, entry, words=row, text=text, why=why, void=void)
 
     def _left_of_it(
-        self, old: str, left: str, answer: Mapping[str, Any], record: Together
+        self, unit: Unit, left: str, answer: Mapping[str, Any], record: Together
     ) -> tuple[str, str]:
         """The entry that shows what a cut leaves of a sentence, or why the cut is void. A rest
         that has no row by its nature may stand without one."""
-        if void := _cut_wrongly(old, left):
+        if void := _cut_wrongly(unit.sentence, left):
             return "", void
         row = str(answer.get("row") or "")
         entry, void = self._shown_by(CUT, left, answer, record)
         if not void:
             return (entry if self._citable(left, row, entry, record) else ""), ""
-        if stands_by_nature(left, self.judged):
+        if self.by_nature(unit, left):
             return "", ""
         if not row.strip():
             return "", "name the row that shows what is left of the sentence"
@@ -683,6 +700,25 @@ def _stand_in(words: str, sentence: str) -> bool:
         return False
     said = _letters(sentence)
     return all(_letters(part) in said for part in re.split(r"\.\.\.|…", words))
+
+
+def _still_says(words: str, old: str, new: str) -> bool:
+    """Whether ``new``, which is ``old`` or what a cut leaves of it, still says any of ``words``,
+    which stand in ``old``: it holds them, or a word, in its order, that ``old`` without them
+    does not."""
+    if _stand_in(words, new):
+        return True
+    rest = _letters(old)
+    for part in re.split(r"\.\.\.|…", words):
+        if said := _letters(part):
+            rest = rest.replace(said, " ", 1)
+    at = 0
+    for word in new.split():
+        if said := _letters(word):
+            if (found := rest.find(said, at)) < 0:
+                return True
+            at = found + len(said)
+    return False
 
 
 def _cut_wrongly(old: str, new: str) -> str:

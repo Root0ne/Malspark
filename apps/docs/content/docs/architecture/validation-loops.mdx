@@ -546,21 +546,29 @@ Two producers use it:
   carried by an entry it did not name gets that entry
   (`statement.entry_named`), but a denial only where the row shows it: a search
   that found nothing, an empty list or value, a denial of its own. For a part no row carries, the whole ledger is
-  searched and the statement read once more. In `question` nothing is read, and
-  the open statements are those that name no entry.
+  searched and the statement read once more. In `question` the open statements are
+  those that name no entry, and nothing is read before they are asked about.
 
   The writer is then asked about the open statements of a section together, away
   from the agreement question. It names the row, corrects the sentence on a row,
   cuts the part that is not carried, withdraws the sentence, or lets it stand.
   Without a row a sentence stands only where it denies something, leaves
   something open or says where a finding ends (`statement.kept`); it stays then
-  whatever its writer's answers were worth. A corrected sentence states no number,
+  whatever its writer's answers were worth. A fact beside such a denial does not stand
+  with it: the words the reader found in no row need a row, or have to go, or be a
+  denial themselves. In `question` no reader has named such words, so a sentence that
+  denies one thing and states another stays whole there. What the writer lets stand
+  in `question` though it neither denies nor leaves open is shown to the reader once
+  before the last request: an advice or another word that states no fact stays, and
+  what a row carries gets its entry. A corrected sentence states no number,
   in digits or as a word, and no name, host or path that neither the first one nor
   its entry holds, each compared whole; an amount like "several" or "dozens" needs
   the same word or a number that bears it out. A cut takes whole words out and changes
   none, keeps a denial, and names the row that shows what is left: whether the rest is
   still true without the part that went is read from the record, not from the sentence.
-  Only a rest that has no row by its nature stands without one. Neither may bring a list, a heading, a
+  Only a rest that has no row by its nature stands without one. A sentence written
+  anew is marked for a value in it the run does not publish, as the section's own
+  answer is. Neither may bring a list, a heading, a
   table, a tag, a link or an image into the text, and both
   pass the checks of a section's text (`statement.changed`). An answer that breaks a
   rule is asked for once more with the reason; with `core.validation.feedback` on
@@ -580,7 +588,8 @@ Two producers use it:
   of the functions, detonations, tasks, runs or findings, and the only verdict,
   family and category are the report's own. Anything else is asked about: a
   finding told as the analysis's, what evidence or an attribution is of, an advice
-  to the reader in a section's text. A cell its row cannot stand without may be
+  to the reader in a section's text, which stays where the reader says that it states
+  no fact. A cell its row cannot stand without may be
   corrected and is never left out. The recommendations are not asked about. A statement no usable answer came for stands as written, and
   a request answered for fewer than half of its statements counts as not
   answered; the report's degradation reasons say how many and why. The report is

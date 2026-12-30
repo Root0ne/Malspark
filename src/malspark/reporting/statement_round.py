@@ -8,12 +8,14 @@ as ``reporting.statement_check`` says:
 - ``reading``: a reader is shown every statement a model wrote with its rows of the record
   (``statement_reading``). One it finds carried by an entry nothing named gets that entry. One
   of which a part is not carried is searched for in the whole record and read again;
-- ``question``: nothing is read, and the statements that name no entry are asked about.
+- ``question``: the statements that name no entry are asked about, and only the ones the writer
+  wrongly lets stand without a row are read, once: the reader tells advice from a fact.
 
 The writer then gives one decision for each open statement, a section's together in a small
 request of their own, and is asked once more where the answer was refused. Out goes what it
 withdraws, and a statement of fact it answered twice with no answer that holds: the second
-request says so. What denies something or leaves it open has no row by its nature, and stays. A
+request says so. What denies something or leaves it open has no row by its nature, and stays
+unless the reader found no row for a fact beside it (``statement_questions.Rules.by_nature``). A
 statement nothing answered stays and is recorded as not settled, and so does one whose answer
 could not be held or written for a fault of the check: a fault never ends the round.
 
@@ -34,7 +36,7 @@ import copy
 import logging
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Collection, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -42,7 +44,14 @@ from malspark.core.spend import SpendCeilingStop, agent_ceiling_set, spend_ceili
 from malspark.llm.transient import fault_for_log
 from malspark.pipeline.events import safe_finding_value
 from malspark.pipeline.feedback_mode import feeds_back
-from malspark.pipeline.validation import EntryTexts, ValidationTally, Violation
+from malspark.pipeline.validation import (
+    UNPUBLISHED_VALUE_CODE,
+    EntryTexts,
+    ValidationTally,
+    Violation,
+    record_flagged_statements,
+    unpublished_value_violations,
+)
 from malspark.reporting import statement_questions as asked
 from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE, _procedure_check
 from malspark.reporting.statement_entries import NOTHING_YET
@@ -50,7 +59,6 @@ from malspark.reporting.statement_nature import (
     judged_words,
     of_the_report,
     only_names_its_topic,
-    stands_by_nature,
 )
 from malspark.reporting.statement_questions import Held, Request, Rules, Unit
 from malspark.reporting.statement_reading import Reader, Reading
@@ -284,7 +292,7 @@ class _Round:
 
     def _last_request(self, unit: Unit) -> str:
         """What the last request about a statement says becomes of it, "" where it stays."""
-        if stands_by_nature(unit.sentence, self.judged) or _required(self.report, unit.statement):
+        if self.rules.by_nature(unit) or _required(self.report, unit.statement):
             return ""
         whole = unit.statement.change != "anew"
         return asked.LAST_REQUEST_WHOLE if whole else asked.LAST_REQUEST
@@ -329,6 +337,7 @@ class _Round:
                 continue
             found.open = True
             words = asked.quoted(held.words)
+            found.unit.missing = held.words if held.status == asked.NOT_IN_ENTRY else ""
             found.unit.void = found.unit.warned = ""
             found.unit.says = (
                 f"THE CHECK SAYS: {held.entry} says otherwise: {words}"
@@ -344,19 +353,48 @@ class _Round:
             place = one.unit.statement.place
             if place.startswith("procedures."):
                 self.rules.checks[place] = checks(one.unit.statement.subject.strip().upper())
+        by_id = {one.unit.id: one for one in found}
+
+        async def _read(units: Sequence[Unit]) -> set[str]:
+            """Those of ``units`` that state no fact or that a row carries, as the reader says."""
+            quiet = copy.copy(self.reporter)
+            quiet.ledger_reads = None
+            plain = [replace(unit, says="", void="", warned="", after="") for unit in units]
+            answers, _ = await self._ask(quiet, plain, READING_CALL, once=True)
+            settled = {
+                key: held
+                for key, held in answers.items()
+                if not held.void and held.status in (asked.NO_FINDING, asked.HOLDS)
+            }
+            for key, held in settled.items():
+                by_id[key].read = held
+            return set(settled)
+
         held, refused = await self._ask(
-            self.reporter, [one.unit for one in found], QUESTION_CALL, by_section=True
+            self.reporter,
+            [one.unit for one in found],
+            QUESTION_CALL,
+            by_section=True,
+            read=_read if self.mode == "question" else None,
         )
         for one in found:
             one.wrote = held[one.unit.id]
             one.refused = refused[one.unit.id] > 1
 
     async def _ask(
-        self, reporter: Any, units: Sequence[Unit], call: str, *, by_section: bool = False
+        self,
+        reporter: Any,
+        units: Sequence[Unit],
+        call: str,
+        *,
+        by_section: bool = False,
+        once: bool = False,
+        read: Callable[[Sequence[Unit]], Awaitable[Collection[str]]] | None = None,
     ) -> tuple[dict[str, Held], Counter[str]]:
-        """The answer held to each of ``units``, a void or missing one asked once more, and how
-        often each was answered with what does not hold. A request answered for fewer than half
-        of its statements is one that was not answered."""
+        """The answer held to each of ``units``, a void or missing one asked once more but where
+        ``once``, and how often each was answered with what does not hold. A request answered for
+        fewer than half of its statements is one that was not answered. ``read`` says which of the
+        statements the writer lets stand without a row, and may not, need no second question."""
         reading = call == READING_CALL
         prompt = asked.READER_PROMPT if reading else asked.WRITER_PROMPT
         name = "answer" if reading else "decision"
@@ -364,7 +402,11 @@ class _Round:
         out = {unit.id: asked.NOT_READ for unit in units}
         refused: Counter[str] = Counter()
         todo = list(units)
-        for retry in (False, True):
+        for retry in (False,) if once else (False, True):
+            if retry and read is not None:
+                stood = [unit for unit in todo if out[unit.id].status == asked.STANDS]
+                settled = await read(stood) if stood and not self.stopped else ()
+                todo = [unit for unit in todo if unit.id not in settled]
             if not todo or self.stopped:
                 break
             requests = await asyncio.to_thread(self._packed, todo, len(prompt), by_section)
@@ -568,7 +610,7 @@ class _Round:
             if _required(self.report, one):
                 end = f"stands, since its row cannot stand without it: {because}"
                 return _row(NOT_SETTLED_CODE, one, end), "stands in a fixed place"
-            if wrote.void and stands_by_nature(found.unit.sentence, self.judged):
+            if wrote.void and self.rules.by_nature(found.unit):
                 end = "stands without a row, as it denies something, leaves it open or speaks of "
                 end += f"the report: {because}"
                 return _row(KEPT_CODE, one, end, answered=True), "stands without a row"
@@ -737,6 +779,8 @@ class _Writing:
         self.cited: dict[str, str] = {}
         # And those a part was cut out of.
         self.cut: dict[str, str] = {}
+        # The sentences of a section written anew, by the words they had.
+        self.new: dict[str, str] = {}
         self.listed: dict[tuple[str, int], tuple[Statement, Any, str]] = {}
 
     def drop(self, one: Statement) -> None:
@@ -744,7 +788,7 @@ class _Writing:
         self.said.get(one.place, {}).pop(one.number, None)
         self.out = [held for held in self.out if _key(held) != _key(one)]
         self.listed.pop(_key(one), None)
-        for changed in (self.cited, self.cut):
+        for changed in (self.cited, self.cut, self.new):
             changed.pop(" ".join(one.text.split()), None)
 
     def _failed(self, held: Sequence[Statement], exc: Exception) -> None:
@@ -767,6 +811,8 @@ class _Writing:
             self._list(one, entry)
         if cut:
             self.cut[" ".join(one.text.split())] = text
+        if one.kind == SECTION and text:
+            self.new[" ".join(one.text.split())] = text
 
     def cite(self, one: Statement, entry: str) -> bool:
         """Name ``entry`` for a statement as its section's writers do: in the sentence where
@@ -856,7 +902,30 @@ class _Writing:
             if was in self.cut and not _cut_what_is_marked(row.label, was, self.cut[was]):
                 row.sentence = self.cut[was]
             row.sentence = self.cited.get(was, row.sentence)
+        self._mark_what_is_not_published()
         _without_empty_items(self.report)
+
+    def _mark_what_is_not_published(self) -> None:
+        """Mark each sentence of a section written anew for the values in it this run does not
+        publish, as the section's own answer was (``validation.unpublished_value_violations``)."""
+        if not self.new:
+            return
+        try:
+            from malspark.reporting.composer import _published_answers
+
+            answers = _published_answers(self.report)
+            texts = dict.fromkeys(self.new.values())
+            found = [unpublished_value_violations({"text": text}, answers) for text in texts]
+            said = {" ".join(text.split()) for text in texts}
+            self.report.flagged_statements[:] = [
+                row
+                for row in self.report.flagged_statements
+                if row.code != UNPUBLISHED_VALUE_CODE or " ".join(row.sentence.split()) not in said
+            ]
+            for violations in found:
+                record_flagged_statements(self.report, violations)
+        except Exception as exc:  # noqa: BLE001 — a mark is never worth a report
+            logger.warning("statement check: new sentences were not marked (%s).", _fault(exc))
 
     def _list_entries_of(self, one: Statement) -> None:
         """Add the entry named for a statement to what its record lists, once."""
