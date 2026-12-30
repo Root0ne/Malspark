@@ -69,5 +69,8 @@ def test_the_second_browser_install_does_not_wait_on_what_the_first_left() -> No
     assert second["env"] == {"FIRST_ATTEMPT": "${{ steps.browsers.outcome }}"}
     lines = [line.strip() for line in second["run"].splitlines()]
     assert lines[0] == 'if [ "$FIRST_ATTEMPT" = failure ]; then'
-    assert lines.index("sudo pkill -x apt-get || true") < lines.index("sudo dpkg --configure -a")
+    repair = "sudo dpkg --configure -a || true"
+    assert lines.index("sudo pkill -x apt-get || true") < lines.index(repair)
     assert lines[-1] == "npx playwright install --with-deps"
+    # The step runs under ``bash -e``: no line that puts things right may end it.
+    assert all(line.endswith("|| true") for line in lines[1 : lines.index(repair) + 1])

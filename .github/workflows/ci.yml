@@ -413,9 +413,9 @@ jobs:
       # attempt is cut at ten minutes (measured: median 1, longest 6) and a
       # second one runs if the first fails or is cut; the job fails only if
       # both do. A cut attempt leaves apt-get running as root, which holds the
-      # package lock, so the second one ends it first. It also leaves out the
-      # runner's own mirror: the cut comes from that mirror being slow, and the
-      # list names others.
+      # package lock, so the second one ends it first; what cannot be put right
+      # there is left to the install to judge. It also leaves out the Azure
+      # mirror where the list names others: both cuts seen came from its speed.
       - name: Install Playwright browsers
         id: browsers
         working-directory: apps/web
@@ -426,8 +426,8 @@ jobs:
         run: |
           if [ "$FIRST_ATTEMPT" = failure ]; then
             sudo pkill -x apt-get || true
-            timeout 60 bash -c 'while pgrep -x "apt-get|dpkg" > /dev/null; do sleep 1; done'
-            sudo dpkg --configure -a
+            timeout 60 bash -c 'while pgrep -x "apt-get|dpkg" > /dev/null; do sleep 1; done' || true
+            sudo dpkg --configure -a || true
             mirrors=/etc/apt/apt-mirrors.txt
             if [ -f "$mirrors" ] && grep -qv azure "$mirrors"; then
               sudo sed -i '/azure/d' "$mirrors"
@@ -444,8 +444,8 @@ jobs:
         run: |
           if [ "$FIRST_ATTEMPT" = failure ]; then
             sudo pkill -x apt-get || true
-            timeout 60 bash -c 'while pgrep -x "apt-get|dpkg" > /dev/null; do sleep 1; done'
-            sudo dpkg --configure -a
+            timeout 60 bash -c 'while pgrep -x "apt-get|dpkg" > /dev/null; do sleep 1; done' || true
+            sudo dpkg --configure -a || true
             mirrors=/etc/apt/apt-mirrors.txt
             if [ -f "$mirrors" ] && grep -qv azure "$mirrors"; then
               sudo sed -i '/azure/d' "$mirrors"
