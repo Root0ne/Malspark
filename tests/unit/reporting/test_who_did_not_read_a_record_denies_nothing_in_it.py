@@ -24,9 +24,9 @@ from malspark.pipeline.validation import (
 from malspark.reporting.composer import ASKED_ON_A_PARSED_ANSWER
 from malspark.reporting.unread_denials import (
     DENIAL_WITHOUT_READING_CODE,
+    DeniedActs,
     denial_without_reading_violations,
     denials_without_reading,
-    denied_act_beside,
 )
 from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales_grown
@@ -161,5 +161,7 @@ def test_the_readers_cost_what_their_text_is_long() -> None:
     text = f"{UNREAD} no a b c no {DENIED} did not a b "
     assert_scales_grown(lambda n: text * n, 20, denials_without_reading)
     assert_scales_grown(
-        lambda n: "no a-b " * n, 100, lambda t: denied_act_beside(t, 0, 5, "Add-IndexSkip")
+        lambda n: "no a-b " * n,
+        100,
+        lambda t: DeniedActs([t]).beside([(t, 0, 5)])("Add-IndexSkip"),
     )

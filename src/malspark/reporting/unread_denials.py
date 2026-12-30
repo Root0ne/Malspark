@@ -15,7 +15,9 @@ English texts of a model; one pass over the text.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from bisect import bisect_left, bisect_right
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from functools import cache, lru_cache
 from typing import Any
 
 from malspark.pipeline.events import safe_finding_value
@@ -27,6 +29,7 @@ from malspark.pipeline.validation import (
 from malspark.reporting.absence_answers import (
     content_words,
     said_of,
+    spellings_held,
 )
 from malspark.schemas.evidence import entry_ids_in
 
@@ -128,23 +131,136 @@ def value_words(value: str) -> frozenset[str]:
     return content_words(re.sub(r"(?<=[a-z])(?=[A-Z])|[^\w\s]|_", " ", value)) - _GENERIC
 
 
-def denied_act_beside(text: str, begin: int, end: int, value: str) -> str:
-    """The sentence of ``text`` denying an act of ``value``, or ``""``: the one standing at
-    ``begin`` to ``end``, which states the value, or a later one of its paragraph sharing a
-    word with it."""
-    paragraph = text.find("\n\n", end)
-    stated = text[begin:end].strip()
-    words = value_words(value)
-    for sentence, _b, _e in _sentence_pieces(
-        text[begin : paragraph if paragraph >= 0 else len(text)]
-    ):
-        sentence = sentence.strip()
-        if not denied_act(sentence):
-            continue
-        named = value.lower() in sentence.lower() or said_of(sentence).count(words)
-        if sentence in stated or named:
-            return sentence
-    return ""
+# The fewest characters a sentence denying an act has ("no use"): what one is looked up by.
+_LEAST_DENIAL = 6
+_PARAGRAPH_END = re.compile(r"\n(?=\n)")
+
+
+class DeniedActs:
+    """The sentences of ``texts`` that deny an act, read once for every place and value asked of
+    them: a text of many cited sentences costs its length, not its length for each."""
+
+    def __init__(self, texts: Iterable[str]) -> None:
+        # The denials of all the texts in one row, and where each stands in it: by its first
+        # characters and its length, and by each word that names it.
+        self._denials: list[str] = []
+        self._starting: dict[str, dict[int, dict[str, list[int]]]] = {}
+        self._naming: dict[str, list[int]] = {}
+        # Each text (kept, so that its id stays its own) with the place in the row its denials
+        # begin at, where each begins in the text, and where its paragraphs end.
+        self._read: dict[int, tuple[str, int, list[int], list[int]]] = {}
+        for text in texts:
+            if id(text) not in self._read:
+                self._read_in(text)
+        lowered = [denial.lower() for denial in self._denials]
+        self._lowered = "\n".join(lowered)
+        self._begins = [0]
+        for denial in lowered:
+            self._begins.append(self._begins[-1] + len(denial) + 1)
+
+    def _read_in(self, text: str) -> None:
+        first, begins = len(self._denials), []
+        for piece, begin, _end in _sentence_pieces(text):
+            sentence = piece.strip()
+            if not denied_act(sentence):
+                continue
+            at = len(self._denials)
+            begins.append(begin + len(piece) - len(piece.lstrip()))
+            self._denials.append(sentence)
+            alike = self._starting.setdefault(sentence[:_LEAST_DENIAL], {})
+            alike.setdefault(len(sentence), {}).setdefault(sentence, []).append(at)
+            for spelling in said_of(sentence).spellings:
+                self._naming.setdefault(spelling, []).append(at)
+        ends = [found.start() for found in _PARAGRAPH_END.finditer(text)]
+        self._read[id(text)] = (text, first, begins, ends)
+
+    def beside(self, spans: Sequence[tuple[str, int, int]]) -> Callable[[str], str]:
+        """What gives the denial of an act of a value stated at ``spans``, or ``""``.
+
+        A span is a whole sentence of a text read here, which states the value; the spans come
+        in the order the texts are read. Its denial is the sentence itself or a later one of
+        its paragraph sharing a word with the value; the first span that has one gives it."""
+        # The denials each span reaches, and those all of them do as stretches that do not meet.
+        reached: list[tuple[int, int]] = []
+        lows: list[int] = []
+        highs: list[int] = []
+        for text, begin, end in spans:
+            _text, first, begins, ends = self._read[id(text)]
+            paragraph = bisect_left(ends, end)
+            low = first + bisect_left(begins, begin)
+            high = first + (
+                bisect_left(begins, ends[paragraph]) if paragraph < len(ends) else len(begins)
+            )
+            reached.append((low, high))
+            low = max(low, highs[-1]) if highs else low
+            if low < high:
+                lows.append(low)
+                highs.append(high)
+
+        @cache
+        def _stated() -> tuple[int, int] | None:
+            # The first denial that is, or stands in, what a span states, and how far the
+            # spans before that one reach.
+            before = 0
+            for (text, begin, end), (low, high) in zip(spans, reached, strict=True):
+                at = self._within(text[begin:end].strip(), low, high) if low < high else None
+                if at is not None:
+                    return at, before
+                before = max(before, high)
+            return None
+
+        @cache
+        def _named_by(spelling: str) -> int | None:
+            places = self._naming.get(spelling, ())
+            return _first_within(
+                lambda low: next(iter(places[(at := bisect_left(places, low)) : at + 1]), None),
+                lows,
+                highs,
+            )
+
+        def _denial(value: str) -> str:
+            lowered = value.lower()
+            found = [_named_by(one) for word in value_words(value) for one in spellings_held(word)]
+            found.append(_first_within(lambda low: self._holding(lowered, low), lows, highs))
+            named = min((at for at in found if at is not None), default=None)
+            stated = _stated()
+            if stated is not None and (named is None or named >= max(stated[0], stated[1])):
+                return self._denials[stated[0]]
+            return "" if named is None else self._denials[named]
+
+        return _denial
+
+    def _within(self, stated: str, low: int, high: int) -> int | None:
+        """The first denial from ``low`` to ``high`` that stands in ``stated``."""
+        if self._denials[low] in stated:
+            return low
+        found: list[int] = []
+        for at in range(len(stated) - _LEAST_DENIAL + 1):
+            alike = self._starting.get(stated[at : at + _LEAST_DENIAL], {})
+            for length, denials in alike.items():
+                places = denials.get(stated[at : at + length], [])
+                found.extend(places[(first := bisect_left(places, low)) : first + 1])
+        return min((place for place in found if place < high), default=None)
+
+    def _holding(self, value: str, low: int) -> int | None:
+        """The first denial from ``low`` on that writes ``value`` (lower case)."""
+        # A line break ends every sentence: no denial holds one.
+        at = -1 if "\n" in value else self._lowered.find(value, self._begins[low])
+        return bisect_right(self._begins, at) - 1 if at >= 0 else None
+
+
+def _first_within(
+    following: Callable[[int], int | None], lows: Sequence[int], highs: Sequence[int]
+) -> int | None:
+    """The first place inside one of the stretches ``lows`` to ``highs``, where ``following``
+    gives the first place from a point on."""
+    stretch = 0
+    while stretch < len(lows):
+        place = following(lows[stretch])
+        if place is None or place < highs[stretch]:
+            return place
+        stretch = bisect_right(highs, place, stretch + 1)
+    return None
 
 
 # The value a denial is read for, written as one plain word, and any other quoted text.
@@ -564,6 +680,12 @@ _HEADING = re.compile(r" {0,3}#{1,6}[ \t]")
 _ABOVE_REACH = 4_000
 
 
+@lru_cache(maxsize=8)
+def _fences_end(text: str) -> tuple[int, ...]:
+    """Where each mark of a block of code ends, read once for all the sentences of a text."""
+    return tuple(found.end() for found in _FENCE.finditer(text))
+
+
 def _stands_alone(text: str, begin: int, end: int) -> bool:
     """Whether ``text`` from ``begin`` to ``end`` is a whole sentence of the writer's own.
 
@@ -572,7 +694,9 @@ def _stands_alone(text: str, begin: int, end: int) -> bool:
     section, nothing may say that somebody else's words follow (:data:`_HANDS_OVER`). A table, a
     quotation and a block of code are such words themselves. The line above a list says of what
     its items are, so a list is read only where it is a flat one and opens its section."""
-    start = text.rfind("\n", 0, begin) + 1
+    start = text.rfind("\n", max(0, begin - _ABOVE_REACH - 1), begin) + 1
+    if not start and begin > _ABOVE_REACH:
+        return False
     item = _AN_ITEM.match(text, start, end)
     if item is None and _SET_APART.match(text, start):
         return False
@@ -635,12 +759,16 @@ def denies_value(text: str, value: str, begin: int = 0, end: int | None = None) 
     option = _WRITTEN_AS_AN_OPTION.fullmatch(value.strip()) is not None
     file = _A_FILE_S_NAME.fullmatch(value.strip()) is not None
     plain = _A_PLAIN_NAME.fullmatch(value.strip()) is not None
-    named, read, fences = False, 0, 0
+    named, read = False, begin
+    fences: int | None = None
     for sentence, first, last in _sentence_pieces(text[begin:end]):
         if not written.search(sentence):
             continue
         # Between the marks of a block of code no sentence is the writer's own.
-        fences += len(_FENCE.findall(text, read, begin + first))
+        if fences is None:
+            fences = bisect_right(_fences_end(text), begin + first)
+        else:
+            fences += len(_FENCE.findall(text, read, begin + first))
         read = begin + first
         if fences % 2 or not _stands_alone(text, read, begin + last):
             return False

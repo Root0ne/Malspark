@@ -137,28 +137,34 @@ class _Said:
     a shared beginning (:data:`_STEM_FLOOR`), in time linear in the words."""
 
     def __init__(self, words: frozenset[str]) -> None:
-        self.words = words
-        self.prefixes = {
-            word[:end]
-            for word in words
-            for end in range(_STEM_FLOOR, min(len(word), _PREFIX_REACH) + 1)
+        # Each word, and each beginning of one with a mark no word has (:func:`spellings_held`).
+        self.spellings = {
+            *words,
+            *(
+                f"{word[:end]}*"
+                for word in words
+                for end in range(_STEM_FLOOR, min(len(word), _PREFIX_REACH) + 1)
+            ),
         }
 
     def holds(self, word: str) -> bool:
-        if word in self.words or (len(word) >= _STEM_FLOOR and word in self.prefixes):
-            return True
-        if word.endswith("s") and word[:-1] in self.words:
-            return True  # "apis" in "API"
-        if "-" in word:
-            # "file-mode" is not "file": a hyphenated word is held whole or not at all.
-            return False
-        return any(
-            word[:end] in self.words for end in range(_STEM_FLOOR, min(len(word), _PREFIX_REACH))
-        )
+        return any(one in self.spellings for one in spellings_held(word))
 
     def count(self, words: Iterable[str]) -> int:
         """How many of ``words`` the text holds."""
         return sum(1 for word in words if self.holds(word))
+
+
+def spellings_held(word: str) -> Iterator[str]:
+    """The :attr:`_Said.spellings` of which a text has one where it holds ``word``."""
+    yield word
+    if len(word) >= _STEM_FLOOR:
+        yield f"{word}*"
+    if word.endswith("s"):
+        yield word[:-1]  # "apis" in "API"
+    if "-" not in word:
+        # "file-mode" is not "file": a hyphenated word is held whole or not at all.
+        yield from (word[:end] for end in range(_STEM_FLOOR, min(len(word), _PREFIX_REACH)))
 
 
 def _subject(clause: str) -> frozenset[str]:

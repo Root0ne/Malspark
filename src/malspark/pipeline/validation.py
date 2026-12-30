@@ -12630,14 +12630,15 @@ def wrong_entry_citations(
     if payload is None or entries is None or not (entries.texts or entries.items is not None):
         return []
     from malspark.reporting.absence_answers import QUOTE_FLOOR
-    from malspark.reporting.unread_denials import denies_value
+    from malspark.reporting.unread_denials import DeniedActs, denies_value
 
     data = payload if isinstance(payload, dict) else getattr(payload, "__dict__", {}) or {}
-    wrong: dict[_WrongGroup, list[str]] = {}
+    # The values of each group, once each and in order.
+    wrong: dict[_WrongGroup, dict[str, None]] = {}
     # Where each group's values are written, in order: the sentence, or the
     # row's own text under its citations (:func:`cited_row_text`), each with
     # the values found there.
-    written: dict[_WrongGroup, dict[str, list[str]]] = {}
+    written: dict[_WrongGroup, dict[str, dict[str, None]]] = {}
     # Where in the answer each group is written: the sentence, or the row's own string.
     spans: dict[_WrongGroup, list[Span]] = {}
     # Each value a cited entry holds only inside a longer run, by the entries
@@ -12645,6 +12646,15 @@ def wrong_entry_citations(
     runs: dict[tuple[str, tuple[str, ...]], tuple[str, tuple[str, bool] | None]] = {}
     # Those of them whose run can be strings stored one behind the other.
     among_joined: set[tuple[str, tuple[str, ...]]] = set()
+    # The denied acts of the one text in hand, and the texts of ``spans`` in order.
+    in_hand: dict[int, DeniedActs] = {}
+    asked_in: list[str] = []
+
+    def _acts_of(text: str) -> DeniedActs:
+        if id(text) not in in_hand:
+            in_hand.clear()
+            in_hand[id(text)] = DeniedActs([text])
+        return in_hand[id(text)]
 
     def _ask(
         value: str, cited: Sequence[str], where: str, span: Span, by_record: bool = False
@@ -12671,7 +12681,7 @@ def wrong_entry_citations(
             return
         text, begin, end = span
         if denies_value(text, value, begin, end) and not _denied_beside_its_row(
-            [value], holders, entries, [span]
+            [value], holders, entries, _acts_of(text).beside([span])
         ):
             # No entry holds what the sentence says is not there; one whose row shows
             # the denied act is still asked about.
@@ -12699,13 +12709,10 @@ def wrong_entry_citations(
         inside = placed in runs
         recorded = placed in among_joined and len(value) >= QUOTE_FLOOR
         group = (tuple(known), tuple(holders), blank, by_record, inside, recorded)
-        values = wrong.setdefault(group, [])
-        if value not in values:
-            values.append(value)
-        found = written.setdefault(group, {}).setdefault(where, [])
-        if value not in found:
-            found.append(value)
+        wrong.setdefault(group, {})[value] = None
+        written.setdefault(group, {}).setdefault(where, {})[value] = None
         spans.setdefault(group, []).append(span)
+        asked_in.append(text)
 
     def _read_prose(text: Any) -> None:
         read = _text_of(text)
@@ -12760,9 +12767,12 @@ def wrong_entry_citations(
             _walk(data.get(key))
 
     violations: list[Violation] = []
-    for group, values in wrong.items():
+    acts = DeniedActs(asked_in)
+    for group, stated_there in wrong.items():
         cited, holders = group[0], group[1]
+        values = list(stated_there)
         places = written.get(group, {})
+        denial_of = acts.beside(spans.get(group, []))
         found = {
             (holder, value): _found_in(entries, holder, value)
             for value in values
@@ -12781,9 +12791,7 @@ def wrong_entry_citations(
             )
             # A denial of the act a row of the sample's shows is a question of its own.
             for value in values:
-                denied = _denied_beside_its_row(
-                    [value], holders, entries, spans.get(group, []), alone=True
-                )
+                denied = _denied_beside_its_row([value], holders, entries, denial_of, alone=True)
                 if denied:
                     violations.append(
                         Violation(
@@ -12801,11 +12809,11 @@ def wrong_entry_citations(
             Violation(
                 code=CITATION_WRONG_ENTRY_CODE,
                 message=_wrong_entry_message(group, values, runs, entries, found),
-                shown=_denied_beside_its_row(values, holders, entries, spans.get(group, [])),
+                shown=_denied_beside_its_row(values, holders, entries, denial_of),
                 path="citation",
                 quoted=tuple(places),
                 labels=tuple(
-                    _not_found_whole_label(stated, cited, holders, entries, found)
+                    _not_found_whole_label(list(stated), cited, holders, entries, found)
                     for stated in places.values()
                 ),
                 values=tuple(values),
@@ -12820,7 +12828,7 @@ def _denied_beside_its_row(
     values: Sequence[str],
     holders: Sequence[str],
     entries: EntryTexts,
-    spans: Sequence[Span],
+    denial_of: Callable[[str], str],
     *,
     alone: bool = False,
 ) -> str:
@@ -12828,17 +12836,14 @@ def _denied_beside_its_row(
     row of the sample's process tree and the text denies the act that row shows; else ``""``.
 
     The row by the platform's own mark on it (``sandbox_report.SAMPLE_TREE_KEY``), the denial
-    by :func:`~malspark.reporting.unread_denials.denied_act_beside`: an id added to such a
-    sentence leaves its denial standing beside the row. ``alone`` is a question that asks
-    nothing about the citation.
+    by ``denial_of`` (:meth:`~malspark.reporting.unread_denials.DeniedActs.beside`): an id
+    added to such a sentence leaves its denial standing beside the row. ``alone`` is a question
+    that asks nothing about the citation.
     """
     from malspark.reporting.entry_denials import held_rows
-    from malspark.reporting.unread_denials import denied_act_beside
 
     for value in values:
-        denial = next(
-            (said for text, a, b in spans if (said := denied_act_beside(text, a, b, value))), ""
-        )
+        denial = denial_of(value)
         if not denial:
             continue
         for holder in holders:
