@@ -839,6 +839,11 @@ class MarkdownRenderer:
             lines.append(_row("Signer", ctx.value(signing.signer_subject)))
         if signing.signer_issuer:
             lines.append(_row("Signer issuer", ctx.value(signing.signer_issuer)))
+        if signing.signer_not_before and signing.signer_not_after:
+            dates = f"{signing.signer_not_before} to {signing.signer_not_after}"
+            lines.append(
+                _row("Signer certificate dates", f"{ctx.value(dates)} (as it states them)")
+            )
         if signing.signature_valid is not None:
             lines.append(_row("Signature chain", "valid" if signing.signature_valid else "invalid"))
         static = report.static

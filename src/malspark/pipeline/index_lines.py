@@ -29,7 +29,7 @@ from malspark.analysis.program_map import (
 )
 from malspark.tools import artefact_index
 from malspark.tools.artefact_index import sample_text
-from malspark.tools.index_answer import left_out_of
+from malspark.tools.index_answer import kept_in_part, left_out_of
 from malspark.utils.answer_fields import cells, listed, mapped
 
 __all__ = [
@@ -496,7 +496,7 @@ def index_lines(
     first = f"{lead}{index_head(data, entry_id, len(own))}"
     last = [_not_kept(gone, entry_id)] if gone else []
     # An index kept in part lacks calls, so it does not say which functions none reaches.
-    heads = [] if left_out_of(data) else _heads(read, every, starts, own=bool(own))
+    heads = [] if kept_in_part(data) else _heads(read, every, starts, own=bool(own))
     if max_chars <= 0:
         led = [_heads_line(heads, read, None, own=bool(own))] if heads else []
         quiet = [_bare_line(bare, None, gone)] if bare else []

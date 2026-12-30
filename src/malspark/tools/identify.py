@@ -199,6 +199,10 @@ def signing_info(path: str, file_type: str | None = None) -> dict[str, Any]:
                 "issuer": info.signer_issuer,
                 "thumbprint": info.signer_thumbprint,
             }
+            if info.signer_not_before and info.signer_not_after:
+                # As the certificate states them: nothing here checks them against a clock.
+                out["authenticode"]["not_before"] = info.signer_not_before
+                out["authenticode"]["not_after"] = info.signer_not_after
     elif scheme == "apk":
         out["apk"] = _apk_signing(target, blob)
     elif scheme == "macho":

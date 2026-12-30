@@ -27,7 +27,13 @@ from malspark.schemas.evidence import (
 )
 from malspark.schemas.evidence_spill import EvidenceSpill
 from malspark.tools.artefact_index import SELF, row_line
-from malspark.tools.index_answer import LEFT_OUT, compacted, kept_within
+from malspark.tools.index_answer import (
+    LEFT_OUT,
+    LEFT_OUT_NOTE,
+    compacted,
+    kept_in_part,
+    kept_within,
+)
 from tests.linear_cost import assert_scales_grown
 
 BASE = 0x400000
@@ -244,3 +250,52 @@ class TestTheAnswerIsSaidOnce:
     def test_an_answer_with_no_rows_is_as_it_was(self) -> None:
         for answer in ({"error": "no such file"}, "text", None, {"not_read": "no", "rows": None}):
             assert compacted(answer) == answer
+
+
+class TestTheListsOfTextsGoFirst:
+    """A list a function hands to a call costs no row, no call and no name its place."""
+
+    @staticmethod
+    def _with_lists(own: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
+        plain = _answer(own=own)
+        lists = [{"at": hex(BASE + n), "entries": 1, "items": ["x" * 40]} for n in range(2)]
+        rows = [
+            {**row, "text_lists": lists} if n % 4 == 3 else row
+            for n, row in enumerate(plain["rows"])
+        ]
+        return plain, {**plain, "rows": rows}
+
+    @staticmethod
+    def _without(answer: dict[str, Any]) -> dict[str, Any]:
+        rows = [{k: v for k, v in row.items() if k != "text_lists"} for row in answer["rows"]]
+        return {k: v for k, v in answer.items() if k not in (LEFT_OUT, LEFT_OUT_NOTE)} | {
+            "rows": rows
+        }
+
+    @pytest.mark.parametrize("spare", [260, 900, 1_300])
+    def test_only_the_lists_past_the_room_are_left_out_and_counted(self, spare: int) -> None:
+        plain, answer = self._with_lists(own=4)
+        room = len(json.dumps(plain)) + spare
+        kept = kept_within(answer, room)
+        assert kept is not None and len(json.dumps(kept)) <= room
+        assert self._without(kept) == plain
+        held = sum(len(row.get("text_lists", ())) for row in kept["rows"])
+        assert kept[LEFT_OUT] == {"text_lists": 20 - held} and held < 20
+        assert kept[LEFT_OUT_NOTE].startswith("not kept in this entry")
+        assert not kept_in_part(kept)
+        if held:
+            # The program's own function first, though its row is the last.
+            assert "text_lists" in kept["rows"][-1]
+
+    def test_with_no_room_for_the_rows_the_rows_kept_are_those_of_no_lists(self) -> None:
+        plain, answer = self._with_lists()
+        room = len(json.dumps(plain)) // 2
+        cut, kept = kept_within(plain, room), kept_within(answer, room)
+        assert cut is not None and kept is not None
+        assert len(cut["rows"]) - len(kept["rows"]) <= 1
+        assert not any("text_lists" in row for row in kept["rows"])
+        assert kept[LEFT_OUT]["text_lists"] == 20 and kept_in_part(kept)
+
+    def test_one_that_fits_is_as_it_was(self) -> None:
+        _plain, answer = self._with_lists()
+        assert kept_within(answer, len(json.dumps(answer))) == answer

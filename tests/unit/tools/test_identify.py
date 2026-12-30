@@ -405,6 +405,21 @@ class TestWhoSignedIt:
         result = identify.signing_info(_write(tmp_path, "s.exe", _signed_pe(der)), file_type="pe")
         assert result["authenticode"]["thumbprint"] == publisher.fingerprint(hashes.SHA1()).hex()
 
+    def test_the_dates_are_the_ones_its_certificate_states(self, tmp_path: Path) -> None:
+        pytest.importorskip("pefile")
+        der, _publisher = _authenticode_blob()
+        result = identify.signing_info(_write(tmp_path, "s.exe", _signed_pe(der)), file_type="pe")
+        assert result["authenticode"]["not_before"] == "2026-01-01T00:00:00Z"
+        assert result["authenticode"]["not_after"] == "2027-01-01T00:00:00Z"
+
+    @pytest.mark.parametrize("blob", [_unsigned_pe(), _signed_pe(b"no certificate at all")])
+    def test_no_dates_are_stated_where_no_certificate_was_read(
+        self, tmp_path: Path, blob: bytes
+    ) -> None:
+        pytest.importorskip("pefile")
+        result = identify.signing_info(_write(tmp_path, "s.exe", blob), file_type="pe")
+        assert set(result["authenticode"]) == {"present", "subject", "issuer", "thumbprint"}
+
     def test_the_signer_is_the_leaf_and_not_its_authority(self, tmp_path: Path) -> None:
         """The blob carries the chain; the one that signed the file is the one
         nothing else in it issued."""

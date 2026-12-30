@@ -2757,10 +2757,11 @@ def _record_tool(
     def _beside_listing(entry: Any, text: str) -> str:
         """What the function index states at the addresses a listing names or a call asks about.
 
-        (``agents.listing_notes``.) A shorter note where the conversation has not the room of a whole one,
-        and none where it has no room for that either.
+        (``agents.listing_notes``.) A shorter note, and one without its lists of texts, where
+        the conversation has not the room of a whole one, and none where it has no room for
+        that either.
         """
-        from malspark.agents.listing_notes import NOTE_SIZES
+        from malspark.agents.listing_notes import MAX_LISTS_CHARS, NOTE_SIZES
         from malspark.llm.context_window import ContextBudget
 
         if listings is None or entry is None:
@@ -2770,7 +2771,9 @@ def _record_tool(
             limit = next(
                 (n for n in NOTE_SIZES if room is None or room.room_for(n, recorder.agent)), 0
             )
-            note = listings.note(entry, text, limit, schema_says) if limit else ""
+            whole = limit + MAX_LISTS_CHARS
+            lists = MAX_LISTS_CHARS if room is None or room.room_for(whole, recorder.agent) else 0
+            note = listings.note(entry, text, limit, schema_says, lists) if limit else ""
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note on the listing of '%s' was not read (%s).", name, exc)
             return ""

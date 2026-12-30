@@ -22,8 +22,10 @@ declared kind, never by the tool that gave it. The shipped list is the same
 code the `analysis` sidecar serves, called in-process, in a fixed order so the
 ids a sample produces are the same from one run to the next: `identify_file`
 and `hashes`; `signing_info` for the routed format alone
-(Authenticode for a PE, with the signer's subject, issuer and thumbprint read
-out of the certificate table and no chain verdict claimed; the APK signing
+(Authenticode for a PE, with the signer's subject, issuer and thumbprint and the
+two dates its certificate states, in UTC (`not_before`, `not_after`), read out
+of the certificate table, with no chain verdict claimed and the dates checked
+against nothing; the APK signing
 block for an APK; `LC_CODE_SIGNATURE` for a Mach-O; and for anything else the
 fact that it has no signing scheme; a file it could not read for one answers
 `present: None` with the reason, which no reader takes for "unsigned");
@@ -320,6 +322,54 @@ Each row holds, with the entry id that states each cell:
   it, the `header` that leads to it, and the other places the function names it
   by (`also_at`). Overlapping counts share one bound of four times the file's
   size, and what it left unread is counted (`texts_unread`);
+- the lists of texts it builds in its stack frame and hands to a call, as a
+  program does that starts another one with arguments or puts a line together
+  (`tools.argument_lists`), under `text_lists`: the call's address (`at`), what
+  is called (`callee`, or `slot` for a call through one), the texts among the
+  call's arguments before the list (`before`) and the entries in their order
+  (`items`). An entry is a text, `made_from` with the texts that the call whose
+  result it is was given, up to three calls deep, or `null` where it was not
+  read. A text of a section the program may write is given as the file holds it
+  (`text`, with `section_writable`), and `ends_at_null` marks a list a stored null
+  ends where an entry that is no text may be null too: the list then ends there.
+  In `before` and `made_from`, `null` stands in its place for one or more
+  arguments that were not read. What a call does with its texts is not said. The number of entries is the
+  one the code hands on beside the list, or what a stored null ends. Only what
+  holds on every path to the call is stated: each entry is stored in the
+  straight run of code before it, and a value taken from another slot counts
+  only where one store of the function sets that slot, before the load on every
+  path, and no call could write it. A row of structures begins as a list of
+  texts does, so a list is stated only where the function's frame has no room for as
+  many rows of something wider in its place. In code that counts its texts an argument
+  has one type: there one such list keeps the others handed to the same argument of the
+  same callee. The ones left out, those the code does not show to be an argument of the
+  call, those beside which it hands on a larger number, and those that a member of a
+  structure may stand behind are counted (`text_lists_unsure`). The last are, in code
+  that does not count its texts, those right behind whose end the function stores
+  something anywhere (behind a stated number of entries, something other than null) or
+  hands on the very address of that place (to a call, into memory, or in a register past
+  a branch or one the call gives back; an address counted from another stack pointer may
+  be that one), those inside which a store of no stated extent begins (beside a number,
+  not one by a string instruction that is seen to clear), and those ended by a null where
+  an address at or below the list's start was handed on before in one of these ways,
+  unless as this list and in none of those registers besides, or such a store may have
+  begun there. Three stores do not count: a register the function saves for its caller, the compiler's guard of the stack
+  and, on x86, the saved chain of exception handlers. Not seen is, where the number beside
+  the structure equals the number of its texts, a member set by a call that was handed the
+  structure itself, or by the function through an address it counts from the structure's
+  start or adds to the stack or the frame pointer. Nor is a buffer behind the texts, with a
+  number or a null, that is filled from its end downwards. A structure that is whole with
+  its texts and a null is stated as a list of them: nothing in the code tells the two apart. In x86 code
+  that does not count its texts, a list whose slots are addressed by `esp` after a call
+  is not stated. At most 8 MiB of code are read for
+  lists; the functions past that and the bytes of their code are counted
+  (`text_lists_unread`). A text the function itself writes over, and one that may
+  as well be the first letter of a UTF-16 text, are not read. A function with a jump to a computed address
+  states no list, nor does one that holds nothing else the index lists. A list
+  has the same bounds as a table, all lists together at most the file's size,
+  and each says what it left out (`items_left_out`, `before_left_out`,
+  `texts_shortened`). It is no artefact of its own: its texts are counted once,
+  as the texts they are, and the row's line says only how many lists there are;
 - the capa rules that matched at its start or inside it;
 - its callers and callees, and how many of its direct callees hold artefacts
   of their own and how many those are, counted per callee: each callee's own
@@ -464,8 +514,10 @@ In the ledger too the index is counted apart: it may take twice
 answered it, and takes no byte of the pack's other answers. Its rows are kept
 without their empty parts, which reads the same. An index larger than that is
 kept in part (`tools.index_answer`; a structure a server returned beside a prose
-text shares the room with that text): its counts and sentences, the program's
-own functions, then the rows in rank order, then the calls and names it states
+text shares the room with that text). The lists of texts (`text_lists`) go first:
+where the index fits without them, only the lists past the room are left out, those of the
+program's own functions last, and nothing else is cut. Else it keeps its counts and
+sentences, the program's own functions, then the rows in rank order, then the calls and names it states
 beside the rows. `left_out` counts what was left out by its field,
 `left_out_note` says why and where it is, and the job's store keeps the whole
 answer as it keeps any answer the budget cuts. The question about unread
@@ -576,7 +628,7 @@ hexadecimal, with or without `0x` (the pack prints hex, so a bare number is
 never decimal); a value at or above the image base is tried first as a virtual
 address, then as an offset. The answer is the row of the function that starts
 at the address or holds it, with its callers and callees, the texts it refers to
-(`plain_strings`, `decoded_strings`, `text_tables`) and, where the code
+(`plain_strings`, `decoded_strings`, `text_tables`, `text_lists`) and, where the code
 shows one, its thread starts and addresses taken, and `address_read`
 says which reading answered and whether the address is the start or inside;
 an address no function starts at or holds, or text that is not an address, is

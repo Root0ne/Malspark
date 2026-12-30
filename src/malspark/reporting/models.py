@@ -98,6 +98,10 @@ class SignatureInfo(BaseModel):
     # every signing-certificate feed name one. The identifier the subject and
     # issuer above were read from.
     signer_thumbprint: str | None = None
+    # The first and the last moment the certificate states for itself, ISO in UTC. Nothing
+    # was verified: they do not say whether the certificate or the signature holds.
+    signer_not_before: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    signer_not_after: str | None = Field(default=None, exclude_if=lambda value: value is None)
     signature_valid: bool | None = None
     # The pack's ``signing_info`` entry these facts were read from; without one
     # ``is_signed=False`` says only that no check looked.

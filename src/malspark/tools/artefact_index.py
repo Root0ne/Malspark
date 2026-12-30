@@ -70,7 +70,9 @@ What it states, and nothing else:
   plain string is also a text whose length the program counts, beside the
   address in the code or in a header the code refers to, and a table of texts
   is stated as one (``text_tables``): ``tools.data_texts`` says how each is
-  read and what bounds it. A decoded
+  read and what bounds it. The lists of texts it builds and hands to a call
+  (``text_lists``, ``tools.argument_lists``) are no artefacts of their own: a
+  function that holds nothing else is no row, and its lists are not stated. A decoded
   string is one the blob decoder states this function refers to, or one an
   emulator decoded at a call site inside it (a stack or tight string: in the
   function the emulator names).
@@ -136,6 +138,15 @@ from pathlib import Path
 from typing import Any
 
 from malspark.tools import function_table, pe_image
+from malspark.tools.argument_lists import (
+    ArgumentLists,
+    FileText,
+    FunctionLists,
+    Made,
+    TextList,
+    certain,
+    written_size,
+)
 from malspark.tools.call_sites import (
     _LEGACY_PREFIXES,
     _ONE_BYTE_MODRM,
@@ -146,6 +157,8 @@ from malspark.tools.call_sites import (
     decode,
 )
 from malspark.tools.data_texts import (
+    TABLE_TEXT_CHARS,
+    TABLE_TEXTS_KEPT,
     CountReader,
     Counts,
     DataText,
@@ -167,6 +180,7 @@ __all__ = [
     "SELF",
     "SHARED_BYTES",
     "TEXTS_UNREAD",
+    "LISTS_UNSURE",
     "TOOL",
     "UNDECODED_FUNCTIONS",
     "UNPLACED",
@@ -228,6 +242,13 @@ class _Function:
     takes_base: bool = False
     indexed: set[int] = field(default_factory=set)
     undecoded: bool = False
+    # Where its code was read, as ranges, and whether it takes the address of a slot of its
+    # frame: only such a function hands on a list of texts (``ArgumentLists``).
+    spans: list[list[int]] = field(default_factory=list)
+    takes_frame: bool = False
+    # How many bytes of arguments it takes off the stack where it returns.
+    pops: int = 0
+    lists: FunctionLists | None = None
     # The bytes of the instructions read in it, padding interrupts left out.
     size: int = 0
     # The decoding stopped at a byte of the file decoded for another section.
@@ -266,6 +287,8 @@ class _Graph:
     taken: dict[int, set[int]] = field(default_factory=dict)
     # How many stated starts lie inside a function of the file's own table.
     starts_inside: int = 0
+    # The bytes of code of each function not read for the lists of texts it hands to a call.
+    lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
 
@@ -277,6 +300,9 @@ class _Graph:
 # the memory a walk that reads a few bytes of a large section takes, never
 # what the walk reads.
 _MARK_PAGE = pe_image._WINDOW_BYTES
+
+# How many bytes of code are read once more for the lists of texts a function hands to a call.
+LISTS_CODE_READ = 8 << 20
 
 
 class _Marks:
@@ -501,6 +527,8 @@ class _Reader:
         self.numbers: dict[int, int] = {}
         self.shared = self._place({rva: s.raw_offset for rva, s in last.items()}, entry)
         self.attributing = False
+        # The places a branch either walk read leads to, as the marks place them.
+        self.led_to = _Marks()
         # Which instruction starts a walk has decoded, by their place in the marks.
         self.read = _Marks(self.shared)
         self.graph.sections = self.sections
@@ -583,7 +611,45 @@ class _Reader:
                 self.add(start, _AFTER_PADDING)
                 self._read_queued(len(self.queue) - 1)
         self._read_left_out(first)
+        self._read_lists()
         return self.graph
+
+    def _read_lists(self) -> None:
+        """Read the lists of texts each function hands to a call, once every branch is known."""
+
+        def pops(start: int) -> int:
+            held = self.graph.functions.get(start)
+            return held.pops if held is not None else 0
+
+        # Linear in the code, but a file may hold any amount of it.
+        room = LISTS_CODE_READ
+        reader = ArgumentLists(self.image, self._is_led_to, self._section, self._called, pops)
+        for function in self.graph.functions.values():
+            if function.takes_frame and function.data_refs and not function.shared:
+                spans = [(begin, end) for begin, end in function.spans]
+                size = sum(end - begin for begin, end in spans)
+                if size <= room:
+                    room -= size
+                    function.lists = reader.of(function.start, spans, function.counted)
+                else:
+                    self.graph.lists_unread.append(size)
+            function.spans = []
+
+    def _is_led_to(self, rva: int) -> bool:
+        """Whether a branch of the program leads to ``rva``."""
+        found = self._section(rva)
+        return found is not None and bool(self.led_to[self.placed[found[0]] + rva - found[0]])
+
+    def _called(self, rva: int, ins: Instruction) -> tuple[str, int | str] | None:
+        """What the call at ``rva`` names, as a row does: an import, a function's start, a slot."""
+        found = self._callee(rva, ins)
+        if found is not None and found[0] == "function":
+            target = self.start_of(int(found[1]))
+            return ("function", target) if self._section(target) is not None else None
+        if found is None and ins.target[0] == "mem":
+            after = rva + ins.length if ins.rip_relative else -self.image.image_base
+            return "slot", after + ins.target[1]
+        return found
 
     def _read_left_out(self, first: _Marks | None = None) -> None:
         """Read each block out of its function's bound that no function has, for the first
@@ -709,6 +775,11 @@ class _Reader:
 
     def _note(self, function: _Function, rva: int, ins: Instruction, code: Code, at: int) -> None:
         """What one decoded instruction says: its call, and in the second walk the rest."""
+        if ins.target[0] in ("jump", "branch"):
+            place = rva + ins.length + ins.target[1]
+            found = self._section(place)
+            if found is not None:
+                self.led_to[self.placed[found[0]] + place - found[0]] = 1
         if ins.kind == "call":
             callee = self._callee(rva, ins)
             if callee is not None and callee[0] == "function":
@@ -735,6 +806,15 @@ class _Reader:
             return
         if code[at] != 0xCC:
             function.size += ins.length
+        if code[at] == 0xC2:
+            function.pops = int.from_bytes(code[at + 1 : at + 3], "little")
+        if function.spans and function.spans[-1][1] == rva:
+            function.spans[-1][1] = rva + ins.length
+        else:
+            function.spans.append([rva, rva + ins.length])
+        if not function.takes_frame and 0x8D in code[at : at + 2]:
+            taken_slot = _frame_ref(code, at)
+            function.takes_frame = taken_slot is not None and taken_slot[1] == 0x8D
         if ins.kind == "stop" and _indirect_jump(code, at, self.image.is64):
             slot = self._through(code, at, rva, ins, jump=True)
             if slot is not None:
@@ -1532,6 +1612,12 @@ class _Rows:
         self.cells: dict[int, dict[tuple[str, str], _Cell]] = {}
         # The tables of texts each function refers to, as its row states them.
         self.tables: dict[int, list[TextArray]] = {}
+        # The lists of texts each function hands to a call, each with whether its texts are
+        # written, and the names of the slots the hash resolution fills.
+        self.lists: dict[int, list[tuple[TextList, bool]]] = {}
+        # How many more there are that may be something else.
+        self.lists_unsure = 0
+        self.slots: Mapping[int, tuple[str, int]] = {}
 
     def add(
         self,
@@ -1797,6 +1883,7 @@ def index_image(
             else:
                 function.unnamed_calls += count
     _relations(graph, filled)
+    rows.slots = filled
 
     def place(where: list[int], kind: str, value: str, source: str, what: str) -> None:
         if not where:
@@ -1873,6 +1960,10 @@ def index_image(
     )
     if unread:
         data[TEXTS_UNREAD] = unread
+    if rows.lists_unsure:
+        data[LISTS_UNSURE] = rows.lists_unsure
+    if unread_code := graph.lists_unread:
+        data[LISTS_UNREAD] = {"functions": len(unread_code), "bytes": sum(unread_code)}
     data.update(program.fields(base, rows.cells))
     if rule_sources:
         data["rule_sources"] = dict(rule_sources)
@@ -1937,7 +2028,8 @@ def _place_texts(image: Image, graph: _Graph, rows: _Rows) -> int:
 
     A table's texts are written in the row of every function that refers to
     it, until the tables written hold as many characters as the file has
-    bytes; a table past that is stated with its entries and no texts.
+    bytes; a table past that is stated with its entries and no texts. The lists
+    a function hands to a call are written under a bound of the same size.
     """
     functions = graph.functions.values()
     read = DataTexts(
@@ -1966,6 +2058,20 @@ def _place_texts(image: Image, graph: _Graph, rows: _Rows) -> int:
             rows.tables.setdefault(function.start, []).append(table)
             for value in table.texts:
                 rows.add(function.start, "table", value, SELF)
+    room = len(image.data)
+    found_lists: dict[int, list[TextList]] = {}
+    for function in functions:
+        if function.lists is not None:
+            found_lists[function.start] = function.lists.lists(read)
+            rows.lists_unsure += function.lists.unpassed + len(found_lists[function.start])
+            function.lists = None
+    for start, sure in certain(found_lists).items():
+        rows.lists_unsure -= len(sure)
+        for one in sure:
+            size = written_size(one.before) + written_size(one.entries)
+            kept = size <= room
+            room -= size if kept else 0
+            rows.lists.setdefault(start, []).append((one, kept))
     return read.unread + left_out
 
 
@@ -2269,6 +2375,7 @@ def _answer(
                 reached += theirs
         listed = sorted(cells.values(), key=lambda c: (_KIND_ORDER[c.kind], c.value))
         tables = [_table(t, base) for t in rows.tables.get(start, ())]
+        lists = [_list(one, kept, base, rows.slots) for one, kept in rows.lists.get(start, ())]
         row: dict[str, Any] = {
             "function": va(start),
             "offset": hex(start),
@@ -2280,6 +2387,7 @@ def _answer(
             "plain_strings": [_cell(c, base) for c in listed if c.kind == "plain"],
             rules_key: [_cell(c, base) for c in listed if c.kind == "rule"],
             **({"text_tables": tables} if tables else {}),
+            **({"text_lists": lists} if lists else {}),
             "callers": [va(c) for c in sorted(callers.get(start, ()))],
             "callees": [va(c) for c in sorted(held.callees if held else ())],
             "indirect": {"artefacts": reached, "through": through},
@@ -2369,6 +2477,54 @@ def _table(table: TextArray, base: int) -> dict[str, Any]:
     }
     if table.cut:
         out["texts_shortened"] = table.cut
+    return out
+
+
+def _list(
+    one: TextList, kept: bool, base: int, slots: Mapping[int, tuple[str, int]]
+) -> dict[str, Any]:
+    """A list a function hands to a call; ``slots`` names the slots the hash resolution fills.
+
+    ``kept``: whether its texts are written; else it is stated with its entries alone.
+    """
+    out: dict[str, Any] = {"at": hex(base + one.call)}
+    if one.to_null:
+        out["ends_at_null"] = True
+    if one.callee is not None:
+        kind, value = one.callee
+        if kind == "slot" and isinstance(value, int):
+            out["slot"] = hex(base + value)
+            if value in slots:
+                out["callee"] = slots[value][0]
+        else:
+            out["callee"] = hex(base + value) if isinstance(value, int) else _short_import(value)
+    shortened = 0
+
+    def written(entries: Sequence[str | Made | None]) -> list[Any]:
+        nonlocal shortened
+        said: list[Any] = []
+        for entry in entries[:TABLE_TEXTS_KEPT]:
+            if isinstance(entry, Made):
+                said.append({"made_from": written(entry.given)})
+                if len(entry.given) > TABLE_TEXTS_KEPT:
+                    said[-1]["left_out"] = len(entry.given) - TABLE_TEXTS_KEPT
+            else:
+                shortened += entry is not None and len(entry) > TABLE_TEXT_CHARS
+                said.append(entry if entry is None else entry[:TABLE_TEXT_CHARS])
+                if isinstance(entry, FileText):
+                    said[-1] = {"text": said[-1], "section_writable": True}
+        return said
+
+    out["before"] = written(one.before) if kept else []
+    if len(out["before"]) < len(one.before):
+        out["before_left_out"] = len(one.before) - len(out["before"])
+    out["entries"] = len(one.entries)
+    out["items"] = written(one.entries) if kept else []
+    if len(out["items"]) < len(one.entries):
+        out["items_left_out"] = len(one.entries) - len(out["items"])
+    if shortened:
+        out["texts_shortened"] = shortened
+    out["sources"] = [SELF]
     return out
 
 
@@ -2501,6 +2657,11 @@ IMPORTS_CUT = "imports_cut"
 # How many counted texts and tables were not read, or not written, whole: past the
 # bound of what overlapping ones may cost. Absent where every one was.
 TEXTS_UNREAD = "texts_unread"
+# How many lists of texts a call may be handed are not stated: their entries may be parts
+# of larger ones, or the call may not be handed them. Absent where there is none.
+LISTS_UNSURE = "text_lists_unsure"
+# The functions, and the bytes of their code, that were not read for such lists.
+LISTS_UNREAD = "text_lists_unread"
 # What a table's cell, and the row's line, says where its number of entries is a
 # reading: what ended it. Another number the code has beside the table's address
 # is under ``number_beside``.
@@ -2607,6 +2768,19 @@ def head_text(data: Mapping[str, Any], rows: int) -> str:
             f"; {texts_unread} texts or tables of texts whose length the file states were "
             "not read or not listed whole: together they are far larger than the file"
         )
+    if lists_unsure := _number(data, LISTS_UNSURE):
+        noun = "list of texts is" if lists_unsure == 1 else "lists of texts are"
+        said += (
+            f"; {lists_unsure} possible {noun} not stated, since the code does not show for "
+            "certain that a call is handed such a list"
+        )
+    if unread_code := mapped(data, LISTS_UNREAD):
+        count = _number(unread_code, "functions")
+        noun = "function was" if count == 1 else "functions were"
+        said += (
+            f"; {count} {noun} not read for lists of texts handed to calls: their "
+            f"{_number(unread_code, 'bytes')} bytes of code are past the bound of that reading"
+        )
     if data.get(NAMED_BY):
         said += f"; {_own_code_said(data)}"
     if data.get(IMPORTS_CUT):
@@ -2694,6 +2868,8 @@ RULES_UNLABELLED = "rules"
 
 # How a row's line says the size of tables whose number of entries is a reading.
 TABLES_READ = "{n} {texts}, read {ended}"
+# How it counts the lists of texts a function hands to calls.
+LISTS_SAID = "{n} lists of texts to calls"
 
 
 def _number(table: Mapping[str, Any], key: str) -> int:
@@ -2752,6 +2928,10 @@ def row_parts(
                 texts.append(f"{len(cells)} {noun} of {said} ({', '.join(_ids(cells, entry_id))})")
     if texts:
         parts.append("refers to " + ", ".join(texts))
+    lists = _cells_at(row, "text_lists")
+    if lists:
+        said = "1 list of texts to a call" if len(lists) == 1 else LISTS_SAID.format(n=len(lists))
+        parts.append(f"hands {said} ({', '.join(_ids(lists, entry_id))})")
     named_by = dict(labels or {})
     grouped: dict[str, list[Mapping[str, Any]]] = {}
     for cell in rule_cells(row):
@@ -2979,6 +3159,7 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
     for key in (
         SHARED_BYTES,
         TEXTS_UNREAD,
+        LISTS_UNSURE,
         IMPORTS_CUT,
         NAMED_BY,
         OWNERLESS,
@@ -3017,7 +3198,7 @@ def served_index(path: str | Path, address: Any = None) -> dict[str, Any]:
 _RELATION_KEYS = ("started_as_thread_by", "starts_threads", "address_taken_by", "takes_address_of")
 
 # The texts a row refers to, which its line counts and an answer for its address gives whole.
-_TEXT_KEYS = ("plain_strings", "decoded_strings", "text_tables")
+_TEXT_KEYS = ("plain_strings", "decoded_strings", "text_tables", "text_lists")
 
 _SERVED_KEYS = (
     "tool",

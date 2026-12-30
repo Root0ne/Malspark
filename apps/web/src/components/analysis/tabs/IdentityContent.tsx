@@ -193,6 +193,13 @@ export default function IdentityTab() {
               { label: "Signer subject", value: identity.signing.signer_subject ?? "" },
               { label: "Issuer", value: identity.signing.signer_issuer ?? "" },
               {
+                label: "Certificate dates (as stated)",
+                value:
+                  identity.signing.signer_not_before && identity.signing.signer_not_after
+                    ? `${identity.signing.signer_not_before} to ${identity.signing.signer_not_after}`
+                    : "",
+              },
+              {
                 label: "Signature valid",
                 value:
                   identity.signing.signature_valid == null
