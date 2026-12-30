@@ -13,10 +13,18 @@ from types import SimpleNamespace
 
 import pytest
 
+from malspark.agents.ledger_reads import LedgerReads
 from malspark.agents.tool_fence import quoted_value
-from malspark.reporting.composer import BELOW_THE_STEP, sandbox_detonations, selected_note
+from malspark.reporting.composer import (
+    BELOW_THE_STEP,
+    SelectedFrame,
+    sandbox_detonations,
+    selected_note,
+    selected_request,
+)
 from malspark.reporting.section_selection import (
     LEFT_OUT,
+    LONG_FACT_CHARS,
     TOGETHER_CHARS,
     Answer,
     Claim,
@@ -25,6 +33,8 @@ from malspark.reporting.section_selection import (
     reads_as_text,
     select,
 )
+from malspark.reporting.verdict_grounds import Shown
+from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales
 
 OPTIONS = [(f"--mode{n}", f"works in the way number {n} of the tool") for n in range(16)]
@@ -84,13 +94,14 @@ class TestARunningText:
         assert not shown.own_left
 
     def test_its_place_says_what_it_is_how_long_and_how_it_is_read(self) -> None:
-        shown = select(_material(NOTE), 1_200)
-        length = len(str(quoted_value(NOTE)))
+        shown = select(_material(NOTE, reads=True), 1_200)
+        # As the text is, not as a quoted value writes it out.
+        length = len(NOTE)
 
         said = f'[not shown, a text of {length:,} characters that begins "YOUR ID: 00 Your files'
         assert said in shown.pack
         assert 'in ev_0002: read_evidence {"evidence_id": "ev_0002"}]' in shown.pack
-        closed = select(_material(NOTE, reads=False), 1_200).pack
+        closed = select(_material(NOTE), 1_200).pack
         assert said in closed and "read_evidence" not in closed
 
     def test_a_second_copy_is_said_to_stand_elsewhere(self) -> None:
@@ -114,19 +125,81 @@ class TestARunningText:
         given = select(Material(answers=[Answer('- "report" (source: ev_0005)', body)]), 2_000)
         assert given.answers[0] is not None and "name_" in given.answers[0][0]
 
-    def test_a_section_is_told_of_its_own_that_found_no_room(self) -> None:
+    def _own_left(self) -> tuple[Material, Selection]:
         claims = tuple(_claim(n, f'It says "Do not try the way {n}, it never".') for n in (3, 4))
-        material = _material(NOTE * 3, claims=claims)
-        shown = select(material, 2_500)
+        material = _material(NOTE * 3, claims=claims, reads=True)
+        return material, select(material, 2_500)
 
-        note = selected_note(material, shown, reads=True)
-        line = note.split("\n")[-1]
-        assert line.startswith("NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT, open it before")
-        assert "ev_0002" in line and "YOUR ID: 00" in line
-        assert "open it" not in selected_note(material, shown, reads=False)
+    def test_a_section_is_told_of_its_own_that_found_no_room(self) -> None:
+        material, shown = self._own_left()
+        line = selected_note(material, shown, reads=True).split("\n")[-1]
+        assert line.startswith("NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT: a text of")
+        assert line.endswith(", in ev_0002.") and "YOUR ID: 00" in line
         # One no claim speaks of is no text of the section's.
         other = _material(NOTE * 3)
         assert "\n" not in selected_note(other, select(other, 2_500), reads=True)
+
+    def test_it_is_to_be_opened_where_the_call_shows_it_whole_and_fits(self) -> None:
+        material, shown = self._own_left()
+        whole = f"[strings]\n{json.dumps({'text': NOTE * 3})}"
+
+        def _line(answer: str, spare: int) -> str:
+            note = selected_note(
+                material, shown, reads=True, opened=lambda _entry: answer, spare=spare
+            )
+            return note.split("\n")[-1]
+
+        said = _line(whole, len(whole) + 3_000)
+        assert "open it before you write: a text of" in said
+        assert f'read_evidence {{"evidence_id": "ev_0002"}} answers {len(whole):,} char' in said
+        for answer, spare in ((whole, len(whole)), (whole[:-90], 90_000), ("", 90_000)):
+            assert "open it" not in _line(answer, spare)
+
+    def test_a_request_orders_no_call_that_takes_it_over_its_bound(self) -> None:
+        claims = tuple(_claim(n, f'It says "Do not try the way {n}, it never".') for n in (3, 4))
+        text = NOTE * 9
+        assert len(str(quoted_value(text))) < LONG_FACT_CHARS
+        material = _material(text, claims=claims, reads=True)
+        for size in (len(text) + 40, 90_000):
+            answer = text.ljust(size)
+            frame = SelectedFrame(
+                "ransom_note", asked="Write it.", opened=lambda _entry, a=answer: a
+            )
+            for room in (9_000, 14_000, 20_000):
+                request = selected_request(frame, material, room)
+                if "open it before you write" in request.text:
+                    assert len(request.text) + size <= room
+
+    def test_what_a_read_shows_whole(self) -> None:
+        def _entry(name: str, output: str) -> LedgerEntry:
+            return LedgerEntry(id=name, agent="static", tool="strings", output=output)
+
+        reads = LedgerReads([_entry("ev_0002", NOTE)])
+        assert NOTE.strip() in reads.whole_answer("ev_0002")
+        assert reads.whole_answer("ev_0002") in reads.read({"evidence_id": "ev_0002"})
+        assert reads.whole_answer("ev_0009") == ""
+        reads._sizer = SimpleNamespace(_max_output_chars=200)  # type: ignore[assignment]
+        assert reads.whole_answer("ev_0002") == ""
+
+    def test_one_no_request_can_hold_is_read_by_its_rows(self) -> None:
+        text = "\n".join(f"The part {n} opens name_{n}.dat and writes it." for n in range(400))
+        assert len(text) > LONG_FACT_CHARS
+        pack = f"[ev_0002] texts: {quoted_value(text)}"
+        shown = select(Material(pack=pack, asked="It opens name_233.dat."), 3_000)
+        assert "name_233.dat" in shown.pack and "a text of" not in shown.pack
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            "0040{n:04x}  4d 5a 90 00 03 00 00 {n:02x}  MZ......",
+            "{n},name_{n}.dll,0x{n:x},true",
+            "| {n} | name_{n} | {n} |",
+            "0x40{n:04x}: mov eax, 0x{n:x}",
+        ],
+    )
+    def test_a_long_table_is_read_by_its_rows(self, row: str) -> None:
+        table = "\n".join(row.format(n=n) for n in range(100, 300))
+        assert not reads_as_text(str(quoted_value(table)))
 
     def test_what_reads_as_one(self) -> None:
         for text in (USAGE, NOTE, SCRIPT):
@@ -204,6 +277,23 @@ class TestWhatBelongsTogether:
         # Said again where the rows before it were of another list.
         assert re.search(r"\[…\] \(signature gamma \(60 of 60 listed\)\) tool_gamma_", shown)
 
+    def test_a_row_of_a_record_with_the_name_of_its_own_list(self) -> None:
+        # A line closes one record and opens the next, and no list is named by the one before.
+        body = json.dumps(
+            {
+                "alpha": [{"part": f"a_{n}.exe", "size": n} for n in range(150)],
+                "beta": [{"part": f"b_{n}.exe", "size": n} for n in range(150)],
+            },
+            indent=1,
+        ).replace("},\n  {", "}, {")
+        given = select(
+            Material(answers=[Answer('- "x"', body)], asked="It holds a_77.exe, b_99.exe."), 2_500
+        ).answers[0]
+        assert given is not None
+        for name, part in (("alpha", "a_77.exe"), ("beta", "b_99.exe")):
+            before = given[0][: given[0].index(part)]
+            assert re.findall(r'"(alpha|beta)"', before)[-1:] == [name]
+
     def test_a_row_of_a_line_stands_behind_what_names_the_line(self) -> None:
         shown = select(_material(asked="It holds part_377.exe."), 1_500).pack
         row = shown.split("\n")[1]
@@ -270,6 +360,39 @@ class TestADetonation:
         marks = re.findall(r"\[…\] \((d\d)", shown)
         assert {"d2", "d3"} == set(marks) and marks == sorted(marks)
 
+    @pytest.mark.parametrize(("name", "mark"), [("run_900.exe", "d2"), ("go_900.exe", "d3")])
+    def test_a_list_within_a_list_leaves_it_its_own(self, name: str, mark: str) -> None:
+        # The names behind the list that is closed are still of the detonation around it.
+        fact = "- later: " + json.dumps(
+            [
+                {
+                    "observed": f"started (detonation {number})",
+                    "rows": [["a", "b"], *(f"{word}_{n}.exe" for n in range(1_500))],
+                }
+                for number, word in ((2, "run"), (3, "go"))
+            ]
+        )
+        shown = select(Material(facts=[fact], asked=f"It ran {name}."), 3_000).facts[0]
+        assert re.findall(r"\((d\d)[,)]", shown[: shown.index(name)])[-1:] == [mark]
+
+    def test_the_heading_of_an_answer_says_it(self) -> None:
+        answers = [
+            Answer(
+                '- "processes" (source: ev_0020)',
+                "\n".join(f"later_{n}.exe started part_{n}.exe" for n in range(900)),
+            ),
+            Answer('- "strings" (source: ev_0011)', "a text"),
+        ]
+        material = Material(answers=answers, detonations=self.HELD)
+        assert [one.head for one in material.marked_answers] == [
+            '- "processes" (source: ev_0020) (d2)',
+            '- "strings" (source: ev_0011)',
+        ]
+        request = selected_request(SelectedFrame("discovery", tools=2), material, 20_000)
+        assert "(source: ev_0020) (d2)" in request.text
+        # A correction that asks about the entry says it as well.
+        assert "(source: ev_0020) (d2)" in request.about("What of ev_0020?", 5_000)
+
     def test_a_run_of_one_detonation_marks_nothing(self) -> None:
         shown = select(Material(pack=self.PACK), 2_600).pack
         assert "(d1)" not in shown
@@ -295,17 +418,61 @@ def test_a_request_denser_than_the_mean_of_its_run_stays_below_the_step() -> Non
     assert BELOW_THE_STEP * 1.123 < 1
 
 
+class TestWhatTheSelectionAddsIsNoEntrys:
+    def _shown(self, reads: bool = False) -> tuple[str, bool, str]:
+        facts = f"[ev_0002] index: functions\n[ev_0003] texts: {_row(NOTE)[2:]}"
+        return Shown(decided="It holds `part_377.exe`.", facts=facts, reads=reads).text(3_000)
+
+    def test_the_facts_a_ground_is_held_to_hold_none_of_it(self) -> None:
+        text, part, facts = self._shown()
+        assert part and LEFT_OUT in text and "a text of" in text
+        assert "part_377.exe" in facts and "[ev_0003] texts: " in facts
+        assert not any(said in facts for said in (LEFT_OUT, "not shown", "a text of", "YOUR ID"))
+
+    def test_no_words_stand_across_a_place_left_out(self) -> None:
+        facts = self._shown()[2]
+        line = next(line for line in facts.split("\n") if line.startswith("[ev_0003]"))
+        whole = f"[ev_0003] texts: {_row(NOTE)[2:]}"
+        parts = line.split("\0")
+        assert len(parts) > 1 and all(one.strip() in whole for one in parts)
+
+    def test_no_call_is_named_the_question_does_not_offer(self) -> None:
+        assert "read_evidence" not in self._shown()[0]
+        assert 'read_evidence {"evidence_id": "ev_0003"}' in self._shown(reads=True)[0]
+
+
+@pytest.mark.parametrize("lined", [False, True], ids=["one line", "many"])
 @pytest.mark.parametrize(
     "piece",
-    ['[{"a": 1, ', '"a 1": "', "x | ", "1 of 2 listed): ", "{ ", '{"a": [', "} else {\n", "--x\n"]
-    + [f'"{"some words of a text " * 20}", ', "]", '}"'],
+    ['[{"a": 1, ', '"a 1": "', "x | ", "1 of 2 listed): ", "{ ", '{"a": [', "} else {", "--x"]
+    + [f'"{"some words of a text " * 20}", ', "]", '}"', "(", "( ", "[", "{", ") ", "}, {"]
+    + ["\\", '"\\', "\\n", '\\"'],
 )
-def test_the_cost_is_linear_in_a_hostile_text(piece: str) -> None:
+def test_the_cost_is_linear_in_a_hostile_text(piece: str, lined: bool) -> None:
+    piece += "\n" if lined else ""
+
     def _of(size: int) -> Material:
         text = piece * (size // len(piece))
         return Material(pack=f"[ev_0002] {text}", answers=[Answer('- "x" (ev_0004)', text)])
 
     assert_scales(_of, 60_000, lambda material: select(material, 6_000), factor=4)
+
+
+@pytest.mark.parametrize("piece", ["(", "( ", "[", "{", "x("])
+def test_the_cost_is_linear_in_the_brackets_of_one_line_of_many(piece: str) -> None:
+    def _of(size: int) -> Material:
+        body = "\n".join(["a line of it", piece * (size // len(piece)), *["b"] * 50])
+        return Material(answers=[Answer('- "x" (ev_0004)', body)])
+
+    assert_scales(_of, 4_000, lambda material: select(material, 2_000), factor=4)
+
+
+@pytest.mark.parametrize("piece", ["\\", "\\\\ ", "\\\\x"])
+def test_the_cost_is_linear_in_the_backslashes_of_a_quoted_value(piece: str) -> None:
+    def _of(size: int) -> Material:
+        return Material(pack=f"[ev_0002] {_row(piece * (size // len(piece)), names=4)}")
+
+    assert_scales(_of, 4_000, lambda material: select(material, 2_000), factor=4)
 
 
 def test_a_value_is_parted_only_where_it_is_a_run_of_texts() -> None:

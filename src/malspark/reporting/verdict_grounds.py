@@ -190,7 +190,8 @@ class Shown:
     def text(self, room: int | None) -> tuple[str, bool, str]:
         """The question over what ``room`` characters hold of the record, whole where ``None``,
         whether anything was left out (``section_selection``: the rows that state most, those
-        the judge's own words name first), and the facts as it holds them."""
+        the judge's own words name first), and the facts it holds, without what the selection
+        says among them: no word of that is an entry's."""
         parts = {name: text for name, text in self.parts.items() if text.strip()}
         whole = "\n\n".join(parts.values())
         if room is None or len(self.facts) + len(whole) + 4 <= room:
@@ -200,6 +201,7 @@ class Shown:
             pack=self.facts,
             standing=self.decided,
             asked=self.decided,
+            reads=self.reads,
         )
         shown = select(material, room, listing=False)
         blocks: list[str] = []
@@ -211,7 +213,7 @@ class Shown:
                 blocks.append(f"{name} {note}:\n{rows}".strip())
         if shown.hidden:
             blocks.append(f"- not shown, for want of room: {len(shown.hidden)} more of the reports")
-        return self._framed(shown.pack, "\n\n".join(blocks), PART_SHOWN), True, shown.pack
+        return self._framed(shown.pack, "\n\n".join(blocks), PART_SHOWN), True, shown.pack_held
 
 
 def decided_text(bundle: Any, verdict: str) -> str:

@@ -175,6 +175,24 @@ class LedgerReads:
         """The stored answer ``entry_id`` reads, or ``None`` for an id the ledger does not hold."""
         return self._stored_answer(entry_id)
 
+    def whole_answer(self, entry_id: str) -> str:
+        """What a read of ``entry_id`` that names no page answers where that is the whole of what
+        the ledger holds, else ``""``: for an unknown id, for an index answered by its rows and
+        for an answer past the limit the job sets on one. Counts nothing, and says nothing of
+        the room a conversation has left."""
+        from malspark.agents.tool_answer_clearing import ANSWER_NOT_KEPT, INDEX_READ_CHARS
+        from malspark.agents.tool_fence import fenced
+
+        text = self._stored_answer(entry_id) or ""
+        if not text or text == ANSWER_NOT_KEPT:
+            return ""
+        if self.index_rows(entry_id, INDEX_READ_CHARS) is not None:
+            return ""
+        holder = self.holder(entry_id)
+        said = f"[{holder}]\n{fenced(holder, text)}"
+        limit = int(getattr(self._sizer, "_max_output_chars", 0) or 0)
+        return "" if 0 < limit < len(said) else said
+
     def index_rows(self, entry_id: str, room: int, tool: str = "") -> str | None:
         """What a read of ``entry_id`` that names no page answers in ``room`` characters where it
         is a function index longer than that (``pipeline.index_shown``), else ``None``.

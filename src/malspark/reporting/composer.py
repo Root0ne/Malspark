@@ -1302,15 +1302,18 @@ SELECTED_NO_READS_NOTE = (
 )
 # What the marks of the detonations say, where a run has more than one.
 SELECTED_DETONATIONS_NOTE = (
-    " (d1), (d2) before a row name the detonation of the sample it was recorded in, d1 the job's "
-    "own: never write under one what another recorded, or did not."
+    " (d1), (d2) before a row or in the heading of an answer name the detonation of the sample it "
+    "was recorded in, d1 the job's own: never write under one what another recorded, or did not."
 )
-# What a section is told of a running text its claims speak of that found no room, and how many
-# of them the line names.
-OWN_TEXT_LEFT = (
+# What a section is told of a running text its claims speak of that found no room, how many of
+# them the line names, and what it is told of one a read shows whole in the room that is left.
+OWN_TEXT_LEFT = "NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT: {texts}."
+OWN_TEXT_TO_OPEN = (
     "NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT, open it before you write: {texts}."
 )
-OWN_TEXT_LEFT_NO_READS = "NOT SHOWN, AND THIS SECTION'S CLAIMS SPEAK OF IT: {texts}."
+OWN_TEXT_CALL = '{text}: read_evidence {{"evidence_id": "{entry}"}} answers {chars:,} characters'
+# What a turn that reads takes beside the answer of its call.
+READ_TURN_CHARS = 1_000
 OWN_TEXTS_NAMED = 3
 # What it is told where the section's own material is whole and only the list of the run's
 # other claims gave way, whose last line counts the ones it lacks.
@@ -1384,7 +1387,7 @@ def _material(
     elsewhere: Sequence[Elsewhere] = (),
     standing: str = "",
     detonations: Mapping[str, str] | None = None,
-    reads: bool = True,
+    reads: bool = False,
 ) -> Material:
     """A section's whole material as the selection weighs it: the lines and texts it is shown."""
 
@@ -1448,13 +1451,21 @@ def _answer_lines(answer: Answer, given: tuple[str, str] | None) -> list[str]:
     return lines
 
 
-def selected_note(material: Material, shown: Selection, *, reads: bool) -> str:
+def selected_note(
+    material: Material,
+    shown: Selection,
+    *,
+    reads: bool,
+    opened: Callable[[str], str] | None = None,
+    spare: int = 0,
+) -> str:
     """What a request says of the choice made for it: that it holds a part of the section's
-    material, that only the list of the run's other claims does, or nothing."""
+    material, that only the list of the run's other claims does, or nothing. ``opened`` and
+    ``spare`` are those of :func:`own_texts_left`."""
     if material.left_out_by(shown):
         said = SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
         said += SELECTED_DETONATIONS_NOTE if material.detonations else ""
-        return said + _own_text_left(shown, reads)
+        return said + own_texts_left(shown, opened, spare)
     if shown.unlisted:
         return LIST_SELECTED_NOTE + (
             LIST_SELECTED_READS_NOTE if reads else LIST_SELECTED_NO_READS_NOTE
@@ -1462,50 +1473,95 @@ def selected_note(material: Material, shown: Selection, *, reads: bool) -> str:
     return ""
 
 
-def _own_text_left(shown: Selection, reads: bool) -> str:
-    """The line that says which running text the section's claims speak of is not in its request."""
-    if not shown.own_left:
-        return ""
-    more = len(shown.own_left) - OWN_TEXTS_NAMED
-    texts = "; ".join(shown.own_left[:OWN_TEXTS_NAMED]) + (
-        f"; and {more:,} more" if more > 0 else ""
-    )
-    return "\n" + (OWN_TEXT_LEFT if reads else OWN_TEXT_LEFT_NO_READS).format(texts=texts)
-
-
-def _selected_text(
-    section: str,
-    bundle: Mapping[str, Any],
-    material: Material,
-    shown: Selection,
-    *,
-    marked_above: bool = False,
+def own_texts_left(
+    shown: Selection, answer_of: Callable[[str], str] | None = None, room: int = 0
 ) -> str:
+    """The lines that say which running texts the section's claims speak of its request lacks.
+
+    One is to be opened only where ``answer_of`` its entry, what a read of it answers, holds it
+    whole and fits the ``room`` the request leaves below its bound: the conversation is sent
+    again with that answer, and past a price step all of it costs more than the step saves.
+    """
+    to_open, left = [], []
+    for text in shown.own_left[:OWN_TEXTS_NAMED]:
+        said = text.said + (f", in {text.entry}" if text.entry else "")
+        answer = answer_of(text.entry) if answer_of is not None and text.entry else ""
+        takes = len(answer) + READ_TURN_CHARS + len(OWN_TEXT_TO_OPEN)
+        if answer and takes <= room and text.stands_in(answer):
+            room -= takes
+            to_open.append(OWN_TEXT_CALL.format(text=said, entry=text.entry, chars=len(answer)))
+        else:
+            left.append(said)
+    if (more := len(shown.own_left) - OWN_TEXTS_NAMED) > 0:
+        left.append(f"and {more:,} more")
+    lines = ((OWN_TEXT_TO_OPEN, to_open), (OWN_TEXT_LEFT, left))
+    return "".join(f"\n{line.format(texts='; '.join(of))}" for line, of in lines if of)
+
+
+@dataclass(frozen=True)
+class SelectedFrame:
+    """What stands in a section's request whatever is selected of its material, as written.
+
+    ``state``, ``published``, ``scope`` and ``asked``, the instruction with the answer's object,
+    lead it. Of the section's bundle ``older`` and ``earlier`` are what is said over and under
+    its claims, ``tools`` how many of its answers are tool answers, the others being the code of
+    functions, and ``functions`` the ones another section is shown. ``opened`` is what a read of
+    an entry answers where that is the whole of it (``LedgerReads.whole_answer``).
+    """
+
+    section: str
+    older: Sequence[str] = ()
+    earlier: Sequence[str] = ()
+    tools: int = 0
+    functions: Sequence[str] = ()
+    state: str = ""
+    published: Sequence[str] = ()
+    scope: str = ""
+    asked: str = ""
+    opened: Callable[[str], str] | None = None
+
+    @classmethod
+    def of(
+        cls, section: str, bundle: Mapping[str, Any], *, scope: str = "", **given: Any
+    ) -> SelectedFrame:
+        earlier = bundle.get(EARLIER_LEFT_OUT)
+        return cls(
+            section,
+            older=_older_line(bundle, above=bool(scope)),
+            earlier=[_earlier_line(earlier)] if earlier else [],
+            tools=len(bundle.get("tool_outputs") or []),
+            functions=_functions_elsewhere(bundle),
+            scope=scope,
+            **given,
+        )
+
+
+def _selected_text(frame: SelectedFrame, material: Material, shown: Selection) -> str:
     """:func:`_bundle_text` of what the selection shows of a bundle, under the same headings."""
-    lines = [f"The evidence for the {section} section follows.", ""]
+    lines = [f"The evidence for the {frame.section} section follows.", ""]
     lines.extend(shown.facts.get(at, fact) for at, fact in enumerate(material.facts))
     if material.claims:
         # Of every claim of the section, shown whole, by its opening or by its label.
-        lines.extend(_older_line(bundle, above=marked_above))
+        lines.extend(frame.older)
         if shown.claims:
             lines.extend([ANALYST_CLAIMS_HEADING, *shown.claims])
         if shown.openings or shown.unnamed:
             lines.extend([CLAIMS_BY_OPENING_HEADING, *shown.openings])
         if shown.unnamed:
             lines.append(shown.unnamed)
-        if earlier := bundle.get(EARLIER_LEFT_OUT):
-            lines.append(_earlier_line(earlier))
+        lines.extend(frame.earlier)
         if cited_in := material.cited_detonations(shown):
             lines.append(cited_in)
         lines.append("")
-    tools = len(bundle.get("tool_outputs") or [])
     pairs = [
         (at, answer, given)
-        for at, (answer, given) in enumerate(zip(material.answers, shown.answers, strict=False))
+        for at, (answer, given) in enumerate(
+            zip(material.marked_answers, shown.answers, strict=False)
+        )
     ]
     for heading, part in (
-        (TOOL_OUTPUT_HEADING, pairs[:tools]),
-        (FUNCTION_CODE_HEADING, pairs[tools:]),
+        (TOOL_OUTPUT_HEADING, pairs[: frame.tools]),
+        (FUNCTION_CODE_HEADING, pairs[frame.tools :]),
     ):
         if part:
             lines.append(heading)
@@ -1515,7 +1571,7 @@ def _selected_text(
             lines.append("")
     if shown.unheaded:
         lines.extend([shown.unheaded, ""])
-    lines.extend(_functions_elsewhere(bundle))
+    lines.extend(frame.functions)
     return "\n".join(lines)
 
 
@@ -1569,11 +1625,90 @@ class _Request:
                 by_place.append(answer)
         asked = [*by_id, *by_place]
         if asked and room > 0:
-            rows = select(Material(answers=asked, asked=question), room, frame=_FENCE_CHARS)
-            for answer, shown in zip(asked, rows.answers, strict=False):
+            about = Material(
+                answers=asked,
+                asked=question,
+                detonations=self.material.detonations,
+                reads=self.material.reads,
+            )
+            rows = select(about, room, frame=_FENCE_CHARS)
+            for answer, shown in zip(about.marked_answers, rows.answers, strict=False):
                 if shown is None or shown[0]:
                     lines.extend(_answer_lines(answer, shown))
         return "\n".join([ASKED_ABOUT_HEADING, *lines]) if lines else ""
+
+
+def selected_request(
+    frame: SelectedFrame, material: Material, room: int, *, window: int | None = None
+) -> _Request:
+    """The request of a section with a selection of its ``material`` in ``room`` characters, the
+    system text in them; in what its model's ``window`` holds where ``room``, a price step's,
+    takes not even the names of the material."""
+
+    def _with(shown: Selection, spare: int = 0) -> _Request:
+        """The request that shows ``shown``; ``spare`` is the room it is known to leave."""
+        others = [CLAIMS_ELSEWHERE_HEADING, *shown.elsewhere] if shown.elsewhere else []
+        others += [shown.unlisted] if shown.unlisted else []
+        note = selected_note(
+            material, shown, reads=material.reads, opened=frame.opened, spare=spare
+        )
+        head = [
+            block
+            for block in (
+                frame.state,
+                shown.pack,
+                *frame.published,
+                frame.scope,
+                "\n".join(others),
+                note,
+            )
+            if block
+        ]
+        text = "\n\n".join([*head, frame.asked, _selected_text(frame, material, shown)])
+        return _Request(head, text, material, shown, room)
+
+    def _chosen(left: int, listing: bool = True) -> _Request:
+        return _with(select(material, left, frame=_FENCE_CHARS, listing=listing))
+
+    # What stands whatever is selected: the parts and the headings with nothing under them.
+    long_facts = {at: "" for at in material.long_facts}
+    headings = 40
+    headings += len(ANALYST_CLAIMS_HEADING) + 40 if material.claims else 0
+    headings += len(TOOL_OUTPUT_HEADING) + 40 if material.answers else 0
+
+    def _within(most: int) -> _Request | None:
+        """The request with as much of its material as ``most`` holds, ``None`` for none."""
+        for listing in (True, False):
+            listed = [""] if listing else []
+            # An opening, so that the longest of the notes on what is left out is counted.
+            bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=listed))
+            left = most - len(_SYSTEM) - len(bare.text) - headings
+            if listing and left < LEAST_SELECTED_CHARS:
+                # The openings of the run's other claims, and what heads them, give way first.
+                continue
+            left = max(0, left)
+            for again in itertools.count():
+                request = _chosen(left, listing)
+                # A few characters more than measured: chosen again for so many less.
+                over = len(_SYSTEM) + len(request.text) - most
+                if over <= 0:
+                    if most > room or request.shown is None or not request.shown.own_left:
+                        return request
+                    return _with(request.shown, -over)
+                if left == 0:
+                    break
+                left = max(0, left - over - 50) if again < 3 else left // 2
+        return None
+
+    request = _within(room)
+    if request is None and (window is None or window > room):
+        # The price step is no bound of the model's: what it does not hold, the window may.
+        least = len(_SYSTEM) + len(_chosen(0, False).text) + LEAST_SELECTED_CHARS
+        request = _within(least if window is None else min(window, least))
+    if request is None:
+        # Its rules, its facts and the names of its material alone take more.
+        request = _chosen(LEAST_SELECTED_CHARS)
+    return request
 
 
 # A code address as a heading and a question write it.
@@ -2932,75 +3067,29 @@ class ReportComposer:
             return whole
         room = self._selection_room(schema)
         assert room is not None  # a request passes a room there is
-        contract = section_contract(section, schema)
-        published = [block for block in self._published_blocks(report) if block]
-        state = [block for block in [self._state_block()] if block]
-        scope = claims_scope_line(isr_reports)
+        ledger = getattr(self, "ledger_reads", None)
         reads = reading_model(self) is not None
+        frame = SelectedFrame.of(
+            section,
+            bundle,
+            scope=claims_scope_line(isr_reports),
+            state=self._state_block(),
+            published=[block for block in self._published_blocks(report) if block],
+            asked=f"{instruction}\n\n{section_contract(section, schema)}",
+            opened=ledger.whole_answer if reads and isinstance(ledger, LedgerReads) else None,
+        )
         material = _material(
             bundle,
             getattr(self, "_entries", None),
             sandbox_start_matcher(report),
             pack=str(getattr(self, "_facts_block", "") or ""),
             elsewhere=claims_elsewhere(isr_reports, ELSEWHERE_CHARS),
-            standing="\n".join([*state, *published, instruction]),
+            standing="\n".join([*filter(None, [frame.state]), *frame.published, instruction]),
             detonations=sandbox_detonations(report),
             reads=reads,
         )
 
-        def _with(shown: Selection) -> _Request:
-            others = [CLAIMS_ELSEWHERE_HEADING, *shown.elsewhere] if shown.elsewhere else []
-            others += [shown.unlisted] if shown.unlisted else []
-            note = selected_note(material, shown, reads=reads)
-            head = [
-                block
-                for block in (*state, shown.pack, *published, scope, "\n".join(others), note)
-                if block
-            ]
-            text = _selected_text(section, bundle, material, shown, marked_above=bool(scope))
-            text = "\n\n".join([*head, instruction, contract, text])
-            return _Request(head, text, material, shown, room)
-
-        def _chosen(left: int, listing: bool = True) -> _Request:
-            return _with(select(material, left, frame=_FENCE_CHARS, listing=listing))
-
-        # What stands whatever is selected: the parts and the headings with nothing under them.
-        long_facts = {at: "" for at in material.long_facts}
-        headings = 40
-        headings += len(ANALYST_CLAIMS_HEADING) + 40 if material.claims else 0
-        headings += len(TOOL_OUTPUT_HEADING) + 40 if material.answers else 0
-
-        def _within(room: int) -> _Request | None:
-            """The request with as much of its material as ``room`` holds, ``None`` for none."""
-            for listing in (True, False):
-                listed = [""] if listing else []
-                # An opening, so that the longest of the notes on what is left out is counted.
-                bare = _with(Selection(facts=long_facts, openings=[""], elsewhere=listed))
-                left = room - len(_SYSTEM) - len(bare.text) - headings
-                if listing and left < LEAST_SELECTED_CHARS:
-                    # The openings of the run's other claims, and what heads them, give way first.
-                    continue
-                left = max(0, left)
-                for again in itertools.count():
-                    request = _chosen(left, listing)
-                    # A few characters more than measured: chosen again for so many less.
-                    over = len(_SYSTEM) + len(request.text) - room
-                    if over <= 0:
-                        return request
-                    if left == 0:
-                        break
-                    left = max(0, left - over - 50) if again < 3 else left // 2
-            return None
-
-        window = self._room_chars()
-        request = _within(room)
-        if request is None and (window is None or window > room):
-            # The price step is no bound of the model's: what it does not hold, the window may.
-            least = len(_SYSTEM) + len(_chosen(0, False).text) + LEAST_SELECTED_CHARS
-            request = _within(least if window is None else min(window, least))
-        if request is None:
-            # Its rules, its facts and the names of its material alone take more.
-            request = _chosen(LEAST_SELECTED_CHARS)
+        request = selected_request(frame, material, room, window=self._room_chars())
         logger.info(
             "ReportComposer: section '%s' is shown %d of %d characters of its request: the "
             "selection for the %d there is room for.",
