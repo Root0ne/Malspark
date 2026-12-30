@@ -193,8 +193,11 @@ _CODE_END_RE = re.compile(r"[;{}]\s*(?://.*)?\Z")
 _WORDS_RE = re.compile(r"(?<![A-Za-z])[A-Za-z]{2,}+[,.:;]?(?: ++[A-Za-z(\"']{2,}+[,.:;)\"']*+){3}")
 # A value of a table's row, whatever it is.
 _CELL_RE = re.compile(r"[\w.$@%+-]+")
-# What parts the columns of a row or numbers it, and a setting, which is none.
-_COLUMNS_RE = re.compile(r"[|\t]|\S {2,}\S|\A\W*+(?:0x)?(?=[A-Fa-f]*+\d)[\dA-Fa-f]{4,}+\b")
+# What parts the columns of a row (a tab as it is or written out) or numbers it, and a setting,
+# which is none.
+_COLUMNS_RE = re.compile(
+    r"[|\t]|(?<!\\)\\t|\S {2,}\S|\A\W*+(?:0x)?(?=[A-Fa-f]*+\d)[\dA-Fa-f]{4,}+\b"
+)
 _SETTING_RE = re.compile(r"\s*+[\w.-]++\s*+=")
 # A line that opens a block and says of itself nothing: what it belongs to stands before it.
 _BARE_OPENER_RE = re.compile(r"\W*[A-Za-z]+\W*[{(\[]\Z")

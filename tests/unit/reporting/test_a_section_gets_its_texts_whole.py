@@ -195,6 +195,7 @@ class TestARunningText:
             "0040{n:04x}  4d 5a 90 00 03 00 00 {n:02x}  MZ......",
             "{n},name_{n}.dll,0x{n:x},true",
             "| {n} | name_{n} | {n} |",
+            "name_{n}.dll\topen_{n}\tyes, it is",
             "0x40{n:04x}: mov eax, 0x{n:x}",
         ],
     )
