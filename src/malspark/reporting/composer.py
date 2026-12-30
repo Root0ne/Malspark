@@ -1384,6 +1384,7 @@ def _material(
     pack: str = "",
     elsewhere: Sequence[Elsewhere] = (),
     standing: str = "",
+    task: str = "",
     detonations: Mapping[str, str] | None = None,
     reads: bool = False,
 ) -> Material:
@@ -1425,6 +1426,7 @@ def _material(
         facts=_facts_part(bundle),
         elsewhere=elsewhere,
         standing=standing,
+        task=task,
         detonations=detonations or {},
         reads=reads,
     )
@@ -3092,6 +3094,7 @@ class ReportComposer:
             pack=str(getattr(self, "_facts_block", "") or ""),
             elsewhere=claims_elsewhere(isr_reports, ELSEWHERE_CHARS),
             standing="\n".join([*filter(None, [frame.state]), *frame.published, instruction]),
+            task=instruction,
             detonations=sandbox_detonations(report),
             reads=reads,
         )

@@ -10,11 +10,11 @@ options), the entries it cites and the texts it quotes. No tool, format or word 
    :data:`ALL_CLAIMS_SHARE` of the room. Else they take about :data:`CLAIMS_SHARE` of it: each
    time the claim is taken that adds most values nothing shown states yet for its length; a
    value several analysts state counts more, and so does a claim that denies what another one
-   states. A claim is shown whole or by its opening, its ids and the notes that stand on it,
-   never with a part left out in between, and what still does not fit is named by its label.
-   Wherever a claim is shown stating a value that another claim, or a part of it left out,
-   denies something of, the shown claim says who holds that (:class:`Denials`) if it is not
-   shown too.
+   states or that uses words of the section's task few claims use. A claim is shown whole or by
+   its opening, its ids and the notes that stand on it, never with a part left out in between,
+   and what still does not fit is named by its label. Wherever a claim is shown stating a value
+   that another claim, or a part of it left out, denies something of, the shown claim says who
+   holds that (:class:`Denials`) if it is not shown too.
 2. **Tool answers, function code, the facts read before the analysis and a very long fact of
    the section** share one pool of rows. An answer the claims name goes in whole, up to
    :data:`NAMED_SHARE` of what is left; then, each time, the row that adds most for its
@@ -40,6 +40,7 @@ by the room (:data:`POOL_ROOMS`).
 from __future__ import annotations
 
 import heapq
+import math
 import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -66,6 +67,8 @@ NOTES_SHARE = 0.10
 # What a claim counts more that denies something of what another claim states: what contradicts
 # the rest is what a section cannot do without.
 DENIES = 4.0
+# What a word of the section's task counts in a claim that uses it, by how few claims do.
+TASK_WORD = 6.0
 # The most claims counted that deny something of what one claim states.
 DENIERS_COUNTED = 100
 # The share of what the claims leave that answers the claims name take whole. A small one: the
@@ -317,8 +320,9 @@ class Elsewhere:
 
 @dataclass(frozen=True)
 class Material:
-    """What a section would be shown whole. ``standing`` is the text every request holds, and
-    ``asked`` a question about the material: what it names counts as what a claim states."""
+    """What a section would be shown whole. ``standing`` is the text every request holds,
+    ``asked`` a question about the material: what it names counts as what a claim states, and
+    ``task`` what the section is asked to write: a claim in its words counts more."""
 
     claims: Sequence[Claim] = ()
     answers: Sequence[Answer] = ()
@@ -327,6 +331,7 @@ class Material:
     elsewhere: Sequence[Elsewhere] = ()
     standing: str = ""
     asked: str = ""
+    task: str = ""
     # The detonation each sandbox entry was recorded in (``d1``, ``d2``), by the entry's id;
     # empty where the run has one alone. And whether an entry can be opened from the request.
     detonations: Mapping[str, str] = field(default_factory=dict)
@@ -1129,6 +1134,16 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
     asserted = Counter(value for says, _denies in sides for value in says)
     # A claim another one denies something of takes the room of the mark that says so.
     marks = [denials.most if denials.open(says, denies) else 0 for says, denies in sides]
+    task = {word.lower() for word in _WORD_RE.findall(material.task)}
+    in_task = [
+        task & {word.lower() for word in _WORD_RE.findall(c.read or c.words)} for c in claims
+    ]
+    using = Counter(word for words in in_task for word in words)
+    more = {
+        at: DENIES * any(value in asserted for value in sides[at][1])
+        + TASK_WORD * sum(math.log(len(claims) / using[word]) for word in sorted(words))
+        for at, words in enumerate(in_task)
+    }
     cover = _Cover(
         [
             held | {f"w:{word.lower()[:7]}" for word in _WORD_RE.findall(claim.whole)}
@@ -1137,11 +1152,7 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
         [len(claim.whole) + 1 + mark for claim, mark in zip(claims, marks, strict=True)],
         _weight,
         lead=150,
-        more={
-            at: DENIES
-            for at, (_says, denies) in enumerate(sides)
-            if any(value in asserted for value in denies)
-        },
+        more=more,
     )
     spared = room - _labels_room(claims, room)[0] - LEAST_OPENINGS_CHARS
     whole, _left = cover.taken(min(int(room * WHOLE_CLAIMS_SHARE), spared))

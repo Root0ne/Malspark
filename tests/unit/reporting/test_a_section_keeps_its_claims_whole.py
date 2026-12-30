@@ -7,6 +7,7 @@ shown by the rows that decide; and the request says once what a place left out d
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 
 import pytest
 
@@ -94,6 +95,14 @@ class TestTheClaims:
         shown = select(Material(claims=[own], answers=ANSWERS, elsewhere=rows), 30_000)
 
         assert any(line.startswith(other.line) for line in shown.elsewhere)
+
+    def test_one_in_the_words_of_the_section_s_task_goes_in_first(self) -> None:
+        said = "The order of the steps: one, then two, then three. " + "It goes on so. " * 40
+        material = Material(claims=[*_claims(60), _claim(99, said)], answers=ANSWERS)
+        task = "List the steps of the program in their order."
+
+        assert "static claim 99" not in select(material, 12_000).whole_claims
+        assert "static claim 99" in select(replace(material, task=task), 12_000).whole_claims
 
     def _noted(self, ref: str) -> Claim:
         rows = [
