@@ -54,18 +54,23 @@ _PORT_BEHIND = re.compile(r"\]?:(\d{1,5})(?!\w)")
 # A field that gives a port or a host by its name, in a record's JSON or in words; and which
 # of the ports is the one the request came from.
 _PORT_FIELD = re.compile(
-    r"(?<![\w.-])((?:source |src |client |local )?[\w.-]{0,40}port)[\"']?\s{0,4}[:=]\s{0,4}"
-    r"[\"']?(\d{1,5})(?!\w)"
+    r"(?<![\w.-])((?:source |src |client |local )?[\w.-]{0,40}(?:port|resp_p|orig_p))[\"']?"
+    r"\s{0,4}[:=]\s{0,4}[\"']?(\d{1,5})(?!\w)"
 )
 _HOST_FIELD = re.compile(
     r"(?<![\w.-])(?:[\w.-]{0,40}[_.-])?(?:host|hostname|authority)[\"']?\s{0,4}[:=]\s{0,4}"
-    r"[\"']?(?!\d{1,5}(?![\w.]))[\w\[]"
+    # A number is a port behind a name that ends so, and a URL is no name of a host.
+    r"[\"']?(?!\d{1,5}(?![\w.])|[a-z][\w+.-]{0,20}:\\?/)[\w\[]"
 )
 _PORT_NAME = re.compile(
-    r"(?:.*[ _.-])?(?:d|dst|dest|destination|remote|server|target|peer|resp)?port"
+    r"(?:.*[ _.-])?(?:(?:d|dst|dest|destination|remote|server|target|peer|resp)?port|resp_p)"
 )
-_SOURCE_PORT_NAME = re.compile(r"(?:.*[ _.-])?(?:s|src|source|client|local|orig)[ _.-]?port")
+_SOURCE_PORT_NAME = re.compile(
+    r"(?:.*[ _.-])?(?:(?:s|src|source|client|local|orig)[ _.-]?port|orig_p)"
+)
 _HOST_NAME = re.compile(r"(?:.*[ _.-])?(?:host|hostname|authority)")
+# The fields of a request that hold another URL than the one asked.
+_ANOTHER_URL = frozenset({"referer", "referrer", "origin", "location"})
 _PORT_OF = {"http": "80", "https": "443", "ws": "80", "wss": "443", "ftp": "21"}
 # A URL's scheme, its authority without a port, and the port.
 _URL_PORT = re.compile(r"([a-z][a-z0-9+.-]*)(://[^/?#]*?)(?::(\d{1,5}))?(?=[/?#]|$)", re.IGNORECASE)
@@ -333,15 +338,20 @@ class _UrlParts:
         """The port written behind each place ``text`` names the host asked, ``""`` for none.
 
         The host of a URL in the record is where the request came from or is sent on to. It
-        is the host asked only where the URL is that host alone and no field names a host.
+        is the host asked only where the URL is that host alone, no field names a host and
+        the record writes no request line.
         """
-        names_a_host: bool | None = None
+        named_apart: bool | None = None
         for start, end in self._places(text):
             port = _PORT_BEHIND.match(text, end)
-            if _inside_a_url(text, start):
-                if names_a_host is None:
-                    names_a_host = _HOST_FIELD.search(text) is not None
-                if names_a_host or not _HOST_ALONE.match(text, port.end() if port else end):
+            # The brackets of an address are the URL's, not a list's.
+            bracketed = text[start - 1 : start] == "[" and text[end : end + 1] == "]"
+            if _inside_a_url(text, start - bracketed):
+                if named_apart is None:
+                    named_apart = any(one.search(text) for one in (_HOST_FIELD, _REQUEST_LINE))
+                if named_apart or not _HOST_ALONE.match(
+                    text, port.end() if port else end + bracketed
+                ):
                     continue
             yield str(int(port[1])) if port else ""
 
@@ -397,7 +407,11 @@ def _objects(read: Any) -> Iterator[str]:
     while pending:
         node, around = pending.pop()
         if isinstance(node, dict):
-            plain = [str(one) for one in node.values() if isinstance(one, str | int | float)]
+            plain = [
+                str(one)
+                for name, one in node.items()
+                if isinstance(one, str | int | float) and str(name).lower() not in _ANOTHER_URL
+            ]
             texts = [one for one in plain if "\n" in one]
             own = "\n".join(one for one in plain if "\n" not in one)
             own += "".join(_named_fields(node))

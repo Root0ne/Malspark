@@ -432,6 +432,12 @@ class TestAUrlHeldInParts:
             ("http://{h}/a", '[{{"host": "{h}", "dst.port": 8080, "uri": "/a"}}, {{"n', False),
             ("http://{h}/a", "GET /a host={h} source port: 50000 destination port: 81", False),
             ("http://{h}/a", "GET /a host={h} source port: 50000", True),
+            ("http://{h}/a", '{{"id.resp_p": 8080, "host": "{h}", "uri": "/a"}}', False),
+            (
+                "http://{h}/a",
+                '{{"id.orig_p": 50000, "id.resp_p": 80, "host": "{h}", "uri": "/a"}}',
+                True,
+            ),
             ("gopher://{h}/a", '{{"host": "{h}", "port": 70, "uri": "/a"}}', True),
         ],
     )
@@ -455,14 +461,20 @@ class TestAUrlHeldInParts:
             (json.dumps({"ip": "192.0.2.1", "uri": "/a", "from": f"http://{HOST}/x"}), False),
             (json.dumps({"hostname": "desk", "domain": HOST, "uri": "/a"}), True),
             (json.dumps({"base": f"http://{HOST}", "paths": ["/a", "/b"]}), True),
+            (json.dumps({"host": f"http://{HOST}", "path": "/a"}), True),
+            (f"c2_host: http://{HOST} path: /a", True),
+            (f'b.example - - [x] "GET /a HTTP/1.1" 200 5 "http://{HOST}/" "UA"', False),
+            (json.dumps({"domain": "b.example", "uri": "/a", "origin": f"http://{HOST}"}), False),
+            (json.dumps({"dst": "b.example", "uri": "/a", "Referer": f"http://{HOST}/"}), False),
         ],
     )
+    @pytest.mark.parametrize("host", [HOST, "[2001:db8::7]"])
     def test_the_host_of_another_url_in_the_record_is_not_the_one_asked(
-        self, stated: str, held: bool
+        self, host: str, stated: str, held: bool
     ) -> None:
-        searched = SearchedAnswers.of([_request("ev_0001", stated)])
+        searched = SearchedAnswers.of([_request("ev_0001", stated.replace(HOST, host))])
 
-        assert searched.stating(f"http://{HOST}/a", []) == (["ev_0001"] if held else [])
+        assert searched.stating(f"http://{host}/a", []) == (["ev_0001"] if held else [])
 
     @pytest.mark.parametrize("scheme, port", [("http", 80), ("https", 443)])
     @pytest.mark.parametrize("path", ["", "/", "/a"])
