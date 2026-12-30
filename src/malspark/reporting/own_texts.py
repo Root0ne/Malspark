@@ -80,17 +80,19 @@ _DOTTED_RE = re.compile(r"(?<![\w-])[\w-]+(?:\.[\w-]+)+")
 _PRIVATE_ENDINGS = frozenset({"localdomain", "intra", "private"})
 # An account written behind its machine's or its domain's name: one separator (doubled where
 # the text is itself an escaped one) and no path around it. Such a name is written in
-# capitals; in small letters it is one only behind a word that names an account.
+# capitals; in small letters it is one only behind a word that names an account, which is no
+# folder's name (``User Data\\Default`` of a path).
 _ACCOUNT_RE = re.compile(
     r"(?<![\w\\/.:%$*?-])([A-Z0-9][A-Z0-9_-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])"
 )
 _NAMED_ACCOUNT_RE = re.compile(
-    r"(?<![\w-])(?:user|username|account|login|logon)(?:[ \t]*[:=][ \t]*|[ \t]+)[\"']?"
+    r"(?<![\w\\-])(?:user|username|account|login|logon)(?:[ \t]*[:=][ \t]*|[ \t]+)[\"']?"
     r"([A-Za-z0-9][\w-]{0,14})\\{1,2}([A-Za-z][\w.$-]*)(?![\w\\/%*?])",
     re.IGNORECASE,
 )
-# What ends a path written in a text, beside a word in small letters behind a space.
-_PATH_ENDS_RE = re.compile(r"[\"'<>|*?\n,;()=]|(?<=\s)[a-z]+(?=\s)")
+# What ends a path written in a text, beside a word in small letters and a switch, each behind
+# a space.
+_PATH_ENDS_RE = re.compile(r"[\"'<>|*?\n,;()=]|(?<=\s)(?:[a-z]+(?=\s)|--?[A-Za-z]|/[A-Za-z])")
 # The folder of one user, by the folder that holds them. Behind a slash it stands at a path's
 # start, written as the systems with such paths write it: ``/users/list`` is an address's part.
 _USER_FOLDER_RE = re.compile(
@@ -458,7 +460,11 @@ def _names_an_account(text: str) -> bool:
                 domain.lower() not in _NO_DOMAIN
                 and any(c.isalpha() for c in domain)
                 and "." + name.rpartition(".")[2].lower() not in IOC_FILE_EXTENSIONS
-                and not _goes_on_with_a_path(text, found.start(1), ends)
+                # One a word names as an account is one wherever it stands.
+                and (
+                    pattern is _NAMED_ACCOUNT_RE
+                    or not _goes_on_with_a_path(text, found.start(1), ends)
+                )
             ):
                 return True
     return False

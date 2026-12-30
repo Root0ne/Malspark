@@ -719,7 +719,7 @@ class TestAWriteNoRecordPlacesIsCountedInTheReason:
         report = _report(mods)
         (item,) = drafts_not_built(report, build_detection_rules(report))
 
-        assert f"{said} left out, since no record places" in item.why
+        assert f"{said} left out, since no record read places" in item.why
 
     def test_one_the_tree_made_is_not_counted(self) -> None:
         report = _report([_write("Upd", "200"), _write("Other", "99")])

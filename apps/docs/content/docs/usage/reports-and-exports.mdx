@@ -429,17 +429,19 @@ literal it is: `*`, `?` and a backslash before either are escaped. A Benign
 verdict publishes no malicious indicator, so it gets no draft, and the report
 says so. They are drafts: review them before deploying them.
 
-Every value of a Sigma or Suricata draft is asked what a run recorded of it. An
+Every value of a Sigma or Suricata draft is asked what was read of it from the
+records of a run. An
 event no process outside the sample's tree is named for (a file written, a registry
-value set, a task made, a process started, a name asked) selects it. A value the run recorded only
+value set, a task made, a process started, a name asked) selects it. A value read there only
 in another act (a key opened, a file renamed) or only of a process outside the
 sample's tree is left out, and the draft counts it with the reason. A name or an
 address on the network that the file's own code is cited for stays in that case, and
-the rule says that the traffic was another process's. A value only
-the file's text or code holds stays, marked "not seen in a run" in the rule and
-in the report's Precision line; without a recorded run the draft says that. Where a
-record of the run holds the name whole and states no such event, the mark says
-"named in a run's records, which state no such event" instead. A task's own file or
+the rule says that the traffic was another process's. Any other value stays, marked
+"with no event read from a run" in the rule and in the report's Precision line; where
+no run was read the draft says that. The mark says what Malspark read, not that
+nothing happened: a sandbox may have recorded the event in a form it does not know.
+Where a record of a sandbox or of another tool holds the name whole or is cited for
+it, the mark says "named in or cited from a record, no such event read" instead. A task's own file or
 key made by the system's scheduler is such a record, since the scheduler makes both
 for any program that asks. A
 registry value is matched by its end and a key with its closing separator, so

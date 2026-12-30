@@ -11,17 +11,19 @@ test for every kind of rule (:meth:`RunEvents.standing`):
 * a name or an address of the network the file's own code is cited for is kept
   where only another process's traffic to it was recorded, and said to be so:
   the system's resolver asks for the names a program wants;
-* a value the run's records name and state no act of is kept and said to be so,
-  as is a key they name only as what a path lies under;
-* a value only a text or read code holds is kept and said to be not seen in a
-  run, where a run of the file was recorded and none of its records holds the
-  name whole (:class:`RunRecords`); without a run the draft says that;
-* a value nothing the run holds names is left out, with the reason.
+* a value a record of the run or of another tool names, or is cited for, with no
+  such event read there, is kept and said to be so (:class:`RunRecords`), as is
+  a key they name only as what a path lies under;
+* any other value an entry or a source is named for is kept and said to be one
+  no event was read of; where no run was read the draft says that;
+* a value with neither is left out, with the reason.
 
-The rows read are the report's own, whichever sandbox wrote them; whether a
-name stands in a record at all is asked of the sandbox's answers and whole
-reports too. A file is judged by ``file_acts``, which holds the reasons of its
-own. Linear in the records for one element.
+Each of these words says what was read here, never what the run did not do: a
+record in a form nobody knows may hold the event. The rows read are the report's
+own, whichever sandbox wrote them; whether a name stands in a record at all is
+asked of the sandbox's answers and whole reports, and of other tools' answers,
+too. A file is judged by ``file_acts``, which holds the reasons of its own.
+Linear in the records for one element.
 """
 
 from __future__ import annotations
@@ -58,19 +60,23 @@ _SAID_ACTS: tuple[tuple[RegistryAct, frozenset[str]], ...] = (
                         "reads"})),
 )  # fmt: skip
 
-# Why an element is in no rule, as a draft counts it.
-KEY_ONLY_LOOKED_AT = "recorded only as opened or read by the sample"
-ANOTHER_PROCESS_S = "recorded only of a process outside the sample's process tree"
-NOTHING_HOLDS_IT = "held by no record, text or code the run names"
-# What a draft says beside an element it keeps without an event of a run.
-NOT_SEEN = "not seen in a run"
-NAMED_ONLY = "named in a run's records, which state no such event"
-ANOTHER_S_TRAFFIC = "recorded only of another process, and cited from the file's own code"
-NO_RUN = "no run of the file was recorded"
+# Why an element is in no rule, as a draft counts it. These and the words below say what was
+# read, which holds whatever a record in an unknown form states besides.
+KEY_ONLY_LOOKED_AT = "read from the run's records only as opened or read by the sample"
+ANOTHER_PROCESS_S = (
+    "read from the run's records only of a process outside the sample's process tree"
+)
+NOTHING_HOLDS_IT = "named with no entry and no source"
+# What a draft says beside an element it keeps without an event of a run. Short: a Suricata
+# draft writes one above each rule, inside its size.
+NO_EVENT_READ = "with no event read from a run"
+NAMED_ONLY = "named in or cited from a record, no such event read"
+ANOTHER_S_TRAFFIC = "read only as another process's, and cited from the file's own code"
+NO_RUN = "no run was read"
 
 Basis = Literal["event", "named", "text", "another"]
 WITHOUT_EVENT: dict[Basis, str] = {
-    "text": NOT_SEEN,
+    "text": NO_EVENT_READ,
     "named": NAMED_ONLY,
     "another": ANOTHER_S_TRAFFIC,
 }
@@ -246,9 +252,11 @@ def _rows_of(value: Any) -> Iterator[str]:
     """The texts of a record, each innermost row's on one line.
 
     A row is a mapping: what a call's list of named arguments states is the row's
-    own, and every other mapping in it is a row of its own.
+    own, and every other mapping in it is a row of its own. Each key is a text too,
+    given once: a sandbox may list its rows by the name they are of.
     """
     stack = [value]
+    keys: dict[str, None] = {}
     while stack:
         node = stack.pop()
         if isinstance(node, str):
@@ -260,6 +268,7 @@ def _rows_of(value: Any) -> Iterator[str]:
             for name, held in node.items():
                 if name in _PLATFORM_S_KEYS:
                     continue
+                keys[str(name)] = None
                 for one in held if isinstance(held, list | tuple) else (held,):
                     if isinstance(one, str):
                         said.append(one)
@@ -269,46 +278,103 @@ def _rows_of(value: Any) -> Iterator[str]:
                         stack.append(one)
             if said:
                 yield " ".join(said)
+    yield from keys
+
+
+def _of_another_tool(entry: Any) -> bool:
+    """Whether a tool that is no reader of the platform's and no listing of the file's code or
+    strings gave ``entry``: one that declares no kind, or one of a kind that watches the sample."""
+    from malspark.core.platform_sources import RESERVED_SOURCES
+    from malspark.core.undeclared_tools import entry_facts, entry_is_strings_source, reads_xrefs
+    from malspark.reporting.tool_kinds import (
+        OBSERVES,
+        UNDECLARED,
+        code_family_kind,
+        from_an_operator_source,
+        second_source_standing,
+        source_of,
+        tool_of,
+    )
+
+    source = source_of(entry)
+    if str(getattr(entry, "source", None) or "") in RESERVED_SOURCES:
+        return False
+    standing = second_source_standing(entry, tool_of(entry))
+    if standing == UNDECLARED and not (
+        from_an_operator_source(entry) or (source is None and entry.server)
+    ):
+        return False  # the platform's own, a reader of the run's earlier entries among them
+    return (
+        standing in (OBSERVES, UNDECLARED)
+        and not entry_is_strings_source(entry)
+        and not reads_xrefs(entry_facts(entry), tool_of(entry))
+        and not code_family_kind(entry)
+    )
+
+
+_WORDS_RE = re.compile(r"[\w-]+")
 
 
 class RunRecords:
-    """The sandbox's answers and whole reports of a run, asked whether they hold a name.
+    """The sandbox's answers and whole reports of a run and the answers of tools nothing says
+    read the file alone, asked whether they hold a name.
 
     Kept for the drafts built in the same process, by reference; the text is put
     together when a value no event is recorded of is first asked for. A report's
-    parts on the file itself, which no run is needed for, are not read.
+    parts on the file itself, the job and the platform are not read
+    (``sandbox_document.is_a_run_block``).
     """
 
     def __init__(self, entries: Iterable[Any] = (), reports: Iterable[Any] = ()) -> None:
         from malspark.analysis.detonation_reads import later_detonation_name, own_detonation_read
-        from malspark.analysis.sandbox_sections import SECTION_PREFIXES
-        from malspark.schemas.sandbox_report import REPORT_LIST_FIELDS
+        from malspark.schemas.sandbox_document import is_a_run_block
 
-        of_a_run = {name.partition(".")[0] for name in REPORT_LIST_FIELDS} | {"behavior"}
-        sections = of_a_run.union(SECTION_PREFIXES, SECTION_PREFIXES.values())
         self._parts: list[Any] = []
+        # Whether one of them is the platform's read of a run, or a run's whole report.
+        self.of_a_run = False
         for entry in entries:
+            if not entry.ok:
+                continue
             data = getattr(entry, "structured", None)
-            if not entry.ok or not isinstance(data, Mapping):
-                continue
-            if not (own_detonation_read(entry) or later_detonation_name(entry)):
-                continue
-            # An answer that gives one section names it, one on the file itself too.
-            section = str(data.get("section") or "").partition(".")[0]
-            if section and section not in sections:
-                continue
-            self._parts.append(data)
+            if own_detonation_read(entry) or later_detonation_name(entry):
+                # An answer that gives one section names it, one on the file itself too.
+                if isinstance(data, Mapping) and is_a_run_block(
+                    str(data.get("section") or "").partition(".")[0]
+                ):
+                    self._parts.append(data)
+                    self.of_a_run = True
+            elif _of_another_tool(entry):
+                self._parts.append(data if data is not None else entry.output.splitlines())
+                self._parts.append(entry.embedded_text.splitlines())
         for detonation in reports:
             held = getattr(detonation, "report", None)
             if isinstance(held, Mapping):
-                self._parts.append({name: held[name] for name in of_a_run if name in held})
+                self._parts.append({k: v for k, v in held.items() if is_a_run_block(str(k))})
+                self.of_a_run = True
 
     def __deepcopy__(self, _memo: Any) -> RunRecords:
         return self
 
     @cached_property
-    def text(self) -> str:
-        return "\n".join(_searched(row) for row in _rows_of(self._parts))
+    def _read(self) -> tuple[str, frozenset[str]]:
+        """The records' rows, a line each, and every word that stands in one."""
+        rows: list[str] = []
+        words: set[str] = set()
+        for row in _rows_of(self._parts):
+            rows.append(_searched(row))
+            words.update(_WORDS_RE.findall(rows[-1]))
+        return "\n".join(rows), frozenset(words)
+
+    def holds(self, whole: str, place: str, name: str, *, open_ended: bool = False) -> bool:
+        """:func:`_holds` of the records. A name that stands in a text whole has each of its
+        words there whole, so the text is searched for the few that have; the rest cost one
+        reading of the records for all of them."""
+        text, words = self._read
+        # Where the end is not known, the last word may go on.
+        wanted = _WORDS_RE.findall(f"{place} {name}" if place and name else whole)
+        if not words.issuperset(wanted[:-1] if open_ended else wanted):
+            return False
+        return _holds(text, whole, place, name, open_ended=open_ended)
 
 
 def _stands_whole(text: str, name: str, *, open_ended: bool = False) -> bool:
@@ -403,9 +469,10 @@ class RunEvents:
         self._network = getattr(report, "network", None)
         self._records: RunRecords | None = getattr(report, "run_records", None)
         self._own_rows: str | None = None
-        # Whether any record of a run of the file reached the report.
+        # Whether any record of a run of the file was read into the report.
         self.ran = bool(
             nodes
+            or (self._records is not None and self._records.of_a_run)
             or self._registry
             or getattr(dynamic, "file_operations", None)
             or getattr(dynamic, "listed_writes", None)
@@ -466,7 +533,7 @@ class RunEvents:
         )
 
     def _held(self, refs: Iterable[str], source: str, recorded: bool) -> Standing:
-        """What a value no event is recorded of rests on: the entries behind it, else its source.
+        """What a value no event was read of rests on: the entries behind it, else its source.
 
         A value with neither is held by nothing. The table publishes some values
         on their own syntax or for the URL they are the host of, with no entry
@@ -567,7 +634,8 @@ class RunEvents:
         return False
 
     def _named(self, kind: str, element: str, open_ended: bool) -> bool:
-        """Whether any record of the run holds the element's name whole, whatever it states."""
+        """Whether any record of the run, or another tool's, holds the element's name whole,
+        whatever it states."""
         whole = _searched(element).strip("\\ :\"'") if kind != "user_agent" else _searched(element)
         place, _, name = whole.rpartition("\\")
         if kind == "url":
@@ -575,9 +643,10 @@ class RunEvents:
             name = whole.partition(place)[2].strip("\\") if place else ""
         if self._own_rows is None:
             self._own_rows = "\n".join(_searched(row) for row in self._said())
-        return any(
-            _holds(text, whole, place, name, open_ended=open_ended)
-            for text in (self._own_rows, self._records.text if self._records else "")
+        if _holds(self._own_rows, whole, place, name, open_ended=open_ended):
+            return True
+        return self._records is not None and self._records.holds(
+            whole, place, name, open_ended=open_ended
         )
 
     def _said(self) -> Iterator[str]:
@@ -687,14 +756,14 @@ def _under(name: str, wanted: str) -> bool:
     return held == wanted.strip(".") or held.endswith("." + wanted.strip("."))
 
 
-def not_seen_words(without_event: Collection[Basis], values: int, ran: bool) -> str:
-    """What the report says of a draft's values no event of a run is recorded of, or ``""``."""
+def without_event_words(without_event: Collection[Basis], values: int, ran: bool) -> str:
+    """What the report says of a draft's values no event of a run was read of, or ``""``."""
     if not without_event:
         return ""
-    if not ran:
-        return NO_RUN
-    parts = []
+    parts = [] if ran else [NO_RUN]
     for basis, words in WITHOUT_EVENT.items():
+        if basis == "text" and not ran:
+            continue
         count = sum(1 for one in without_event if one == basis)
         if count:
             whole = "its one value" if values == 1 else f"{count} of its {values} values"

@@ -84,12 +84,12 @@ class TestOneDetonation:
     # bytes. The Sigma draft has no ``tags`` key since no technique names a
     # value it selects (T-714), and its date is written with hyphens. The
     # Suricata draft anchors each name (``dotprefix``, ``endswith``) and
-    # matches the URL's host whole. Each value no event is recorded of
+    # matches the URL's host whole. Each value no event was read of
     # says so.
     PINNED = {
         "yara": "6a9871561fc1a492699bff72348cf19fe82bd845e3023b9b27371dbf8e829b16",
-        "sigma": "d6d145166d687ea1250dab6149988071cf7d9769105c03d6bcd7de86daf56a9d",
-        "suricata": "48fe96a9335940af6b01d938a75dd5e4993afd820b30363d201fd3c8f09a69d3",
+        "sigma": "96099fb419c1e9d3d49d9383249c2cc2964d716d11f00f53881debf8f9f9f509",
+        "suricata": "5ab140a9f62847207483d813269e313a77135b9ca977c627e03c98507de8846a",
     }
 
     def test_every_draft_is_the_one_drafted_before(self) -> None:

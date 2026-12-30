@@ -1283,19 +1283,23 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   by its end and, for what lies under it, with its closing separator
   (`TargetObject|contains: '\Software\Example\'`). One the run holds only inside a
   longer text, which does not mark where it ends, is matched anywhere in the path.
-  **Every element of a Sigma or Suricata draft is asked what a run recorded of
-  it** (`reporting.recorded_events`), by what the rule matches: a file written, a
+  **Every element of a Sigma or Suricata draft is asked what was read of it
+  from a run** (`reporting.recorded_events`), by what the rule matches: a file written, a
   value set, a key or a task made, a process started, a name asked, a connection
-  made. An event of the sample's own processes selects it. A record of another
-  act only (a key opened, a file renamed), or of a process outside the sample's
-  tree only, leaves it out, counted with the reason; a record of what lies under a
+  made. An event of the sample's own processes selects it. An element read only
+  in another act (a key opened, a file renamed), or only of a process outside the
+  sample's tree, is left out, counted with the reason; a record of what lies under a
   key says nothing done with the key itself. A name or an address on the network
   that an entry of the file's own code is cited for stays where only another process's
-  traffic to it was recorded (the system's resolver often asks for the sample), and the rule
-  and the Precision line say so. A value only a text or read
-  code holds stays, and the rule and the report's Precision line say it was not
-  seen in a run; one a run's records name without such an act says that. Where
-  no run of the file is recorded, the draft says so instead. What a sandbox's
+  traffic to it was read (the system's resolver often asks for the sample), and the rule
+  and the Precision line say so. Any other value stays with a mark that says what
+  was read, never what the run did not do, since a record in a form nobody knows
+  may hold the event: "with no event read from a run"; "named in or cited from a record,
+  no such event read" where a sandbox's answer
+  or whole report holds the name whole, or the answer of a tool that nothing says
+  read the file alone; and "no run was read" where that is so. The blocks of a
+  report on the file, the job and the platform itself are not asked
+  (`sandbox_document.is_a_run_block`). What a sandbox's
   words say was done with a registry path is read from the signature's indicator
   when the report is built and is in no stored field. A name of an anonymity
   network (`.onion`, `.i2p`) is drafted as its look-up, never as a host of an

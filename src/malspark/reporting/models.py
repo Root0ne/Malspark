@@ -1534,9 +1534,9 @@ class DetectionRule(BaseModel):
         default_factory=list, exclude_if=lambda value: not value
     )
     # What the report says of the values a behaviour or traffic draft matches on
-    # that no event of a run is recorded of (``reporting.recorded_events``).
-    # Left out of the stored row when every one has an event.
-    seen_in_no_run: str = Field(default="", exclude_if=lambda value: not value)
+    # that no event of a run was read of (``reporting.recorded_events``).
+    # Left out of the stored row when an event of every one was.
+    no_event_read: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class OwnFunction(BaseModel):
@@ -3094,7 +3094,7 @@ class MalwareReport(BaseModel):
     _own_texts: OwnTexts | None = PrivateAttr(default=None)
 
     # What the sandbox's answers and reports hold, kept likewise: whether a value no event
-    # is recorded of is named in a run at all (``reporting.recorded_events``).
+    # was read of is named in a record at all (``reporting.recorded_events``).
     _run_records: RunRecords | None = PrivateAttr(default=None)
 
     # How each task of a further detonation ran the sample, by the detonation's

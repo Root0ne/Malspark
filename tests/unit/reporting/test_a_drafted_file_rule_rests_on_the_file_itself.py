@@ -254,6 +254,13 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "net use as user fernhollow\\kim.lee now",
             "FERNHOLLOW\\kim:" + "pw7",
             "read D:\\data then log in as FERNHOLLOW\\kim first",
+            "net use \\\\%s\\IPC$ /user:FERNHOLLOW\\admin",
+            "greywren.exe \\\\10x -u FERNHOLLOW\\admin -p x",
+            "schtasks /create /s \\\\srv /ru FERNHOLLOW\\admin /tn a",
+            "C:\\x.exe -u FERNHOLLOW\\admin",
+            "C:\\x.exe --as FERNHOLLOW\\admin",
+            "D:\\Tools User: fernhollow\\kim",
+            "runas /user:FERNHOLLOW\\kim cmd",
         ],
     )
     def test_an_account_or_a_user_s_folder(self, text: str) -> None:
@@ -297,6 +304,7 @@ class TestWhatBelongsToOneRunIsLeftOut:
             "HKLM\\Software\\Example Vendor\\App",
             "Mozilla\\Firefox",
             "Control Panel\\Desktop",
+            "\\Example Browser\\User Data\\Default",
             "--password string   access password",
             "--key file with the key",
             "the -pw option is only for this protocol",

@@ -73,10 +73,8 @@ PLATFORM_NAMED = "named by the platform's launcher, not by the sample"
 ENDING_DIFFERS = "carrying an ending that differs from file to file"
 RENAMED = "recorded as renamed by the sample"
 CHANGED = "recorded as opened for modification or changed by the sample"
-OPENED = "recorded only as opened by the sample"
-ENDING_APPENDED = (
-    "another file's whole name with an ending appended, which no record says was created"
-)
+OPENED = "read from the run's records only as opened by the sample"
+ENDING_APPENDED = "another file's whole name with an ending appended, of which no creation was read"
 NOT_IN_THE_FILE = "known from a sandbox run only and found nowhere in the sample's bytes"
 
 # The digest of no bytes at all, which any two empty files share.

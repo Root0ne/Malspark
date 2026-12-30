@@ -89,7 +89,7 @@ from malspark.reporting.recorded_events import (
     Basis,
     RunEvents,
     Standing,
-    not_seen_words,
+    without_event_words,
 )
 from malspark.utils.marked_cut import marked_cut
 
@@ -481,13 +481,13 @@ def precision_line(rule: DetectionRule) -> str:
     if rule.kind == "sigma":
         return (
             "Precision: it selects on values this run publishes or a sandbox recorded"
-            + (f" ({rule.seen_in_no_run}); " if rule.seen_in_no_run else "; ")
+            + (f" ({rule.no_event_read}); " if rule.no_event_read else "; ")
             + _NOT_RETRO_HUNTED.format(what="log")
             + "."
         )
     return (
         "Precision: it matches only the network indicators this run publishes"
-        + (f" ({rule.seen_in_no_run}); " if rule.seen_in_no_run else "; ")
+        + (f" ({rule.no_event_read}); " if rule.no_event_read else "; ")
         + _NOT_RETRO_HUNTED.format(what="traffic")
         + "."
     )
@@ -1772,7 +1772,7 @@ def _sigma_rule(
     no rule over the creation of files selects, with why (``file_acts``): kept
     likewise, and counted by why at the end of the description, as
     ``events_left_out``, every other value the record gives a reason against, is.
-    ``without_event`` is each selected value no event of a run is recorded of,
+    ``without_event`` is each selected value no event of a run was read of,
     with what it rests on, which the description and the report say.
     """
     sha256 = report.identity.hashes.sha256
@@ -1844,7 +1844,7 @@ def _sigma_rule(
                 *(events_left_out or []),
             ]
         ],
-        seen_in_no_run=not_seen_words(
+        no_event_read=without_event_words(
             [basis for _, basis in without_event or []], values, a_run_is_recorded
         ),
     )
@@ -1943,7 +1943,7 @@ class _SigmaDraft:
     # its selection and folded value, with the value as shown.
     events_left_out: list[tuple[str, str]] = field(default_factory=list)
     without_event: dict[tuple[str, str], tuple[str, Basis]] = field(default_factory=dict)
-    # How many values the draft selects on, and whether a run of the file is recorded.
+    # How many values the draft selects on, and whether a run of the file was read.
     values: int = 0
     a_run_is_recorded: bool = True
 
@@ -3155,7 +3155,7 @@ _SIGMA_EVERY_HOST_LEFT_OUT = (
 # The clause for the values under a key every host has whose writer no record places.
 _SIGMA_UNPLACED_LEFT_OUT = (
     "; {count} a sandbox recorded under a key every Windows installation has {are} left out, "
-    "since no record places {their} writer in the sample's process tree"
+    "since no record read places {their} writer in the sample's process tree"
 )
 _SIGMA_SIGNATURES_SELECT_NOTHING = (
     "; the {count} the sandbox recorded {are} its reading of what it saw, a field of no log, "
@@ -3269,7 +3269,7 @@ def _observed_named(observed: list[str]) -> str:
     """The clause a Sigma draft's description names its later-detonation values in, or ``""``."""
     if not observed:
         return ""
-    return ". Selected values only a later detonation observed: " + "; ".join(observed)
+    return ". Selected values read from a later detonation alone: " + "; ".join(observed)
 
 
 def _files_named(left_out: list[tuple[str, str]]) -> str:
@@ -3287,15 +3287,15 @@ def _events_named(left_out: list[tuple[str, str]]) -> str:
 
 
 def _without_event_named(kept: list[tuple[str, Basis]], a_run_is_recorded: bool) -> str:
-    """The clause a Sigma draft names its values of no recorded event in, or ``""``."""
+    """The clause a Sigma draft names its values no event was read of in, or ``""``."""
     if not kept:
         return ""
-    if not a_run_is_recorded:
-        return f". {NO_RUN[0].upper()}{NO_RUN[1:]}, so no selected value was seen in one"
     out = ""
+    if not a_run_is_recorded:
+        out = f". {NO_RUN[0].upper()}{NO_RUN[1:]}, so no event of a selected value was"
     for basis, words in WITHOUT_EVENT.items():
         named = [_one_line(value) for value, rests in kept if rests == basis]
-        if named:
+        if named and (a_run_is_recorded or basis != "text"):
             out += f". Selected values {words}: " + "; ".join(named)
     return out
 
@@ -3502,11 +3502,12 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
     drafted: list[Basis] = []
 
     def _says(kind: str, value: str) -> list[str]:
-        """The comments above a rule for a value: why it is published, and what no run showed."""
+        """The comments above a rule for a value: why it is published, and that no event of it
+        was read, where none was."""
         basis = rests[(kind, value)]
         drafted.append(basis)
         said = [_comment(why.get((kind, value), value))]
-        if events.ran and basis != "event":
+        if basis != "event" and (events.ran or basis != "text"):
             words = WITHOUT_EVENT[basis]
             said.append(_comment(f"{words[0].upper()}{words[1:]}."))
         return said
@@ -3604,7 +3605,7 @@ def _suricata_draft(report: MalwareReport) -> tuple[DetectionRule | None, str]:
         body=body,
         source_evidence=sources,
         compile_error=compile_error,
-        seen_in_no_run=not_seen_words(
+        no_event_read=without_event_words(
             [basis for basis in drafted if basis != "event"], len(drafted), events.ran
         ),
     )

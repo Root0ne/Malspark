@@ -1,11 +1,11 @@
 ### Changed
 
-- **Sigma and Suricata drafts say what a run recorded of each value.** A value the
-  run recorded only in another act (a key opened, a file renamed) or only of a
-  process outside the sample's tree is left out, with the reason. One that only
-  the file's text or code holds stays and is marked "not seen in a run" in the
-  rule and the report, or "named in a run's records" where a record holds its name;
-  without a recorded run the draft says so. A name or an address
+- **Sigma and Suricata drafts say what was read of each value from a run.** A value
+  read from its records only in another act (a key opened, a file renamed) or only of a
+  process outside the sample's tree is left out, with the reason. Any other
+  stays and is marked "with no event read from a run" in the rule and the report,
+  or as named in a record of a sandbox or another tool where one holds its name;
+  where no run was read the draft says so. A name or an address
   that the file's own code is cited for stays also where only another process asked
   for it, and is marked as that.
 

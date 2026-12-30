@@ -2,8 +2,8 @@
 
 One test for every kind of rule: an event of the sample's own processes selects a
 value; another act on it, or another process's, leaves it out with the reason; a
-value only a text or read code holds stays and is marked as not seen in a run;
-without a recorded run the draft says that. A registry value is matched by its end
+value only a text or read code holds stays and is marked as one no event was read of;
+where no run was read the draft says that. A registry value is matched by its end
 and a key with its closing separator, a name only an anonymity network resolves by
 its look-up, and two samples of one family give rule names that load together.
 
@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import base64
 import json
+import re
 from typing import Any
 
 import pytest
 import yaml
 
 from malspark.providers.detonation import DetonationRecord
+from malspark.reporting import file_acts, recorded_events
 from malspark.reporting.detection_signatures import (
     DetectionRule,
     build_detection_rules,
@@ -47,23 +49,28 @@ from malspark.reporting.recorded_events import (
     ANOTHER_S_TRAFFIC,
     KEY_ONLY_LOOKED_AT,
     NAMED_ONLY,
+    NO_EVENT_READ,
     NO_RUN,
-    NOT_SEEN,
     RunEvents,
     RunRecords,
     Standing,
     _tasks_made,
-    not_seen_words,
     registry_act,
+    without_event_words,
 )
 from malspark.reporting.stated_host_values import ENDS_NOT_MARKED
 from malspark.schemas.evidence import LedgerEntry, build_entry
+from malspark.schemas.sandbox_document import compose, kept_source
+from malspark.schemas.sandbox_report import SandboxReport
 from tests.linear_cost import assert_scales
 
 CODE, RUN = "ev_0001", "ev_0002"
 RUN_KEY = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 VENDOR_KEY = "HKCU\\Software\\ExampleVendor7731"
 HIDDEN = "a" * 16 + "7731abcd"
+NOTED = "C:\\Data\\note7731.txt"
+
+BOX = {"provider": "box7731", "source_format": "box7731"}
 
 
 def _row(kind: str, value: str, *, source: str = "analysis", ref: str = CODE) -> ConsolidatedIOC:
@@ -150,7 +157,7 @@ class TestARegistryValue:
                 "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\ExampleVal7731"
             ]
         }
-        assert rule.seen_in_no_run == "" and NOT_SEEN not in body["description"]
+        assert rule.no_event_read == "" and NO_EVENT_READ not in body["description"]
 
     @pytest.mark.parametrize("acts", [("opened",), ("read",), ("opened", "read")])
     def test_one_only_looked_at_is_left_out_with_the_reason(self, acts: tuple[str, ...]) -> None:
@@ -190,7 +197,7 @@ class TestARegistryValue:
         body, rule = _sigma(
             _report(_row("registry", VENDOR_KEY), acts=(_acted(f"{VENDOR_KEY}\\Seen", "set"),))
         )
-        assert rule.seen_in_no_run == "" and NAMED_ONLY not in body["description"]
+        assert rule.no_event_read == "" and NAMED_ONLY not in body["description"]
 
     @pytest.mark.parametrize("recorded_as_32_bit", [True, False])
     def test_the_32_bit_view_of_a_key_is_the_key(self, recorded_as_32_bit: bool) -> None:
@@ -198,7 +205,7 @@ class TestARegistryValue:
         node = plain.replace("Software", "Software\\Wow6432Node")
         recorded, stated = (node, plain) if recorded_as_32_bit else (plain, node)
         report = _report(_row("registry_value", stated), acts=(_acted(recorded, "set"),))
-        assert _sigma(report)[1].seen_in_no_run == ""
+        assert _sigma(report)[1].no_event_read == ""
 
     def test_one_whose_end_is_not_known_is_matched_anywhere(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal"
@@ -232,25 +239,25 @@ class TestARegistryValue:
             (why,) = [item.why for item in drafts_not_built(report, []) if item.kind == "sigma"]
             assert left_out in why
         else:
-            assert _sigma(report)[1].seen_in_no_run == ""
+            assert _sigma(report)[1].no_event_read == ""
 
     def test_one_only_code_states_stays_and_is_marked_in_the_rule_and_the_report(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, rule = _sigma(_report(_row("registry_value", value)))
-        assert f"Selected values {NOT_SEEN}: " in body["description"]
+        assert f"Selected values {NO_EVENT_READ}: " in body["description"]
         assert rule.standing is not None
-        assert f"(its one value {NOT_SEEN})" in rule.standing
+        assert f"(its one value {NO_EVENT_READ})" in rule.standing
 
-    def test_one_a_run_names_without_an_act_says_that_and_not_that_it_was_unseen(self) -> None:
+    def test_one_a_run_names_without_an_act_says_that(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, _rule = _sigma(_report(_row("registry_value", value, ref=RUN)))
-        assert NAMED_ONLY in body["description"] and NOT_SEEN not in body["description"]
+        assert NAMED_ONLY in body["description"] and NO_EVENT_READ not in body["description"]
 
     def test_without_a_run_the_draft_says_there_was_none(self) -> None:
         value = f"{RUN_KEY}\\ExampleVal7731"
         body, rule = _sigma(_report(_row("registry_value", value), ran=False))
-        assert "No run of the file was recorded" in body["description"]
-        assert NOT_SEEN not in body["description"] and rule.seen_in_no_run == NO_RUN
+        assert "No run was read" in body["description"]
+        assert NO_EVENT_READ not in body["description"] and rule.no_event_read == NO_RUN
 
     def test_a_value_is_matched_by_its_end_and_a_key_with_its_separator(self) -> None:
         body, _rule = _sigma(
@@ -346,7 +353,7 @@ class TestATask:
     def test_one_a_command_of_the_run_made_has_its_event(self, command: str) -> None:
         body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
         assert body["detection"]["selection_task"]["TaskName|endswith"] == ["\\ExampleTask7731"]
-        assert rule.seen_in_no_run == ""
+        assert rule.no_event_read == ""
 
     @pytest.mark.parametrize(
         "command",
@@ -356,9 +363,9 @@ class TestATask:
             "schtasks /create /tn AnotherExampleTask7731",
         ],
     )
-    def test_one_no_command_names_is_not_seen_in_a_run(self, command: str) -> None:
+    def test_one_no_command_names_has_no_event_read(self, command: str) -> None:
         _body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
-        assert NOT_SEEN in rule.seen_in_no_run
+        assert NO_EVENT_READ in rule.no_event_read
 
     @pytest.mark.parametrize(
         "command",
@@ -369,9 +376,9 @@ class TestATask:
             "powershell Unregister-ScheduledTask ExampleTask7731",
         ],
     )
-    def test_one_a_command_only_names_is_never_said_to_be_unseen(self, command: str) -> None:
+    def test_one_a_command_only_names_is_said_to_be_named(self, command: str) -> None:
         _body, rule = _sigma(_report(_row("scheduled_task", "ExampleTask7731"), command=command))
-        assert NAMED_ONLY in rule.seen_in_no_run and NOT_SEEN not in rule.seen_in_no_run
+        assert NAMED_ONLY in rule.no_event_read and NO_EVENT_READ not in rule.no_event_read
 
     @pytest.mark.parametrize(
         ("side", "words"), [(True, ""), (None, ""), (False, f"its one value {NAMED_ONLY}")]
@@ -389,7 +396,7 @@ class TestATask:
         report.dynamic.file_operations = [
             row if side is None else {**row, "sample_process_tree": side}
         ]
-        assert _sigma(report)[1].seen_in_no_run == words
+        assert _sigma(report)[1].no_event_read == words
 
     @pytest.mark.parametrize(
         ("act", "by", "words"),
@@ -406,7 +413,7 @@ class TestATask:
             _row("scheduled_task", "ExampleTask7731"),
             acts=(_acted(f"{store}\\ExampleTask7731\\Id", act, by=by),),
         )
-        assert _sigma(report)[1].seen_in_no_run == words
+        assert _sigma(report)[1].no_event_read == words
 
     def test_one_a_process_outside_the_tree_made_is_left_out(self) -> None:
         report = _report(_row("scheduled_task", "ExampleTask7731"))
@@ -418,7 +425,7 @@ class TestATask:
         assert ANOTHER_PROCESS_S in why
         # Without a process of the sample in the listing, nothing says whose it is.
         report.dynamic.process_tree = [other.model_copy(update={"sample_process_tree": None})]
-        assert _sigma(report)[1].seen_in_no_run == ""
+        assert _sigma(report)[1].no_event_read == ""
 
 
 class TestAProcessOutsideTheTree:
@@ -444,7 +451,7 @@ class TestAProcessOutsideTheTree:
         assert rests == (Standing() if own else Standing(ANOTHER_PROCESS_S))
 
 
-class TestANameARecordHoldsIsNeverUnseen:
+class TestANameARecordHoldsIsSaidToBeNamed:
     """Whatever the record states, and however it states the name."""
 
     @pytest.mark.parametrize(
@@ -477,9 +484,9 @@ class TestANameARecordHoldsIsNeverUnseen:
                 for rule in build_detection_rules(_report(_row(kind, value), command=line))
                 if rule.kind != "yara"
             ]
-            return rule.seen_in_no_run
+            return rule.no_event_read
 
-        assert _said("x.exe") == f"its one value {NOT_SEEN}"
+        assert _said("x.exe") == f"its one value {NO_EVENT_READ}"
         assert _said(command) == f"its one value {NAMED_ONLY}"
 
     def test_a_name_inside_another_is_not_the_name(self) -> None:
@@ -503,14 +510,94 @@ class TestANameARecordHoldsIsNeverUnseen:
         # A report's part on the file itself is no record of a run.
         static = {"strings": [f"{VENDOR_KEY}\\Seen"], "static": {"a": f"{VENDOR_KEY}\\Seen"}}
         report.run_records = RunRecords(reports=[DetonationRecord(report=static)])
-        assert NOT_SEEN in _sigma(report)[1].seen_in_no_run
+        assert NO_EVENT_READ in _sigma(report)[1].no_event_read
         if whole_report:
             held: dict[str, Any] = {"processes": [{"pid": 10, "calls": [call]}]}
             report.run_records = RunRecords(reports=[DetonationRecord(report=held)])
         else:
             answer = {"section": "processes", "rows": [call], "requested_by": []}
             report.run_records = RunRecords([_answer(answer)])
-        assert _sigma(report)[1].seen_in_no_run == f"its one value {NAMED_ONLY}"
+        assert _sigma(report)[1].no_event_read == f"its one value {NAMED_ONLY}"
+
+    @pytest.mark.parametrize(
+        ("block", "held", "named"),
+        [
+            # The document's own words for the form's parts, past what an answer shows.
+            ("dropped", [{"name": f"f{n}.bin"} for n in range(399)] + [{"name": NOTED}], True),
+            ("ids", {"alerts": [], "files": [{"filename": NOTED}]}, True),
+            ("behavior", {"enhanced": [{"data": {"file": NOTED}}]}, True),
+            # A block of the sandbox's own that the form has no part for.
+            ("a_block_of_its_own", {"rows": [{"path": NOTED}]}, True),
+            ("a_block_of_its_own", {NOTED: 3}, True),
+            # The file, the job and the platform's own words.
+            ("target", {"file": {"name": NOTED}}, False),
+            ("static", {"strings": [NOTED]}, False),
+            ("strings", [NOTED], False),
+            ("info", {"custom": NOTED}, False),
+            ("cti", {"names": [NOTED]}, False),
+            ("launched_with", {"arguments": NOTED}, False),
+        ],
+    )
+    def test_the_document_a_live_run_holds_is_read_by_its_own_words(
+        self, block: str, held: Any, named: bool
+    ) -> None:
+        published, extras, arrangement = kept_source({"behavior": {}, block: held}, {})
+        document = compose(
+            SandboxReport(**BOX, published=published, extras=extras, arrangement=arrangement)
+        )
+        assert document[block] == held
+        records = RunRecords(reports=[DetonationRecord(report=document)])
+        report = _report(_row("path", NOTED))
+        report.run_records = records
+        words = NAMED_ONLY if named else NO_EVENT_READ
+        assert _sigma(report)[1].no_event_read == f"its one value {words}"
+
+    def test_a_document_laid_out_from_the_form_is_read_too(self) -> None:
+        rows = [{"name": f"f{n}.bin"} for n in range(399)] + [{"name": NOTED}]
+        document = compose(SandboxReport(**BOX, dropped_files=rows))
+        report = _report(_row("path", NOTED))
+        report.run_records = RunRecords(reports=[DetonationRecord(report=document)])
+        assert _sigma(report)[1].no_event_read == f"its one value {NAMED_ONLY}"
+
+    @pytest.mark.parametrize("ran", [True, False])
+    @pytest.mark.parametrize(
+        ("tool", "source", "output", "named"),
+        [
+            ("get_report", "mcp:box7731", json.dumps({"seen": [{"file": NOTED}]}), True),
+            ("get_report", "mcp:box7731", json.dumps([{"file": NOTED}]), True),
+            ("get_report", "mcp:box7731", f"wrote:\n  {NOTED} at 0:07\n", True),
+            ("get_report", "mcp:box7731", json.dumps({"seen": [NOTED + "x"]}), False),
+            ("decompile_function", "mcp:box7731", json.dumps({"code": NOTED}), False),
+            ("list_strings", "mcp:box7731", json.dumps([NOTED]), False),
+            ("get_xrefs", "mcp:box7731", json.dumps([NOTED]), False),
+            # The platform's reader of the run's earlier entries, whatever they are of.
+            ("read_evidence", None, json.dumps({"entry": NOTED}), False),
+            ("strings_from_file", "pack", json.dumps({"strings": [NOTED]}), False),
+        ],
+    )
+    def test_an_answer_of_a_tool_nothing_says_read_the_file_alone(
+        self, tool: str, source: str | None, output: str, named: bool, ran: bool
+    ) -> None:
+        entry = build_entry(
+            entry_id="ev_0009",
+            seq=2,
+            agent="pipeline" if source == "pack" else "dynamic",
+            tool=tool,
+            args={},
+            server=None,
+            output=output,
+            source=source,
+        )
+        report = _report(_row("path", NOTED), ran=ran)
+        report.run_records = RunRecords([entry])
+        body, rule = _sigma(report)
+        assert (NAMED_ONLY in rule.no_event_read) == named == (NAMED_ONLY in body["description"])
+        assert (NO_RUN in rule.no_event_read) == (not ran)
+
+    def test_a_whole_report_alone_is_a_run_that_was_read(self) -> None:
+        report = _report(_row("path", NOTED), ran=False)
+        report.run_records = RunRecords(reports=[DetonationRecord(report={"behavior": {}})])
+        assert _sigma(report)[1].no_event_read == f"its one value {NO_EVENT_READ}"
 
     def test_what_the_platform_says_of_its_own_request_is_no_record(self) -> None:
         answer = {
@@ -521,7 +608,7 @@ class TestANameARecordHoldsIsNeverUnseen:
         }
         report = _report(_row("scheduled_task", "ExampleTask7731"))
         report.run_records = RunRecords([_answer(answer)])
-        assert NOT_SEEN in _sigma(report)[1].seen_in_no_run
+        assert NO_EVENT_READ in _sigma(report)[1].no_event_read
 
     def test_a_value_looked_at_that_a_command_of_the_sample_names_is_kept(self) -> None:
         value = f"{VENDOR_KEY}\\Seen"
@@ -529,7 +616,7 @@ class TestANameARecordHoldsIsNeverUnseen:
         row, act = _row("registry_value", value), _acted(value, "opened")
         assert _drafts(_report(row, acts=(act,)), "sigma") == []
         _body, rule = _sigma(_report(row, acts=(act,), command=command))
-        assert rule.seen_in_no_run == f"its one value {NAMED_ONLY}"
+        assert rule.no_event_read == f"its one value {NAMED_ONLY}"
 
 
 class TestTraffic:
@@ -541,12 +628,12 @@ class TestTraffic:
     def test_a_name_the_sample_asked_for_carries_no_mark(self) -> None:
         seen = NetworkDomain(fqdn="c2.example7731.net", source="sandbox", sample_process_tree=True)
         report = _report(_row("domain", "c2.example7731.net"), network=NetworkIOCs(domains=[seen]))
-        assert "Not seen in a run" not in self._body(report)
+        assert NO_EVENT_READ[1:] not in self._body(report)
 
     def test_a_name_only_the_file_holds_is_marked(self) -> None:
         report = _report(_row("domain", "c2.example7731.net"))
         body = self._body(report)
-        assert "# Not seen in a run.\nalert dns" in body
+        assert "# With no event read from a run.\nalert dns" in body
 
     def test_a_name_only_another_process_asked_for_is_left_out(self) -> None:
         other = NetworkDomain(
@@ -578,7 +665,7 @@ class TestTraffic:
         (rule,) = _drafts(report, "suricata")
         assert rule.compile_error is None
         assert f"# R{ANOTHER_S_TRAFFIC[1:]}.\nalert" in rule.body
-        assert "Not seen in a run" not in rule.body
+        assert NO_EVENT_READ[1:] not in rule.body
         assert rule.standing is not None and f"its one value {ANOTHER_S_TRAFFIC}" in rule.standing
 
     def test_the_request_to_a_hidden_name_recorded_in_the_clear_keeps_its_rule(self) -> None:
@@ -599,8 +686,8 @@ class TestTraffic:
             _row("domain", "c2.example7731.net"), _row("domain", "d2.example7731.net"), ran=False
         )
         body = self._body(report)
-        assert body.count("# No run of the file was recorded.") == 1
-        assert "Not seen in a run" not in body
+        assert body.count("# No run was read.") == 1
+        assert NO_EVENT_READ[1:] not in body
 
     @pytest.mark.parametrize("scheme", ["http", "https"])
     def test_a_url_in_an_anonymity_network_is_drafted_as_the_look_up_of_its_name(
@@ -622,7 +709,7 @@ class TestTraffic:
         seen = NetworkURL(url=url, source="sandbox", sample_process_tree=True)
         body = self._body(_report(_row("url", url), network=NetworkIOCs(urls=[seen])))
         assert 'http.host; content:"c2.example7731.net"' in body
-        assert "Not seen in a run" not in body
+        assert NO_EVENT_READ[1:] not in body
 
 
 def test_two_samples_of_one_family_give_rule_names_that_load_together() -> None:
@@ -660,6 +747,8 @@ def _answer(data: dict[str, Any]) -> LedgerEntry:
 def test_looking_a_name_up_costs_what_the_record_is_long() -> None:
     def _built(size: int) -> RunEvents:
         calls = [{"key": "C:\\Example7731", "name": f"seen{n} " * 5} for n in range(size)]
+        # Each word of the name looked up stands somewhere, so the text is searched.
+        calls.append({"name": "none"})
         report = _report(command='schtasks /create /tn a /tr "b ' * size)
         report.run_records = RunRecords(reports=[DetonationRecord(report={"processes": calls})])
         return RunEvents(report)
@@ -669,6 +758,46 @@ def test_looking_a_name_up_costs_what_the_record_is_long() -> None:
         5_000,
         lambda events: events.standing("path", "\\Example7731\\none", refs=[CODE]),
     )
+
+
+def test_reading_the_records_costs_what_they_are_long() -> None:
+    def _built(size: int) -> list[DetonationRecord]:
+        calls = [{"key": f"C:\\Example{n}", "arguments": [f"seen{n}"] * 5} for n in range(size)]
+        return [DetonationRecord(report={"behavior": {"calls": calls}})]
+
+    assert_scales(
+        _built, 1_000, lambda reports: RunRecords(reports=reports).holds("none7731", "", "")
+    )
+
+
+def test_many_names_cost_one_reading_of_the_record(monkeypatch: pytest.MonkeyPatch) -> None:
+    searched: list[str] = []
+    real = recorded_events._stands_whole
+
+    def _counted(text: str, name: str, **more: Any) -> bool:
+        searched.append(name)
+        return real(text, name, **more)
+
+    calls = [{"path": f"C:\\Data\\seen{n}.txt"} for n in range(50)]
+    records = RunRecords(reports=[DetonationRecord(report={"behavior": {"calls": calls}})])
+    monkeypatch.setattr(recorded_events, "_stands_whole", _counted)
+    for n in range(300):
+        assert not records.holds(f"none{n}.txt", "", "")
+    assert searched == []
+    assert records.holds("data\\seen7.txt", "data", "seen7.txt")
+    # Where the end is not known, the last word of the name may go on.
+    assert records.holds("data\\see", "data", "see", open_ended=True)
+    assert not records.holds("data\\see", "data", "see")
+
+
+def test_no_word_of_a_mark_says_what_a_run_did_not_do() -> None:
+    marks = [
+        *(getattr(recorded_events, name) for name in ("KEY_ONLY_LOOKED_AT", "NOTHING_HOLDS_IT")),
+        *(ANOTHER_PROCESS_S, NO_RUN, *recorded_events.WITHOUT_EVENT.values()),
+        *(file_acts.OPENED, file_acts.ENDING_APPENDED),
+    ]
+    for mark in marks:
+        assert not re.search(r"not seen|never|did not|unseen|no record|state no", mark), mark
 
 
 @pytest.mark.parametrize("opened", ['"', "(", "a:", "-x ", "register-scheduledtask -a (", "\\"])
@@ -707,9 +836,9 @@ def test_traffic_a_sandbox_recorded_is_a_record_of_a_run(name: str) -> None:
 
 
 def test_a_count_of_every_value_says_each() -> None:
-    assert not_seen_words(["text"] * 3, 3, True) == f"each of its 3 values {NOT_SEEN}"
-    assert not_seen_words(["text"], 1, True) == f"its one value {NOT_SEEN}"
-    assert not_seen_words(["text"], 3, True) == f"1 of its 3 values {NOT_SEEN}"
+    assert without_event_words(["text"] * 3, 3, True) == f"each of its 3 values {NO_EVENT_READ}"
+    assert without_event_words(["text"], 1, True) == f"its one value {NO_EVENT_READ}"
+    assert without_event_words(["text"], 3, True) == f"1 of its 3 values {NO_EVENT_READ}"
 
 
 def test_a_value_a_row_places_in_a_detonation_is_never_said_to_have_no_run() -> None:
