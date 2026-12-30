@@ -242,7 +242,7 @@ class TestRansomwareSigma:
         rule = next(r for r in build_detection_rules(ransomware_report) if r.kind == "sigma")
         assert yaml.safe_load(rule.body)["detection"] == {
             "selection_registry": {
-                "TargetObject|contains": [
+                "TargetObject|endswith": [
                     "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\lockbit"
                 ]
             },
@@ -291,7 +291,7 @@ class TestRansomwareSigma:
 
         assert report.persistence == []
         assert self._detection(report) == {
-            "selection_registry": {"TargetObject|contains": ["\\Software\\Classes\\lockbit"]},
+            "selection_registry": {"TargetObject|endswith": ["\\Software\\Classes\\lockbit"]},
             "selection_payload": {"Details|contains": ["\\lockbit.exe"]},
             "condition": "1 of selection_*",
         }
@@ -305,7 +305,7 @@ class TestRansomwareSigma:
 
             assert self._detection(report) == {
                 "selection_registry": {
-                    "TargetObject|contains": ["\\" + key.split("\\", 1)[1] + "\\lockbit"]
+                    "TargetObject|endswith": ["\\" + key.split("\\", 1)[1] + "\\lockbit"]
                 },
                 "condition": "selection_registry",
             }
@@ -319,7 +319,7 @@ class TestRansomwareSigma:
 
         assert self._detection(report) == {
             "selection_registry": {
-                "TargetObject|contains": ["\\Software\\ExampleVendor7731\\lockbit"]
+                "TargetObject|endswith": ["\\Software\\ExampleVendor7731\\lockbit"]
             },
             "condition": "selection_registry",
         }
@@ -336,7 +336,7 @@ class TestRansomwareSigma:
         rule = next(r for r in rules if r.kind == "sigma")
         parsed = yaml.safe_load(rule.body)
         registry = parsed["detection"].get("selection_registry") or {}
-        contains = registry.get("TargetObject|contains") or []
+        contains = registry.get("TargetObject|endswith") or []
         joined = " ".join(contains)
         assert "CurrentVersion\\Run" in joined or "currentversion\\run" in joined.lower()
 

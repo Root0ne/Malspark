@@ -169,10 +169,11 @@ class TestAPublishedUserAgent:
         sids = [int(line.split("sid:")[1].split(";")[0]) for line in _rule_lines(rule.body)]
         assert sids == list(range(sids[0], sids[0] + len(sids)))
         assert f"user_agent:{AGENT}" in rule.source_evidence
-        comment = rule.body.splitlines()[rule.body.splitlines().index(agent) - 1]
-        assert comment == (
-            f"# {AGENT}: published because the code passes it to InternetOpenW as argument 1"
-        )
+        at = rule.body.splitlines().index(agent)
+        assert rule.body.splitlines()[at - 2 : at] == [
+            f"# {AGENT}: published because the code passes it to InternetOpenW as argument 1",
+            "# With no matching sandbox event read.",
+        ]
 
     def test_the_other_rules_keep_their_sids(self) -> None:
         before = _rule(_report(), "suricata").body
@@ -238,7 +239,7 @@ class TestAPublishedUserAgent:
         (line,) = [line for line in _rule_lines(rule.body) if "http.user_agent" in line]
         assert 'http.user_agent; content:"curl/7.81.0"; startswith; endswith; ' in line
         assert rule.source_evidence[-1] == "user_agent:curl/7.81.0"
-        assert rule.body.splitlines()[rule.body.splitlines().index(line) - 1].startswith(
+        assert rule.body.splitlines()[rule.body.splitlines().index(line) - 2].startswith(
             "#  curl/7.81.0 : published because"
         )
         assert rule.compile_error is None
@@ -361,7 +362,7 @@ class TestSigma:
         # payload it runs are the sample's, both read from the write's event.
         assert rule is not None
         assert yaml.safe_load(rule.body)["detection"] == {
-            "selection_registry": {"TargetObject|contains": [f"\\{self.RUN_KEY[5:]}\\Agent7731"]},
+            "selection_registry": {"TargetObject|endswith": [f"\\{self.RUN_KEY[5:]}\\Agent7731"]},
             "selection_payload": {"Details|contains": ["\\example.exe"]},
             "condition": "1 of selection_*",
         }
@@ -424,7 +425,7 @@ class TestSigma:
         # The value the sample wrote under the Run key, which only the value's name makes its own.
         assert (
             "\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\example"
-            in yaml.safe_load(rule.body)["detection"]["selection_registry"]["TargetObject|contains"]
+            in yaml.safe_load(rule.body)["detection"]["selection_registry"]["TargetObject|endswith"]
         )
 
     def test_every_admitted_key_is_selected(self) -> None:
@@ -439,7 +440,7 @@ class TestSigma:
 
         assert rule is not None
         selected = yaml.safe_load(rule.body)["detection"]["selection_registry"]
-        assert selected["TargetObject|contains"] == [f"\\{key}" for key in keys]
+        assert selected["TargetObject|endswith"] == [f"\\{key}" for key in keys]
 
     def test_an_analyst_s_long_hive_name_reads_as_the_sandbox_s_short_one(self) -> None:
         from malspark.reporting.models import DynamicBehavior, PersistenceMechanism, RegistryMod
@@ -459,7 +460,7 @@ class TestSigma:
 
         assert rule is not None
         selected = yaml.safe_load(rule.body)["detection"]["selection_registry"]
-        assert selected["TargetObject|contains"] == ["\\Software\\ExampleVendor\\Run\\x"]
+        assert selected["TargetObject|endswith"] == ["\\Software\\ExampleVendor\\Run\\x"]
 
     @pytest.mark.parametrize(
         "written",
@@ -501,7 +502,7 @@ class TestSigma:
 
         assert rule is not None
         (selected,) = yaml.safe_load(rule.body)["detection"]["selection_registry"][
-            "TargetObject|contains"
+            "TargetObject|endswith"
         ]
         assert selected.lower() == "\\software\\examplevendor\\run\\x"
 

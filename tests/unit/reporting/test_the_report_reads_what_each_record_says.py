@@ -92,7 +92,13 @@ def test_a_family_with_a_line_break_writes_no_rule_of_its_own() -> None:
     report = _report(
         attribution=FamilyAttribution(family=family, family_grounded=True),
         consolidated_iocs=[
-            ConsolidatedIOC(type="Domain", kind="domain", value="evil.example", published="yes: t")
+            ConsolidatedIOC(
+                type="Domain",
+                kind="domain",
+                value="evil.example",
+                source="strings",
+                published="yes: t",
+            )
         ],
     )
     rule = ds._build_suricata(report)
@@ -110,7 +116,13 @@ def test_a_plain_family_comment_is_as_it_was() -> None:
     report = _report(
         attribution=FamilyAttribution(family="Latrodectus", family_grounded=True),
         consolidated_iocs=[
-            ConsolidatedIOC(type="Domain", kind="domain", value="evil.example", published="yes: t")
+            ConsolidatedIOC(
+                type="Domain",
+                kind="domain",
+                value="evil.example",
+                source="strings",
+                published="yes: t",
+            )
         ],
     )
     rule = ds._build_suricata(report)
@@ -174,7 +186,7 @@ def test_the_sigma_selects_the_payload_that_runs_where_the_event_records_it() ->
 def test_a_registry_target_is_never_an_image() -> None:
     body = _sigma(payload_published=False)
     assert "selection_persistence" not in body
-    assert "TargetObject|contains" in body
+    assert "TargetObject|endswith" in body
 
 
 # --- RC-6: autostart keys ----------------------------------------------------

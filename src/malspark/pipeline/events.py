@@ -1684,6 +1684,16 @@ def _rebuild_configured_pattern() -> None:
 _SECRET_BOUNDARY_BEFORE = r"(?:(?<![A-Za-z0-9_])|(?<=\\[A-Za-z])|(?<=\\u[0-9A-Fa-f]{4}))"
 
 
+def reads_as_a_key(token: str) -> bool:
+    """Whether one run of characters has a key's or a token's shape (the scrub's own test)."""
+    return _looks_like_a_credential(token, whole=True)
+
+
+def is_an_export_name(text: str) -> bool:
+    """Whether ``text`` is a function name of the vendored catalogue of Windows' exports."""
+    return text in _catalogue_names()
+
+
 def _mask_configured_values(line: str) -> str:
     """``line`` with every configured value replaced by the redaction mark."""
     if _CONFIGURED_PATTERN is None:

@@ -73,10 +73,8 @@ PLATFORM_NAMED = "named by the platform's launcher, not by the sample"
 ENDING_DIFFERS = "carrying an ending that differs from file to file"
 RENAMED = "recorded as renamed by the sample"
 CHANGED = "recorded as opened for modification or changed by the sample"
-OPENED = "recorded only as opened by the sample"
-ENDING_APPENDED = (
-    "another file's whole name with an ending appended, which no record says was created"
-)
+OPENED = "read from the run's records only as opened, acts of other processes aside"
+ENDING_APPENDED = "another file's whole name with an ending appended, of which no creation was read"
 NOT_IN_THE_FILE = "known from a sandbox run only and found nowhere in the sample's bytes"
 
 # The digest of no bytes at all, which any two empty files share.
@@ -190,6 +188,8 @@ class FileRecord:
     acts: tuple[tuple[_File, FileAct], ...] = ()
     # The files listed as dropped or written, no act stated.
     listed: tuple[_File, ...] = ()
+    # The files a process stated outside the sample's tree wrote or created.
+    others: tuple[_File, ...] = ()
     # The file names written with one content in more than one folder.
     copied: frozenset[str] = frozenset()
     endings: AppendedEndings = field(default_factory=AppendedEndings)
@@ -205,11 +205,14 @@ def file_record(report: Any) -> FileRecord:
 
     dynamic = getattr(report, "dynamic", None)
     acts: list[tuple[_File, FileAct]] = []
+    others: list[_File] = []
     for record in getattr(dynamic, "indicator_records", None) or ():
         side = record.sample_process_tree
         for act in record.file_acts:
             if (side is not False) if act == "created" else (side is True):
                 acts.append((_file(record.value), act))
+            elif act in ("created", "written") and side is False:
+                others.append(_file(record.value))
     names: list[str] = []
     listed: list[_File] = []
     folders: dict[tuple[str, str, str], set[_Place]] = {}
@@ -219,6 +222,7 @@ def file_record(report: Any) -> FileRecord:
         paths = _paths_of(row)
         names.append(paths[0])
         if row.get("sample_process_tree") is False:
+            others.extend(map(_file, paths))
             continue
         files = [_file(path) for path in paths]
         listed.extend(files)
@@ -241,6 +245,7 @@ def file_record(report: Any) -> FileRecord:
     return FileRecord(
         acts=tuple(acts),
         listed=tuple(listed),
+        others=tuple(others),
         copied=frozenset(name for (name, *_), places in folders.items() if _folders(places) > 1),
         endings=endings_of(names),
     )
@@ -265,6 +270,29 @@ def _acts_on(record: FileRecord, path: str, element: str) -> tuple[set[FileAct],
 
     acts = {act for one, act in record.acts if _is_it(one)}
     return acts, "written" in acts or any(map(_lists_it, record.listed))
+
+
+def recorded_file_event(
+    record: FileRecord, path: str, element: str, *, inside: bool = False
+) -> bool:
+    """Whether a run recorded the making of a file a rule over ``element`` would match.
+
+    A creation, a sandbox's words that it was written, or a list of dropped or
+    written files. ``element`` is the end of ``path``, or with ``inside`` a folder
+    anywhere in a recorded path.
+    """
+    if inside:
+        wanted = _folded(element)
+        made = [one for one, act in record.acts if act in ("created", "written")]
+        return any(wanted in one.text for one in (*made, *record.listed))
+    acts, listed = _acts_on(record, path, element)
+    return listed or "created" in acts
+
+
+def written_by_another(record: FileRecord, path: str, element: str) -> bool:
+    """Whether processes outside the sample's tree alone are recorded to have made the file."""
+    acts, listed = _acts_on(record, path, element)
+    return not acts and not listed and _acts_on(FileRecord(listed=record.others), path, element)[1]
 
 
 def never_matched_on(report: Any, record: FileRecord, path: str) -> str:

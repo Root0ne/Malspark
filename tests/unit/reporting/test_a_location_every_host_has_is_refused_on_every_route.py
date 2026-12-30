@@ -229,7 +229,7 @@ class TestTheSigmaBuilderFollows:
 
         (body,) = _sigma(report)
         assert body["detection"]["selection_registry"] == {
-            "TargetObject|contains": [
+            "TargetObject|endswith": [
                 "\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ExampleValue7731"
             ]
         }
@@ -271,7 +271,7 @@ class TestTheSigmaBuilderFollows:
         from malspark.reporting.detection_signatures import _why_not_specific
 
         value = "\\SYSTEM\\CurrentControlSet\\Services\\Spooler\\Parameters\\ExampleValue7731"
-        assert _why_not_specific("selection_registry", "TargetObject|contains", value, value) == ""
+        assert _why_not_specific("selection_registry", "TargetObject|endswith", value, value) == ""
 
 
 # A folder every host's catalogue knows by its components' names, and a

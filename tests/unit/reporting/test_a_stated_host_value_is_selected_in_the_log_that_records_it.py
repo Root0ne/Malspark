@@ -135,9 +135,12 @@ class TestTheRunsValues:
 
         assert drafts["registry_event"]["detection"] == {
             "selection_registry": {
-                "TargetObject|contains": ["\\Software\\ExampleVendor7731\\Settings"]
+                "TargetObject|endswith": ["\\Software\\ExampleVendor7731\\Settings"]
             },
-            "condition": "selection_registry",
+            "selection_registry_key": {
+                "TargetObject|contains": ["\\Software\\ExampleVendor7731\\Settings\\"]
+            },
+            "condition": "1 of selection_*",
         }
 
     def test_a_folder_and_its_file_in_another_case_select_on_the_file(self) -> None:
@@ -166,7 +169,7 @@ class TestTheRunsValues:
         )
 
         assert drafts["registry_event"]["detection"]["selection_registry"] == {
-            "TargetObject|contains": [
+            "TargetObject|endswith": [
                 "\\Software\\ExampleVendor7731\\Setting1",
                 "\\Software\\ExampleVendor7731\\Setting10",
             ]
@@ -206,7 +209,7 @@ class TestEveryKind:
             "PipeName": ["\\examplepipe_7731"]
         }
         assert drafts["registry_event"]["detection"]["selection_registry"] == {
-            "TargetObject|contains": ["\\Software\\ExampleVendor7731"]
+            "TargetObject|endswith": ["\\Software\\ExampleVendor7731"]
         }
 
     def test_each_draft_has_its_own_name_and_id(self) -> None:

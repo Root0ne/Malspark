@@ -5118,6 +5118,26 @@ def writes_of_the_sample_s_tree(report: Any, kind: str, value: str) -> bool:
     return (kind, _value_key(kind, value)) in _host_records(report).wrote
 
 
+def is_another_process_s(report: Any, record: Any) -> bool:
+    """Whether every process a registry record names is a listed one outside the sample's tree.
+
+    ``record`` is a sandbox's own (``RegistryMod``, by its ``pids``) or a signature's
+    indicator (``IndicatorRecord``, by its process). One that names no process,
+    or one no listing holds, is no other process's.
+    """
+    placer = _placer(report)
+    if _field(record, "process_id"):
+        return all(placer.whose_indicator(record, mark) for mark in placer.marks(record))
+    named = {"pids": list(_field(record, "pids") or [])}
+    return all(placer.outside(named, mark) for mark in placer.marks(record))
+
+
+def process_is_outside(report: Any, pid: Any, task: str, detonation: str) -> bool:
+    """Whether a listed process of ``detonation`` is outside the sample's tree there; never
+    where the listing names no process of the sample."""
+    return _placer(report).outside({"pids": [pid], "task": task}, detonation)
+
+
 def only_indicators_kwargs(report: Any, kind: str, value: str) -> dict[str, str]:
     """:func:`sandbox_host_kwargs` of a value signatures' indicators alone refuse, else empty.
 

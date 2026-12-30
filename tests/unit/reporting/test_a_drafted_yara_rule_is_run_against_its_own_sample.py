@@ -200,7 +200,9 @@ class TestTheEngineSaysWhichClauseHeld:
             f"{SAID}its strings match it (2 of 2 strings found), and so does its sha256. "
         )
 
-    def test_a_rule_held_by_its_sha256_alone_says_its_strings_do_not(self, tmp_path: Path) -> None:
+    def test_a_rule_held_by_its_sha256_alone_names_no_string_of_its_own(
+        self, tmp_path: Path
+    ) -> None:
         path = _sample(tmp_path, NEITHER)
         report = _drafted(
             _report(sha256=_sha256(NEITHER)), OwnSample(path=str(path), budget_seconds=BUDGET)
@@ -208,10 +210,11 @@ class TestTheEngineSaysWhichClauseHeld:
         rule = _rule_of(report)
 
         assert (rule.matches_sample, rule.matched_by) == (True, ["sha256"])
-        assert [s.offset for s in rule.sample_strings or []] == [None, None]
+        assert rule.sample_strings == []
+        assert "// Published values left out: 2 found nowhere in the sample's bytes." in rule.body
+        assert {item.value for item in rule.values_left_out} == {FIRST, SECOND}
         assert _said(report) == (
-            f"{SAID}the rule matches it by its sha256 only; its strings do not "
-            "(0 of 2 strings found). Found nowhere in the sample: `$s0`, `$s1`."
+            f"{SAID}the rule matches it by its sha256 only; the draft declares no strings."
         )
 
     def test_a_draft_with_no_strings_says_it_declares_none(self, tmp_path: Path) -> None:
@@ -230,16 +233,12 @@ class TestTheEngineSaysWhichClauseHeld:
     def test_a_rule_that_does_not_match_its_sample_is_kept_and_says_so(
         self, tmp_path: Path
     ) -> None:
-        path = _sample(tmp_path, ONLY_FIRST)
+        path = _sample(tmp_path, NEITHER)
         report = _drafted(_report(), OwnSample(path=str(path), budget_seconds=BUDGET))
         rule = _rule_of(report)
 
         assert (rule.matches_sample, rule.matched_by) == (False, [])
-        assert _said(report) == (
-            f"{SAID}the rule does not match it (1 of 2 strings found). "
-            f"Found in the sample (first match of each): `{_slot(rule, FIRST)}` at 0x10. "
-            f"Found nowhere in the sample: `{_slot(rule, SECOND)}`."
-        )
+        assert _said(report) == f"{SAID}the rule does not match it."
         assert rule.body.rstrip() in MarkdownRenderer().render(report), "never dropped"
 
     def test_the_sample_s_import_hash_holds_no_clause(self, tmp_path: Path) -> None:
@@ -253,7 +252,7 @@ class TestTheEngineSaysWhichClauseHeld:
         )
 
         assert (_rule_of(report).matches_sample, _rule_of(report).matched_by) == (False, [])
-        assert _said(report).startswith(f"{SAID}the rule does not match it (0 of 2 strings found).")
+        assert _said(report) == f"{SAID}the rule does not match it."
 
     def test_the_probe_alone_is_scanned_from_the_file_in_fast_mode_within_the_budget(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -300,7 +299,7 @@ class TestTheEngineSaysWhichClauseHeld:
         report = _drafted(_report(), OwnSample(path=str(path), budget_seconds=BUDGET))
 
         html = HtmlRenderer().render(report, nonce="fixed")
-        assert "the rule does not match it (1 of 2 strings found)." in html
+        assert "its strings match it (1 of 1 strings found)." in html
 
 
 class TestTheDraftAndItsProbeAreWrittenFromOneDeclaration:
@@ -465,17 +464,16 @@ class TestTheProbeAnswersAsTheDraftDoes:
 
 @needs_engine
 class TestAHostileSampleCostsOneMatchPerString:
-    UNIT = "co."
-
     def test_at_the_engine_s_limit_the_probe_lists_one_match_per_string(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        # Five published names, each matching every three bytes of a 3.3 MB
-        # body: past the engine's limit of a million matches per string. The
+        # Five published names, none inside another, matching every fifteen bytes of a
+        # 16 MB body: past the engine's limit of a million matches per string. The
         # literal draft, whose ``2 of them`` lists every match, is never
         # scanned over this file.
-        names = tuple((self.UNIT * (k + 2)).rstrip(".") for k in range(5))
-        path = _sample(tmp_path, self.UNIT.encode() * 1_100_000, "hostile.bin")
+        body = "ab.cd.ef.gh.jk."
+        names = tuple((body[3 * k :] + body[: 3 * k]).rstrip(".") for k in range(5))
+        path = _sample(tmp_path, body.encode() * 1_100_000, "hostile.bin")
         listed: dict[str, int] = {}
         compile_rules = drafts._compile_yara
 
@@ -510,7 +508,7 @@ class TestAHostileSampleCostsOneMatchPerString:
         assert len(per_string) == len(names)
         assert max(per_string.values()) == 1, per_string
         assert rule.matched_by == ["strings"]
-        assert [s.offset for s in rule.sample_strings or []] == [0] * len(names)
+        assert [s.offset for s in rule.sample_strings or []] == [3 * k for k in range(len(names))]
         assert_under(draft, 10, what="the probe scan")
         # A scan that listed every match would build millions of match objects.
         assert peak < 32 * 2**20, peak

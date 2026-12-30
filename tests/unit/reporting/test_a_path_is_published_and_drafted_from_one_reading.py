@@ -256,5 +256,5 @@ class TestAKeyWindowsStartsProgramsFrom:
         assert publishes(_answer(report))
         (body,) = _sigma(report)
         assert body["detection"]["selection_registry"] == {
-            "TargetObject|contains": [f"\\{self.KEY}{below}"]
+            "TargetObject|endswith": [f"\\{self.KEY}{below}"]
         }

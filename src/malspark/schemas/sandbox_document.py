@@ -35,6 +35,7 @@ from __future__ import annotations
 import bisect
 import logging
 from collections.abc import Collection, Mapping, Sequence
+from functools import cache
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -319,6 +320,25 @@ MOVED_TO: dict[str, str] = {"signatures": LAUNCHER_SIGNATURES_CHANNEL}
 # The key an answer about such a part states the moved rows under: the channel
 # to how many it holds.
 MOVED_KEY = "moved_by_the_platform"
+
+# The blocks a sandbox's own report uses for the file's text, the job and its own work, which
+# the form has no part for (:func:`is_a_run_block`).
+_SOURCE_BLOCKS_OF_NO_RUN = frozenset({"static", "strings", "sample", "info", "debug", "statistics"})
+
+
+@cache
+def _blocks_of_no_run() -> frozenset[str]:
+    from malspark.schemas.sandbox_report import REPORT_LIST_FIELDS
+
+    of_a_run = {PLACES[name][0] for name in REPORT_LIST_FIELDS if name in PLACES}
+    others = {path[0] for path in PLACES.values()} - of_a_run
+    return _SOURCE_BLOCKS_OF_NO_RUN.union(others, PLATFORM_MARKS)
+
+
+def is_a_run_block(name: str) -> bool:
+    """Whether a top-level block of a document may record the run: every one but those known to
+    be of the file, the job or the platform. A block of a name nobody declared may."""
+    return name not in _blocks_of_no_run()
 
 
 def moved_rows(report: Any, part: str) -> dict[str, int]:

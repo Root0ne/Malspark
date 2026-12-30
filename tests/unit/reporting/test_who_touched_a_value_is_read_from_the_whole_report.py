@@ -430,7 +430,9 @@ class TestAReportOfMoreIndicatorsThanAreKept:
         monkeypatch.undo()
         again = MalwareReport.model_validate(built.model_dump(mode="json"))
 
-        assert again.dynamic == built.dynamic and _said(again) == _said(built)
+        # ``registry_acts`` is read by the rule drafts of the build alone and in no dump.
+        assert again.dynamic.model_dump() == built.dynamic.model_dump()
+        assert _said(again) == _said(built)
 
 
 def test_one_indicator_that_no_signatures_answer_lists_is_said_in_the_singular() -> None:

@@ -8,8 +8,8 @@ host value is a record of that value: which process it is of is asked as of any
 other record (``stix_renderer._host_records``). It says no more than that. An
 indicator is as often of a file opened or a key queried as of one written, so
 a record read here is never the statement that its process wrote the value;
-what the words beside a file say was done with it is kept apart
-(``IndicatorRecord.file_acts``).
+what the words beside a file or a registry path say was done with it is kept
+apart (``IndicatorRecord.file_acts``, ``registry_acts``).
 
 What a value is, is read from its form alone (:func:`host_value_in`), never
 from the sandbox's words beside it or the name of its field: a value that is
@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from malspark.core.logger import logger
 from malspark.reporting.file_acts import file_act
 from malspark.reporting.models import IndicatorRecord
+from malspark.reporting.recorded_events import registry_act
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY
 from malspark.schemas.signature_indicators import (
     CHARS_LEFT_OUT,
@@ -118,6 +119,7 @@ def _records_in(indicator: Mapping[str, Any]) -> Iterator[IndicatorRecord]:
     left_out = indicator.get(CHARS_LEFT_OUT)
     cut = left_out if isinstance(left_out, dict) else {}
     act = file_act(indicator.get(DESCRIPTION), indicator.get(EVENT))
+    done = registry_act(indicator.get(DESCRIPTION), indicator.get(EVENT))
     side = process.get(SAMPLE_TREE_KEY)
     for name, text in values.items():
         if not isinstance(text, str):
@@ -132,6 +134,7 @@ def _records_in(indicator: Mapping[str, Any]) -> Iterator[IndicatorRecord]:
                 guest_pid=pid_of(process.get("guest_pid")) or "",
                 task=str(indicator.get("task") or ""),
                 file_acts=acted,
+                registry_acts=[done] if done and found[0].startswith("registry") else [],
                 sample_process_tree=side if acted and isinstance(side, bool) else None,
             )
 
@@ -183,6 +186,7 @@ def indicator_records(
             one.unlisted = unlisted
             first = held.setdefault(key, one)
             first.file_acts += [a for a in one.file_acts if a not in first.file_acts]
+            first.registry_acts += [a for a in one.registry_acts if a not in first.registry_acts]
             if first.sample_process_tree is None:
                 first.sample_process_tree = one.sample_process_tree
             marks.setdefault(key, []).append(mark)

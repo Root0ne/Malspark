@@ -940,6 +940,14 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   description of a Sigma draft that selects the value. Of two rows of one value
   the one held whole gives the answer, and the IOC table's row names the entries
   of both.
+  **The function index marks the ends the listing does not.** Where no cited entry
+  holds a value whole and one shows the code of a function of the program's own,
+  the value is held by the index when its row for that function lists it as one
+  whole text no other function's row holds (`own_texts.own_rows`): the answer
+  then reads `found whole in` the index's entry. A piece of a longer text is no
+  such value, nor is a text a library's function refers to, and a file whose own
+  functions are not known gives none, as does an index the evidence budget cut:
+  what else refers to a text is then not known.
   A text the string sweep cut out of a longer token stays refused: nobody read
   its ends. A registry key or value written as a piece of a
   command is no value of its kind. A registry key or value written the way
@@ -1199,7 +1207,32 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   compared in the case written. A registry path is one string that matches under
   every name its hive has (`HKCU`, `HKEY_CURRENT_USER`; `dedupe.hive_names`), so
   a file that writes several of them holds one value; its ASCII letters match in
-  any case, any other letter in the case written. A DNS alert matches the published name and the
+  any case, any other letter in the case written. Only a value the scan of the
+  sample finds in it is declared: one the file does not hold, and one that
+  stands inside another string of the draft, are left out and counted in a
+  comment. Where the function index says which functions are the program's own,
+  a second group (`$t…`, a count of its own) holds texts only those functions
+  refer to, the longest first, 20 at most (`reporting.own_texts`): never one a
+  library's function refers to, one every Windows host has, or one that is a
+  format and little else. Texts that hold what belongs to one run or one victim
+  are left out by their written form, counted by reason and never quoted: a
+  public address, a host under a private network's ending (`.local`, `.corp`), a
+  mailbox, an `@` handle, an identifier in groups or of 32 hexadecimal digits; a
+  credential behind its English name or a short form of it (`password`, `pwd`),
+  its switch or an account (`NAME:secret`), or with a key's shape, base64 of 32
+  bytes among them; an account behind a domain in capitals (`DOMAIN\name`), or in
+  any letters behind a word such as `user` or a switch with a colon (`/u:`), and the
+  folder of a user; and, from the
+  record, an argument the run was started with, the name of a user, a host, a victim
+  or a signer, and a text of an extracted note. **What still passes** is what no form
+  marks and no record names, among others: a victim's or a person's name inside a
+  sentence, a host's bare name, an account behind a domain in small letters, a folder
+  outside the users' own that names somebody, a password written as an ordinary word,
+  in capitals alone behind its switch or behind a word of another language, a
+  telephone or bank account number, a short number or identifier. So read these texts
+  before you share the rule. The group is made
+  where at least nine texts are left, and not where the evidence budget cut rows
+  off the index. A DNS alert matches the published name and the
   names under it, not a name that only holds its letters (`dotprefix`,
   `endswith`). A URL alert matches the host alone, whole, without port, user or
   fragment; an `https` URL's request is encrypted, so its alert matches the name
@@ -1244,10 +1277,39 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`HKCU`, `HKEY_CURRENT_USER`, `HKU\<SID>`, `\REGISTRY\USER\<SID>`,
   stripped until the text stops changing) and without the table's trailing
   value name — admission is asked of every value before anything is
-  collected, and no count cuts a selection. The selection names the key
-  without its hive (`TargetObject|contains: '\Software\...'`), since Sysmon
-  logs a user hive as `HKU\<SID>\...` and a `HKCU` selection would match no
-  event. A
+  collected, and no count cuts a selection. The selection names the path
+  without its hive, since Sysmon logs a user hive as `HKU\<SID>\...` and a
+  `HKCU` selection would match no event: a value by its end
+  (`TargetObject|endswith: '\Run\r'`, which `\Run\reader` does not match), a key
+  by its end and, for what lies under it, with its closing separator
+  (`TargetObject|contains: '\Software\Example\'`). One the run holds only inside a
+  longer text, which does not mark where it ends, is matched anywhere in the path.
+  **Every element of a Sigma or Suricata draft is asked what was read of it
+  from a run** (`reporting.recorded_events`), by what the rule matches: a file written, a
+  value set, a key or a task made, a process started, a name asked, a connection
+  made. An event of the sample's own processes selects it. An element read only
+  in another act (a key opened, a file renamed), or only of a process outside the
+  sample's tree, is left out, counted with the reason; a record of what lies under a
+  key says nothing done with the key itself. A name or an address on the network
+  that an entry of the file's own code is cited for stays where only another process's
+  traffic to it was read (the system's resolver often asks for the sample), and the rule
+  and the Precision line say so. Any other value stays with a mark that says what
+  was read, never what the run did not do, since a record in a form nobody knows
+  may hold the event: "with no matching sandbox event read"; "in or cited from tool
+  output, no matching event read" where a sandbox's answer
+  or whole report holds the name whole, or the answer of a tool that nothing says
+  read the file alone; and "no sandbox event was read" where that is so. A Suricata
+  draft writes its mark above each rule; where that would take the room of a rule,
+  each mark stands once above all of them, with the SIDs it is on. The blocks of a
+  report on the file, the job and the platform itself are not asked
+  (`sandbox_document.is_a_run_block`). What a sandbox's
+  words say was done with a registry path is read from the signature's indicator
+  when the report is built and is in no stored field. A name of an anonymity
+  network (`.onion`, `.i2p`) is drafted as its look-up, never as a host of an
+  HTTP or TLS rule: such a request travels encrypted inside that network. Only one
+  the sandbox recorded as an HTTP request in the clear keeps its HTTP rule. A YARA
+  rule's name ends in the first eight digits of the sample's SHA-256, so the
+  drafts of two samples of one family load together. A
   Benign verdict publishes no malicious indicator, so it gets no draft, and
   §10.2 says so.
 * **A drafted YARA rule is checked against the sample it was drafted from.**
@@ -1264,9 +1326,9 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   `N of them` lists every match up to the engine's limit of a million per
   string, which a sample repeating a published name could turn into
   gigabytes; a probe string stops at its first match. The scan also asks, one
-  probe rule each, for the published values that may take the place of a file
-  name only a detonation showed. Where the sample lacks a string of that sort,
-  the draft is made once more without those it lacks and scanned within what is
+  probe rule each, for every published value and every text of the program's own
+  functions the draft could declare. Where the sample lacks one,
+  the draft is made once more with those it holds and scanned within what is
   left of the same budget: two scans for any number of names. Where the second
   gives no answer, the record states what the first one found and the draft's
   closing comment says so. The rule's record

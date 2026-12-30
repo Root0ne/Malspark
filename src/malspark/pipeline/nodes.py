@@ -619,6 +619,28 @@ def _normalised_by_of(container: Any) -> tuple[str, ...] | None:
     return normalised_by_of(container)
 
 
+def judge_outstanding_files(ledger: Any, isr_reports: Any, reports: Any) -> str:
+    """The files the sample wrote that stand out and whose digest no analyst named, as the judge
+    is offered them (``reporting.outstanding_files``); ``""`` for a run without one or not read."""
+    from malspark.reporting.ledger_projection import dynamic_from_ledger
+    from malspark.reporting.outstanding_files import outstanding_files_block
+
+    answered = [e for e in ledger or [] if not getattr(e, "repeated_of", None)]
+    try:
+        dynamic = dynamic_from_ledger(answered)
+        if dynamic is None or not dynamic.file_operations:
+            return ""
+        said = [str(text or "") for text in (reports or {}).values()]
+        said += [isr.model_dump_json() for isr in (isr_reports or {}).values() if isr is not None]
+        return outstanding_files_block(dynamic.file_operations, answered, said)
+    except Exception as exc:  # noqa: BLE001 — an offer not made decides nothing
+        logger.warning(
+            "Judge verdict: the files the sample wrote could not be read (%s).",
+            type(exc).__name__,
+        )
+        return ""
+
+
 def judge_sandbox_facts(
     ledger: Any,
     isr_reports: Any,
@@ -8290,6 +8312,7 @@ def make_judge_node(
                 # (``agents.ledger_reads``).
                 ledger=_ledger,
                 sandbox_report=state.get("sandbox_report"),
+                outstanding_files=judge_outstanding_files(_ledger, isr_reports, reports),
                 sandbox_facts=judge_sandbox_facts(
                     _ledger,
                     isr_reports,

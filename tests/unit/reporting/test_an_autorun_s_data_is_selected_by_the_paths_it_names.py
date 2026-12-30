@@ -191,7 +191,7 @@ class TestAWrittenValue:
     ) -> None:
         detection = _detection(_sandboxed([_written("r", data)]))
 
-        assert detection["selection_registry"] == {"TargetObject|contains": [f"{RUN_TARGET}\\r"]}
+        assert detection["selection_registry"] == {"TargetObject|endswith": [f"{RUN_TARGET}\\r"]}
         assert detection["selection_payload"] == {"Details|contains": [selected]}
         assert "selection_persistence" not in detection
 
@@ -203,7 +203,7 @@ class TestAWrittenValue:
         detection = _detection(_sandboxed([_written("p", data)]))
 
         assert detection == {
-            "selection_registry": {"TargetObject|contains": [f"{RUN_TARGET}\\p"]},
+            "selection_registry": {"TargetObject|endswith": [f"{RUN_TARGET}\\p"]},
             "condition": "selection_registry",
         }
 
@@ -232,7 +232,7 @@ class TestTwoValuesWrittenToOneKey:
         ]
         detection = _detection(report)
         assert detection["selection_registry"] == {
-            "TargetObject|contains": [f"{RUN_TARGET}\\alpha", f"{RUN_TARGET}\\beta"]
+            "TargetObject|endswith": [f"{RUN_TARGET}\\alpha", f"{RUN_TARGET}\\beta"]
         }
         assert detection["selection_payload"] == {
             "Details|contains": ["\\alpha7731.exe", "\\beta7731.exe"]

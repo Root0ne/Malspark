@@ -38,7 +38,9 @@ from pydantic import (
 from pydantic.json_schema import SkipJsonSchema
 
 from malspark.core.reputation import ReputationRecord
+from malspark.reporting.own_texts import OwnTexts
 from malspark.reporting.publish_parts import PublishAnswer
+from malspark.reporting.recorded_events import RunRecords
 from malspark.schemas.stix_models import get_utcnow
 
 # ---------------------------------------------------------------------------
@@ -607,7 +609,9 @@ class IndicatorRecord(BaseModel):
     the task both are of. ``file_acts`` is what the sandbox's words beside a
     path say was done with the file (``reporting.file_acts``), empty where they
     say no such act; ``sample_process_tree`` is then whether they place the
-    process in the sample's tree.
+    process in the sample's tree. ``registry_acts`` is what they say of a registry
+    path (``reporting.recorded_events``), read by the rule drafts alone and in no
+    dump.
     """
 
     model_config = _STRICT_CONFIG
@@ -619,6 +623,9 @@ class IndicatorRecord(BaseModel):
     task: str = Field(default="", exclude_if=lambda value: not value)
     file_acts: list[Literal["created", "written", "changed", "renamed", "opened"]] = Field(
         default_factory=list, exclude_if=lambda value: not value
+    )
+    registry_acts: list[Literal["set", "created", "deleted", "opened", "read"]] = Field(
+        default_factory=list, exclude=True
     )
     sample_process_tree: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Whether it was read from a detonation's whole report and no answer of the
@@ -1530,6 +1537,10 @@ class DetectionRule(BaseModel):
     values_left_out: list[ValueLeftOut] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
+    # What the report says of the values a behaviour or traffic draft matches on
+    # that no event of a run was read of (``reporting.recorded_events``).
+    # Left out of the stored row when an event of every one was.
+    no_event_read: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class OwnFunction(BaseModel):
@@ -2966,6 +2977,22 @@ class MalwareReport(BaseModel):
         """A stored report's launched processes, read by the launch (:func:`_launch_marks_read`)."""
         return _launch_marks_read(value) if isinstance(value, dict) else value
 
+    @property
+    def own_texts(self) -> OwnTexts | None:
+        return self._own_texts
+
+    @own_texts.setter
+    def own_texts(self, value: OwnTexts | None) -> None:
+        self._own_texts = value
+
+    @property
+    def run_records(self) -> RunRecords | None:
+        return self._run_records
+
+    @run_records.setter
+    def run_records(self, value: RunRecords | None) -> None:
+        self._run_records = value
+
     def verdict_as_published(self) -> str:
         """The verdict's word, saying beside it that nobody gave it where nobody did."""
         from malspark.pipeline.outcome import verdict_as_published
@@ -3081,6 +3108,15 @@ class MalwareReport(BaseModel):
     # ``None``, and left out of the dump, where it states none and on a report
     # stored before the field existed.
     own_functions: OwnFunctions | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    # The texts only the program's own functions refer to, kept for the draft
+    # built in the same process (``reporting.own_texts``); never serialised, so
+    # a report read back from storage has none and its draft no group of them.
+    _own_texts: OwnTexts | None = PrivateAttr(default=None)
+
+    # What the sandbox's answers and reports hold, kept likewise: whether a value no event
+    # was read of is named in a record at all (``reporting.recorded_events``).
+    _run_records: RunRecords | None = PrivateAttr(default=None)
 
     # How each task of a further detonation ran the sample, by the detonation's
     # name: the tasks under ``launch_facts.WITH``, ``WITHOUT`` and

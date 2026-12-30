@@ -185,8 +185,7 @@ class TestTheEngineNeverHoldsTheDigest:
         assert rule.matched_by == ["sha256"]
         markdown = MarkdownRenderer().render(report)
         assert (
-            f"{SAID}the rule matches it by its sha256 only; its strings do not "
-            "(0 of 2 strings found)."
+            f"{SAID}the rule matches it by its sha256 only; the draft declares no strings."
         ) in markdown
 
 

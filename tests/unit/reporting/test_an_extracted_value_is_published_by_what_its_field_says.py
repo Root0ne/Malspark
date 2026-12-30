@@ -447,4 +447,8 @@ class TestTheDraftedRule:
             in rule.body
         )
         assert "File names left out" not in rule.body
-        assert {one.value for one in rule.values_left_out} == set(self.GATES) - {self.GATES[4]}
+        assert "// Published values left out: 1 found nowhere in the sample's bytes." in rule.body
+        assert {one.value for one in rule.values_left_out} == {
+            *self.GATES,
+            self.OWN[2],
+        } - {self.GATES[4]}

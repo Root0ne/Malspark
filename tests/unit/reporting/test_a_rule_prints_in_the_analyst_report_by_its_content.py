@@ -571,7 +571,7 @@ class TestTheDraftMatchesTheStoredValues:
         assert found == {"$d0", "$h0", "$h1", "$h2"}
         analyst = _analyst(report)
         assert rule.body.rstrip() in analyst
-        assert "(0 of 2 published strings, 4 of 4 stored values found)" in analyst
+        assert "(4 of 4 stored values found)" in analyst
 
     @needs_engine
     def test_a_file_holding_the_hashes_without_the_seed_does_not_match(

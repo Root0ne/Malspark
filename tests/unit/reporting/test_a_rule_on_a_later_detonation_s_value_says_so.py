@@ -84,11 +84,12 @@ class TestOneDetonation:
     # bytes. The Sigma draft has no ``tags`` key since no technique names a
     # value it selects (T-714), and its date is written with hyphens. The
     # Suricata draft anchors each name (``dotprefix``, ``endswith``) and
-    # matches the URL's host whole.
+    # matches the URL's host whole. Each value no event was read of
+    # says so.
     PINNED = {
-        "yara": "096459f5f57d2b9299a8fcc16f56d485e47a43d751194b83509d897ca5c10873",
-        "sigma": "5fbb3cff9e5d6a8476261a53a6869768760bbf16c761eb3cd1451ae9d7319fe8",
-        "suricata": "e99f22d7579734ef30735c3e18e90145943a3be151d21e3241210ca285373bdd",
+        "yara": "6a9871561fc1a492699bff72348cf19fe82bd845e3023b9b27371dbf8e829b16",
+        "sigma": "a52fbe6787b44d48b4d54b29cde5e2301469f65ac6287f058af930d0006fb249",
+        "suricata": "e391ea433a6a505a8b93828c53a9b457ade7e39e2f50bf88a5dd20d7ff9b01d1",
     }
 
     def test_every_draft_is_the_one_drafted_before(self) -> None:
@@ -131,7 +132,8 @@ class TestSigma:
         parsed = [yaml.safe_load(rule.body) for rule in sigma]
         described = [doc["description"] for doc in parsed if "observed in" in doc["description"]]
         assert len(described) == 1
-        assert described[0].endswith(f"{PATH_LATER}: {MARK}")
+        words = "Selected values cited from a later detonation and not from the first: "
+        assert f". {words}{PATH_LATER}: {MARK}. " in described[0]
 
     def test_the_detection_is_untouched(self) -> None:
         def _docs(report: MalwareReport) -> list[dict[str, Any]]:
@@ -212,7 +214,7 @@ class TestEveryRowOfAValue:
             _row("path", "Path", PATH_SAME, "analysis", [D3]),
         ]
         (said,) = [d for d in _sigma_descriptions(rows) if "observed in" in d]
-        assert said.endswith(f"{PATH_LATER}: {MARK} and in {MARK_3}")
+        assert f"{PATH_LATER}: {MARK} and in {MARK_3}. " in said
 
 
 class TestSeveralDetonations:
@@ -243,4 +245,4 @@ class TestSeveralDetonations:
         assert doc["logsource"]["category"] == "registry_event"
         # A draft writes a hive by its full name, as every export does.
         full = "HKEY_CURRENT_USER\\Software\\ExampleVendor7731"
-        assert doc["description"].endswith(f" {full}: observed in {MARK_3}")
+        assert f" {full}: observed in {MARK_3}. " in doc["description"]
