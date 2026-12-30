@@ -131,20 +131,24 @@ from malspark.reporting.renderers.markdown import (
     _value_parts,
     _whole,
     analysts_words,
+    commands_entries,
     commands_started_rows,
     confidence_word,
     dropped_by,
     dropped_size_cell,
     entries_of_the_step,
+    facts_entries,
     heading_under,
     in_the_first,
     is_carve_note,
     judge_cut_note,
     lost_tools_sentence,
     names_apart,
+    one_source,
     opened_by_an_agent,
     recommends_nothing,
     report_title,
+    requests_source,
     rules_on_no_import,
     signed_words,
     stored_report_id,
@@ -2270,21 +2274,28 @@ class _Analyst:
         header = _header_facts(report)
         lines = [_heading(self._no(3), "Sample metadata"), "", _row("Field", "Value"), _divider(2)]
         lines.append(_row("File name", _code_span(ctx.plain(ident.file_name or "unknown"))))
-        lines.append(_row("Size", f"{ident.file_size_bytes:,} bytes"))
+
+        def given(*facts: str) -> str:
+            return self.notes.marker(facts_entries(report, *facts))
+
+        lines.append(_row("Size", f"{ident.file_size_bytes:,} bytes{given('size')}"))
         kind = ctx.value(ident.file_type)
         if header["architecture"]:
             kind += f", {ctx.value(header['architecture'])}"
         if header["is_dll"] is not None:
             kind += ", DLL" if header["is_dll"] else ", executable"
-        lines.append(_row("Type", kind))
+        lines.append(_row("Type", kind + given("file_type", "architecture", "is_dll")))
         if header["is_dll"] and (ident.file_name or "").lower().endswith(".exe"):
             lines.append(_row("Name and type", "a DLL submitted under an .exe name"))
         if header["compile_timestamp"]:
-            lines.append(_row("Compile timestamp", f"{header['compile_timestamp']} (header value)"))
+            stamped = f"{header['compile_timestamp']} (header value)"
+            lines.append(_row("Compile timestamp", stamped + given("compile_timestamp")))
         if header["export_name"]:
-            lines.append(_row("Export name", _code_span(ctx.plain(str(header["export_name"])))))
+            exported = _code_span(ctx.plain(str(header["export_name"])))
+            lines.append(_row("Export name", exported + given("export_name")))
         if ident.internal_name:
-            lines.append(_row("Internal name", _code_span(ctx.plain(str(ident.internal_name)))))
+            internal = _code_span(ctx.plain(str(ident.internal_name)))
+            lines.append(_row("Internal name", internal + given("internal_name")))
         signing = ident.signing
         signed = signed_words(signing, ctx.value)
         if signing.signer_subject:
@@ -2296,7 +2307,8 @@ class _Analyst:
         static = report.static
         if static is not None and (static.packer_matches or static.packer_hint):
             names = ", ".join(str(m.get("name") or "not recorded") for m in static.packer_matches)
-            lines.append(_row("Packer signatures", ctx.value(names or static.packer_hint)))
+            packers = ctx.value(names or static.packer_hint) + self._read_from("packer")
+            lines.append(_row("Packer signatures", packers))
         for algo, value in (
             ("MD5", ident.hashes.md5),
             ("SHA-1", ident.hashes.sha1),
@@ -2306,7 +2318,8 @@ class _Analyst:
             ("TLSH", ident.hashes.tlsh),
         ):
             if value:
-                lines.append(_row(algo, _code_span(str(value))))
+                fact = algo.lower().replace("sha-", "sha")
+                lines.append(_row(algo, _code_span(str(value)) + given(fact)))
         listed = [
             *self._sections(),
             *self._imports(),
@@ -2316,6 +2329,11 @@ class _Analyst:
         if listed:
             lines.extend(["", *listed])
         return "\n".join([*lines, "", _behind("metadata", self.ctx.keep)])
+
+    def _read_from(self, table: str) -> str:
+        """The note marker of the entries a static table was read from, or ``""``."""
+        static = self.report.static
+        return self.notes.marker(static.rows_from.get(table, ()) if static is not None else ())
 
     def _sections(self) -> list[str]:
         """The file's sections on one line, each with its entropy; the table is the bundle's."""
@@ -2332,7 +2350,7 @@ class _Analyst:
             + (" (high entropy)" if entropy > _HIGH_ENTROPY else "")
             for name, _, _, entropy in rows
         )
-        return [f"Sections ({len(rows)}), with entropy: {shown}."]
+        return [f"Sections ({len(rows)}), with entropy: {shown}{self._read_from('sections')}."]
 
     def _imports(self) -> list[str]:
         """How many functions the file imports from how many libraries; their names when few."""
@@ -2350,7 +2368,7 @@ class _Analyst:
                 _code_span(self.ctx.plain(f"{dll}!{function}" if dll else str(function)))
                 for dll, function in rows
             )
-        return [said + "."]
+        return [f"{said}{self._read_from('imports')}."]
 
     def _own_functions(self) -> list[str]:
         """How many functions of the program's own code the file states, and where they stand."""
@@ -2362,7 +2380,7 @@ class _Analyst:
         one = own.total == 1
         return [
             f"Functions of the program's own code, read from the file: {own.total:,}"
-            f"{opened_by_an_agent(own)}; "
+            f"{self.notes.marker([own.entry])}{opened_by_an_agent(own)}; "
             f"the evidence bundle lists {'it' if one else 'them'} with "
             f"{'its' if one else 'their'} texts under {link}."
         ]
@@ -2379,7 +2397,7 @@ class _Analyst:
             return []
         shown = ", ".join(_code_span(self.ctx.plain(n)) for n in names[:12])
         more = f" and {len(names) - 12} more" if len(names) > 12 else ""
-        said = f"Exports ({len(names)}): {shown}{more}."
+        said = f"Exports ({len(names)}): {shown}{more}{self._read_from('exports')}."
         rvas = [rva for _, _, rva in rows if rva]
         if len(rvas) > 1 and len(set(rvas)) == 1:
             said += f" All {len(rvas)} exports share one address, {_one_line(rvas[0])}."
@@ -2741,10 +2759,13 @@ class _Analyst:
         # Only the sample's own processes, by the export's lineage rule; the ones
         # left out are said under a table that has rows.
         further = f'"{_FURTHER_TITLE}" below' if self._further_detonations() else ""
-        rows = commands_started_rows(self.report, self.ctx.plain, _BUNDLE_TREE, further)
+        once = self.notes.marker(one_source(commands_entries(self.report)))
+        rows = commands_started_rows(
+            self.report, self.ctx.plain, _BUNDLE_TREE, further, self.notes.marker
+        )
         if not rows:
             return []
-        title = f"Commands the sample started{in_the_first(self.report)} _(observed)_:"
+        title = f"Commands the sample started{in_the_first(self.report)} _(observed)_{once}:"
         return [title, "", *rows, ""]
 
     def _further_detonations(self) -> list[str]:
@@ -2789,7 +2810,10 @@ class _Analyst:
         further: list[str] = []
         if self.leaves(shapes.FURTHER_FILE_ROWS):
             dropped, further = self._files_to_act_on(dropped)
-        lines = [_row("Name/offset", "Size", "SHA-256", "How found"), _divider(4)]
+        # One source of every row is said once, beside the column's name.
+        listed = [op.get("evidence_ids") or () for op in dropped[:20]]
+        once = "" if carved else self.notes.marker(one_source(listed))
+        lines = [_row("Name/offset", "Size", "SHA-256", f"How found{once}"), _divider(4)]
         for res in carved[:10]:
             lines.append(
                 _row(
@@ -2799,7 +2823,7 @@ class _Analyst:
                     "carved from the file",
                 )
             )
-        lines.extend(_row(*self._dropped_cells(op)) for op in dropped[:20])
+        lines.extend(_row(*self._dropped_cells(op, cited=bool(once))) for op in dropped[:20])
         if len(lines) == 2:
             lines = []
         lines.extend(_left_out(len(carved), 10, "carved payloads"))
@@ -2812,8 +2836,8 @@ class _Analyst:
             )
         return [*lines, ""]
 
-    def _dropped_cells(self, op: Mapping[str, Any]) -> tuple[str, str, str, str]:
-        """One dropped file as its row prints it."""
+    def _dropped_cells(self, op: Mapping[str, Any], *, cited: bool) -> tuple[str, str, str, str]:
+        """One dropped file as its row prints it; ``cited``: its entries stand in the head."""
         named = str(op.get("path") or op.get("name") or "not recorded")
         return (
             _code_span(_whole(self.ctx.plain(named))),
@@ -2822,7 +2846,9 @@ class _Analyst:
             "; ".join(
                 part
                 for part in (
-                    "in the sandbox's dropped-files list" + self._detonation_of(op),
+                    "in the sandbox's dropped-files list"
+                    + self._detonation_of(op)
+                    + ("" if cited else self.notes.marker(op.get("evidence_ids") or ())),
                     dropped_by(op),
                 )
                 if part
@@ -3220,10 +3246,13 @@ class _Analyst:
 
     def _requests(self) -> list[str]:
         net = self.report.network
-        whose, table = _observed_requests(self.report, self.ctx.plain, status=False)
+        once = self.notes.marker(requests_source(self.report))
+        whose, table = _observed_requests(
+            self.report, self.ctx.plain, status=False, cite=self.notes.marker
+        )
         lines: list[str] = []
         if table:
-            said = " ".join(filter(None, ("Requests", whose, "_(observed)_:")))
+            said = " ".join(filter(None, ("Requests", whose, f"_(observed)_{once}:")))
             lines.extend([said, "", *table, ""])
         if self._no_channel_of_the_sample():
             lines.extend([NO_CHANNEL_OF_THE_SAMPLE, ""])
@@ -3443,6 +3472,9 @@ class _Analyst:
                 )
                 if part
             )
+            cited = _EV_RE.findall(f"{ioc.context} {origin} {ioc.recovered_by}")
+            ids = [i for i in ioc.evidence_ids or ctx.holders_of(ioc) if i not in cited]
+            role += self.notes.marker(ids)
             if not exported:
                 answer = ctx.plain(_one_line(ioc.published or "")).strip() or "not exported"
                 role += self._why_not_exported(value, answer)
@@ -3481,7 +3513,11 @@ class _Analyst:
                 several += 1
                 continue
             seen.add(stated.strip().lower())
-            role = self._line(item.purpose, item.evidence_refs) if item.purpose.strip() else "-"
+            role = (
+                self._line(item.purpose, item.evidence_refs)
+                if item.purpose.strip()
+                else self.notes.marker(item.evidence_refs) or "-"
+            )
             state = ctx.publish_state(stated).strip()
             said = ctx.plain(_one_line(answer)).strip() or _IDENTIFIER_NOT_EXPORTED
             role += self._why_not_exported(

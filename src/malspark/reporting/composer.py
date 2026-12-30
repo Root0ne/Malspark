@@ -195,6 +195,7 @@ from malspark.reporting.evidence_bundles import (
     without_earlier_wordings,
 )
 from malspark.reporting.extracted_record import (
+    entries_of_the_text,
     item_name,
     item_place,
     note_candidates,
@@ -2277,6 +2278,7 @@ class ReportComposer:
                 )
                 return 1 if written else 0
             if written:
+                written.held_in = entries_of_the_text(written.verbatim_content, self._entries)
                 ta.ransom_note = written
                 return 1
             return 0

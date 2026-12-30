@@ -2012,4 +2012,17 @@ def held_text(report: MalwareReport) -> str:
     for row in (network.get("ips") if isinstance(network, dict) else None) or []:
         if isinstance(row, dict):
             row.pop("flow_reading", None)
+    # Nor are the entries a row or a fact of the record was read in values of it.
+    for block, field in (("identity", "facts_from"), ("static", "rows_from")):
+        if isinstance(dumped.get(block), dict):
+            dumped[block].pop(field, None)
+    for block in ("dynamic", "network"):
+        dumped[block] = _without_entries(dumped.get(block))
     return json.dumps(dumped, ensure_ascii=False)
+
+
+def _without_entries(held: Any) -> Any:
+    """``held`` without the ``evidence_ids`` of its rows, at any depth."""
+    if isinstance(held, dict):
+        return {k: _without_entries(v) for k, v in held.items() if k != "evidence_ids"}
+    return [_without_entries(one) for one in held] if isinstance(held, list) else held

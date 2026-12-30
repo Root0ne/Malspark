@@ -285,6 +285,42 @@ def _bare(text: str) -> str:
     return _SPACE.sub("", text).lower()
 
 
+def entries_of_the_text(text: Any, entries: Any) -> list[str]:
+    """The entries whose answer holds every line of a text the writer copied, in ledger order.
+
+    The writer is not asked where its copy is from, so the run's answers are read for it:
+    a line stands in one however its white space and its escapes are written, and an entry
+    whose own call was given the text, a failed one, a repeat and a reference are none.
+    ``[]`` for a text too short to be told by its words and where no one entry holds it whole.
+    """
+    from malspark.analysis.evidence_roots import reading_branch
+    from malspark.pipeline.validation import _string_leaves
+    from malspark.utils.written_forms import written_forms
+
+    copy = _uncited(str(text or "").strip())
+    if entries is None or len(_bare(copy)) < _FEWEST_COMPARED:
+        return []
+    lines = [
+        tuple(dict.fromkeys(_bare(form) for form in written_forms(line.strip().lower())))
+        for line in dict.fromkeys(copy.splitlines())
+        if _bare(line)
+    ]
+
+    def _held(where: str) -> bool:
+        bare = _bare(where)
+        return all(any(form in bare for form in forms) for forms in lines)
+
+    return [
+        str(entry.id)
+        for entry_id, entry in entries.entries.items()
+        if entry_id not in entries.failed
+        and entry_id not in entries.holder_of
+        and reading_branch(entry) != "reference"
+        and _held(entries.answer_of(entry_id))
+        and not _held("\n".join(_string_leaves(getattr(entry, "args", None))))
+    ]
+
+
 def _shared(copy: str, text: str) -> float:
     """How much of ``copy`` stands in ``text``, both without white space, by short runs of it."""
     if copy in text:

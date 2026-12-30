@@ -7,7 +7,7 @@ from typing import Any
 from malspark.reporting.dedupe import distinct_signatures
 from malspark.reporting.ledger_projection import dynamic_from_ledger
 from malspark.reporting.models import MalwareReport, SandboxSignature
-from malspark.reporting.renderers.markdown import MarkdownRenderer, _signature_row
+from malspark.reporting.renderers.markdown import MarkdownRenderer, _signature_cells
 from malspark.schemas.evidence import EvidenceCounter
 from tests.unit._ledger_helpers import entry
 from tests.unit.reporting._report_shapes import rich_report
@@ -41,8 +41,8 @@ class TestSignatureSeverity:
         assert [r.severity for r in distinct_signatures(rows)] == [None, 0]
 
     def test_the_table_says_unknown(self) -> None:
-        assert "| unknown |" in _signature_row(SandboxSignature(name="a", severity=None))
-        assert "| 0 |" in _signature_row(SandboxSignature(name="a", severity=0))
+        assert _signature_cells(SandboxSignature(name="a", severity=None))[1] == "unknown"
+        assert _signature_cells(SandboxSignature(name="a", severity=0))[1] == 0
 
 
 class TestUnaskedEnrichmentRows:
