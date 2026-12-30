@@ -1155,7 +1155,9 @@ def _claims(material: Material, room: int, stated: set[str], out: Selection) -> 
         more=more,
     )
     spared = room - _labels_room(claims, room)[0] - LEAST_OPENINGS_CHARS
-    whole, _left = cover.taken(min(int(room * WHOLE_CLAIMS_SHARE), spared))
+    # The openings take no more than all of them are long.
+    openings = sum(min(len(_opening_line(c, _opened(c))), len(c.whole)) + 1 for c in claims)
+    whole, _left = cover.taken(min(max(int(room * WHOLE_CLAIMS_SHARE), room - openings), spared))
     kept = set(whole)
     shown = {value for at in kept for value in told[at]}
     denied = out.denied
