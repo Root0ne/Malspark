@@ -18,6 +18,8 @@ from malspark.reporting.models import (
     ConfigItem,
     DefensiveRecommendation,
     MalwareReport,
+    RansomNote,
+    TechnicalAnalysis,
 )
 from malspark.reporting.renderers.layout import ANALYST, BUNDLE
 from malspark.reporting.renderers.markdown import MarkdownRenderer
@@ -157,6 +159,18 @@ def test_a_text_of_an_attack_row_stands_beside_the_row_s_entries(entries: list[s
     listed = [row.where for row in unnamed_statements(report, _entries())]
     assert bool(listed) is not bool(entries)
     assert all("T1547.001" in where for where in listed)
+
+
+@pytest.mark.parametrize("text", ["Pay us. All files are locked.", None])
+def test_the_parts_of_a_note_are_listed_only_where_they_are_printed(text: str | None) -> None:
+    report = _report(CITED)
+    note = RansomNote(verbatim_content=text, sections=["It asks for money."])
+    report.technical_analysis = TechnicalAnalysis(ransom_note=note)
+    listed = [row.statement for row in unnamed_statements(report, _entries())]
+    assert ("It asks for money." in listed) is (text is None)
+    assert ("It asks for money." in MarkdownRenderer(layout=BUNDLE).render(report)) is (
+        text is None
+    )
 
 
 def test_none_brings_no_line_and_no_section() -> None:

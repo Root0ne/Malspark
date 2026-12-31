@@ -192,6 +192,21 @@ def test_a_cell_the_report_says_otherwise_of_is_asked_as_before(told: str, claim
 
 
 @pytest.mark.parametrize(
+    "told",
+    [
+        "The Quill20 routine checks the length of the key first.",
+        "The Quill20 routine verifies a tag behind each block.",
+        "A check of the mode stands before the Quill20 routine.",
+        "The Quill20 state is written to a checkpoint.",
+    ],
+)
+def test_what_the_program_itself_checks_brings_no_question(told: str) -> None:
+    report = _with_cell(told=told)
+    assert _applied(report) == []
+    assert _cell(report) == CELL
+
+
+@pytest.mark.parametrize(
     "claim",
     ["The configuration's cipher is Reed7.", "No emulation of the Quill20 routine was run."],
 )

@@ -15,7 +15,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from malspark.analysis.technique_ids import technique_ids_in
-from malspark.reporting.models import MalwareReport, UnnamedStatement
+from malspark.reporting.extracted_record import read_note
+from malspark.reporting.models import MalwareReport, RansomNote, UnnamedStatement
 from malspark.reporting.statement_entries import Grounds
 from malspark.reporting.statement_questions import plain
 from malspark.reporting.statement_round import FINDING, _topics, judged_in, nature_of
@@ -40,12 +41,20 @@ def _technique_of(one: Statement) -> str:
     return named[0] if named else ""
 
 
+def _prints_the_text(report: MalwareReport, note: RansomNote | None) -> bool:
+    """Whether the report prints the text of the ransom note, the writer's or the record's."""
+    read = read_note(report, note)
+    copied = note is not None and note.verbatim_content
+    return bool(copied or read.item or read.candidates or read.unrecorded)
+
+
 def unnamed_statements(
     report: MalwareReport, entries: EntryTexts, *, narrative_written: bool = True
 ) -> list[UnnamedStatement]:
     """Every statement of ``report`` a model wrote that names no entry the run issued, in the
-    order of the report. Words that only name what their paragraph is about state nothing, and
-    a text of an ATT&CK row that names entries stands beside those."""
+    order of the report. Words that only name what their paragraph is about state nothing, a
+    text of an ATT&CK row that names entries stands beside those, and the parts of a ransom
+    note whose text is there are printed nowhere."""
     grounds, judged = Grounds.of(entries), judged_in(report)
     statements = statements_of(report, narrative_written=narrative_written)
     topics = _topics(statements)
@@ -55,9 +64,13 @@ def unnamed_statements(
         for row in rows
         if grounds.issued(technique_evidence_ids(row) or ())
     }
+    technical = report.technical_analysis
+    whole_note = technical is not None and _prints_the_text(report, technical.ransom_note)
     out: list[UnnamedStatement] = []
     for one in statements:
         if not one.states or (one.place, one.number) in topics:
+            continue
+        if whole_note and one.place.startswith("ransom_note.sections"):
             continue
         if grounds.issued(one.cites) or (one.kind == RECORD and grounds.issued(one.of_record)):
             continue

@@ -1450,8 +1450,12 @@ def _names_told(text: str) -> set[str]:
     }
 
 
-# A check of a finding, by the stems it is told with, whoever made it.
+# A check of a finding, by the stems it is told with, whoever made it; and one told as made,
+# which "the routine checks the length" and "verifies a tag" are not: the program does that.
 _A_CHECK = re.compile(r"\b(?:confirm|verif|check(?!sum)|corroborat|emulat)\w*", re.IGNORECASE)
+_CHECK_MADE = re.compile(
+    r"\b(?:confirm\w*|verified|verification|checked|corroborat\w*|emulat\w*)\b", re.IGNORECASE
+)
 _EMULATED = re.compile(r"\bemulat\w*", re.IGNORECASE)
 
 
@@ -1482,11 +1486,11 @@ def _check_told(
 
     of_field = re.compile(rf"\b{re.escape(field_name)}\b", re.IGNORECASE)
     return any(
-        _said(passage.text, _A_CHECK)
+        _said(passage.text, _CHECK_MADE)
         or (
             field_name
             and any(
-                _A_CHECK.search(found_in(sentence)) and of_field.search(sentence)
+                _CHECK_MADE.search(found_in(sentence)) and of_field.search(sentence)
                 for sentence in _sentences_of(passage.text)
             )
         )
@@ -8395,7 +8399,7 @@ def prompt_text(passages: Sequence[Passage]) -> str:
                     )
                 held = []
             if passage.hedges:
-                # Read off the passage by code: no source could say otherwise of the denial.
+                # Read off the passage by code: section 5 tells none of these checks as made.
                 lines.append(
                     f"  [{passage.id}] each of these denies only a check the analysis did not "
                     "make and needs no row, unless a source says otherwise of any part of it, the "
