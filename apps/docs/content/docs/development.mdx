@@ -352,7 +352,7 @@ shard rather than the sum. `scripts/ci/shard_map.py` holds the map: a shard's
 unit is a directory directly below `tests/` or `tests/unit/`, or the test files
 lying directly in one of the two, and every test file falls in exactly one
 unit. The units are placed longest first, each on the shard with the least
-time so far, from the seconds in the script's `WEIGHTS` table, so the map
+time so far, from the seconds in the suite's table of weights, so the map
 depends only on the tree and the table. A test added later lands in a shard
 without an edit: a new file joins the unit of its directory or of the loose
 files beside it, and a new directory is a unit of its own. A unit the table
@@ -369,9 +369,14 @@ splits `tests/unit` and `tests/api` the same way (`--suite macos`), with its
 own map job on a macOS runner and *Test Suite (macOS arm64)* as the job that
 gathers them.
 
-To rebalance, download the `junit-linux-*` artifacts of a recent run, print
-a fresh table with `python scripts/ci/shard_map.py --weigh junit-linux-*.xml`
-and replace `WEIGHTS` with it. To change the number of shards, change the
+Each runner has a table of its own, because it is faster on some units and
+slower on others: `LINUX_WEIGHTS` and `MACOS_WEIGHTS`. To rebalance, download
+the `junit-linux-*` artifacts of a few recent runs (`junit-macos-*` for macOS),
+print each run's table with
+`python scripts/ci/shard_map.py --weigh junit-linux-*.xml` and replace the
+runner's table with their mean: one runner can be a quarter slower than the
+next. A shard's time limit is at least one and a half times its weight in the
+table, and a test holds the workflows to it. To change the number of shards, change the
 suite's `shards` in `SUITES` and the workflow's `shard` matrix together;
 `tests/unit/scripts/test_the_ci_shards_cover_every_test_once.py` fails while
 the two differ. A shard runs its tests without the ones that ran before them
