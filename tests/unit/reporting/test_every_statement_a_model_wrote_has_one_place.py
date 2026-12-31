@@ -150,6 +150,23 @@ def test_a_family_the_sandbox_named_is_no_model_s_statement() -> None:
     assert "attribution.family" in _of(report)
 
 
+def test_a_part_of_the_ransom_note_rests_on_the_entry_its_text_was_found_in() -> None:
+    note = RansomNote(
+        verbatim_content="Your files are locked.\n\nWrite to  a@b.example today.",
+        sections=["Your files\nare locked.", "Write to a@b.example today.", "Write to a@b.ex"],
+        held_in=["ev_0004"],
+    )
+    said = _of(_report(TechnicalAnalysis(ransom_note=note)))
+    assert [said[f"ransom_note.sections.{n}"][0].of_record for n in (1, 2, 3)] == [
+        ("ev_0004",),
+        ("ev_0004",),
+        (),
+    ]
+    note.held_in = []
+    said = _of(_report(TechnicalAnalysis(ransom_note=note)))
+    assert said["ransom_note.sections.1"][0].of_record == ()
+
+
 def test_a_report_of_an_older_form_is_read() -> None:
     stored = _report(
         TechnicalAnalysis(discovery=TechnicalSubsection(title="Discovery", body="It runs."))
@@ -216,6 +233,12 @@ def test_the_judge_s_words_on_a_technique_the_verdict_withholds_are_listed(
     cell.not_published = benign_technique_reason(f"the judge kept it when asked ({'word ' * 90})")
     (cut,) = _of(_report(capability_matrix=[cell]))["attack_note.T1134.kept"]
     assert set(cut.text.split()) == {"word"} and len(cut.text) < 200
+    # The entries its cut end names are its own all the same.
+    cell.not_published = benign_technique_reason(
+        f"the judge kept it when asked ({'word ' * 90}[ev_0004])"
+    )
+    (cut,) = _of(_report(capability_matrix=[cell]))["attack_note.T1134.kept"]
+    assert "ev_0004" not in cut.text and "ev_0004" in (*cut.cites, *cut.of_record)
 
 
 # -- the cut -------------------------------------------------------------------

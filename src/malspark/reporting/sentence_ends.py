@@ -12,8 +12,10 @@ emphasis (``*``, ``_``) only where it closes emphasis opened earlier on the same
 wildcard's ``*.*`` closes nothing. A period ends no sentence when
 
 * it closes a run of two or more single letters each followed by a period ("e.g.",
-  "i.e.", "U.S."), or
-* it sits inside a number ("1.2": no white space follows it), or
+  "i.e.", "U.S."),
+* it sits inside a number ("1.2": no white space follows it),
+* it is the last of a "..." inside a code span or a quotation of its line ("the list
+  'sha256 ... crc64' stands in it"), or
 * the platform's own fact on the sentence follows it (:data:`FACT_AFTER`): the two are one
   statement, and no reader keeps one of them without the other.
 
@@ -41,6 +43,11 @@ _WORD_OPEN = "\"'\u2018\u201c([*_`"
 # A run of single letters each followed by a period ("e.g.", "U.S."): its last period ends
 # no sentence.
 _SINGLE_LETTERS = re.compile(r"(?:[^\W\d_]\.){2,}")
+# What sets a text apart on one line, each opening mark with the one that closes it, how far
+# from a "..." either is looked for, and what an opening one follows.
+_SET_APART = (("`", "`"), ('"', '"'), ("\u201c", "\u201d"), ("'", "'"))
+_APART_WITHIN = 400
+_OPENS_AFTER = " \t\n([{=:,;/|"
 
 # What opens the sentence in which the platform sets a fact of the run after one of the report
 # (``section_agreement._qualified``): with its colon, words of the platform's alone.
@@ -117,6 +124,32 @@ def close_end(text: str, at: int) -> int:
     return after
 
 
+def _set_apart(text: str, at: int, following: int) -> bool:
+    """Whether the "..." that ``text[at]`` closes stands inside a code span or a quotation of its
+    line, which goes on at ``following``: the last mark before it opens one, and the first after
+    it closes one. A mark that can be read otherwise (an inch, an apostrophe) settles nothing."""
+    if text[max(at - 2, 0) : at] != "..":
+        return False
+    begin = max(text.rfind("\n", 0, at) + 1, at - _APART_WITHIN)
+    end = text.find("\n", at, at + _APART_WITHIN)
+    end = end if end >= 0 else at + _APART_WITHIN
+    for opens, closes in _SET_APART:
+        first = max(text.rfind(mark, begin, at) for mark in (opens, closes))
+        last = text.find(closes, following, end)
+        if first < 0 or last < 0 or text[first] != opens:
+            continue
+        inside = text[first + 1]
+        if (
+            (not first or text[first - 1] in _OPENS_AFTER)
+            and not inside.isspace()
+            and not (opens == "'" and inside.isdigit())
+            and not text[last - 1].isspace()
+            and not text[last + 1 : last + 2].isalnum()
+        ):
+            return True
+    return False
+
+
 def ends_sentence(text: str, at: int) -> bool:
     """Whether the mark at ``text[at]`` ends a sentence, as the module's rule reads it."""
     if text[at : at + 1] not in (".", "!", "?"):
@@ -137,7 +170,7 @@ def ends_sentence(text: str, at: int) -> bool:
         following += 1
     if following == len(text):
         return True
-    return not _SINGLE_LETTERS.fullmatch(word)
+    return not (_SINGLE_LETTERS.fullmatch(word) or _set_apart(text, at, following))
 
 
 def pieces(sentence: str) -> list[str]:
