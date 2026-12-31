@@ -11078,6 +11078,11 @@
       "camsvc",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "VaultSvc",
+      "camsvc",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 6
   },

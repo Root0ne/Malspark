@@ -1188,6 +1188,7 @@ NOT_PRINTED = frozenset(
         "ttp_mappings[].absence_sources[]",
         "ttp_mappings[].evidence_ids[]",
         "ttp_mappings[].independent_layers[]",
+        "ttp_mappings[].observed_entries[]",
         "ttp_mappings[].observed_in[].detonation",
         "ttp_mappings[].observed_in[].launched_with",
         "ttp_mappings[].observed_in[].signatures[].name",

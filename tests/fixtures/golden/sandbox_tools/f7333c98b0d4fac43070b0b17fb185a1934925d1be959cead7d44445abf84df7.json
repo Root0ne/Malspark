@@ -45133,6 +45133,12 @@
       "swprv",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "WSearch",
+      "VSS",
+      "swprv",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 9
   },

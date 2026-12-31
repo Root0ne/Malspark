@@ -30,9 +30,10 @@ Two readings come of it, and each has its own reach:
   file's content as bytes sends them, unless it is marked both read-only and
   closed (``openWorldHint`` false); a tool that takes a path or a file sends
   the file it opens, unless it is marked closed, and always when it says it
-  submits or uploads. Either is ``discloses_sample``: the run's disclosure
-  names the upload, as for a declared tool. When the definition leaves it
-  open, the reading is that the tool sends.
+  submits or uploads. Either is ``discloses_sample``, for every gate as for a
+  declared tool; the run's disclosure says an upload is not ruled out, never
+  that one was made. When the definition leaves it open, the reading is that
+  the tool sends.
 * **A reputation service's tools** (:func:`service_facts`), read only for a
   block whose ``roles`` hold ``reputation`` (the operator's statement, or the
   catalog's for a server it ships, that the server is a service outside the

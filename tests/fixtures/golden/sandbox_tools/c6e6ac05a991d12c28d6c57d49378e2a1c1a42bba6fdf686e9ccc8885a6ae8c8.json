@@ -5981,6 +5981,9 @@
     "services": [
       "WSearch"
     ],
+    "started_services": [
+      "WSearch"
+    ],
     "tasks": [],
     "total": 7
   },

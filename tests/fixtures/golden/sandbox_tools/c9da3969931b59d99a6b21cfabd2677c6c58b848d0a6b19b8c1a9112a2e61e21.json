@@ -7460,6 +7460,11 @@
       "WSearch",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "camsvc",
+      "WSearch",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 13
   },

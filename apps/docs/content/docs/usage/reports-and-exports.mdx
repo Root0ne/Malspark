@@ -509,8 +509,21 @@ says what the run sent beyond the machine it ran on:
   with the provider and the host its submission URL resolves to
   (`SandboxProvider.submission_address`), every staging of the sample to a
   tool server over its `put_sample` tools (server and host, recorded before
-  the first byte is sent), and every call of a tool declared with
-  `discloses_sample`. An attempt that failed or did not finish is still listed.
+  the first byte is sent), and every call of a tool a declaration says sends
+  the sample out (`discloses_sample`, or `effects.third_party: bytes`): yours,
+  the platform's own or a trusted server's. An attempt that failed or did not
+  finish is still listed.
+- **Sample uploads not ruled out**: the calls of tools no declaration speaks
+  for and the platform reads as sending the sample, because what their server
+  lists leaves it open (see [What a server declares about its
+  tools](/docs/configuration/#what-a-server-declares-about-its-tools)). No
+  upload is claimed and none is denied: the line says how many times the server
+  was called and how many of those calls were given the sample's path, and that
+  an upload cannot be ruled out. A tool whose kind is a submission is said to be
+  taken as one. An entry stored before the platform kept where the reading came
+  from says that the record does not tell. The run summary stores these rows as
+  `disclosure.possible_uploads`, in records of version 6; a record of an earlier
+  version lists such calls among its uploads and prints as it did.
 - **Tool calls**: every call of a tool server reached over `http`,
   `streamable-http` or `sse` at an address outside this machine, by host; every
   call through a local tool server that is a gateway (its block declares the
@@ -790,8 +803,9 @@ read, in this order:
    count; it is never read by its tool's name.
 
 The part shares its facts with the rest of the block rather than repeating
-them. A tool said to send the sample's bytes is an upload row of the
-disclosure, by the same rule. A tool that ran the sample's code natively or
+them. A tool declared to send the sample's bytes is an upload row of the
+disclosure, by the same rule, and one only taken to send them is a row of the
+uploads that are not ruled out. A tool that ran the sample's code natively or
 under emulation is told with where its source read the sample, as the
 isolation part placed it (in the worker process, in a process the worker
 started and whether it was kept from the worker, at a local server, outside

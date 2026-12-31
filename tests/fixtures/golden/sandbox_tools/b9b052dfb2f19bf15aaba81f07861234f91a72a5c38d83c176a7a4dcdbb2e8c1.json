@@ -28642,6 +28642,13 @@
       "SecurityHealthService",
       "camsvc"
     ],
+    "started_services": [
+      "FontCache",
+      "WSearch",
+      "TrustedInstaller",
+      "SecurityHealthService",
+      "camsvc"
+    ],
     "tasks": [],
     "total": 29
   },

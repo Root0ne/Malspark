@@ -72447,6 +72447,12 @@
       "SecurityHealthService",
       "camsvc"
     ],
+    "started_services": [
+      "FontCache",
+      "WSearch",
+      "SecurityHealthService",
+      "camsvc"
+    ],
     "tasks": [],
     "total": 19
   },

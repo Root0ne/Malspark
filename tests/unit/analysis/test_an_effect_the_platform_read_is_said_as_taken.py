@@ -156,8 +156,7 @@ def test_a_removed_tool_still_read_as_sending_is_taken(nothing_kept: None) -> No
     assert effects_lines(effects_part([entry])) == [
         "Taken as reaching the network: `removed_upload` on tool server `svc`.",
         "Taken as sending the sample's file out of the deployment: `removed_upload` on tool "
-        "server `svc`; the upload rows of the disclosure above say what is known of where each "
-        "call sent it.",
+        "server `svc`; the disclosure above lists these calls as an upload that is not ruled out.",
         "Undeclared whether it may run the sample's code, so not taken as safe: "
         "`removed_upload` on tool server `svc`.",
     ]
@@ -174,8 +173,7 @@ def test_a_program_reading_is_taken(nothing_kept: None) -> None:
         "`dis`, the isolation part records no read of the sample by its source.",
         "Taken as reaching the network: `send_program` on tool server `dis`.",
         "Taken as sending the sample's file out of the deployment: `send_program` on tool server "
-        "`dis`; the upload rows of the disclosure above say what is known of where each call "
-        "sent it.",
+        "`dis`; the disclosure above lists these calls as an upload that is not ruled out.",
     ]
     assert not any(line.startswith(("Ran ", "Declared ")) for line in lines)
 
@@ -408,7 +406,7 @@ def test_an_entry_written_before_the_record_and_rebuilt_is_never_said_as_declare
         "Taken as reaching the network: `emu` and `rep` on tool server `old`.",
         "Taken as sending the sample's hash to a third party: `rep` on tool server `old`.",
         "Taken as sending the sample's file out of the deployment: `emu` on tool server `old`; "
-        "the upload rows of the disclosure above say what is known of where each call sent it.",
+        "the disclosure above lists these calls as an upload that is not ruled out.",
         "Taken as doing none of these: 1 tool, on tool server `old`.",
     ]
     assert not any(line.startswith(("Ran ", "Declared ")) for line in lines)

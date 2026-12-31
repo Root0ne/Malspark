@@ -85884,6 +85884,11 @@
       "camsvc",
       "WSearch"
     ],
+    "started_services": [
+      "FontCache",
+      "camsvc",
+      "WSearch"
+    ],
     "tasks": [],
     "total": 17
   },

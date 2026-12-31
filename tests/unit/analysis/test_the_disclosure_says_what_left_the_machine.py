@@ -730,7 +730,7 @@ def test_a_tool_declared_to_send_the_sample_out_is_an_upload(block: dict, where:
         "mcp:vt",
         "send",
         ok=False,
-        facts={"v": 1, "kind": "submission", "discloses_sample": True},
+        facts={"v": 1, "kind": "submission", "discloses_sample": True, "platform_read": []},
     )
 
     record = disclosure_record({**LOCAL_LLM, **block}, entries=[entry])

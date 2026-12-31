@@ -8566,6 +8566,12 @@
       "SecurityHealthService",
       "WSearch"
     ],
+    "started_services": [
+      "VaultSvc",
+      "camsvc",
+      "SecurityHealthService",
+      "WSearch"
+    ],
     "tasks": [],
     "total": 9
   },

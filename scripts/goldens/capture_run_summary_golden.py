@@ -404,9 +404,10 @@ def _disclosure(summary: dict[str, Any]) -> dict[str, Any]:
     A model endpoint outside the machine, a lookup over HTTP, a sample
     submission to a sandbox on a private address and a staging to a tool
     server, an entry that records no source, a call to a tool that declares
-    nothing and one to a declared tool on a server run on this machine, and a
-    memory store at a compose service name; in the isolation part, the
-    worker's own read of the sample. Then the enrichment, as the
+    nothing, one to a tool recorded as sending the sample out with no word on
+    whether a declaration says so and one to a declared tool on a server run on
+    this machine, and a memory store at a compose service name; in the isolation
+    part, the worker's own read of the sample. Then the enrichment, as the
     worker names it and as its job adds what it asked: the summary a run is
     stored with once both have written it.
     """
@@ -462,9 +463,18 @@ def _disclosure(summary: dict[str, Any]) -> dict[str, Any]:
         facts={"v": 1, "kind": "strings"},
         seq=5,
     )
+    sending = LedgerEntry(
+        id="ev_0006",
+        agent="static",
+        server="analysis",
+        tool="other",
+        source="mcp:analysis",
+        facts={"v": 1, "discloses_sample": True},
+        seq=6,
+    )
     record = disclosure_record(
         snapshot,
-        entries=[*_ledger(), lookup, undeclared, declared],
+        entries=[*_ledger(), lookup, undeclared, declared, sending],
         tokens=summary.get("tokens"),
         agents=stage_agents(summary.get("stages")),
         uploads=[upload_record("cape2", submitted=True, host="10.0.0.5")],

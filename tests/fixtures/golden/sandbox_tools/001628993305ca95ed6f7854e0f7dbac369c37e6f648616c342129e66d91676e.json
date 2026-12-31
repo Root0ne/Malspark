@@ -7588,7 +7588,13 @@
     "commands": [
       "C:\\Users\\Admin\\AppData\\Local\\Temp\\\\look2.exe"
     ],
+    "created_services": [
+      "svchcst"
+    ],
     "services": [
+      "svchcst"
+    ],
+    "started_services": [
       "svchcst"
     ],
     "tasks": [],

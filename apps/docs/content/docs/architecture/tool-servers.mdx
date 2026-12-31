@@ -57,8 +57,8 @@ in the worker's memory, so `ToolRef(kind="sandbox")` resolves to in-process
 tools over that report (`src/malspark/providers/sandbox_tools.py`) with no
 transport to open — the process tree, the network activity, the sandbox's own
 signatures, the files and memory regions it dumped, the registry keys touched, the API-call
-histogram, the mutexes held, the services and scheduled tasks arranged, the
-platform channels, and a bounded reader for any section the rest do not model.
+histogram, the mutexes held, the services created and started, the scheduled-task
+commands, the platform channels, and a bounded reader for any section the rest do not model.
 Each of them takes an optional `detonation` argument: empty (or `d1`) reads the
 job's own detonation, `d2`, `d3` and so on a further detonation an agent asked
 for, whose answers name the launch arguments it was started with and who asked,

@@ -62724,6 +62724,15 @@
       "camsvc",
       "WSearch"
     ],
+    "started_services": [
+      "FontCache",
+      "KeyIso",
+      "wpscloudsvr",
+      "PcaSvc",
+      "TrustedInstaller",
+      "camsvc",
+      "WSearch"
+    ],
     "tasks": [],
     "total": 19
   },

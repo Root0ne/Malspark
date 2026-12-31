@@ -113,6 +113,37 @@
    "text_digest": "e955c72d7bb3899e8051db521be64ac7821c5b0de1335d26d7f0f6c84601659f"
   },
   {
+   "constant": "malspark.analysis.disclosure:_NO_WORD_ON_SENDING",
+   "condition": "the reason of a possible upload row of the Disclosure block of Appendix B (_possible_upload_line) whose tools the platform read as sending the sample, where the row is not placed outside this machine: no declaration says whether they do, so an upload cannot be ruled out",
+   "basis": ["run_summary.disclosure.possible_uploads[].said_by", "run_summary.disclosure.possible_uploads[].where"],
+   "test": "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_call_the_platform_only_read_as_sending_is_not_said_as_an_upload",
+   "text_digest": "f39df3b0c8c43caf92b325d7b2f40b958edb1d914f44440ab2f9d02ecdc11307"
+  },
+  {
+   "constant": "malspark.analysis.disclosure:_NO_WORD_ON_WHAT_WENT",
+   "condition": "the reason of a possible upload row of the Disclosure block of Appendix B (_possible_upload_line) whose tools the platform read as sending the sample, where the row is placed outside this machine: what the calls held went to that host, no declaration says whether it was the sample, and an upload cannot be ruled out",
+   "basis": ["run_summary.disclosure.possible_uploads[].said_by", "run_summary.disclosure.possible_uploads[].where"],
+   "test": "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_tool_read_as_submitting_does_not_look_harmless",
+   "text_digest": "3ec13ea88778553f2adfa156786aa18d289d68bff4549db6281e5054c3b7924d"
+  },
+  {
+   "constant": "malspark.analysis.disclosure:_OPEN_UPLOAD",
+   "condition": "the end of _NO_WORD_ON_SENDING, _NO_WORD_ON_WHAT_WENT and _ORIGIN_UNRECORDED: that an upload cannot be ruled out",
+   "basis": ["run_summary.disclosure.possible_uploads[].said_by"],
+   "test": [
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_call_the_platform_only_read_as_sending_is_not_said_as_an_upload",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_an_entry_stored_before_the_origin_was_recorded_is_not_said_as_declared"
+   ],
+   "text_digest": "24ceedf27f1026af8e2d8fa116f39a9664fe8d488ce751fdcb071cf01fba5b9e"
+  },
+  {
+   "constant": "malspark.analysis.disclosure:_ORIGIN_UNRECORDED",
+   "condition": "the reason of a possible upload row of the Disclosure block of Appendix B (_possible_upload_line) whose entries do not record where it comes from that their tools send the sample (said_by not read)",
+   "basis": ["run_summary.disclosure.possible_uploads[].said_by"],
+   "test": "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_an_entry_stored_before_the_origin_was_recorded_is_not_said_as_declared",
+   "text_digest": "ffe2e4e0e7c1d37fe66b8071169b486ada365919d0266a9f7c28ab1fa5632bf6"
+  },
+  {
    "constant": "malspark.analysis.disclosure:_REFRESH_DECLARED",
    "condition": "the declaration said of a tool called on this machine whose row records that a declaration states its network on_refresh (network_from declared), in the line on calls made on this machine and among what \"Nothing of the sample left this machine\" rests on",
    "basis": ["run_summary.disclosure.effects.tools[].network"],
@@ -141,6 +172,16 @@
     "tests/unit/analysis/test_the_calls_made_here_and_the_case_memory_are_said_as_recorded.py::test_a_store_that_could_not_be_opened_is_noted_where_the_judge_node_opens_it"
    ],
    "text_digest": "e91aaa63ef7edf094300778c3fbe0005f655a1bbaa8a4f6fde53e46cbffabac8"
+  },
+  {
+   "constant": "malspark.analysis.disclosure:_SUBMITTING",
+   "condition": "in _possible_upload_line, long and short, for a row the platform read and whose tools it reads as of the submission kind: that they are taken as handing a service outside the deployment something to analyse",
+   "basis": ["run_summary.disclosure.possible_uploads[].submits", "run_summary.disclosure.possible_uploads[].said_by"],
+   "test": [
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_tool_read_as_submitting_does_not_look_harmless",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_the_report_s_short_form_says_the_same"
+   ],
+   "text_digest": "2cd1143bd0759abaa2d232e86fe3b2a95f93b2ba12a96951b4a4aa2892e442ed"
   },
   {
    "function": "malspark.analysis.disclosure:_again",
@@ -283,6 +324,20 @@
     "tests/unit/analysis/test_the_disclosure_sentences_are_said_whole.py::test_what_left_this_machine_is_one_run_of_sentences_ending_on_the_bundle"
    ],
    "text_digest": "73847f5847d6faef89fcc19ae2606c3514de8e8c5ec39c3dc1f1ee3de52fad2f"
+  },
+  {
+   "function": "malspark.analysis.disclosure:_possible_upload_line",
+   "condition": "in the Disclosure block of Appendix B (disclosure_lines) and, short, in the analyst report's section 11 row on what left this machine (left_the_machine), for each possible upload row: the calls of one source whose tools are read as sending the sample out with no declaration that says so, how often they were called and given the sample's path, the failed ones, that a submission is taken as one, and that an upload is not ruled out with the reason; never that one was made",
+   "basis": ["run_summary.disclosure.possible_uploads[].source", "run_summary.disclosure.possible_uploads[].transport", "run_summary.disclosure.possible_uploads[].host", "run_summary.disclosure.possible_uploads[].where", "run_summary.disclosure.possible_uploads[].calls", "run_summary.disclosure.possible_uploads[].failed", "run_summary.disclosure.possible_uploads[].served", "run_summary.disclosure.possible_uploads[].given", "run_summary.disclosure.possible_uploads[].said_by", "run_summary.disclosure.possible_uploads[].submits"],
+   "test": [
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_call_the_platform_only_read_as_sending_is_not_said_as_an_upload",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_the_report_s_short_form_says_the_same",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_an_entry_stored_before_the_origin_was_recorded_is_not_said_as_declared",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_tool_read_as_submitting_does_not_look_harmless",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_only_the_calls_given_the_sample_are_counted_as_given",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_an_answer_without_a_run_is_counted_beside_the_calls"
+   ],
+   "text_digest": "3f926c18400c4846779a59b96ff9ac34b459609b265c10ec9e17d5996ab71653"
   },
   {
    "function": "malspark.analysis.disclosure:_reach",

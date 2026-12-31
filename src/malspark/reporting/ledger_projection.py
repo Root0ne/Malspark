@@ -86,6 +86,7 @@ from malspark.reporting.models import (
     TrafficMakers,
     UnplacedTraffic,
 )
+from malspark.reporting.recorded_events import arranges_a_task
 from malspark.schemas.evidence import build_entry, format_entry_id, read_text
 from malspark.schemas.sandbox_document import LINEAGE_KEY, joined_url, pid_of, signature_pids
 from malspark.schemas.sandbox_report import (
@@ -4677,9 +4678,12 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
     """Persistence the sandbox tools recorded, plus the Sigma rules that fired.
 
     Nothing here re-scans a sandbox report for autostart paths: a Run key the
-    registry tool returned, a service or task the sandbox listed, and a Sigma
-    rule that fired on the sandbox events are each evidence in their own
-    right. An analyst's table of persistence is not: the report prints these
+    registry tool returned, a service the sandbox says was created, a command
+    that creates a scheduled task or gives one what to run, and a Sigma rule
+    that fired on the sandbox events are each evidence in their own right. A
+    service only started, a command that only names the task tool, and an
+    answer that does not say which of its services were created arrange
+    nothing the record shows. An analyst's table of persistence is not: the report prints these
     rows as observed and the IOC table, the corroboration corpus and the
     detection rules read them, so a model's list stays in Appendix A as its
     own and changes nothing the platform counts or matches.
@@ -4752,10 +4756,11 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
             )
 
     for entry, data in _payloads(ledger, "sandbox_services"):
-        for name in data.get("services") or []:
+        for name in data.get("created_services") or []:
             _add("service", str(name), "", "T1543.003", entry.id)
         for command in data.get("tasks") or []:
-            _add("scheduled_task", str(command), "", "T1053.005", entry.id)
+            if arranges_a_task(command):
+                _add("scheduled_task", str(command), "", "T1053.005", entry.id)
 
     # A Sigma rule that fired is a detection-rule match first. It is a
     # persistence row only when it names an autostart technique and the event

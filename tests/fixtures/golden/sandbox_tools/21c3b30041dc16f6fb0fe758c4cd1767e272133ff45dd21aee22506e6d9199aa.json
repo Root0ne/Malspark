@@ -83679,7 +83679,17 @@
       "\"C:\\Windows\\System32\\WScript.exe\" \"C:\\9898.vbs\"",
       "C:\\9898.vbs "
     ],
+    "created_services": [
+      "Wqakki kswemi"
+    ],
     "services": [
+      "Wqakki kswemi",
+      "SecurityHealthService",
+      "camsvc",
+      "WSearch",
+      "FontCache"
+    ],
+    "started_services": [
       "Wqakki kswemi",
       "SecurityHealthService",
       "camsvc",

@@ -47876,6 +47876,11 @@
       "TrustedInstaller",
       "FontCache"
     ],
+    "started_services": [
+      "WSearch",
+      "TrustedInstaller",
+      "FontCache"
+    ],
     "tasks": [],
     "total": 9
   },

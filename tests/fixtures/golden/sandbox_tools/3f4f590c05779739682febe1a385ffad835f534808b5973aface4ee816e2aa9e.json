@@ -105598,6 +105598,12 @@
       "camsvc",
       "TrustedInstaller"
     ],
+    "started_services": [
+      "WSearch",
+      "SecurityHealthService",
+      "camsvc",
+      "TrustedInstaller"
+    ],
     "tasks": [],
     "total": 14
   },

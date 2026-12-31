@@ -40714,6 +40714,10 @@
       "camsvc",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "camsvc",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 7
   },
