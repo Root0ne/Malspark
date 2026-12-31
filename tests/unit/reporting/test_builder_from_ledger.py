@@ -166,7 +166,11 @@ class TestTypedBlocks:
             ),
             entry(
                 "sandbox_services_and_tasks",
-                {"services": ["EvilUpdater"], "tasks": ["schtasks /create /tn Evil"]},
+                {
+                    "services": ["EvilUpdater"],
+                    "created_services": ["EvilUpdater"],
+                    "tasks": ["schtasks /create /tn Evil"],
+                },
                 counter,
                 agent="dynamic",
             ),

@@ -26,6 +26,23 @@
    "text_digest": "88205a27a4933718316135e442cbd04e2e7ab01899e53b622c23d6bf9066d1a3"
   },
   {
+   "constant": "malspark.analysis.tool_effects:_IN_UPLOAD_ROWS",
+   "condition": "the end of the line naming the tools taken to send the sample's file out, or to hand it to the sandbox a server fronts, whose calls the disclosure lists with its uploads: a row whose sends_from is declared, or that was stored without it",
+   "basis": ["effects row third_party, third_party_from, sends_from"],
+   "test": [
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_the_effects_part_points_to_the_row_the_call_stands_in",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_a_record_stored_before_renders_as_it_did"
+   ],
+   "text_digest": "db6d511ed478d1769149854a2814b70418d047b6be07e7577d152dfafe59fc89"
+  },
+  {
+   "constant": "malspark.analysis.tool_effects:_NOT_RULED_OUT",
+   "condition": "the end of the same line for the tools whose calls the disclosure lists as an upload that is not ruled out: a row whose sends_from is not declared",
+   "basis": ["effects row third_party, third_party_from, sends_from"],
+   "test": "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_the_effects_part_points_to_the_row_the_call_stands_in",
+   "text_digest": "fef581e885ad535afb59d597ab084ecdad95b234ca076a18a2361275927b4165"
+  },
+  {
    "constant": "malspark.analysis.tool_effects:_RAN",
    "condition": "the lead of the line naming the tools whose row records that a declaration states they run the sample's code natively, and of the line for under emulation (executes_from declared), each with a counted completed call (the row's completed) and no declared when: a completed call of a tool whose declared work is running the code is that run",
    "basis": ["effects row executes, executes_from, completed, when"],
@@ -196,9 +213,9 @@
   },
   {
    "function": "malspark.analysis.tool_effects:effects_lines",
-   "condition": "the tool effects block of the served report's Appendix B for a disclosure record with an effects part: the line that the part may be incomplete where a partial reason is recorded; that no tool call was recorded; or, for tools with a completed call, each effect in the voice of where it came from, declared only where the row records that a declaration states it, taken otherwise (read by the platform, of unrecorded origin, a row stored before the origin fields): running the sample's code (ran where declared and a counted call completed under no declared when, declared to run otherwise, taken as running), the sandbox leads, the network by where each answer came from (_REACHES) and in a named mode (_REACHED, _TAKEN_REACHED, the case-memory store placed only where a store row of the record is placed with a host), the hash, the bytes or file sent or handed to the sandbox a server fronts, each tool with its declared when and offline condition, then the tools declared or taken to do none, server hints and statements, the calls that did not complete, and the questions left open with the reason its declaration or the platform's reading of its listing gives (why_from); [] for a record without the part; the undeclared line gives the reason as its declaration's, as the platform's reading's, or, for a row that does not record where the reason came from, as the reason its record gives (_WHY_SAID, _WHY_RECORD)",
+   "condition": "the tool effects block of the served report's Appendix B for a disclosure record with an effects part: the line that the part may be incomplete where a partial reason is recorded; that no tool call was recorded; or, for tools with a completed call, each effect in the voice of where it came from, declared only where the row records that a declaration states it, taken otherwise (read by the platform, of unrecorded origin, a row stored before the origin fields): running the sample's code (ran where declared and a counted call completed under no declared when, declared to run otherwise, taken as running), the sandbox leads, the network by where each answer came from (_REACHES) and in a named mode (_REACHED, _TAKEN_REACHED, the case-memory store placed only where a store row of the record is placed with a host), the hash, the bytes or file sent or handed to the sandbox a server fronts, with whether the disclosure lists the calls of a tool taken to send them among its uploads or as one not ruled out (sends_from), each tool with its declared when and offline condition, then the tools declared or taken to do none, server hints and statements, the calls that did not complete, and the questions left open with the reason its declaration or the platform's reading of its listing gives (why_from); [] for a record without the part; the undeclared line gives the reason as its declaration's, as the platform's reading's, or, for a row that does not record where the reason came from, as the reason its record gives (_WHY_SAID, _WHY_RECORD)",
    "basis": [
-    "disclosure.effects partial_reason, tools (each row's counts, answers, network_from, third_party_from, executes_from, why_from, when, offline_without_credentials, hints)",
+    "disclosure.effects partial_reason, tools (each row's counts, answers, network_from, third_party_from, sends_from, executes_from, why_from, when, offline_without_credentials, hints)",
     "disclosure.stores"
    ],
    "test": [
@@ -211,9 +228,10 @@
     "tests/unit/analysis/test_an_effect_the_platform_read_is_said_as_taken.py::test_a_removed_tool_still_read_as_sending_is_taken",
     "tests/unit/analysis/test_an_effect_the_platform_read_is_said_as_taken.py::test_a_program_reading_is_taken",
     "tests/unit/analysis/test_an_effect_the_platform_read_is_said_as_taken.py::test_what_the_block_declares_stays_declared_over_a_reading",
-    "tests/unit/analysis/test_each_tool_s_effects_are_declared_and_reported.py::test_a_tool_that_runs_any_script_it_is_given_is_left_undeclared"
+    "tests/unit/analysis/test_each_tool_s_effects_are_declared_and_reported.py::test_a_tool_that_runs_any_script_it_is_given_is_left_undeclared",
+    "tests/unit/analysis/test_an_upload_is_said_only_where_a_declaration_says_so.py::test_the_effects_part_points_to_the_row_the_call_stands_in"
    ],
-   "text_digest": "50a1cc3fcaf6958bc67c061d5a4db8e65fe5d678196b3c68027da2895411ee7c"
+   "text_digest": "df0a0c640fc00338e1f13dd53840efce07a8f919ada8ef8f0a4105a07b5ac556"
   },
   {
    "constant": "malspark.analysis.tool_effects:_WHY_SAID",

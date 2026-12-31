@@ -63160,6 +63160,10 @@
       "WSearch",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "WSearch",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 16
   },

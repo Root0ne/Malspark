@@ -290,7 +290,12 @@ def test_a_failed_upload_by_a_tool_declared_to_send_the_sample_out_is_said() -> 
             _entry(
                 "mcp:sbx",
                 "submit",
-                {"v": 1, "kind": "submission", "discloses_sample": True},
+                {
+                    "v": 1,
+                    "kind": "submission",
+                    "discloses_sample": True,
+                    "platform_read": [],
+                },
                 ok=False,
             )
         ],

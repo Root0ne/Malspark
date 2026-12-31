@@ -342,8 +342,7 @@ def test_a_submission_to_the_sidecar_s_sandbox_is_told_where_the_disclosure_plac
     # service's tool is what the platform read of its listing: taken.
     assert (
         "Taken as sending the sample's file out of the deployment: `submit_file` on tool server "
-        "`virustotal`; the upload rows of the disclosure above say what is known of where each "
-        "call sent it."
+        "`virustotal`; the disclosure above lists these calls as an upload that is not ruled out."
     ) in lines
     assert (
         "Declared to hand the sample's bytes to the sandbox service its server fronts: "
@@ -580,7 +579,7 @@ def test_the_server_s_hints_ride_from_attach_to_the_entry() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_the_bytes_sent_agree_with_the_disclosure_s_upload_rows(
+def test_the_bytes_sent_agree_with_the_disclosure_s_rows(
     shipped: ToolDeclarations,
 ) -> None:
     snapshot = {
@@ -604,7 +603,9 @@ def test_the_bytes_sent_agree_with_the_disclosure_s_upload_rows(
     )
     said = {row["source"] for row in record["effects"]["tools"] if row["third_party"] == "bytes"}
     uploaded = {row["source"] for row in record["uploads"] if row["by"] == "tool"}
-    assert said == uploaded == {"mcp:virustotal", "mcp:acme"}
+    possible = {row["source"] for row in record["possible_uploads"]}
+    assert (uploaded, possible) == ({"mcp:acme"}, {"mcp:virustotal"})
+    assert said == uploaded | possible
     assert _row(record["effects"], "submit_file")["executes"] == "sandbox"
     assert _row(record["effects"], "push")["network"] is True
     lines = effects_lines(record["effects"])
@@ -615,8 +616,7 @@ def test_the_bytes_sent_agree_with_the_disclosure_s_upload_rows(
     # What the platform read of the reputation service's listing is taken, never declared.
     assert (
         "Taken as sending the sample's file out of the deployment: `submit_file` on tool server "
-        "`virustotal`; the upload rows of the disclosure above say what is known of where each "
-        "call sent it."
+        "`virustotal`; the disclosure above lists these calls as an upload that is not ruled out."
     ) in lines
     assert any(
         line.startswith("Sample upload: tool server `acme`") for line in disclosure_lines(record)

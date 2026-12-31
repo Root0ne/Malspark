@@ -712,6 +712,11 @@ class DynamicBehavior(BaseModel):
     # under the names ``unavailable`` uses: "none observed" is said of these alone.
     # ``None``, and left out of the dump, on a report stored before it was kept.
     given: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the run's sandbox answers list something that may have arranged persistence and
+    # that no row says did: "no persistence observed" is then not said
+    # (``ledger_projection.persistence_left_open``). ``False``, and left out of the dump, where
+    # they list none and on a report stored before it was kept.
+    persistence_open: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 # ---------------------------------------------------------------------------
@@ -1360,6 +1365,10 @@ class TTPMapping(BaseModel):
     # See ``CapabilityCell.unplaced_sources`` and ``shown_in``.
     unplaced_sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The entries of ``evidence_ids`` that record an act of the sample's own processes its
+    # statement names (``corroboration.SampleActs``), read where a rule asserted it and no
+    # analyst claimed it: such a row is not a rule match alone. Left out when empty.
+    observed_entries: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # The layers in ``contributing_layers`` that named it only in claims a
     # tool-less retry added and nothing of their own backs
     # (``validation.retry_claim_unbacked``): listed, never counted as a layer

@@ -9651,6 +9651,11 @@
       "SecurityHealthService",
       "WaaSMedicSvc"
     ],
+    "started_services": [
+      "WSearch",
+      "SecurityHealthService",
+      "WaaSMedicSvc"
+    ],
     "tasks": [],
     "total": 8
   },

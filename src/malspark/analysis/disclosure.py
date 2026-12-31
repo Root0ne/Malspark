@@ -28,10 +28,11 @@ from the run's own records and nothing else:
   and what kept each reader from the worker;
 * what each tool the run called is declared to do beyond answering, for the
   effects part (``analysis.tool_effects``): run the sample's code, reach the
-  network, send the sample's hash or bytes to a third party. A tool that sends
-  the sample's bytes is an upload row here by the same rule
-  (``tool_effects.sends_sample_bytes``), and a tool that ran the sample's code
-  is told with the isolation row of its source.
+  network, send the sample's hash or bytes to a third party. A tool a
+  declaration says sends the sample's bytes is an upload row here, and one the
+  platform only read so a row of the uploads that are not ruled out, by the
+  same rule (``tool_effects.sends_sample_bytes``, ``sends_from``); a tool that
+  ran the sample's code is told with the isolation row of its source.
 
 Never a tool's name. Every host is classified by the one rule in
 ``core.host_locality``.
@@ -51,6 +52,10 @@ In particular:
   tools declares a lookup or that it sends the sample out: every call through
   it cannot be placed. A lookup or an upload through any local server cannot
   be placed either;
+* a call to a tool the platform reads as sending the sample out, where no
+  declaration says it does, is not known to have sent anything and is not
+  shown to have stayed: it is no upload, and is said as one that cannot be
+  ruled out;
 * a call to a tool that declares nothing at all cannot be shown to stay on
   the machine; one that declares no kind but declares that it reaches no
   network (``ToolEffects.network`` false) is placed by its server;
@@ -103,9 +108,10 @@ from malspark.memory.long_term_memory import (
 # version 4 the configured model endpoints' labels (``endpoint_labels``),
 # version 5 the calls answered without a run beside the calls made (each
 # tool row's ``served``) and the calls that stayed on this machine
-# (``stayed``); a record of an earlier version has none of the later parts and
-# renders as before.
-DISCLOSURE_VERSION = 5
+# (``stayed``), version 6 the calls of tools the platform only read as sending the
+# sample out (``possible_uploads``), which the upload rows held before; a record of an
+# earlier version has none of the later parts and renders as before.
+DISCLOSURE_VERSION = 6
 
 # The transports a tool server is reached over at an address.
 HTTP_TRANSPORTS = frozenset({"http", "streamable-http", "sse"})
@@ -502,6 +508,8 @@ def _declares_a_kind(entry: Any) -> bool:
 class _ToolRows:
     lookups: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     uploads: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
+    # The calls of tools read as sending the sample out where no declaration says so.
+    possible_uploads: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     servers: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     undeclared: dict[tuple[Any, ...], dict[str, Any]] = field(default_factory=dict)
     local_servers: dict[str, None] = field(default_factory=dict)
@@ -521,8 +529,18 @@ def _stayed(out: _ToolRows, source: str, state: str) -> None:
     tally[state] += 1
 
 
-def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows:
+def _tool_rows(
+    snapshot: Mapping[str, Any], entries: Iterable[Any], own_paths: Iterable[str] = ()
+) -> _ToolRows:
     """The ledger's calls, each once: lookups, uploads by a tool, servers, undeclared tools.
+
+    A call of a tool that sends the sample's bytes out is an upload where a
+    declaration says so (``tool_effects.sends_from``). Where the platform only
+    read the tool so, or the entry does not record where that came from, it is
+    a possible upload: its row keeps which of the two (``said_by``), whether
+    the tool's kind is one that hands a service something to analyse
+    (``submits``), and how many of its calls were given one of ``own_paths``,
+    the job's paths to the sample itself (``given``).
 
     Each row counts the calls whose tool ran (``calls``) and, beside them, the
     ones answered without a run that would have been counted there
@@ -533,11 +551,13 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
     made holds, and a step never run, which sent nothing (``not_run``). Each
     entry is counted once.
     """
+    from malspark.analysis.isolation import _names_a_sample_path, _normal_paths
     from malspark.analysis.tool_effects import (
         DECLARED,
+        FROM_DECLARED,
         entry_effects,
         is_platform_internal,
-        sends_sample_bytes,
+        sends_from,
     )
     from malspark.core.builtin_declarations import OUTWARD_KINDS
     from malspark.core.declared_reading import (
@@ -546,12 +566,14 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
         served_statement,
         server_hints,
     )
+    from malspark.core.derived_declarations import SUBMISSION
     from malspark.core.reputation import INDICATOR_ARGUMENTS, asks_about_an_indicator
     from malspark.core.tool_declarations import NETWORK_OPERATOR_SANDBOX
     from malspark.schemas.evidence import MADE, NOT_RUN, SERVED, call_state
 
     in_process = _in_process_sources()
     gateways = gateway_blocks(snapshot)
+    samples = _normal_paths(own_paths)
     routes: dict[str, _Route] = {}
     out = _ToolRows()
     # The entries answered without a run, each with the row its call would
@@ -588,10 +610,11 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
         # What only the tool's own server said of it is its statement, never
         # a declaration: it moves no call to another row.
         said = bool(served_statement(entry))
+        said_by = sends_from(entry)
+        sends = bool(said_by)
         entry = declared_only(entry)
         facts = kind_free_facts(entry)
         lookup = asks_about_an_indicator(facts)
-        sends = sends_sample_bytes(facts)
         effects = entry_effects(entry)
         # Only a declaration places a call by its network: a server's own hint
         # adds to what is said of a call, never moves it to another row.
@@ -624,6 +647,9 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
             {"where": place.where, "host": place.host, "why": place.why},
         )
         key = (source, route.transport, place.key)
+        possible = sends and said_by != FROM_DECLARED
+        if possible:
+            key = (*key, said_by, kind == SUBMISSION)
         undeclared = (
             local
             and not _declares_a_kind(entry)
@@ -631,7 +657,9 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
         )
         if not made:
             if sends:
-                part: dict[tuple[Any, ...], dict[str, Any]] | None = out.uploads
+                part: dict[tuple[Any, ...], dict[str, Any]] | None = (
+                    out.possible_uploads if possible else out.uploads
+                )
             elif lookup:
                 part = out.lookups
             elif local and (route.gateway or outward or reaches):
@@ -644,7 +672,21 @@ def _tool_rows(snapshot: Mapping[str, Any], entries: Iterable[Any]) -> _ToolRows
                 part = out.servers
             served.append((part, key, source))
             continue
-        if sends:
+        if possible:
+            row = out.possible_uploads.setdefault(
+                key,
+                {
+                    **_tool_row(source, route, place),
+                    "failed": 0,
+                    "given": 0,
+                    "said_by": said_by,
+                    "submits": kind == SUBMISSION,
+                },
+            )
+            row["calls"] += 1
+            row["failed"] += 0 if _field(entry, "ok") is not False else 1
+            row["given"] += 1 if _names_a_sample_path(entry, samples) else 0
+        elif sends:
             row = out.uploads.setdefault(
                 key, {"by": BY_TOOL, **_tool_row(source, route, place), "failed": 0}
             )
@@ -1020,6 +1062,7 @@ def disclosure_record(
     opened: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     worker: Mapping[str, Any] | None = None,
     sample_paths: Iterable[str] = (),
+    own_paths: Iterable[str] | None = None,
     endpoints: Iterable[str] | None = None,
     addressed: Iterable[str] | None = None,
     memory: Mapping[str, Any] | None = None,
@@ -1040,7 +1083,9 @@ def disclosure_record(
     in the worker that write no entry (``analysis.isolation.noted``), and
     ``worker`` the worker's own facts (``analysis.isolation.worker_facts``,
     read here where ``None``); ``sample_paths`` the job's paths to the sample,
-    a call handed one of which read it. ``endpoints`` are the labels of the
+    a call handed one of which read it, and ``own_paths`` those of them that
+    are the sample itself and no file taken from it (every one where
+    ``None``). ``endpoints`` are the labels of the
     model endpoints the job's settings configure and ``addressed`` the hosts
     they address, read off the job's own settings (:func:`run_disclosure`);
     each is read off ``snapshot`` where ``None``, whose secret scrub may have
@@ -1050,7 +1095,8 @@ def disclosure_record(
     snapshot.
     """
     entries = list(entries)
-    tools = _tool_rows(snapshot, entries)
+    sample_paths = list(sample_paths)
+    tools = _tool_rows(snapshot, entries, sample_paths if own_paths is None else own_paths)
     record: dict[str, Any] = {
         "v": DISCLOSURE_VERSION,
         "nothing_left": False,
@@ -1060,6 +1106,7 @@ def disclosure_record(
         "uploads": _ordered(
             [*_sandbox_uploads(uploads), *_staging_uploads(stagings), *tools.uploads.values()]
         ),
+        "possible_uploads": _ordered(tools.possible_uploads.values()),
         "servers": _ordered(tools.servers.values()),
         "undeclared": _ordered(tools.undeclared.values()),
         "local_servers": sorted(tools.local_servers),
@@ -1137,6 +1184,8 @@ def _nothing_left(record: Mapping[str, Any]) -> bool:
     if record.get("partial_reason") or record.get("tracing") or record.get("unreadable_entries"):
         return False
     if record.get("enrichment") or record.get("undeclared") or record.get("lookups"):
+        return False
+    if record.get("possible_uploads"):
         return False
     if any(_model_blocks(row) for row in record.get("models") or []):
         return False
@@ -1463,11 +1512,9 @@ def stage_agents(stages: Any) -> list[str]:
     return list(names)
 
 
-def job_sample_paths(container: Any) -> list[str]:
-    """Every path the job's sample was given under: the worker's copy, the path each
-    server that declares a mount sees it at, and each static provider's mirror; and
-    every path a file of the job's artefact store was handed to a server at
-    (``artefact_paths``), since a file carved out of the sample is as hostile as it."""
+def sample_own_paths(container: Any) -> list[str]:
+    """Every path the job's sample itself was given under: the worker's copy, the path each
+    server that declares a mount sees it at, and each static provider's mirror."""
     paths: list[str] = []
     held = getattr(container, "sample_path", None)
     if isinstance(held, str):
@@ -1476,6 +1523,14 @@ def job_sample_paths(container: Any) -> list[str]:
         mapping = getattr(container, name, None)
         if isinstance(mapping, Mapping):
             paths.extend(str(value) for value in mapping.values() if isinstance(value, str))
+    return paths
+
+
+def job_sample_paths(container: Any) -> list[str]:
+    """Every path of :func:`sample_own_paths`, and every path a file of the job's artefact
+    store was handed to a server at (``artefact_paths``), since a file carved out of the
+    sample is as hostile as it."""
+    paths = sample_own_paths(container)
     handed = getattr(container, "artefact_paths", None)
     if isinstance(handed, list):
         paths.extend(str(value) for value in handed if isinstance(value, str))
@@ -1564,6 +1619,7 @@ def run_disclosure(
             partial_reason=partial_reason,
             opened=noted(str(job_key())) if callable(job_key) else {},
             sample_paths=job_sample_paths(container),
+            own_paths=sample_own_paths(container),
             endpoints=configured_endpoint_labels(settings),
             addressed=settings_hosts(settings),
             memory=memory_facts(container),
@@ -1768,6 +1824,16 @@ def _lookup_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: b
     return f"Lookups: {server} ({_how(row)}){_at(row, code)} {asked}: {kinds}{_untold(row)}."
 
 
+def _arrival_untold(failed: int) -> str:
+    """That ``failed`` of a row's attempts may not have arrived, behind its count."""
+    if not failed:
+        return ""
+    return (
+        f"; {failed} of the attempts failed or did not finish, so whether "
+        f"{'it' if failed == 1 else 'they'} arrived cannot be told"
+    )
+
+
 def _upload_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: bool = False) -> str:
     """An upload row's sentence; ``short``, what was sent, how many times and to whom, a
     submission's launch arguments and a detonation's askers being the block's alone (T-719)."""
@@ -1775,12 +1841,7 @@ def _upload_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: b
     failed = int(row.get("failed") or 0)
     times = _times(calls)
     at = _at(row, code)
-    failure = (
-        f"; {failed} of the attempts failed or did not finish, so whether "
-        f"{'it' if failed == 1 else 'they'} arrived cannot be told"
-        if failed
-        else ""
-    )
+    failure = _arrival_untold(failed)
     untold = "" if _placed(row) else _untold(row, "it")
     by = row.get("by")
     if short:
@@ -1826,6 +1887,73 @@ def _short_upload(
         return _short("Sample upload", sent, done, row, calls, failure)
     done = "" if by == BY_STAGING else f" was handed the sample {times}"
     return _short("Sample upload", receiver, done, row, calls, failure)
+
+
+# Why an upload that is not ruled out is open, as the block says it: what no declaration
+# says of a server run here and of one outside, and a row whose origin is not recorded.
+_OPEN_UPLOAD = "so an upload cannot be ruled out"
+_NO_WORD_ON_SENDING = (
+    "No declaration says whether the tools behind these calls send the sample on, " + _OPEN_UPLOAD
+)
+# What is known of a call to a server outside this machine, one that failed included.
+_ADDRESSED = "was addressed to that host"
+_NO_WORD_ON_WHAT_WENT = (
+    f"What these calls held {_ADDRESSED}, and no declaration says whether the sample's content "
+    f"was in it, {_OPEN_UPLOAD}"
+)
+_NO_WORD_ON_SUBMITTING = (
+    "The tools behind these calls are read as submitting what they are given and no declaration "
+    "confirms it, " + _OPEN_UPLOAD
+)
+_ORIGIN_UNRECORDED = (
+    "The record marks the tools behind these calls as sending the sample out and does not say "
+    "whether a declaration did, " + _OPEN_UPLOAD
+)
+
+
+def _possible_upload_line(
+    row: Mapping[str, Any], code: Callable[[str], str], *, short: bool = False
+) -> str:
+    """A row of calls whose tools the platform read as sending the sample out and no
+    declaration says do: how often they were called and given the sample's path, what is known
+    of where that went, as an upload row says it, and that an upload is not ruled out; never
+    that one happened, nor that none did."""
+    from malspark.analysis.tool_effects import FROM_READ
+
+    calls, given = int(row.get("calls") or 0), int(row.get("given") or 0)
+    failed = int(row.get("failed") or 0)
+    if given and given == calls:
+        done = f"was given the sample's path {_times(calls)}"
+    else:
+        done = f"was called {_times(calls)}"
+        if given:
+            done += f", {_times(given)} with the sample's path"
+    failure = _arrival_untold(failed)
+    server = _server(str(row.get("source") or ""), code)
+    lead = "Sample upload not ruled out"
+    read, submits = row.get("said_by") == FROM_READ, bool(row.get("submits"))
+    outside = row.get("where") == REMOTE
+    if short:
+        tail = f"; what it was given {_ADDRESSED}" if outside else ""
+        if not read:
+            tail += (
+                "; it is marked as sending the sample out, and the record does not say whether a "
+                "declaration says so"
+            )
+        elif submits:
+            tail += "; it is read as submitting what it is given, and no declaration confirms it"
+        elif outside:
+            tail += ", and no declaration says whether the sample's content was in it"
+        else:
+            tail += "; no declaration says whether it sends the sample on"
+        return _short(lead, _receiver(row, server, code), f" {done}", row, calls, failure + tail)
+    untold = "" if _placed(row) else _untold(row, "the calls' content")
+    said = f"{lead}: {server} ({_how(row)}){_at(row, code)} {done}{_again(row)}{failure}{untold}."
+    if read and not submits:
+        return f"{said} {_NO_WORD_ON_WHAT_WENT if outside else _NO_WORD_ON_SENDING}."
+    if outside:
+        said += f" What these calls held {_ADDRESSED}."
+    return f"{said} {_NO_WORD_ON_SUBMITTING if read else _ORIGIN_UNRECORDED}."
 
 
 def _detonation_of(row: Mapping[str, Any]) -> str:
@@ -2377,6 +2505,7 @@ _LEFT_PARTS: tuple[tuple[str, Callable[..., str]], ...] = (
     ("models", _model_line),
     ("lookups", _lookup_line),
     ("uploads", _upload_line),
+    ("possible_uploads", _possible_upload_line),
     ("servers", _server_line),
     ("stores", _store_line),
     ("undeclared", _server_line),
@@ -2467,6 +2596,7 @@ def disclosure_lines(record: Any, code: Callable[[str], str] = _code) -> list[st
         ("models", _model_line),
         ("lookups", _lookup_line),
         ("uploads", _upload_line),
+        ("possible_uploads", _possible_upload_line),
         ("servers", _server_line),
         ("stores", lambda row, code: _store_line(row, code, partial=partial)),
     )

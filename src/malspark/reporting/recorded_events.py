@@ -168,17 +168,24 @@ def _call_words(text: str, at: int) -> tuple[list[str], int]:
     return words, at
 
 
+def _options(words: list[str]) -> list[str]:
+    """The task tool's words folded, an option written one way."""
+    return [word.replace("/", "-", 1).lower() for word in words]
+
+
+def _behind(words: list[str], option: str) -> str:
+    """The word the task tool's words give behind ``option`` (``-tn``), or ``""``."""
+    for word, folded, behind in zip(words, _options(words), [*words[1:], ""], strict=False):
+        if folded in (option, f"{option}:"):
+            return behind
+        if folded.startswith(f"{option}:"):
+            return word[len(option) + 1 :]
+    return ""
+
+
 def _named_by_the_tool(words: list[str]) -> str:
     """The name the task tool's words give the task they create, or ``""``."""
-    said = [word.replace("/", "-", 1).lower() for word in words]
-    if "-create" not in said:
-        return ""
-    for word, folded, behind in zip(words, said, [*words[1:], ""], strict=True):
-        if folded in ("-tn", "-tn:"):
-            return behind
-        if folded.startswith("-tn:"):
-            return word[4:]
-    return ""
+    return _behind(words, "-tn") if "-create" in _options(words) else ""
 
 
 def _named_by_the_cmdlet(words: list[str]) -> str:
@@ -215,6 +222,245 @@ def _tasks_made(command: str) -> list[str]:
         made.extend(_NAME_IN_XML_RE.findall(command))
     names = (re.sub(r"\\{2,}", r"\\", _folded(one)).strip("\\ ") for one in made)
     return [name for name in names if name]
+
+
+# The task tool and the shells that run a command line they are handed, by the program's own
+# name, and what the task tool can be asked to do.
+_TASK_TOOL = frozenset({"schtasks", "schtasks.exe"})
+_COMMAND_SHELL = frozenset({"cmd", "cmd.exe", "%comspec%"})
+_POWERSHELL = frozenset({"powershell", "powershell.exe", "pwsh", "pwsh.exe"})
+# The words of the command shell that run the command written behind them.
+_HANDS_ON = frozenset({"start", "call", "if"})
+_TASK_VERBS = frozenset({"-create", "-change", "-query", "-delete", "-run", "-end", "-showsid"})
+# What may stand before a command's program: a bracket, the mark that calls or silences it,
+# and a quote of a line that was itself handed over in quotes.
+_BEFORE_A_COMMAND_RE = re.compile(r'[\s@({&|;]*(?:\\")?')
+# A quoted text whole; and the next word of a command, as written: PowerShell's ends at a
+# semicolon too.
+_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\'\n]*\'', re.DOTALL)
+_WORDS = r"""[^\S\n]*((?:"(?:[^"\\]|\\.)*(?:"|\\?$)|'[^'\n]*'|\\"|[^\s"&|%s])+)?"""
+_LINE_WORD_RE = re.compile(_WORDS % "", re.DOTALL)
+_SCRIPT_WORD_RE = re.compile(_WORDS % ";", re.DOTALL)
+# The options of ``start`` that take the word behind them.
+_START_TAKES_A_WORD = frozenset({"/d", "/node", "/affinity"})
+
+
+class _CommandLine:
+    """A command line read once from its start: each command's program and words, where the
+    program is a shell the command it is handed."""
+
+    def __init__(self, text: str) -> None:
+        self.text, self.at, self.end = text, 0, len(text)
+        self.words = _LINE_WORD_RE
+        # Where to go on once the line a shell was handed in quotes is read.
+        self.behind: list[tuple[int, int]] = []
+
+    def _next(self) -> tuple[str, int]:
+        """The next word of this command as written, and where it starts; ``""`` at its end."""
+        found = self.words.match(self.text, self.at, self.end)
+        if found is None or found[1] is None:
+            return "", self.at
+        self.at = found.end()
+        return found[1], found.start(1)
+
+    def _rest(self) -> list[str]:
+        """The words left of this command, quotes taken off."""
+        words: list[str] = []
+        while word := self._next()[0]:
+            words.append(re.sub(r'\\?"', "", word).strip("'"))
+        return words
+
+    def _handed(self, program: str) -> int | None:
+        """Where the command a shell runs begins; ``None`` where it is handed none."""
+        if program == "call":
+            return self.at
+        word, start = self._next()
+        if program == "if":
+            while word.lower() in ("/i", "not"):
+                word, start = self._next()
+            if word.lower() in ("exist", "defined", "errorlevel"):
+                self._next()  # What the condition asks of.
+            elif "==" not in word.strip("="):
+                return None
+            return self.at
+        if program == "start":
+            titled = False
+            while word.startswith("/") or (word.startswith('"') and not titled):
+                if word.startswith('"'):
+                    titled = True
+                elif word.lower() in _START_TAKES_A_WORD:
+                    self._next()
+                word, start = self._next()
+            return start if word else None
+        if program in _COMMAND_SHELL:
+            while word.startswith("/"):
+                if word[1:2].lower() in ("c", "k"):
+                    return start + 2
+                word, start = self._next()
+            return None
+        self.words = _SCRIPT_WORD_RE
+        while word.startswith(("-", "/")):
+            name = word[1:].lower()
+            if name and "command".startswith(name):
+                return self.at
+            if name in ("f", "e", "ec") or name.startswith(("fi", "en")):
+                return None
+            word, start = self._next()
+            if not name.startswith("no") and name not in ("sta", "mta"):
+                # The option's own word, unless it was left out.
+                if not word.startswith(("-", "/")):
+                    word, start = self._next()
+        return start if word else None
+
+    def _open(self, at: int) -> None:
+        """Go on inside a handed line, and after its quotes where they close around it."""
+        while self.text[at : at + 1].isspace():
+            at += 1
+        self.at = at
+        found = _QUOTED_RE.match(self.text, at, self.end)
+        if found is None:
+            self.at += self.text[at : at + 1] == '"'
+            return
+        held = found[0][1:-1]
+        if held and not re.search(r"\s", held):
+            return  # The program alone, quoted.
+        self.at += 1
+        after = self.text[found.end() : found.end() + 1]
+        if held and (not after or after.isspace() or after in "&|;)}"):
+            self.behind.append((found.end(), self.end))
+            self.end = found.end() - 1
+
+    def commands(self) -> Iterator[tuple[str, list[str]]]:
+        """Each command run: its program's own name, folded, and its words."""
+        while True:
+            if self.at >= self.end:
+                if not self.behind:
+                    return
+                self.at, self.end = self.behind.pop()
+                self._rest()
+                continue
+            before = _BEFORE_A_COMMAND_RE.match(self.text, self.at, self.end)
+            self.at = before.end() if before is not None else self.at
+            word, _ = self._next()
+            if not word:
+                self.at += 1  # A mark no word begins with.
+                continue
+            program = re.split(r"[\\/]", re.sub(r'\\?"', "", word).strip("'"))[-1].lower()
+            if program in _HANDS_ON or program in _COMMAND_SHELL or program in _POWERSHELL:
+                handed = self._handed(program)
+                if handed is not None:
+                    self._open(handed)
+                    continue
+            yield program, self._rest()
+
+
+def arranges_a_task(command: Any) -> bool | None:
+    """Whether a command line creates a named scheduled task, or gives one what to run.
+
+    Read as arguments: the task tool is a command's program, on its own or in the line a shell
+    is handed (``cmd /c``, ``powershell -c``, ``start``, ``if exist``). ``False`` where each
+    place the line names the tool is a command that asks for, runs, ends, deletes or switches
+    off a task; ``None`` where one is not read so, or changes a task in another way (switches
+    it on), which arranges nothing the record shows and is not shown to arrange nothing.
+    Linear in the line.
+    """
+    line = _with_decoded(str(command or ""))
+    unread = line.lower().count("schtasks")
+    for program, words in _CommandLine(line).commands():
+        if program not in _TASK_TOOL:
+            continue
+        said = _options(words)
+        verb = next((word for word in said if word in _TASK_VERBS), "")
+        if "-?" not in said and _behind(words, "-tn"):
+            if verb == "-create" or (verb == "-change" and _behind(words, "-tr")):
+                return True
+        if verb == "-change" and ("-disable" not in said or "-enable" in said):
+            continue
+        if not words or "-?" in said or verb not in ("", "-create"):
+            unread -= 1
+    return None if unread else False
+
+
+# What a command line says where it may create, register or switch on a service or a task: a
+# cmdlet or method that does, a tool that does nothing else, the time tool with a time, and the
+# places a system keeps them in as files.
+_ARRANGES_RE = re.compile(
+    r"(?<![\w-])(?:new-service|(?:new|register|set|enable)-scheduled(?:task|job)"
+    r"|registertask(?:definition)?|crontab|update-rc\.d|rc-update|chkconfig"
+    r"|installutil(?:\.exe)?\s+\S+|at(?:\.exe)?\s+(?:\\\\\S+\s+|-f\s+\S+\s+)?(?:\d{1,2}:\d\d|\d{4}|now|noon|midnight|teatime))"
+    r"(?![\w-])"
+    r"|/etc/(?:cron|init\.d|systemd)|/launch(?:agents|daemons)/"
+)
+# A key whose values the system starts, in a command line without its quotes, and the word that
+# stands for it below. What only reads it or takes a value out arranges nothing.
+_RUN_KEY_RE = re.compile(
+    r"\\currentversion\\+(?:run|runonce|runonceex|runservices|runservicesonce)(?![\w-])"
+)
+_RUN_KEY = "\\run"
+_READS_A_KEY = (
+    "query delete export save compare get-itemproperty get-itempropertyvalue get-item"
+    " get-childitem test-path remove-itemproperty remove-item clear-itemproperty gp gpv gi gci rp"
+    " regread regdelete getvalue deletevalue"
+)
+_WRITES_A_KEY = (
+    "add copy import restore set-itemproperty new-itemproperty set-item new-item copy-item"
+    " copy-itemproperty sp regwrite setvalue createsubkey"
+)
+_A_START = "auto automatic automaticdelayedstart boot system binpath binarypathname"
+_CONTROL_SET = "currentcontrolset controlset001 controlset002 controlset003"
+# The programs that do so only with a word of theirs, the task tool's own options where a line
+# leaves its program out, and the registry's place of a service: each set of the first part holds
+# one word of the line. Not so where the line has a word of the second part, which only asks or
+# switches off, and none of the third.
+_ARRANGES_WITH = tuple(
+    (
+        tuple(frozenset(words.split()) for words in needs),
+        frozenset(off.split()),
+        frozenset(on.split()),
+    )
+    for needs, off, on in (
+        (("sc sc.exe", "create"), "", ""),
+        (("sc sc.exe", "config"), "disabled", _A_START),
+        (("set", "service"), "disabled status", _A_START),
+        (("create", "tn"), "", ""),
+        (("wmic wmic.exe", "service job", "create"), "", ""),
+        (("win32_service win32_scheduledjob", "create"), "", ""),
+        (("wmic wmic.exe win32_service", "change changestartmode"), "disabled", _A_START),
+        (("services", _CONTROL_SET, "imagepath servicedll"), "query get", "add set new"),
+        (("services", _CONTROL_SET, "start"), "query get 4 0x4 00000004", "0 1 2 0x0 0x1 0x2"),
+        ((_RUN_KEY,), _READS_A_KEY, _WRITES_A_KEY),
+        (("systemctl", "enable reenable link preset unmask"), "", ""),
+        (("launchctl", "load bootstrap submit enable"), "", ""),
+    )
+)
+# What a shell takes off a word before it runs it.
+_TAKEN_OFF = str.maketrans("", "", "\"'^`")
+
+
+def may_arrange(command: Any) -> bool:
+    """Whether a command line may arrange a service, a task or a value of a Run key to run, by
+    any program of the system; no claim that it does.
+
+    Read more widely than :func:`arranges_a_task`: a line that names such a program with the
+    words that do so, wherever they stand in it, one that names a Run key and is not read as
+    only reading it or taking a value out, and one that names the task tool and is not read as
+    arranging nothing. Linear in the line, whose commands are parted only where that tool's
+    name stands.
+    """
+    written = _with_decoded(str(command or "")).lower()
+    line = written.translate(_TAKEN_OFF)
+    named = line.count("schtasks")
+    if named and (named > written.count("schtasks") or arranges_a_task(command) is not False):
+        return True
+    if _ARRANGES_RE.search(line):
+        return True
+    words = set(re.findall(r"[\w.]+", line))
+    if _RUN_KEY_RE.search(line):
+        words |= {_RUN_KEY, *re.findall(r"\w+-\w+", line)}
+    return any(
+        all(words & one for one in needs) and (not words & off or bool(words & on))
+        for needs, off, on in _ARRANGES_WITH
+    )
 
 
 def _registry_path(text: str) -> str:

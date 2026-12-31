@@ -20384,6 +20384,9 @@
     "services": [
       "FontCache"
     ],
+    "started_services": [
+      "FontCache"
+    ],
     "tasks": [
       "\"schtasks.exe\" /create /f /tn \"DHCP Service\" /xml \"C:\\Users\\Admin\\AppData\\Local\\Temp\\tmp33CF.tmp\"",
       "\"schtasks.exe\" /create /f /tn \"DHCP Service Task\" /xml \"C:\\Users\\Admin\\AppData\\Local\\Temp\\tmp38E1.tmp\"",

@@ -280,7 +280,11 @@ export function BehavioursBlock({
               Persistence mechanisms{keptPersistence.length > 0 ? ` (${keptPersistence.length})` : ""}
             </h3>
             {keptPersistence.length === 0 && persistenceSections.length === 0 ? (
-              <p className="text-xs text-text-muted">Not found</p>
+              <p className="text-xs text-text-muted">
+                {dyn?.persistence_open
+                  ? "No persistence mechanism recorded; the record leaves open whether one was arranged."
+                  : "Not found"}
+              </p>
             ) : (
               <PersistenceList items={keptPersistence} sections={persistenceSections} />
             )}

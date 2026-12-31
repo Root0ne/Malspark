@@ -65,9 +65,11 @@ from, cannot tell a declaration from a reading: every effect of it is taken.
 **One source of truth with the disclosure.** Where the sample's bytes were
 read is the isolation part (``analysis.isolation``): a tool that ran the
 sample's code natively or under emulation is told with the isolation row of
-its source. Where they were sent is the disclosure's upload rows, which read
-the same rule as this part (:func:`sends_sample_bytes`), so a tool said here
-to send the sample's bytes is always a tool upload there. A tool that reaches
+its source. Where they were sent is the disclosure's, which reads the same
+rule as this part (:func:`sends_sample_bytes`): a tool said here to send the
+sample's bytes is a tool upload there where a declaration says it sends them,
+and stands among the uploads that are not ruled out where the platform only
+read it so (:func:`sends_from`, kept on the row). A tool that reaches
 the sandbox service its server fronts (``network: operator_sandbox``) is told
 where the disclosure placed that call (``places``): the operator's own, not a
 third party, only where it is placed on this machine; outside it, at the host
@@ -253,7 +255,8 @@ def sends_sample_bytes(facts: Any) -> bool:
     """Whether a declaration says the tool sends the sample's bytes out of the deployment.
 
     ``discloses_sample``, or ``effects.third_party`` of ``bytes``: either one
-    says it. The one rule the disclosure's upload rows and this part read.
+    says it. The one rule the disclosure's upload rows and this part read; who
+    said it is :func:`sends_from`.
     """
     if facts is None:
         return False
@@ -261,6 +264,32 @@ def sends_sample_bytes(facts: Any) -> bool:
         return True
     effects = getattr(facts, "effects", None)
     return effects is not None and getattr(effects, "third_party", "") == THIRD_PARTY_BYTES
+
+
+def sends_from(entry: Any) -> str:
+    """Where it comes from that the entry's tool sends the sample's bytes out; ``""`` where
+    no declaration in force says it does (:func:`sends_sample_bytes`).
+
+    :data:`FROM_DECLARED` where a declaration states ``discloses_sample`` or sent
+    ``bytes``: the operator's, the platform's own or a trusted server's.
+    :data:`FROM_READ` where only the platform's reading of the tool does, and
+    :data:`FROM_UNRECORDED` for an entry that does not record which it was.
+    """
+    from malspark.core.declared_reading import declared_only, kind_free_facts, platform_read
+
+    facts = kind_free_facts(declared_only(entry))
+    if not sends_sample_bytes(facts):
+        return ""
+    read = platform_read(entry)
+    if read is None:
+        return FROM_UNRECORDED
+    effects = facts.effects
+    stated = (facts.discloses_sample is True and "discloses_sample" not in read) or (
+        effects is not None
+        and effects.third_party == THIRD_PARTY_BYTES
+        and "effects.third_party" not in read
+    )
+    return FROM_DECLARED if stated else FROM_READ
 
 
 def entry_effects(entry: Any) -> Effects:
@@ -472,6 +501,10 @@ def effects_part(
                 for name, value in served_statement(entry).items()
                 if name != "effects.network"
             }
+            if effects.third_party == THIRD_PARTY_BYTES:
+                # Which rows of the disclosure its calls stand in: the uploads, or
+                # those not ruled out. Said by the lines only.
+                row["sends_from"] = sends_from(entry)
             if stated:
                 # What its own server said of it that no declaration says:
                 # said as such, never counted as declared.
@@ -788,6 +821,20 @@ def _split(
     return [row for row in rows if declared(row)], [row for row in rows if not declared(row)]
 
 
+# Where the disclosure lists the calls of a tool taken to send the sample's file out: with
+# the uploads, where a declaration says so, else with those that are not ruled out.
+_IN_UPLOAD_ROWS = (
+    "the upload rows of the disclosure above say what is known of where each call sent it"
+)
+_NOT_RULED_OUT = "the disclosure above lists these calls as an upload that is not ruled out"
+
+
+def _an_upload_row(row: Mapping[str, Any]) -> bool:
+    """Whether the disclosure lists the row's calls with the uploads; a row stored before
+    ``sends_from`` was kept is one it listed there."""
+    return bool(row.get("sends_from", FROM_DECLARED) == FROM_DECLARED)
+
+
 def effects_lines(
     part: Any, code: Callable[[str], str] = _code, *, stores: Any = None
 ) -> list[str]:
@@ -918,13 +965,15 @@ def effects_lines(
             f"{_named(stated, code, _with_when(place))}; where each call sent them is in the "
             "upload rows of the disclosure above."
         )
-    taken = [row for row in handed if third_party_from(row) != FROM_DECLARED]
-    if taken:
-        lines.append(
-            f"Taken as handing the sample's file to the sandbox service its server fronts: "
-            f"{_named(taken, code, _with_when(place))}; the upload rows of the disclosure "
-            "above say what is known of where each call sent it."
-        )
+    taken, open_ones = _split(
+        [row for row in handed if third_party_from(row) != FROM_DECLARED], _an_upload_row
+    )
+    for held, where in ((taken, _IN_UPLOAD_ROWS), (open_ones, _NOT_RULED_OUT)):
+        if held:
+            lines.append(
+                f"Taken as handing the sample's file to the sandbox service its server fronts: "
+                f"{_named(held, code, _with_when(place))}; {where}."
+            )
     stated = [row for row in out if third_party_from(row) == FROM_DECLARED]
     if stated:
         lines.append(
@@ -932,13 +981,15 @@ def effects_lines(
             f"{_named(stated, code, _with_when())}; where each call sent them is in the upload "
             "rows of the disclosure above."
         )
-    taken = [row for row in out if third_party_from(row) != FROM_DECLARED]
-    if taken:
-        lines.append(
-            f"Taken as sending the sample's file out of the deployment: "
-            f"{_named(taken, code, _with_when())}; the upload rows of the disclosure above say "
-            "what is known of where each call sent it."
-        )
+    taken, open_ones = _split(
+        [row for row in out if third_party_from(row) != FROM_DECLARED], _an_upload_row
+    )
+    for held, where in ((taken, _IN_UPLOAD_ROWS), (open_ones, _NOT_RULED_OUT)):
+        if held:
+            lines.append(
+                f"Taken as sending the sample's file out of the deployment: "
+                f"{_named(held, code, _with_when())}; {where}."
+            )
     stated, taken = _split([row for row in every if _closed(row)], _declared_closed)
     for held, lead in (
         (stated, "Declared to do none of these"),

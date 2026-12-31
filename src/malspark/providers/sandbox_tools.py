@@ -2187,8 +2187,14 @@ _WIN32_ALREADY_EXISTS = 183
 _EXISTED_WORDS = ("OBJECT_NAME_EXISTS", "ALREADY_EXISTS")
 _LAST_ERROR_KEYS = ("last_error", "lasterror", "LastError")
 _MUTEX_ARGS = ("MutexName", "lpName", "ObjectAttributes", "Name")
-_SERVICE_APIS = frozenset({"createservicea", "createservicew", "startservicea", "startservicew"})
+_SERVICE_CREATE_APIS = frozenset({"createservicea", "createservicew"})
+_SERVICE_START_APIS = frozenset({"startservicea", "startservicew"})
+_SERVICE_APIS = _SERVICE_CREATE_APIS | _SERVICE_START_APIS
 _SERVICE_ARGS = ("ServiceName", "lpServiceName", "DisplayName", "BinaryPathName")
+# How a report writes that a call did what it was made for, and that it did not: a yes or no, a
+# one or a zero, a word. Any other status says neither.
+_CALL_WORKED = frozenset({"true", "1", "success", "successful", "succeeded", "ok"})
+_CALL_FAILED = frozenset({"false", "0", "fail", "failure", "failed", "error"})
 
 
 def _calls(report: dict[str, Any]) -> list[dict[str, Any]]:
@@ -2219,6 +2225,12 @@ def _argument(call: dict[str, Any], names: tuple[str, ...]) -> str:
     """
     value = pick_argument(call.get("arguments"), names, accept=_text)
     return value.strip() if isinstance(value, str) else ""
+
+
+def _call_worked(call: dict[str, Any]) -> bool | None:
+    """Whether the report says the call did what it was made for; ``None`` where it does not say."""
+    status = str(call.get("status")).strip().lower()
+    return True if status in _CALL_WORKED else False if status in _CALL_FAILED else None
 
 
 def _summary_list(report: dict[str, Any], name: str) -> list[str]:
@@ -2780,6 +2792,15 @@ def sandbox_services_and_tasks(
     Three answers in one call because they are one question — what did the
     sample arrange to happen again — and an agent that had to make three calls
     to ask it would routinely make one and miss the other two.
+
+    A machine starts its own services in every run, so the services of a page
+    the report says were created are named again under ``created_services`` and
+    those it lists as started, or a call was made to start, under
+    ``started_services``, each where there is any: only the first is something
+    arranged (``ledger_projection``). A call to create one that the report
+    says failed created none, whatever else lists the service, and one whose
+    outcome it does not say is no word that it was created: such a service
+    stands under ``services`` alone.
     """
     if report is None or _no_sandbox_ran(report):
         return _no_report(report)
@@ -2793,18 +2814,25 @@ def sandbox_services_and_tasks(
     )
     if missing is not None:
         return missing
-    services: list[str] = [
-        *_summary_list(report, "summary.created_services"),
-        *_summary_list(report, "summary.started_services"),
-    ]
+    listed: list[str] = _summary_list(report, "summary.created_services")
+    started: list[str] = _summary_list(report, "summary.started_services")
+    services: list[str] = [*listed, *started]
+    # The services calls were made to create, by what the report says came of them.
+    made: dict[bool | None, set[str]] = {True: set(), False: set(), None: set()}
     commands: list[str] = list(_summary_list(report, "summary.executed_commands"))
     tasks: list[str] = [cmd for cmd in commands if "schtasks" in cmd.lower()]
     for call in _calls(report):
         api = str(call.get("api") or "").lower()
         if api in _SERVICE_APIS:
             name = _argument(call, _SERVICE_ARGS)
-            if name and name not in services:
-                services.append(name)
+            if not name:
+                continue
+            services.append(name)
+            if api in _SERVICE_START_APIS:
+                started.append(name)
+            else:
+                made[_call_worked(call)].add(name)
+    created = made[True] | (set(listed) - made[False])
     deduped_services = list(dict.fromkeys(services))
     out: dict[str, Any] = {"total": len(deduped_services) + len(tasks) + len(commands)}
     # A list whose own parts the report does not hold is named absent, never answered empty.
@@ -2829,6 +2857,10 @@ def sandbox_services_and_tasks(
             out[f"{key}_total"] = len(rows)
             if "next_offset" in meta:
                 out[f"{key}_next_offset"] = meta["next_offset"]
+    for key, held in (("created_services", created), ("started_services", set(started))):
+        said = [name for name in out.get("services") or () if name in held]
+        if said:
+            out[key] = said
     own = ("summary.created_services", "summary.started_services")
     out.update(_calls_not_read(report, *own, normalised_by=normalised_by))
     return out
@@ -3229,6 +3261,10 @@ def sandbox_tools(container: Any, agent: str | None = None) -> list[BaseTool]:
     ) -> dict[str, Any]:
         """List services installed or started, scheduled tasks, and commands run.
 
+        ``created_services`` names the listed services the run created and
+        ``started_services`` those it started or a call was made to start; of
+        one in neither the report does not say that it was created. ``tasks``
+        holds every command that names schtasks, a query or a deletion too.
         ``offset`` and ``limit`` ask for one page (0 = every row); a page that
         stops short names the next offset.
         """

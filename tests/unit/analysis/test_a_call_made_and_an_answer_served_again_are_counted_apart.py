@@ -131,7 +131,7 @@ def _by_source(entry: Any) -> str:
 def _block_counts(record: dict[str, Any]) -> Counter[tuple[str, str]]:
     """``(source, made|served)`` over every row of the block and its stayed line."""
     out: Counter[tuple[str, str]] = Counter()
-    for part in ("lookups", "uploads", "servers", "undeclared"):
+    for part in ("lookups", "uploads", "possible_uploads", "servers", "undeclared"):
         for row in record[part]:
             out[(row["source"], MADE)] += row["calls"]
             out[(row["source"], SERVED)] += row["served"]
@@ -307,7 +307,7 @@ class TestTheRecordsAgree:
 
         assert len(events) == len(entries)
         assert _block_counts(record) == +expected
-        assert record["v"] == DISCLOSURE_VERSION == 5
+        assert record["v"] == DISCLOSURE_VERSION == 6
 
     def test_the_block_states_both_totals(self) -> None:
         entries, _events = _ledger()

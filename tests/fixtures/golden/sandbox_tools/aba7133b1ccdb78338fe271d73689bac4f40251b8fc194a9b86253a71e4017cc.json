@@ -12345,6 +12345,10 @@
       "WSearch",
       "TrustedInstaller"
     ],
+    "started_services": [
+      "WSearch",
+      "TrustedInstaller"
+    ],
     "tasks": [],
     "total": 15
   },

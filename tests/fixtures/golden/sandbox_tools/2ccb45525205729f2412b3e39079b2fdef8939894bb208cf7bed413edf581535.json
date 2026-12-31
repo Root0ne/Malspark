@@ -2600,7 +2600,13 @@
   },
   "sandbox_services_and_tasks": {
     "commands": [],
+    "created_services": [
+      "Windows_upnphostWindows"
+    ],
     "services": [
+      "Windows_upnphostWindows"
+    ],
+    "started_services": [
       "Windows_upnphostWindows"
     ],
     "tasks": [],

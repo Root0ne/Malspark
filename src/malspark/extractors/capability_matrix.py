@@ -46,8 +46,8 @@ from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from malspark.analysis.corroboration import SampleActs, corroboration_row
 from malspark.analysis.corroboration import corroborated as stands_on_two
-from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import RootCount, layers_and_roots, run_roots
 from malspark.analysis.sandbox_sections import cited_item_ids
 from malspark.analysis.stated_absence import absences_of
@@ -270,6 +270,9 @@ def build_capability_matrix(
     searched = [e for e in ledger or () if (eid := _entry_id(e)) and eid in (entry_order or {})]
     earlier = earlier_run_techniques(stix_output)
     similar = similar_case_techniques(stix_output)
+    # What the run recorded of the sample's own processes, read once and only where a
+    # published technique a rule asserted has no analyst claim.
+    acts: SampleActs | None = None
 
     cells: list[CapabilityCell] = []
     mappings: list[TTPMapping] = []
@@ -555,6 +558,15 @@ def build_capability_matrix(
                 not_published,
             )
             continue
+        observed: list[str] = []
+        if ledger and row.get("asserted_by") and not row.get("claimed_by"):
+            acts = acts or SampleActs(ledger)
+            own = info.get("said") or ()
+            denied = {str(one).lower() for _text, _ids, out in own for one in out}
+            apart = {*(row.get("sources") or ()), *absent, *denied}
+            observed = acts.shown(
+                [text for text, _ids, _out in own], [e for e in evidence_ids if e not in apart]
+            )
         mappings.append(
             TTPMapping(
                 technique_id=tid,
@@ -578,6 +590,7 @@ def build_capability_matrix(
                 support=support,
                 unplaced_sources=list(row.get("unplaced_sources") or []),
                 shown_in=list(row.get("shown_in") or []),
+                observed_entries=observed,
                 retry_only_layers=retry_only,
             )
         )

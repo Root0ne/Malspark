@@ -13281,6 +13281,12 @@
       "camsvc",
       "SecurityHealthService"
     ],
+    "started_services": [
+      "WSearch",
+      "TrustedInstaller",
+      "camsvc",
+      "SecurityHealthService"
+    ],
     "tasks": [],
     "total": 8
   },

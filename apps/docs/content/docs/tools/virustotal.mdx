@@ -73,8 +73,10 @@ is read from what the server lists, and the lookup's answer by its shape, as
 for any reputation server (see [A reputation service read from what it
 lists](/docs/configuration/#what-a-server-declares-about-its-tools)). The submit tools take the file's
 bytes or a path and are write tools, so each is read as sending the sample:
-the run's disclosure names the upload, and a tool the server adds later is
-read the same way.
+the run's disclosure names the calls as a sample upload that is not ruled out,
+and a tool the server adds later is read the same way. Declare
+`discloses_sample: true` for it in the server's `tool_facts` to have its calls
+listed as uploads.
 
 The stdio form's `submit_local_file` is read so too, by its path, whatever
 its hints say. Neither is ticked unless you tick it.

@@ -292,6 +292,21 @@
     ],
     "nothing_left": null,
     "partial_reason": null,
+    "possible_uploads": [
+      {
+        "calls": null,
+        "failed": null,
+        "given": null,
+        "host": null,
+        "said_by": null,
+        "served": null,
+        "source": null,
+        "submits": null,
+        "transport": null,
+        "where": null,
+        "why": null
+      }
+    ],
     "servers": [
       {
         "calls": null,

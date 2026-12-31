@@ -30,13 +30,14 @@
   },
   {
    "function": "malspark.analysis.corroboration:rule_match_only",
-   "condition": "for each published technique a deterministic source asserted and no analyst claimed: each asserting source with each of its rule rows that technique names (rule and count of distinct strings, singular or plural), the source alone where it has none; prints beside the ATT&CK table row's status and its capability cell's status, and is passed to the report-writing models' technique lines; nothing for a technique an analyst claimed",
-   "basis": ["run_summary.corroboration asserted_by and claimed_by", "rule_match_strings rule, strings and source", "ttp_mappings"],
+   "condition": "for each published technique a deterministic source asserted and no analyst claimed: each asserting source with each of its rule rows that technique names (rule and count of distinct strings, singular or plural), the source alone where it has none; prints beside the ATT&CK table row's status and its capability cell's status, and is passed to the report-writing models' technique lines; nothing for a technique an analyst claimed, nor for one whose published row names an observed act of the sample's own processes (observed_entries)",
+   "basis": ["run_summary.corroboration asserted_by and claimed_by", "rule_match_strings rule, strings and source", "ttp_mappings technique_id and observed_entries"],
    "test": [
     "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestARuleMatchAloneIsNamedWithHowMuchMatched::test_each_rule_is_named_with_its_count_of_strings",
     "tests/unit/analysis/test_corroboration_names_a_technique_s_sources_and_support_in_words.py::TestARuleMatchAloneIsNamedWithHowMuchMatched::test_an_analyst_claim_leaves_no_note",
     "tests/unit/reporting/test_a_rule_match_alone_is_said_and_grounds_nothing.py::TestTheNote::test_a_rule_alone_is_named_with_how_much_matched",
-    "tests/unit/reporting/test_a_rule_match_alone_is_said_and_grounds_nothing.py::TestEachRowIsReadWithTheLayerThatMatchedIt::test_a_row_of_one_layer_is_never_shown_under_another"
+    "tests/unit/reporting/test_a_rule_match_alone_is_said_and_grounds_nothing.py::TestEachRowIsReadWithTheLayerThatMatchedIt::test_a_row_of_one_layer_is_never_shown_under_another",
+    "tests/unit/reporting/test_a_rule_match_mark_is_left_off_an_observed_technique.py::test_a_row_that_cites_an_observed_act_is_not_marked"
    ],
    "text_digest": "894af5542ae3284184f6535174c179fe98b9e17b74414cf57f3080df4dbd848e"
   },

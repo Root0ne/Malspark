@@ -475,6 +475,9 @@
     "commands": [
       "\"C:\\Users\\guest\\AppData\\Roaming\\second.exe\" --run"
     ],
+    "created_services": [
+      "SyntheticSvc"
+    ],
     "services": [
       "SyntheticSvc"
     ],

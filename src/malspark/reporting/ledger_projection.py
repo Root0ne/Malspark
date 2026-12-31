@@ -86,11 +86,13 @@ from malspark.reporting.models import (
     TrafficMakers,
     UnplacedTraffic,
 )
+from malspark.reporting.recorded_events import arranges_a_task, may_arrange
 from malspark.schemas.evidence import build_entry, format_entry_id, read_text
 from malspark.schemas.sandbox_document import LINEAGE_KEY, joined_url, pid_of, signature_pids
 from malspark.schemas.sandbox_report import (
     ACTED_ON_KEY,
     ACTED_ON_MORE_KEY,
+    COMMAND_LINE_KEY,
     FLOW_PROCESS_KEY,
     LINEAGE_LAUNCHER,
     LINEAGE_LAUNCHER_UNSETTLED,
@@ -1977,6 +1979,7 @@ def dynamic_from_ledger(
     stated = {_part_name(name) for name in dynamic.unavailable}
     missing, dynamic.given = _parts_of_the_detonation(ledger)
     dynamic.unavailable.extend(n for n in missing if n not in stated)
+    dynamic.persistence_open = persistence_left_open(ledger)
 
     # An analyst's table of processes is not the process tree: the tree is
     # what the sandbox recorded, and the analyst's list stays in Appendix A.
@@ -4683,12 +4686,17 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
     """Persistence the sandbox tools recorded, plus the Sigma rules that fired.
 
     Nothing here re-scans a sandbox report for autostart paths: a Run key the
-    registry tool returned, a service or task the sandbox listed, and a Sigma
-    rule that fired on the sandbox events are each evidence in their own
-    right. An analyst's table of persistence is not: the report prints these
-    rows as observed and the IOC table, the corroboration corpus and the
-    detection rules read them, so a model's list stays in Appendix A as its
-    own and changes nothing the platform counts or matches.
+    registry tool returned, a service the sandbox says was created, a command
+    that creates a scheduled task or gives one what to run, and a Sigma rule
+    that fired on the sandbox events are each evidence in their own right. A
+    service only started, a command that only names the task tool, and an
+    answer that does not say which of its services were created arrange
+    nothing the record shows; what may have is told apart
+    (:func:`persistence_left_open`). An analyst's table of persistence is not:
+    the report prints these rows as observed and the IOC table, the
+    corroboration corpus and the detection rules read them, so a model's list
+    stays in Appendix A as its own and changes nothing the platform counts or
+    matches.
     """
     out: list[PersistenceMechanism] = []
     seen: dict[tuple[str, str, str], PersistenceMechanism] = {}
@@ -4758,10 +4766,11 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
             )
 
     for entry, data in _payloads(ledger, "sandbox_services"):
-        for name in data.get("services") or []:
+        for name in names_listed(data.get("created_services")):
             _add("service", str(name), "", "T1543.003", entry.id)
-        for command in data.get("tasks") or []:
-            _add("scheduled_task", str(command), "", "T1053.005", entry.id)
+        for command in names_listed(data.get("tasks")):
+            if arranges_a_task(command):
+                _add("scheduled_task", str(command), "", "T1053.005", entry.id)
 
     # A Sigma rule that fired is a detection-rule match first. It is a
     # persistence row only when it names an autostart technique and the event
@@ -4790,6 +4799,119 @@ def persistence_from_ledger(ledger: list[LedgerEntry]) -> list[PersistenceMechan
             )
 
     return out
+
+
+def names_listed(value: Any) -> list[Any]:
+    """The entries of a part of an answer that lists names: a text is one, not its letters, and
+    anything else that is no list holds none."""
+    rows = [value] if isinstance(value, str) else value if isinstance(value, list) else []
+    return [row for row in rows if row not in (None, "")]
+
+
+def persistence_left_open(ledger: Iterable[LedgerEntry]) -> bool:
+    """Whether the sandbox's answers list something that may have arranged persistence and that
+    :func:`persistence_from_ledger` makes no row of: the report then does not say that none was
+    observed.
+
+    Read from each entry's whole answer, of every detonation: a service said neither created nor
+    only started, as in an answer that does not say which were created; one a further detonation
+    says was created; a command that may arrange a service, a task or a Run key's value
+    (``recorded_events.may_arrange``), listed or of a process not said to be outside the
+    sample's tree; an autostart key a further detonation wrote, or whose operation is not read;
+    a signature that speaks of persistence and is not said to be of a process outside the tree;
+    an event rule that names a technique of it where the record gives no row, since a match names
+    an event and seldom what the event arranged; and services and commands of which the ledger
+    holds no whole answer.
+    """
+    ledger = list(ledger or ())
+    ruled = False
+    commands: set[str] = set()
+    made: set[str] = set()  # The commands that are rows.
+    # Per detonation, whether an answer of the ledger holds its services and commands whole.
+    whole: dict[str, bool] = {}
+    for entry in ledger:
+        facts = tool_kinds.facts_of(entry) if entry.ok else None
+        kind, data = facts.kind if facts is not None else "", entry.structured
+        if kind == "event_rules" and isinstance(data, dict):
+            rows = data.get("matches")
+            ruled = ruled or any(map(_names_persistence, rows if isinstance(rows, list) else ()))
+        if kind == "sandbox_processes" and isinstance(data, dict):
+            rows = data.get("processes")
+            commands.update(
+                str(row.get(COMMAND_LINE_KEY) or "")
+                for row in (rows if isinstance(rows, list) else ())
+                if isinstance(row, dict) and row.get(SAMPLE_TREE_KEY) is not False
+            )
+        name = later_detonation_name(entry)
+        if kind in _LEFT_OPEN_BY and isinstance(data, dict):
+            place, leaves_open = _LEFT_OPEN_BY[kind]
+            rows = data.get(place)
+            if any(
+                leaves_open(row, bool(name)) for row in (rows if isinstance(rows, list) else ())
+            ):
+                return True
+        if kind != "sandbox_services" or (isinstance(data, dict) and data.get("error")):
+            continue
+        if not isinstance(data, dict):
+            whole.setdefault(name, False)
+            continue
+        part = entry.truncated or bool(data.get("read_in_part")) or _view_paged(entry, data)
+        whole[name] = whole.get(name, False) or not part
+        listed, created, started, run, tasks = (
+            {str(row) for row in names_listed(data.get(key))}
+            for key in ("services", "created_services", "started_services", "commands", "tasks")
+        )
+        if (name and created) or listed - created - started:
+            return True
+        commands |= run | tasks
+        if not name:
+            made.update(filter(arranges_a_task, tasks))
+    if ruled and not persistence_from_ledger(ledger):
+        return True
+    return not all(whole.values()) or any(map(may_arrange, commands - made))
+
+
+# How a sandbox's signature says that something was set to start again, and the techniques, with
+# their tactic, by which a signature or an event rule names it alone.
+_STARTS_AGAIN_RE = re.compile(
+    r"(?<![a-z])(?:persist(?:ence|s)(?![a-z])|autorun|auto-?start)", re.IGNORECASE
+)
+_STARTS_AGAIN_TECHNIQUES = frozenset({"T1547", "T1543", "T1053", "T1546", "T1037", "TA0003"})
+
+
+def _autostart_left_open(row: Any, later: bool) -> bool:
+    """Whether a registry row is of an autostart key and no row of the report says what was
+    done: a further detonation's write, or an operation that is neither read nor write."""
+    if not isinstance(row, dict) or _autostart_kind(str(row.get("key") or "")) is None:
+        return False
+    operation = str(row.get("operation") or "")
+    if operation in _PERSISTING_OPERATIONS:
+        return later
+    return operation.strip().lower() not in ("query", "delete")
+
+
+def _names_persistence(row: Any) -> bool:
+    """Whether an event rule that fired names such a technique."""
+    named = sigma_technique_ids(row) if isinstance(row, dict) else ()
+    return any(one.split(".")[0] in _STARTS_AGAIN_TECHNIQUES for one in named)
+
+
+def _speaks_of_persistence(row: Any, _later: bool = False) -> bool:
+    """Whether a signature that fired says so, not marked as of a process outside the tree."""
+    if not isinstance(row, dict) or row.get(SAMPLE_TREE_KEY) is False:
+        return False
+    ids = row.get("technique_ids")
+    named = {str(one).split(".")[0].upper() for one in (ids if isinstance(ids, list) else ())}
+    said = f"{row.get('name') or ''}\n{row.get('description') or ''}"
+    return bool(named & _STARTS_AGAIN_TECHNIQUES or _STARTS_AGAIN_RE.search(said))
+
+
+# The answers whose rows leave it open one by one: the part that lists them, and what a row of it
+# has to be, told whether its detonation is a further one.
+_LEFT_OPEN_BY: dict[str, tuple[str, Callable[[Any, bool], bool]]] = {
+    "sandbox_registry": ("registry", _autostart_left_open),
+    "sandbox_signatures": ("signatures", _speaks_of_persistence),
+}
 
 
 # The ATT&CK technique a Sigma rule has to name to be read as persistence, and

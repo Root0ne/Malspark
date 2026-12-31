@@ -1504,13 +1504,17 @@ def sandbox_watched_persistence(report: MalwareReport) -> bool:
     """Whether the sandbox was seen to give the registry and a part on files.
 
     Neither may be named unavailable. A report stored before the given parts
-    were kept (``DynamicBehavior.given``) answers by that alone.
+    were kept (``DynamicBehavior.given``) answers by that alone. Not where its
+    answers list something that may have arranged persistence and is no row
+    (``DynamicBehavior.persistence_open``).
     """
     dyn = report.dynamic
     if dyn is None:
         return False
     blind = {section_id(name) for name in dyn.unavailable}
     if blind & {"registry", "files", "file", "file_operations", "filesystem"}:
+        return False
+    if dyn.persistence_open:
         return False
     given = dyn.given
     return given is None or ("registry" in given and bool({"files", "dropped_files"} & set(given)))

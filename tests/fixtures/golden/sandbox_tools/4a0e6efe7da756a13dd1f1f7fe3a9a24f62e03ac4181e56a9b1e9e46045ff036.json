@@ -7534,6 +7534,13 @@
       "VSS",
       "swprv"
     ],
+    "started_services": [
+      "edgeupdate",
+      "WSearch",
+      "lfsvc",
+      "VSS",
+      "swprv"
+    ],
     "tasks": [],
     "total": 12
   },

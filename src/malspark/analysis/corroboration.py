@@ -8,8 +8,9 @@ list that never distinguished a rule from an agent meant.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from functools import cache
+from types import SimpleNamespace
 from typing import Any
 
 
@@ -130,10 +131,12 @@ def rule_match_only(report: Any) -> dict[str, str]:
 
     ``{technique_id: "rule match only (yara `name`, 1 string), no analyst
     claim"}``: a technique a deterministic rule asserted and no analyst
-    claimed. The publish rule is unchanged — the judge named it and a rule
-    matched it — and what a reader is told is how much matched. Such a
-    technique grounds no capability word (``validation.CapabilityGrounding``):
-    a one-string match is not evidence of the capability its name says.
+    claimed, whose published row cites no observed act of the sample's own
+    processes (``TTPMapping.observed_entries``, :class:`SampleActs`). The
+    publish rule is unchanged — the judge named it and a rule matched it — and
+    what a reader is told is how much matched. Such a technique grounds no
+    capability word (``validation.CapabilityGrounding``): a one-string match
+    is not evidence of the capability its name says.
     """
     corroboration = (getattr(report, "run_summary", None) or {}).get("corroboration") or {}
     strings = getattr(report, "rule_match_strings", None) or {}
@@ -142,6 +145,8 @@ def rule_match_only(report: Any) -> dict[str, str]:
         tid = str(getattr(mapping, "technique_id", "") or "")
         row = corroboration_row(corroboration.get(tid))
         if not row["asserted_by"] or row["claimed_by"]:
+            continue
+        if getattr(mapping, "observed_entries", None):
             continue
         parts: list[str] = []
         for source in dict.fromkeys(row["asserted_by"]):
@@ -160,6 +165,123 @@ def rule_match_only(report: Any) -> dict[str, str]:
                 parts.append(str(source))
         out[tid] = f"rule match only ({'; '.join(parts)}), no analyst claim"
     return out
+
+
+class SampleActs:
+    """What a run's entries record of the sample's own processes, read once for a run.
+
+    With the readers that exist: the platform's marks of the sample's tree and the rows an
+    entry holds a value in (``entry_denials.held_rows``), the places of that tree
+    (``validation._tree_places``), and the signatures a further detonation's launch text
+    asked for (``launch_ordered``).
+    """
+
+    def __init__(self, ledger: Sequence[Any] | None) -> None:
+        from malspark.analysis.detonation_reads import later_detonation_name
+        from malspark.analysis.launch_ordered import launch_ordered
+        from malspark.pipeline.validation import _ROW_PARENT, _row_place, _tree_places
+        from malspark.reporting.entry_denials import HeldRow, held_rows
+        from malspark.schemas.sandbox_report import COMMAND_LINE_KEY
+
+        self._entries = {
+            str(getattr(entry, "id", "") or "").strip().lower(): entry
+            for entry in ledger or ()
+            if getattr(entry, "ok", True) is not False
+        }
+        self._ordered = launch_ordered(self._entries.values())
+        tree = _tree_places(self._entries.values())
+
+        def launched(row: HeldRow, entry: Any) -> bool:
+            keys = {key.rsplit(".", 1)[-1] for key, _text in row.fields}
+            place = _row_place(row.fields, later_detonation_name(entry), _ROW_PARENT)
+            return COMMAND_LINE_KEY in keys and place not in tree
+
+        self._launched = launched
+        # The processes the platform started: their names and arguments are no act of the
+        # sample's.
+        self._launches = "\n".join(
+            text
+            for entry in self._entries.values()
+            for row in held_rows(entry, (str(True),))
+            if row.in_tree and launched(row, entry)
+            for _key, text in row.fields
+        ).lower()
+
+    def shown(self, said: Iterable[str], entry_ids: Iterable[str]) -> list[str]:
+        """Those of ``entry_ids`` that record an act of the sample's a statement affirms.
+
+        A row every process of which the platform marked as of the sample's tree holds a
+        value a statement of ``said`` names outside what it denies, as a whole name or a whole
+        part of a path (``_indicator_denylists.whole_value_in``): a path, a file, an option or
+        a name, never a number or an address, which name no act. Left out: the sample's
+        own launch and what its arguments hold, and a signature those arguments asked for. An
+        entry that does not say whose its rows are is not one.
+        """
+        from malspark.reporting.entry_denials import affirmed_values, held_rows
+        from malspark.schemas.sandbox_document import LAUNCH_KEY
+
+        values = {
+            value.lower()
+            for text in said
+            for value in affirmed_values(text)
+            if not value.isdigit()
+            and not value.lower().startswith("0x")
+            and value.lower() not in self._launches
+        }
+        out: list[str] = []
+        for entry_id in entry_ids:
+            entry = self._entries.get(entry_id.strip().lower())
+            if entry is None:
+                continue
+            data = getattr(entry, "structured", None)
+            given = str((data.get(LAUNCH_KEY) if isinstance(data, dict) else "") or "").strip()
+            wanted = sorted(value for value in values if not given or given.lower() not in value)
+            asked = self._ordered.get(entry_id.strip().lower())
+            read = SimpleNamespace(structured=_without_asked(data, asked)) if asked else entry
+            if any(
+                row.in_tree and _names_one(row, wanted) and not self._launched(row, entry)
+                for row in held_rows(read, wanted)
+            ):
+                out.append(entry_id)
+        return out
+
+
+# What parts the names of a path, a key or an address.
+_PARTS_OF_A_PATH = str.maketrans("\\/:", "   ")
+
+
+def _names_one(row: Any, values: Iterable[str]) -> bool:
+    """Whether a row holds one of ``values`` whole: ``net.exe``, never inside ``dotnet.exe``."""
+    from malspark.agents._indicator_denylists import whole_value_in
+
+    text = "\n".join(value for _key, value in row.fields).lower()
+    parted = text.translate(_PARTS_OF_A_PATH)
+    return any(
+        whole_value_in(value, text, plain=True) or whole_value_in(value, parted, plain=True)
+        for value in values
+    )
+
+
+def _without_asked(data: Any, asked: Collection[str], depth: int = 0) -> Any:
+    """``data`` without the signatures the launch text asked for (``technique_ids.is_ordered``),
+    each whole: its row, its item with the indicators under it, and the indicators that name
+    it."""
+    from malspark.analysis.technique_ids import _ROW_DEPTH, is_ordered
+
+    def of_one(row: Any) -> bool:
+        if not isinstance(row, Mapping):
+            return False
+        fields = row.get("fields")
+        named = (row, {"name": row.get("signature")}, fields if isinstance(fields, Mapping) else {})
+        return any(is_ordered(one, asked) for one in named)
+
+    if depth > _ROW_DEPTH:
+        return None  # Too deep to say whose it is.
+    if isinstance(data, Mapping):
+        return {key: _without_asked(value, asked, depth + 1) for key, value in data.items()}
+    if isinstance(data, list):
+        return [_without_asked(row, asked, depth + 1) for row in data if not of_one(row)]
+    return data
 
 
 def corroboration_sources(row: Mapping[str, Any] | Sequence[str] | None) -> list[str]:

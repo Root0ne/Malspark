@@ -7378,6 +7378,9 @@
     "services": [
       "FontCache"
     ],
+    "started_services": [
+      "FontCache"
+    ],
     "tasks": [
       "\"schtasks.exe\" /create /f /tn \"SCSI Subsystem\" /xml \"C:\\Users\\Admin\\AppData\\Local\\Temp\\tmpEF64.tmp\"",
       "\"schtasks.exe\" /create /f /tn \"SCSI Subsystem Task\" /xml \"C:\\Users\\Admin\\AppData\\Local\\Temp\\tmpF22.tmp\""
