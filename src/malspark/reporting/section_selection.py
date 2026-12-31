@@ -187,8 +187,11 @@ _HOLDER_RE = re.compile(
     rf'"(?:[^"\\]|\\.)*+"(?P<more> \([^()]*+\))? is in '
     rf"(?P<where>{_NAMED_ENTRY}(?:, {_NAMED_ENTRY})*+)"
 )
-_LETTER_RE = re.compile(r"[a-z0-9]")
-_LOWER = {ord(c): c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+# A letter or digit of any script, or one a quoted value writes as an escape, a pair of halves too.
+_LETTER_RE = re.compile(
+    r"(?<!\\)\\++u(?:(d[89ab][0-9a-f]{2})\\++u(d[c-f][0-9a-f]{2})|(?!d[89a-f])([0-9a-f]{4}))"
+    r"|[^\W_]"
+)
 # Where a sentence ends for what it denies: a denial never reaches into the next one.
 _ENDS_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
 # What one value has in common with another spelling of it: a URL's host, a host or an address
@@ -440,7 +443,10 @@ class OwnText:
 
     def stands_in(self, answer: str) -> bool:
         """Whether ``answer`` holds the text whole, however either is escaped."""
-        return _letters(self.text)[0] in _letters(answer)[0]
+        letters = _letters(self.text)[0]
+        if not letters:
+            return _same(self.text) in " ".join(answer.split())
+        return letters in _letters(answer)[0]
 
 
 @dataclass
@@ -507,11 +513,33 @@ def _told(text: str) -> set[str]:
     return values(text) | {m.group(0) for m in ENTRY_ID_RE.finditer(text)} | quoted
 
 
-def _letters(text: str) -> tuple[str, list[int]]:
-    """The letters and digits of ``text`` in lower case, and the place of each in it."""
-    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), text.translate(_LOWER))
-    places = [m.start() for m in _LETTER_RE.finditer(plain)]
-    return "".join(plain[at] for at in places), places
+def _letters(text: str) -> tuple[str, list[int], list[int]]:
+    """The letters and digits of ``text``, of any script, in lower case, and where each begins
+    and ends: one written as an escape is longer than itself."""
+    low = text.lower()
+    if len(low) != len(text):  # a letter whose lower case is two
+        low = "".join(c.lower()[0] for c in text)
+    # The Greek letter that is written in another way at the end of a word.
+    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), low.replace("ς", "σ"))
+    letters, begins, ends = [], [], []
+    for found in _LETTER_RE.finditer(plain):
+        letter, (high, half, one) = found[0], found.groups()
+        if one:
+            letter = chr(int(one, 16)).lower()[0].replace("ς", "σ")
+        elif high:
+            letter = chr(
+                0x10000 + ((int(high, 16) & 0x3FF) << 10) + (int(half, 16) & 0x3FF)
+            ).lower()
+        if letter.isalnum():
+            letters.append(letter)
+            begins.append(found.start())
+            ends.append(found.end())
+    return "".join(letters), begins, ends
+
+
+def _same(text: str) -> str:
+    """What two spellings of one text share: its letters, or the text itself where it has none."""
+    return _letters(text)[0] or " ".join(text.split())
 
 
 class _Quoted:
@@ -535,14 +563,14 @@ class _Quoted:
         """Each quoted text ``text`` holds, with where it begins and ends there."""
         if not self.by_start or len(text) < _GRAM:
             return []
-        letters, places = _letters(text)
+        letters, begins, ends = _letters(text)
         starts = {letters[at : at + _GRAM] for at in range(len(letters) - _GRAM + 1)}
         found = []
         for start in starts & self.by_start.keys():
             for quoted in self.by_start[start]:
                 at = letters.find(quoted)
                 if at >= 0:
-                    found.append((quoted, places[at], places[at + len(quoted) - 1] + 1))
+                    found.append((quoted, begins[at], ends[at + len(quoted) - 1]))
         return found
 
 
@@ -893,7 +921,8 @@ class _Cover:
         return self.worth[at] / (self.sizes[at] + self.lead)
 
     def show(self, told: Iterable[str]) -> None:
-        for value in told:
+        # In one order: a set's own differs between processes, and so would the last digit.
+        for value in sorted(told):
             if value in self.shown:
                 continue
             self.shown.add(value)
@@ -1316,7 +1345,7 @@ class _Pool:
         """Take note of the running texts of ``text``, which is shown whole."""
         if len(text) >= TEXT_CHARS:
             self.stand.update(
-                hash(_letters(piece.text)[0]) for piece in rows_of(text, self.quoted) if piece.whole
+                hash(_same(piece.text)) for piece in rows_of(text, self.quoted) if piece.whole
             )
 
     def _told(self, text: str) -> frozenset[str]:
@@ -1357,7 +1386,7 @@ class _Pool:
                         _text_chars(row),
                         len(row),
                         _text_begins(row),
-                        hash(_letters(row)[0]),
+                        hash(_same(row)),
                         self.spoken(told),
                         unit_row if len(row) <= self.most else None,
                         row,
