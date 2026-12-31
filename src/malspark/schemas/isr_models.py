@@ -287,7 +287,8 @@ JUDGE_DROPPED_MARKER = "the judge dropped it"
 def judge_dropped_reason(reason: str, *, contradicted: bool = False) -> str:
     """Why a technique the judge dropped when asked is not published, in its own words.
 
-    ``contradicted`` says that a later part of the same answer keeps it.
+    ``contradicted`` says that a later part of the same answer, not read for certain,
+    decides otherwise.
     """
     said = str(reason or "").strip()
     said = f"{JUDGE_DROPPED_MARKER} ({said})" if said else JUDGE_DROPPED_MARKER

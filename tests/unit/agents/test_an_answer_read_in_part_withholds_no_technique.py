@@ -812,6 +812,14 @@ WHY_ONE_IS_LEFT_OUT = [
     "**{}** is not kept: only a string.",
     "{} (left out): I found no row.",
     "I can not keep {}.",
+    "{}: kept out of the answer, no row shows it.",
+    "{}: kept by the analyst, but no entry shows it; I leave it out.",
+    "{} - Keep is not supported by any row.",
+    "{}: keep would need a row that shows the stop.",
+    "{}: keep only if a row is found; none was.",
+    "{} (Service Stop): keep cannot be justified.",
+    "- **{}**: **kept** in the analyst's list, without a row.",
+    "| {} | keep needs a row |",
 ]
 
 
@@ -968,6 +976,31 @@ class TestWhatTheReadingOfTheRowsLeaves:
             return "\n".join([f"- {item}"] * (size * 4))
 
         assert_scales_grown(build, 20, lambda said: technique_reading(said, [LISTS]))
+
+    def test_reading_openings_that_decode_to_nothing_is_linear_in_them(self) -> None:
+        def build(size: int) -> str:
+            return _listed("- ", _rows()) + "\n" + '1. 2. 3. {"id":"T1"' * (size * 4)
+
+        assert_scales_grown(build, 400, lambda said: technique_reading(said, [LISTS]))
+
+    @pytest.mark.parametrize(
+        ("said", "decision"),
+        [
+            ("{}: mapped by the rule alone, so I left it out.", "absent"),
+            ("{}: map would be wrong here.", "absent"),
+            ("{}: map - the row shows it", "unread"),
+            ("{}: **mapped**", "unread"),
+        ],
+    )
+    def test_a_map_word_decides_only_where_it_closes_the_decision(
+        self, said: str, decision: str
+    ) -> None:
+        answer = f"{json.dumps(_rows()[:3])}\n{said.format(STOPS)}"
+
+        read = technique_reading(answer, list(CLAIMS), [STOPS])
+
+        assert read.unread == ([STOPS] if decision == "unread" else [])
+        assert STOPS not in {d.technique_id for d in read.decisions}
 
 
 class TestADecisionALaterPartContradicts:

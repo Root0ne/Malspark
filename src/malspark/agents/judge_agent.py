@@ -1768,6 +1768,9 @@ _DECISION_AT_RE = re.compile(
     r"(keep|kept|drop|dropped)(?![A-Za-z'])",
     re.IGNORECASE,
 )
+# What closes a decision in that position. A further word makes it part of a
+# sentence about the technique ("kept out of the answer", "keep needs a row").
+_DECISION_CLOSED_RE = re.compile(r"[ \t*_`]*(?:\Z|[\r\n:;,.(|}=>\-\u2013\u2014\u2192])")
 # What leads a line and what separates a decision from its reason: markdown
 # list and table marks, numbering, arrows, colons and dashes. Never a line break.
 _LINE_LEAD_RE = re.compile(r"^[ \t|*_`>#\-•]*(?:\d+[.)][ \t]*)?")
@@ -2518,9 +2521,24 @@ class _Value(NamedTuple):
     listed: bool
 
 
+class _Unlined(str):
+    """A text of which a decoding error names no line.
+
+    ``json.JSONDecodeError`` counts the line breaks of all that stands before it,
+    so an answer full of values that do not parse was read in quadratic time.
+    """
+
+    def count(self, *_args: Any) -> int:
+        return 0
+
+    def rfind(self, *_args: Any) -> int:
+        return -1
+
+
 def _values_in(text: str) -> Iterator[_Value | None]:
     """The values of ``text`` that decide a technique, in order; ``None`` for one that is no JSON."""
     decoder = json.JSONDecoder()
+    text = _Unlined(text)
     index = 0
     while opens := _ANSWER_OPENS_RE.search(text, index):
         at = opens.start()
@@ -3085,11 +3103,16 @@ class _Left(NamedTuple):
 
 
 def _decides_at_once(line: str) -> bool:
-    """Whether ``line`` has its decision right behind the technique it names first."""
+    """Whether ``line`` has its decision right behind the technique it names first.
+
+    The decision and nothing more: with a further word behind it, it is a
+    sentence about the technique and may say the opposite.
+    """
     tid = _TECHNIQUE_ID_RE.search(line)
     separator = _ID_SEPARATOR_RE.search(line, tid.end()) if tid else None
     rest = line[separator.end() :] if separator else ""
-    return bool(_DECISION_AT_RE.match(rest) or _MAP_DECISION_AT_RE.match(rest))
+    decision = _DECISION_AT_RE.match(rest) or _MAP_DECISION_AT_RE.match(rest)
+    return bool(decision and _DECISION_CLOSED_RE.match(rest, decision.end()))
 
 
 def _left_in(
