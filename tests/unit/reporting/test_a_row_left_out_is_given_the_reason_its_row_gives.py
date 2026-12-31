@@ -134,7 +134,7 @@ class TestTheLineIsTrueOfTheRows:
         config_row = next(
             ln for ln in _section(bundle, "Configuration").splitlines() if "Switch" in ln
         )
-        assert "cited to an entry it was not found whole in" in config_row
+        assert "cited to an entry this check reads no record of it in" in config_row
         commands = _section(bundle, "Commands and capabilities")
         command_row = next(ln for ln in commands.splitlines() if ln.startswith("| --alpha"))
         flag_row = next(ln for ln in commands.splitlines() if ln.startswith("| `--alpha`"))

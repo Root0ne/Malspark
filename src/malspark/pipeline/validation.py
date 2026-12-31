@@ -99,6 +99,14 @@ from malspark.core.undeclared_tools import (
     entry_lists_any_code,
     holds_code,
 )
+from malspark.pipeline.asked_values import (
+    asked_for,
+    asked_texts,
+    is_a_record,
+    says_more_than_the_question,
+    the_one_text,
+    without_the_question,
+)
 from malspark.pipeline.events import (
     FINDING_VALUE_LIMIT,
     VALIDATION_ANSWERED,
@@ -11656,7 +11664,15 @@ class EntryTexts:
         default_factory=dict, compare=False, repr=False
     )
     # Whether an entry's own answer holds a value (:func:`answer_holds`).
-    _answered: dict[tuple[str, str], bool] = field(default_factory=dict, compare=False, repr=False)
+    _answered: dict[tuple[str, str, bool, bool], bool] = field(
+        default_factory=dict, compare=False, repr=False
+    )
+    # What the call behind each entry's answer asked for (:meth:`asked_by`).
+    _asked: dict[str, tuple[str, ...]] = field(default_factory=dict, compare=False, repr=False)
+    # What each entry's answer may echo of its own call (:func:`_call_echoes`).
+    _echoes: dict[str, frozenset[str]] = field(default_factory=dict, compare=False, repr=False)
+    # The texts of each entry's own answer without that echo (:func:`_beside_its_call`).
+    _own: dict[str, tuple[str, ...]] = field(default_factory=dict, compare=False, repr=False)
     # The texts each entry's byte runs decode to (:meth:`byte_readings_of`).
     _decoded: dict[str, tuple[tuple[str, bool, bool], ...]] = field(
         default_factory=dict, compare=False, repr=False
@@ -11933,6 +11949,46 @@ class EntryTexts:
                 read.append((whole, rest))
             self._echo_free[held] = tuple(read)
         return self._echo_free[held]
+
+    def asked_by(self, entry_id: str) -> tuple[str, ...]:
+        """What the call behind an entry's answer asked for (``asked_values.asked_texts``).
+        Read once per entry."""
+        key = str(entry_id).strip().lower()
+        if key not in self._asked:
+            self._asked[key] = asked_texts(self._answer_arguments(key))
+        return self._asked[key]
+
+    def question_apart(
+        self,
+        entry_id: str,
+        parts: tuple[tuple[str, str | None], ...],
+        forms: Collection[str],
+    ) -> tuple[tuple[str, str | None], ...]:
+        """``parts`` (:meth:`echo_free_parts`) with the second text of each also without the
+        lines that name a value spelt ``forms`` the entry's call asked for and do not record it
+        (``asked_values.without_the_question``): the echo of a plain text. A text embedded
+        beside the answer is a document of its own, not what the tool said."""
+        key = str(entry_id).strip().lower()
+        if not asked_for(self.asked_by(key), forms):
+            return parts
+        holder = self.entries.get(self.holder_of.get(key) or key)
+        nothing = _found_none_of(holder, self.asked_by(key), forms)
+        beside = self.beside.get(key, ())
+        return tuple(
+            (whole, rest)
+            if rest is None or part in beside
+            else (
+                whole,
+                without_the_question(
+                    rest,
+                    forms,
+                    self.asked_by(key),
+                    whole=whole,
+                    found_nothing=nothing,
+                ),
+            )
+            for part, (whole, rest) in zip(self.parts_of(key), parts, strict=True)
+        )
 
     def launch_of(self, entry_id: str) -> tuple[str, str]:
         """The further detonation an entry reads and its launch text, as :attr:`launches`
@@ -12599,7 +12655,12 @@ def wrong_entry_citations(
     a reader at the wrong answer, and the model is asked once, with the entry
     that holds it offered; an entry that holds it whole only in the echo of
     its own call, and elsewhere only inside a longer run of text, is not
-    offered (:func:`_an_echo_holding_inside`). Found nowhere, nothing is said:
+    offered (:func:`_an_echo_holding_inside`). An entry whose answer names
+    the value its call asked for, records it nowhere and says nothing more of it
+    (:func:`answer_holds`), or whose call failed, is not offered, and does not hold
+    the whole value a record's row states. A sentence that names the value and cites
+    one is not asked: it may say that nothing was found, in words no list ends.
+    Found nowhere, nothing is said:
     a value the run's texts do not spell as the sentence does is a paraphrase
     or a composition this check cannot judge. The id is never rewritten: a citation kept after
     the question is marked where it stands, each place it is written with its
@@ -12661,15 +12722,26 @@ def wrong_entry_citations(
         return in_hand[id(text)]
 
     def _ask(
-        value: str, cited: Sequence[str], where: str, span: Span, by_record: bool = False
+        value: str,
+        cited: Sequence[str],
+        where: str,
+        span: Span,
+        by_record: bool = False,
+        stated: bool = False,
     ) -> None:
+        # ``stated``: the whole value a row states of the sample, never a word on a call.
         value = str(value or "").strip()
         known = [entry_id for entry_id in cited if entries.has_text(entry_id)]
         if not decidable(value) or not known:
             return
-        if any(entries.holds(entry_id, value, fields=True, as_bytes=True) for entry_id in known):
+        if any(
+            entries.holds(entry_id, value, fields=True, as_bytes=True)
+            and not (stated and _only_named_in(entries, entry_id, value))
+            for entry_id in known
+        ):
             return
-        if _joined_in(entries, known, value) or _closes_a_held_text(entries, known, value):
+        said = [entry_id for entry_id in known if not (stated and entry_id in entries.failed)]
+        if _joined_in(entries, said, value) or _closes_a_held_text(entries, said, value):
             return
         if any(entry_id in entries.partial for entry_id in known):
             # A cited entry that is not the whole answer may hold it in the
@@ -12678,8 +12750,10 @@ def wrong_entry_citations(
         holders = [
             holder
             for holder in entries.holding(value, fields=True)
-            # A failed call's text is the failure's: it is no source to cite.
-            if holder not in entries.failed and not _an_echo_holding_inside(entries, holder, value)
+            # A failed call's text is the failure's, and one that only names what it was asked
+            # for records nothing this check reads: neither is a source to cite.
+            if not _only_named_in(entries, holder, value)
+            and not _an_echo_holding_inside(entries, holder, value)
         ]
         if not holders:
             return
@@ -12746,7 +12820,7 @@ def wrong_entry_citations(
                     where = cited_row_text(value, node)
                     whole = (value, 0, len(value))
                     if key in _VERBATIM_FIELDS:
-                        _ask(value, refs, where, whole, by_record=True)
+                        _ask(value, refs, where, whole, by_record=True, stated=True)
                     for stated in [*quoted_values(value), *literal_values(value)]:
                         _ask(stated, refs, where, whole, by_record=True)
             elif key in _VERBATIM_FIELDS and isinstance(value, list | tuple) and refs:
@@ -12758,6 +12832,7 @@ def wrong_entry_citations(
                             cited_row_text(item, node),
                             (item, 0, len(item)),
                             by_record=True,
+                            stated=True,
                         )
             else:
                 _walk(value, depth + 1)
@@ -12869,35 +12944,110 @@ def _an_echo_holding_inside(entries: EntryTexts, holder: str, value: str) -> boo
 
     Read by :func:`_only_echoed`: such an entry holds the value no more than the
     cited one may, and is not offered. One whose echo-free text holds no
-    spelling of the value (a search that found nothing, a lookup about its own
-    argument) is offered as before: by shape it is an answer about the value.
+    spelling of the value is offered where it says something about its own
+    argument (:func:`answer_holds`): it is an answer about the value.
     """
     return _only_echoed(entries, holder, value, fields=True) == ECHO_FREE_HOLDS_IT_INSIDE
 
 
-def answer_holds(entries: EntryTexts, entry_id: str, value: str) -> bool:
-    """Whether an entry's own answer holds ``value``.
+def _only_named_in(entries: EntryTexts, entry_id: str, value: str, *, failed: bool = True) -> bool:
+    """Whether no record of ``value`` is read in an entry whose text writes it: its call failed
+    (with ``failed``), or its answer names it only as what the call asked for
+    (:func:`answer_holds`) and does not say yes to it (:func:`_says_yes`). It may record it on a
+    line this check does not tell apart: a reader that would say it does not asks
+    :func:`answer_holds` with ``denied``. False for an entry whose text does not write it."""
+    key = str(entry_id).strip().lower()
+    if key in entries.failed:
+        return failed
+    return (
+        entries.holds(key, value, fields=True)
+        and not answer_holds(entries, key, value, fields=True)
+        and not entries.holds_as_bytes(key, value)
+        and not _says_yes(entries, key, value)
+    )
 
-    A failed call's text is the failure's. An answer that only repeats the value
-    from its own call holds it where it says something about what it was asked (a
-    lookup's addresses); one that found nothing, or holds nothing beside the echo,
-    does not. Nor does one asked for this or that (:data:`_ALTERNATION_RE`): what
-    it found is no find of the word it does not write. The call is that of the
-    entry whose answer a repeat holds. Read once for each entry and value.
+
+def _says_yes(entries: EntryTexts, entry_id: str, value: str) -> bool:
+    """Whether an answer with nothing but the question for ``value`` in it says yes to it: a
+    record that sets a flag (``{"path": …, "exists": true}``) and holds no zero and no empty
+    field, which say that nothing was found."""
+    forms = [form for spelling in library_spellings(value) for form in written_forms(spelling)]
+    leaves: list[Any] = []
+    for _whole, rest in entries.question_apart(entry_id, entries.echo_free_parts(entry_id), forms):
+        try:
+            pending = [json.loads(rest or "")]
+        except ValueError:
+            continue
+        while pending:
+            node = pending.pop()
+            if isinstance(node, dict | list) and node:
+                pending.extend(node.values() if isinstance(node, dict) else node)
+            elif node is not None:
+                leaves.append(node)
+    return any(leaf is True for leaf in leaves) and all(leaf or leaf is False for leaf in leaves)
+
+
+def _named_there_only(
+    values: Collection[str], cited: Iterable[str], entries: EntryTexts, *, label: bool = False
+) -> str:
+    """What a finding that says a value was not found in ``cited`` adds of the entries that do
+    write one of ``values`` and are read as no record of it (:func:`_only_named_in`): what this
+    check read there, never that they only repeat the question. ``label`` is the short form a
+    renderer prints. ``""`` where none does."""
+    named = [
+        ref
+        for ref in dict.fromkeys(cited)
+        if any(
+            entries.holds(ref, value, fields=True) and _only_named_in(entries, ref, value)
+            for value in values
+        )
+    ]
+    failed = [ref for ref in named if str(ref).strip().lower() in entries.failed]
+    answered = [ref for ref in named if ref not in failed]
+    it = "it" if len(values) == 1 else "one or more of them"
+    said = ""
+    if answered:
+        listed = safe_finding_value(_named_ids(answered), whole=True)
+        names = safe_finding_value("names" if len(answered) == 1 else "each name")
+        said += f"; {listed} {names} {it} only in its answer to a call that asked for it"
+        said += "" if label else ", in a place this check does not read as a record"
+    if failed:
+        listed = safe_finding_value(_named_ids(failed), whole=True)
+        writes = safe_finding_value("writes" if len(failed) == 1 else "each write")
+        said += f"; {listed} {writes} {it}, and its call failed"
+    return said
+
+
+def answer_holds(
+    entries: EntryTexts, entry_id: str, value: str, *, fields: bool = False, denied: bool = False
+) -> bool:
+    """Whether an entry's own answer holds ``value``, as :meth:`EntryTexts.holds` reads one
+    (``fields``: its own).
+
+    A failed call's text is the failure's. An answer that names the value only as
+    its own call asked for it holds it where it says something about what it was asked (a
+    lookup's addresses); one that found nothing, or holds nothing beside the echo, does not (a
+    plain text by the form of its lines, ``asked_values.says_more_than_the_question``). Nor does
+    one asked for this or that (:data:`_ALTERNATION_RE`): what it found is no find of the word
+    it does not write. With ``denied``, for a reader that would say that the value is not held,
+    a plain text that names it holds it: no form of a line tells that it does not. The call is
+    that of the entry whose answer a repeat holds. Read once for each entry and value.
     """
-    key = (str(entry_id).strip().lower(), value)
+    key = (str(entry_id).strip().lower(), value, fields, denied)
     if key not in entries._answered:
         entries._answered[key] = _reads_as_an_answer(entries, *key)
     return entries._answered[key]
 
 
-def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
+def _reads_as_an_answer(
+    entries: EntryTexts, entry_id: str, value: str, fields: bool, denied: bool
+) -> bool:
     """:func:`answer_holds`, not kept."""
     from malspark.agents._indicator_denylists import whole_value_in
 
-    if entry_id in entries.failed or not entries.holds(entry_id, value):
+    if entry_id in entries.failed or not entries.holds(entry_id, value, fields=fields):
         return False
-    echoed = _only_echoed(entries, entry_id, value, fields=False)
+    echoed = _only_echoed(entries, entry_id, value, fields=fields, by_line=not denied)
     if not echoed:
         return True
     holder = entries.holder_of.get(entry_id) or entry_id
@@ -12907,15 +13057,53 @@ def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
         # Inside a longer run outside the echo: strings stored without a gap.
         return True
     spellings = [spelling.strip().lower() for spelling in library_spellings(value)]
+    echoes, asked = _call_echoes(entries, holder), entries.asked_by(holder)
     return (
-        any(
-            asked in spellings
-            or not _ALTERNATION_RE.search(asked)
-            and any(whole_value_in(spelling, asked, plain=True) for spelling in spellings)
-            for asked in _call_echoes(entries, holder)
+        not echoes.isdisjoint(spellings)
+        or not set(spellings).isdisjoint(asked)
+        or any(
+            whole_value_in(spelling, given, plain=True)
+            for given in {*echoes, *asked}
+            if not _ALTERNATION_RE.search(given)
+            for spelling in spellings
         )
-        and _values_in_answer(entries, holder) > 0
-    )
+    ) and _says_more(entries, holder, value, denied)
+
+
+def _says_more(entries: EntryTexts, holder: str, value: str, denied: bool) -> bool:
+    """Whether an answer that names ``value`` only as its call asked for it says anything beside:
+    a record one value at least (:func:`_held_values`), a text a line of its own
+    (``asked_values.says_more_than_the_question``), with ``denied`` one value too."""
+    from malspark.agents.answer_blocks import texts_in
+
+    forms = [form for spelling in library_spellings(value) for form in written_forms(spelling)]
+    asked, echoes = entries.asked_by(holder), _call_echoes(entries, holder)
+    if denied:
+        return any(_held_values(text, echoes) for text in texts_in(entries.answer_of(holder)))
+
+    def _more(text: str) -> bool:
+        one = the_one_text(text)
+        if one is not None:
+            return _more(one)
+        if is_a_record(text):
+            return _held_values(without_the_question(text, forms, asked), echoes) > 0
+        # One that writes a key twice: nothing parts what it repeats from what it holds.
+        return _a_json_document(text) or says_more_than_the_question(text, forms, asked)
+
+    return any(map(_more, _beside_its_call(entries, holder)))
+
+
+def _beside_its_call(entries: EntryTexts, holder: str) -> tuple[str, ...]:
+    """The texts of an entry's own answer, each without what echoes its call. Read once per
+    entry."""
+    from malspark.agents.answer_blocks import texts_in
+
+    if holder not in entries._own:
+        arguments = _call_arguments(entries, holder)
+        entries._own[holder] = tuple(
+            _without_call_echoes(text, arguments) for text in texts_in(entries.answer_of(holder))
+        )
+    return entries._own[holder]
 
 
 # A search for this or that: one ``|`` with something written against it on both sides. One beside
@@ -12923,7 +13111,9 @@ def _reads_as_an_answer(entries: EntryTexts, entry_id: str, value: str) -> bool:
 _ALTERNATION_RE = re.compile(r"(?<=[^\s|])\|(?=[^\s|])")
 
 
-def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) -> str:
+def _only_echoed(
+    entries: EntryTexts, holder: str, value: str, *, fields: bool, by_line: bool = True
+) -> str:
     """:func:`held_only_in_its_echo` with :meth:`EntryTexts.holds`' own test and the
     spellings it reads."""
     listing = str(holder).strip().lower() in entries.code_listings
@@ -12937,6 +13127,7 @@ def _only_echoed(entries: EntryTexts, holder: str, value: str, *, fields: bool) 
         holder,
         lambda text: _text_holds(text, value, fields=fields, listing=listing),
         forms,
+        by_line=by_line,
     )
 
 
@@ -13027,6 +13218,7 @@ def _wrong_entry_message(
             case = f", {RUN_IN_LOWER_CASE}" if lowered else ""
             listed = f"{where}{case}: {safe_finding_value(text)!r}"
         held = _held_by_chance(shown, _bytes_holding_by_chance(values, cited, entries), entries)
+        held += _named_there_only(shown, cited, entries)
         ends = "" if recorded else f" {WRONG_ENTRY_ENDS}"
         return f"{listed}{extra}{held}; {found}{unread}{ends}"
     quoted = safe_finding_value(", ".join(repr(value) for value in shown))
@@ -13044,6 +13236,7 @@ def _wrong_entry_message(
     by_chance = _bytes_holding_by_chance(values, cited, entries)
     spellings += _bytes_read(values, cited, entries, by_chance)
     held = _held_by_chance(shown, by_chance, entries)
+    held += _named_there_only(values, cited, entries)
     searched = "was not found as a whole value" if one else "were not found as whole values"
     return (
         f"{quoted}{extra} {searched} in {answers} {named}, which {citing}, read {spellings}"
@@ -13838,6 +14031,7 @@ def held_only_in_its_echo(
     forms: Iterable[str],
     *,
     launch: bool = True,
+    by_line: bool = True,
 ) -> str:
     """What an entry holds of a value that a lookup's own test finds whole only in its call's echo.
 
@@ -13853,7 +14047,9 @@ def held_only_in_its_echo(
     :data:`ECHO_FREE_HOLDS_IT_INSIDE` where each place is touched;
     :data:`ECHO_FREE_HOLDS_NONE` where they hold no spelling. A text nested
     past what can be walked tells no echo apart: ``""``. The echo is the
-    call's and, on the publish route's index, a read's launch text
+    call's, with ``by_line`` also in a plain text each line that names what the
+    call asked for and does not record it (:meth:`EntryTexts.question_apart`), and,
+    on the publish route's index, a read's launch text
     (:meth:`EntryTexts.with_launch_echoes`); ``launch`` false reads the call's
     alone.
     """
@@ -13862,6 +14058,10 @@ def held_only_in_its_echo(
         if launch
         else entries.echo_free_parts(entry_id, launch=False)
     )
+    forms = [str(form) for form in forms]
+    question_apart = getattr(entries, "question_apart", None)
+    if by_line and callable(question_apart):
+        parts = question_apart(entry_id, parts, forms)
     if any(rest is None for _whole, rest in parts):
         return ""
     if not any(rest != whole and held(whole) for whole, rest in parts):
@@ -14120,7 +14320,8 @@ def _not_found_whole_label(
     by_chance = _label_held_by_chance(values, cited, entries)
     # Beside a clause on what the bytes hold, the search said not to have found is the text's.
     where = "the text of " if by_chance else ""
-    head = f"{said} {'was' if one else 'were'} not found whole in {where}{', '.join(cited)}; "
+    head = f"{said} {'was' if one else 'were'} not found whole in {where}{', '.join(cited)}"
+    head += f"{_named_there_only(values, cited, entries, label=True)}; "
     head += by_chance
     if all(found_in[(holder, value)].whole for value in values for holder in holders):
         where = entries.named(holders[0]) if len(holders) == 1 else f"{len(holders)} other entries"
@@ -14204,7 +14405,11 @@ def _wrong_entry_label(
         if len(holders) == 1
         else f"{len(holders)} other entries hold {'it' if len(values) == 1 else 'them'}"
     )
-    return f"{said} {'is' if len(values) == 1 else 'are'} not in {', '.join(cited)}; {held}"
+    named = _named_there_only(values, cited, entries, label=True)
+    # An entry that names the value is not said to be without it.
+    lacks = "not found whole in" if named else "not in"
+    verb = ("was" if named else "is") if len(values) == 1 else ("were" if named else "are")
+    return f"{said} {verb} {lacks} {', '.join(cited)}{named}; {held}"
 
 
 # The escapes a JSON text writes, and what each stands for: a stored answer
@@ -14544,7 +14749,8 @@ def cited_id_violations(payload: Any, entries: EntryTexts | None) -> list[Violat
 
     An entry whose call failed, or whose answer is an error envelope, holds
     nothing here (:attr:`EntryTexts.failed`): it is never offered, and citing
-    it holds no id.
+    it holds no id. Nor does an answer that only repeats an id its call asked
+    for (:func:`answer_holds`).
 
     Not asked here: a row citing no entry the run holds text for, a row with
     a cited entry known to be partial (the id may be in the part that is not
@@ -14601,13 +14807,15 @@ def cited_id_violations(payload: Any, entries: EntryTexts | None) -> list[Violat
                     ]
                 else:
                     if not decidable(written) or any(
-                        entries.holds(ref, written, fields=True, as_bytes=True) for ref in answered
+                        entries.holds(ref, written, fields=True, as_bytes=True)
+                        and not _only_named_in(entries, ref, written)
+                        for ref in answered
                     ):
                         continue
                     holders = [
                         ref
                         for ref in entries.holding(written, fields=True)
-                        if ref not in cited and ref not in entries.failed
+                        if ref not in cited and not _only_named_in(entries, ref, written)
                     ]
             except (ValueError, OverflowError, RecursionError) as exc:
                 # An id no reader can take is not decidable: nothing is said of it.
@@ -14962,12 +15170,17 @@ def _hive_spellings() -> list[tuple[str, str]]:
     return spelt
 
 
-@lru_cache(maxsize=256)
 def _a_json_document(part: str) -> bool:
     """Whether one text an entry was read in is a JSON document: its strings and escapes are
     JSON's. Asked of a part (the answer, a page), never of the texts joined."""
-    if part.lstrip()[:1] not in ("{", "["):
-        return False
+    return part.lstrip()[:1] in ("{", "[") and _parses_as_json(part)
+
+
+# Kept for a text that opens as one alone: a plain answer is read without the question for each
+# value it is asked of, a text of its own each time.
+@lru_cache(maxsize=256)
+def _parses_as_json(part: str) -> bool:
+    """:func:`_a_json_document` for a text that opens as one."""
     try:
         json.loads(part)
     except ValueError:
@@ -15267,7 +15480,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
     the entry, with no other hive's spelling between (:func:`_hive_before`). A path
     one cited entry's code joins from its parts is held too, for this question
     alone (:func:`_joined_in`), and so is a value that closes a path or a run a cited
-    entry writes (:func:`_closes_a_held_text`).
+    entry writes (:func:`_closes_a_held_text`). An entry whose call failed holds no value,
+    nor does an answer that only repeats one its call asked for (:func:`answer_holds`).
 
     Held by one, the row stands. What none holds is one of two:
 
@@ -15330,7 +15544,7 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         # A cited item is read directly: it is in no lookup of the entries.
         cited_items = [ref for ref in among if ref not in entries.texts]
         if any(
-            entries.holds(ref, form, fields=True)
+            entries.holds(ref, form, fields=True) and not _only_named_in(entries, ref, form)
             for form in _stated_spellings(value, numbers=numbers)
             for ref in [*(_may_hold(form, True) & among), *cited_items]
         ):
@@ -15374,7 +15588,10 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
         if hive is None or not hive[1]:
             return False
         label, rest = hive
-        return any(_held_with_its_hive(label, rest, ref) for ref in sorted(_may_hold(rest) & among))
+        return any(
+            _held_with_its_hive(label, rest, ref) and not _only_named_in(entries, ref, rest)
+            for ref in sorted(_may_hold(rest) & among)
+        )
 
     def _said_of_the_entries(cell: str, among: set[str]) -> bool:
         # Whether a cited entry writes one of the words each part of a cell of plain words
@@ -15502,7 +15719,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
             cited = [ref for ref in _ids_in(row.get("evidence_refs")) if entries.has_text(ref)]
             if not cited or any(ref in entries.partial for ref in cited):
                 continue
-            among = set(cited)
+            # A failed call holds nothing: its text is the failure's.
+            answered = [ref for ref in cited if ref not in entries.failed]
+            among = set(answered)
             try:
                 if _literal_held(value, among, numbers):
                     continue
@@ -15512,7 +15731,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                 if (
                     len(parts) > 1
                     and all(len(part) >= _LISTED_PART_FLOOR for part in parts)
-                    and any(all(_held_by(part, {ref}, numbers) for part in parts) for ref in cited)
+                    and any(
+                        all(_held_by(part, {ref}, numbers) for part in parts) for ref in answered
+                    )
                 ):
                     continue
                 # A configuration cell of several spans, each literal held by
@@ -15539,8 +15760,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     ) and (
                         _literal_held(span, among, numbers)
                         or _numbers_held(span, after_a_word.get(span, ()), among)
-                        or _joined_in(entries, cited, span)
-                        or _closes_a_held_text(entries, cited, span)
+                        or _joined_in(entries, answered, span)
+                        or _closes_a_held_text(entries, answered, span)
                     ):
                         part_held = part_held or _tells(span, after_a_word.get(span, ()))
                         continue
@@ -15551,8 +15772,8 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                         for part in joined
                         if not (
                             _literal_held(part, among, numbers)
-                            or _joined_in(entries, cited, part)
-                            or _closes_a_held_text(entries, cited, part)
+                            or _joined_in(entries, answered, part)
+                            or _closes_a_held_text(entries, answered, part)
                         )
                     ]
                     if len(lacking) < len(joined):
@@ -15566,7 +15787,9 @@ def stated_value_violations(payload: Any, entries: EntryTexts | None) -> list[Vi
                     continue
                 if value not in held_elsewhere:
                     held_elsewhere[value] = decidable(value) and any(
-                        entries.holds(ref, value, fields=True) for ref in _may_hold(value, True)
+                        entries.holds(ref, value, fields=True)
+                        and not _only_named_in(entries, ref, value)
+                        for ref in _may_hold(value, True)
                     )
                 if held_elsewhere[value]:
                     continue
@@ -15689,12 +15912,13 @@ def _inside_fact(
         where = (
             f"{what} stands in {safe_finding_value(entries.named(ref))} only inside a longer run"
         )
+        named = _named_there_only([span], [ref], entries)
         if shown is None:
-            said.append(f"{where} of text, {RUN_NOT_SHOWN}.")
+            said.append(f"{where} of text, {RUN_NOT_SHOWN}{named}.")
             continue
         run, lowered = shown
         case = f", {RUN_IN_LOWER_CASE}" if lowered else ""
-        said.append(f"{where} of text{case}: {safe_finding_value(run)!r}.")
+        said.append(f"{where} of text{case}: {safe_finding_value(run)!r}{named}.")
     return " ".join(said)
 
 
@@ -15765,13 +15989,14 @@ def _unheld_row(
             f"{safe_finding_value(subject, whole=True)} stands in "
             f"{safe_finding_value(entries.named(ref))} only inside a longer run of text"
         )
+        named = _named_there_only([span], [ref], entries)
         shown = _run_shown(entries, ref, span)
         if shown is None:
-            facts.append(f"{where}, {RUN_NOT_SHOWN}")
+            facts.append(f"{where}, {RUN_NOT_SHOWN}{named}")
             continue
         run, lowered = shown
         case = f", {RUN_IN_LOWER_CASE}" if lowered else ""
-        facts.append(f"{where}{case}: {safe_finding_value(run)!r}")
+        facts.append(f"{where}{case}: {safe_finding_value(run)!r}{named}")
     more = len(inside) - _MAX_NAMED_IDS
     if more == 1:
         facts.append("and 1 more span stands only inside a longer run of text")
@@ -15806,6 +16031,7 @@ def _not_found_in(
     by_chance = _bytes_holding_by_chance(values, cited, entries)
     spellings = _bytes_read(values, cited, entries, by_chance)
     held = _held_by_chance(values[:_MAX_NAMED_IDS], by_chance, entries)
+    held += _named_there_only(values, cited, entries)
     searched = "was not found as a whole value" if one else "were not found as whole values"
     citing = ""
     if by_row:
@@ -15988,13 +16214,12 @@ def _one_line_of_prose(text: str) -> bool:
     return False
 
 
-def _values_in_answer(entries: EntryTexts, entry_id: str, *, prose_aside: bool = False) -> int:
+def _values_in_answer(entries: EntryTexts, entry_id: str) -> int:
     """How many values an entry's own answer and its pages hold.
 
     The lines the platform wrote to name a block hold none
-    (``agents.answer_blocks.texts_in``). With ``prose_aside`` an answer that is
-    one line of prose holds none either: "No matches found." may say so, and
-    only its words tell.
+    (``agents.answer_blocks.texts_in``), and neither does an answer that is one
+    line of prose: "No matches found." may say so, and only its words tell.
     """
     from malspark.agents.answer_blocks import texts_in
 
@@ -16002,7 +16227,7 @@ def _values_in_answer(entries: EntryTexts, entry_id: str, *, prose_aside: bool =
     return sum(
         _held_values(text, echoes)
         for text in texts_in(entries.answer_of(entry_id))
-        if not (prose_aside and _one_line_of_prose(text))
+        if not _one_line_of_prose(text)
     )
 
 
@@ -16014,7 +16239,7 @@ def _values_in_entry(entries: EntryTexts, entry_id: str) -> int:
     echoes = _call_echoes(entries, entry_id)
     holder = entries.entries.get(entries.holder_of.get(entry_id, entry_id))
     embedded = str(getattr(holder, "embedded_text", "") or "")
-    return _values_in_answer(entries, entry_id, prose_aside=True) + sum(
+    return _values_in_answer(entries, entry_id) + sum(
         _held_values(text, echoes) for text in texts_in(embedded)
     )
 
@@ -16023,8 +16248,10 @@ def _call_echoes(entries: EntryTexts, entry_id: str) -> frozenset[str]:
     """What an entry's answer may echo of its own call: the tool's name and each argument.
 
     A string argument is echoed as passed and by its last path component,
-    because a tool reports the file it read by its name.
+    because a tool reports the file it read by its name. Read once per entry.
     """
+    if entry_id in entries._echoes:
+        return entries._echoes[entry_id]
     found: set[str] = {str(entries.tools.get(entry_id, "") or "")}
     entry = entries.entries.get(entry_id)
 
@@ -16041,7 +16268,9 @@ def _call_echoes(entries: EntryTexts, entry_id: str) -> frozenset[str]:
             found.add(re.split(r"[\\/]", written)[-1])
 
     _walk(getattr(entry, "args", None) or {})
-    return frozenset(echo.strip().lower() for echo in found if echo.strip())
+    echoes = frozenset(echo.strip().lower() for echo in found if echo.strip())
+    entries._echoes[entry_id] = echoes
+    return echoes
 
 
 def _call_arguments(entries: EntryTexts, entry_id: str) -> Any:
@@ -17372,7 +17601,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         [
                             i
                             for i in entries.texts
-                            if i in candidates and answer_holds(entries, i, value)
+                            if i in candidates and answer_holds(entries, i, value, denied=True)
                         ],
                     )
                 )
@@ -17387,7 +17616,7 @@ def ledger_absences(payload: Any, entries: EntryTexts | None) -> list[_Absence]:
                         entry_id
                         for entry_id in dict.fromkeys(cited)
                         if entry_id not in entries.partial
-                        and answer_holds(entries, entry_id, value)
+                        and answer_holds(entries, entry_id, value, denied=True)
                         and not (place and _part_lacks(entries, entry_id, place, value))
                     ],
                 )
@@ -21717,6 +21946,15 @@ def answer_found_nothing(entry: Any) -> bool:
     if not places or not all(isinstance(place, list | dict) for place in places):
         return False
     return not select(answer, segments)
+
+
+def _found_none_of(entry: Any, asked: Collection[str], forms: Iterable[str]) -> bool:
+    """Whether an answer found nothing (:func:`answer_found_nothing`) to a call that asked for a
+    value spelt ``forms`` itself (``asked``, ``asked_values.asked_texts``): wherever it writes
+    the value then, it writes the question. A call given a longer text that only holds the
+    value, a path say, may answer with it as a find of its own (a file's digest)."""
+    wanted = {form.lower() for form in forms}
+    return answer_found_nothing(entry) and any(one.strip() in wanted for one in asked)
 
 
 def _entries_that_found_nothing(entries: Sequence[Any]) -> set[str]:

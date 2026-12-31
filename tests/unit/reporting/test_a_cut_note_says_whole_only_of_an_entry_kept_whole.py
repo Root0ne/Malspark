@@ -88,9 +88,7 @@ def test_a_value_of_an_entry_its_index_row_says_was_cut_is_not_said_whole() -> N
 
     assert "is cut to fit the page" in appendix
     assert "carries it whole" not in appendix
-    assert (
-        "no code is cut to fit it); the evidence ledger holds the entry under ev_0001._"
-    ) in appendix
+    assert ("a cell, 200 an item); the evidence ledger holds the entry under ev_0001._") in appendix
 
 
 def test_a_value_of_an_entry_kept_whole_keeps_its_words() -> None:
@@ -105,7 +103,7 @@ def test_a_value_of_an_entry_kept_whole_keeps_its_words() -> None:
     )
 
     assert (
-        "no code is cut to fit it); the evidence ledger carries it whole under ev_0001._"
+        "a cell, 200 an item); the evidence ledger carries it whole under ev_0001._"
     ) in _appendix(entry)
 
 
@@ -175,9 +173,7 @@ def test_a_value_of_a_section_citing_a_cut_and_a_whole_entry_is_not_said_whole()
     appendix = _rendered(_value_report(_hashes(truncated=True), whole))
 
     assert "carries it whole" not in appendix
-    assert "no code is cut to fit it); the evidence ledger holds the entries cited below._" in (
-        appendix
-    )
+    assert "a cell, 200 an item); the evidence ledger holds the entries cited below._" in (appendix)
 
 
 BODY = "int FUN_00401000(int a)\n{\n" + "  a = a + 1;\n" * 40 + "  return a;\n}\n"
@@ -224,5 +220,5 @@ def test_an_index_row_stored_before_the_cut_was_recorded_keeps_its_words() -> No
 
     assert not cites_a_cut_entry([entry.id], stored["evidence_index"])
     assert (
-        "no code is cut to fit it); the evidence ledger carries it whole under ev_0001._"
+        "a cell, 200 an item); the evidence ledger carries it whole under ev_0001._"
     ) in _rendered(MalwareReport.model_validate(stored))

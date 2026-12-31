@@ -927,19 +927,34 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a place no letter, digit or `_` of the run around it touches, read decoded:
   a model's own question echoed back is no record of the value, so a search
   that found nothing or a lookup about its own argument is no holder here,
-  for the answer, the reason or the row's evidence ids. On this route a read of
+  for the answer, the reason or the row's evidence ids. An answer in plain text
+  has no fields to tell the two apart by, so each line that names what the call
+  asked for is read by its form (`pipeline/asked_values.py`): it records the
+  value where the value stands alone on it, where only places and names stand
+  beside it (an address, a section, a file's name: `0x140012a0  X`), where either
+  stands behind the file and line number a search writes (`notes.txt:12:X`), or where
+  the line is a statement of code, in a listing or behind such a place. Any
+  other line that names it is running text about it and publishes nothing, in any
+  language, as a sentence that affirms has the form of one that denies. So does a row
+  with a word beside its address (`0x140012a0 hit0_0 X`): no form tells the word from
+  "missing". A value alone on its line is the question where another line says
+  that nothing was found and none says anything else. An entry whose call failed
+  holds nothing, and the refusal says so.
+  On this route a read of
   a further detonation also echoes that detonation's launch text (its
   `launched_with` field and the end of the launched process's command line;
   `EntryTexts.with_launch_echoes`), read through the same pair of texts with
   the same exception; the citation checks read it as before. The same scan records, for a row no cited entry holds
   whole, what the entries it read (the first `MAX_CITED`) hold instead
   (`HostIdentifier.unheld_as`, never in the model's schema), and the refusal
-  says it: the value whole only where a cited entry's answer repeats what its
-  call asked for, or only where a cited read states the launch text of its
+  says it: the value named only in a cited entry's answer to a call that asked for
+  it, in a place this check does not read as a record, or whole only where a cited
+  read states the launch text of its
   further detonation, named with that text (and, where the rest of that answer holds its text only
   inside a longer run, that too), the whole value written by a cited entry
   only as bytes, which the export does not read as a host value (the
-  citation check's byte reading, read for these words alone), the text only inside a longer run of letters or digits
+  citation check's byte reading, read for these words alone), the text only in
+  the answer of a call that failed, only inside a longer run of letters or digits
   (published all the same where those ends are all that is missing, below), only
   between spaces, or somewhere else not counted as the whole value; the
   earlier words where no entry read holds the text at all (`nowhere`); and,
@@ -1604,8 +1619,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   counted; one or two characters read as a number, which is
   never read alone — never that a span is in none of the cited entries, and, for a path, the whole leading part
   of at least two components a cited entry holds, where every string of that
-  sentence prints as it is; a kept row is marked beside its evidence, and a row
-  whose finding was never asked says so; the analyst report leaves a kept row to the
+  sentence prints as it is; a kept row is marked beside its evidence, in words and
+  never by a code's name, and a row whose finding was never asked says so; the analyst report leaves a kept row to the
   bundle, but prints one a cited entry holds another value of, with those none holds
   named beside it; a number alone, an algorithm's name of a few capitals and a size, and a
   value too common to tell count as no such value),
@@ -1815,8 +1830,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   the step's own address has an attributed row is not made.
   So a step citing a mock's empty answer or an unattributed capture is asked
   about and, if kept, printed with the
-  `report.flow_voice` note; a run with no observation prints that note beside
-  every step marked observed. The narrative and composer prompts say an empty sandbox
+  note that a check doubts that the sandbox saw all of it; a run with no observation
+  says "no sandbox observation in this run" beside every step marked observed. The narrative and composer prompts say an empty sandbox
   answer is not an execution. What the model writes anyway is printed as
   written.
 * **A technique's source is everyone who named it.** The ATT&CK table's Source

@@ -113,6 +113,8 @@ ECHO_ONLY = [
         {"pattern": "C:\\Temp\\a7.exe", "matches": [{"text": "C:/Temp/a7.exe"}]},
         {"pattern": "C:\\Temp\\a7.exe"},
     ),
+    # Plain text.
+    ("mutex", MUTEX, f"Searching for '{MUTEX}'...\nNo matches found.", {"pattern": MUTEX}),
 ]
 
 # An answer that holds the value whole only in its echo, and elsewhere only inside a run.
@@ -206,8 +208,6 @@ NOT_TOLD_APART = [
     ),
     # An echo inside a list item.
     ("file name", NAME, {"rows": [{"pattern": NAME}]}, {"pattern": NAME}),
-    # Plain text.
-    ("mutex", MUTEX, f"Searching for '{MUTEX}'...\nNo matches found.", {"pattern": MUTEX}),
 ]
 
 
@@ -282,11 +282,12 @@ class TestTheEchoLeavesEveryPublishedSurface:
 class TestTheRefusalsStillPartitionEveryUnheldRow:
     def test_the_words(self) -> None:
         assert UNHELD_WORDS[ONLY_IN_ITS_CALL] == (
-            "a cited entry holds it whole only where its answer repeats what its call asked for"
+            "a cited entry names it only in its answer to a call that asked for it, in a place "
+            "this check does not read as a record"
         )
         assert UNHELD_WORDS[ONLY_IN_ITS_CALL_ELSEWHERE_INSIDE] == (
-            "a cited entry holds it whole only where its answer repeats what its call asked "
-            "for; elsewhere only inside a longer run of text"
+            "a cited entry names it only in its answer to a call that asked for it, in a place "
+            "this check does not read as a record; elsewhere only inside a longer run of text"
         )
 
     def test_an_echo_is_said_before_another_entry_s_run(self) -> None:

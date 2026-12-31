@@ -8704,19 +8704,28 @@ _VALUES_NAMED = 5
 def _holders(values: Sequence[str], cited: Collection[str], held: HeldValues) -> dict[str, str]:
     """Each of ``values`` one of the ``cited`` entries holds, as text or as the bytes it
     writes, with the first that does; else any entry of the run that holds it so or as one of
-    several strings stored one behind the other."""
+    several strings stored one behind the other. None whose call failed."""
     texts = held.entries
+
+    def _holds(entry_id: str, value: str) -> bool:
+        return entry_id not in texts.failed and texts.holds(
+            entry_id, value, fields=True, as_bytes=True
+        )
+
     ids = [i for i in sorted(cited) if texts.has_text(i)]
     out: dict[str, str] = {}
     for value in values:
-        holder = next((i for i in ids if texts.holds(i, value, fields=True, as_bytes=True)), "")
+        holder = next((i for i in ids if _holds(i, value)), "")
         if not holder:
             low = value.lower()
-            holder = next(iter(texts.holding(value, fields=True)), "") or next(
+            holding = (i for i in texts.holding(value, fields=True) if _holds(i, value))
+            holder = next(holding, "") or next(
                 (
                     i
                     for i, text in texts.texts.items()
-                    if low in text and _placed_inside(texts, i, value, joined=True) is not None
+                    if low in text
+                    and i not in texts.failed
+                    and _placed_inside(texts, i, value, joined=True) is not None
                 ),
                 "",
             )

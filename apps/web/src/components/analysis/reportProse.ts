@@ -84,6 +84,13 @@ function unresolvedOf(mr: MalwareReport | null | undefined, code: string): strin
     .map((row) => String(row.message ?? ""));
 }
 
+/** What a row says of a finding naming it, by the finding's code: the words the exported report
+ *  prints, never the code. */
+const ROW_WORDS = {
+  "report.flow_voice": "a check doubts that the sandbox saw all of it",
+  "report.identifier_uncited": "cites no entry of this run",
+};
+
 /** The orders of the steps a kept `report.flow_voice` finding names. */
 export function flowFindings(mr: MalwareReport | null | undefined): Set<string> {
   const out = new Set<string>();
@@ -126,11 +133,19 @@ export function sandboxObserved(mr: MalwareReport | null | undefined): boolean {
 
 /** The platform's note beside a step, or `""`: the same words the exported report prints. */
 export function flowNote(mr: MalwareReport | null | undefined, step: FlowStep): string {
-  if (flowFindings(mr).has(String(step.order))) return "unresolved: report.flow_voice";
+  if (flowFindings(mr).has(String(step.order))) return ROW_WORDS["report.flow_voice"];
   if (step.voice === "observed" && !sandboxObserved(mr)) {
-    return "unresolved: report.flow_voice; no sandbox observation in this run";
+    return "no sandbox observation in this run";
   }
   return "";
+}
+
+/** The platform's note beside each host identifier, `""` for none: the exported report's words. */
+export function identifierNotes(mr: MalwareReport | null | undefined): string[] {
+  const uncited = identifierFindings(mr);
+  return hostIdentifiers(mr).map((_, i) =>
+    uncited.has(i + 1) ? ROW_WORDS["report.identifier_uncited"] : "",
+  );
 }
 
 const SCHEMES: Record<string, string> = { http: "hxxp", https: "hxxps", ftp: "fxp" };

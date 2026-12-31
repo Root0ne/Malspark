@@ -125,9 +125,18 @@ class TestAOneLineCut:
         assert "y" * 159 + "…" in appendix
         assert (
             "_A value above that ends in … is cut to fit the page (160 characters a cell, "
-            "200 an item; no code is cut to fit it); the evidence ledger carries it whole "
+            "200 an item); the evidence ledger carries it whole "
             "under ev_0007._"
         ) in appendix
+
+    def test_the_note_claims_nothing_of_a_code_cell_that_was_cut(self) -> None:
+        # One line of code has no listing of its own: its cell is cut like any other.
+        line = "return qwzx_step(" + ", ".join(f"arg_{n}" for n in range(60)) + ");"
+        appendix = _appendix(_report([["0x401000", line]]))
+
+        assert line not in appendix and line[:100] in appendix
+        assert "is cut to fit the page (160 characters a cell, 200 an item);" in appendix
+        assert "no code is cut" not in appendix
 
     def test_a_section_with_nothing_cut_says_nothing(self) -> None:
         assert "is cut to fit the page" not in _appendix(_report([["note", "short"]]))

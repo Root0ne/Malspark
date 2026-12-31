@@ -1488,10 +1488,10 @@ FOUND_INSIDE = f"found in {{entries}} {ENDS_NOT_MARKED}"
 # cited entry's answer repeats its own call, or only where a cited read of a
 # further detonation states that detonation's launch text (and, where that
 # answer shows it, elsewhere only inside a longer run of text), the text only inside a longer run
-# of letters or digits, only between spaces, or somewhere this check does not
-# count as the value's whole. A value whose text no cited entry holds in any
-# spelling (:data:`NOWHERE`) keeps :data:`NOT_IN_THE_CITED`; a row whose record
-# holds no word of what the scan found (a report stored before the scan recorded
+# of letters or digits, only in the answer of a call that failed, only between spaces, or
+# somewhere this check does not count as the value's whole. A value whose text no cited
+# entry holds in any spelling (:data:`NOWHERE`) keeps :data:`NOT_IN_THE_CITED`; a row whose
+# record holds no word of what the scan found (a report stored before the scan recorded
 # it) says only what its record holds (:data:`NOT_RECORDED_AS_HELD`).
 ONLY_IN_ITS_CALL = "only_in_its_call"
 ONLY_IN_ITS_CALL_ELSEWHERE_INSIDE = "only_in_its_call_elsewhere_inside"
@@ -1502,6 +1502,7 @@ ONLY_IN_ITS_LAUNCH = "only_in_its_launch"
 ONLY_IN_ITS_LAUNCH_ELSEWHERE_INSIDE = "only_in_its_launch_elsewhere_inside"
 AS_BYTES = "as_bytes"
 INSIDE_A_LONGER_RUN = "inside_a_longer_run"
+IN_A_FAILED_CALL = "in_a_failed_call"
 BETWEEN_SPACES = "between_spaces"
 NOT_WHOLE = "not_whole"
 NOWHERE = "nowhere"
@@ -1528,9 +1529,11 @@ INDICATORS_READ_IN_PART = (
     "others; {count} more that no signatures answer lists {were} not read"
 )
 READ_OF_THE_CITED = "this check reads the first {read} of the {cited} entries it cites"
-# What a cited entry holds whole only in its answer's echo of its own call.
+# What a cited entry holds whole only where its answer names what its call asked for, in a field
+# that repeats the call or on a line not told apart: no more than was read is said of it.
 ONLY_IN_ITS_CALL_WORDS = (
-    "a cited entry holds it whole only where its answer repeats what its call asked for"
+    "a cited entry names it only in its answer to a call that asked for it, in a place this check "
+    "does not read as a record"
 )
 # What a cited read of a further detonation holds whole only where it states that
 # detonation's launch text, with the launch text where the report holds it.
@@ -1553,6 +1556,10 @@ UNHELD_WORDS = {
     ),
     INSIDE_A_LONGER_RUN: (
         "a cited entry holds its text only inside a longer run of letters or digits"
+    ),
+    IN_A_FAILED_CALL: (
+        "a cited entry holds its text only in the answer of a call that failed, which is no "
+        "record of it"
     ),
     BETWEEN_SPACES: (
         "the cited entries hold it only between spaces, which this check does not count as "
@@ -1608,9 +1615,11 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     same delimiting. A text that is a JSON document is also read by its strings
     decoded (``validation.strings_writing``), the value there as itself.
 
-    A cited entry this reading finds the value whole in only in the echo of
-    its own call (``validation.held_only_in_its_echo``: whole in a text with
-    nothing taken out, in none once what repeats the call's arguments is out)
+    A cited entry whose call failed (``EntryTexts.failed``) holds nothing here:
+    its text is the failure's. A cited entry this reading finds the value whole in only in the
+    echo of its own call (``validation.held_only_in_its_echo``: whole in a text with
+    nothing taken out, in none once what repeats the call's arguments is out, in a
+    plain text by the form of its lines: ``pipeline.asked_values``)
     holds nothing here — a model's own question echoed back is no record of
     the value — unless its echo-free text holds a spelling of the value at a
     place no letter, digit or ``_`` of the run around it touches, read decoded,
@@ -1624,13 +1633,14 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     (``EntryTexts.holds_as_bytes``, read for these words alone: the export
     reads no bytes) writes it whole only as bytes; an entry whose every place
     of the text has a letter or a digit running on at an end holds it only
-    inside a longer run; where every
+    inside a longer run; one whose call failed says that; where every
     place in every entry has a space at both ends, outside any recorded command
     line that holds the text, they hold it only between spaces; any other place
     is somewhere this check does not count as the whole value; and where no entry
     read holds its text in any spelling, :data:`NOWHERE`. Where a run is all that is
     said, the entries it stands in that way outside the echo of their own calls are
-    named (:func:`_stands_inside`): the value is published on them.
+    named (:func:`_stands_inside`): the value is published on them, whatever another
+    cited entry only repeats of its call.
     """
     from malspark.agents._indicator_denylists import whole_value_in
     from malspark.pipeline.validation import (
@@ -1651,6 +1661,7 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     # What a string of a JSON text says, read decoded, is the value as itself.
     decoded = _Spellings(lowered, bare, stream, kind, listing=False, plain=True)
     listings: frozenset[str] = getattr(entries, "code_listings", frozenset())
+    failed = _failed_in(entries)
     cited = _cited(getattr(item, "evidence_refs", None) or [])
     candidates: set[str] = set()
     plain = spelt[False]
@@ -1669,6 +1680,10 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
         read = spelt[ref.lower() in listings]
         paths = kind is not None and kind.shape in ("folder", "file_name")
         forms = [*read.forms, *read.names, *read.stream]
+        if ref.lower() in failed:
+            # What it writes is the failure's: no record of the value, whole or not.
+            found.append(IN_A_FAILED_CALL if _held_as(text, forms, False) else "")
+            continue
 
         def _whole_in(text: str, read: _Spellings = read, paths: bool = paths) -> bool:
             # The value whole in one text, delimited where its kind is.
@@ -1747,6 +1762,9 @@ def scan_cited(entries: Any, item: Any) -> HeldScan:
     if out:
         return HeldScan(held=tuple(out))
     unheld_as = _unheld_as(found) or NOWHERE
+    if inside and unheld_as in (ONLY_IN_ITS_CALL, ONLY_IN_ITS_CALL_ELSEWHERE_INSIDE):
+        # An entry that only repeats its question takes nothing from one that shows the value.
+        unheld_as = INSIDE_A_LONGER_RUN
     return HeldScan(
         unheld_as=unheld_as,
         inside=tuple(inside) if unheld_as == INSIDE_A_LONGER_RUN else (),
@@ -1763,7 +1781,7 @@ def _stands_inside(entries: Any, ref: str, value: str, forms: Sequence[str]) -> 
 
     if len(value) < QUOTE_FLOOR:
         return False
-    parts = _echo_free_parts_of(entries, ref)
+    parts = _echo_free_parts_of(entries, ref, forms)
     return place_among_joined_strings(entries, ref, parts, forms, certain=True) is not None
 
 
@@ -1996,6 +2014,11 @@ def _held_as(text: str, forms: Sequence[str], in_a_line: bool) -> str:
     return NOT_WHOLE if seen else ""
 
 
+def _failed_in(entries: Any) -> frozenset[str]:
+    """The entries whose call failed (``EntryTexts.failed``): they record nothing."""
+    return getattr(entries, "failed", None) or frozenset()
+
+
 def _writes_as_bytes(entries: Any, ref: str, value: str) -> bool:
     """Whether a cited entry's text writes ``value`` as bytes chance does not explain
     (``EntryTexts.holds_as_bytes``, the citation check's one byte reading): read only to say
@@ -2040,6 +2063,7 @@ _UNHELD_ORDER = (
     ONLY_IN_ITS_LAUNCH,
     AS_BYTES,
     INSIDE_A_LONGER_RUN,
+    IN_A_FAILED_CALL,
 )
 # The readings recorded with the detonation whose launch text holds the value.
 _LAUNCH_KEYS = frozenset({ONLY_IN_ITS_LAUNCH, ONLY_IN_ITS_LAUNCH_ELSEWHERE_INSIDE})
@@ -2050,7 +2074,7 @@ def _unheld_as(found: Sequence[str]) -> str:
     the first reading of :data:`_UNHELD_ORDER` an entry gives (an entry holding it whole
     only in the echo of its own call, then a read holding it whole only where it states its
     detonation's launch text, with that detonation, then one writing it whole only as bytes,
-    then one holding it only inside a longer run); every
+    then one holding it only inside a longer run, then one whose call failed); every
     entry that holds it holding it only between spaces says that; nothing held says
     ``""``."""
     held = [what for what in found if what]
@@ -2082,12 +2106,17 @@ def _parts_of(entries: Any, ref: str) -> tuple[str, ...]:
     return parts_of(ref) if parts_of is not None else (entries.text_of(ref),)
 
 
-def _echo_free_parts_of(entries: Any, ref: str) -> list[str]:
+def _echo_free_parts_of(entries: Any, ref: str, forms: Sequence[str] = ()) -> list[str]:
     """:func:`_parts_of` without the echo of the entry's own call and its launch text
-    (``EntryTexts.echo_free_parts``); a text no echo is told apart in is left out."""
+    (``EntryTexts.echo_free_parts``), and without the lines that only repeat the question for a
+    value spelt ``forms`` (``EntryTexts.question_apart``); a text no echo is told apart in is
+    left out."""
     if not callable(getattr(entries, "echo_free_parts", None)):
         return list(_parts_of(entries, ref))
-    return [rest for _whole, rest in entries.echo_free_parts(ref) if rest is not None]
+    parts = entries.echo_free_parts(ref)
+    if forms:
+        parts = entries.question_apart(ref, parts, forms)
+    return [rest for _whole, rest in parts if rest is not None]
 
 
 def command_line_arguments(text: str) -> tuple[tuple[str, ...], ...]:
@@ -2753,6 +2782,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
             )
         return writes[ref, echo_free]
 
+    failed = _failed_in(entries)
     own = _OwnFunctionRows(entries)
     for index, item in enumerate(rows):
         scan = (
@@ -2775,7 +2805,8 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
                 item.held_in = [
                     ref
                     for ref in _cited(getattr(item, "evidence_refs", None) or [])
-                    if any(
+                    if ref.lower() not in failed
+                    and any(
                         write.name and write.of_path == said
                         for write in _writes_in(ref, echo_free=True)
                     )
@@ -2808,6 +2839,7 @@ class _OwnFunctionRows:
 
     def __init__(self, entries: Any) -> None:
         self._entries: Mapping[str, Any] = getattr(entries, "entries", None) or {}
+        self._failed = _failed_in(entries)
         self._read: tuple[Any, OwnRows] | None = None
         self._cited: dict[str, frozenset[int]] = {}
 
@@ -2840,7 +2872,7 @@ class _OwnFunctionRows:
         if ref not in self._cited:
             from malspark.agents.own_code import functions_listed
 
-            entry = self._entries.get(ref)
+            entry = self._entries.get(ref) if ref not in self._failed else None
             listed = functions_listed(index, [entry]) if entry is not None else None
             self._cited[ref] = (
                 frozenset({*listed.whole, *listed.in_part}) if listed is not None else frozenset()

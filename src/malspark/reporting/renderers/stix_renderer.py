@@ -80,6 +80,7 @@ from malspark.extractors.network_extractor import (
     url_host,
     without_port,
 )
+from malspark.pipeline.asked_values import asked_texts, without_the_question
 from malspark.pipeline.events import safe_finding_value
 from malspark.reporting import tool_kinds
 from malspark.reporting.call_bindings import (
@@ -187,7 +188,7 @@ from malspark.schemas.stix_pattern import (
 )
 from malspark.tools.call_sites import passed_to_words
 from malspark.tools.strings import _KNOWN_TLDS, CUT_QUOTED, URL_MAY_END_EARLIER
-from malspark.utils.written_forms import json_strings
+from malspark.utils.written_forms import json_strings, written_forms
 
 _SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 
@@ -8995,8 +8996,9 @@ LEFT_OUT: dict[str, tuple[str, str]] = {
     LEFT_UNREAD: ("an answer", "whose rows the publish rule cannot read"),
     LEFT_UNLISTED: ("an indicator of a signature", "which no signatures answer of this run lists"),
     LEFT_ECHO: (
-        "what its call was given",
-        "which its answer repeats (its other fields are not taken as a confirmation of it)",
+        "its answer to a call that was given it",
+        "where this check reads no record of it (its other fields are not taken as a confirmation "
+        "of it)",
     ),
 }
 # Which indicator that is, where its process is of the sample's tree.
@@ -9152,7 +9154,11 @@ def _mentioned_in_the_run(
         entry_id = str(getattr(entry, "id", "") or "")
         if _held(counted):
             said, apart = _recorded_apart_from_its_call(
-                entry, None, _placer(report), entry_kind, _held
+                entry,
+                None,
+                _placer(report),
+                entry_kind,
+                lambda given: spellings if _held(given) else (),
             )
             counted, left = said.lower(), {why: held.lower() for why, held in apart.items()}
         if _held(counted):
@@ -9173,7 +9179,8 @@ def _entry_records(
     report: Any, entries: Sequence[Any]
 ) -> list[tuple[Any, str, str, str, dict[str, str], str]]:
     """Each observing entry, its tool, its standing, its text that counts, the rest by why, and
-    its kind."""
+    its kind. One whose call failed observed nothing."""
+    from malspark.pipeline.validation import _answer_failed
     from malspark.reporting.asked_names import without_asked
     from malspark.reporting.builder import evidence_index_row
 
@@ -9183,6 +9190,8 @@ def _entry_records(
         named = str(getattr(entry, "tool", "") or "")
         row = evidence_index_row(entry)
         if getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):
+            continue
+        if _answer_failed(entry):
             continue
         standing = tool_kinds.second_source_standing(row, named, _steps_run(entry))
         if standing == tool_kinds.REREADS:
@@ -9354,35 +9363,51 @@ _MAKING_CALL_RE = re.compile(
 
 
 def _recorded_apart_from_its_call(
-    entry: Any, corpus: Any, placer: _Placer, kind: str, given: Callable[[str], bool]
+    entry: Any, corpus: Any, placer: _Placer, kind: str, given: Callable[[str], Iterable[str]]
 ) -> tuple[str, dict[str, str]]:
     """:func:`_recorded_text`, what the entry's answer only repeats of its call left out.
 
-    ``given`` says whether the call's arguments hold a value the caller asks
-    about; an answer to any other call is read as it is. What the answer holds
-    with the repeat and not without it is left out by :data:`LEFT_ECHO`.
+    ``given`` names the values the caller asks about that the call's arguments hold
+    (``asked_values.asked_texts``); an answer to any other call is read as it is. What
+    the answer holds with the repeat and not without it is left out by :data:`LEFT_ECHO`.
     """
     text, left = _recorded_text(entry, corpus, placer, kind)
-    args = getattr(entry, "args", None)
-    if not args or not given("\n".join(_leaves(args)).lower()):
+    asked = list(given("\n".join(asked_texts(getattr(entry, "args", None)))))
+    if not asked:
         return text, left
-    counted, left = _recorded_text(entry, corpus, placer, kind, echo=False)
+    counted, left = _recorded_text(entry, corpus, placer, kind, asked=asked)
     return counted, left if counted == text else {**left, LEFT_ECHO: text}
 
 
-def _less_its_call(record: Any, args: Any) -> Any:
-    """A record without what repeats the call's arguments at the place the call gives them
-    (``validation._without_call_echoes``); as it is where it cannot be walked."""
+def _less_its_call(record: Any, entry: Any, asked: Sequence[str]) -> Any:
+    """A record without what repeats the arguments of the entry's call at the place the call
+    gives them (``validation._without_call_echoes``), and without the values ``asked`` where a
+    text of it only repeats the question; as it is where it cannot be walked."""
     from malspark.pipeline.validation import _without_call_echoes
 
     try:
-        return json.loads(_without_call_echoes(json.dumps(record, default=str), args))
+        whole = json.dumps(record, default=str)
+        rest = _without_call_echoes(whole, getattr(entry, "args", None))
+        return json.loads(_less_the_question(rest, entry, asked, whole))
     except (ValueError, TypeError, RecursionError):
         return record
 
 
+def _less_the_question(text: str, entry: Any, asked: Sequence[str], whole: str) -> str:
+    """``text`` of an entry's answer ``whole`` without the values ``asked`` where a line of it
+    only repeats what the call asked for (``asked_values.without_the_question``)."""
+    from malspark.pipeline.validation import _found_none_of
+
+    forms = [form for value in asked for form in written_forms(value)]
+    given = asked_texts(getattr(entry, "args", None))
+    nothing = _found_none_of(entry, given, forms)
+    return without_the_question(
+        text, forms, given, whole=whole, found_nothing=nothing, value_alone=True
+    )
+
+
 def _recorded_text(
-    entry: Any, corpus: Any, placer: _Placer, kind: str, *, echo: bool = True
+    entry: Any, corpus: Any, placer: _Placer, kind: str, *, asked: Sequence[str] = ()
 ) -> tuple[str, dict[str, str]]:
     """What an observing entry holds that can be a second source, and what it holds that cannot.
 
@@ -9397,8 +9422,8 @@ def _recorded_text(
     kind) is not known to number processes as the listing does: its row is left
     out only where the listing places its process outside the tree. An answer
     that is no record (prose, a decoder's text) is read whole. A text that stood
-    beside the answer is read by the same rules, apart from it. ``echo`` false
-    reads a record without what it repeats of the entry's own call.
+    beside the answer is read by the same rules, apart from it. ``asked``, the values the
+    entry's own call asked for: what only repeats its call is left out.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
 
@@ -9415,8 +9440,9 @@ def _recorded_text(
         records.append(json.loads(said))
     except (ValueError, RecursionError):
         prose = _written_strings(said)
-    if not echo:
-        records = [_less_its_call(record, args) for record in records]
+    if asked:
+        records = [_less_its_call(record, entry, asked) for record in records]
+        prose = _less_the_question(prose, entry, asked, prose)
 
     def _by_process(*stating: Any) -> bool:
         # Whether a row must name its process: the kind's rule, or that of the
@@ -9681,13 +9707,15 @@ def second_source_reads(
     (``launch_echo.launch_echoed``): such a value is recorded apart
     (``launch_echo``), with the detonation, and the entry is recorded for it
     even where it holds no other. An answer that only repeats a value its own
-    call was given holds it no more than the call does. A value an entry holds only in a record
+    call was given holds it no more than the call does, and a call that failed holds
+    none. A value an entry holds only in a record
     that confirms nothing is recorded apart too (``only_in``), by what that
     record is (:data:`LEFT_OUT`). Built once at build time and stored on the
     report (``MalwareReport.second_source_reads``): the IOC table, the feed
     and the export read this one record.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.pipeline.validation import _answer_failed
     from malspark.reporting.launch_echo import launch_echoed
 
     asked = _asked_values(report)
@@ -9714,6 +9742,9 @@ def second_source_reads(
         row = index.get(entry_id)
         if not entry_id or getattr(entry, "repeated_of", None) or _sweeps_the_strings(row, named):
             continue
+        # What a failed call writes is the failure's: it read nothing.
+        if _answer_failed(entry):
+            continue
         standing = tool_kinds.second_source_standing(row, named, _steps_run(entry))
         listed = row if row is not None else {"tool": named}
         kind = tool_kinds.kind_of(listed) or tool_kinds.stored_platform_kind(listed)
@@ -9727,7 +9758,7 @@ def second_source_reads(
                 corpus,
                 placer,
                 kind,
-                lambda given: bool(_held_asked(asked_as, given, cut, paths)),
+                lambda given: _held_asked(asked_as, given, cut, paths),
             )
         held = _held_asked(asked_as, text.lower(), cut, paths)
         holds = sorted({asked_as[value] for value in held})

@@ -330,23 +330,23 @@ class TestTheReportMarksAKeptRow:
         text = self._rendered("configuration item 1 (Interval: '7000') is in none of …")
 
         row = next(line for line in text.splitlines() if line.startswith("| Interval"))
-        assert f"ev_0020 (unresolved: {STATED_VALUE_UNHELD_CODE})" in row
+        assert "ev_0020 (no record of the value found in the entries cited)" in row
         host = next(line for line in text.splitlines() if "ExampleExport" in line)
-        assert STATED_VALUE_UNHELD_CODE not in host
+        assert "no record of the value found in the entries cited" not in host
 
     def test_rows_named_together_are_each_marked(self) -> None:
         text = self._rendered("configuration items 1, 4 are each in none of …")
 
         row = next(line for line in text.splitlines() if line.startswith("| Interval"))
-        assert f"(unresolved: {STATED_VALUE_UNHELD_CODE})" in row
+        assert "(no record of the value found in the entries cited)" in row
 
     def test_a_kept_identifier_row_is_marked_beside_its_evidence(self) -> None:
         text = self._rendered("identifier 1 (Registry key: 'x') is in none of …")
 
         host = next(line for line in text.splitlines() if "ExampleExport" in line)
-        assert f"ev_0005 (unresolved: {STATED_VALUE_UNHELD_CODE})" in host
+        assert "ev_0005 (no record of the value found in the entries cited)" in host
         row = next(line for line in text.splitlines() if line.startswith("| Interval"))
-        assert STATED_VALUE_UNHELD_CODE not in row
+        assert "no record of the value found in the entries cited" not in row
 
 
 class TestOddAndLargeInput:

@@ -12,6 +12,7 @@ import {
   hasTechnicalAnalysis,
   hostIdentifiers,
   identifierFindings,
+  identifierNotes,
   keyFindings,
   noSummaryReason,
 } from "../reportProse";
@@ -133,7 +134,7 @@ describe("the platform's note beside a model's row", () => {
       } as MalwareReport["run_summary"],
     });
     expect(flowNote(mr, { order: 2, action: "x", voice: "observed", evidence_refs: [] })).toBe(
-      "unresolved: report.flow_voice",
+      "a check doubts that the sandbox saw all of it",
     );
     expect(flowNote(mr, { order: 1, action: "x", voice: "observed", evidence_refs: [] })).toBe("");
   });
@@ -141,7 +142,7 @@ describe("the platform's note beside a model's row", () => {
   it("says a step marked observed has no observation to rest on", () => {
     const mr = report({ dynamic: null, network: null });
     expect(flowNote(mr, { order: 1, action: "x", voice: "observed", evidence_refs: [] })).toBe(
-      "unresolved: report.flow_voice; no sandbox observation in this run",
+      "no sandbox observation in this run",
     );
   });
 
@@ -204,8 +205,10 @@ describe("the host identifiers the report model read", () => {
     expect(hasTechnicalAnalysis(mr)).toBe(false);
   });
 
-  it("names the identifier a kept finding names", () => {
+  it("names the identifier a kept finding names, and says it in words", () => {
+    const identifier = (value: string) => ({ kind: "mutex", value, evidence_refs: [] });
     const mr = report({
+      technical_analysis: { host_identifiers: [identifier("Ab1"), identifier("Cd2")] },
       run_summary: {
         validation: {
           unresolved: [
@@ -219,5 +222,6 @@ describe("the host identifiers the report model read", () => {
       } as MalwareReport["run_summary"],
     });
     expect([...identifierFindings(mr)]).toEqual([2]);
+    expect(identifierNotes(mr)).toEqual(["", "cites no entry of this run"]);
   });
 });

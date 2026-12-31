@@ -114,7 +114,7 @@ class TestTheReport:
 
         line = next(line for line in text.splitlines() if "reply parser" in line)
         assert "[ev_0105]" in line
-        assert "cited to an entry it was not found whole in" in line
+        assert "cited to an entry this check reads no record of it in" in line
         assert "it was found whole in ev_0107 (floss)" in line
 
     def test_a_row_is_marked_beside_its_evidence_and_no_other_place(self) -> None:
@@ -137,7 +137,7 @@ class TestTheReport:
         text = MarkdownRenderer().render(report)
 
         stop = next(line for line in text.splitlines() if line.startswith("| Stop word"))
-        assert "ev_0105 **[cited to an entry it was not found whole in:" in stop
+        assert "ev_0105 **[cited to an entry this check reads no record of it in:" in stop
         halt = next(line for line in text.splitlines() if line.startswith("| Halt word"))
         assert "cited to an entry" not in halt
         reads = next(line for line in text.splitlines() if "also reads" in line)
@@ -158,7 +158,9 @@ class TestTheReport:
         text = MarkdownRenderer().render(report)
 
         line = next(line for line in text.splitlines() if "Replies end with" in line)
-        assert line.index("ev_0105") < line.index("cited to an entry it was not found whole in")
+        assert line.index("ev_0105") < line.index(
+            "cited to an entry this check reads no record of it in"
+        )
         assert "it was found whole in ev_0107 (floss)" in line
 
 
@@ -248,7 +250,7 @@ class TestTheLabel:
         text = MarkdownRenderer().render(report)
 
         line = next(line for line in text.splitlines() if "It stops on" in line)
-        assert line.count("cited to an entry it was not found whole in") == 1
+        assert line.count("cited to an entry this check reads no record of it in") == 1
         assert (
             "it was found whole in ev_0107 (floss)" in line
             and "it was found whole in 2 other entries" in line

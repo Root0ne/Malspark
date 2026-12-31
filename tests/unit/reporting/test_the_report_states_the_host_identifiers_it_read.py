@@ -282,7 +282,7 @@ class TestTheReportPrintsIt:
 
         text = MarkdownRenderer().render(report)
 
-        assert "no evidence cited (unresolved: report.identifier_uncited)" in text
+        assert "no evidence cited (cites no entry of this run)" in text
 
     def test_a_report_stored_before_the_field_existed_still_renders(self) -> None:
         stored = _report(technical_analysis=TechnicalAnalysis()).model_dump(mode="json")

@@ -119,11 +119,48 @@ class TestWhatACallWasGivenIsNoSecondSource:
             {"mutex": MUTEX, "matches": [{"created": MUTEX, "times": 2}]},
             {"matches": [{"mutex": MUTEX}]},
             {"mutex": MUTEX, "log": f"created {MUTEX} at start"},
-            f"mutex created: {MUTEX}",
+            f"pid 4 opened two\n0x140012a0  {MUTEX}",
+            MUTEX,
         ],
     )
     def test_an_answer_that_holds_it_beside_the_call_s_words_confirms_it(self, answer: Any) -> None:
         assert publishes(_published(_asked(answer, {"mutex": MUTEX}), MUTEX))
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            f"No mutex matching '{MUTEX}' was seen.",
+            f"Searching for {MUTEX} ... 0 results",
+            f"mutex: {MUTEX}\nmatches: 0",
+            [{"type": "text", "text": f"no process opened {MUTEX}"}],
+            # Nothing in its form parts a sentence that affirms from one that denies.
+            f"mutex created: {MUTEX}",
+        ],
+    )
+    def test_nor_does_a_plain_text_that_only_repeats_the_question(self, answer: Any) -> None:
+        report = _asked(answer, {"mutex": MUTEX})
+
+        said = _published(report, MUTEX)
+        assert not publishes(said)
+        assert "holds it only in its answer to a call that was given it, where this check" in said
+        assert "repeats" not in said
+        assert report.second_source_reads[0].only_in == {LEFT_ECHO: [MUTEX.lower()]}
+
+    @pytest.mark.parametrize("args", [{"mutex": MUTEX}, {}])
+    def test_nor_does_a_call_that_failed(self, args: dict[str, Any]) -> None:
+        report = _asked({"created": [MUTEX]}, args)
+        failed = LedgerEntry(
+            id="ev_0001",
+            agent="dynamic",
+            tool="watcher",
+            args=args,
+            output=f"timeout while watching {MUTEX}",
+            ok=False,
+        )
+        report.second_source_reads = second_source_reads(report, [failed])
+
+        assert not publishes(_published(report, MUTEX))
+        assert report.second_source_reads == []
 
     def test_an_answer_to_a_call_that_was_not_given_it_confirms_it(self) -> None:
         report = _asked({"mutex": MUTEX}, {"pid": 4})
