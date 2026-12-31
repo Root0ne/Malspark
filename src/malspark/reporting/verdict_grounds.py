@@ -414,7 +414,7 @@ class Record:
                 "own, on entries that show all their rows"
             )
         # The values are those a text of nothing does not hold.
-        values = not_held(rest, "", ())
+        values = not_held(rest, ())
         lacking = {one: self._lacking(rest, values, one) for one in ids}
         if nowhere := [value for value in values if all(value in lacking[one] for one in ids)]:
             yield (
@@ -469,7 +469,7 @@ class Record:
         text = _same(answer)
         if any(map(str.isalpha, name)) and all(word in text for word in _same(name).split()):
             return True
-        if not not_held(f'"{name}"', "", [answer]):
+        if not not_held(f'"{name}"', [answer]):
             return True
         return not self._grounds._asked_for(entry, name) and value_held(self.entries, entry, name)
 
@@ -480,13 +480,13 @@ class Record:
         answer = self._answer(entry)
         named = (one for one in _parts_of(name) if checkable_values(one) == [one])
         held = (one for one in named if any(map(str.isalpha, one)))
-        return next((one for one in held if not not_held(f'"{one}"', "", [answer])), "")
+        return next((one for one in held if not not_held(f'"{one}"', [answer])), "")
 
     def _lacking(self, said: str, values: Sequence[str], entry: str) -> set[str]:
         """The ``values`` of ``said`` neither one entry holds, as a text or in another spelling,
         nor its summary. An answer that found nothing only repeats what it was asked."""
         texts = [self.entries.text_of(entry), self._summaries.get(entry, "")]
-        left = set(not_held(said, "", texts))
+        left = set(not_held(said, texts))
         echoed = self._grounds._gave_nothing(entry) == FOUND_NOTHING
         return {
             value
@@ -522,7 +522,7 @@ def _bare(name: str) -> str:
 
 def _names_in(said: str) -> set[str]:
     """The values ``said`` states, each as :func:`_bare`: those a text of nothing does not hold."""
-    return {_bare(value) for value in not_held(said, "", ())}
+    return {_bare(value) for value in not_held(said, ())}
 
 
 def _is_named(name: str, said: str, names: Collection[str]) -> bool:

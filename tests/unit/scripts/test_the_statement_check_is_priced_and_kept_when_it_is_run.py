@@ -63,7 +63,8 @@ def run(tmp_path: Path) -> Path:
 
 @pytest.fixture
 def stand_in() -> Iterator[tuple[str, list[dict[str, Any]]]]:
-    """A server in the provider's place: it reads no finding and withdraws what it is asked."""
+    """A server in the provider's place: it finds no row for a request's last sentence, names
+    one for it, and finds nothing of it missing."""
     seen: list[dict[str, Any]] = []
 
     class _Handler(http.server.BaseHTTPRequestHandler):
@@ -74,7 +75,9 @@ def stand_in() -> Iterator[tuple[str, list[dict[str, Any]]]]:
             seen.append({"key": self.headers.get("x-api-key"), "asked": asked})
             said = json.dumps(asked["messages"])
             ids = re.findall(r"UNIT (u\d+)", said)
-            words = {"answer": "not_in_entry", "words": "ReadThing", "decision": "withdrawn"}
+            row = {"entry": "ev_0001", "row": '"calls": ["OpenThing"'}
+            words = {"answer": "not_in_entry", "words": "ReadThing", "rows": [row]}
+            words["missing"] = ""
             none = {"answer": "no_finding"}
             answers = [
                 {"id": one, **(words if at == len(ids) - 1 else none)} for at, one in enumerate(ids)
@@ -101,9 +104,29 @@ def test_a_plan_is_counted_and_priced_and_nothing_is_sent(
     assert statement_round.main([str(run)]) == 0
     row, last = capsys.readouterr().out.strip().splitlines()
     said = json.loads(row)
-    assert (said["plan"]["requests"], said["plan"]["statements"]) == (1, 2)
+    # Without a mode it is the smaller one, which reads no statement first.
+    assert (said["mode"], said["requests"]) == ("question", {"statement question": 2})
+    assert (said["plan"]["requests"], said["plan"]["statements"]) == (2, 2)
     assert said["plan"]["usd"] > 0 and said["report unchanged"] is True
     assert last == "nothing was sent"
+
+
+def test_the_stand_in_without_a_model_answers_all_three_questions(
+    run: Path, tmp_path: Path
+) -> None:
+    stored = run / "report.json"
+    body = stored.read_text(encoding="utf-8").replace("OpenThing [ev_0001]", "OpenThing")
+    stored.write_text(body, encoding="utf-8")
+    for mode, script, ends in (
+        ("question", "hold", ["statement.entry_named", "statement.without_evidence"]),
+        ("question", "out", ["statement.without_evidence"] * 2),
+        ("reading", "out", ["statement.without_evidence"] * 2),
+    ):
+        out = tmp_path / mode / script
+        asked = [str(run), "--mode", mode, "--scripted", script, "--out", str(out)]
+        assert statement_round.main(asked) == 0
+        changes = json.loads((out / "family-1" / "changes.json").read_text(encoding="utf-8"))
+        assert [row["code"] for row in changes] == ends
 
 
 @pytest.mark.parametrize(
@@ -142,11 +165,49 @@ def test_a_run_keeps_every_answer_and_says_what_it_changed(
     kept = [
         json.loads(line) for line in (out / "family-1" / "answers.jsonl").open(encoding="utf-8")
     ]
-    assert [row["call"] for row in kept] == ["statement reading", "statement question"]
+    # The row named does not show the sentence, so its writer is asked once more.
+    assert [row["call"] for row in kept] == ["statement question"] * 2
+    # Held at what a request is sized for, and sent with no more.
+    assert {one["asked"]["max_tokens"] for one in seen} == {40_000}
     assert all(row["usage"]["input_tokens"] == 1000 for row in kept)
     assert 0 < kept[0]["usd spent so far"] < kept[1]["usd spent so far"]
     changes = json.loads((out / "family-1" / "changes.json").read_text(encoding="utf-8"))
-    assert [row["code"] for row in changes] == ["statement.left_out"]
+    assert [row["code"] for row in changes] == ["statement.without_evidence"]
     assert "ReadThing" in (out / "family-1" / "report-before.md").read_text(encoding="utf-8")
-    assert "ReadThing" not in (out / "family-1" / "report-after.md").read_text(encoding="utf-8")
+    assert "ReadThing" in (out / "family-1" / "report-after.md").read_text(encoding="utf-8")
     assert (run / "report.json").read_bytes() == before
+
+
+def test_a_stopped_run_goes_on_and_pays_for_no_answer_twice(
+    run: Path,
+    tmp_path: Path,
+    stand_in: tuple[str, list[dict[str, Any]]],
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url, seen = stand_in
+    out = tmp_path / "out"
+    kept = out / "family-1" / "answers.jsonl"
+
+    def _run(limit: str, model: str = "claude-haiku-5-5") -> dict[str, Any]:
+        more = ["--model", model, "--stand-in", url, "--limit-usd", limit, "--out", str(out)]
+        assert statement_round.main([str(run), *more]) == 0
+        said = [line for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+        row: dict[str, Any] = json.loads(said[-1])
+        return row
+
+    # Not even the first request fits, and one that was refused is no answer.
+    assert _run("0.01")["answers kept before"] == 0 and seen == []
+    first = _run("0.05")
+    assert len(seen) == 2 and first["answers kept before"] == 0
+    # A line the stop cut short is none, and spoils no line after it.
+    whole = kept.read_text(encoding="utf-8")
+    kept.write_text(whole + '{"model": "claude-hai', encoding="utf-8")
+    second = _run("0.05")
+    assert len(seen) == 2 and second["answers kept before"] == 2
+    assert second["usd spent so far"] == 0 and second["without evidence"] == 1
+    # A changed prompt is asked anew, and so is another model.
+    monkeypatch.setattr("malspark.reporting.statement_questions.WRITER_PROMPT", "Copy the row.")
+    assert _run("0.05")["answers kept before"] == 0 and len(seen) == 4
+    assert _run("0.05")["answers kept before"] == 2 and len(seen) == 4
+    assert _run("9", "claude-sonnet-4-6")["answers kept before"] == 0 and len(seen) == 6

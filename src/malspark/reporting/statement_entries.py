@@ -191,6 +191,17 @@ class Grounds:
                 self._reasons[key] = ""
         return self._reasons[key]
 
+    def no_evidence(self, key: str, text: str) -> str:
+        """Why an entry can show nothing of ``text``, "" where it may: its call failed, or it was
+        read of another detonation than the one ``text`` names."""
+        if self._gave_nothing(key) == ITS_CALL_FAILED:
+            return f"the call of {key} failed, so it shows nothing"
+        entry, spoken = self._entry(key), self._detonations_named(text)
+        read = detonation_read(entry, True)
+        if read and spoken and later_detonation_name(entry) not in spoken:
+            return f"{key} was read of {read}, and the sentence names another"
+        return ""
+
     def _held(self, key: str, value: str) -> bool:
         if (key, value) not in self._holds:
             self._holds[key, value] = value_held(self.entries, key, value)
@@ -214,11 +225,32 @@ class Grounds:
         """The detonations of the run ``text`` names, the job's own as ``""``."""
         low = text.lower()
         named = {word for word in re.findall(r"\bd\d{1,3}\b", low) if word in self._later}
-        for match in _NTH_DETONATION.finditer(low):
-            nth = _NTH.index(match.group(1)) + 1 if match.group(1) else 1
-            named.add(f"d{nth}" if nth > 1 else "")
+        if _NTH_DETONATION.search(low):
+            if _THE_JOB_S_OWN.search(low):
+                named.add("")
+            for match in _BARE_NTH.finditer(low):
+                ends = sorted(_NTH.index(end) for end in match.group("nth", "last") if end)
+                named.update(f"d{n + 1}" if n else "" for n in range(ends[0], ends[-1] + 1))
         return named
 
 
 _NTH = ("first", "second", "third", "fourth", "fifth")
-_NTH_DETONATION = re.compile(rf"\b(?:({'|'.join(_NTH)})|job's\s+own)\s+detonation\b")
+# "The first and the second detonation" names two, and no more than there are words for.
+_NTH_DETONATION = re.compile(
+    rf"\b(?:((?:{'|'.join(_NTH)})(?:(?:\s*,|\s+(?:and|or|nor|to))(?:\s+(?:and|or|in))?"
+    rf"(?:\s+the)?\s+(?:{'|'.join(_NTH)})){{0,{len(_NTH) - 1}}}+)|job's\s+own)\s+detonations?\b"
+)
+_THE_JOB_S_OWN = re.compile(r"\bjob's\s+own\s+detonations?\b")
+# Beside one of those, an ordinal without a noun of its own names one too: "unlike the first
+# detonation, in the second it stops the spooler", "from the first to the third detonation". An
+# adverb does not ("at first", "second, it deletes"), nor one that counts another thing ("the first
+# or only process", "the first to write a note").
+_BARE_NTH = re.compile(
+    rf"\b(?:(?P<the>the\s+)|(?<!at ))\b(?P<nth>{'|'.join(_NTH)})\b"
+    rf"(?:\s+(?:to|through)\s+(?:the\s+)?(?P<last>{'|'.join(_NTH)})\b)?"
+    r"(?=\s+detonations?\b|\s*(?:[.;:)]|$)|\s+(?:it|they)\b"
+    r"|(?:\s*,(?!\s+(?:the|in)\b))?\s+"
+    r"(?:(?:and|or|but|nor|not|to|through|as|well|than|in|the)\s+){0,5}"
+    rf"(?:{'|'.join(_NTH)})\b"
+    r"|(?(the)\s*,(?!\s+an?\b)|(?!)))"
+)

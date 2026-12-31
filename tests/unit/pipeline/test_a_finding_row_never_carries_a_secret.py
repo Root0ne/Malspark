@@ -350,8 +350,9 @@ CODE_OWNED: dict[tuple[str, str], frozenset[str]] = {
     # What became of a statement, in this module's own words: every sentence that ends a row is
     # built in one of the functions walked as message builders, each value through the helper.
     ("reporting/statement_round.py", "_row"): frozenset({"end"}),
-    # Who gave the row: one of this module's two phrases ("the reading", "its writer").
-    ("reporting/statement_round.py", "_Round._nearest"): frozenset({"by"}),
+    # Who gave the row: one of this module's two phrases ("the reading", "its writer and a
+    # reader").
+    ("reporting/statement_round.py", "_Round._borne_out"): frozenset({"by"}),
     ("reporting/statement_round.py", "_Round._named"): frozenset({"by"}),
     # How many more denials stand beside the one quoted.
     ("reporting/unread_denials.py", "denial_without_reading_violations"): frozenset({"more"}),
@@ -578,7 +579,7 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         "_id_not_found",
         # What became of a statement of the report, each value and id through the helper.
         "_follows",
-        "_nearest",
+        "_borne_out",
         "_named",
         "_said_by_the_check",
     }

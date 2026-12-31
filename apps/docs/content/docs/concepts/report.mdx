@@ -166,15 +166,12 @@ The reporter writes; the code checks. Before the report is stored:
   leaves a sentence of section 5 or of a closing section out, with the reason,
   and never keeps or rewrites one;
 - where the statement check is on (`core.reporting.statement_check`, off by
-  default), each statement a model wrote is held to the evidence. One that rests
-  on an entry it did not name gets that entry. The writer is asked about the
-  others, a section's together, and may name up to three rows, correct the sentence or
-  cut a part of it on the row that shows the new one, or withdraw it. A second reader
-  chooses between the two wordings of a sentence written anew; where it cannot tell, the
-  first one stands. What neither the
-  writer nor a second reading finds evidence for is left out whole, counted in its section and listed in the evidence bundle
-  with the reason. The verdict, the severity, the family and the category are never left
-  out, and the limitations only where a row of the evidence says otherwise;
+  default), the writer is asked which entry shows each statement that names none, a
+  section's together, and may name up to three rows. An entry is written behind the
+  statement where a second reading gives a row of it and finds that no part of the statement is
+  missing. No statement is
+  changed or left out: one for which no entry holds stands and is listed in the evidence bundle
+  as one without evidence, with the reason;
 - the judge is asked what its verdict rests on
   (`core.reporting.verdict_grounds`, on by default): each ground it names is held to
   the entries behind it, and the first section prints those that hold beside the words of

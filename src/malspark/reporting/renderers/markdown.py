@@ -8193,7 +8193,7 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
     each one it publishes.
     """
     from malspark.reporting.renderers.stix_renderer import publishes
-    from malspark.reporting.section_agreement import STATEMENT_LEFT_OUT_CODE
+    from malspark.reporting.section_agreement import LEGACY_STATEMENT_LEFT_OUT_CODE
     from malspark.reporting.stated_host_values import identifier_values, typed_kind
 
     published = _published_in(ctx)
@@ -8227,7 +8227,7 @@ def _host_identifier_table(identifiers: list[Any], ctx: _Context) -> list[str]:
                 ctx.cell(item.purpose)
                 if item.purpose.strip()
                 else PURPOSE_LEFT_OUT
-                if ctx.left_out(f"host_identifiers.{index + 1}", but=STATEMENT_LEFT_OUT_CODE)
+                if ctx.left_out(f"host_identifiers.{index + 1}", but=LEGACY_STATEMENT_LEFT_OUT_CODE)
                 else FIELD_LEFT_OUT
                 if ctx.left_out(f"host_identifiers.{index + 1}")
                 else PURPOSE_NOT_STATED,

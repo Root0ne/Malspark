@@ -9,8 +9,7 @@ itself is known by where it stands and is not in the list:
   about (:func:`_cells`);
 - :func:`statements_of` gives their statements, a text cut by the one rule the platform cuts
   sentences with (``section_agreement._sentence_units``) and a cell taken whole;
-- :func:`written_back` puts statements back at their places, every other character kept; a
-  list's marker is left out with the last sentence of its item, a table's row whole.
+- :func:`written_back` puts statements back at their places, every other character kept.
 
 A statement carries the ids it cites itself, those of the record it stands in and those its
 paragraph cites, as written: whether the run issued one is asked of the run's entries where
@@ -27,8 +26,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from itertools import pairwise
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.sandbox_sections import cited_item_ids, is_item_id, item_ids_in
 from malspark.extractors.capability_matrix import (
@@ -46,7 +44,6 @@ from malspark.reporting.section_agreement import (
     passages_of,
 )
 from malspark.schemas.evidence import ENTRY_ID_RE
-from malspark.utils.sentence_cut import left_out_span
 
 if TYPE_CHECKING:
     from malspark.reporting.models import MalwareReport
@@ -86,7 +83,8 @@ class Statement:
     # Whether it states anything: a heading, a line that only opens a list and a text with no
     # letter or digit do not.
     states: bool = True
-    # The place itself, by which it is written (:attr:`change`).
+    # The place itself, by which it is written. A place is written once, with every change of it,
+    # and before the agreement question.
     stands_in: Place | None = field(default=None, compare=False, repr=False)
 
     @property
@@ -99,18 +97,6 @@ class Statement:
         """What a reader is asked about: the text, after the label it stands beside. A value may
         be right and what its label calls it wrong, so the two are one statement."""
         return f"{self.subject}: {self.text}" if self.subject else self.text
-
-    @property
-    def change(self) -> Literal["anew", "left out", "neither"]:
-        """What can be done with it at its place: ``anew``, written in other words or as ``""``
-        (``stands_in.write`` with :func:`written_back`); ``left out``, printed in its writer's
-        own words or not at all (``stands_in.leave_out`` with :attr:`text`); or ``neither``.
-        A place is written once, with every change of it, and before the agreement question."""
-        if self.stands_in is None:
-            return "neither"
-        if self.stands_in.write is not None:
-            return "anew"
-        return "left out" if self.stands_in.leave_out is not None else "neither"
 
 
 @dataclass(frozen=True)
@@ -128,9 +114,6 @@ class Place:
     # Puts a text where this one stands. ``None`` for a text printed in its writer's own
     # words, which is never reworded.
     write: Callable[[str], None] | None = None
-    # Records a sentence of such a text as left out of the analyst report
-    # (``section_agreement.Passage.leave_out``).
-    leave_out: Callable[[str], None] | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -245,7 +228,6 @@ def _place(report: MalwareReport, passage: Passage) -> Place:
         subject=subject,
         whole=bool(passage.whole) and passage.closing and passage.place_label is not None,
         write=passage.write,
-        leave_out=passage.leave_out,
     )
 
 
@@ -703,37 +685,21 @@ def written_back(place: Place, said: Mapping[int, str]) -> str:
     """The text of ``place`` with each statement ``said`` names by its number written anew,
     every character outside them kept. The numbers are those of the text as it was cut, so a
     place is written once, with all its changes. A statement that began with its list item's
-    marker keeps it, whether or not the new text has one. One given as ``""`` is left out with
-    the spaces ``left_out_span`` takes; a list item's marker stays for the sentences left of the
-    item, in whichever of its paragraphs, and goes with the last of them, line and all, as a
-    table's row does (:func:`_lines_left_out`)."""
+    marker keeps it, whether or not the new text has one."""
     text = place.text
-    statements = statements_in(place)
-    lines, marks = _lines_left_out(text, [] if place.whole else statements, said)
     pieces: list[str] = []
     # What follows ``cut`` is written already, from the last statement to the first.
     cut = len(text)
-    for at in range(len(statements) - 1, -1, -1):
-        new = "" if at in lines else said.get(statements[at].number)
+    for one in reversed(statements_in(place)):
+        new = said.get(one.number)
         if new is None:
             continue
-        start, end = statements[at].start, statements[at].end
-        if at in lines:
-            start, end = lines[at]
-        elif not new:
-            start = max(start, marks.get(at, 0))
-            if start >= end:
-                # A marker alone, with a sentence of its item left.
-                continue
-            floor = statements[at - 1].end if at else 0
-            low, high = left_out_span(text[floor:cut], start - floor, end - floor)
-            start, end = low + floor, high + floor
-        elif not place.whole and _opens_line(text, start):
-            marker = _LIST_ITEM.match(text, start, end)
+        if not place.whole and _opens_line(text, one.start):
+            marker = _LIST_ITEM.match(text, one.start, one.end)
             if marker is not None:
                 new = marker.group() + new[_marker_end(new) :]
-        pieces += (text[end:cut], new)
-        cut = start
+        pieces += (text[one.end : cut], new)
+        cut = one.start
     pieces.append(text[:cut])
     return "".join(reversed(pieces))
 
@@ -741,128 +707,6 @@ def written_back(place: Place, said: Mapping[int, str]) -> str:
 def _marker_end(said: str) -> int:
     marker = _LIST_ITEM.match(said)
     return marker.end() if marker else 0
-
-
-@dataclass
-class _Block:
-    """One paragraph, list item or table row of a text, with the statements that begin in it."""
-
-    begin: int
-    # Where its text begins: after the indentation, and after a list item's marker.
-    text: int
-    words_at: int
-    members: list[int]
-    row: bool = False
-    # Whether every statement of it that states something is left out.
-    gone: bool = False
-    # The later paragraphs of a list item: those written further in than its marker, up to the
-    # next item beside it or a line that is not.
-    own: list[int] = field(default_factory=list)
-
-    @property
-    def item(self) -> bool:
-        return self.words_at > self.begin
-
-
-_INDENT = re.compile(r"[ \t]*")
-
-
-def _blocks(text: str, statements: Sequence[Statement], said: Mapping[int, str]) -> list[_Block]:
-    out: list[_Block] = []
-    # The items a line may still belong to, each with the width its marker stands in at.
-    opened: list[tuple[int, _Block]] = []
-    first = 0
-    for begin, stop in pairwise([*_paragraphs(text), len(text)]):
-        last = first
-        while last < len(statements) and statements[last].start < stop:
-            last += 1
-        members, first = [*range(first, last)], last
-        indent = _INDENT.match(text, begin, stop)
-        at = indent.end() if indent else begin
-        block = _Block(begin, at, begin, members)
-        # A break only this cut knows, inside a sentence, begins no item.
-        if not (members and members[0] and statements[members[0] - 1].end > begin):
-            while (marker := _LIST_ITEM.match(text, block.words_at, stop)) is not None:
-                block.words_at = marker.end()
-            block.row = _TABLE_ROW.match(text, begin, stop) is not None
-        if block.row:
-            # Text on the next line is no part of the row.
-            row_ends = _line_end(text, begin)
-            block.members = [n for n in members if statements[n].start < row_ends]
-        # A marker cut off by itself says nothing and goes with the rest.
-        stating = [n for n in block.members if statements[n].end > block.words_at] or block.members
-        block.gone = bool(stating) and all(_gone(statements[n], said) for n in stating)
-        width = len(text[begin:at].expandtabs(4))
-        while opened and opened[-1][0] >= width:
-            opened.pop()
-        if block.item:
-            opened.append((width, block))
-        elif opened and not block.row:
-            opened[-1][1].own.append(len(out))
-        out.append(block)
-    return out
-
-
-def _lines_left_out(
-    text: str, statements: Sequence[Statement], said: Mapping[int, str]
-) -> tuple[dict[int, tuple[int, int]], dict[int, int]]:
-    """The list items and table rows ``said`` leaves out whole: the lines to take, under the
-    number (from 0) of the first statement of each, and nothing under its others. An item of
-    several paragraphs whose first is left out loses only what stands between its marker and the
-    text that stays. And where the marker of every other item ends, under each statement it
-    stands in."""
-    lines: dict[int, tuple[int, int]] = {}
-    marks: dict[int, int] = {}
-    blocks = _blocks(text, statements, said)
-    # The first block from each on that is not left out whole.
-    standing = [len(blocks)] * (len(blocks) + 1)
-    for at in range(len(blocks) - 1, -1, -1):
-        standing[at] = standing[at + 1] if blocks[at].gone else at
-    taken = 0
-    for at, block in enumerate(blocks):
-        if block.begin < taken or not (block.item or block.row):
-            continue
-        if not block.gone:
-            marks.update(
-                (n, block.words_at) for n in block.members if statements[n].start < block.words_at
-            )
-            continue
-        members = list(block.members)
-        start = block.begin
-        if any(not blocks[n].gone for n in block.own):
-            # The marker stays, before the next text that does.
-            following = blocks[standing[at + 1]]
-            start, taken = block.words_at, following.text
-            if not (following.item or following.row):
-                taken = next(
-                    (
-                        statements[n].start
-                        for n in following.members
-                        if not _gone(statements[n], said)
-                    ),
-                    taken,
-                )
-            last = members[-1] + 1
-            while last < len(statements) and statements[last].start < taken:
-                members.append(last)
-                last += 1
-        else:
-            for n, later in enumerate(block.own, at + 1):
-                if n != later:
-                    break
-                members += blocks[later].members
-            taken = statements[members[-1]].end
-            while taken < len(text) and text[taken] in " \t\r":
-                taken += 1
-            taken += text[taken : taken + 1] == "\n"
-        # The first takes the lines, the others nothing at their end.
-        lines.update((n, (taken, taken)) for n in members[1:])
-        lines[members[0]] = (start, taken)
-    return lines, marks
-
-
-def _gone(statement: Statement, said: Mapping[int, str]) -> bool:
-    return said.get(statement.number) == ""
 
 
 def by_place(statements: Iterable[Statement]) -> dict[str, list[Statement]]:

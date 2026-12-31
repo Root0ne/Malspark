@@ -1,21 +1,16 @@
 """What a statement of a report speaks of: the file, or the report and its analysis.
 
 A statement of fact about the file needs a row of the record. Others have none by their nature,
-and the statement check (``reporting.statement_round``) must not take their silence for a fault:
+and the statement check (``reporting.statement_round``) asks their writer about none of them:
 
-- :func:`stands_by_nature`: it denies something, leaves it open, or says where a finding ends;
 - :func:`of_the_report`: it speaks of the report, its decision and how sure it is, or of how far
   its analysis went, in the words of one short closed list with the values of its own verdict. A
   word from outside it, a finding or a number of anything else makes it one about the file;
 - :func:`only_names_its_topic`: a few words that open a paragraph, as a heading does;
-- :func:`gives_advice`: it says what somebody should do, which no row of a run shows;
-- :func:`leads_in`: it counts or points at what is told after it and names none of it.
+- :func:`gives_advice`: it says what somebody should do, which no row of a run shows.
 
-Beside them :func:`found_in` says what a sentence finds beside what it denies.
-
-The words of a denial, a doubt and an unsettled reading are those the agreement question reads
-(``section_agreement``, ``entry_denials``); here stand the ones it has no use for. No tool,
-format or sample is named. Every reader is one pass over its sentence.
+Beside them :func:`found_in` says what a sentence finds beside what it denies. No tool, format or
+sample is named. Every reader is one pass over its sentence.
 """
 
 from __future__ import annotations
@@ -23,58 +18,13 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable
 
-from malspark.reporting.absence_answers import (
-    _NUMBERS,
-    carries_negation,
-    content_words,
-    rules_out_the_rest,
-)
-from malspark.reporting.entry_denials import checkable_values, denied_parts, new_hedge
-from malspark.reporting.section_agreement import (
-    _UNSETTLED_ABSENCE,
-    _denies_something,
-    _unsettled_by_reading,
-)
+from malspark.reporting.absence_answers import _NUMBERS, carries_negation, content_words
+from malspark.reporting.entry_denials import checkable_values, denied_parts
 
 # ---------------------------------------------------------------------------
-# Denied, left open, limited
+# What is found beside a denial
 # ---------------------------------------------------------------------------
 
-# What a program opens: said to be open, it is a state of the file's doing, no open question.
-_OPENED = (
-    r"(?:ports?|sockets?|handles?|files?|connections?|channels?|pipes?|windows?|sessions?|keys?"
-    r"|streams?|listeners?|door)"
-)
-_ASKS = r"(?:whether|how|what|which|why|who|where|when)"
-_LEFT_OPEN = re.compile(
-    r"\bun(?:clear|certain|settled|decided|proven|verified|explained|traced|tested|examined)\b"
-    r"|\binconclusive\b|\babsen(?:t|ce)\b"
-    r"|\b(?:is|are|was|were|be|remains?|remained)\s+(?:therefore\s+|thus\s+)?"
-    r"(?:limited|confined|restricted|scoped)\s+to\b"
-    r"|^[^,.;:]*\b(?:is|are|was|were|remains?)\s+(?:therefore\s+|thus\s+|only\s+)?an\s+inference\b"
-    r"|\b(?:is|are|was|were|came|remains?|remained)\s+(?:back\s+)?negative\b"
-    # What the analysis did not get.
-    r"|\b(?:sections?|lookups?|traces?|captures?|views?|records?|logs?)\s+(?:is|are|was|were)\s+"
-    r"(?:unavailable|withheld)\b"
-    # "open" only as what is said of a question.
-    r"|\bopen\s+(?:questions?|points?|issues?)\b"
-    rf"|\b(?:is|are|was|were|remains?|remained|stays?|left|leaves?)\s+(?:still\s+)?open"
-    rf"(?:\s*[,:])?\s+{_ASKS}\b"
-    rf"|^\W*{_ASKS}\b[^.;]*\b(?:is|are|remains?|stays?|left)\s+(?:still\s+)?open\b",
-    re.IGNORECASE,
-)
-_REMAINS_OPEN = re.compile(
-    r"^(?P<subject>[^.;]*?)\b(?:remains?|remained|stays?|(?:is|are|was|were)\s+(?:still|left))\s+"
-    r"open\b(?=\s*(?:[.,;:)]|$|for\b|in\s+this\b|here\b))",
-    re.IGNORECASE,
-)
-_NAMES_WHAT_OPENS = re.compile(rf"\b{_OPENED}\b", re.IGNORECASE)
-# How sure its writer is: a finding told with it is a finding all the same.
-_HOW_SURE = re.compile(
-    r"\b(?:low|moderate|medium|high)(?:[- ]to[- ]\w+)?[- ]confidence\b", re.IGNORECASE
-)
-# Where a thing stands ("appears in the listing"), which is no doubt.
-_STANDS_THERE = re.compile(r"\bappear(?:s|ed)?\s+(?:in|at|on|under|among|within)\b", re.IGNORECASE)
 # The rest of a part of a sentence: to the next mark that stands in no name ("gone.exe").
 _ITS_REST = r"(?:[^,;:.()]|[,:.](?=\w))*"
 # What a finding is told apart from ("by name, not through the table"): no denial of the finding.
@@ -83,69 +33,9 @@ _TOLD_APART = re.compile(
 )
 # What a finding was done without ("ran it with no arguments").
 _DONE_WITHOUT = re.compile(rf"\s+(?:with\s+no|without)\s+{_ITS_REST}", re.IGNORECASE)
-
-
-def stands_by_nature(sentence: str, judged: Collection[str] = ()) -> bool:
-    """Whether ``sentence`` may stand without a row: it denies something, leaves something open
-    or doubtful, says to what a finding is limited, or speaks of the report itself, whose decision
-    is told by the words ``judged``. How sure its writer is of a finding, and what a finding is
-    told apart from, free it from no row."""
-    said = _TOLD_APART.sub("", sentence)
-    return bool(
-        _leaves_open(said)
-        or new_hedge("", _STANDS_THERE.sub(" ", _HOW_SURE.sub(" ", said)))
-        or of_the_report(sentence, judged)
-    )
-
-
-def _leaves_open(sentence: str) -> bool:
-    remains = _REMAINS_OPEN.search(sentence)
-    return bool(
-        _denies_something(sentence)
-        or carries_negation(sentence)
-        or _UNSETTLED_ABSENCE.search(sentence)
-        or _unsettled_by_reading(sentence)
-        or _LEFT_OPEN.search(sentence)
-        or (remains and not _NAMES_WHAT_OPENS.search(remains.group("subject")))
-    )
-
-
-# The ways a sentence denies beside a "no": it says how far a thing reaches, that something was
-# not done to it, or that a reading does not hold. A finding may be told with each of them, so
-# they free no sentence from its row, but a sentence written anew must not lose them.
-_LIMITS = re.compile(
-    r"\b(?:only|solely|exclusively|merely|nothing\s+but|(?:limited|confined|restricted)\s+to)\b",
-    re.IGNORECASE,
-)
-_NOT_DONE = re.compile(
-    r"\bun(?:packed|obfuscated|encrypted|encoded|signed|protected|compressed|modified|altered"
-    r"|changed|related|used|reachable|touched)\b",
-    re.IGNORECASE,
-)
-_SPEAKS_AGAINST = re.compile(
-    r"\b(?:refut(?:es?|ed)|rul(?:es?|ed)\s+out|disprov(?:es?|ed)|contradict(?:s|ed)?"
-    r"|exclud(?:es?|ed)|lack(?:s|ed)?|fail(?:s|ed)?\s+to|free\s+of)\b",
-    re.IGNORECASE,
-)
-_WAYS = (_leaves_open, _LIMITS.search, _NOT_DONE.search, _SPEAKS_AGAINST.search)
 # The denied clauses told in other words than the sentence's own (a bracket's joined to its
 # clause) that are looked for.
 _MISSED = 8
-
-
-def denies(sentence: str) -> bool:
-    """Whether ``sentence`` denies something in any of the ways it can, "only" among them."""
-    return any(way(sentence) for way in _WAYS)
-
-
-def denies_more(new: str, old: str) -> bool:
-    """Whether ``new`` denies something that ``old`` does not."""
-    if not carries_negation(new) or not carries_negation(old):
-        return carries_negation(new)
-    denied, was = (content_words(one) - content_words(found_in(one)) for one in (new, old))
-    return not denied <= was
-
-
 # An act joined to a denial by a verb of its own: "it calls OpenThing and creates no task".
 _JOINED_ACT = re.compile(
     r"\s(?:and|but)\s+(?=\w+(?:s|ed)\s+(?:no|nothing|none|neither)\b)", re.IGNORECASE
@@ -169,54 +59,6 @@ def found_in(sentence: str) -> str:
         elif (missed := missed + 1) > _MISSED:
             break
     return " ".join([*found, rest[at:]])
-
-
-# What joins a finding to a denial: a mark that ends a statement, or a word that adds one.
-_JOINED_AFTER = re.compile(r"(?:;|\b(?:and|but|while|whereas|so))\W*$", re.IGNORECASE)
-_JOINED_BEFORE = re.compile(r"^\W*(?:;|(?:and|but|while|whereas|so)\b)", re.IGNORECASE)
-
-
-def finds_beside(sentence: str) -> bool:
-    """Whether ``sentence`` finds something joined to what it denies ("it calls OpenThing and has
-    no persistence"), or done without something ("it deletes the files without a prompt"). A frame
-    ("in the sandbox run, no ...") or a subject is no finding."""
-    apart = _TOLD_APART.sub("", sentence)
-    rest, at, missed = _DONE_WITHOUT.sub("", apart), 0, 0
-    if rest != apart and _is_a_finding(rest):
-        return True
-    for part in _denied(rest):
-        if (begins := rest.find(part, at)) < 0:
-            if (missed := missed + 1) > _MISSED:
-                break
-            continue
-        before = rest[at:begins]
-        if _JOINED_AFTER.search(before[-_JOINT:]) and _is_a_finding(before):
-            return True
-        at = begins + len(part)
-    return at > 0 and _JOINED_BEFORE.match(rest[at:]) is not None and _is_a_finding(rest[at:])
-
-
-# The characters a joining word is looked for in, before what it joins.
-_JOINT = 12
-
-
-def _is_a_finding(said: str) -> bool:
-    return affirms(said) and not _leaves_open(said)
-
-
-def only_limits(words: str) -> bool:
-    """Whether ``words`` deny or limit something and find nothing beside it: "the only one", not
-    "wipes only the backups"."""
-    rest = found_in(words)
-    for limit in (_LIMITS, _NOT_DONE, _SPEAKS_AGAINST):
-        rest = limit.sub(" ", rest)
-    return denies(words) and not affirms(rest)
-
-
-def limits(sentence: str) -> bool:
-    """Whether ``sentence`` says there is nothing beside what it names, which a row that shows
-    what it names does not show."""
-    return _LIMITS.search(sentence) is not None or bool(rules_out_the_rest(sentence))
 
 
 def affirms(sentence: str) -> bool:
@@ -251,44 +93,6 @@ def gives_advice(sentence: str) -> bool:
     who look after them: no finding on the file, wherever it stands. One that may tell what the
     file says or shows is none, and is asked about."""
     return _ADVICE.search(sentence) is not None and not _TOLD_OF_THE_FILE.search(sentence)
-
-
-# What points at the things told after or before a sentence, and what points ahead alone.
-_POINTS = re.compile(r"\b(?:these|those|such|following|below|both|as\s+follows)\b", re.IGNORECASE)
-_AHEAD = re.compile(r"\b(?:following|below|as\s+follows)\b|:\s*$", re.IGNORECASE)
-# How things are told in groups: the words of a sentence that only opens them.
-_ARRANGES = re.compile(
-    r"\b(?:falls?|fell|come|comes|split|splits|divided?|grouped|sorted|arranged|described|listed"
-    r"|groups?|kinds?|types?|parts?|steps?|stages?|ways?|classes|forms?|sets?|follows?|following"
-    r"|below|used)\b",
-    re.IGNORECASE,
-)
-# Those of them that are what the sentence says, and not what it is said of.
-_ARRANGED_BY = re.compile(
-    r"\b(?:falls?|fell|comes?|splits?|divided?|grouped|sorted|arranged|described|listed|used"
-    r"|follows?)\b",
-    re.IGNORECASE,
-)
-_A_NAME = re.compile(r"[^A-Za-z]|[a-z][A-Z]")
-# The words beside those of the arrangement: what is arranged, and before a list one more.
-_ARRANGED = 1
-_ARRANGED_AHEAD = 2
-
-
-def leads_in(sentence: str) -> bool:
-    """Whether ``sentence`` only opens what stands after it ("The paths fall into three groups."):
-    it counts or points at things, names none of them and says how they are arranged. One that
-    tells an act beside it ("these routines delete the backups") is a finding."""
-    values = checkable_values(sentence)
-    counts = [value for value in values if value.lower() in _NUMBERS]
-    names = [value for value in values if value not in counts and _A_NAME.search(value)]
-    ahead = _AHEAD.search(sentence)
-    if names or not (counts or ahead or _POINTS.search(sentence)):
-        return False
-    if not ahead and not _ARRANGED_BY.search(sentence):
-        return False
-    told = content_words(_ARRANGES.sub(" ", sentence)) - set(_NUMBERS)
-    return len(told) <= (_ARRANGED_AHEAD if ahead else _ARRANGED)
 
 
 # ---------------------------------------------------------------------------

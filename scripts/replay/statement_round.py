@@ -5,24 +5,30 @@
     STATEMENT_ROUND_API_KEY=... python scripts/replay/statement_round.py <run dir> \
         --provider NAME --model NAME --limit-usd N --out DIR --go                paid
 
+``--mode question`` is the default; ``reading`` reads every statement first and costs far more.
+
 The round is the report stage's own (``reporting.statement_round``), given the stored report,
 the stored ledger and the claims in force. The stored report is the one after the agreement
 question, so a clause that question put into a sentence is read with it.
 
 Without ``--go`` nothing is sent: the requests of the first pass are built, counted and priced
 at the platform's price table. ``--scripted`` answers every question itself: ``hold`` finds
-every statement carried, ``out`` none, and has the writer withdraw each it is asked about.
+every statement carried and has the writer name the row shown that shares the most words with it,
+``out`` finds none carried and has the writer name none.
 
 ``--go`` sends the requests under a price limit for all runs named together
 (``core.spend.SpendMeter``). The key is read from the environment and never written.
+Each request is held at the most it can cost, with the 40,000 tokens of output a request of the
+round is sized for, and is sent with that limit. A run its limit or a fault stopped goes on with
+the same command and the same ``--out``: a request ``answers.jsonl`` holds the answer of, by its
+model and its own text, is not sent again, and the limit is for what is still to be sent.
 ``--stand-in URL`` sends to a server on 127.0.0.1 in the provider's place, with a made-up key
 and no ``--go``: a test of the wire.
 
 ``--out`` gets, a directory a run: ``answers.jsonl``, every request with its raw answer and usage
-as they come in and the money spent by then; ``changes.json``, every statement named an entry,
-written anew, left out or not settled, with its text before and the reason; ``summary.json``; and
-the report and the bundle before and after. They hold the sample's text. The stored run is only
-read.
+as they come in and the money this start spent by then; ``changes.json``, every statement that got
+an entry or stays without one, with its text and the reason; ``summary.json``; and the report and
+the bundle before and after. They hold the sample's text. The stored run is only read.
 """
 
 from __future__ import annotations
@@ -47,18 +53,19 @@ ANSWER_TOKENS = 300
 # The characters of a token of a run's record, measured over stored runs, and at the densest.
 CHARS_PER_TOKEN, CHARS_PER_TOKEN_DENSEST = 2.0, 1.3
 
-# An entry of a request with its first row, the platform's own lines passed over.
-_FIRST_ROW = re.compile(
-    r"^ENTRY ([^\s,:]+)[^\n]*\n(?:(?:counted|searched) by the platform[^\n]*\n)*([^\n]+)",
-    re.MULTILINE,
+# An entry of a request with its rows, and what is none of them: the platform's own lines.
+_ENTRY = re.compile(
+    r"^ENTRY ([^\s,:]+)[^\n]*\n((?:(?!ENTRY |CLAIM|THE UNITS)[^\n]*\n)*)", re.MULTILINE
 )
+_NO_ROW = ("counted by the platform", "searched by the platform", "head: ")
 
 
 class Scripted:
     """The reporter without a model: every request kept, every statement answered alike.
 
-    ``hold``: carried by the first row shown of an entry it names, else no finding; and the
-    writer lets it stand. ``out``: not carried, by its own first words; the writer withdraws it.
+    ``hold``: carried by the first row shown of an entry it names or was named for it, else no
+    finding; its writer names the row shown that shares the most words with it, and nothing of it
+    is missing. ``out``: not carried, by its own first words; its writer names no row.
     """
 
     def __init__(self, script: str) -> None:
@@ -70,23 +77,38 @@ class Scripted:
         from langchain_core.messages import AIMessage
 
         text = turns[-1].content
-        rows = dict(_FIRST_ROW.findall(text))
+        rows = {
+            entry: [row for row in held.splitlines() if row and not row.startswith(_NO_ROW)]
+            for entry, held in _ENTRY.findall(text)
+        }
         units = re.split(r"^UNIT (u\d+)$", text, flags=re.MULTILINE)[1:]
         answers = [self._said(*unit, rows) for unit in zip(units[::2], units[1::2], strict=True)]
         self.asked.append((call, sum(len(turn.content) for turn in turns), len(answers)))
         return AIMessage(content=json.dumps({"answers": answers}))
 
-    def _said(self, unit: str, lines: str, rows: dict[str, str]) -> dict[str, str]:
+    def _said(self, unit: str, lines: str, rows: dict[str, list[str]]) -> dict[str, Any]:
+        found = re.search(r"^SENTENCE: (.*)$", lines, re.MULTILINE)
+        sentence = found.group(1) if found else ""
         if self.script == "out":
-            found = re.search(r"^SENTENCE: (.*)$", lines, re.MULTILINE)
-            words = " ".join(found.group(1).split()[:6]) if found else ""
-            return {"id": unit, "answer": "not_in_entry", "words": words, "decision": "withdrawn"}
-        own = re.search(r"^cites: (.*?)(?:; its paragraph|$)", lines, re.MULTILINE)
-        named = re.findall(r"[\w-]+", own.group(1)) if own else []
-        entry = next((one for one in named if one in rows), "")
-        row = f"{rows[entry][:190]}..." if entry else ""
-        said = {"answer": "holds", "entry": entry, "row": row} if entry else {}
-        return {"id": unit, "answer": "no_finding", "decision": "stands", **said}
+            words = " ".join(sentence.split()[:6])
+            out = {"id": unit, "answer": "not_in_entry", "words": words, "rows": []}
+            return out | {"missing": words}
+        words_of = set(re.findall(r"\w{3,}", sentence.lower()))
+        near = max(
+            ((entry, row) for entry, held in rows.items() for row in held),
+            key=lambda one: len(words_of & set(re.findall(r"\w{3,}", one[1].lower()))),
+            default=None,
+        )
+        given = [{"entry": near[0], "row": f"{near[1][:190]}..."}] if near else []
+        own = re.search(r"^Named for it: (.*)\.$", lines, re.MULTILINE)
+        named = own is not None
+        own = own or re.search(r"^cites: (.*?)(?:; its paragraph|$)", lines, re.MULTILINE)
+        ids = re.findall(r"[\w-]+", own.group(1)) if own else []
+        entry = next((one for one in ids if rows.get(one)), "")
+        said = {"entry": entry, "row": f"{rows[entry][0][:190]}..."} if entry else {}
+        if named:
+            return {"id": unit, "rows": [said] if said else [], "missing": ""}
+        return {"id": unit, "answer": "holds" if entry else "no_finding", "rows": given, **said}
 
 
 def stored_inputs(run: Path) -> tuple[Any, Any, Any, list[Any], bool]:
@@ -125,8 +147,10 @@ def model_reporter(args: argparse.Namespace, ledger: Any) -> Any:
     from malspark.core.settings_overrides import build_settings
     from malspark.llm.registry import LLMProviderRegistry
     from malspark.reporting.narrative_agent import NarrativeAgent
+    from malspark.reporting.statement_questions import _OUTPUT_TOKENS
 
     config = build_settings({"llm.provider": args.provider})
+    config.llm.judge_max_tokens = _OUTPUT_TOKENS
     settings = getattr(config.llm, args.provider)
     settings.judge_model = args.model
     settings.api_key = "stand-in" if args.stand_in else os.environ.pop(KEY_VARIABLE)
@@ -146,13 +170,41 @@ def model_reporter(args: argparse.Namespace, ledger: Any) -> Any:
     )
 
 
-def keep_answers(reporter: Any, path: Path, spent: Callable[[], float]) -> None:
-    """Write every request of ``reporter`` with its raw answer to ``path`` as it comes in, and
-    what the runs have ``spent`` by then."""
-    ask = reporter.ask
+def _answered(path: Path) -> dict[str, Any]:
+    """The answers ``path`` keeps, each by its request; a line cut short by a stop is none."""
+    out: dict[str, Any] = {}
+    # Not by ``splitlines``: a text of a record may hold a separator that is no end of a row.
+    for line in path.read_text(encoding="utf-8").split("\n") if path.exists() else ():
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if "answer" in row:
+            out[_request(row)] = row["answer"]
+    return out
+
+
+def _request(row: dict[str, Any]) -> str:
+    return json.dumps([row.get(key) for key in ("model", "call", "turns")])
+
+
+def keep_answers(reporter: Any, path: Path, spent: Callable[[], float], model: str) -> list[str]:
+    """Write every request of ``reporter`` to ``model`` with its raw answer to ``path`` as it comes
+    in, and what the runs have ``spent`` by then. One ``path`` holds the answer of is not sent
+    again; the calls of these are listed in what is returned."""
+    from langchain_core.messages import AIMessage
+
+    ask, before = reporter.ask, _answered(path)
+    again: list[str] = []
+    if path.exists() and (held := path.read_bytes()) and not held.endswith(b"\n"):
+        path.write_bytes(held + b"\n")
 
     async def _kept(turns: list[Any], *, call: str, what: str) -> Any:
-        row: dict[str, Any] = {"call": call, "turns": [str(turn.content) for turn in turns]}
+        row: dict[str, Any] = {"model": model, "call": call}
+        row["turns"] = [str(turn.content) for turn in turns]
+        if (answer := before.get(_request(row))) is not None:
+            again.append(call)
+            return AIMessage(content=answer)
         begun = time.monotonic()
         try:
             reply = await ask(turns, call=call, what=what)
@@ -168,6 +220,7 @@ def keep_answers(reporter: Any, path: Path, spent: Callable[[], float]) -> None:
                 kept.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
 
     reporter.ask = _kept
+    return again
 
 
 def check(run: Path, reporter: Any, mode: str, at_once: int | None) -> tuple[Any, Any, Any]:
@@ -248,7 +301,7 @@ def _parser() -> argparse.ArgumentParser:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("runs", nargs="+", type=Path, metavar="RUN")
-    parser.add_argument("--mode", choices=("question", "reading"), default="reading")
+    parser.add_argument("--mode", choices=("question", "reading"), default="question")
     parser.add_argument("--scripted", choices=("hold", "out"))
     parser.add_argument("--provider", choices=("anthropic", "openai"), default="anthropic")
     parser.add_argument("--model", default="claude-haiku-5-5")
@@ -287,12 +340,14 @@ def main(argv: list[str] | None = None) -> int:
         name = "-".join(run.resolve().parts[-2:])
         begun = time.process_time()
         used: Any = reporter
+        again: list[str] = []
         if reporter is None or meter is None:
             used = Scripted(args.scripted or "hold")
         else:
             reporter.ask = asking
             (args.out / name).mkdir(parents=True, exist_ok=True)
-            keep_answers(reporter, args.out / name / "answers.jsonl", meter.spent)
+            kept, model = args.out / name / "answers.jsonl", f"{args.model} {args.effort}".strip()
+            again = keep_answers(reporter, kept, meter.spent, model)
         stored, report, done = check(run, used, args.mode, args.at_once)
         row: dict[str, Any] = {"run": name, "mode": args.mode, **done.summary}
         if meter is None:
@@ -303,6 +358,7 @@ def main(argv: list[str] | None = None) -> int:
             row["report unchanged"] = report == stored
         else:
             row["usd spent so far"] = round(meter.spent(), 4)
+            row["answers kept before"] = len(again)
         row["cpu seconds"] = round(time.process_time() - begun, 1)
         if done.degradations:
             row["not done"] = done.degradations
