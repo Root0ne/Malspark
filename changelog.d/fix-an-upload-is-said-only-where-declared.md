@@ -18,10 +18,12 @@
   were created and which were started; a call to create one that the sandbox says failed
   created none. "No persistence observed" is said only where the sandbox's answers list
   nothing that may have arranged it: not beside a service said neither created nor
-  started, a command that may arrange a service or a task by any program of the system,
-  or a signature that speaks of persistence. A tool declared with the kind
-  `sandbox_services` names the created ones under `created_services`; without that part
-  none of its services is a row and the absence is not said.
+  started, a command that may arrange a service, a task or a Run key's value by any
+  program of the system, an autostart key without what was done to it, or a signature or
+  an event rule that speaks of persistence. The console says there that the record leaves
+  it open, where it said "Not found". A tool declared with the kind `sandbox_services`
+  names the created ones under `created_services`; without that part none of its services
+  is a row and the absence is not said.
 - **A technique with an observed act behind it is not marked "rule match only".** The
   mark stood on every technique a rule asserted and no analyst claimed, also where the
   row's statement cites a recorded act of the sample's own processes. The row now names

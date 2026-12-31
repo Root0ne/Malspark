@@ -1,9 +1,10 @@
 """The report says that no persistence was observed only where the record supports it.
 
 A service the sandbox lists without saying how it came to be there, a command
-that may arrange a service or a task by any program of the system, and an
-answer the ledger does not hold whole make no persistence row, for no record
-says what was installed; nor does a signature that only speaks of persistence.
+that may arrange a service, a task or a Run key's value by any program of the
+system, an autostart key without what was done to it, and an answer the ledger
+does not hold whole make no persistence row, for no record says what was
+installed; nor does a signature or an event rule that only speaks of it.
 They do not show that nothing was either: the report then says neither. It is
 read from the ledger's whole entries, never from a cell of a table, which is
 cut.
@@ -18,6 +19,7 @@ import pytest
 from malspark.analysis.detonation_reads import later_detonation_name
 from malspark.core.declared_reading import facts_record
 from malspark.core.platform_sources import SANDBOX_SOURCE
+from malspark.reporting import recorded_events
 from malspark.reporting.evidence_bundles import sandbox_saw_no_persistence
 from malspark.reporting.ledger_projection import (
     dynamic_from_ledger,
@@ -34,6 +36,7 @@ from tests.linear_cost import assert_scales
 from tests.unit._ledger_helpers import entry
 
 ABSENCE = "no persistence observed"
+RUN = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
 SERVICES = "HKLM\\SYSTEM\\CurrentControlSet\\Services"
 NOTHING: dict[str, Any] = {"total": 0, "services": [], "tasks": [], "commands": []}
 
@@ -125,6 +128,13 @@ def test_one_service_of_several_that_is_said_in_neither_way_withholds_it() -> No
         "installutil.exe C:\\work\\h.exe",
         f"reg add {SERVICES}\\HarborSvc /v ImagePath /d h.exe",
         f"reg add {SERVICES}\\HarborSvc /v Start /t REG_DWORD /d 2 /f",
+        f"reg add {RUN} /v Harbor /d C:\\work\\h.exe /f",
+        f'cmd /c reg.exe add "{RUN}Once" /v Harbor /d h.exe',
+        f"powershell Set-ItemProperty -Path HKCU:{RUN[4:]} -Name Harbor -Value h.exe",
+        f"powershell New-ItemProperty 'HKCU:{RUN[4:]}' -Name Harbor -Value h.exe",
+        f"mshta vbscript:CreateObject('W.Shell').RegWrite('{RUN}\\Harbor','h.exe')",
+        f"reg delete {RUN} /v Old /f & reg add {RUN} /v Harbor /d h.exe",
+        f"harbor.exe --keep {RUN}",
         "systemctl enable harbor.service",
         "sh -c 'cp h /etc/cron.d/harbor'",
         "launchctl load /Library/LaunchDaemons/harbor.plist",
@@ -162,6 +172,13 @@ def test_a_command_that_makes_a_service_or_a_task_by_any_program_withholds_it(
         "format.exe at C:\\work",
         "look at the 12:00 train",
         "reg query HKLM\\SOFTWARE\\Harbor",
+        f"reg query {RUN} /v Harbor",
+        f"reg.exe delete {RUN} /v Harbor /f",
+        f"reg export {RUN} C:\\work\\run.reg",
+        f"powershell Get-ItemProperty -Path HKCU:{RUN[4:]}",
+        f"powershell Remove-ItemProperty -Path HKCU:{RUN[4:]} -Name Harbor",
+        f"powershell Test-Path HKCU:{RUN[4:]}",
+        "reg add HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\RunMRU /v a /d h.exe",
         "systemctl status harbor.service",
         "cat /etc/hosts",
         "create.exe C:\\work",
@@ -226,7 +243,13 @@ def test_a_command_line_of_the_process_list_is_read_too() -> None:
     [
         ({"name": "persistence_autorun", "description": "Starts again with the system"}, False),
         ({"name": "harbor_rule", "description": "Installs itself for autorun"}, False),
+        ({"name": "harbor_rule", "description": "Persists through a value it sets"}, False),
         ({"name": "harbor_rule", "technique_ids": ["T1547.001"]}, False),
+        ({"name": "harbor_rule", "technique_ids": ["T1546.003"]}, False),
+        ({"name": "harbor_rule", "technique_ids": ["T1037"]}, False),
+        ({"name": "harbor_rule", "technique_ids": ["TA0003"]}, False),
+        ({"name": "harbor_rule", "description": "HTTP persistent connection"}, True),
+        ({"name": "harbor_rule", "description": "Checks persistent storage"}, True),
         ({"name": "persistence_autorun", "sample_process_tree": True}, False),
         ({"name": "persistence_autorun", "sample_process_tree": False}, True),
         ({"name": "harbor_rule", "technique_ids": ["T1082"], "description": "Asks a name"}, True),
@@ -253,10 +276,9 @@ def test_an_answer_that_is_not_whole_withholds_it_until_a_whole_one_stands_besid
     assert _says_absence(_ledger(first, NOTHING))
 
 
-def _later(answer: dict[str, Any]) -> LedgerEntry:
+def _later(answer: dict[str, Any], tool: str = "sandbox_services_and_tasks") -> LedgerEntry:
     """The platform's read of a further detonation, whose answers make no row."""
     stated = {"detonation": "d2", "launched_with": "/quiet", **answer}
-    tool = "sandbox_services_and_tasks"
     facts = {"source": SANDBOX_SOURCE, "facts": facts_record("sandbox", tool)}
     read = entry(tool, stated, EvidenceCounter(), agent="pipeline")
     later = read.model_copy(update={"id": "ev_0090", **facts})
@@ -282,6 +304,97 @@ def test_what_a_further_detonation_installed_withholds_it(
 
     assert persistence_from_ledger(ledger) == []
     assert _says_absence(ledger) is says
+
+
+def _registry(**row: Any) -> dict[str, Any]:
+    return {"registry": [{"key": RUN, "value_name": "Harbor", "value": "h.exe", **row}]}
+
+
+@pytest.mark.parametrize(
+    ("operation", "says"),
+    [("create", False), ("modify", False), ("query", True), ("delete", True)],
+)
+def test_an_autostart_value_a_further_detonation_wrote_withholds_it(
+    operation: str, says: bool
+) -> None:
+    later = _later(_registry(operation=operation), "sandbox_registry_ops")
+    ledger = [*_ledger(NOTHING), later]
+
+    assert persistence_from_ledger(ledger) == []
+    assert _says_absence(ledger) is says
+
+
+@pytest.mark.parametrize(
+    ("row", "says"),
+    [
+        ({"operation": "RegSetValue"}, False),
+        ({"operation": "Modify"}, False),
+        ({"operation": "access"}, False),
+        ({}, False),
+        ({"operation": "query"}, True),
+        ({"operation": "Delete"}, True),
+        ({"operation": "RegSetValue", "key": "HKCU\\Software\\Harbor"}, True),
+    ],
+)
+def test_an_autostart_key_whose_operation_is_not_read_withholds_it(
+    row: dict[str, Any], says: bool
+) -> None:
+    ledger = _ledger(NOTHING)
+    ledger.append(entry("sandbox_registry_ops", _registry(**row), EvidenceCounter()))
+
+    assert persistence_from_ledger(ledger) == []
+    assert _says_absence(ledger) is says
+
+
+@pytest.mark.parametrize(
+    ("tag", "says"),
+    [
+        ("attack.t1547.001", False),
+        ("attack.t1053.005", False),
+        ("attack.t1546.003", False),
+        ("attack.t1082", True),
+        ("attack.discovery", True),
+    ],
+)
+def test_an_event_rule_that_names_a_technique_of_persistence_withholds_it(
+    tag: str, says: bool
+) -> None:
+    match = {"rule": "Autostart entry set", "level": "high", "tags": [tag]}
+    ledger = _ledger(NOTHING)
+    ledger.append(entry("sigma_match_sandbox", {"matches": [match]}, EvidenceCounter()))
+
+    assert persistence_from_ledger(ledger) == []
+    assert _says_absence(ledger) is says
+
+
+def test_an_event_rule_whose_match_is_a_row_leaves_nothing_open() -> None:
+    match = {"rule": "Autostart entry set", "level": "high", "tags": ["attack.t1547.001"],
+             "matched_fields": {"TargetObject": f"{RUN}\\Harbor"}}  # fmt: skip
+    ledger = _ledger(NOTHING)
+    ledger.append(entry("sigma_match_sandbox", {"matches": [match]}, EvidenceCounter()))
+
+    assert [row.kind for row in persistence_from_ledger(ledger)] == ["registry_run"]
+    assert not persistence_left_open(ledger)
+
+
+def test_an_event_rule_beside_a_row_leaves_nothing_open() -> None:
+    match = {"rule": "Autostart entry set", "level": "high", "tags": ["attack.t1547.001"]}
+    ledger = _ledger(NOTHING)
+    ledger.append(entry("sigma_match_sandbox", {"matches": [match]}, EvidenceCounter()))
+    assert persistence_left_open(ledger)
+
+    ledger.append(entry("sandbox_registry_ops", _registry(operation="modify"), EvidenceCounter()))
+
+    assert [row.kind for row in persistence_from_ledger(ledger)] == ["registry_run"]
+    assert not persistence_left_open(ledger)
+
+
+def test_the_words_of_a_line_without_the_task_tool_are_not_parted(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(recorded_events, "_CommandLine", None)
+
+    assert not may_arrange("cmd /c dir C:\\work & powershell -c Get-Service")
 
 
 def test_what_makes_a_row_is_said_as_the_row() -> None:
@@ -339,7 +452,19 @@ class TestAPartThatIsNoList:
 
 @pytest.mark.parametrize(
     "opened",
-    ["at ", "at \\\\a ", "at -f ", "installutil ", "sc create ", "controlset1", "a.", "^", "new-"],
+    [
+        "\\currentversion\\run ",
+        "a-",
+        "at ",
+        "at \\\\a ",
+        "at -f ",
+        "installutil ",
+        "sc create ",
+        "controlset1",
+        "a.",
+        "^",
+        "new-",
+    ],
 )
 def test_reading_what_a_command_may_arrange_stays_linear(opened: str) -> None:
     assert_scales(lambda size: opened * (size // len(opened)), 100_000, may_arrange)

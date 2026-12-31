@@ -391,6 +391,21 @@ _ARRANGES_RE = re.compile(
     r"(?![\w-])"
     r"|/etc/(?:cron|init\.d|systemd)|/launch(?:agents|daemons)/"
 )
+# A key whose values the system starts, in a command line without its quotes, and the word that
+# stands for it below. What only reads it or takes a value out arranges nothing.
+_RUN_KEY_RE = re.compile(
+    r"\\currentversion\\+(?:run|runonce|runonceex|runservices|runservicesonce)(?![\w-])"
+)
+_RUN_KEY = "\\run"
+_READS_A_KEY = (
+    "query delete export save compare get-itemproperty get-itempropertyvalue get-item"
+    " get-childitem test-path remove-itemproperty remove-item clear-itemproperty gp gpv gi gci rp"
+    " regread regdelete getvalue deletevalue"
+)
+_WRITES_A_KEY = (
+    "add copy import restore set-itemproperty new-itemproperty set-item new-item copy-item"
+    " copy-itemproperty sp regwrite setvalue createsubkey"
+)
 _A_START = "auto automatic automaticdelayedstart boot system binpath binarypathname"
 _CONTROL_SET = "currentcontrolset controlset001 controlset002 controlset003"
 # The programs that do so only with a word of theirs, the task tool's own options where a line
@@ -413,6 +428,7 @@ _ARRANGES_WITH = tuple(
         (("wmic wmic.exe win32_service", "change changestartmode"), "disabled", _A_START),
         (("services", _CONTROL_SET, "imagepath servicedll"), "query get", "add set new"),
         (("services", _CONTROL_SET, "start"), "query get 4 0x4 00000004", "0 1 2 0x0 0x1 0x2"),
+        ((_RUN_KEY,), _READS_A_KEY, _WRITES_A_KEY),
         (("systemctl", "enable reenable link preset unmask"), "", ""),
         (("launchctl", "load bootstrap submit enable"), "", ""),
     )
@@ -422,20 +438,25 @@ _TAKEN_OFF = str.maketrans("", "", "\"'^`")
 
 
 def may_arrange(command: Any) -> bool:
-    """Whether a command line may arrange a service or a task to run, by any program of the
-    system; no claim that it does.
+    """Whether a command line may arrange a service, a task or a value of a Run key to run, by
+    any program of the system; no claim that it does.
 
     Read more widely than :func:`arranges_a_task`: a line that names such a program with the
-    words that do so, wherever they stand in it, and one that names the task tool and is not
-    read as arranging nothing. Linear in the line.
+    words that do so, wherever they stand in it, one that names a Run key and is not read as
+    only reading it or taking a value out, and one that names the task tool and is not read as
+    arranging nothing. Linear in the line, whose commands are parted only where that tool's
+    name stands.
     """
-    if arranges_a_task(command) is not False:
-        return True
     written = _with_decoded(str(command or "")).lower()
     line = written.translate(_TAKEN_OFF)
-    if line.count("schtasks") > written.count("schtasks") or _ARRANGES_RE.search(line):
+    named = line.count("schtasks")
+    if named and (named > written.count("schtasks") or arranges_a_task(command) is not False):
+        return True
+    if _ARRANGES_RE.search(line):
         return True
     words = set(re.findall(r"[\w.]+", line))
+    if _RUN_KEY_RE.search(line):
+        words |= {_RUN_KEY, *re.findall(r"\w+-\w+", line)}
     return any(
         all(words & one for one in needs) and (not words & off or bool(words & on))
         for needs, off, on in _ARRANGES_WITH
