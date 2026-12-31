@@ -1370,11 +1370,12 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     ``unchanged_in_substance`` compares, but not which of the entries it cites
     for an absence) is not written twice, and the one in force stands as it is;
     how many were left out so is logged. Its findings with a title the answer does not use,
-    its artifacts, its open questions and its disputes are added the same
-    way, after the ones in force. ``in_force`` itself is not changed.
+    its artifacts, its open questions (``retry_merge.questions_added``) and its
+    disputes are added the same way, after the ones in force. ``in_force``
+    itself is not changed.
     """
     from malspark.pipeline.claim_drops import claim_substance
-    from malspark.pipeline.retry_merge import folded_title
+    from malspark.pipeline.retry_merge import folded_title, questions_added
 
     def _key(claim: Any) -> Any:
         return next(iter(claim_substance(SimpleNamespace(claims=[claim]), absences=False)))
@@ -1408,11 +1409,9 @@ def answer_with_retry_additions(in_force: AgentISR, retried: Any, revision_round
     artifacts = [
         a for a in list(getattr(retried, "artifacts", None) or []) if a not in in_force.artifacts
     ]
-    questions = [
-        q
-        for q in list(getattr(retried, "open_questions", None) or [])
-        if q not in in_force.open_questions
-    ]
+    questions = questions_added(
+        in_force.open_questions, list(getattr(retried, "open_questions", None) or [])
+    )
     disputes = [
         d
         for d in list(getattr(retried, "dissent_items", None) or [])

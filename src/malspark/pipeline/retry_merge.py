@@ -789,6 +789,43 @@ def questions_after_retry(
     )
 
 
+# A word of a question, or a sign that is no mark of its prose: C++, -1 (with a dash too), a/b.
+_QUESTION_PART_RE = re.compile(
+    r"\w++|\u2013(?=\d)|[^\w\s?.,;:'\"`*()\[\]{}\u2026\u2013\u2014\u2018-\u201f\u00ab\u00bb]"
+)
+
+
+# A word that is a path or an address, whose case tells it from another: /tmp/A, not TCP/IP.
+_PATH_WORD_RE = re.compile(r"\W*(?:~?/|[A-Za-z]:/)|.*(?:\\|://)")
+
+
+def _question_read(question: Any) -> tuple[list[str], set[str]]:
+    """An open question's words and signs in order, and the entries it names."""
+    words = str(getattr(question, "question", "") or "").split()
+    said = " ".join(word if _PATH_WORD_RE.match(word) else word.casefold() for word in words)
+    named = {one.casefold() for one in _ENTRY_ID_WRITTEN_RE.findall(said)}
+    return _QUESTION_PART_RE.findall(_ENTRY_ID_WRITTEN_RE.sub(" ", said)), named
+
+
+def questions_added(before: Sequence[Any], own: Sequence[Any]) -> list[Any]:
+    """The open questions of ``own`` that ask none of ``before`` again, each once.
+
+    For a retry whose answer is added beside the one in force and replaces
+    nothing of it. A question is asked again where its words and signs are the
+    same, marks and the case of all but a path aside, and it names the same
+    entries or one of the two names none.
+    """
+    asked = [_question_read(question) for question in before]
+    added: list[Any] = []
+    for question in own:
+        said, named = _question_read(question)
+        if any(said == words and (named == ids or not named or not ids) for words, ids in asked):
+            continue
+        asked.append((said, named))
+        added.append(question)
+    return added
+
+
 def disputes_after_retry(
     before: Sequence[str], own: Sequence[str], asked: Collection[int] = ()
 ) -> list[str]:

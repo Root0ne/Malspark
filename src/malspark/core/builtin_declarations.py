@@ -335,17 +335,21 @@ _API_HASHES: dict[str, Any] = {
     "places": {"rva": "/occurrences/*/rva"},
     # ``value``: the stored value itself; ``algorithm``: the hash of each reading;
     # ``set``: the set of names each reading was resolved in. Read in the whole
-    # answer, not a row: ``candidates_tested``, how many values the scan tested;
+    # answer, not a row: ``candidates_tested``, how many values the scan tested, or
+    # ``candidates_given``, how many it was given in place of a scan;
     # ``names_tried``, how many names it hashed; ``algorithms_tried``, the
-    # algorithms it tried (``reporting.code_constants``).
+    # algorithms it tried; ``matched_alone``, the rows of the values a scan matched
+    # under an algorithm that matched no other (``reporting.code_constants``).
     "values": {
         "name": "/readings/*/name",
         "set": "/readings/*/set",
         "value": "/value",
         "algorithm": "/readings/*/algorithm",
         "candidates_tested": "/candidates/scanned",
+        "candidates_given": "/candidates/given",
         "names_tried": "/names/names",
         "algorithms_tried": "/algorithms",
+        "matched_alone": "/lone_hits/*",
     },
     "arguments": _PATH,
 }

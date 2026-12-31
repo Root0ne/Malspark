@@ -22,6 +22,7 @@ import asyncio
 from typing import Any
 from unittest.mock import MagicMock, patch
 
+import pytest
 from langchain_core.messages import AIMessage
 
 from malspark.agents.base_agent import (
@@ -38,7 +39,7 @@ from malspark.pipeline.nodes import (
     revision_decided_nothing,
 )
 from malspark.pipeline.state import AgentArgument
-from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding
+from malspark.schemas.isr_models import AgentISR, ClaimEvidence, Finding, OpenQuestion
 from tests.stages import paper_profile
 
 NAMES = ["reverser", "dynamic"]
@@ -236,6 +237,71 @@ class TestTheAdditions:
         ]
         assert in_force.dissent_items == ["the peer's beacon interval"]
         assert combined.revision_round == 2
+
+    def test_a_question_asked_again_with_its_reason_reworded_is_listed_once(self) -> None:
+        def asks(question: str, detail: str) -> OpenQuestion:
+            return OpenQuestion(question=question, why_open="out_of_turns", detail=detail)
+
+        held = asks("Is the interval of the beacon fixed? [ev_0063]", "The loop was read in part.")
+        other = asks("Which key decodes the names?", "No key was seen.")
+        in_force = _in_force("reverser")
+        in_force.open_questions = [held]
+        retried = _empty_revision_retried("reverser", RETRY_NEW)
+        retried.open_questions = [
+            asks("Is the interval of the beacon fixed?", "Only part of the loop was shown."),
+            other,
+        ]
+
+        combined = answer_with_retry_additions(in_force, retried, 2)
+
+        # The one in force stands as it was written, and what is new follows.
+        assert combined.open_questions == [held, other]
+        assert in_force.open_questions == [held]
+
+    @pytest.mark.parametrize(
+        ("held", "asked", "added"),
+        [
+            ("Which key decodes it? [ev_0012]", ["**Which key** decodes it?"], 0),
+            ("Which key decodes it?", ["Which key decodes it (ev_0012)?"], 0),
+            ("What does the code in ev_0012 decode?", ["What does the code in ev_0031 decode?"], 1),
+            ("Is the C library linked?", ["Is the C++ library linked?"], 1),
+            ("Is the flag -1?", ["Is the flag 1?"], 1),
+            ("Is the flag \u20131?", ["Is the flag 1?"], 1),
+            ("Does it write /tmp/A?", ["Does it write /tmp/a?"], 1),
+            ("Does it write `/tmp/A`?", ["does it write /tmp/A"], 0),
+            ("Does it write C:\\Users\\A?", ["Does it write C:\\Users\\a?"], 1),
+            ("Does it ask http://host.test/A?", ["Does it ask http://host.test/a?"], 1),
+            ("Does it use (TCP/IP)?", ["Does it use (tcp/ip)?"], 0),
+            ("Is the flag set?", ["Which key?", "Which key ?", "Which key? [ev_0012]"], 1),
+        ],
+        ids=[
+            "marks and an entry",
+            "an entry",
+            "another entry",
+            "C++",
+            "-1",
+            "-1 with a dash",
+            "a path in another case",
+            "a path",
+            "a Windows path in another case",
+            "an address in another case",
+            "a word with a slash",
+            "one of its own again",
+        ],
+    )
+    def test_a_question_is_the_same_by_its_words_its_signs_and_its_entries(
+        self, held: str, asked: list[str], added: int
+    ) -> None:
+        in_force = _in_force("reverser")
+        in_force.open_questions = [OpenQuestion(question=held, why_open="other", detail="x")]
+        retried = _empty_revision_retried("reverser", RETRY_NEW)
+        retried.open_questions = [
+            OpenQuestion(question=one, why_open="other", detail="y") for one in asked
+        ]
+
+        combined = answer_with_retry_additions(in_force, retried, 2)
+
+        assert [q.question for q in combined.open_questions] == [held, *asked[:added]]
 
     def test_a_restatement_in_substance_is_not_added_twice_and_is_counted(
         self, caplog: Any

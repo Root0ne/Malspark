@@ -47,7 +47,9 @@ each value an answer of the ``api_hash_resolution`` kind matched its chance and
 whether it is held, computed over every value the answer matched under each
 algorithm, and the draft (:func:`held`), the triage pack's hand-off of names to
 the API catalogue and the report's count of names resolved at runtime all read
-it. It works from an answer, which always holds its figures; refusing a value
+it. A reader of several entries asks it through :func:`hash_standings`, where a
+value a scan of the run left at chance is not lifted by asking for it by hand.
+It works from an answer, which always holds its figures; refusing a value
 read back from a stored report is the draft's rule alone.
 
 The chance, and the mark that the value was read from its answer in this
@@ -85,8 +87,8 @@ from __future__ import annotations
 import math
 import re
 import unicodedata
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.core.tool_declarations import EVERY, ToolFacts, parse_path, select
@@ -110,10 +112,14 @@ _OFFSETS = "/occurrences/*/offset"
 _ROW_OFFSET = "/offset"
 _SCHEME = "/scheme"
 # Where the built-in resolver states, in its whole answer, how many candidate
-# values it tested, how many names it hashed and which algorithms it tried.
+# values it tested (of a scan, or given by the caller), how many names it hashed and
+# which algorithms it tried.
 _CANDIDATES_TESTED = "/candidates/scanned"
+_CANDIDATES_GIVEN = "/candidates/given"
 _NAMES_TRIED = "/names/names"
 _ALGORITHMS_TRIED = "/algorithms"
+# Where it lists the values a scan matched under an algorithm that matched no other.
+_MATCHED_ALONE = "/lone_hits/*"
 
 # The fewest results of its answer that state a seed for a draft to match on it.
 LEAST_RESULTS_PER_SEED = 2
@@ -159,7 +165,9 @@ def code_constants_from_ledger(ledger: Iterable[Any] | None) -> list[CodeConstan
     seeds: list[CodeConstant] = []
     hashes: list[CodeConstant] = []
     seen: set[int] = set()
-    for entry in ledger or ():
+    ledger = list(ledger or ())
+    standing_of = hash_standings(ledger)
+    for entry in ledger:
         if not bool(_field(entry, "ok")) or not tool_kinds.is_of(entry, _CONSUMER):
             continue
         facts = tool_kinds.facts_of(entry)
@@ -181,19 +189,17 @@ def code_constants_from_ledger(ledger: Iterable[Any] | None) -> list[CodeConstan
         )
         if facts.kind == _DECODED:
             seeds.extend(_seeds(rows, str(values.get("seed") or _SEED), said, seen))
-        elif facts.kind == _HASHES:
-            value_path = str(values.get("value") or _VALUE)
-            algorithm_path = str(values.get("algorithm") or _ALGORITHM)
+        elif (standing := standing_of(entry)) is not None:
             hashes.extend(
                 _hashes(
                     rows,
-                    value_path,
-                    algorithm_path,
+                    str(values.get("value") or _VALUE),
+                    str(values.get("algorithm") or _ALGORITHM),
                     str(values.get("name") or _NAME),
                     str(values.get("set") or _SET),
                     said,
                     seen,
-                    _standing(rows, value_path, algorithm_path, _figures(data, values)),
+                    standing,
                 )
             )
     for constant in (*seeds, *hashes):
@@ -240,17 +246,26 @@ class Standing:
     held: bool
 
 
+# A value's standing under each algorithm it was matched under.
+type _Pairs = Mapping[tuple[int | None, str], Standing]
+
+
 @dataclass(frozen=True)
 class HashStanding:
     """The standing of every value one hash resolution matched, and of each algorithm.
 
     ``matched`` is how many distinct values the answer matched under each
-    algorithm, the count each chance is computed on.
+    algorithm, the count each chance is computed on. ``pairs`` is the standing of
+    each value under each algorithm, those a scan matched alone included, and
+    ``scan`` whether the answer states a whole scan (``True``), values the caller
+    gave (``False``) or neither (``None``): what :func:`hash_standings` reads.
     """
 
     values: Mapping[int, Standing]
     algorithms: Mapping[str, Standing]
     matched: Mapping[str, int]
+    pairs: _Pairs = field(default_factory=dict)
+    scan: bool | None = None
 
     def of(self, value: Any) -> Standing | None:
         """The standing of a value as a row states it (int, ``0x`` text or decimal text)."""
@@ -268,18 +283,64 @@ class HashStanding:
         Each algorithm keeps its own names: a value held under one algorithm
         does not carry a name another algorithm reads at chance.
         """
-        stood = self.algorithms.get(_word(algorithm))
+        stood = self._under(value, algorithm)
         return self.of(value) is not None and stood is not None and stood.held
 
+    def by_chance(self, value: Any, algorithm: Any) -> bool:
+        """Whether the figures say that chance explains a value matched under an algorithm.
 
-def hash_standing(entry: Any) -> HashStanding | None:
+        ``False`` where it states no figures: a match is then not held, and nothing is
+        known against it either.
+        """
+        stood = self._under(value, algorithm)
+        return stood is not None and stood.chance is not None and not stood.held
+
+    def _under(self, value: Any, algorithm: Any) -> Standing | None:
+        word = _word(algorithm)
+        return self.pairs.get((_number(value), word)) or self.algorithms.get(word)
+
+
+def hash_standings(ledger: Iterable[Any]) -> Callable[[Any], HashStanding | None]:
+    """:func:`hash_standing` of each entry of a run, for a reader of several of them.
+
+    A value asked by hand keeps the standing a scan of the run gave it. Where a scan of
+    the same file (``evidence_roots.files_read``) matched it under an algorithm, its
+    figures say that chance explains it and no other scan of that file holds it, the
+    value was picked out of that scan's matches: the few values given are not the number
+    that was tried. A page of a scan counts for none: the matches it lists are not all.
+    The order of the entries decides nothing.
+    """
+    from malspark.analysis.evidence_roots import files_read
+
+    entries = list(ledger)
+    stood = {id(e): s for e in entries if (s := hash_standing(e)) is not None}
+    if all(s.scan is not False for s in stood.values()):
+        return lambda entry: stood.get(id(entry))
+    file_of = files_read(entries)
+    read = [(entry, file_of(entry), stood[id(entry)]) for entry in entries if id(entry) in stood]
+    scanned = [(where, *pair) for _, where, s in read if s.scan for pair in s.pairs.items()]
+    held = {(where, pair) for where, pair, under in scanned if under.held}
+    left: dict[str, dict[tuple[int | None, str], Standing]] = {}
+    for where, pair, under in scanned:
+        # A call that names no one file is about none a scan read.
+        if where is not None and under.chance is not None and (where, pair) not in held:
+            left.setdefault(where, {})[pair] = under
+    for entry, file, asked in read:
+        if asked.scan is False and file in left:
+            stood[id(entry)] = hash_standing(entry, left[file]) or asked
+    return lambda entry: stood.get(id(entry))
+
+
+def hash_standing(entry: Any, left: _Pairs | None = None) -> HashStanding | None:
     """Each value an answer of the ``api_hash_resolution`` kind matched, with its standing.
 
     The one held test of a hash value for the platform. Read from the
     entry's answer where its declaration points (rows, ``value``,
-    ``algorithm``, and the figures ``candidates_tested``, ``names_tried`` and
-    ``algorithms_tried``), where it points none where the built-in resolver
-    keeps them; never by a tool's name. ``None`` for a failed call, an answer
+    ``algorithm``, and the figures ``candidates_tested`` or, for values the
+    caller gave, ``candidates_given``, ``names_tried`` and ``algorithms_tried``),
+    where it points none where the built-in resolver keeps them; never by a
+    tool's name. ``left`` is what a scan of the run left at chance
+    (:func:`hash_standings`). ``None`` for a failed call, an answer
     that states an error, or an entry of another kind.
     """
     if not bool(_field(entry, "ok")):
@@ -290,10 +351,12 @@ def hash_standing(entry: Any) -> HashStanding | None:
     data = _field(entry, "structured")
     if not isinstance(data, Mapping) or data.get("error"):
         return None
-    return answer_standing(data, facts)
+    return answer_standing(data, facts, left)
 
 
-def answer_standing(data: Mapping[str, Any], facts: ToolFacts | None = None) -> HashStanding:
+def answer_standing(
+    data: Mapping[str, Any], facts: ToolFacts | None = None, left: _Pairs | None = None
+) -> HashStanding:
     """:func:`hash_standing` of one answer, read where ``facts`` points.
 
     With no ``facts``, where the built-in resolver keeps its rows, values and
@@ -301,13 +364,9 @@ def answer_standing(data: Mapping[str, Any], facts: ToolFacts | None = None) -> 
     """
     values = (facts.values if facts is not None else None) or {}
     rows_path = (facts.rows if facts is not None else None) or _DEFAULT_ROWS[_HASHES]
-    rows = [row for row in select(data, rows_path) if isinstance(row, Mapping)]
-    return _standing(
-        rows,
-        str(values.get("value") or _VALUE),
-        str(values.get("algorithm") or _ALGORITHM),
-        _figures(data, values),
-    )
+    paths = (rows_path, str(values.get("matched_alone") or _MATCHED_ALONE))
+    rows = [row for path in paths for row in select(data, path) if isinstance(row, Mapping)]
+    return _standing(rows, values, _figures(data, values), left or {})
 
 
 def _holds(chance: float | None, *, paired: bool) -> bool:
@@ -316,44 +375,60 @@ def _holds(chance: float | None, *, paired: bool) -> bool:
 
 
 def _figures(data: Mapping[str, Any], values: Mapping[str, Any]) -> _Figures:
-    """The figures a hash answer states of its scan, where its declaration points them."""
+    """The figures a hash answer states of its scan, where its declaration points them.
+
+    An answer that states no scan is read for the values it was given to test.
+    """
+    scanned = _count(data, str(values.get("candidates_tested") or _CANDIDATES_TESTED))
+    given = _count(data, str(values.get("candidates_given") or _CANDIDATES_GIVEN))
+    scan = None if scanned is None and given is None else scanned is not None
+    if scan and (data.get("page_offset") or data.get("next_offset") is not None):
+        scan = None  # A page of one: the matches it lists are not all.
     return _Figures(
-        candidates=_count(data, str(values.get("candidates_tested") or _CANDIDATES_TESTED)),
+        candidates=given if scanned is None else scanned,
         names=_count(data, str(values.get("names_tried") or _NAMES_TRIED)),
         algorithms=_count(data, str(values.get("algorithms_tried") or _ALGORITHMS_TRIED)),
+        scan=scan,
     )
 
 
 def _standing(
-    rows: list[Mapping[str, Any]], value_path: str, algorithm_path: str, figures: _Figures
+    rows: list[Mapping[str, Any]], values: Mapping[str, str], figures: _Figures, left: _Pairs
 ) -> HashStanding:
     """Every distinct value matched under each algorithm, read or not, and its standing.
 
     An algorithm's chance is that of its count of matched values; a value's,
     the least of its algorithms'. A value its row states under no algorithm
-    is matched under none and is not held.
+    is matched under none and is not held. One a scan left at chance (``left``)
+    keeps that standing and counts for no other value.
     """
     matched: dict[str, set[int]] = {}
     of_value: dict[int, set[str]] = {}
     for row in rows:
-        number = _first_number(row, value_path)
+        number = _first_number(row, str(values.get("value") or _VALUE))
         if number is None:
             continue
-        algorithms = {_word(a) for a in select(row, algorithm_path)} - {""}
+        stated = select(row, str(values.get("algorithm") or _ALGORITHM))
+        algorithms = {_word(a) for a in stated} - {""}
         of_value.setdefault(number, set()).update(algorithms)
         for algorithm in algorithms:
             matched.setdefault(algorithm, set()).add(number)
     by_algorithm: dict[str, Standing] = {}
     for algorithm, numbers in matched.items():
-        chance = figures.chance(len(numbers), len(matched))
-        paired = len(numbers) >= _LEAST_PER_ALGORITHM
+        own = sum(1 for number in numbers if (number, algorithm) not in left)
+        chance = figures.chance(own, len(matched))
+        paired = own >= _LEAST_PER_ALGORITHM
         by_algorithm[algorithm] = Standing(chance, _holds(chance, paired=paired))
+    pairs: _Pairs = {
+        (n, a): left.get((n, a)) or by_algorithm[a] for a, ns in matched.items() for n in ns
+    }
     by_value: dict[int, Standing] = {}
     for number, algorithms in of_value.items():
-        stood = [by_algorithm[a] for a in sorted(algorithms)]
+        stood = [pairs[number, a] for a in sorted(algorithms)]
         known = [s.chance for s in stood if s.chance is not None]
         by_value[number] = Standing(min(known) if known else None, any(s.held for s in stood))
-    return HashStanding(by_value, by_algorithm, {a: len(n) for a, n in matched.items()})
+    counts = {a: len(n) for a, n in matched.items()}
+    return HashStanding(by_value, by_algorithm, counts, pairs, figures.scan)
 
 
 def chance_of_matches(matched: int, candidates: int, names: int, algorithms: int) -> float:
@@ -453,13 +528,15 @@ class _Said:
         return _word(self.tool) or _word(self.called) or "the tool"
 
 
+@dataclass(frozen=True)
 class _Figures:
     """What a hash answer states of its scan: candidates tested, names and algorithms tried."""
 
-    def __init__(self, candidates: int | None, names: int | None, algorithms: int | None) -> None:
-        self.candidates = candidates
-        self.names = names
-        self.algorithms = algorithms
+    candidates: int | None
+    names: int | None
+    algorithms: int | None
+    # ``HashStanding.scan``.
+    scan: bool | None
 
     def chance(self, matched: int, algorithms_stated: int) -> float | None:
         """The chance of ``matched`` values under one algorithm; ``None`` without both figures."""

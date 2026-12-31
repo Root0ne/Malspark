@@ -4916,8 +4916,18 @@ name:
   `values.candidates_tested`, `values.names_tried` and
   `values.algorithms_tried`, each read in the whole answer rather than in a row
   (the built-in resolver's `/candidates/scanned`, `/names/names` and
-  `/algorithms`, read where a declaration names none). A figure is a whole
-  number as it is stated: a number, a float with no fraction (`240000.0` reads
+  `/algorithms`, read where a declaration names none). An answer that states no
+  scan is read for how many values it was given to test,
+  `values.candidates_given` (`/candidates/given`), so a value an agent asks for
+  by hand is held by the same bound. One that a scan of the same file left at
+  chance is not: where a scan in the ledger matched it under that algorithm, the
+  scan's figures say that chance explains it and no other scan of the file holds
+  it, it was picked out of the scan's matches, so it keeps the scan's standing,
+  whichever call came first. A page of a scan (`page_offset`, `next_offset`) does
+  not list all its matches and says nothing of a value asked by hand. The values
+  a scan matched under an algorithm that matched no other are read at
+  `values.matched_alone` (`/lone_hits/*`). A figure
+  is a whole number as it is stated: a number, a float with no fraction (`240000.0` reads
   as 240000), or decimal or `0x` text (`"5000000000"`); a pointer that names
   one list gives the list's length, and one that names several values adds
   them. A bool, a negative number, NaN or infinity, a fraction or any other
@@ -4933,14 +4943,18 @@ name:
   them alike. An answer that leaves out the candidates or the names is held by
   the test of two values under one algorithm alone, and one that states no
   algorithms tried counts those its rows name. This standing of a value is one
-  test for the whole platform (`code_constants.hash_standing`): the triage
+  test for the whole platform (`code_constants.hash_standing`, and
+  `code_constants.hash_standings` over a ledger): the triage
   pack hands the API catalogue only the names read under an algorithm that
   holds the value, and says on the resolver's pack line, for each algorithm
   whose values it does not hold, what the tool reported and why their names are
   not handed on; the report counts as resolved at runtime only names read so,
-  and a name read only under values not held that the import table lacks is
-  counted in neither capability profile when an agent asks the catalogue about
-  it as a plain name.
+  under a value that stands in the file (a hit that states an empty list of
+  `occurrences` does not), and a name read only under values not held that the
+  import table lacks is counted in neither capability profile when an agent asks the catalogue about
+  it as a plain name. The function index and the function map tie a name to its
+  function unless the answer's own figures say that chance explains it: one of an
+  answer that states no figures stays there.
   Every tool whose answer is of the kind gets the same test, by its declared
   values. The chance is kept only for the
   draft built with the report: a hash read back from a stored report, which

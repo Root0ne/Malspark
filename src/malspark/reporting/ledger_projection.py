@@ -49,7 +49,7 @@ from malspark.analysis.technique_ids import (
 from malspark.core.logger import logger
 from malspark.core.tool_declarations import first, select
 from malspark.reporting import tool_kinds
-from malspark.reporting.code_constants import hash_standing
+from malspark.reporting.code_constants import hash_standings
 from malspark.reporting.dedupe import (
     REGISTRY_KINDS,
     distinct_signatures,
@@ -1420,7 +1420,7 @@ def _names_resolved_at_runtime(ledger: list[LedgerEntry], static: StaticAnalysis
     Read from every ``resolve_api_hashes`` answer in the ledger: each reading
     of a value from the export-name set is a function name the program can
     look up at runtime by that value, where its answer's own figures hold the
-    value under the reading's algorithm (``code_constants.hash_standing``, the
+    value under the reading's algorithm (``code_constants.hash_standings``, the
     platform's one held test; each algorithm keeps its own names). A name the
     import table also holds is an import, and stays one. With no import table
     recorded, every such name is counted as resolved, which is what the ledger
@@ -1520,15 +1520,20 @@ def _resolver_readings(ledger: list[LedgerEntry]) -> Iterator[tuple[str, bool]]:
 
     From every answer of the API hash resolution kind that has a standing; a
     reading holds where its answer's own figures hold the value under the
-    reading's algorithm.
+    reading's algorithm, a value asked by hand only where no scan left it at
+    chance (``code_constants.hash_standings``). None holds under a value whose
+    hit states that it stands at no place in the file (``occurrences`` empty,
+    in an answer that left no place out): nothing stored is resolved by it.
     """
+    standing_of = hash_standings(ledger)
     for entry, data in _payloads(ledger, "api_hash_resolution"):
-        standing = hash_standing(entry)
+        standing = standing_of(entry)
         if standing is None:
             continue
         for hit in data.get("hits") or []:
             if not isinstance(hit, dict):
                 continue
+            stored = hit.get("occurrences") != [] or bool(data.get("occurrences_cut"))
             for reading in hit.get("readings") or []:
                 if not isinstance(reading, dict):
                     continue
@@ -1536,7 +1541,8 @@ def _resolver_readings(ledger: list[LedgerEntry]) -> Iterator[tuple[str, bool]]:
                     continue
                 name = str(reading.get("name") or "").strip()
                 if name:
-                    yield name, standing.reads(hit.get("value"), reading.get("algorithm"))
+                    held = standing.reads(hit.get("value"), reading.get("algorithm"))
+                    yield name, stored and held
 
 
 def _not_held(

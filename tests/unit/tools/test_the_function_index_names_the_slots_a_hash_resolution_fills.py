@@ -184,6 +184,32 @@ class TestTheCallAndItsStore:
         assert answer["resolved_slots"] == {}
         assert answer["calls_unnamed"] == {hex(BASE + USER): 1}
 
+    def test_a_name_whose_reading_chance_explains_names_no_slot_and_no_function(
+        self, tmp_path: Path
+    ) -> None:
+        image, code = _image()
+        code.go(BUILDER)
+        first = code.hash_in_edx(0x1111AAAA)
+        code.call(RESOLVER)
+        code.store_rax(SLOT_A)
+        code.ret()
+        _user_calls(code)
+        hits = _hits((first, ("OpenThingW",)))
+        hits["hits"][0]["value"] = "0x1111aaaa"
+        hits["hits"][0]["readings"][0]["algorithm"] = "a"
+        hits.update(names={"names": 11_629}, algorithms=["a"])
+
+        # One match of one value given, or of a scan with no figures, and one of a scan so
+        # wide that chance explains it.
+        for told in ({"given": 1}, {}):
+            named = _index(image, tmp_path, {**hits, "candidates": told})
+            assert named["resolved_slots"] == {hex(BASE + SLOT_A): "OpenThingW"}
+            assert [c["name"] for c in _row(named, BUILDER)["resolved"]] == ["OpenThingW"]
+        unnamed = _index(image, tmp_path, {**hits, "candidates": {"scanned": 257_331}})
+
+        assert unnamed["resolved_slots"] == {} and unnamed["ambiguous_slots"] == {}
+        assert "OpenThingW" not in str(unnamed)
+
     def test_a_slot_two_names_fill_is_ambiguous_and_its_calls_stay_unnamed(
         self, tmp_path: Path
     ) -> None:

@@ -92,6 +92,32 @@ class TestTheTierPoint:
         # The newest turn's answers stay whole.
         assert {"ev_0007", "ev_0008"} <= _ids_whole(fitted.messages)
 
+    def test_each_reference_says_why_its_answer_was_cleared(self) -> None:
+        messages = _loop(4, 2_000, cite={2: [1, 3]})
+        size = _size(messages)
+
+        def said(clearing: tac.ToolAnswerClearing) -> str:
+            fitted = _fit(clearing, messages)
+            (why,) = {
+                str(m.content).split("; the evidence ledger")[0].split(" was cleared ")[1]
+                for m in fitted.messages
+                if str(m.content).startswith("[cleared ")
+            }
+            # Later turns carry the same text.
+            assert [m.content for m in clearing.apply(messages)] == [
+                m.content for m in fitted.messages
+            ]
+            return why
+
+        tier = said(tac.ToolAnswerClearing(tier_chars=size - 1_000))
+        window = said(tac.ToolAnswerClearing(window_chars=size - 1_000, tier_chars=size - 1_000))
+        refused = tac.ToolAnswerClearing(tier_chars=size - 1_000)
+        assert refused.refused(messages, _message_chars)
+
+        assert tier == "from the conversation to keep the request in the lower price tier"
+        assert window == "from the conversation to keep the request small enough to send"
+        assert said(refused) == window
+
     def test_it_clears_down_to_half_the_room_under_the_boundary(self) -> None:
         messages = _loop(6, 3_000, cite={4: [1, 2, 3, 4, 5, 6, 7, 8]})
         tier = _size(messages) - 2_000
