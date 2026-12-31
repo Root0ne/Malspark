@@ -35,7 +35,11 @@ DESCRIPTION = (
     "program's name; ``reason`` says why; ``cited_entries`` are the ledger entries (ev_…) the "
     "arguments rest on, whichever call filed them (yours, another agent's or the platform's): "
     "the platform checks that at least one is given and that each was issued earlier in this "
-    "run, and nothing else about them. The tool detonates nothing itself: it answers whether "
+    "run, and nothing else about them. Where a path or a name is yours to choose, take one the "
+    "program's own code does not hold as a text: with one it holds, the run cannot tell what the "
+    "argument did from what the program does anyway. A value the program demands is given as it "
+    "is. "
+    "The tool detonates nothing itself: it answers whether "
     "the request is accepted, as which detonation (d2, d3…) and when it will be run, joined to "
     "an identical pending one, or refused and why. A request is carried out on entry of the "
     "next step of the run that has an agent reading the sandbox, so it can be made while such "
@@ -226,3 +230,44 @@ class TestWhatTheCheckHolds:
         assert (
             answer["answer"] == "these cited entries were not issued earlier in this run: ev_0099"
         )
+
+
+def test_an_accepted_answer_names_the_folder_the_program_s_own_code_holds() -> None:
+    from malspark.schemas.evidence import LedgerEntry
+
+    row = {
+        "function": "0x401000",
+        "name": "main.stage",
+        "own_code": True,
+        "plain_strings": [
+            {"text": "C:\\Store\\", "at": "0x405000"},
+            {"text": "letmein42", "at": "0x405020"},
+            {"text": "Qx7a.Kp2Lm", "at": "0x405040"},
+            {"text": "/q7x/Kp2Lm", "at": "0x405060"},
+        ],
+    }
+    index = {"image_base": "0x400000", "own_functions": {"0x401000": 9}, "rows": [row]}
+    entry = LedgerEntry(
+        id="ev_0003", tool="function_index", agent="pipeline", output=json.dumps(index)
+    )
+
+    def asked(arguments: str) -> str:
+        job = _container()
+        job.analysts_built = lambda: [SimpleNamespace(), SimpleNamespace(pack_entries=[entry])]
+        request = file_request(
+            job, agent="dynamic", arguments=arguments, reason="r", cited_entries=["ev_0003"]
+        )
+        assert request.state == ACCEPTED
+        return request.answer
+
+    assert (
+        "Note: the program's own code holds `C:\\Store` too, in main.stage (0x401000) [ev_0003]: "
+        "the record will not settle whether what the run does there comes from it. Read it with "
+    ) in asked("--dir C:\\Store")
+    # A word may be the one the program demands: the answer says that it is held and no more.
+    for word in ("letmein42", "Qx7a.Kp2Lm", "/q7x/Kp2Lm"):
+        assert (
+            f"Note: the program's own code holds `{word}` too, in main.stage (0x401000) "
+            "[ev_0003]. Read it with "
+        ) in asked(f"--key {word} --dir E:\\Other")
+    assert "Note:" not in asked("--key another42 --dir E:\\Other")

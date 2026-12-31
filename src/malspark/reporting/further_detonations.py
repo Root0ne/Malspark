@@ -41,6 +41,7 @@ __all__ = [
     "ImageRun",
     "LaunchGroup",
     "PrintedLine",
+    "command_groups",
     "detonation_runs",
     "entries_of",
     "kind_lines",
@@ -70,6 +71,8 @@ class PrintedLine:
     # The further different lines folded into this one, and the first of them.
     more: int = 0
     second: str = ""
+    # How many tasks named ran one of these lines.
+    tasks: int = 0
 
 
 @dataclass
@@ -87,6 +90,8 @@ class ImageRun:
     # Of a line whose every process was started by a command that names it whole
     # where a page prints it: those commands, and the ones that name them so.
     handed_by: dict[str, set[str]] = field(default_factory=dict)
+    # Of each line, the tasks named that ran it.
+    tasks: dict[str, set[str]] = field(default_factory=dict)
 
     @property
     def unstated(self) -> int:
@@ -175,6 +180,8 @@ def _images(
             continue
         run.lines[line] += 1
         run.first.setdefault(line, at)
+        if node.task:
+            run.tasks.setdefault(line, set()).add(node.task)
         started = line_of[id(parent)] if parent is not None else ""
         if parent is None or not hands_on(started, line, _shown_chars(started)):
             on_their_own.setdefault(id(run), set()).add(line)
@@ -318,10 +325,14 @@ def entries_of(report: MalwareReport, kind: str, name: str) -> list[str]:
     return [i for section in report.sections if section.key == key for i in section.evidence_ids]
 
 
-def _folded(kind: CommandKind, lines: list[str], counted: Counter[str]) -> PrintedLine:
+def _folded(kind: CommandKind, lines: list[str], run: ImageRun) -> PrintedLine:
     alike = [lines[row] for row in kind.rows]
     return PrintedLine(
-        alike[0], sum(counted[line] for line in alike), len(alike) - 1, (*alike[1:2], "")[0]
+        alike[0],
+        sum(run.lines[line] for line in alike),
+        len(alike) - 1,
+        (*alike[1:2], "")[0],
+        len(set().union(*(run.tasks.get(line, ()) for line in alike))),
     )
 
 
@@ -331,10 +342,34 @@ def whole_lines(run: ImageRun) -> list[PrintedLine]:
     out: list[tuple[int, PrintedLine]] = []
     for kind in command_kinds(enumerate(lines)):
         if kind.lines > FEW_VALUES and all(place.counted_through for place in kind.differs_in):
-            out.append((kind.rows[0], _folded(kind, lines, run.lines)))
+            out.append((kind.rows[0], _folded(kind, lines, run)))
         else:
             out.extend((row, PrintedLine(lines[row], run.lines[lines[row]])) for row in kind.rows)
     return [line for _row, line in sorted(out, key=lambda pair: pair[0])]
+
+
+def command_groups(run: DetonationRun, side: bool | None) -> list[tuple[ImageRun, PrintedLine]]:
+    """The kinds of command with more than one different line, over every task of the detonation.
+
+    Those with the most lines first, each with its image as a whole; only the
+    processes on ``side`` of the tree are counted.
+    """
+    merged: dict[str, ImageRun] = {}
+    for image in run.images:
+        if image.side is side:
+            held = merged.setdefault(image.image, ImageRun(image.image, side))
+            held.processes += image.processes
+            held.lines.update(image.lines)
+            for line, tasks in image.tasks.items():
+                held.tasks.setdefault(line, set()).update(tasks)
+    out = [
+        (image, _folded(kind, lines, image))
+        for image in merged.values()
+        for lines in [list(image.lines)]
+        for kind in command_kinds(enumerate(lines))
+        if kind.lines > 1
+    ]
+    return sorted(out, key=lambda one: -one[1].more)
 
 
 def kind_lines(runs: Iterable[ImageRun]) -> tuple[list[tuple[ImageRun, PrintedLine]], int]:
@@ -361,7 +396,7 @@ def kind_lines(runs: Iterable[ImageRun]) -> tuple[list[tuple[ImageRun, PrintedLi
         by = [run.handed_by.get(line, set()) for line in alike]
         if all(one & covered for one in by) and any(one & printed for one in by):
             continue
-        line = _folded(kind, lines, run.lines)
+        line = _folded(kind, lines, run)
         printed.update((line.text, line.second) if line.more else (line.text,))
         covered.update(alike)
         out.append((at, (run, line)))

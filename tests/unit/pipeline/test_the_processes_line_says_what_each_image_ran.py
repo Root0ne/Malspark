@@ -70,8 +70,8 @@ class TestTheLine:
             _row("idle.exe"),
         ]
         assert _line(rows) == (
-            f'5 processes; in the sample\'s process tree: {TOOL} ×3: "tool a", '
-            f'"tool  \\"b c\\"" | idle.exe ×1 (no command line recorded); '
+            f'5 processes; in the sample\'s process tree: {TOOL} ×3: "tool a" (×2), '
+            f'"tool  \\"b c\\"" (×1) | idle.exe ×1 (no command line recorded); '
             f"outside the sample's process tree: "
             f'{SHELL} ×1: "shell -File x"'
         )
@@ -80,16 +80,22 @@ class TestTheLine:
         six = [_row(TOOL, f"tool -n {at}") for at in range(6)]
         assert "distinct" not in _line(six) and "lists every row" not in _line(six)
         seven = _line([*six, _row(TOOL, "tool -n 6")])
-        assert "tool.exe ×7 (6 of 7 distinct command lines, 1 more in [ev_0007]): " in seven
+        assert (
+            "tool.exe ×7 (7 distinct command lines recorded, 6 shown here, 1 more in [ev_0007]): "
+        ) in seven
         assert '"tool -n 5"' in seven and "-n 6" not in seven
 
     def test_every_kind_is_shown_up_to_twelve_and_a_kind_left_out_is_said(self) -> None:
         twelve = [_row(TOOL, f"tool /m{at}") for at in range(12)]
         assert "distinct" not in _line(twelve) and '"tool /m11"' in _line(twelve)
         repeated = _line([*twelve, _row(TOOL, "TOOL /m0")])
-        assert "(12 of 13 distinct command lines, 1 more in [ev_0007])" in repeated
+        assert (
+            "(13 distinct command lines recorded, 12 shown here, 1 more in [ev_0007])"
+        ) in repeated
         more = _line([*twelve, _row(TOOL, "tool /m12")])
-        assert "(12 of 13 distinct command lines and 12 of 13 kinds, 1 more in [ev_0007])" in more
+        assert (
+            "(13 distinct command lines of 13 kinds recorded, 12 shown here, 1 more in [ev_0007])"
+        ) in more
 
     def test_the_rows_without_a_command_line_are_counted_at_the_head(self) -> None:
         line = _line([_row("a.exe", "a x"), _row("a.exe"), _row("a.exe", " ")])
@@ -113,8 +119,22 @@ class TestTheLine:
     def test_a_command_of_another_kind_is_shown_before_one_more_of_a_repeat(self) -> None:
         rows = [_row(TOOL, f"tool stop service{at}") for at in range(40)]
         line = _line([*rows, _row(TOOL, "tool add /start auto")])
-        assert "6 of 41 distinct command lines, 35 more in [ev_0007]" in line
+        assert "(41 distinct command lines recorded, 6 shown here, 35 more in [ev_0007])" in line
         assert '"tool stop service4", "tool add /start auto"; `sandbox_processes`' in line
+
+    def test_the_image_s_count_is_never_left_to_read_as_one_command_s(self) -> None:
+        stops = [_row(TOOL, f"tool stop service{at}") for at in range(40)] * 2
+        shares = [_row(TOOL, "tool share x")] * 2
+        line = _line([*stops, *shares])
+        assert "tool.exe ×82 (41 distinct command lines recorded, 6 shown here, " in line
+        assert "each command line ×2)" in line
+        assert '"tool stop service0" (one of 40 such lines, ×80 together), ' in line
+        uneven = _line([*stops, *shares, _row(TOOL, "tool share x")])
+        assert '"tool share x" (×3)' in uneven and "each command line" not in uneven
+        assert '"tool stop service0" (×2; one of 40 such lines, ×80 together)' in uneven
+        assert "tool.exe ×6 (each command line ×2): " in _line(
+            [_row(TOOL, f"tool clear {name}") for name in "abc"] * 2
+        )
 
     def test_a_long_command_line_is_cut_with_a_mark(self) -> None:
         (shown,) = re.findall(r'"([^"]*)"', _line([_row(TOOL, "tool " + "a" * 900)]))

@@ -1225,6 +1225,12 @@ arguments be the asking agent's own finding. A call that leaves the field out or
 sends `null` is read as citing none: it is refused in the tool's own words and
 filed like every other request.
 
+A path or a name the program's own code holds as a text makes a poor argument:
+the run cannot tell what the argument did from what the program does anyway. The
+tool's description says so before a request is made, and that a value the program
+demands is given as it is. An accepted answer names each value of the arguments
+that the code holds, with the function that holds it.
+
 The tool's description states the sandbox's physical limits: the ceiling
 (`core.sandbox.max_detonations_per_job`, default 4, the job's own detonation
 included), the provider's detonation time, that each submission sends the
@@ -1427,7 +1433,11 @@ also say which tasks ran the sample with the arguments and
 which without, and for a launcher's archive that the platform gave the sample
 and the launch script their names, so neither name, nor the folder the file was
 started from, is the sample's choice, while a file the sample itself writes is
-still its own. It also gives the submitted file's SHA-256, as the
+still its own. Where the program's own code, as the function index states it,
+holds a value of the launch as a text too, the first line names the value, the
+function and the entry; for a path from its drive, a share or a URL that the code
+names elsewhere than in the text of its usage, it adds that the record does not
+settle whether what the run did there came from the argument. It also gives the submitted file's SHA-256, as the
 launch record holds it, for the bytes under the name the platform gave the
 sample. The platform's reads hold these under `launch_by_task`,
 `names_the_platform_gave` and `submitted_file_sha256`, and every section the report's

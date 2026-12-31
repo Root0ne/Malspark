@@ -1157,8 +1157,12 @@ and its first six different command lines, each cut at 300 characters with a
 mark, the sample's own process tree first and said to be so. The first line of
 each kind of command (`command_kinds`, as the process view counts them) comes
 before a second line of any, and up to twelve kinds are all shown; where more
-lines stand in the entry, the image's head says how many of how many are shown,
-of the kinds too where one is left out, and names the entry. The head also
+lines stand in the entry, the image's head says how many were recorded and how
+many of them are shown, how many kinds there are where one is left out, and
+names the entry. The image's count is no command's: how often each line ran
+stands in the head where it is the same for all, else beside each line, and the
+first line of a kind says how many lines the kind has and how many processes ran
+them, where the image has other kinds too. The head also
 counts the processes of the image for which no command line was recorded. A line
 that left something out or cut a command line says once, at its end, which call
 lists every row. Where the sandbox recorded no command line, the
