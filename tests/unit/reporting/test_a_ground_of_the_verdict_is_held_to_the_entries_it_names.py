@@ -536,6 +536,32 @@ class TestWhatIsAbsent:
         assert _record().held(row).reason == ""
 
     @pytest.mark.parametrize(
+        "answer",
+        [
+            "No strings matching '.locked7' found.",
+            "Searching for .locked7 ... 0 results",
+        ],
+    )
+    def test_nor_is_it_in_a_plain_text_that_says_it_found_none(self, answer: str) -> None:
+        searched = build_entry(
+            entry_id="ev_0007",
+            seq=1,
+            agent="static",
+            tool="search_strings",
+            args={"pattern": ".locked7"},
+            server=None,
+            output=answer,
+        )
+        record = Record(EntryTexts.from_ledger([searched], None), "")
+        assert (
+            record.held(
+                _row('Its strings hold no ".locked7".', "ev_0007", absent=".locked7")
+            ).reason
+            == ""
+        )
+        assert record.held(_row('It names files ".locked7".', "ev_0007", shows=answer)).reason
+
+    @pytest.mark.parametrize(
         ("answer", "args", "why"),
         [
             (

@@ -390,7 +390,8 @@ def whole_value_in(literal: str, haystack: str, *, plain: bool = False) -> bool:
     ``plain`` is for a text whose escapes are read already
     (``written_forms.json_strings``): a backslash in it is a backslash and
     bounds nothing as an escape, and a letter of any alphabet goes on through a
-    value.
+    value. In a text read as stored a letter of an alphabet with capital and small letters
+    goes on through a value too (:func:`_a_letter_before`).
     """
     return next(whole_value_starts(literal, haystack, plain=plain), None) is not None
 
@@ -772,7 +773,7 @@ def _opens_at(
 ) -> bool:
     """:func:`_opens_a_value`, its escape question answered by ``escape_at``."""
     if start == 0 or not continues.match(haystack[start - 1]):
-        return True
+        return not (start and _a_letter_before(haystack, start))
     return start >= 2 and escape_at(start - 2)
 
 
@@ -782,9 +783,9 @@ def _closes_at(
     """:func:`_closes_a_value`, its escape question answered by ``escape_at``."""
     after = haystack[end : end + 1]
     if not after or not continues.match(after):
-        return True
+        return not (after and _a_letter_after(haystack, end))
     if escape_at(end):
-        return True
+        return not _a_letter_after(haystack, end)
     if after != _TERMINAL_DOT:
         return False
     following = haystack[end + 1 : end + 2]
@@ -804,12 +805,46 @@ def _a_letter_beyond_ascii(character: str) -> bool:
     return character > "\x7f" and unicodedata.category(character)[0] not in "PSZ"
 
 
+# An alphabet with capital and small letters: the categories of its letters.
+_OF_A_CASED_ALPHABET = frozenset({"Lu", "Ll", "Lt"})
+_A_MARK_ON_A_LETTER = "Mn"
+
+
+def _a_letter_before(haystack: str, start: int, plain: bool = False) -> bool:
+    """Whether a letter outside ASCII in front of ``start`` goes on into the value there.
+
+    In a text read as itself (``plain``) every letter does. In a stored one a letter that has a
+    capital and a small form does, with the marks written on it ("é" as one character or two):
+    the alphabets a name is lengthened or imitated in. A script without the two forms is often
+    written with no space beside a foreign word, so a letter of one says nothing of where the
+    value ends and bounds it, as a space does.
+    """
+    if plain or haystack[start - 1] <= "\x7f":
+        return _a_letter_beyond_ascii(haystack[start - 1])
+    at = start - 1
+    while at and unicodedata.category(haystack[at]) == _A_MARK_ON_A_LETTER:
+        at -= 1
+    return unicodedata.category(haystack[at]) in _OF_A_CASED_ALPHABET
+
+
+def _a_letter_after(haystack: str, end: int, plain: bool = False) -> bool:
+    """:func:`_a_letter_before` of what stands at ``end``: a letter, or a mark on the value's own
+    last one, written as itself or, in a stored text, by its number (``\\u00e9``)."""
+    if plain:
+        return _a_letter_beyond_ascii(haystack[end])
+    escape = _FOUR_DIGIT_ESCAPE_RE.match(haystack, end)
+    after = chr(int(escape[0][2:], 16)) if escape else haystack[end]
+    return after > "\x7f" and (
+        unicodedata.category(after) in {*_OF_A_CASED_ALPHABET, _A_MARK_ON_A_LETTER}
+    )
+
+
 def _opens_a_value(
     haystack: str, start: int, continues: re.Pattern[str], plain: bool = False
 ) -> bool:
     """Whether a value may begin at ``start`` rather than continue a longer one."""
     if start == 0 or not continues.match(haystack[start - 1]):
-        return not (plain and start and _a_letter_beyond_ascii(haystack[start - 1]))
+        return not (start and _a_letter_before(haystack, start, plain))
     return not plain and _after_an_escape(haystack, start)
 
 
@@ -819,9 +854,9 @@ def _closes_a_value(
     """Whether a value may end at ``end`` rather than run on into a longer one."""
     after = haystack[end : end + 1]
     if not after or not continues.match(after):
-        return not (plain and after and _a_letter_beyond_ascii(after))
+        return not (after and _a_letter_after(haystack, end, plain))
     if not plain and _before_an_escape(haystack, end):
-        return True
+        return not _a_letter_after(haystack, end)
     if after != _TERMINAL_DOT:
         return False
     following = haystack[end + 1 : end + 2]

@@ -903,6 +903,7 @@ class Rules:
                     key
                     for key, text in self.entries.texts.items()
                     if self.holder(key) == key
+                    and key not in self.entries.failed
                     and (value_held(self.entries, key, value) or (at and at <= addresses_in(text)))
                 ),
                 "",

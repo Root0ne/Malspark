@@ -480,8 +480,9 @@ def _read_holds(texts: list[tuple[str, str]], known: dict[str, bool], value: str
 
 
 def _holders(entries: Any, value: str, excluded: set[str], given: list[str]) -> list[str]:
-    """Each entry that holds ``value`` whole outside the reads ``excluded``, its call's echo and
-    a call given one of the launch texts ``given``, in ledger order."""
+    """Each entry that holds ``value`` whole, as text or as the bytes it writes, outside the reads
+    ``excluded``, its call's echo and a call given one of the launch texts ``given``, in ledger
+    order. A call that failed holds nothing."""
     from malspark.pipeline.validation import (
         ECHO_FREE_HOLDS_IT,
         _string_leaves,
@@ -494,8 +495,11 @@ def _holders(entries: Any, value: str, excluded: set[str], given: list[str]) -> 
     candidates: set[str] = set()
     for spelled in _spellings(value):
         candidates |= set(entries.may_hold(spelled))
+        # No lookup by the text names an entry that writes the value as bytes.
+        candidates |= {one for one in entries.texts if entries.holds_as_bytes(one, spelled)}
     order = {entry_id: at for at, entry_id in enumerate(entries.texts)}
     out: list[str] = []
+    excluded = excluded | entries.failed
     for entry_id in sorted(candidates, key=lambda known: order.get(known, -1)):
         holder = entries.holder_of.get(entry_id) or entry_id
         if entry_id in excluded or holder in excluded:
@@ -505,7 +509,7 @@ def _holders(entries: Any, value: str, excluded: set[str], given: list[str]) -> 
         if any(launch and launch in asked for launch in given):
             continue
         for spelled in _spellings(value):
-            if not entries.holds(entry_id, spelled):
+            if not entries.holds(entry_id, spelled, as_bytes=True):
                 continue
             forms = [
                 form for spelling in library_spellings(spelled) for form in written_forms(spelling)
@@ -517,7 +521,7 @@ def _holders(entries: Any, value: str, excluded: set[str], given: list[str]) -> 
                 forms,
                 launch=False,
             )
-            if not echo or echo == ECHO_FREE_HOLDS_IT:
+            if echo in ("", ECHO_FREE_HOLDS_IT) or entries.holds_as_bytes(entry_id, spelled):
                 out.append(entry_id)
                 break
     return out

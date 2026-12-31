@@ -40,6 +40,7 @@ from malspark.reporting.renderers.stix_renderer import publishes
 from malspark.reporting.stated_host_values import (
     AS_BYTES,
     BETWEEN_SPACES,
+    IN_A_FAILED_CALL,
     INSIDE_A_LONGER_RUN,
     MAX_CITED,
     NOT_IN_THE_CITED,
@@ -230,11 +231,12 @@ class TestARefusalSaysWhatTheScanFound:
     def test_the_words(self) -> None:
         assert UNHELD_WORDS == {
             ONLY_IN_ITS_CALL: (
-                "a cited entry holds it whole only where its answer repeats what its call asked for"
+                "a cited entry names it only in its answer to a call that asked for it, in a place "
+                "this check does not read as a record"
             ),
             ONLY_IN_ITS_CALL_ELSEWHERE_INSIDE: (
-                "a cited entry holds it whole only where its answer repeats what its call asked "
-                "for; elsewhere only inside a longer run of text"
+                "a cited entry names it only in its answer to a call that asked for it, in a place "
+                "this check does not read as a record; elsewhere only inside a longer run of text"
             ),
             ONLY_IN_ITS_LAUNCH: (
                 "a cited entry holds it whole only where it states the launch text of detonation "
@@ -251,6 +253,10 @@ class TestARefusalSaysWhatTheScanFound:
             ),
             INSIDE_A_LONGER_RUN: (
                 "a cited entry holds its text only inside a longer run of letters or digits"
+            ),
+            IN_A_FAILED_CALL: (
+                "a cited entry holds its text only in the answer of a call that failed, which is "
+                "no record of it"
             ),
             BETWEEN_SPACES: (
                 "the cited entries hold it only between spaces, which this check does not count "

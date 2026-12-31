@@ -20,7 +20,7 @@ import {
   flowNote,
   hasTechnicalAnalysis,
   hostIdentifiers,
-  identifierFindings,
+  identifierNotes,
   technicalSubsections,
 } from "./reportProse";
 import type { MalwareReport } from "@/types/malware-report";
@@ -49,7 +49,7 @@ export default function TechnicalAnalysisPanel({ report }: { report: MalwareRepo
   const cmds = commands(report);
   const channels = c2Channels(report);
   const identifiers = hostIdentifiers(report);
-  const uncitedIdentifiers = identifierFindings(report);
+  const notes = identifierNotes(report);
   const blocks = technicalSubsections(report);
 
   return (
@@ -130,13 +130,7 @@ export default function TechnicalAnalysisPanel({ report }: { report: MalwareRepo
                     <td className="py-1 pr-3 break-words text-text-muted [overflow-wrap:anywhere]">{item.purpose?.trim() ? <span className="whitespace-pre-wrap"><CitedProse text={item.purpose.trim()} /></span> : "not stated"}</td>
                     <td className="py-1">
                       <Cited ids={item.evidence_refs} />
-                      <Unresolved
-                        note={
-                          uncitedIdentifiers.has(i + 1)
-                            ? "unresolved: report.identifier_uncited"
-                            : ""
-                        }
-                      />
+                      <Unresolved note={notes[i]} />
                     </td>
                   </tr>
                 ))}

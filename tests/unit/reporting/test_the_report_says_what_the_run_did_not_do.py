@@ -20,6 +20,7 @@ from malspark.reporting.models import (
     StaticAnalysis,
 )
 from malspark.reporting.renderers.markdown import (
+    _ROW_WORDS,
     JUDGE,
     MEASURED,
     PER_ROW,
@@ -27,6 +28,11 @@ from malspark.reporting.renderers.markdown import (
     report_title,
 )
 from tests.unit.reporting._report_shapes import rich_report, stored_old_shape
+
+# What a technique's row says of a finding about it.
+CREDITED = _ROW_WORDS["stix.credit_without_claim"]
+UNKNOWN_ID = _ROW_WORDS["attck.unknown_id"]
+ABSENCE = _ROW_WORDS["attck.absence_claim"]
 
 
 def _render(report: MalwareReport) -> str:
@@ -199,10 +205,7 @@ class TestAnAbsenceIsClaimedOnlyWhereSomethingLooked:
         report = _degraded()
         report.technical_analysis = rich_report().technical_analysis
         flow = _section(_render(report), "## 4. Execution flow")
-        assert (
-            "(observed in sandbox) [ev_0008] _(unresolved: report.flow_voice; no sandbox "
-            "observation in this run)_"
-        ) in flow
+        assert ("(observed in sandbox) [ev_0008] _(no sandbox observation in this run)_") in flow
 
 
 class TestNoNumberNobodyStated:
@@ -553,8 +556,8 @@ class TestAnUnconfirmedCreditSitsBesideItsTechnique:
         attack = _section(_render(report), "## 8. MITRE ATT&CK mapping")
         (injection,) = [line for line in attack.splitlines() if "| T1055 |" in line]
         (run_key,) = [line for line in attack.splitlines() if "| T1547.001 |" in line]
-        assert "unresolved: stix.credit_without_claim" in injection
-        assert "credit_without_claim" not in run_key
+        assert f"unresolved: {CREDITED}" in injection
+        assert CREDITED not in run_key
 
     def test_a_parent_id_does_not_take_a_sub_technique_s_finding(self) -> None:
         report = rich_report()
@@ -568,7 +571,7 @@ class TestAnUnconfirmedCreditSitsBesideItsTechnique:
         )
         attack = _section(_render(report), "## 8. MITRE ATT&CK mapping")
         (injection,) = [line for line in attack.splitlines() if "| T1055 |" in line]
-        assert "credit_without_claim" not in injection
+        assert CREDITED not in injection
 
 
 class TestAFindingSitsOnTheTechniqueItIsAbout:
@@ -591,8 +594,8 @@ class TestAFindingSitsOnTheTechniqueItIsAbout:
         row = {"agent": "static", "code": "attck.unknown_id", "message": self.UNKNOWN}
         injection, run_key = self._rows({**row, "subject": "T1024"})
 
-        assert "attck.unknown_id" not in injection
-        assert "attck.unknown_id" not in run_key
+        assert UNKNOWN_ID not in injection
+        assert UNKNOWN_ID not in run_key
 
     def test_a_row_with_no_subject_is_matched_on_its_leading_technique_only(self) -> None:
         injection, run_key = self._rows(
@@ -604,8 +607,8 @@ class TestAFindingSitsOnTheTechniqueItIsAbout:
             },
         )
 
-        assert "attck.unknown_id" not in injection + run_key
-        assert "unresolved: attck.absence_claim" in injection
+        assert UNKNOWN_ID not in injection + run_key
+        assert f"unresolved: {ABSENCE}" in injection
 
     def test_a_subject_attaches_the_finding_to_its_own_row(self) -> None:
         injection, run_key = self._rows(
@@ -617,8 +620,8 @@ class TestAFindingSitsOnTheTechniqueItIsAbout:
             }
         )
 
-        assert "attck.absence_claim" in run_key
-        assert "attck.absence_claim" not in injection
+        assert ABSENCE in run_key
+        assert ABSENCE not in injection
 
 
 class TestTheSandboxStatusIsAStatementNotAnObservation:

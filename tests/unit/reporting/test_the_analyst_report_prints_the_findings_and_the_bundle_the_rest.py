@@ -259,7 +259,11 @@ def _checked_report() -> MalwareReport:
                 {"code": "report.configuration_uncited", "message": "configuration item 1"},
                 {"code": "report.value_not_in_cited_entry", "message": "configuration item 1"},
                 {"code": "report.identifier_uncited", "message": "identifier 1 cites nothing"},
-                {"code": "attck.platform", "message": "not for this platform", "subject": "T1140"},
+                {
+                    "code": "attck.platform_mismatch",
+                    "message": "not for this platform",
+                    "subject": "T1140",
+                },
             ]
         },
         "evidence": {"entries": 4, "failed": 1},
@@ -279,12 +283,11 @@ def _sentence_marks(text: str) -> list[str]:
 # What a check leaves on a value, a row or a sentence: the bundle prints it, with the
 # value, row or sentence it is about; the analyst report prints none of them (T-555).
 PIPELINE_MARKERS = (
-    "(unresolved: report.flow_voice)",
-    "(unresolved: report.flow_voice; no sandbox observation in this run)",
-    "(unresolved: report.configuration_uncited)",
-    "(unresolved: report.value_not_in_cited_entry)",
-    "(unresolved: report.identifier_uncited)",
-    "unresolved: attck.platform",
+    "(a check doubts that the sandbox saw all of it)",
+    "(no sandbox observation in this run)",
+    "no evidence cited (cites no entry of this run)",
+    "(no record of the value found in the entries cited)",
+    "unresolved: no technique of this file's platform",
 )
 
 
@@ -543,9 +546,11 @@ CAVEATS = (
 # one the single-file body prints, and the analyst report none (T-555).
 MARKS = (
     "not published by this run",
-    "(unresolved: ",
-    "unresolved: attck.",
-    "report.flow_voice",
+    "(no record of the value found in the entries cited",
+    "(cites no entry of this run",
+    "; unresolved: ",
+    "(a check doubts that the sandbox saw all of it)",
+    "(no sandbox observation in this run)",
 )
 
 

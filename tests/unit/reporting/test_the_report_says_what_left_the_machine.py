@@ -358,12 +358,17 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # table, where the reason stands in full, and no longer repeated it: that mark is the only change.
 # haiku4 and run7 re-pinned when the mark of an execution step of several sentences came to name
 # the step's entries as the whole step's: those step lines are the only change.
+# Re-pinned when the mark on a technique's status came to say in words what its check found
+# (haiku4, run5 and run7: "unresolved: its claim reads as saying the behaviour is absent"; local8:
+# "an id not in the ATT&CK catalogue", "no technique of this file's platform"), where it named
+# the check, and the note under a table with a cut value no longer to say that no code is cut:
+# those cells and those notes are the only change.
 STORED_RENDERS = {
-    "run7": ("7f06d13d98a934ec", "891c22de42024635"),
-    "run5": ("fd48d8f08f3b42b8", "f4ba16880cf0b6be"),
-    "run4": ("772782bf95c7e5f1", "c2c3d4c0c3bc6d47"),
-    "local8": ("38dddb879a1b17c9", "0b4b0c45199bcb71"),
-    "haiku4": ("845e7ae4fd602b1d", "eed976ef35dbdb83"),
+    "run7": ("e5fe9afe65621e50", "4662d67d3c1f88ad"),
+    "run5": ("d9413c05f0420505", "40d6d68c1d4fb077"),
+    "run4": ("b837b70cd968ae0b", "32e83b2d42a1accf"),
+    "local8": ("85492a96212b8836", "560019555f185069"),
+    "haiku4": ("c609be982a9d1230", "42fbf2f355e4e910"),
 }
 
 

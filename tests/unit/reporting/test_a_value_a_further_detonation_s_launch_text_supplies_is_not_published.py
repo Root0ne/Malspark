@@ -241,6 +241,34 @@ class TestAValueTheSampleHoldsPublishesAsBefore:
         )
         assert publishes(answer_for(report, KEY))
 
+    @pytest.mark.parametrize("encoding", ["ascii", "utf-16-le"])
+    def test_a_launch_value_the_file_holds_as_bytes(self, encoding: str) -> None:
+        launch = f"--key {KEY}"
+        dump = KEY.encode(encoding).hex(" ")
+        report = _run(
+            launch,
+            further_report(command=f"x.exe {launch}", signature=f"set {KEY}"),
+            identifiers=(stated("registry key", KEY, "ev_0022"),),
+            before=(static("ev_0001", {"bytes": dump}, tool="read_bytes"),),
+        )
+        (supplied,) = [one for one in report.launch_values[0].values if one.value == KEY.lower()]
+
+        assert supplied.held_by == ["ev_0001"]
+        assert publishes(answer_for(report, KEY))
+
+    def test_a_call_that_failed_on_a_launch_value_holds_nothing(self) -> None:
+        launch = f"--key {KEY}"
+        failed = static("ev_0001", f"timeout while searching {KEY}").model_copy(
+            update={"ok": False}
+        )
+        report = _run(
+            launch,
+            further_report(command=f"x.exe {launch}", signature=f"set {KEY}"),
+            identifiers=(stated("registry key", KEY, "ev_0022"),),
+            before=(failed,),
+        )
+        assert _refused(answer_for(report, KEY))
+
     def test_a_host_a_reverser_decoded_and_the_launch_passed_back(self) -> None:
         host = f"c2.{HOST}"
         launch = f"--server {host}"

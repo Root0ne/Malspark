@@ -213,7 +213,7 @@ def test_a_row_no_part_of_which_is_held_is_withheld_and_said() -> None:
     bundle = MarkdownRenderer(layout=BUNDLE).render(report)
     for value in ("startOmega and startPsi", "startChi"):
         (row,) = [line for line in bundle.splitlines() if line.startswith("|") and value in line]
-        assert "report.value_not_in_cited_entry" in row
+        assert "(no record of the value found in the entries cited)" in row
 
 
 # ---------------------------------------------------------------------------

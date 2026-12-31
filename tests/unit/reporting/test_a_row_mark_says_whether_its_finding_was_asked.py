@@ -2,8 +2,9 @@
 
 A finding first raised by the answer to a section's only retry is recorded as
 not asked (``"asked": "false"``), but the table rows it names printed the same
-"(unresolved: …)" as a row the model was asked about and kept. The mark now
-reads the row's record: a finding never asked says so. A row whose value a
+mark as a row the model was asked about and kept. The mark reads the row's
+record: a finding never asked says so. It is written in words, never as the
+finding's code, which a reader of the table cannot read. A row whose value a
 cited entry holds only inside a longer run of text is printed as any other, in
 both reports, whether its finding was recorded as asked or not: a reader cannot
 use such a mark, and the finding stands in the bundle's list.
@@ -30,6 +31,9 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
 )
 from malspark.reporting.renderers.markdown import MarkdownRenderer
+
+UNHELD = "no record of the value found in the entries cited"
+UNCITED = "cites no entry of this run"
 
 
 def _rendered(*rows: dict[str, Any]) -> tuple[str, str]:
@@ -73,8 +77,8 @@ def test_identifier_row_mark_says_not_asked_for_a_finding_born_in_the_retry() ->
         },
     )
 
-    assert f"(unresolved, not asked: {STATED_VALUE_UNHELD_CODE})" in host
-    assert f"(unresolved, not asked: {UNCITED_IDENTIFIER_CODE})" in host
+    assert f"({UNHELD}; not asked)" in host
+    assert f"({UNCITED}; not asked)" in host
 
 
 def test_configuration_row_mark_says_not_asked_for_a_finding_born_in_the_retry() -> None:
@@ -91,8 +95,8 @@ def test_configuration_row_mark_says_not_asked_for_a_finding_born_in_the_retry()
         },
     )
 
-    assert f"(unresolved, not asked: {STATED_VALUE_UNHELD_CODE})" in config
-    assert f"(unresolved, not asked: {UNCITED_CONFIGURATION_CODE})" in config
+    assert f"({UNHELD}; not asked)" in config
+    assert f"({UNCITED}; not asked)" in config
 
 
 def test_a_row_the_model_was_asked_about_keeps_its_mark() -> None:
@@ -101,8 +105,8 @@ def test_a_row_the_model_was_asked_about_keeps_its_mark() -> None:
         {"code": STATED_VALUE_UNHELD_CODE, "message": "identifier 1 (a: 'b') is in …"},
     )
 
-    assert f"ev_0020 (unresolved: {STATED_VALUE_UNHELD_CODE})" in config
-    assert f"ev_0005 (unresolved: {STATED_VALUE_UNHELD_CODE})" in host
+    assert f"ev_0020 ({UNHELD})" in config
+    assert f"ev_0005 ({UNHELD})" in host
     assert "not asked" not in config + host
 
 
@@ -116,7 +120,7 @@ def test_one_asked_finding_naming_the_row_makes_its_mark_asked() -> None:
         },
     )
 
-    assert f"(unresolved: {STATED_VALUE_UNHELD_CODE})" in host
+    assert f"({UNHELD})" in host
     assert "not asked" not in host
 
 
@@ -188,5 +192,5 @@ def test_a_row_inside_a_run_is_printed_unmarked_in_both_reports(asked: bool) -> 
     ):
         for value in ("ExampleNote.txt", "ExampleKept.txt", "ExampleRunOn.txt"):
             row = next(line for line in text.splitlines() if value in line and "|" in line)
-            assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in row
+            assert STATED_VALUE_INSIDE_A_TOKEN_CODE not in row and UNHELD not in row
             assert "longer run" not in row
