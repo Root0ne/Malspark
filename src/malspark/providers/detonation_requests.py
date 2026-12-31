@@ -66,6 +66,14 @@ NO_LATER_STEP = (
     "it cannot be run at this point of the run: no later step of it has an agent that "
     "reads the sandbox, so nothing after this point could read the detonation"
 )
+# Said in the tool's description, before any request, and in an accepted answer of the values
+# it holds (``analysis.launch_in_code``).
+CHOOSE_ANOTHER_VALUE = (
+    "Where a path or a name is yours to choose, take one the program's own code does not hold as "
+    "a text: with one it holds, the run cannot tell what the argument did from what the program "
+    "does anyway. A value the program demands is given as it is."
+)
+HELD_IN_CODE = "Note: {words}. "
 # Said in an accepted answer only where a first negotiation, which gives the
 # further turns, is still ahead of the step the request was filed in.
 FURTHER_TURN_PROMISE = (
@@ -262,6 +270,7 @@ def file_request(
     checked = not (problem or not why or not cited)
     cannot = _cannot_detonate(container, text) if checked else ""
     later, turn = _later_step(container) if checked else ("", False)
+    in_code = _held_in_code(container, text) if later else ""
     # A request joined to an accepted one is promised the further turn only
     # where the asker is one of the agents the turns are given to.
     joiner_turn = turn and _given_further_turns(container, str(agent or ""))
@@ -320,6 +329,7 @@ def file_request(
                     f"accepted as detonation {request.detonation}: the platform submits "
                     "the sample with these arguments on entry of the next step of the run "
                     f"that has an agent reading the sandbox ({later}). "
+                    + in_code
                     + (FURTHER_TURN_PROMISE if turn else "")
                     + _READ_IT.format(name=request.detonation)
                 )
@@ -331,6 +341,21 @@ def file_request(
         f" ({request.detonation})" if request.detonation else "",
     )
     return request
+
+
+def _held_in_code(container: Any, arguments: str) -> str:
+    """What an accepted answer says of the values of ``arguments`` that the program's own
+    code holds too, by the pack the run's analysts were given; ``""`` for none or no pack."""
+    from malspark.analysis.launch_in_code import in_code_words, values_in_code
+
+    try:
+        built: tuple[Any, ...] = getattr(container, "analysts_built", tuple)()
+        pack = next((p for a in built if (p := getattr(a, "pack_entries", None))), ())
+        words = in_code_words(values_in_code(arguments, pack), ran=False)
+    except Exception as exc:  # noqa: BLE001 — a note that cannot be read changes no request
+        logger.warning("The launch's values were not looked up in the code (%s).", exc)
+        return ""
+    return HELD_IN_CODE.format(words=words) if words else ""
 
 
 def _made_answer(record: Any) -> str:
@@ -808,7 +833,7 @@ def request_tool(container: Any) -> BaseTool:
         "``reason`` says why; ``cited_entries`` are the ledger entries (ev_…) the "
         "arguments rest on, whichever call filed them (yours, another agent's or the "
         "platform's): the platform checks that at least one is given and that each was "
-        "issued earlier in this run, and nothing else about them. "
+        f"issued earlier in this run, and nothing else about them. {CHOOSE_ANOTHER_VALUE} "
         "The tool detonates nothing itself: it answers whether the "
         "request is accepted, as which detonation (d2, d3…) and when it will be run, "
         "joined to an identical pending one, or refused and why. A request is carried out "

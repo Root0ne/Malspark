@@ -159,7 +159,8 @@ The reporter writes; the code checks. Before the report is stored:
   keeps that end. A value cell and a capability bullet end by their own rule:
   answered whole, a sentence of one is left out whatever its row names where
   no answer for it passes, a cell left with no sentence printing "-" and a
-  bullet left with none not printed;
+  bullet left with none not printed. One that denies only what the analysis did
+  ("not confirmed by emulation") is not asked about and stands;
 - a sentence of a section the report models wrote is read against the
   judge's decision as the run records it (the verdict, the family or none, each
   technique published or dropped with the judge's reason): the decision only
@@ -171,7 +172,9 @@ The reporter writes; the code checks. Before the report is stored:
   statement where a second reading gives a row of it and finds that no part of the statement is
   missing. No statement is
   changed or left out: one for which no entry holds stands and is listed in the evidence bundle
-  as one without evidence, with the reason;
+  as one without evidence, with the reason. Where the check is off, code reads the finished
+  report for the statements that name no entry: the bundle lists them, the findings first,
+  and the limitations say how many findings of the report and its bundle there are;
 - the judge is asked what its verdict rests on
   (`core.reporting.verdict_grounds`, on by default): each ground it names is held to
   the entries behind it, and the first section prints those that hold beside the words of
@@ -237,7 +240,7 @@ What the checks left out of the report, changed in it or could not settle is one
 list there, each sentence with its place, its words and the reason.
 
 What the verdict leaves out of the report and no other section of the bundle holds
-word for word is the bundle's last appendix, "What the analyst report leaves to this
+word for word is an appendix of the bundle, "What the analyst report leaves to this
 bundle".
 
 With `validation.open_looks` on (it is off by default), Appendix F of the bundle lists

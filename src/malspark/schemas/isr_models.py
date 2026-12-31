@@ -387,6 +387,8 @@ ROW_NOT_FOUND = "which was not found there as quoted"
 ROW_SHORTENED = "which was not found there: the entry is stored shortened"
 ROW_KIND_UNREAD = "whose kind could not be settled"
 ROW_OF_THE_FILE = "which is neither a line of code nor a record of the run"
+# The same where the row stands in another entry than the judge gave, that one's id following.
+ROW_GIVEN_AS = "which it gave as a row of "
 
 
 def judge_row_note(entry_id: str, finding: str = "") -> str:

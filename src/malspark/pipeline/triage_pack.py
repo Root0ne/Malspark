@@ -3803,7 +3803,8 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
     value's process and on the start path: :data:`_WORDS_ROOM`): the entries
     shown, the trailer's count and every cut are that layout's. Each line the
     layout shows whole then takes its words in what room the block leaves
-    (:func:`_with_words`). A later detonation's lines take none.
+    (:func:`_with_words`). A later detonation's lines take none. Last of all, a line of
+    counts says how many of the rows counted its entry lists (:func:`_with_rows_listed`).
 
     The function index's lines come after the job's own, in a room beside
     ``max_chars`` (:func:`_with_index`): every other line reads as it would
@@ -3818,12 +3819,16 @@ def _pack_and_index_chars(
     """:func:`render_pack`, and how many characters of it list the function index's functions."""
     first, later = _by_detonation(entries)
     own, listed, _unsaid = _own_and_index(first, max_chars, counts_said=bool(later))
+    own = _with_rows_listed(own, first, max_chars, listed)
     if later:
         # A later detonation's lines carry none of the words, at any room.
         token = _WORDS_ROOM.set(0)
+        in_code = _LAUNCH_VALUES_HELD.set(_launches_in_code(entries, later))
         try:
-            rest = _later_lines(later, max_chars if later_chars is None else later_chars)
+            room = max_chars if later_chars is None else later_chars
+            rest = _with_rows_listed(_later_lines(later, room), later, room)
         finally:
+            _LAUNCH_VALUES_HELD.reset(in_code)
             _WORDS_ROOM.reset(token)
         own = "\n".join(part for part in (own, rest) if part)
     return own, listed
@@ -3843,6 +3848,57 @@ def _own_and_index(
         return own, 0, []
     text, listed, unsaid = _with_index(own, first, max_chars)
     return _with_functions_named(text, first, max_chars, listed), listed, unsaid
+
+
+# The renderers whose lines give counts of the rows alone: each list of the answer, with the
+# field that counts it.
+_COUNTED_LISTS: dict[str, Mapping[str, str]] = {
+    "sandbox_network": {kind: f"{kind}_total" for kind in sandbox_tools.NETWORK_VIEW_KINDS},
+    "sandbox_dropped_files": {
+        "dropped": "total",
+        "files": "total",
+        "platform_files": "platform_files_total",
+    },
+}
+
+
+def _rows_listed(entry: LedgerEntry) -> str:
+    """How many of the rows a line of counts counts its entry itself lists; ``""`` where it
+    lists none or more than it counts, states a count that is none, or was cut or read in part.
+    Counts alone read as if it held no more."""
+    kind, data = _shown(entry)
+    totals = _COUNTED_LISTS.get(kind, {})
+    if not data or not totals or entry.truncated or cut_note(entry) or data.get("read_in_part"):
+        return ""
+    lists = {key: rows for key in totals if isinstance(rows := data.get(key), list) and rows}
+    counts = {totals[key]: data.get(totals[key], len(rows)) for key, rows in lists.items()}
+    if not lists or not all(isinstance(count, int) for count in counts.values()):
+        return ""
+    held, total = sum(map(len, lists.values())), sum(counts.values())
+    if held > total:
+        return ""
+    if total == 1:
+        return "; the entry lists the row"
+    which = f"all {_n(total)}" if held == total else f"{_n(held)} of the {_n(total)}"
+    return f"; the entry lists {which} rows"
+
+
+def _with_rows_listed(
+    text: str, entries: Iterable[LedgerEntry], max_chars: int, listed: int = 0
+) -> str:
+    """``text`` with :func:`_rows_listed` behind each line of counts, in the room the finished
+    lines leave of ``max_chars`` (``listed`` characters of ``text`` stand beside it), so that
+    it costs no other word."""
+    left = max_chars - (len(text) - listed) if max_chars > 0 else None
+    said = {str(entry.id): words for entry in entries if (words := _rows_listed(entry))}
+    lines = text.split("\n") if said else []
+    for at, line in enumerate(lines):
+        found = _LINE_ID.match(line)
+        words = said.get(found.group(1), "") if found is not None else ""
+        if words and (left is None or len(words) <= left):
+            lines[at] = f"{line}{words}"
+            left = None if left is None else left - len(words)
+    return "\n".join(lines) if said else text
 
 
 # The places a rule's item shows, behind its name (:func:`_capa_item`).
@@ -4071,6 +4127,33 @@ LAUNCH_SHOWN_ESCAPED = (
 )
 
 
+# What each later detonation's first line says of its launch's values that the program's
+# own code holds as texts too (``analysis.launch_in_code``), by its name.
+_LAUNCH_VALUES_HELD: ContextVar[Mapping[str, str] | None] = ContextVar(
+    "pack_launch_values_held", default=None
+)
+
+
+def _launches_in_code(
+    entries: Iterable[LedgerEntry], later: Iterable[LedgerEntry]
+) -> dict[str, str]:
+    """By later detonation, the words on its launch's values the function index holds too."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.analysis.launch_in_code import in_code_words, values_in_code
+
+    launches = {
+        later_detonation_name(entry): str(entry.structured.get("launched_with") or "")
+        for entry in later
+        if isinstance(entry.structured, dict)
+    }
+    pack = list(entries)
+    return {
+        name: words
+        for name, launch in launches.items()
+        if (words := in_code_words(values_in_code(launch, pack)))
+    }
+
+
 def _mark_of(entry: Any, *, first: bool = False) -> str:
     """The mark a later detonation's line begins with after its id; ``""`` for the job's own.
 
@@ -4078,7 +4161,8 @@ def _mark_of(entry: Any, *, first: bool = False) -> str:
     first line (``first``) the sentence that the launch text is shown escaped
     (:data:`LAUNCH_SHOWN_ESCAPED`), which tasks ran the sample with the
     arguments and the names the platform gave (``launch_facts.launch_note``),
-    where the read holds them. The detonation is the one rule's
+    where the read holds them, and which values of the launch the program's own
+    code holds as texts too (:func:`_launches_in_code`). The detonation is the one rule's
     (``detonation_reads.later_detonation_name``); the arguments are written as
     every surface writes them (``detonation_marks.launch_text``: one line,
     inert, cut).
@@ -4091,9 +4175,11 @@ def _mark_of(entry: Any, *, first: bool = False) -> str:
     if not name:
         return ""
     arguments = launch_text(entry.structured.get("launched_with"))
-    hint = (
-        f" {LAUNCH_SHOWN_ESCAPED.format(name=name)}{launch_note(entry.structured)}" if first else ""
-    )
+    hint = ""
+    if first:
+        hint = f" {LAUNCH_SHOWN_ESCAPED.format(name=name)}{launch_note(entry.structured)}"
+        in_code = (_LAUNCH_VALUES_HELD.get() or {}).get(name)
+        hint += f" ({in_code})" if in_code else ""
     return f"detonation {name[1:]}, launched with `{arguments}`{hint}: "
 
 
@@ -6036,13 +6122,16 @@ def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> tuple
     The first line of each kind (``command_kinds``), up to
     :data:`COMMAND_KINDS_SHOWN` of them, comes before a second line of any. The
     head says how many rows state no command line and, where more lines stand
-    in the entry, how many of how many are shown, kinds too where one is left
-    out.
+    in the entry, how many are recorded and how many of them are shown, kinds
+    too where one is left out. The image's count is no command's: beside it
+    stands how often each line ran, and beside a kind's first line how many
+    lines and processes the kind has where it is not the image's only one.
     """
     lines = [str(row.get("command_line") or "").strip() for row in rows]
+    counted = Counter(line for line in lines if line)
     first = {line: at for at, line in reversed(list(enumerate(lines))) if line}
     distinct = sorted(first, key=first.__getitem__)
-    kinds = [kind.example for kind in command_kinds((first[line], line) for line in distinct)]
+    kinds = {kind.example: kind for kind in command_kinds((at, li) for at, li in enumerate(lines))}
     head = _detail().list_head
     most = min(COMMAND_KINDS_SHOWN, max(COMMAND_LINES_SHOWN, len(kinds)))
     picked = list(dict.fromkeys([*kinds, *distinct]))[: most if head is None else min(head, most)]
@@ -6054,20 +6143,31 @@ def _image_commands(image: str, rows: list[dict[str, Any]], entry: str) -> tuple
         said.append(f"{_n(unstated)} with no command line recorded")
     if len(picked) < len(distinct):
         where = f" in {entry}" if entry else ""
-        of_kinds = f" and {len(picked)} of {_n(len(kinds))} kinds"
+        of_kinds = f" of {_n(len(kinds))} kinds" if len(picked) < len(kinds) else ""
         said.append(
-            f"{len(picked)} of {_n(len(distinct))} distinct command lines"
-            f"{of_kinds if len(picked) < len(kinds) else ''}, "
-            f"{_n(len(distinct) - len(picked))} more{where}"
+            f"{_n(len(distinct))} distinct command lines{of_kinds} recorded, "
+            f"{len(picked)} shown here, {_n(len(distinct) - len(picked))} more{where}"
         )
+    # A count of the image beside one command reads as that command's own.
+    times = set(counted.values())
+    if len(distinct) > 1 and len(times) == 1 and times != {1}:
+        said.append(f"each command line ×{_n(max(times))}")
     if said:
         text += f" ({'; '.join(said)})"
     whole = len(picked) == len(distinct) and all(
         len(line) <= _command_line_width() for line in picked
     )
     shown = sorted(picked, key=first.__getitem__)
+
+    def ran(line: str) -> str:
+        kind = kinds.get(line)
+        notes = [f"×{_n(counted[line])}"] if len(times) > 1 else []
+        if kind is not None and kind.lines > 1 and len(kinds) > 1:
+            notes.append(f"one of {_n(kind.lines)} such lines, ×{_n(len(kind.rows))} together")
+        return f"{_command_line(line)}{f' ({"; ".join(notes)})' if notes else ''}"
+
     if shown:
-        text += f": {', '.join(_command_line(line) for line in shown)}"
+        text += f": {', '.join(map(ran, shown))}"
     return text, whole
 
 

@@ -12,18 +12,20 @@
   },
   {
    "function": "malspark.reporting.renderers.analyst:_Analyst.attack",
-   "condition": "section 10 of the analyst report: 'No ATT&CK technique is published in this run.' where no row is published, the line counting the techniques named and not published, before their list, where any is, and, under a verdict whose report leaves the notes on its rows to the bundle, the line saying where they are, only where a row left one",
+   "condition": "section 10 of the analyst report: 'No ATT&CK technique is published in this run.' where no row is published, the line counting the techniques named and not published, before their list, where any is, and, under a verdict whose report leaves the notes on its rows to the bundle, the line saying where they are, only where a row left one, and, where a row prints a claim marked as written before a further detonation, the sentence saying what that means",
    "basis": [
     "the capability matrix's published and not-published cells",
     "the published technique list",
-    "the verdict's shape and the notes the rows of this section left out"
+    "the verdict's shape and the notes the rows of this section left out",
+    "the claims in force and the detonations each was written before (claims_in_force.written_before)"
    ],
    "test": [
     "tests/unit/reporting/test_a_verdict_decides_what_its_report_prints.py::test_a_malware_report_keeps_its_sections_and_leaves_the_record",
     "tests/unit/reporting/test_the_analyst_report_prints_the_findings_and_the_bundle_the_rest.py::TestTheAnalystReport::test_the_attack_table_is_compact_and_prints_published_techniques",
-    "tests/unit/reporting/test_mitre_json_describes_a_technique_as_the_attack_table_prints_it.py::test_a_report_that_publishes_no_technique_says_so_and_describes_none"
+    "tests/unit/reporting/test_mitre_json_describes_a_technique_as_the_attack_table_prints_it.py::test_a_report_that_publishes_no_technique_says_so_and_describes_none",
+    "tests/unit/reporting/test_a_claim_older_than_a_detonation_is_marked_where_it_is_printed.py::test_the_section_says_once_what_the_mark_means"
    ],
-   "text_digest": "f23cf176f8246b427a5492fffb713a1e1020983a5c9a769357c552a2384c05d2"
+   "text_digest": "d3d27c6a374839f197de227ae984bb39bceb74d4212995e5ca9dbb8d619f0e7b"
   },
   {
    "function": "malspark.reporting.renderers.analyst:_Analyst.c2",

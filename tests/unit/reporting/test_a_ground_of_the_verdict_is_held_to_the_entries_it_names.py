@@ -33,6 +33,7 @@ from malspark.reporting.verdict_grounds import (
     no_ground_sentence,
     printed,
     rows_of,
+    texts_of,
 )
 from malspark.schemas.evidence import build_entry
 from tests.linear_cost import assert_scales
@@ -269,6 +270,124 @@ class TestTheWordsThatShowIt:
         # Nor does it stand as the words of an entry beside one that answered.
         beside = _row('It drops "vault_note.txt".', "ev_0001", "ev_0007", shows=".locked7")
         assert "do not stand in the answer" in _record().held(beside).reason
+
+
+class TestSeveralTextsCopiedAsAList:
+    """Texts of one entry that do not stand side by side in it."""
+
+    SAID = "It names some of its imports."
+
+    @pytest.mark.parametrize(
+        "shows",
+        [
+            '"OpenOneThing", "OpenLastThing"',
+            '"OpenOneThing","OpenLastThing"',
+            '"OpenLastThing"; "OpenTwoThing" and "OpenOneThing"',
+            '"name": "OpenOneThing", "name": "OpenLastThing"',
+        ],
+    )
+    def test_each_that_stands_there_shows_it(self, shows: str) -> None:
+        ground = _record().held(_row(self.SAID, "ev_0002", "ev_0005", shows=shows))
+        assert (ground.reason, ground.shows, ground.evidence_ids) == ("", shows, ["ev_0005"])
+        assert ground.shows_each and not ground.from_summary
+
+    @pytest.mark.parametrize(
+        ("shows", "missing"),
+        [
+            ('"OpenOneThing", "OpenNoThing"', ["OpenNoThing"]),
+            ('"OpenNoThing", "OpenOneThing", "CloseThing"', ["OpenNoThing", "CloseThing"]),
+            # The two entries hold one each.
+            ('"OpenOneThing", "vault_note.txt"', ["vault_note.txt"]),
+            # A field and its value stand together or not at all.
+            ('"name": "OpenOneThing", "name": "OpenNoThing"', ["OpenNoThing"]),
+            # Too short to mean anything.
+            ('"OpenOneThing", "a"', ["a"]),
+        ],
+    )
+    def test_one_that_is_missing_is_named(self, shows: str, missing: list[str]) -> None:
+        reason = _record().held(_row(self.SAID, "ev_0005", "ev_0001", shows=shows)).reason
+        assert "not stand in the answer of ev_0005; copy each whole" in reason
+        named = reason.partition("; ")[0]
+        assert all(one in named for one in missing) and "OpenOneThing" not in named.replace(
+            '"name": "OpenOneThing"', ""
+        )
+
+    @pytest.mark.parametrize(
+        "shows",
+        [
+            "OpenOneThing, OpenLastThing",
+            '"OpenOneThing" "OpenLastThing"',
+            'both "OpenOneThing", "x"',
+            '"name": "OpenOneThing", "signer": "OpenLastThing"',
+            '"name": "OpenOneThing", "OpenLastThing"',
+        ],
+    )
+    def test_anything_else_is_read_as_one_text(self, shows: str) -> None:
+        reason = _record().held(_row(self.SAID, "ev_0005", shows=shows)).reason
+        assert reason.startswith('the words in "shows" do not stand')
+
+    @pytest.mark.parametrize(
+        ("said", "shows"),
+        [
+            ("The process one.exe is validly signed.", '"name": "one.exe", "signed": true'),
+            ("The process one.exe ran as process 22.", '"name": "one.exe", "pid": 22'),
+            ("The file keep.txt was deleted.", '"path": "keep.txt", "action": "deleted"'),
+            ("The file keep.txt was deleted.", '"keep.txt", "action": "deleted"'),
+        ],
+    )
+    def test_values_of_two_records_are_no_finding(self, said: str, shows: str) -> None:
+        rows = {
+            "processes": [
+                {"name": "one.exe", "pid": 11, "signed": False},
+                {"name": "two.exe", "pid": 22, "signed": True},
+            ],
+            "files": [
+                {"path": "keep.txt", "action": "created"},
+                {"path": "gone.txt", "action": "deleted"},
+            ],
+        }
+        entry = build_entry(
+            entry_id="ev_0001",
+            seq=1,
+            agent="static",
+            tool="reader_1",
+            args={},
+            server=None,
+            output=json.dumps(rows),
+        )
+        record = Record(EntryTexts.from_ledger([entry], None), "")
+        reason = record.held(_row(said, "ev_0001", shows=shows)).reason
+        assert reason.startswith('the words in "shows" do not stand')
+        # Those of one field name several records, each by itself.
+        both = _row("It ran two programs.", "ev_0001", shows='"name": "one.exe", "name": "two.exe"')
+        assert record.held(both).shows_each
+
+    def test_words_that_stand_side_by_side_are_one_text(self) -> None:
+        row = _row("It is a program.", "ev_0005", shows='"machine": 34404, "entropy": 7.999')
+        ground = _record().held(row)
+        assert (ground.reason, ground.shows_each) == ("", False)
+
+    def test_two_places_show_no_denial(self) -> None:
+        row = _row("It is not signed.", "ev_0005", shows='"present": false, "name": "OpenOneThing"')
+        assert "copy them whole" in _record().held(row).reason
+
+    def test_what_a_call_only_asked_for_is_none_of_them(self) -> None:
+        row = _row(self.SAID, "ev_0007", "ev_0005", shows='"OpenOneThing", ".locked7"')
+        assert ".locked7" in _record().held(row).reason
+
+    def test_a_list_in_the_platforms_line_is_said_to_be_there(self) -> None:
+        facts = '[ev_0005] names: "first_one" at 1, "second_one" at 2'
+        row = _row(self.SAID, "ev_0005", shows='"first_one", "second_one"')
+        ground = _record(facts).held(row)
+        assert (ground.reason, ground.from_summary, ground.shows_each) == ("", True, True)
+
+    def test_the_reading_stays_linear(self) -> None:
+        def read(words: str) -> list[str]:
+            return texts_of(words, False)
+
+        assert_scales(lambda n: '"a b", ' * n, 4_000, read)
+        assert_scales(lambda n: '"' + "\\\\" * n, 40_000, read)
+        assert_scales(lambda n: '"a"' + " " * n + "x", 40_000, read)
 
 
 class TestThePlatformsLineOnAnEntry:

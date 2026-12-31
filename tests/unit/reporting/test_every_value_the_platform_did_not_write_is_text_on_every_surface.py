@@ -152,6 +152,7 @@ PROVENANCE: list[tuple[str, str]] = [
             "capabilities_narrative",
             "claims_not_discussed",
             "claims_in_force",
+            "statements_without_entry",
             "intro_background",
             "severity",
             "attribution",

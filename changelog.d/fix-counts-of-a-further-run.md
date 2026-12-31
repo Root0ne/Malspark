@@ -1,0 +1,4 @@
+### Fixed
+
+- **What a further detonation ran is counted by command, and a cut list says that it is cut.** The agents and the report's writers read how often each command line ran, not only how often its program did, and the section on the execution flow is told how many processes its table leaves out and, for each program, how many of all its command lines and processes are alike.
+- **A launch value the program holds itself is named.** Where a further detonation was started with a path, a name or a word that also stands as a text in the program's own code, the agents and the report's writers are told which function holds it, and for a path, a share or a URL that the record does not settle whether what the run did there came from the argument. An agent that asks for a detonation is told the same.

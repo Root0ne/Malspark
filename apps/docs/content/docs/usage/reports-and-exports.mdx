@@ -242,7 +242,9 @@ with the rule's refusal and its `type`, where the end of this section says):
 - it is not a service: a service row every check above lets through is
   refused, since the statement does not tell a service the sample installed
   from one that already existed — a service is not published on the
-  analysis's statement alone. Section 9 prints it with that refusal;
+  analysis's statement alone. Section 9 prints it with that refusal. The
+  exception is a service whose whole create command stands in the program's
+  own code: it is published, and its reason says that no run showed it;
 - where every check above, the placement among them, lets a file or stream
   value through, its file name is not a name the platform gave: a file name
   that, read without case, is a member name of an archive the platform's
@@ -275,9 +277,10 @@ Windows' own is refused under those openings as it is under a drive. A shipped
 file's name right under an unknown environment name is not: that name may stand
 for any folder. In STIX a registry value is a
 `windows-registry-key` with its value's name and a folder written from a drive or
-a share is a `directory`; a bare folder name, a scheduled task, a named pipe and
-an alternate data stream have no STIX object, their reason says so, and
-`/iocs`, MISP and the Sigma drafts carry them. A tool's row of the same kind and
+a share is a `directory`; any other folder, a registry value named without its
+key, a scheduled task, a named pipe and an alternate data stream have no STIX
+object, their reason says so, and `/iocs`, MISP and the Sigma drafts carry them; a
+service has none either, and `/iocs` and MISP carry it. A tool's row of the same kind and
 value that the rule refused becomes the analysis's row, so every surface reads
 one answer for it. A row that is not exported is not a row of
 the IOC table: section 9 prints the rule's answer beside every identifier, with
@@ -367,8 +370,8 @@ ending many recorded files carry behind a complete name (the rule's description
 counts them, with why), an alternate data stream in `create_stream_hash`, a scheduled task in
 Security event 4698, a
 named pipe in `pipe_created`, a registry key or value in `registry_event`. A
-mutex, which no Windows log records, gets none. A service gets none either: a
-service the analysis states is never published.
+mutex, which no Windows log records, gets none. A service gets none either,
+though one whose create command stands in the program's own code is published.
 Every Sigma selection can match alone (the condition is the one selection, or
 `1 of` them), so each holds only specific values: a value the benign-location
 catalogue calls every Windows host's (an autorun key, a file Windows ships) is

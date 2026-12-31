@@ -91,6 +91,7 @@ from malspark.reporting.recorded_events import (
     Standing,
     without_event_words,
 )
+from malspark.reporting.report_shape import RULE_BODIES, shape_of
 from malspark.utils.marked_cut import marked_cut
 
 # yara-python is an optional dependency (C extension). When absent we still
@@ -381,7 +382,8 @@ def build_detection_rules(
         # The Sigma builder drafts one rule per log source.
         for rule in built if isinstance(built, list) else [built]:
             if rule is not None:
-                rule.printed, rule.standing = rule_standing(rule)
+                rule.printed, rule.standing = rule_standing(rule, report)
+                rule.passed_check = analyst_print_gate(rule) is None
                 rules.append(rule)
     logger.info(
         "detection_signatures: generated %d rule(s) (errors=%d, sigma_gated=%s, yara_gated=%s).",
@@ -493,16 +495,19 @@ def precision_line(rule: DetectionRule) -> str:
     )
 
 
-def rule_standing(rule: DetectionRule) -> tuple[bool, str]:
+def rule_standing(rule: DetectionRule, report: MalwareReport | None = None) -> tuple[bool, str]:
     """Whether the analyst report prints a draft's body, and the sentence it says beside it.
 
     The one source of that sentence: the analyst report prints it, and the
     record carries it (``DetectionRule.printed`` and ``standing``) for every
-    other reader, the console's rule card among them.
+    other reader, the console's rule card among them. A draft that passed the
+    check is printed where ``report``'s shape does not leave the bodies to the
+    evidence bundle (``report_shape``); its sentence is the same either way.
     """
     why = analyst_print_gate(rule)
     if why is None:
-        return True, precision_line(rule)
+        left = report is not None and RULE_BODIES in shape_of(report).left
+        return not left, precision_line(rule)
     return False, f"Not printed in the analyst report: {why}; its body is in the evidence bundle."
 
 
@@ -1726,8 +1731,9 @@ def _build_sigma(report: MalwareReport) -> list[DetectionRule]:
     value in the first draft; a file and a folder in ``file_event``; a stream
     in ``create_stream_hash``; a scheduled task in the Security log's event
     4698; a named pipe in ``pipe_created``. A mutex no Windows log records
-    gets none; a service is never published on the analysis's statement
-    (``stated_host_values.stated_refusal``), so none is selected on; and
+    gets none; a service, which is published only where the program's own code holds
+    the command that creates it (``stated_host_values.stated_refusal``), is
+    selected on in none; and
     a generic name never forms a selection. Every selection holds only values that stand
     alone (:func:`selection_specific`). With no value left to select on there
     is no Sigma draft, and the report says why (:func:`drafts_not_built`).
@@ -1978,7 +1984,7 @@ _STATED_LOGSOURCES = {
 # The IOC-table kind of each stated value a draft selects: the draft, the
 # selection's name and field, and what the event writes the value as. An
 # event id the selection is read under where the log source holds many. A
-# service is none: a stated service is never published
+# service is none: the installation the code states may be another machine's
 # (``stated_host_values.stated_refusal``).
 _STATED_FIELDS: dict[str, tuple[str, str, str]] = {
     "path": ("file", "selection_file", "TargetFilename|endswith"),

@@ -9783,6 +9783,18 @@ def make_report_node(
             # The round's own reasons are the last the run records.
             _limitations_as_recorded(report)
 
+        # Which statements name no entry, where the statement check did not say so:
+        # read off the finished text, for the bundle's list.
+        try:
+            from malspark.reporting.unnamed_statements import record_unnamed
+
+            record_unnamed(report, _entry_texts, narrative_written=narrative_dict is not None)
+        except Exception as exc:  # noqa: BLE001 — a list never costs the report
+            logger.warning(
+                "report_node: the statements were not read for their entries (%s).",
+                fault_for_log(exc),
+            )
+
         # Every claim in force, and which of them the composed body neither cites
         # nor discusses: the bundle lists each rather than losing one with nothing
         # saying so (``reporting.claim_coverage``). Read once the body is written.

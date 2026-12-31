@@ -19,6 +19,7 @@ from __future__ import annotations
 import ipaddress
 import re
 import weakref
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -1101,6 +1102,61 @@ def technique_line(mapping: Any) -> str:
     return f"{line} ({said})" if said else line
 
 
+# How many groups of like commands a cut process table is given, and how much of a line.
+_COMMAND_GROUPS = 12
+_GROUP_LINE_CHARS = 120
+
+
+# The key says which processes the groups count: those outside the sample's tree are in neither.
+_COMMAND_SIDES: tuple[tuple[bool | None, str], ...] = (
+    (True, "like_commands_in_the_sample_s_process_tree"),
+    (None, "like_commands_of_processes_the_report_does_not_place"),
+)
+
+
+def _of_all(part: int, whole: int, whose: str) -> str:
+    return f"all {whole:,}" if part == whole else f"{part:,} of {whose} {whole:,}"
+
+
+def _commands_of_cut_processes(section: Any, report: MalwareReport) -> dict[str, Any]:
+    """Beside a further detonation's process table that is cut: its groups of like commands,
+    counted over every row (``further_detonations.command_groups``); ``{}`` for any other.
+
+    Each stands beside the whole count of its image, which holds commands of other kinds too.
+    """
+    from malspark.reporting.further_detonations import command_groups, detonation_runs
+    from malspark.reporting.ledger_report import DETONATION_SECTION_MARK, detonation_of_section
+    from malspark.utils.marked_cut import marked_cut
+
+    name = detonation_of_section(section.key)
+    if not section.text or section.key != f"sandbox_processes{DETONATION_SECTION_MARK}{name}":
+        return {}
+    out: dict[str, Any] = {}
+    for run in detonation_runs(report):
+        if run.name != name:
+            continue
+        folders = {(re.split(r"[\\/]", one.image)[-1], one.image) for one in run.images}
+        shared = Counter(name for name, _image in folders)
+        for side, key in _COMMAND_SIDES:
+            groups = command_groups(run, side)
+            said = []
+            for image, line in groups[:_COMMAND_GROUPS]:
+                file = re.split(r"[\\/]", image.image)[-1]
+                program = file if shared[file] == 1 else image.image
+                over = f", over {line.tasks:,} tasks" if line.tasks > 1 else ""
+                said.append(
+                    f"{_of_all(line.more + 1, len(image.lines), 'the')} different "
+                    f"{marked_cut(program, _GROUP_LINE_CHARS)} command lines are like "
+                    f'"{marked_cut(line.text, _GROUP_LINE_CHARS)}", '
+                    f"{_of_all(line.times, image.processes, 'its')} processes{over}"
+                )
+            if more := len(groups) - len(said):
+                said.append(f"{more:,} more group{'s' if more > 1 else ''} not shown")
+            if said:
+                out[key] = said
+    return out
+
+
 def _bundle_for(
     section: str,
     report: MalwareReport,
@@ -1166,6 +1222,9 @@ def _bundle_for(
             {
                 "observed": section.title,
                 "rows": [" | ".join(row) for row in section.rows],
+                # A table cut to its first rows reads as the whole without this.
+                **({"note": section.text} if section.text else {}),
+                **_commands_of_cut_processes(section, report),
                 "entries": list(section.evidence_ids),
             }
             for section in report.sections

@@ -14,6 +14,7 @@
 import { api } from "@/lib/api";
 import { downloadBlob, downloadObject } from "@/lib/report-utils";
 import { mispAbsence } from "@/components/analysis/indicators";
+import { passedCheck } from "@/components/analysis/sampleMatch";
 import {
   NAVIGATOR_LAYER_FILE,
   STIX_DRAFT_FILE,
@@ -110,12 +111,12 @@ export function ruleKinds(mr: MalwareReport | null | undefined): DetectionKind[]
   return (Object.keys(RULE_LABEL) as DetectionKind[]).filter((k) => present.has(k));
 }
 
-/** The drafts of `kind`: whether the report prints any, and whether it leaves any out. */
+/** The drafts of `kind`: whether any passed the report's check, and whether any did not. */
 function draftsOf(mr: MalwareReport | null | undefined, kind: DetectionKind) {
   const drafts = (mr?.detection_signatures ?? []).filter((r) => r.kind === kind);
   return {
-    printed: drafts.some((r) => r.printed === true),
-    unprinted: drafts.some((r) => r.printed !== true),
+    passed: drafts.some(passedCheck),
+    others: drafts.some((r) => !passedCheck(r)),
   };
 }
 
@@ -237,7 +238,7 @@ export function reportExportGroups(
     // A kind with no rule that passed the report's check has no printed file to save, only
     // its drafts: the default item would download an empty file.
     ...ruleKinds(mr).flatMap((kind): ExportItem[] => [
-      ...(draftsOf(mr, kind).printed
+      ...(draftsOf(mr, kind).passed
         ? [
             {
               key: `rules-${kind}`,
@@ -252,7 +253,7 @@ export function reportExportGroups(
             },
           ]
         : []),
-      ...(draftsOf(mr, kind).unprinted
+      ...(draftsOf(mr, kind).others
         ? [
             {
               key: `rules-${kind}-all`,

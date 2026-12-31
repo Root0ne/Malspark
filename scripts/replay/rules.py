@@ -1407,6 +1407,7 @@ def _stored_review(run: _Run) -> Any:
                         JUDGE_MAP_UNCHECKED_MARKER: CHECK_NOT_RUN,
                     }.get(refused_map, "refused by a check"),
                     check_finding=_reason_after(not_published, refused_map),
+                    row=str(cell.get("judge_row") or ""),
                 )
             )
             continue
@@ -1429,6 +1430,7 @@ def _stored_review(run: _Run) -> Any:
                     evidence_id=entry_id,
                     declined_by_check=NO_ROW_CODE if refused else "",
                     check_finding=finding,
+                    row=str(cell.get("judge_row") or ""),
                 )
             )
         elif is_judge_unconfirmed(str(cell.get("note") or "")):

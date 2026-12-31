@@ -124,6 +124,25 @@ describe("the export groups", () => {
     expect(saved).toEqual([{ name: "malspark-sigma-all.yml", body: "rule x {}", type: "application/yaml" }]);
   });
 
+  it("offer the rules that passed the check where the report leaves the bodies to the evidence bundle", () => {
+    const left = report({
+      detection_signatures: [
+        {
+          kind: "yara",
+          name: "y",
+          body: "",
+          auto_generated: true,
+          source_evidence: [],
+          compile_error: null,
+          printed: false,
+          passed_check: true,
+        },
+      ],
+    });
+    const deep = reportExportGroups("r1", left, "b")[1].items;
+    expect(deep.filter((i) => i.key.startsWith("rules-")).map(({ key }) => key)).toEqual(["rules-yara"]);
+  });
+
   it("offer only every draft of a kind with no rule that passed the report's check", async () => {
     const unprinted = report({
       detection_signatures: [

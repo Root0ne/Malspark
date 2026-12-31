@@ -9,7 +9,8 @@ the severity, the family, the category, the confidence or an export.
 
 Code holds each ground to the record (:class:`Record`): every id is one of this run's, a call
 behind it answered, the detonation the sentence names is the entry's, the words copied to show
-it stand in the answer of one or in the platform's line on it that the judge was shown, a name
+it stand in the answer of one or in the platform's line on it that the judge was shown (several
+quoted texts joined by commas each by itself, in the same entry), a name
 the judge says is absent stands in none, and every other value of the sentence in one. What a
 sentence denies the judge states in a field of its own; no code reads it from the grammar. That
 the words mean what the sentence says is the judge's reading; no code can tell it, so the report
@@ -379,8 +380,20 @@ class Record:
         """Why the entries do not show a ground."""
         said, ids = ground.sentence, ground.evidence_ids
         them, denies = ", ".join(ids), carries_negation(said)
-        source, summed = self._copied_in(copied, ids, denies) if copied else ("", False)
+        source, summed, each_alone = (
+            self._copied_in(copied, ids, denies) if copied else ("", False, False)
+        )
         if copied and not source:
+            if missing := self._missing_of(copied, ids, denies):
+                named = ", ".join(
+                    # A lone text already wears its marks.
+                    quoted(_unquoted(one) if one.count('"') == 2 else one)
+                    for one in missing[0][:3]
+                )
+                yield (
+                    f'of the texts in "shows", {named} {"do" if len(missing[0]) > 1 else "does"} '
+                    f"not stand in the answer of {missing[1]}; copy each whole, all from one entry"
+                )
             yield (
                 f'the words in "shows" do not stand in the answer of {them}, nor in a summary '
                 "of it you were shown; copy them whole, with nothing left out"
@@ -428,7 +441,7 @@ class Record:
             self._set_apart(
                 ground, [one for one in lacks_all if not self._copied_in(copied, [one], denies)[0]]
             )
-        ground.from_summary = summed
+        ground.from_summary, ground.shows_each = summed, each_alone
 
     def _other_detonation(self, one: str, spoken: set[str]) -> str:
         """The detonation ``one`` was read of, in words, where a sentence speaks of others."""
@@ -444,21 +457,43 @@ class Record:
         parts = self.entries.echo_free_parts(entry)
         return "\n".join(whole if rest is None else rest for whole, rest in parts)
 
-    def _copied_in(self, words: str, entries: Sequence[str], denies: bool) -> tuple[str, bool]:
+    def _copied_in(
+        self, words: str, entries: Sequence[str], denies: bool
+    ) -> tuple[str, bool, bool]:
         """The entry whose answer holds the words copied to show a ground, else the one whose
-        summary does, and whether it is the summary; ``""`` for none. One that found nothing
-        shows only what a sentence denies."""
+        summary does, whether it is the summary, and whether it holds them only each by itself;
+        ``""`` for none. One that found nothing shows only what a sentence denies."""
         entries = [one for one in entries if denies or not self._grounds._gave_nothing(one)]
-        for one in entries:
-            if not _copied_from(self.entries.text_of(one), words):
-                continue
-            # Words that stand in the whole text and not without the call are the call's own.
-            whole = "\n".join(part for part, _rest in self.entries.echo_free_parts(one))
-            if not _copied_from(whole, words) or _copied_from(self._answer(one), words):
-                return one, False
-        summed = (one for one in entries if _copied_from(self._summaries.get(one, ""), words))
-        found = next(summed, "")
-        return found, bool(found)
+        # The words as one text first; then each text of a list of them, in the same entry.
+        listed = texts_of(words, denies)
+        for texts in filter(None, ([words], listed)):
+            for one in entries:
+                if all(self._answers_with(one, text) for text in texts):
+                    return one, False, texts is listed
+            for one in entries:
+                if all(_copied_from(self._summaries.get(one, ""), text) for text in texts):
+                    return one, True, texts is listed
+        return "", False, False
+
+    def _answers_with(self, entry: str, words: str) -> bool:
+        """Whether the answer of ``entry`` holds ``words`` copied as one text."""
+        if not _copied_from(self.entries.text_of(entry), words):
+            return False
+        # Words that stand in the whole text and not without the call are the call's own.
+        whole = "\n".join(part for part, _rest in self.entries.echo_free_parts(entry))
+        return not _copied_from(whole, words) or _copied_from(self._answer(entry), words)
+
+    def _missing_of(
+        self, words: str, entries: Sequence[str], denies: bool
+    ) -> tuple[list[str], str] | None:
+        """Of several texts copied as a list, those the entry that holds most of them lacks, and
+        that entry; ``None`` for words that are one text."""
+        texts = texts_of(words, denies)
+        entries = [one for one in entries if not self._grounds._gave_nothing(one)]
+        lacking = [
+            ([text for text in texts if not self._answers_with(one, text)], one) for one in entries
+        ]
+        return min(lacking, key=lambda held: len(held[0])) if texts and lacking else None
 
     def _holds(self, entry: str, name: str) -> bool:
         """Whether an entry holds a name said to be absent: every word of it, the number it is,
@@ -639,6 +674,32 @@ _LEADING_IDS = re.compile(rf"\s*\[(?:[\s,;\[\]]*{ENTRY_ID_RE.pattern})+\]\s*", r
 def _as_written(name: str) -> re.Pattern[str]:
     """``name`` as a sentence writes it, no part of a longer word."""
     return re.compile(rf"(?<!\w){r'\s+'.join(map(re.escape, name.split()))}(?!\w)", re.IGNORECASE)
+
+
+# A text in quotation marks, with the value of the field it names where one follows, and what
+# may stand between two of them.
+_QUOTED_TEXT = r"""\"(?:[^\"\\]|\\.)+\"(?:\s*:\s*(?:\"(?:[^\"\\]|\\.)+\"|[\w.+-]+))?"""
+_LISTED_TEXT = re.compile(rf"\s*({_QUOTED_TEXT})\s*(?:[,;]\s*(?:and\s)?|\band\s|$)")
+
+
+# The field a text names, where it is a field with its value.
+FIELD_OF = re.compile(r"""(\"(?:[^\"\\]|\\.)+\")\s*:""")
+
+
+def texts_of(words: str, denies: bool = False) -> list[str]:
+    """The texts ``words`` lists where it is several quoted texts and nothing beside them, each
+    with its marks; none for anything else. Words that are to show a denial are read as one: a
+    "false" and a name copied from two places would say no of the wrong thing. So are values of
+    different fields, which two records would give a finding neither shows."""
+    texts: list[str] = []
+    at = 0
+    while not denies and at < len(words):
+        if (found := _LISTED_TEXT.match(words, at)) is None:
+            return []
+        texts.append(found[1])
+        at = found.end()
+    fields = {found[1] if (found := FIELD_OF.match(text)) else "" for text in texts}
+    return texts if len(texts) > 1 and len(fields) == 1 else []
 
 
 def _copied_from(text: str, words: str) -> bool:

@@ -387,8 +387,9 @@ def _lacks_standing(stored: Any) -> bool:
     )
 
 
-def _with_standing(stored: Any) -> Any:
-    """A stored rule with a missing ``printed``/``standing`` filled by ``rule_standing``.
+def _with_standing(stored: Any, report: Any) -> Any:
+    """A stored rule with a missing ``printed``/``standing`` filled by ``rule_standing``, as
+    ``report`` prints it, and whether it passed the check.
 
     The server's default download reads the standing of every rule the same way,
     so the console's rule card and the file agree. A rule the model cannot read
@@ -400,8 +401,9 @@ def _with_standing(stored: Any) -> Any:
         rule = DetectionRule.model_validate(stored)
     except Exception:  # noqa: BLE001 — a rule that will not read has no standing
         return stored
-    printed, standing = rule_standing(rule)
+    printed, standing = rule_standing(rule, report)
     return {
+        "passed_check": analyst_print_gate(rule) is None,
         **stored,
         "printed": stored["printed"] if stored.get("printed") is not None else printed,
         "standing": stored["standing"] if stored.get("standing") is not None else standing,
@@ -449,7 +451,7 @@ def with_current_iocs(mr: Any, owner: str) -> tuple[Any, str | None]:
         served["flagged_statements"] = [row.model_dump(mode="json") for row in flagged]
     stored_rules = mr.get("detection_signatures")
     if isinstance(stored_rules, list) and any(_lacks_standing(rule) for rule in stored_rules):
-        served["detection_signatures"] = [_with_standing(rule) for rule in stored_rules]
+        served["detection_signatures"] = [_with_standing(rule, typed) for rule in stored_rules]
     note = None
     if mr.get("misp_attributes") is None:
         served["misp_attributes"] = build_misp_attributes(typed, table, owner=owner)

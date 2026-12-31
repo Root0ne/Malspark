@@ -10,8 +10,9 @@ and never by a tool's name:
 - the row is found in the entry's answer, as the ledger keeps it or as the
   judge was shown it (:func:`folded`: white space, JSON escapes, quotation
   marks, doubled backslashes, line numbers and cut marks aside; the fields of
-  a record in any order, a cut one by its pieces), or is one record of it told
-  in words (``extractors.told_rows``);
+  a record in any order, a cut one by its pieces; lines of code with the
+  judge's own words around them), or is one record of it told in words
+  (``extractors.told_rows``);
 - the row's kind can show an act: a line of code or of a script, or a record of
   the run: a process, a flow, a query, a file, or what a signature was seen on.
 
@@ -21,7 +22,10 @@ text, an import. Where the check cannot settle a row's kind or its place, the
 row stands and :attr:`RowCheck.note` says so: a miscopied line, an entry stored
 shortened or a tool nobody declared is no reason to lose a technique. It reads
 the kind of a row, never whether the act in it is the one the technique names:
-that is the judge's to say.
+that is the judge's to say. A row not found where the judge says it is may stand in
+another entry it was shown for the technique (:meth:`ActRows.elsewhere`); a technique
+that no analyst claims, on a row of code found nowhere, is refused by the caller
+(``capability_matrix.settle_mapped_techniques``).
 
 :func:`offered_entries` names the code the claiming analyst read on the routine
 a technique's claims speak of and did not cite.
@@ -128,6 +132,57 @@ def folded(text: str) -> str:
         said = said.encode("utf-16", "surrogatepass").decode("utf-16", "replace")
     said = _CUT_RE.sub("", _BREAK_ESCAPE_RE.sub("", said))
     return unicodedata.normalize("NFC", _NOT_COMPARED_RE.sub("", said).lower())
+
+
+# What a row of code is read by beside its words: a string, an escaped character, a bracket.
+_CODE_PART_RE = re.compile(r'"(?:[^"\\\n]|\\.)*+"|\\.|[()]')
+# A bracket opened behind a space or at the start of a row, and a call by its name.
+_ASIDE_RE = re.compile(r"(?<!\S)\(")
+_CALL_RE = re.compile(r"[A-Za-z_$][\w.$]*+\((?!e?s\))")
+# A name given a value, with that value: a string, or the text up to a space or the line's end.
+_ASSIGNED_RE = re.compile(
+    r'(?<![\w\])])[\w\])]++\s*+=(?!=)\s*+(?:[A-Za-z]{0,2}"(?:[^"\\\n]|\\.)*+"?|[^\s;,()"]++)'
+)
+_GIVEN_TO_RE = re.compile(r"(?<![\w\])])[\w\])]++\s*+=\s*+\Z")
+# What a line of code has to hold to say which one it is, beside a call with its arguments: a
+# string, an address, a number of three digits or a name put together from words
+# ("CreateService"). "return 0;" stands in any routine.
+_TELLING_RE = re.compile(
+    r'"[^"\s]|0x[0-9a-f]|(?<!\w)\d{3}|(?<![0-9a-z])(?=[a-f]*\d)[0-9a-f]{6}'
+    r"|(?-i:[A-Z][a-z]{2,}+[A-Z][a-z]{2})",
+    re.IGNORECASE,
+)
+# A name or a number with a digit in it: a variable, a routine, an address, a constant.
+_NUMBERED_NAME_RE = re.compile(r"\b[A-Za-z_]*+\d\w*+")
+# Where one line of code ends and the next begins in a row; and what a row opens a line with
+# to say where it stands ("load_plugin, the loop: ").
+_LINE_END_RE = re.compile(rf";|\n|{_CUT_RE.pattern}", re.IGNORECASE)
+_PLACE_RE = re.compile(r"[\w ,.]{1,80}+:\s")
+
+
+def _bracketed(text: str) -> dict[int, int]:
+    """Where each bracket ``text`` opens is closed: behind it, or the end of the text for one
+    left open. Brackets in a string are the string's."""
+    closed: dict[int, int] = {}
+    waiting: list[int] = []
+    for part in _CODE_PART_RE.finditer(text):
+        if part.group() == "(":
+            waiting.append(part.start())
+        elif part.group() == ")" and waiting:
+            closed[waiting.pop()] = part.end()
+    return {**closed, **dict.fromkeys(waiting, len(text))}
+
+
+def _tells_which(line: str) -> bool:
+    """Whether a line of code holds enough to be told from the lines of any other routine."""
+    if _TELLING_RE.search(line):
+        return True
+    closed = _bracketed(line)
+    return any(
+        folded(line[call.end() : closed[call.end() - 1] - 1])
+        for call in _CALL_RE.finditer(line)
+        if call.end() - 1 in closed
+    )
 
 
 # A field of a JSON object as a quotation writes it, its text whole or cut.
@@ -246,6 +301,64 @@ class _Quoted:
             at += len(piece)
         return True
 
+    def _without_remarks(self, answer: str) -> str:
+        """The row without its remarks: a bracket behind a space that does not stand in the
+        folded code ``answer``, unless the code opens one there itself, a call with other
+        arguments."""
+        text, closed = self.text, _bracketed(self.text)
+        said, at = "", 0
+        for opened in _ASIDE_RE.finditer(text):
+            start = opened.start()
+            end = closed.get(start, start)
+            if start < at or folded(text[start:end]) in answer:
+                continue
+            before = folded(_LINE_END_RE.split(text[at:start])[-1])
+            if before and f"{before}(" in answer:
+                continue
+            said, at = f"{said}{text[at:start]} ", end
+        return said + text[at:]
+
+    def lines_in_code(self, answer: str) -> list[str]:
+        """The lines of code the row is, without its remarks and the place each is said to stand
+        in, where every one of them stands in the folded code ``answer``; else none."""
+        said = self._without_remarks(answer)
+        lines = [line for line in _LINE_END_RE.split(said) if len(folded(line)) >= LEAST_ROW_CHARS]
+        held = [
+            line if folded(line) in answer else _behind_its_place(line, answer) for line in lines
+        ]
+        return held if all(held) else []
+
+    def in_code(self, answer: str) -> bool:
+        """Whether the row is lines of the folded code ``answer`` with words of its own around them.
+
+        The row stands where every line of it does (:meth:`lines_in_code`) and one of them says
+        which it is (:func:`_tells_which`), or else where it makes a call with its arguments, and
+        every call, every value given to a name and every name or number with a digit beside them
+        stands: what the words say proves nothing.
+        """
+        if any(map(_tells_which, self.lines_in_code(answer))):
+            return True
+        said = self._without_remarks(answer)
+        calls: list[str] = []
+        named: list[str] = []
+        beside, at, closed = "", 0, _bracketed(said)
+        for call in _CALL_RE.finditer(said):
+            if call.start() < at or call.end() - 1 not in closed:
+                continue
+            before = said[at : call.start()]
+            given_to = _GIVEN_TO_RE.search(before)
+            start = at + given_to.start() if given_to else call.start()
+            beside, at = f"{beside}{said[at:start]} ; ", closed[call.end() - 1]
+            if folded(said[call.end() : at - 1]):
+                calls.append(folded(said[start:at]))
+            else:
+                named.append(folded(said[start : call.end()]))
+        beside += said[at:]
+        named += [folded(given.rstrip(".:")) for given in _ASSIGNED_RE.findall(beside)]
+        numbered = {name.lower() for name in _NUMBERED_NAME_RE.findall(beside)}
+        named += [name for name in numbered if not ENTRY_ID_RE.fullmatch(name)]
+        return bool(calls) and all(one in answer for one in [*calls, *named])
+
     def in_a_line(self, text: str) -> bool:
         """Whether one line of ``text`` holds every piece of a row cut in places."""
         return self.is_cut and any(
@@ -349,6 +462,15 @@ class _Quoted:
         return all(any(t in label for label in labels) for t in given) and not any(
             t in other for t in given for other in others
         )
+
+
+def _behind_its_place(line: str, answer: str) -> str:
+    """What a line of a row holds behind the words that place it, where that stands in
+    ``answer``, or ``""``."""
+    place = _PLACE_RE.match(line.lstrip())
+    rest = line.lstrip()[place.end() :] if place else ""
+    said = folded(rest)
+    return rest if len(said) >= LEAST_ROW_CHARS and said in answer else ""
 
 
 def _flag(held: Any) -> str:
@@ -1000,6 +1122,10 @@ class ActRows:
         """Whether ``entry_id`` holds a row that can show an act."""
         return not self._refused(str(entry_id or "").strip().lower())
 
+    def is_code(self, entry_id: str) -> bool:
+        """Whether the rows of ``entry_id`` are lines of code."""
+        return self.can_show(entry_id) and self._of(str(entry_id).strip().lower()).code
+
     def _answer(self, entry_id: str) -> tuple[str, str]:
         """The entry's answer as the ledger keeps it and what was shown beside it, folded."""
         if entry_id not in self._answers:
@@ -1012,8 +1138,9 @@ class ActRows:
     def _finds(self, entry_id: str, row: _Quoted) -> bool:
         """Whether the row stands in the entry as the ledger keeps it or as it was shown."""
         code = self._of(entry_id).code
-        if any(row.in_text(answer, pieces=code) for answer in self._answer(entry_id)):
-            return True
+        for answer in self._answer(entry_id):
+            if row.in_text(answer, pieces=code) or (code and row.in_code(answer)):
+                return True
         entry, text = self._read(entry_id)
         data = _data(entry, text)
         if row.in_a_record(data) or row.in_a_line(self._beside(entry_id)):
@@ -1093,6 +1220,37 @@ class ActRows:
         if not shown.unsettled or self._names_only(entry_id, quoted):
             return RowCheck(no_event)
         return RowCheck(note=shown.note)
+
+    def holds_every_line(self, entry_id: str, row: str) -> bool:
+        """Whether every line of code of ``row`` stands in ``entry_id``, though none of them may
+        say which one it is ("return 0;")."""
+        quoted = _Quoted(row)
+        return any(quoted.lines_in_code(answer) for answer in self._answer(entry_id))
+
+    def elsewhere(self, entry_id: str, row: str, others: Iterable[str], read: ReadCode) -> str:
+        """The entry a row not found in ``entry_id`` stands in, or ``""``.
+
+        Looked for in the ``others`` and in the code listing a routine that entry lists, where
+        nothing of the row is left to settle. A line of code that says nothing by itself is
+        looked for in no other code, and lines that stand in several entries with no routine in
+        common say of none that it is the one meant.
+        """
+        entry_id = str(entry_id or "").strip().lower()
+        first = [str(other or "").strip().lower() for other in others]
+        found: dict[str, str] = {}
+        for other in dict.fromkeys([*first, *read.beside(entry_id)]):
+            holder = self._holders.get(other, other)
+            if other == entry_id or holder in found:
+                continue
+            if self.is_code(other) and not _tells_which(str(row)[:ROW_CHARS]):
+                continue
+            checked = self.check(other, row)
+            if checked.found and not checked.refused and not checked.note:
+                found[holder] = other
+        if len(found) > 1 and all(self._of(other).code for other in found.values()):
+            if not frozenset.intersection(*(read.routines(holder) for holder in found)):
+                return ""
+        return next(iter(found.values()), "")
 
 
 def _id_of(entry: Any) -> str:
@@ -1211,6 +1369,22 @@ class ReadCode:
             for pattern in (self._auto_name, _BRANCH_RE)
             for match in pattern.finditer(text)
         }
+
+    def routines(self, entry_id: str) -> frozenset[int | str]:
+        """The routines ``entry_id`` lists, each by its address and by its names."""
+        code = next((c for c in self._code if c.entry_id == entry_id), None)
+        return frozenset({*code.routines, *code.names}) if code is not None else frozenset()
+
+    def beside(self, entry_id: str) -> list[str]:
+        """The other entries that list a routine ``entry_id`` lists, in the ledger's order."""
+        holder = self._holder(entry_id)
+        listed = self.routines(_id_of(holder) if holder is not None else entry_id)
+        return [
+            code.entry_id
+            for code in self._code
+            if code.entry_id != entry_id
+            and (not listed.isdisjoint(code.routines) or not listed.isdisjoint(code.names))
+        ]
 
     @cached_property
     def _own_names(self) -> frozenset[str]:

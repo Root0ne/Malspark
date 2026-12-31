@@ -8,8 +8,8 @@
 
 ### Changed
 
-- **A step of the execution flow says that its entries cover the whole step.** The mark
-  reads "assessed; whole step: …"; a sentence that cites entries itself
+- **A step of the execution flow names the entries it cites once.** The mark
+  reads "assessed; the step cites: …"; a sentence that cites entries itself
   keeps them.
 - **A finding that names nothing of the run is in no export.** A technique, an indicator or
   a family with no ledger entry and no sandbox item behind it is left out of the STIX

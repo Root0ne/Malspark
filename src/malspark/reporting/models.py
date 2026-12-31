@@ -1330,6 +1330,10 @@ class CapabilityCell(BaseModel):
     # (``validation.shown_not_counted``): no word on whether the act was observed.
     unplaced_sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The row the judge kept or mapped the technique on, as the judge copied it: never the
+    # entry's own text. The entry is in ``note``, or in ``not_published`` where the row does
+    # not stand. Left out of the stored row when empty.
+    judge_row: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class TTPMapping(BaseModel):
@@ -1568,6 +1572,10 @@ class DetectionRule(BaseModel):
     # the body is left out. Absent on a rule stored before the field existed.
     printed: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     standing: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the draft passed the check a body is printed by
+    # (``detection_signatures.analyst_print_gate``): the default download serves
+    # it, wherever its body is printed. Absent as the two above are.
+    passed_check: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Each value narrowing took out of a built Sigma draft, with why
     # (``detection_signatures.selection_specific``). Left out of the stored row
     # when empty.
@@ -1901,8 +1909,19 @@ class HostIdentifier(BaseModel):
     # written as a piece of a command (``<key> /v <name>``) and the record of
     # that write settles it (``stated_host_values.command_piece``), or the
     # value itself where a cited entry lists that very text beside its commands.
-    # Every surface writes it in place of ``value``; left out of the dump else.
+    # A registry value held by its name alone is written under the one key the entries
+    # it cites give that name. Every surface writes it in place of ``value``; left out of
+    # the dump else.
     recorded_as: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Code's too: the entry of the program's own code that holds the whole command
+    # creating the value (``reporting.own_commands``), and whether no record of a run
+    # names it. ``None``, and left out of the dump, anywhere else.
+    created_in: SkipJsonSchema[list[str] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    in_no_run: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 
@@ -2479,6 +2498,25 @@ class BoundValue(BaseModel):
     fall_through: bool = False
 
 
+class UnnamedStatement(BaseModel):
+    """A statement of the finished report that names no evidence entry
+    (``reporting.unnamed_statements``), as it is printed.
+
+    ``where`` is the place it stands in and ``subject`` what a cell is about; ``nature`` is what
+    it is as far as its words tell: a finding, advice, or what the report says of itself (the
+    judge's decision, how far the analysis went). ``paragraph_cites`` are the entries its
+    paragraph cites behind other sentences, which nothing says show this one.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    where: str
+    statement: str
+    subject: str = ""
+    nature: Literal["finding", "advice", "report"] = "finding"
+    paragraph_cites: list[str] = Field(default_factory=list)
+
+
 class ClaimNotDiscussed(BaseModel):
     """An analyst claim in force whose code locations or API names the body does not name.
 
@@ -2701,7 +2739,8 @@ class VerdictGround(BaseModel):
     ``points_to`` is the judge's word (:data:`HARM`, :data:`HARMLESS`, :data:`OPEN`), ``""``
     where it gave none of them. ``shows`` are the words it copied from the answer of one of the
     entries, a tool's or the sample's text, or with ``from_summary`` from the platform's own line
-    on it. ``absent`` are the names the sentence denies and none of the entries holds.
+    on it; with ``shows_each`` they are several texts, each of which stands there by itself.
+    ``absent`` are the names the sentence denies and none of the entries holds.
     ``shows_nothing_of_it`` are entries the judge named beside the others that code did not find
     to show it. ``reason`` says why the ground is left out of the report, and is absent on one
     that stands.
@@ -2714,6 +2753,7 @@ class VerdictGround(BaseModel):
     points_to: Literal["harm", "harmless", "open", ""] = ""
     shows: str = Field(default="", exclude_if=lambda value: not value)
     from_summary: bool = Field(default=False, exclude_if=lambda value: not value)
+    shows_each: bool = Field(default=False, exclude_if=lambda value: not value)
     absent: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shows_nothing_of_it: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     reason: str = Field(default="", exclude_if=lambda value: not value)
@@ -3237,6 +3277,12 @@ class MalwareReport(BaseModel):
     # Every analyst claim in force, whole, which the bundle lists. Left out of the
     # dump when empty: a run with no claim, or a report stored before the field existed.
     claims_in_force: list[ClaimInForceRow] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    # The statements that name no evidence entry, read off the finished report where the
+    # statement check did not run (``reporting.unnamed_statements``), which the bundle lists.
+    # Left out of the dump when empty.
+    statements_without_entry: list[UnnamedStatement] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     # Per matched rule a claim in force doubts or denies, those claims by their labels

@@ -62,6 +62,8 @@ WORDS = (
 )
 # What the network line gains, last, on whose rows it counts.
 MAKERS = re.compile(r"; of \d+ rows, \d+ name a process: .*$", re.MULTILINE)
+# And how many of them the entry lists, where the first did not fit.
+LISTED = re.compile(r"; the entry lists all \d+ rows$", re.MULTILINE)
 
 
 def _links() -> dict[str, Any]:
@@ -109,12 +111,12 @@ def _worded(room: int) -> str:
 def _laid_out(room: int) -> str:
     """The pack at the sizes its lines have without the words."""
     laid = _below_heading(triage_pack.pack_block(_entries(_bare_links(_links())), room))
-    return MAKERS.sub("", laid)
+    return LISTED.sub("", MAKERS.sub("", laid))
 
 
 def _unworded(line: str) -> str:
     """``line`` with every word this branch adds taken off, the code-links label put back."""
-    line = MAKERS.sub("", line)
+    line = LISTED.sub("", MAKERS.sub("", line))
     if line.startswith("[ev_0015] "):
         line = line.replace(f"; {UNLISTED_WORDS}", f"; {bc.NOT_ATTRIBUTED}")
         line = line.replace(f"({UNLISTED_WORDS}", f"({bc.NOT_ATTRIBUTED}")

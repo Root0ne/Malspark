@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { DetectionRule, DraftNotBuilt } from "@/types/malware-report";
-import { draftsNotBuilt, ruleStanding, sampleMatchBadge } from "../sampleMatch";
+import { draftsNotBuilt, passedCheck, ruleStanding, sampleMatchBadge } from "../sampleMatch";
 
 const SAID = "Run against the sample it was drafted from: ";
 
@@ -186,6 +186,19 @@ describe("what the analyst report says of a drafted rule", () => {
     expect(ruleStanding({ ...rule(), printed: null, standing: null } as unknown as DetectionRule)).toBeNull();
     expect(ruleStanding(rule({ printed: true }))).toBeNull();
     expect(ruleStanding(rule({ printed: true, standing: "" }))).toBeNull();
+  });
+});
+
+describe("passedCheck", () => {
+  it("reads the record's own answer, wherever the report prints the body", () => {
+    expect(passedCheck(rule({ printed: false, passed_check: true }))).toBe(true);
+    expect(passedCheck(rule({ printed: false, passed_check: false }))).toBe(false);
+  });
+
+  it("reads a rule stored before the record carried it by whether it is printed", () => {
+    expect(passedCheck(rule({ printed: true }))).toBe(true);
+    expect(passedCheck(rule({ printed: false }))).toBe(false);
+    expect(passedCheck(rule())).toBe(false);
   });
 });
 

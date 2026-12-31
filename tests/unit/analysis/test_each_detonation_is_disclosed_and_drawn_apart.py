@@ -141,3 +141,77 @@ class TestTheJobsOwnDynamicBlock:
             update={"sections": build_sections([_entry(1, {"processes": []})])}
         )
         assert "later_detonations" not in bundle_for("execution_flow", plain)["facts"]
+
+    @staticmethod
+    def _cut(rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """The flow section's facts of a further detonation with these processes."""
+        from datetime import UTC, datetime
+
+        from malspark.reporting.evidence_bundles import bundle_for
+        from malspark.reporting.ledger_projection import dynamic_from_ledger
+        from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
+
+        entries = [_entry(2, {**LATER, "processes": rows})]
+        report = MalwareReport(
+            identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)),
+            verdict="Malware",
+            generated_at=datetime(2026, 1, 1, tzinfo=UTC),
+            sections=build_sections(entries),
+            dynamic=dynamic_from_ledger(entries),
+        )
+        (later,) = bundle_for("execution_flow", report)["facts"]["later_detonations"]
+        return later
+
+    @staticmethod
+    def _ran(lines: list[str], **more: Any) -> list[dict[str, Any]]:
+        return [
+            {
+                "pid": 200 + at,
+                "name": line.split()[0] + ".exe",
+                "command_line": line,
+                "sample_process_tree": True,
+                **more,
+            }
+            for at, line in enumerate(lines)
+        ]
+
+    def test_a_process_table_that_is_cut_says_so_and_counts_every_like_command(self) -> None:
+        lines = [f"tool stop service{at}" for at in range(150)] * 2 + ["tool share x"] * 2
+        outside = self._ran([f"host -n {at}" for at in range(9)], sample_process_tree=False)
+        later = self._cut([*self._ran(lines), *outside])
+        left = len(lines) + len(outside) - len(later["rows"])
+        assert left > 0 and later["note"].startswith(f"{left} more rows not shown here")
+        assert {key: later[key] for key in later if key.startswith("like_")} == {
+            "like_commands_in_the_sample_s_process_tree": [
+                '150 of the 151 different tool.exe command lines are like "tool stop service0", '
+                "300 of its 302 processes"
+            ]
+        }
+
+    def test_the_groups_left_out_and_the_tasks_counted_together_are_said(self) -> None:
+        lines = [f"t{image} -n {at}" for image in range(14) for at in range(20)]
+        both = [*self._ran(lines, task="one"), *self._ran(lines, task="two")]
+        # A task that ran the program with another command, or another program, is not counted.
+        both += self._ran(["other x", "t0 /all"], task="three")
+        said = self._cut(both)["like_commands_in_the_sample_s_process_tree"]
+        assert len(said) == 13 and said[-1] == "2 more groups not shown"
+        assert said[0] == (
+            '20 of the 21 different t0.exe command lines are like "t0 -n 0", '
+            "40 of its 41 processes, over 2 tasks"
+        )
+
+    def test_two_programs_of_one_name_are_told_by_their_folders(self) -> None:
+        rows = self._ran([f"tool -n {at}" for at in range(300)])
+        for at, row in enumerate(rows):
+            row["name"] = f"C:\\{'AB'[at % 2]}\\tool.exe"
+        said = self._cut(rows)["like_commands_in_the_sample_s_process_tree"]
+        assert [one.split(" command lines")[0] for one in said] == [
+            "all 150 different C:\\A\\tool.exe",
+            "all 150 different C:\\B\\tool.exe",
+        ]
+
+    def test_processes_the_report_does_not_place_are_counted_under_their_own_key(self) -> None:
+        later = self._cut(self._ran([f"t -n {at}" for at in range(300)], sample_process_tree=None))
+        assert "like_commands_in_the_sample_s_process_tree" not in later
+        (one,) = later["like_commands_of_processes_the_report_does_not_place"]
+        assert one.startswith("all 300 different t.exe command lines are like ")

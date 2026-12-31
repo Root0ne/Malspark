@@ -126,6 +126,12 @@ export function ruleStanding(rule: DetectionRule): RuleStanding | null {
   return { printed: rule.printed, sentence: rule.standing };
 }
 
+/** Whether a draft passed the check a body is printed by; a rule stored before the record
+ *  carried it says so by being printed. */
+export function passedCheck(rule: DetectionRule): boolean {
+  return rule.passed_check ?? rule.printed === true;
+}
+
 const DRAFT_LABEL: Record<DetectionKind, string> = {
   yara: "YARA",
   sigma: "Sigma",

@@ -16,6 +16,7 @@ from malspark.reporting.judge_reasons import judge_reason_spans
 from malspark.schemas.isr_models import (
     CAPABILITY_NOTE_JOINER,
     JUDGE_ROW_NOTE,
+    ROW_GIVEN_AS,
     ROW_KIND_UNREAD,
     ROW_NOT_FOUND,
     ROW_OF_THE_FILE,
@@ -62,7 +63,7 @@ def limits_of(note: str, mapping: Any = None) -> list[str]:
         row = _ROW.fullmatch(part)
         if row is None:
             said.append(part)
-        elif finding := row.group("finding"):
+        elif (finding := row.group("finding")) and not finding.startswith(ROW_GIVEN_AS):
             short = _SHORT.get(finding)
             said.append(short.format(entry=row.group("entry")) if short else part)
     sides = [

@@ -131,16 +131,17 @@ def test_a_small_number_is_an_address_the_quote_names(
     assert _codes(report, "limitations", said, *facts, quote=quote) == [DROPPED_CODE]
 
 
-CELL = "XRelay20 (HRelay20 key step, then Relay20 keystream); not emulated, so moderate confidence"
+# The key length is a thing of the file; a remark on the check alone is asked about nowhere.
+CELL = "XRelay20 (HRelay20 key step, then Relay20 keystream); key length not established"
 CLAIM = (
     "The per-file cipher appears to be XRelay20, keyed through HRelay20 and applied by "
-    "XORStreamOut. No emulation was run, so confidence is capped."
+    "XORStreamOut. Its key length was not established."
 )
 # A source holding two words of what the cell denies, so its keep on no source is refused.
 CHANCE = Passage(
     id="cli_flags.1",
     label="row",
-    text="--verbose | writes the Relay20 keystream to the log",
+    text="--verbose | writes the key length of a session to the log",
     kind=FACT,
     cites=frozenset({"ev_0062"}),
 )
@@ -156,11 +157,14 @@ CHANCE = Passage(
         ([CLAIM, "On a second reading XRelay20 is a library's, and QBlock9 keys the files."], BODY),
         ([CLAIM], f"{BODY} Each file's cipher is QBlock9 [ev_0061]."),
         # Another claim affirms what the cell denies.
-        ([CLAIM, "The XRelay20 routine was emulated on a known buffer."], BODY),
+        ([CLAIM, "The key length of the XRelay20 routine is 32 bytes."], BODY),
         # The claim is about another object, is one of several, or takes the value back.
         ([CLAIM.replace("per-file cipher", "cipher of the embedded configuration")], BODY),
-        (["A candidate for the cipher is XRelay20 or HRelay20, possibly. No emulation ran."], BODY),
-        (["The cipher XRelay20 seems ruled out by HRelay20. No emulation was run."], BODY),
+        (
+            ["A candidate for the cipher is XRelay20 or HRelay20. No key length is known."],
+            BODY,
+        ),
+        (["The cipher XRelay20 seems ruled out by HRelay20. No key length is known."], BODY),
     ],
 )
 def test_a_claim_in_force_keeps_no_value_cell(claims: list[str], body: str) -> None:

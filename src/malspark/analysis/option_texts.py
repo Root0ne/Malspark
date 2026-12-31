@@ -144,6 +144,11 @@ class OptionTexts:
         return tuple(found)
 
 
+def states_usage(text: str) -> bool:
+    """Whether a line of ``text`` is a usage line: what the text names there is an example."""
+    return any(_USAGE.match(line[:LINE_READ]) for line in text.splitlines())
+
+
 @dataclass(frozen=True)
 class _Holder:
     """The lines one function, or one strings answer, holds."""

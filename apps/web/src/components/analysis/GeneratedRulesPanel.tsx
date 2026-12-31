@@ -11,9 +11,9 @@ import ShowMoreRows from "@/components/ui/ShowMoreRows";
 import type { DetectionKind, DetectionRule } from "@/types/malware-report";
 import {
   draftsNotBuilt,
+  passedCheck,
   ruleStanding,
   sampleMatchBadge,
-  type RuleStanding,
   type SampleMatchTone,
 } from "./sampleMatch";
 
@@ -54,12 +54,12 @@ const SAMPLE_FOOTER: Record<SampleMatchTone, string> = {
   neutral: "text-text-secondary",
 };
 
-/* A printed rule's Precision line is muted. A rule the analyst report leaves
- * out says why in the compile error's red when it does not compile or does
+/* The Precision line of a rule that passed the check is muted. One that did not
+ * says why it is not printed in the compile error's red when it does not compile or does
  * not match its sample, and in the hash-only amber otherwise (a hash-only
  * match, not checked, stored before the check). */
-function standingTone(rule: DetectionRule, standing: RuleStanding): string {
-  if (standing.printed) return "text-text-muted";
+function standingTone(rule: DetectionRule): string {
+  if (passedCheck(rule)) return "text-text-muted";
   if (rule.compile_error || rule.matches_sample === false) return "text-status-red";
   return "text-status-orange";
 }
@@ -197,7 +197,7 @@ function RuleRow({ rule, onOpen }: { rule: DetectionRule; onOpen: (opener: HTMLE
         </button>
       </span>
       {standing && (
-        <p className={`basis-full text-[11px] ${standingTone(rule, standing)}`}>{standing.sentence}</p>
+        <p className={`basis-full text-[11px] ${standingTone(rule)}`}>{standing.sentence}</p>
       )}
     </li>
   );
@@ -216,7 +216,7 @@ function RuleBody({ rule }: { rule: DetectionRule }) {
         <p className="rounded bg-status-red/5 px-2 py-1.5 text-[11px] text-status-red">{rule.compile_error}</p>
       )}
       {sample && <p className={`rounded px-2 py-1.5 text-[11px] ${SAMPLE_FOOTER[sample.tone]}`}>{sample.detail}</p>}
-      {standing && <p className={`px-2 text-[11px] ${standingTone(rule, standing)}`}>{standing.sentence}</p>}
+      {standing && <p className={`px-2 text-[11px] ${standingTone(rule)}`}>{standing.sentence}</p>}
     </div>
   );
 }

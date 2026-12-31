@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -85,13 +86,14 @@ from malspark.reporting.renderers.markdown import (
     _PARAGRAPH_BREAK_RE,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    BEFORE_RULE,
     EXTRACTED_NOTE,
     EXTRACTED_TITLE,
     NO_ACTION_RECOMMENDED,
     STATE_UNKNOWN,
+    STEP_CITES,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
-    WHOLE_STEP,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -891,7 +893,8 @@ def printed_procedures(report: MalwareReport) -> dict[str, str]:
 
     Plain text as the cell holds it: the sentences the cell keeps after the agreement
     question's left-out step and the flagged-statement gate, without the note markers its
-    citations become, before the defang and the Markdown escapes the page applies, and with
+    citations become and with the mark of a claim written before a further detonation, before
+    the defang and the Markdown escapes the page applies, and with
     each pack spelling of a recorded text read as the text (``prose_forms.unspelled``). No
     consumer may render it as Markdown or HTML. Where the page's defang pass leaves the
     cell with a spelling it no longer matches (a host inside a path), these words hold the
@@ -1587,6 +1590,8 @@ class _Analyst:
         # (:func:`printed_procedures`).
         self.procedure_words: dict[str, str] = {}
         self._words_writing: dict[str, str] = {}
+        # Whether a row of that table marks its claim as older than a further detonation.
+        self._claim_dated = False
 
     # -- the parts a verdict leaves to the bundle ---------------------------
 
@@ -2506,7 +2511,7 @@ class _Analyst:
             whole = entries_of_the_step(step.action, step.evidence_refs)
             said = self._line(step.action, () if whole else step.evidence_refs)
             if whole and said != "-":
-                mark = f"{mark}; {WHOLE_STEP}: {self.notes.marker(whole)}"
+                mark = f"{mark}; {STEP_CITES}: {self.notes.marker(whole)}"
             said = f"{said} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
@@ -3490,7 +3495,11 @@ class _Analyst:
         export the value.
         """
         from malspark.reporting.renderers.stix_renderer import publishes
-        from malspark.reporting.stated_host_values import ends_not_marked, identifier_values
+        from malspark.reporting.stated_host_values import (
+            created_in_code_alone,
+            ends_not_marked,
+            identifier_values,
+        )
 
         report, ctx = self.report, self.ctx
         rows: list[tuple[str, str, str]] = []
@@ -3517,6 +3526,7 @@ class _Analyst:
                     ctx.context(ioc),
                     origin,
                     ends_not_marked(ioc.published),
+                    created_in_code_alone(ioc.published),
                     f"recovered by {ctx.recovered(ioc)}" if ioc.recovered_by else "",
                     _observed_cell(ioc.observed_in, ctx),
                 )
@@ -3620,11 +3630,25 @@ class _Analyst:
                 "the exported values live: the STIX 2.1 "
                 f"bundle ({_code_span(f'/reports/{rid}/stix')}), the indicator list "
                 f"({_code_span(f'/reports/{rid}/iocs')}) and the MISP attributes of the JSON "
-                f"report ({_code_span(f'/reports/{rid}/full')}).",
+                f"report ({_code_span(f'/reports/{rid}/full')}).{self._not_in_stix()}",
                 "",
             ]
         )
         return lines
+
+    def _not_in_stix(self) -> str:
+        """The exported values the STIX bundle carries no object for, by type; ``""`` for none."""
+        from malspark.reporting.renderers.stix_renderer import INDICATOR_ROLE, publishes
+
+        kinds = Counter(
+            _one_line(self.ctx.value(ioc.type))
+            for ioc in self.ctx.iocs
+            if ioc.source != "identity" and publishes(ioc.published) and ioc.role != INDICATOR_ROLE
+        )
+        if not kinds:
+            return ""
+        named = ", ".join(f"{kind} ({count})" for kind, count in sorted(kinds.items()))
+        return f" The STIX bundle leaves out {sum(kinds.values())} of them: {named}."
 
     def _why_not_exported(self, value: str, answer: str, state: str = "") -> str:
         """The publish rule's answer beside a value it does not export, and the ``state`` of
@@ -3824,6 +3848,7 @@ class _Analyst:
         # A writing that does not return leaves no procedure words.
         self.procedure_words = {}
         self._words_writing = {}
+        self._claim_dated = False
         mappings = {m.technique_id: m for m in report.ttp_mappings}
         # The composer's one sentence per technique, where it wrote one.
         self._procedures = {
@@ -3915,6 +3940,8 @@ class _Analyst:
         noted = judge_cut_note(self.shortened, report)
         if noted:
             lines.extend(["", noted])
+        if self._claim_dated:
+            lines.extend(["", f"_{BEFORE_RULE}_"])
         section = "\n".join([*lines, "", _behind("attack", self.ctx.keep)])
         self.procedure_words = self._words_writing
         return section
@@ -4142,7 +4169,12 @@ class _Analyst:
             if written is not None:
                 return self._procedure_line(written.procedure, written.evidence_refs, words)
             return "-"
-        return self._procedure_line(said, ids, words)
+        line, mark = self._procedure_line(said, ids, words), self.ctx.before_mark(claim)
+        if line == "-" or not mark:
+            return line
+        self._claim_dated = True
+        words[-1] += mark
+        return line + mark
 
     # -- 11. limitations ---------------------------------------------------
 
@@ -4151,6 +4183,7 @@ class _Analyst:
         the report prints less than the whole one, and ``further`` its last items."""
         from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import NOT_DISCUSSED, undiscussed_sentence
+        from malspark.reporting.unnamed_statements import findings_unnamed_sentence
 
         undiscussed_as = undiscussed_as or NOT_DISCUSSED
         last = [*(_item(line) for line in further), ""] if further else []
@@ -4162,6 +4195,8 @@ class _Analyst:
             said.append(f"No verdict was given: {_one_line(report.verdict_not_given)}.")
         if report.degraded_mode:
             said.append(_degraded_sentence(report, ctx))
+        if unnamed := findings_unnamed_sentence(report):
+            said.append(unnamed)
         if report.limitation_inventory is not None:
             return self._measured_limitations(
                 report.limitation_inventory, said, undiscussed_as, last

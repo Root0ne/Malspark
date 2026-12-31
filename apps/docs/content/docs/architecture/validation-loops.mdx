@@ -655,6 +655,18 @@ Two producers use it:
   also changed sentences and left them out, is rendered as it was: the sentences left out
   (`statement.left_out`) are counted in their sections.
 
+  Where the check did not run, `reporting.unnamed_statements` reads the finished report after
+  the agreement round, without a model: which statements name no entry the run issued, neither
+  themselves nor by the record they stand in, read as the check reads it, nor by the row of the
+  ATT&CK table they stand in. They are kept under
+  `MalwareReport.statements_without_entry`, each with its place, the entries its paragraph
+  cites behind other sentences, and what it is as far as its place and words tell: a finding,
+  advice, or what the report says of itself (the judge's decision, how far the analysis went,
+  the limitations). The bundle lists them, the findings first, and section 11 of the analyst
+  report says how many findings of the report and its bundle there are, how many stand in a paragraph that
+  cites entries, and where. Whether an entry of the run shows one is
+  not looked for, and no sentence changes. A report whose check ran keeps the check's own list.
+
   The grounds of the verdict (`reporting.verdict_grounds`,
   `core.reporting.verdict_grounds`, on by default) are a question to the judge after
   its verdict, never a part of the verdict call. The report node asks it first of all,
@@ -663,7 +675,9 @@ Two producers use it:
   shown of this run, chosen by `reporting.section_selection` where its window does not
   hold it whole. A ground holds where every entry it names is one of the run and at
   least one of their calls answered. It gives `shows`, words the judge copied from one
-  of them (at most 160 characters), or `absent`, the name or up to six names its
+  of them (at most 160 characters; several quoted texts with commas between them are
+  each looked up, all in one entry, but for a denial and for values of different fields,
+  and the report prints each by itself: `shows_each`), or `absent`, the name or up to six names its
   sentence denies, or both. The copied words stand in the answer of an entry, beyond
   what the call itself asked for, or in the platform's summary of it: the line of the
   facts that opens with the entry's id, as the judge's request held it. The ground
@@ -760,6 +774,18 @@ Two producers use it:
   (`agreement.held_kept`): a value cell of values alone, no act among them, whose cited
   entries hold each value and each word, again other than as the platform gave it. The
   question says so of the cells it can hold for; one the ledger's own lines hold is none.
+
+  A sentence of a closing passage or a value cell all of whose denials are of what the
+  analysis did ("not confirmed by emulation", "no lookup was made";
+  `reporting.statement_nature.only_hedges`) needs no row and stands as written, unless a
+  source says otherwise of any part of it, the check included: the question says so, and such
+  a row is read as any other. It is asked about where it
+  also denies something of the file or leaves it open, where it says code was not read or a
+  thing was not seen in a run, where a line of the ledger holds it, and where it says no lookup
+  was made in a run in which one answered. It is asked about too where section 5 says that
+  the thing was confirmed, verified, checked, corroborated or emulated, or a claim that it was
+  emulated, and a value cell where section 5 denies a name the cell gives or finds another for
+  the field.
 
   A section 5 sentence the platform sets a fact to is not reworded: it stands whole, and the
   fact's own words and entries follow it as a sentence of its own ("The record says:

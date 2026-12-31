@@ -326,6 +326,7 @@ from malspark.reporting.models import (
     TechnicalSubsection,
 )
 from malspark.reporting.sentence_ends import FACT_AFTER, close_end, ends_sentence, pieces
+from malspark.reporting.statement_nature import found_in, only_hedges
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import (
     JUDGE_ANSWER_NOT_READ_MARKER,
@@ -660,6 +661,13 @@ class Passage:
     # checks answers is left out, as one the ledger's lines hold is (:func:`_ends_on_answer`).
     whole: str = ""
     emptied: str = ""
+    # The sentences of a closing passage all of whose denials are of what the analysis did
+    # ("not confirmed by emulation", :func:`statement_nature.only_hedges`), which no line of the
+    # ledger holds and nothing says otherwise of (:func:`_check_told`, for a value cell
+    # :func:`_cell_told_otherwise` too): none is asked about, a keep of one needs no quote, and
+    # one no row answers stands as written. A row that finds a source against one is read as
+    # any other.
+    hedges: tuple[str, ...] = ()
     # The sentences of a closing passage that no keep passes for, whatever it names: the
     # ledger itself says otherwise of each (a failed call a later call redid, code an entry
     # lists called not read, a count of failed calls the ledger's does not hold), as the
@@ -1402,6 +1410,7 @@ def passages_of(
         *_verbatim_passages(report, degradations),
     ]
     by_id = {passage.id: passage for passage in every}
+    claimed = [row.claim for row in report.claims_in_force]
     for passage in (*coded, *uncoded):
         if _writable(passage):
             # Every sentence of a closing passage; in the body, those the ledger's lines hold,
@@ -1415,7 +1424,93 @@ def passages_of(
                 )
                 if _ledger_refuses_keep(passage, sentence, by_id)
             )
+        if passage.closing and _writable(passage):
+            # Last, over what every reading before it holds a sentence to.
+            cell = passage.whole == _CELL_WHOLE
+            field_name = passage.id.rpartition(".")[2].replace("_", " ") if cell else ""
+            passage.hedges = tuple(
+                sentence
+                for sentence in _sentences_of(passage.text)
+                if only_hedges(sentence, looked_up=bool(report.reputation))
+                and sentence not in passage.unkept
+                and not _held_by_the_ledger(passage, sentence)
+                and not _check_told(sentence, coded, claimed, field_name)
+                and not (field_name and _cell_told_otherwise(sentence, field_name, coded))
+            )
+            passage.held = tuple(s for s in passage.held if s not in passage.hedges)
     return every
+
+
+def _names_told(text: str) -> set[str]:
+    """The names a value is told by: runs of letters and digits with a digit or two capitals."""
+    return {
+        run
+        for run in re.findall(r"\b[A-Za-z0-9]+\b", text)
+        if any(c.isdigit() for c in run) or sum(c.isupper() for c in run) > 1
+    }
+
+
+# A check of a finding, by the stems it is told with, whoever made it; and one told as made,
+# which "the routine checks the length" and "verifies a tag" are not: the program does that.
+_A_CHECK = re.compile(r"\b(?:confirm|verif|check(?!sum)|corroborat|emulat)\w*", re.IGNORECASE)
+_CHECK_MADE = re.compile(
+    r"\b(?:confirm\w*|verified|verification|checked|corroborat\w*|emulat\w*)\b", re.IGNORECASE
+)
+_EMULATED = re.compile(r"\bemulat\w*", re.IGNORECASE)
+
+
+def _check_told(
+    hedge: str, coded: Sequence[Passage], claims: Sequence[str], field_name: str = ""
+) -> bool:
+    """Whether section 5 says that what ``hedge`` calls unchecked was checked, or a claim that it
+    was emulated: a sentence that finds a check and shares a name with ``hedge``, or, where that
+    has no name, two of its words (its one word, where it has no other); in section 5, one that
+    writes the name of the value cell's field (``field_name``) too."""
+    if not _A_CHECK.search(hedge):
+        return False
+    names = _names_told(hedge)
+    words = set(content_words(_A_CHECK.sub(" ", hedge)))
+    least = min(len(words), 2)
+
+    def _said(text: str, check: re.Pattern[str]) -> bool:
+        return any(
+            check.search(sentence)
+            and check.search(found_in(sentence))
+            and (
+                names & _names_told(sentence)
+                if names
+                else bool(least) and len(words & set(content_words(sentence))) >= least
+            )
+            for sentence in _sentences_of(text)
+        )
+
+    of_field = re.compile(rf"\b{re.escape(field_name)}\b", re.IGNORECASE)
+    return any(
+        _said(passage.text, _CHECK_MADE)
+        or (
+            field_name
+            and any(
+                _CHECK_MADE.search(found_in(sentence)) and of_field.search(sentence)
+                for sentence in _sentences_of(passage.text)
+            )
+        )
+        for passage in coded
+    ) or (_EMULATED.search(hedge) is not None and any(_said(claim, _EMULATED) for claim in claims))
+
+
+def _cell_told_otherwise(cell: str, field_name: str, coded: Sequence[Passage]) -> bool:
+    """Whether section 5 denies a name the value cell ``cell`` gives, or finds other names for
+    the field ("the cipher is ...") and none of the cell's. A claim's names are not read: a claim
+    names the ciphers of many things, and the question shows the model no claim."""
+    names = _names_told(found_in(cell))
+    of_field = re.compile(rf"\b{re.escape(field_name)}\b", re.IGNORECASE)
+    for passage in coded:
+        for sentence in _sentences_of(passage.text):
+            told, found = _names_told(sentence), found_in(sentence)
+            kept = _names_told(found)
+            if names & (told - kept) or (kept and not kept & names and of_field.search(found)):
+                return True
+    return False
 
 
 # What a fact read off an entry's rows shows at most: rows, fields of a row, and
@@ -8296,13 +8391,21 @@ def prompt_text(passages: Sequence[Passage]) -> str:
             if passage.closing and _writable(passage):
                 # Every sentence is held: the passage is shown once, not again. A field
                 # answered whole is told so once, in the TASK, for every such field (T-600).
-                count = len(_sentences_of(passage.text))
-                if not passage.whole:
+                count = len([s for s in _sentences_of(passage.text) if s not in passage.hedges])
+                if count and not passage.whole:
                     lines.append(
                         f"  [{passage.id}] answer every sentence of this passage, one row each "
                         f"({count} {'sentence' if count == 1 else 'sentences'}), as the TASK asks."
                     )
                 held = []
+            if passage.hedges:
+                # Read off the passage by code: section 5 tells none of these checks as made.
+                lines.append(
+                    f"  [{passage.id}] each of these denies only a check the analysis did not "
+                    "make and needs no row, unless a source says otherwise of any part of it, the "
+                    "check included: "
+                    + "; ".join(quoted_value(sentence) for sentence in passage.hedges)
+                )
             if held:
                 # Read off the passage by code: each one is listed, as the model decides.
                 lines.append(
@@ -8419,9 +8522,16 @@ def prompt_text(passages: Sequence[Passage]) -> str:
             f"asks. Return ONLY the JSON object shown there. {_QUOTE_FLOOR_SAID}",
         ]
     )
-    closing = [p.id for p in passages if p.closing and _writable(p)]
+    answered = [
+        p
+        for p in passages
+        if p.closing and _writable(p) and set(_sentences_of(p.text)) - set(p.hedges)
+    ]
+    closing = [p.id for p in answered]
+    but = " but those said to need no row" if any(p.hedges for p in answered) else ""
     if closing:
-        lines.append(_CLOSING_TASK.format(ids=", ".join(f"[{pid}]" for pid in closing)))
+        ids = ", ".join(f"[{pid}]" for pid in closing)
+        lines.append(_CLOSING_TASK.format(ids=ids, but=but))
     if any(p.kind == JUDGE for p in passages):
         lines.append(_JUDGE_TASK)
         if any(
@@ -8436,12 +8546,12 @@ def prompt_text(passages: Sequence[Passage]) -> str:
         lines.append(_VERBATIM_TASK)
     if any(p.source_only for p in passages):
         lines.append(_SOURCE_TASK)
-    whole = [p for p in passages if p.whole and _writable(p)]
+    whole = [p for p in answered if p.whole]
     if whole:
         # Said once for every field answered whole, not per passage (T-600).
         lines.append(
             f"Of these, {', '.join(f'[{p.id}]' for p in whole)} are value cells and capability "
-            f"bullets: for each sentence of them, {_LEFT_OUT_END}; "
+            f"bullets: for each sentence of them{but}, {_LEFT_OUT_END}; "
             + "; ".join(dict.fromkeys(p.emptied for p in whole))
             + "."
         )
@@ -8515,7 +8625,7 @@ def _names_no_row(text: str) -> bool:
 # is answered (T-568): a closing section sums up the body, and a closing denial of
 # what the body states from the code says otherwise even where it means "not seen".
 _CLOSING_TASK = (
-    "Besides, answer EVERY sentence of {ids}, one row each, against section 5, the facts "
+    "Besides, answer EVERY sentence of {ids}{but}, one row each, against section 5, the facts "
     "and the closed debate lines. A sentence calling something not established, not "
     "recovered, not known, not read, read only in part, failed or not passed says otherwise "
     "where section 5 states it from the code, or a fact shows the code listed or the call "
@@ -9099,7 +9209,8 @@ def _held_to_the_record(
     each that loses a value a cited entry holds (:func:`_loses_a_held_value`). A
     keep of a sentence such a rewrite was refused for, or of one the question beside an
     entry's rows offered a keep of, is the end the round itself named: it is asked for no
-    source and no quote."""
+    source and no quote. Nor is a keep of a sentence nothing was asked of
+    (``Passage.hedges``), or a rewrite in its own words."""
     found: dict[int, list[Violation]] = {}
     refuted.room = _RETRY_ROWS_CHARS
     for at, (index, row, passage, _own, _rewritten, span, _told) in enumerate(checked):
@@ -9118,9 +9229,11 @@ def _held_to_the_record(
             row.decision == "keep"
             and of is not None
             and span is not None
-            and (of.id, span[0]) in refuted.places | refuted.offered
+            and ((of.id, span[0]) in refuted.places | refuted.offered or span[2] in of.hedges)
         ):
-            own = [v for v in own if v.code not in (KEEP_UNQUOTED_CODE, UNKNOWN_SOURCE_CODE)]
+            own = [v for v in own if v.code not in _QUOTE_CODES]
+        elif of is not None and span is not None and span[2] in of.hedges:
+            own = [v for v in own if v.code != KEEP_UNQUOTED_CODE]
         out.append((index, row, of, [*own, *found.get(at, [])], rewritten, span, told))
     return out
 
@@ -9566,6 +9679,7 @@ def apply_rows(
         # A field answered whole leaves out each sentence no answer reached, but not where
         # the question got no answer at all: a failed call blanks no table and no summary.
         whole = _sentences_of(passage.text) if passage.whole and rows else []
+        whole = [sentence for sentence in whole if sentence not in passage.hedges]
         for sentence in dict.fromkeys([*ledger_held, *whole]):
             span = _sentences(passage).span(sentence)
             held = _ends_on_answer(passage, sentence)

@@ -183,7 +183,9 @@ STORED_EXPORTS = {
 # what its check found ("unresolved: its claim reads as saying the behaviour is absent"), where it
 # named the check, and the note under a table with a cut value no longer to say that no code is
 # cut: those cells and those notes are the only change; the STIX did not change.
-HAIKU4_RENDERS = ("c609be982a9d1230", "42fbf2f355e4e910", "254b4a9a786b7d4f")
+# Re-pinned when the mark on an execution step came to say "the step cites" for "whole step":
+# those thirteen lines are the only change; the STIX did not change.
+HAIKU4_RENDERS = ("5c0523306d51cf6f", "46717d070eef3fde", "254b4a9a786b7d4f")
 
 _UUID = re.compile(r"--[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _STAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})")

@@ -808,11 +808,12 @@ class TestTheRecordCarriesWhatTheAnalystReportSays:
     shows the report's own words (``printed`` and ``standing``), not a copy of them."""
 
     def test_every_drafted_rule_carries_its_standing(self) -> None:
-        rules = build_detection_rules(_report(), None)
+        report = _report()
+        rules = build_detection_rules(report, None)
 
         assert rules
         for rule in rules:
-            assert (rule.printed, rule.standing) == drafts.rule_standing(rule)
+            assert (rule.printed, rule.standing) == drafts.rule_standing(rule, report)
             assert _rule_line(_analyst(_report(rule)), rule.kind.upper()).endswith(
                 str(rule.standing)
             )
@@ -840,7 +841,7 @@ def test_a_stored_run_s_rule_records_carry_what_the_analyst_report_prints(run: s
     stored = json.loads((directory / "report.json").read_text())
     report = MalwareReport.model_validate(stored)
     for rule in report.detection_signatures:
-        rule.printed, rule.standing = drafts.rule_standing(rule)
+        rule.printed, rule.standing = drafts.rule_standing(rule, report)
     report = MalwareReport.model_validate(report.model_dump(mode="json"))
     analyst = _analyst(report)
 

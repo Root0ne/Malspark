@@ -882,7 +882,8 @@ class TestAReportStoredBeforeTheseFields:
         assert served["detection_signatures"] == [
             {
                 **printed_rule,
-                "printed": True,
+                "passed_check": True,
+                "printed": False,
                 "standing": (
                     "Precision: it selects on values this run publishes or a sandbox recorded; "
                     "not run against any other log (no retro-hunt), so how often it fires "
@@ -891,6 +892,7 @@ class TestAReportStoredBeforeTheseFields:
             },
             {
                 **broken_rule,
+                "passed_check": False,
                 "printed": False,
                 "standing": (
                     "Not printed in the analyst report: it does not compile; "
@@ -899,7 +901,7 @@ class TestAReportStoredBeforeTheseFields:
             },
             already,
         ]
-        # The default download prints exactly the rules the console now marks printed.
+        # The default download serves exactly the rules that passed the check.
         assert signature_download(served["detection_signatures"], "sigma") == (
             "# Drops a file\ntitle: drops\n---\n# Stated\ntitle: drops\n"
         )
