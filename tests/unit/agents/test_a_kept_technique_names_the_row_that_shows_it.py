@@ -35,6 +35,7 @@ from malspark.reporting.judge_decision import judge_decision
 from malspark.reporting.models import FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.renderers.markdown import MarkdownRenderer
 from malspark.reporting.section_agreement import judge_passages, prompt_text
+from malspark.reporting.technique_limits import limits_of
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import (
     JUDGE_NOT_ANSWERED_MARKER,
@@ -50,6 +51,7 @@ HIDES = "T1027"  # Obfuscated Files or Information: claimed on a rule match alon
 DELETES = "T1070.004"  # File Deletion: claimed on code
 CHECKED = "T1041"  # Exfiltration Over C2 Channel: passed to a lookup, on no claim
 ROW = "DeleteFileW(lpPath);"
+RUN = {"processes": [{"pid": 12, "name": "a.exe", "command_line": "a.exe --send C:\\x"}]}
 SENDS = "The beacon sends the host data it collected out over its command and control channel"
 
 
@@ -72,13 +74,20 @@ def _ledger() -> list[LedgerEntry]:
         _code("ev_0002", 0x401000, ROW),
         _code("ev_0003", 0x401000, "send(s, host_data, 64, 0);"),
         _code("ev_0004", 0x402000, "FUN_00401000(lpPath);"),
-        _code("ev_0005", 0x401000, "Other(lpPath);", agent="static"),
+        _code("ev_0005", 0x401000, "Other(lpPath);\nXOR AL, BL", agent="static"),
         LedgerEntry(
             id="ev_0006",
             agent="reverser",
             tool="any_validator",
             args={"ids": [CHECKED]},
             output='{"invalid": []}',
+        ),
+        LedgerEntry(
+            id="ev_0007",
+            agent="dynamic",
+            tool="sandbox_processes",
+            output=json.dumps(RUN),
+            structured=RUN,
         ),
     ]
 
@@ -203,13 +212,41 @@ class TestAKeep:
         assert (kept.evidence_id, kept.row) == ("ev_0001", "hide data")
         assert kept.declined_by_check == NO_ROW_CODE
 
-    def test_a_row_not_found_in_code_is_published_with_the_entry_and_never_its_text(self) -> None:
+    def test_a_row_not_found_in_code_is_published_and_told_as_the_judge_s_copy(self) -> None:
         review, _ = _asked([_row(DELETES, "ev_0002", "EraseEverything(lpPath);")])
         cells, published, report = _report(review)
 
         assert DELETES in published
         assert "ev_0002, which was not found there as quoted" in cells[DELETES].note
-        assert "EraseEverything" not in MarkdownRenderer().render(report)
+        said = "the row as the judge copied it: `EraseEverything(lpPath);`"
+        assert said in MarkdownRenderer().render(report)
+        assert "EraseEverything" not in cells[DELETES].note
+
+    def test_a_long_copy_is_cut_in_print_and_kept_whole(self) -> None:
+        copied = f"{ROW} (the path is {'x' * 5_000})"
+        cells, _published, report = _report(_asked([_row(DELETES, "ev_0002", copied)])[0])
+
+        assert cells[DELETES].judge_row == copied
+        printed = MarkdownRenderer().render(report)
+        assert f"copied it: `{ROW} (the path is xxx" in printed and "x" * 201 not in printed
+
+    def test_the_words_around_a_line_of_code_are_the_judge_s(self) -> None:
+        review, _ = _asked([_row(DELETES, "ev_0002", f"{ROW}  (the path is set just before)")])
+        cells, _published, _report_ = _report(review)
+
+        assert cells[DELETES].note.endswith("the judge names a row of ev_0002")
+        assert cells[DELETES].judge_row == f"{ROW}  (the path is set just before)"
+
+    def test_a_row_of_another_entry_shown_for_it_is_cited_there(self) -> None:
+        review, _ = _asked([_row(DELETES, "ev_0002", "send(s, host_data, 64, 0);")])
+        cells, published, _report_ = _report(review)
+
+        (kept,) = review.decisions
+        assert (kept.evidence_id, kept.declined_by_check) == ("ev_0003", "")
+        note = "the judge names a row of ev_0003, which it gave as a row of ev_0002"
+        assert note in cells[DELETES].note
+        assert limits_of(cells[DELETES].note) == []
+        assert "ev_0003" in published[DELETES].evidence_ids
 
 
 class TestAMap:
@@ -218,6 +255,42 @@ class TestAMap:
         review, _ = _asked([{**said, "evidence_ids": ["ev_0003"], "reason": SENDS}])
 
         assert "ev_0003" in _report(review)[1][CHECKED].evidence_ids
+
+    def test_a_row_of_another_entry_on_the_routine_takes_the_named_one_s_place(self) -> None:
+        said = _row(CHECKED, "ev_0002", "send(s, host_data, 64, 0);", "map")
+        review, _ = _asked([{**said, "evidence_ids": ["ev_0002"], "reason": SENDS}])
+
+        (mapped,) = review.checked_decisions
+        assert (mapped.decision, mapped.evidence_id) == ("map", "ev_0003")
+        assert _report(review)[1][CHECKED].evidence_ids == ["ev_0003"]
+
+    def test_on_a_row_found_nowhere_is_not_and_keeps_the_row(self) -> None:
+        said = _row(CHECKED, "ev_0003", "SendEverything(host);", "map")
+        review, _ = _asked([{**said, "evidence_ids": ["ev_0003"], "reason": SENDS}])
+        cells, published, report = _report(review)
+
+        assert CHECKED not in published
+        assert cells[CHECKED].not_published == (
+            "the judge mapped it and named no row that shows the act "
+            "(the row it quoted is not in ev_0003)"
+        )
+        assert "copied it: `SendEverything(host);`" in MarkdownRenderer().render(report)
+
+    def test_on_a_line_that_stands_and_says_nothing_it_stands_with_the_remark(self) -> None:
+        said = _row(CHECKED, "ev_0005", "XOR AL, BL (the loop over what is sent)", "map")
+        review, _ = _asked([{**said, "evidence_ids": ["ev_0005"], "reason": SENDS}])
+        cells, published, _report_ = _report(review)
+
+        assert CHECKED in published
+        assert "ev_0005, which was not found there as quoted" in cells[CHECKED].note
+
+    def test_on_a_record_told_otherwise_it_stands_with_the_remark(self) -> None:
+        said = _row(CHECKED, "ev_0007", "a.exe and b.exe both send the file out", "map")
+        review, _ = _asked([{**said, "evidence_ids": ["ev_0007"], "reason": SENDS}])
+        cells, published, _report_ = _report(review)
+
+        assert CHECKED in published
+        assert "ev_0007, which was not found there as quoted" in cells[CHECKED].note
 
     def test_on_a_rule_match_is_not_and_says_why(self) -> None:
         said = _row(CHECKED, "ev_0001", "hide data", "map")
@@ -357,6 +430,7 @@ class TestTheReadersOfTheMatrix:
             for tid, cell in cells.items():
                 assert again[tid].not_published == cell.not_published, tid
                 assert again[tid].note == cell.note, tid
+                assert again[tid].judge_row == cell.judge_row, tid
 
 
 class TestAReviewWrittenWithoutRows:

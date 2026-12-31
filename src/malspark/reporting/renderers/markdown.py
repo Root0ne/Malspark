@@ -8505,6 +8505,9 @@ def _attack_row(
             note = ctx.quoted(judge_reasons_shown(cell.note)[0])
             status += f"; {_quote_written(note, pipes=False)}"
             cuts = reasons_cut(cell.note)
+    if cell.judge_row:
+        copied = _truncate(ctx.plain(cell.judge_row), JUDGE_REASON_WIDTH)
+        status += f"; the row as the judge copied it: {_code_span(copied)}"
     # The platform's unresolved findings about this technique, beside its
     # row: the ATT&CK checks, and the judge crediting a source that never
     # named it. Matched on what the finding is about (``subject``), because

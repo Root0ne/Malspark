@@ -1330,6 +1330,10 @@ class CapabilityCell(BaseModel):
     # (``validation.shown_not_counted``): no word on whether the act was observed.
     unplaced_sources: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shown_in: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
+    # The row the judge kept or mapped the technique on, as the judge copied it: never the
+    # entry's own text. The entry is in ``note``, or in ``not_published`` where the row does
+    # not stand. Left out of the stored row when empty.
+    judge_row: str = Field(default="", exclude_if=lambda value: not value)
 
 
 class TTPMapping(BaseModel):

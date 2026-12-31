@@ -71,19 +71,21 @@
   },
   {
    "function": "malspark.reporting.renderers.markdown:_attack_row",
-   "condition": "one technique's row of the ATT&CK table: each deterministic source with the label `_rule_labels` gives it ('rule match', or the runtime-only label), each analyst and layer, the confidence, the status and the evidence",
+   "condition": "one technique's row of the ATT&CK table: each deterministic source with the label `_rule_labels` gives it ('rule match', or the runtime-only label), each analyst and layer, the confidence, the status, the row the judge named as it copied it, and the evidence",
    "basis": [
     "the capability cell",
+    "the judge's own copy of the row it kept or mapped the technique on (CapabilityCell.judge_row), cut to the cell and told as its copy, never as the entry's text",
     "the corroboration row's asserted_by and claimed_by",
     "the rule hits folded into the row",
     "the published mapping's detonation marks and the signatures each lists (detonation_marks.technique_words)",
     "the one name per tactic the report's rows or its record carry (capability_matrix.tactic_names)"
    ],
    "test": [
+    "tests/unit/agents/test_a_kept_technique_names_the_row_that_shows_it.py::TestAKeep::test_a_row_not_found_in_code_is_published_and_told_as_the_judge_s_copy",
     "tests/unit/reporting/test_the_attack_note_names_the_rule_sources_its_table_marks.py::test_no_absence_of_a_source_the_table_shows",
     "tests/unit/reporting/test_a_technique_s_note_names_the_signatures_that_tag_it.py::TestEverySurfaceWritesIt::test_the_markdown_and_analyst_reports"
    ],
-   "text_digest": "876c6dead032ac5303a41f37765e49d944bb50fa69413b5a6350f086c12da90d"
+   "text_digest": "8ba848a706b122906fb6230cf5847fa707085b6e7bf9088b6aad31d8704c6ede"
   },
   {
    "function": "malspark.reporting.renderers.markdown:_rule_labels",

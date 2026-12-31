@@ -7291,13 +7291,14 @@ class JudgeAgent(BudgetMeter):
         # analyst's claim of its technique is, its row too; one that fails a
         # check is recorded so and never published.
         return settle_mapped_techniques(
-            settle_kept_techniques(review, ledger, known_texts),
+            settle_kept_techniques(review, ledger, known_texts, questions),
             dumped,
             isr_reports,
             routed,
             ledger=ledger,
             attck=attck,
             texts=known_texts,
+            questions=questions,
         )
 
     def grounds_question(

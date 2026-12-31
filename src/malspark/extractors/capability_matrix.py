@@ -59,6 +59,7 @@ from malspark.extractors.act_rows import (
     ActRows,
     OfferedEntry,
     ReadCode,
+    RowCheck,
     refusal_finding,
 )
 from malspark.pipeline.evidence_summary import asserting_entries
@@ -73,6 +74,8 @@ from malspark.schemas.isr_models import (
     JUDGE_ONLY_TECHNIQUE_MARKER,
     JUDGE_UNCONFIRMED_TECHNIQUE_MARKER,
     NO_ANSWER_AND_NO_ROW_REASON,
+    ROW_GIVEN_AS,
+    ROW_NOT_FOUND,
     UNREAD_ANSWER_AND_NO_ROW_REASON,
     beside_note,
     carried_marker,
@@ -551,6 +554,10 @@ def build_capability_matrix(
                 support=support,
                 unplaced_sources=list(row.get("unplaced_sources") or []),
                 shown_in=list(row.get("shown_in") or []),
+                judge_row=decided.row.strip()
+                if decided is not None
+                and (decided.decision in ("keep", "map") or decided.declined_by_check)
+                else "",
             )
         )
         if not_published:
@@ -2198,32 +2205,86 @@ def _lookups(ledger: Sequence[Any] | None, ids: Collection[str]) -> dict[str, se
     return out
 
 
-def _settled_row(decision: Any, rows: ActRows) -> dict[str, str]:
-    """What the row check adds to one keep or map: nothing, a finding, or a refusal."""
-    checked = rows.check(decision.evidence_id, decision.row)
-    if checked.refused:
-        found = refusal_finding(checked)
-        return {"declined_by_check": found.code, "check_finding": found.message}
-    return {"check_finding": checked.note} if checked.note else {}
+class _NamedRows:
+    """The row check of one review: the run's rows, and what each question showed the judge."""
+
+    def __init__(
+        self,
+        ledger: Sequence[Any] | None,
+        texts: Mapping[str, str] | None,
+        questions: Sequence[TechniqueQuestion],
+    ):
+        self._rows = ActRows(ledger, texts)
+        self._read = ReadCode(ledger)
+        self._shown: dict[str, list[str]] = {
+            q.technique_id.upper(): [
+                *(i for _agent, _text, ids in q.mentions for i in ids),
+                *(offered.entry_id for offered in q.offered),
+                *(i for ids in q.claim_entries.values() for i in ids),
+            ]
+            for q in questions
+        }
+
+    def settled(self, decision: Any) -> dict[str, Any]:
+        """What the check adds to one keep or map: nothing, a finding, another entry, or a refusal.
+
+        A row not found in the entry named is looked for in the others the judge was shown for
+        the technique, and the one it stands in is cited in that entry's place. A map on a row
+        of code that is found nowhere is refused: no analyst's claim stands behind it. It stands
+        with the remark where the entry holds its lines and none of them says which one is meant,
+        and beside a record of the run, since a record told in words may be there.
+        """
+        given = decision.evidence_id.strip().lower()
+        checked = self._rows.check(given, decision.row)
+        if not checked.found and self._rows.can_show(given) and decision.row.strip():
+            others = [
+                *getattr(decision, "evidence_ids", ()),
+                *self._shown.get(decision.technique_id.upper(), ()),
+            ]
+            if other := self._rows.elsewhere(given, decision.row, others, self._read):
+                moved: dict[str, Any] = {
+                    "evidence_id": other,
+                    "check_finding": f"{ROW_GIVEN_AS}{given}",
+                }
+                if decision.decision == "map":
+                    cited = [
+                        other if str(i).strip().lower() == given else i
+                        for i in decision.evidence_ids
+                    ]
+                    moved["evidence_ids"] = list(dict.fromkeys([*cited, other]))
+                return moved
+        missing = (
+            checked.note == ROW_NOT_FOUND
+            and self._rows.is_code(given)
+            and not self._rows.holds_every_line(given, decision.row)
+        )
+        if decision.decision == "map" and missing:
+            checked = RowCheck(f"the row it quoted is not in {given}", False)
+        if checked.refused:
+            found = refusal_finding(checked)
+            return {"declined_by_check": found.code, "check_finding": found.message}
+        return {"check_finding": checked.note} if checked.note else {}
 
 
 def settle_kept_techniques(
     review: TechniqueReview,
     ledger: Sequence[Any] | None,
     texts: Mapping[str, str] | None = None,
+    questions: Sequence[TechniqueQuestion] = (),
 ) -> TechniqueReview:
     """``review`` with each keep whose row does not stand marked by the check (``act_rows``).
 
-    The judge's decision, entry, row and reason stay as written. Only for a
-    question that asked for the row (``TechniqueReview.rows_asked``).
+    The judge's decision, row and reason stay as written, and its entry too unless the row
+    stands in another one of its ``questions``. Only for a question that asked for the row
+    (``TechniqueReview.rows_asked``).
     """
     if not review.rows_asked:
         return review
-    rows = ActRows(ledger, texts)
+    rows = _NamedRows(ledger, texts, questions)
     return review.model_copy(
         update={
             "decisions": [
-                d.model_copy(update=_settled_row(d, rows)) if d.decision == "keep" else d
+                d.model_copy(update=rows.settled(d)) if d.decision == "keep" else d
                 for d in review.decisions
             ]
         }
@@ -2261,6 +2322,7 @@ def settle_mapped_techniques(
     ledger: Sequence[Any] | None = None,
     attck: Any = None,
     texts: Mapping[str, str] | None = None,
+    questions: Sequence[TechniqueQuestion] = (),
 ) -> TechniqueReview:
     """``review`` with each ``map`` that fails a check recorded as declined by that check.
 
@@ -2271,7 +2333,8 @@ def settle_mapped_techniques(
     check). Where the question asked for the row that shows the technique
     (``TechniqueReview.rows_asked``), the row the map names is checked too
     (``extractors.act_rows``; ``texts`` are the answers as the judge was shown
-    them). Then, by the family rule, a mapped parent technique one of whose
+    them), and a line of code found in no entry of its ``questions`` declines the map.
+    Then, by the family rule, a mapped parent technique one of whose
     sub-techniques the report publishes is declined
     (``validation.parent_beside_sub_technique_violation``): the published set
     is the matrix's own, built from the bundle with the review so far. The
@@ -2302,7 +2365,7 @@ def settle_mapped_techniques(
             if decision.decision == "map":
                 _declined(index, CHECK_NOT_RUN, NO_CATALOGUE_FINDING)
         return _settled()
-    rows: ActRows | None = None
+    rows: _NamedRows | None = None
     ledger_ids = [str(getattr(e, "id", "") or "") for e in ledger or ()]
     lookups = _lookups(ledger, [d.technique_id for d in decisions if d.decision == "map"])
     technique_rows = TechniqueRows(ledger or ())
@@ -2333,8 +2396,8 @@ def settle_mapped_techniques(
             continue
         if not review.rows_asked:
             continue
-        rows = rows or ActRows(ledger, texts)
-        checked = _settled_row(decision, rows)
+        rows = rows or _NamedRows(ledger, texts, questions)
+        checked = rows.settled(decision)
         if checked.get("declined_by_check"):
             _declined(index, checked["declined_by_check"], checked["check_finding"])
         elif checked:
