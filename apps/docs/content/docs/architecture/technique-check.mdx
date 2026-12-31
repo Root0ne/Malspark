@@ -939,7 +939,10 @@ questions and disputes also where the last claim goes, and the merge says that n
 claim was read. A revision that only withdraws is whole as it is: the validation
 turn asks it nothing (`base_agent._only_withdraws`), unless it begins a claim
 under words that are no heading: a claim's field line after a line that is
-neither a field nor a `WITHDRAW` line begins one, whichever field is missing. A withdrawal of a claim the
+neither a field nor a `WITHDRAW` line begins one, whichever field is missing. So does a
+field that cites an entry or states a number or an id right after a `WITHDRAW` line, and a
+finding that line labels as the corrected one ("wrong host. Corrected finding: …"); any
+other reason is a reason ("superseded. Now stated in claim 4."). A withdrawal of a claim the
 same answer writes again is stated as set aside (`RevisionMerge.set_aside`), and
 one of a number the answer in force does not hold is stated as taking nothing out
 (`RevisionMerge.not_in_force`). A revision that

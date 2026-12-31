@@ -471,7 +471,9 @@ class Record:
             return True
         if not not_held(f'"{name}"', [answer]):
             return True
-        return not self._grounds._asked_for(entry, name) and value_held(self.entries, entry, name)
+        return not self._grounds._asked_for(entry, name) and value_held(
+            self.entries, entry, name, denied=True
+        )
 
     def _part_held(self, entry: str, name: str) -> str:
         """The one of several names in the text ``name`` an entry holds whole, ``""`` for none."""
@@ -492,7 +494,7 @@ class Record:
             value
             for value in values
             if (echoed and self._grounds._asked_for(entry, value))
-            or (value in left and not value_held(self.entries, entry, value))
+            or (value in left and not value_held(self.entries, entry, value, denied=True))
         }
 
 

@@ -8,8 +8,9 @@ report read a period after "e.g." as no sentence's end, so the two disagreed.
 
 One module now holds the rule (``reporting.sentence_ends``), and both read it: a period
 ends no sentence where it closes a run of two or more single letters each followed by a
-period, or sits inside a number. Nothing else joins: where the rule cannot tell, the cut is
-the one it always was, so a sentence opening on a lower-case word or a number after a short
+period, sits inside a number, or is the last of a "..." inside a quoted text or a code
+span. Nothing else joins: where the rule cannot tell, the cut is the
+one it always was, so a sentence opening on a lower-case word or a number after a short
 word still follows a sentence's end. And a keep or a drop whose copied text is the whole
 field is found, however many sentences the field holds. Every value here is made up.
 """
@@ -135,6 +136,57 @@ def test_what_the_rule_cannot_tell_is_cut_as_before(text: str, units: list[str])
 def test_a_period_before_a_capital_after_a_full_word_still_ends_a_sentence(
     text: str, units: list[str]
 ) -> None:
+    assert _units(text) == units
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "The names 'alpha ... omega' stand in it.",
+        "It holds the list `Alpha beta... Omega` in one row.",
+        'It prints "Wait... Done" once.',
+        "It holds \u201calpha... omega\u201d twice.",
+    ],
+)
+def test_three_periods_inside_a_quoted_text_end_no_sentence(text: str) -> None:
+    assert _units(text) == [text]
+
+
+@pytest.mark.parametrize(
+    ("text", "units"),
+    [
+        ("It waits... Then it exits.", ["It waits...", "Then it exits."]),
+        ("It waits...\nthen a line.", ["It waits...", "then a line."]),
+        ('It prints "Wait..." Then it exits.', ['It prints "Wait..."', "Then it exits."]),
+        # What may stand alone is a sentence of its own, also in small letters.
+        ("It waits... it does not exit.", ["It waits...", "it does not exit."]),
+        ("It waits... explorer.exe is not run.", ["It waits...", "explorer.exe is not run."]),
+        ('It prints "a..." it then exits.', ['It prints "a..."', "it then exits."]),
+        ("It waits ... /etc/passwd is not read.", ["It waits ...", "/etc/passwd is not read."]),
+        ("It waits ... /F is not passed.", ["It waits ...", "/F is not passed."]),
+        ("It takes /a ... /z as options.", ["It takes /a ...", "/z as options."]),
+        # A citation closes its statement.
+        ("It reads keys [ev_0001]... it exits.", ["It reads keys [ev_0001]...", "it exits."]),
+        ("It reads keys [ev_0001] ... /F ends it.", ["It reads keys [ev_0001] ...", "/F ends it."]),
+        ("It reads keys (ev_0001) ... /F.", ["It reads keys (ev_0001) ...", "/F."]),
+        # A mark of inches opens no quotation.
+        ('A 5" disk waits... Then a 3" disk.', ['A 5" disk waits...', 'Then a 3" disk.']),
+        # What closed before the "...", or cannot be told from an apostrophe, holds nothing.
+        (
+            'It writes "Key " and waits... It does not run "x".',
+            ['It writes "Key " and waits...', 'It does not run "x".'],
+        ),
+        (
+            "The '90s file waits... It does not stop the users' files.",
+            ["The '90s file waits...", "It does not stop the users' files."],
+        ),
+        (
+            'It prints "a and waits... It is not "b".',
+            ['It prints "a and waits...', 'It is not "b".'],
+        ),
+    ],
+)
+def test_three_periods_at_a_sentence_s_end_still_end_it(text: str, units: list[str]) -> None:
     assert _units(text) == units
 
 

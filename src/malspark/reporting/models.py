@@ -1287,7 +1287,8 @@ class CapabilityCell(BaseModel):
     # string at one place are one root. A fact beside the layers; nothing
     # decides on it. Empty on rows built without the ledger.
     evidence_roots: list[str] = Field(default_factory=list)
-    # One ``<entry id>: no: <reason>`` per cited entry that gave no root.
+    # One ``<entry id>: no: <reason>`` per cited entry that gave no root, the ones
+    # cited for an absence among them.
     roots_not_read: list[str] = Field(default_factory=list)
     # The ledger entries and sandbox items behind the technique: each cited
     # source that gives a statement naming it a root, and each asserting

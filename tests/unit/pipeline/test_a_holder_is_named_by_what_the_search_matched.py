@@ -92,14 +92,13 @@ class TestEachValueIsWordedForItself:
 
 class TestTheRunIsReadDecoded:
     def test_a_letter_written_as_an_escape_beside_the_value_is_no_whole_holding(self) -> None:
-        texts = _texts(json.dumps({"s": f"{HOST}\u00e9"}))
+        # As with any other letter there: the entry is no holder, and nothing is offered.
+        for text in (f"{HOST}\u00e9", f"{HOST}xyz"):
+            texts = _texts(json.dumps({"s": text}))
 
-        found = _asked(f"It calls `{HOST}` [ev_0001].", texts)
-
-        assert "found whole in ev_0002" not in found.message
-        assert f"it stands in ev_0002 (t) only inside a longer run of text, {RUN_NOT_SHOWN}." in (
-            found.message
-        )
+            assert not texts.holds("ev_0002", HOST)
+            payload = {"body": f"It calls `{HOST}` [ev_0001]."}
+            assert wrong_entry_citations(payload, texts, prose=("body",)) == []
 
     def test_an_underscore_written_as_an_escape_beside_the_value_is_no_whole_holding(
         self,

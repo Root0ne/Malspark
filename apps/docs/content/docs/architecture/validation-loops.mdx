@@ -278,13 +278,25 @@ Two producers use it:
   while the rest of its text holds the value's spellings only at places a
   letter, digit or `_` of the run around them touches, read decoded, is not
   offered: it holds the value no more than the cited entry
-  may. One whose rest holds no spelling of the value (a search that found
-  nothing, the right citation of a sentence saying the value is absent) is
-  offered as before. "Held"
+  may. Nor is a search that found nothing, which writes the value only as its
+  question. "Held"
   means held as a whole value in one of its spellings, never as a slice of a
   longer run; a value that is only a number raises no question (an answer may
   write it another way, and every reputation report holds short numbers), and
   a cited entry whose text is known to be partial is never said to lack one.
+  An answer that names a value only because its call asked for it is no record of
+  it, a search that found nothing among them: it does not hold the value a table's row
+  states, and the question says that the entry
+  names it only in its answer to such a call, in a place the check does not read as
+  a record; a lookup that says something of its argument holds it
+  (`answer_holds`). Nor does a call that failed hold it. A sentence that names the value
+  and cites either is not asked: it may say that nothing was found, or that the call
+  failed, and no list of words tells that from a find.
+  A check that would say the opposite, that an entry does not hold a value, has nothing to
+  go by in such a line: "No matches for 'X'" under one file's or one section's name says
+  nothing of the next, and "X (no references)" denies something else. A sentence that calls
+  the value absent, a rewrite that calls it not shown and a ground of the verdict that
+  denies it have the entry against them as before, unless its call failed.
   A cited entry also holds a value its text writes as bytes
   (`utils/written_bytes.py`): a token of hex pairs, spaced or not and in
   either case, a JSON array of numbers 0–255, or a run of `\xNN` escapes at a

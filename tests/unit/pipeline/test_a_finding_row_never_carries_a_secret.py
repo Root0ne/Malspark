@@ -572,6 +572,9 @@ MESSAGE_BUILDERS: frozenset[str] = frozenset(
         "_denied_beside_its_row",
         # What a cited entry's bytes hold by chance (ids and values through the helper).
         "_held_by_chance",
+        # The cited entries that name a value only in an answer to a call that asked for it, or
+        # in a failure (ids through the helper).
+        "_named_there_only",
         # What a stated-value question says of one row, of the values it searched
         # for, and a cited-id question of one id: values, runs and ids through the helper.
         "_unheld_row",

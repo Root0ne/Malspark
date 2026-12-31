@@ -447,35 +447,47 @@ def count_claims_begun_unread(text: str) -> int:
 
 
 def _fields_under_words(lines: list[str]) -> bool:
-    """Whether a claim's field line follows a line that is neither a field nor a ``WITHDRAW`` line.
+    """Whether a claim's field line follows a line that is no field.
 
-    Blank lines and ``---`` lines between the two are passed over. Each line
-    is read once.
+    Under a ``WITHDRAW`` line only a field that states something of a claim counts
+    (``_FIELD_STATED_RE``): "Confidence: unchanged" does not. Blank lines and ``---``
+    lines between the two are passed over. Each line is read once.
     """
-    worded = False
+    worded = withdrawn = False
     for line in lines:
         if not line.strip() or _SEPARATOR_RE.match(line):
             continue
         if _FIELD_LINE_RE.match(line):
-            if worded:
+            if worded or (withdrawn and _FIELD_STATED_RE.match(line)):
                 return True
         else:
-            worded = WITHDRAW_LINE_RE.match(line) is None
+            withdrawn = WITHDRAW_LINE_RE.match(line) is not None
+            worded = not withdrawn
     return False
+
+
+def _corrected_in_a_reason(lines: list[str]) -> bool:
+    """Whether a ``WITHDRAW`` line writes a corrected finding after its reason (``_CORRECTED_RE``).
+
+    Only one the line labels so: a reason that says what the entry shows is a reason.
+    """
+    return any(_CORRECTED_RE.search(line) for line in lines if WITHDRAW_LINE_RE.match(line))
 
 
 def begins_a_claim(text: str) -> bool:
     """Whether ``text`` begins a claim before its DISPUTES section, whatever stands over it.
 
     A heading, read or not (:func:`count_claims_begun`), one whole field
-    group under any words, also where no heading comes before it, or a single
-    field line under words that withdraw nothing (:func:`_fields_under_words`).
+    group under any words, also where no heading comes before it, a single field
+    line under words (:func:`_fields_under_words`), or a corrected finding on a
+    ``WITHDRAW`` line (:func:`_corrected_in_a_reason`).
     """
     lines = before_disputes(text).splitlines()
     return (
         count_claims_begun(text) > 0
         or _field_groups_unread(lines, headed=True) > 0
         or _fields_under_words(lines)
+        or _corrected_in_a_reason(lines)
     )
 
 
@@ -521,6 +533,17 @@ _FIELD_LABEL_RE = re.compile(
 # A claim's field line as a model writes it: its label (``_FIELD_LABEL_RE``)
 # and its colon, emphasis marks between them aside.
 _FIELD_LINE_RE = re.compile(_FIELD_LABEL_RE.pattern + r"[ \t*_]*+:", re.IGNORECASE)
+# One that cites an entry or states a number or a technique id.
+_FIELD_STATED_RE = re.compile(_FIELD_LINE_RE.pattern + r"[^\n\d]*+\d", re.IGNORECASE)
+# The label a ``WITHDRAW`` line gives the finding it writes in the place of the claim
+# ("Corrected finding: ..."), and words that neither name a claim written elsewhere nor
+# say there is none. A word alone ("superseded.", "replaced: ...") may open a reason.
+_CORRECTED_RE = re.compile(
+    r"[:.;\-\u2013\u2014)][ \t*_]*+(?:corrected|restated|revised)"
+    r"[ \t]++(?:claim|finding|statement|wording)[ \t*_]*+[:\-\u2013\u2014][ \t*_]*+"
+    r"(?!(?:(?:see|by|in|as|with)[ \t]++)?+claims?\b|none\b)[`\"'(\[\u2018\u201c]?+\w",
+    re.IGNORECASE,
+)
 
 
 def writes_claim_fields(text: str) -> bool:

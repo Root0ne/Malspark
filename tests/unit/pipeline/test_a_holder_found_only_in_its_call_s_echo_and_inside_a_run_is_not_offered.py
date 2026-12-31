@@ -6,12 +6,12 @@ offering the entries that do. An entry whose text holds the value whole only
 where its answer repeats its own call's arguments, while its echo-free text
 holds a spelling of the value only at places a letter, digit or ``_`` of the run
 around it touches (read decoded), holds it no more than the cited entry may: it
-is not offered, and where it was the only one, nothing is asked. Every other
-entry is offered as before: one whose echo-free text holds no spelling of the
-value (a search that found nothing, a lookup about its own argument — the right
-citation of a sentence saying the value is absent), one holding a spelling at a
-place nothing touches (a row bounded by a NUL), and one holding it outside the
-echo. The cited-entry test, the echo check and every other reader are unchanged.
+is not offered, and where it was the only one, nothing is asked. Nor is an entry
+that only repeats the value from its call and found nothing: the sentence asked
+about says the thing is there (one that says it is absent is never asked). Every
+other entry is offered: a lookup that says yes to its own argument, one holding a
+spelling at a place nothing touches (a row bounded by a NUL), and one holding it
+outside the echo.
 """
 
 from __future__ import annotations
@@ -84,16 +84,29 @@ class TestAnEchoBesideARunIsNotOffered:
         assert _asked(("ev_0001", answer, args)) == []
 
 
+class TestAnAnswerThatOnlyRepeatsTheQuestionIsNotOffered:
+    @pytest.mark.parametrize(
+        ("answer", "args"),
+        [
+            # A search with no row, and existence lookups that answer no.
+            ({"pattern": NAME, "matches": []}, {"pattern": NAME}),
+            ({"path": NAME, "exists": False}, {"path": NAME}),
+            ({"key": NAME, "found": False}, {"key": NAME}),
+            # The same in words.
+            (f"No strings matching '{NAME}' found.", {"pattern": NAME}),
+            ({"result": f"No strings matching '{NAME}' found."}, {"pattern": NAME}),
+        ],
+    )
+    def test_it_is_not_offered(self, answer: Any, args: dict[str, Any]) -> None:
+        assert _asked(("ev_0001", answer, args)) == []
+
+
 class TestEveryOtherHolderIsOfferedAsBefore:
     @pytest.mark.parametrize(
         ("answer", "args"),
         [
-            # A search with no row: the right citation of an absence sentence.
-            ({"pattern": NAME, "matches": []}, {"pattern": NAME}),
-            # Existence lookups about their own argument, answering false and true.
-            ({"path": NAME, "exists": False}, {"path": NAME}),
+            # An existence lookup about its own argument that answers yes.
             ({"path": NAME, "exists": True}, {"path": NAME}),
-            ({"key": NAME, "found": False}, {"key": NAME}),
             # A row bounded by a NUL: nothing of the decoded run touches the value.
             ({"pattern": NAME, "matches": [{"text": f"\u0000{NAME}"}]}, {"pattern": NAME}),
             # A row holding it whole.
@@ -196,8 +209,11 @@ class TestARepeatIsReadAsTheEntryHoldingItsAnswer:
     def test_a_repeat_of_an_echo_beside_a_run_is_not_offered(self) -> None:
         assert self._asked({"pattern": NAME, "matches": [{"text": f"x{NAME}"}]}) == []
 
-    def test_a_repeat_of_a_search_with_no_row_is_offered_as_the_search_is(self) -> None:
-        (found,) = self._asked({"pattern": NAME, "matches": []})
+    def test_a_repeat_of_a_search_with_no_row_is_offered_no_more_than_the_search(self) -> None:
+        assert self._asked({"pattern": NAME, "matches": []}) == []
+
+    def test_a_repeat_of_a_search_with_a_row_is_offered_as_the_search_is(self) -> None:
+        (found,) = self._asked({"pattern": NAME, "matches": [{"text": NAME}]})
 
         assert "ev_0001" in found.message
         assert "ev_0002" in found.message

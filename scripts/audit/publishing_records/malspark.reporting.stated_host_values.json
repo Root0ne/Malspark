@@ -63,13 +63,13 @@
   },
   {
    "constant": "malspark.reporting.stated_host_values:UNHELD_WORDS",
-   "condition": "the refusal of a stated host value no cited entry holds whole where the scan found it in a cited entry: whole only where the entry's answer repeats what its call asked for, or only where a cited read of a further detonation states that detonation's launch text, named with it (and, where the rest of the answer shows it, elsewhere only inside a longer run of text), only as bytes the entry's text writes, only inside a longer run of letters or digits (a short value, a cut number, or a run only the entry's own call echoes), only between spaces, or somewhere not counted as the whole value",
+   "condition": "the refusal of a stated host value no cited entry holds whole where the scan found it in a cited entry: named only in the entry's answer to a call that asked for it, in a place that is read as no record of it, or whole only where a cited read of a further detonation states that detonation's launch text, named with it (and, where the rest of the answer shows it, elsewhere only inside a longer run of text), only as bytes the entry's text writes, only inside a longer run of letters or digits (a short value, a cut number, or a run only the entry's own call echoes), only in the answer of a call that failed, only between spaces, or somewhere not counted as the whole value",
    "basis": [
     "HostIdentifier.unheld_as, written by stated_host_values.scan_cited",
     "StatedHostValue.launches, each further detonation of the report's evidence index with its launch text"
    ],
    "test": "tests/unit/reporting/test_a_cited_command_line_argument_holds_a_value_and_a_refusal_says_what_the_scan_found.py::TestARefusalSaysWhatTheScanFound::test_the_words",
-   "text_digest": "7f9f34c47fa091ed129760876de5d34b2453301c1bc534b36dff3a40dcc49659"
+   "text_digest": "84a222e5efd51417addcdf97e0460b02196115afea6507461c8ba78e9f1b1d76"
   },
   {
    "constant": "malspark.reporting.stated_host_values:NOT_IN_THE_CITED",

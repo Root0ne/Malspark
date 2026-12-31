@@ -40,6 +40,7 @@ from malspark.pipeline.validation import (
     _COMMON_EXECUTABLES,
     _HOST_AND_PORT_RE,
     _LISTED_PART_FLOOR,
+    _only_named_in,
     _prose_word,
     _stated_spellings,
 )
@@ -416,21 +417,33 @@ def only_values(cell: str) -> bool:
     return True
 
 
-def value_held(texts: EntryTexts, entry_id: str, value: str) -> bool:
+def value_held(
+    texts: EntryTexts, entry_id: str, value: str, *, failed: bool = False, denied: bool = False
+) -> bool:
     """Whether one entry holds ``value`` whole as the table check reads a value: as text or as
     the bytes it writes, a number in decimal or hex, a host and its port each. A number of one
-    or two digits is held by almost any text, and holds nothing."""
+    or two digits is held by almost any text, and holds nothing. Nor does an answer that names
+    it only as what its call asked for (``validation._only_named_in``), or an entry whose call
+    failed; ``failed`` reads the text of one too, for a reader that says beside it that it did.
+    With ``denied``, for a reader that would say that the entry does not hold the value, an
+    answer that names it holds it."""
+
+    def _held(form: str) -> bool:
+        if not texts.holds(entry_id, form, fields=True):
+            return False
+        return denied or not _only_named_in(texts, entry_id, form, failed=not failed)
+
+    if entry_id in texts.failed and not failed:
+        return False
     number = _as_number(value)
     if number is not None and len(str(number)) < _LISTED_PART_FLOOR:
         return False
-    if any(
-        texts.holds(entry_id, form, fields=True) for form in _stated_spellings(value, numbers=True)
-    ) or texts.holds_as_bytes(entry_id, value):
+    if any(map(_held, _stated_spellings(value, numbers=True))) or texts.holds_as_bytes(
+        entry_id, value
+    ):
         return True
     endpoint = _HOST_AND_PORT_RE.fullmatch(value)
-    return endpoint is not None and all(
-        texts.holds(entry_id, part, fields=True) for part in endpoint.groups()
-    )
+    return endpoint is not None and all(map(_held, endpoint.groups()))
 
 
 def says_what(value: str) -> bool:

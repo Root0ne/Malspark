@@ -24,7 +24,7 @@ from malspark.pipeline.validation import (
     not_listed_clause,
     validation_metrics,
 )
-from malspark.reporting.renderers.markdown import MarkdownRenderer
+from malspark.reporting.renderers.markdown import _ROW_WORDS, MarkdownRenderer
 from tests.unit.reporting._report_shapes import rich_report
 
 OTHER = "attck.absence_claim"
@@ -108,8 +108,8 @@ class TestTheReport:
         rows = [line for line in markdown.splitlines() if about.search(line)]
 
         assert len(rows) >= 2
-        assert any(f"unresolved: {OTHER}" in row for row in rows)
-        assert not any(CLAIM_DOES_NOT_DESCRIBE_CODE in row for row in rows)
+        assert any(f"unresolved: {_ROW_WORDS[OTHER]}" in row for row in rows)
+        assert not any(_ROW_WORDS[CLAIM_DOES_NOT_DESCRIBE_CODE] in row for row in rows)
 
     def test_a_run_without_one_reads_as_it_did(self) -> None:
         assert "not listed" not in _validation(_report(ROWS[1]))

@@ -228,11 +228,16 @@ the verdict are never asked, and a list the run did not record withholds nothing
 
 **What a call was given confirms nothing.** An entry whose answer holds a value
 only where it repeats its own call's argument, at the key the call gives it, is
-no second source of it (`call_echo` in `only_in`). The refusal says so, and that
+no second source of it (`call_echo` in `only_in`). The refusal says that the
+entry holds it only in its answer to a call that was given it, where no record of
+it is read, and that
 the answer's other fields (`"found": true`, a count) are not taken as a
 confirmation of the value: nothing states what an undeclared field means. A
-match row equal to the pattern asked for is the answer's own, and an answer in
-prose is read whole: there a repeat cannot be told from a match.
+match row equal to the pattern asked for is the answer's own. In a plain text a
+line that names the value confirms it only by its form, where the value stands
+alone, beside an address or a file's name, or in a statement of a listing
+(`pipeline/asked_values.py`); a sentence about it does not. A call that failed
+confirms nothing.
 
 **What another process did confirms nothing.** A sandbox record confirms a
 value only where the process it names is in the sample's tree

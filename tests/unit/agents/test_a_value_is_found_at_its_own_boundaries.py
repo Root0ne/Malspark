@@ -14,9 +14,11 @@ the slice it was protecting against is still refused.
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
-from malspark.agents._indicator_denylists import whole_value_in
+from malspark.agents._indicator_denylists import first_holders, whole_value_in
 
 # Every haystack below is lowercased, because the corpus reaches this function
 # lowercased and the function lowercases only the value it is asked about.
@@ -115,3 +117,50 @@ def test_nothing_is_found_for_an_empty_value() -> None:
 def test_a_second_occurrence_is_read_when_the_first_is_a_slice() -> None:
     """The scan does not stop at the first place the characters appear."""
     assert whole_value_in(HOST, f"not{HOST} and then {HOST}")
+
+
+# One character, a letter and the mark written on it, a Cyrillic, a Greek and a German letter.
+@pytest.mark.parametrize("letter", ["é", "e\u0301", "я", "ο", "ß"])
+@pytest.mark.parametrize("value", [HOST, "qwzxlock77"])
+def test_a_letter_of_another_alphabet_goes_on_through_a_value(letter: str, value: str) -> None:
+    for text in (f"it opened {letter}{value} twice", f"it opened {value}{letter}, twice"):
+        assert not whole_value_in(value, text), text
+        assert first_holders([value], [text]) == {}, text
+    # The same letter apart from it changes nothing.
+    assert whole_value_in(value, f"{letter} {value} {letter}")
+    assert first_holders([value], [f"{letter} {value} {letter}"]) == {value: 0}
+
+
+@pytest.mark.parametrize("letter", ["é", "я"])
+def test_so_does_one_a_stored_text_writes_by_its_number(letter: str) -> None:
+    for name in (f"{letter}{HOST}", f"{HOST}{letter}"):
+        text = json.dumps({"host": name}).lower()
+        assert "\\u" in text
+        assert not whole_value_in(HOST, text)
+        assert first_holders([HOST], [text]) == {}
+
+
+def test_a_control_character_written_by_its_number_still_ends_a_value() -> None:
+    text = json.dumps({"host": f"{HOST}\x00\x01"})
+    assert whole_value_in(HOST, text)
+    assert first_holders([HOST], [text]) == {HOST: 0}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"程序连接{HOST}并下载",
+        f"プログラムは{HOST}に接続する",
+        f"프로그램이 {HOST}에 연결",
+        f"โปรแกรมติดต่อ{HOST}แล้ว",
+        # A vowel sign and a tone mark end the word before it, each a mark on its letter.
+        f"โปรแกรมติดต่อที่{HOST}แล้ว",
+        f"接続先か\u3099{HOST}",
+        f"see “{HOST}”—then",
+        f"«{HOST}»",
+    ],
+)
+def test_a_script_without_capitals_is_written_against_a_value(text: str) -> None:
+    # Such a script puts no space beside a foreign word: its letter says nothing of the end.
+    assert whole_value_in(HOST, text)
+    assert first_holders([HOST], [text]) == {HOST: 0}

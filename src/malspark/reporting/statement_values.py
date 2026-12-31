@@ -290,11 +290,60 @@ def _shortened(value: str, text: str) -> bool:
     )
 
 
+# Bytes written in pairs a space apart ("4d 5a 90 00"), and joined ("4d5a9000", "0x4d5a9000"):
+# four or more, a letter among their digits, since digits alone are a number.
+_BYTES_APART = re.compile(r"(?<![\w.:-])[0-9a-f]{2}(?: [0-9a-f]{2}){3,}(?![\w.:-]\w|\w)", re.I)
+_BYTES_JOINED = re.compile(r"(?<!\w)(?:0x)?((?:[0-9a-f]{2}){4,})(?!\w)", re.I)
+
+
+def _digits(run: str) -> str:
+    return run.lower().removeprefix("0x").replace(" ", "")
+
+
+def _at_a_byte(digits: str, value: str) -> bool:
+    at = value.find(digits)
+    while at % 2 and at > 0:
+        at = value.find(digits, at + 1)
+    return at >= 0
+
+
+def _without_bytes_held(sentence: str, held: str) -> str:
+    """``sentence`` less the bytes it writes in pairs that ``held`` writes joined, and the other
+    way round. A word or an amount before a run may read as a pair of it ("be 4d 5a 90 00",
+    "16 4d 5a 90 00"), so one is also looked for without its first pair."""
+    held = _BREAKS.sub(" ", held)
+    for written, other in ((_BYTES_APART, _BYTES_JOINED), (_BYTES_JOINED, _BYTES_APART)):
+        runs = list(written.finditer(sentence))
+        values = [_digits(one.group()) for one in other.finditer(held)] if runs else []
+        for one in reversed(runs):
+            digits = _digits(one.group())
+            for first in (0, 2) if written is _BYTES_APART else (0,):
+                said = digits[first:]
+                if (
+                    len(said) >= 8
+                    and not said.isdecimal()
+                    and any(_at_a_byte(said, value) for value in values)
+                ):
+                    sentence = f"{sentence[: one.start() + first]} ; {sentence[one.end() :]}"
+                    break
+    return sentence
+
+
 def not_held(sentence: str, texts: Iterable[str], *, forms: bool = False) -> list[str]:
     """The values ``sentence`` states that none of an entry's ``texts`` holds, in order. ``forms``
     reads an address in each of its spellings, a name before a word joined to it
-    ("OpenThing-based"), and a value whose middle is left out."""
+    ("OpenThing-based"), and a value whose middle is left out. Bytes the texts write in the other
+    notation, in pairs or joined, are held."""
     held = "\n".join(texts)
+    out = _values_not_held(sentence, held, forms)
+    if out and (rest := _without_bytes_held(sentence, held)) != sentence:
+        left = set(_values_not_held(rest, held, forms))
+        out = [value for value in out if value in left]
+    return out
+
+
+def _values_not_held(sentence: str, held: str, forms: bool) -> list[str]:
+    """:func:`not_held` with each value read as it is written."""
     said = _same(held)
     known_at = addresses_in(held) if forms else frozenset[str]()
 

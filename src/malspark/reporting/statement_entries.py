@@ -204,7 +204,7 @@ class Grounds:
 
     def _held(self, key: str, value: str) -> bool:
         if (key, value) not in self._holds:
-            self._holds[key, value] = value_held(self.entries, key, value)
+            self._holds[key, value] = value_held(self.entries, key, value, failed=True)
         return self._holds[key, value]
 
     def _asked_for(self, key: str, value: str) -> bool:

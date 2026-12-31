@@ -1022,11 +1022,11 @@ class MarkdownRenderer:
         for index, step in enumerate(sorted(steps, key=lambda s: s.order), start=1):
             mark = "observed in sandbox" if step.voice == "observed" else "assessed"
             if str(step.order) in ctx.flow_findings:
-                note = " _(unresolved: report.flow_voice)_"
+                note = f" _({_ROW_WORDS['report.flow_voice']})_"
             elif step.voice == "observed" and not ctx.sandbox_observed:
                 # The mark is the model's and stays; the platform says beside it
                 # that this run holds no observation it could rest on.
-                note = " _(unresolved: report.flow_voice; no sandbox observation in this run)_"
+                note = " _(no sandbox observation in this run)_"
             else:
                 note = ""
             # A step whose only sentence the agreement question left out reads
@@ -4421,12 +4421,33 @@ def _was_asked(row: dict[str, Any]) -> bool:
 def _row_mark(code: str, asked: bool | None) -> str:
     """The mark a table row carries beside its evidence for one finding naming it, or ``""``.
 
-    ``asked`` is ``None`` where no finding of ``code`` names the row. A finding
-    never put to the model says so.
+    In the words of :data:`_ROW_WORDS`, never the finding's code. ``asked`` is ``None``
+    where no finding of ``code`` names the row. A finding never put to the model says so.
     """
     if asked is None:
         return ""
-    return f" (unresolved: {code})" if asked else f" (unresolved, not asked: {code})"
+    return f" ({_ROW_WORDS[code]})" if asked else f" ({_ROW_WORDS[code]}; not asked)"
+
+
+# The words a table row or a step carries of a finding naming it, by the finding's code. The
+# console writes the same ones (``ROW_WORDS`` in its ``reportProse.ts``).
+_ROW_WORDS = {
+    "report.flow_voice": "a check doubts that the sandbox saw all of it",
+    "report.value_not_in_cited_entry": "no record of the value found in the entries cited",
+    "report.identifier_uncited": "cites no entry of this run",
+    "report.configuration_uncited": "cites no entry of this run",
+    "attck.unknown_id": "an id not in the ATT&CK catalogue",
+    "attck.missing_id": "named with no id",
+    "attck.platform_mismatch": "no technique of this file's platform",
+    "attck.absence_claim": "its claim reads as saying the behaviour is absent",
+    "attck.claim_does_not_describe": "its claim shares no term with the technique",
+    "attck.weak_alignment": "aligns weakly with its claim",
+    "attck.map_rests_on_its_lookup": "cites only lookups of the technique",
+    "attck.parent_of_a_published_sub_technique": "its sub-technique is published",
+    "stix.credit_without_claim": "credited to a source that did not name it",
+}
+# What a row says of a finding about its technique these words do not name yet.
+_OTHER_ROW_WORDS = "doubted by a check of the platform"
 
 
 class _AnalystStates:
@@ -4632,7 +4653,7 @@ _FLAG_WORDS = {
     "narrative.ungrounded_capability": "not established by this run",
     "report.rule_match_as_action": "a rule match only, stated as an action",
     "report.unpublished_value": "not published by this run",
-    "report.citation_wrong_entry": "cited to an entry it was not found whole in",
+    "report.citation_wrong_entry": "cited to an entry this check reads no record of it in",
     "report.value_only_in_call_arguments": "held only in what the call was asked for",
     "report.id_not_in_cited_entry": "an id none of its cited entries holds",
     "report.numeric_confidence": "a confidence written as a number",
@@ -8493,7 +8514,7 @@ def _attack_row(
     from malspark.pipeline.validation import listed_findings
 
     notes = [
-        str(r.get("code"))
+        _ROW_WORDS.get(str(r.get("code")), _OTHER_ROW_WORDS)
         for r in listed_findings(ctx.unresolved)
         if str(r.get("code", "")).startswith(_TECHNIQUE_FINDING_CODES)
         and _finding_technique(r) == cell.technique_id.upper()
@@ -9630,7 +9651,7 @@ def _cut_note(section: Any, cites_cut: bool = False) -> str:
     """The line under a section with a value cut to the page: where that value is whole."""
     return (
         f"_A value above that ends in … is cut to fit the page ({CELL_WIDTH} characters "
-        f"a cell, {ITEM_WIDTH} an item; no code is cut to fit it); "
+        f"a cell, {ITEM_WIDTH} an item); "
         f"{_whole_at(section, cites_cut)}._"
     )
 

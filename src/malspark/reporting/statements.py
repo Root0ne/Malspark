@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from malspark.analysis.sandbox_sections import cited_item_ids, is_item_id, item_ids_in
@@ -185,14 +185,17 @@ def places_of(report: MalwareReport, *, narrative_written: bool = True) -> list[
     ``narrative_written`` as ``passages_of`` takes it: whether the narrative round wrote the
     summary and the key findings."""
     out: list[Place] = []
-    for passage in passages_of(report, narrative_written=narrative_written):
+    passages = passages_of(report, narrative_written=narrative_written)
+    # What the record holds beyond a text printed in part names the entries of that text too.
+    rests = {one.id.removesuffix(_UNPRINTED): one.cites for one in passages if one.source_only}
+    for passage in passages:
         # The facts, the judge's decision and the debate are sources; a table row shown there
         # as one line is given here cell by cell.
         if passage.kind not in (CLAIM_LED, SECTION_5) or passage.source_only:
             continue
         if passage.write is None and not passage.verbatim:
             continue
-        out.append(_place(report, passage))
+        out.append(_place(report, passage, rests.get(passage.id, frozenset())))
     out.extend(_cells(report, narrative_written))
     return out
 
@@ -203,15 +206,19 @@ _LONG = frozenset(
 )
 
 
-def _place(report: MalwareReport, passage: Passage) -> Place:
+# What ends the id of the passage that holds the rest of a text printed in part.
+_UNPRINTED = ".unprinted"
+
+
+def _place(report: MalwareReport, passage: Passage, rest: frozenset[str]) -> Place:
     from malspark.reporting.models import TechnicalSubsection
 
     record = _record_of(report, passage.id)
     section = isinstance(record, TechnicalSubsection) or passage.id in _LONG
     cites = _refs(record) if record is not None else ()
     if not cites and not section:
-        # A text printed in its writer's own words: the ids printed with it.
-        cites = tuple(sorted(passage.cites))
+        # A text printed in its writer's own words: the ids it names, printed or cut off.
+        cites = tuple(sorted(passage.cites | rest))
     subject = ""
     if passage.id.startswith("host_identifiers."):
         subject = str(getattr(record, "value", "") or "")
@@ -461,7 +468,13 @@ def _kept_reasons(report: MalwareReport) -> Iterator[Place]:
             # The platform's closing bracket.
             kept = kept.removesuffix(")")
         tid = cell.technique_id.strip().upper()
-        for name, text in (("kept", kept), ("described", described)):
+        # The entries are read off the judge's words as recorded: a cut may take them away.
+        whole, _, of_described = cell.not_published.partition(f"; {_JUDGE_DESCRIBED_IT}: ")
+        _, _, of_kept = whole.partition(f"; {_JUDGE_KEPT_IT} (")
+        for name, text, recorded in (
+            ("kept", kept, of_kept),
+            ("described", described, of_described),
+        ):
             if text.strip():
                 yield Place(
                     id=f"attack_note.{tid}.{name}",
@@ -470,7 +483,7 @@ def _kept_reasons(report: MalwareReport) -> Iterator[Place]:
                     else f"ATT&CK table, the judge's description of {tid}",
                     text=text.strip(),
                     kind=RECORD,
-                    cites=cited_in(text),
+                    cites=cited_in(recorded),
                     subject=tid,
                 )
 
@@ -495,9 +508,20 @@ def _note_places(
         read = read_note(report, note)
         if read.item is None and not read.candidates and read.unrecorded is None:
             yield from _cell(
-                f"{pid}.verbatim_content", "5.9 Ransom note, text", note, "verbatim_content"
+                f"{pid}.verbatim_content",
+                "5.9 Ransom note, text",
+                note,
+                "verbatim_content",
+                cites=_listed(note.evidence_ref, note.held_in),
             )
-    yield from _items(f"{pid}.sections", "5.9 Ransom note, part", note.sections, _refs(note))
+    # A part that stands in the note's text, its white space aside and cut in no word, is from
+    # the entries code found that text in.
+    whole = " ".join(str(note.verbatim_content or "").split())
+    for place in _items(f"{pid}.sections", "5.9 Ransom note, part", note.sections, _refs(note)):
+        part = re.escape(" ".join(place.text.split()))
+        if re.search(rf"(?<!\w){part}(?!\w)", whole):
+            place = replace(place, cites=_listed(place.cites, note.held_in))
+        yield place
 
 
 # ---------------------------------------------------------------------------

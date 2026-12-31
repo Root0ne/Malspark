@@ -245,6 +245,55 @@ class TestAnAnswerThatOnlyWithdraws:
     def test_an_answer_that_begins_no_claim_is_asked_nothing(self, answer: str) -> None:
         assert self._analyst()._only_withdraws(answer)
 
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            "WITHDRAW CLAIM 2: Corrected claim: the host is nine.example.",
+            "WITHDRAW CLAIM 2: wrong host. **Corrected finding:** the host is nine.example.",
+            "WITHDRAW CLAIM 2: wrong host. **Corrected finding:** `nine.example` is the host.",
+            "WITHDRAW CLAIM 2: wrong host, it is nine.example.\nEVIDENCE: [ev_0002] nine.example",
+            "WITHDRAW CLAIM 2: wrong host, it is nine.example.\n\nCONFIDENCE: 0.8",
+            "- WITHDRAW CLAIM 2 \u2014 revised finding \u2014 the host is nine.example.\n",
+        ],
+    )
+    def test_a_corrected_finding_on_the_withdraw_line_is_asked_about_and_kept(
+        self, answer: str
+    ) -> None:
+        later = HOST.replace("one.", "nine.")
+        analyst = _Analyst(answer, [_block(later, 2)])
+        in_force = _isr(_block(KEY, 1) + _block(HOST, 2))
+
+        with patch("malspark.agents.base_agent.validity_check_available", return_value=True):
+            text, turn = analyst.safe_revise_isr("DATA", "OWN", {}, "FB", 0, further_turn=True)
+        update = merged_further_answer("dynamic", in_force, turn, text)
+
+        assert len(analyst.questions) == 1
+        assert _claims(update) == [KEY, later]
+
+    @pytest.mark.parametrize(
+        "reason",
+        [
+            "the entry was misread",
+            "the entry was misread. [ev_0002] lists another process; nothing writes the key.",
+            "superseded by claim 1.",
+            "superseded: see claim 1",
+            "replaced. Claim 1 states it.",
+            "superseded; duplicate of claim 1.",
+            "superseded: covered by claim 1.",
+            "superseded. Now stated in claim 1.",
+            "replaced: no entry shows the key.",
+            "corrected. The call failed.",
+            "corrected finding: see claim 1.",
+            "wrong host. Corrected finding: none.",
+            "the corrected listing shows no such host.",
+            "wrong host.\nCONFIDENCE: unchanged",
+        ],
+    )
+    def test_a_reason_stays_a_reason(self, reason: str) -> None:
+        answer = f"WITHDRAW CLAIM 2: {reason}\n"
+
+        assert self._analyst()._only_withdraws(answer)
+
     def test_a_withdrawal_not_read_exactly_is_still_asked_about(self) -> None:
         analyst = _Analyst("WITHDRAW the first claim, it was misread.", [_block(HOST, 2)])
 

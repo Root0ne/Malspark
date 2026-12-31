@@ -14,11 +14,14 @@ from tests.linear_cost import assert_ratio
 from malspark.analysis.corroboration import corroboration_row
 from malspark.analysis.evidence_roots import (
     BLOB_UNMATCHED,
+    CITED_FOR_AN_ABSENCE,
     EXPORT_TABLE,
+    FAILED,
     FILE_UNTOLD,
     IMPORT_TABLE,
     NAMES_NO_ROW,
     NO_CITATION,
+    NO_ENTRY,
     OFFSET_UNPLACED,
     SHARED_COMMAND,
     WHOLE_FILE,
@@ -28,6 +31,7 @@ from malspark.analysis.evidence_roots import (
     run_roots,
 )
 from malspark.extractors.capability_matrix import build_capability_matrix, judge_questions
+from malspark.pipeline.validation import corroboration
 from malspark.reporting.models import TTPMapping
 from malspark.reporting.renderers.markdown import _corroborated_words
 from malspark.schemas.evidence import LedgerEntry
@@ -361,8 +365,6 @@ class TestTheMatrixStatesRootsBesideLayers:
 
 class TestTheCorroborationRecord:
     def test_rows_carry_roots_from_claims_and_asserting_rows(self) -> None:
-        from malspark.pipeline.validation import corroboration
-
         record = corroboration(_isrs(), _ledger())
         assert record["T1059.003"]["evidence_roots"] == ["0x5010 in .data"]
         assert record["T1218.011"]["evidence_roots"] == ["sandbox process 84"]
@@ -419,6 +421,104 @@ class TestTheWords:
             independent_layers=["static"],
         )
         assert _corroborated_words(mapping, []) == ""
+
+
+class TestAnEntryCitedForAnAbsence:
+    """An entry behind ``NOT IN:`` shows the technique nowhere, so its place is no root of it."""
+
+    NOTE = f"ev_0002: {CITED_FOR_AN_ABSENCE}"
+    BLOB = "0x5010 in .data"
+
+    @staticmethod
+    def _read(
+        *claims: ClaimEvidence, findings: Any = (), tid: str = "T1059.003"
+    ) -> tuple[Any, dict[str, Any], str]:
+        """The published row, the corroboration row and the judge's line of one technique."""
+        isrs = {
+            "static": AgentISR(
+                agent_id="static", domain="static", claims=list(claims), findings=list(findings)
+            )
+        }
+        _, mappings = build_capability_matrix(stix_output=None, isr_reports=isrs, ledger=_ledger())
+        questions, _ = judge_questions({"objects": []}, isrs, ledger=_ledger())
+        (line,) = [q.roots for q in questions if q.technique_id == tid]
+        row = corroboration(isrs, _ledger())[tid]
+        return next((m for m in mappings if m.technique_id == tid), None), row, line
+
+    def test_it_gives_no_root_on_any_surface(self) -> None:
+        said = "It runs whoami through a shell and imports no VirtualAlloc."
+        mapping, row, line = self._read(
+            _claim(said, '[ev_0003] "cmd.exe /c whoami"; NOT IN: [ev_0002]')
+        )
+        assert mapping.evidence_roots == row["evidence_roots"] == [self.BLOB]
+        assert mapping.roots_not_read == row["roots_not_read"] == [self.NOTE]
+        words = f"one evidence root ({self.BLOB}), and 1 source cited for an absence"
+        assert line == f"1 layer, {words}"
+        assert words in _corroborated_words(mapping, [])
+
+    def test_a_finding_says_it_in_its_field(self) -> None:
+        finding = Finding(
+            title="A shell",
+            detail='It decodes "cmd.exe /c whoami" and imports no VirtualAlloc.',
+            technique_ids=["T1059.003"],
+            evidence_ids=["ev_0003"],
+            not_in_ids=["ev_0002"],
+        )
+        claim = _claim("It runs whoami through a shell.", '[ev_0003] "cmd.exe /c whoami"')
+        mapping, row, _line = self._read(claim, findings=[finding])
+        assert mapping.evidence_roots == row["evidence_roots"] == [self.BLOB]
+        assert mapping.roots_not_read == row["roots_not_read"] == [self.NOTE]
+
+    def test_a_row_left_with_no_root_says_so(self) -> None:
+        said = "It runs a shell; VirtualAlloc is not imported."
+        _mapping, row, line = self._read(_claim(said, "NOT IN: [ev_0002]"))
+        assert "evidence_roots" not in row and row["roots_not_read"] == [self.NOTE]
+        assert line == "1 layer, no evidence root (1 source cited for an absence)"
+
+    def test_an_entry_another_claim_cites_for_what_is_there_is_a_root(self) -> None:
+        _mapping, row, _line = self._read(
+            _claim("It imports no VirtualAlloc.", "NOT IN: [ev_0002]"),
+            _claim("It exports `run`.", "[ev_0002]"),
+        )
+        assert row["evidence_roots"] == [EXPORT_TABLE] and "roots_not_read" not in row
+
+    def test_an_entry_whose_own_rows_name_the_technique_is_a_root_on_every_surface(self) -> None:
+        said = "The strings are hidden; no name of an interface stands in the rule's match."
+        mapping, row, line = self._read(
+            _claim(said, "[ev_0004]; NOT IN: [ev_0015]", "T1027"), tid="T1027"
+        )
+        roots = ["0x5010 in .data", "0x1300 in .text"]
+        assert mapping.evidence_roots == row["evidence_roots"] == roots
+        assert mapping.roots_not_read == [] and "roots_not_read" not in row
+        assert line == "1 layer, 2 evidence roots"
+
+    def test_a_failed_call_and_an_unknown_id_keep_their_own_reason(self) -> None:
+        said = "It runs whoami through a shell and imports no VirtualAlloc."
+        mapping, row, _line = self._read(
+            _claim(said, '[ev_0003] "cmd.exe /c whoami"; NOT IN: [ev_0007], [ev_0999]')
+        )
+        why = [f"ev_0007: {FAILED}", f"ev_0999: {NO_ENTRY.format(entry='ev_0999')}"]
+        assert mapping.roots_not_read == row["roots_not_read"] == why
+
+    def test_none_and_no_label_read_as_before(self) -> None:
+        for end in ("", "; NOT IN: NONE"):
+            _mapping, row, _line = self._read(
+                _claim("It imports VirtualAlloc.", f"[ev_0002] `VirtualAlloc`{end}")
+            )
+            assert row["evidence_roots"] == [IMPORT_TABLE] and "roots_not_read" not in row
+
+    def test_the_words_count_it_apart_from_a_citation_not_read(self) -> None:
+        unread = "ev_0009: no: x"
+        assert roots_phrase([], [self.NOTE, unread]) == (
+            "no evidence root read (1 citation whose root could not be read, "
+            "1 source cited for an absence)"
+        )
+        assert roots_phrase(
+            ["a", "b"], [self.NOTE, unread, "ev_0008: no: cited for an absence"]
+        ) == (
+            "2 evidence roots, 1 citation whose root could not be read, "
+            "and 2 sources cited for an absence"
+        )
 
 
 class TestTheJudgeQuestion:
