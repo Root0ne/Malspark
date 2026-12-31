@@ -116,6 +116,10 @@ def test_a_claim_in_one_technique_s_words_is_not_asked(text: str, technique: str
         ("No URL was requested and no transfer over the network was observed.", "T1071.001"),
         ("No executable memory is allocated and nothing is mapped.", "T1620"),
         ("A walk of each loaded module's export table was not observed in this run.", "T1027"),
+        # A dot inside a name ends no clause: what follows the name is denied with it.
+        ("Nothing in loader.dll restores the embedded bytes at start.", "T1140"),
+        ("The run wrote no copy of loader.exe that restores the embedded bytes.", "T1140"),
+        ("Nothing fetched from evil.example/a.b restores the embedded bytes.", "T1140"),
         # The act of a tactic says nothing of which of its techniques.
         ("The loop is an enumeration of the open windows.", "T1012"),
         ("An enumeration of drives, and each is overwritten.", "T1489"),
@@ -150,6 +154,18 @@ class TestTheWeights:
     def test_two_words_one_technique_s_texts_write_count_together(self) -> None:
         # Both are T1140's own words, written in two of its card's phrases.
         assert described_by_its_words("The embedded bytes are restored at start.", "T1140")
+
+    def test_a_dot_that_ends_a_sentence_ends_the_denial(self) -> None:
+        for first in ("No file is written.", 'It writes no "a.txt".', "No file (none at all.)"):
+            text = f"{first} The embedded bytes are restored at start by loader.dll."
+            assert described_by_its_words(text, "T1140")
+
+    def test_a_sentence_written_on_without_a_space_begins_a_clause(self) -> None:
+        for first in ("It does not write a file.", "No name ends in .dll.", "It never sleeps..."):
+            assert described_by_its_words(f"{first}It restores the embedded bytes.", "T1140")
+        # A dot between capitals or before a digit stands inside a name.
+        for name in ("SETUP.EXE", "KERNEL32.DLL", "setup2.0", "loader.dll"):
+            assert not described_by_its_words(f"No {name} restores the embedded bytes.", "T1140")
 
     def test_two_words_of_two_technique_ids_do_not_count_together(self) -> None:
         # "hard" is the parent's own word, "recompiled" a sub-technique's.

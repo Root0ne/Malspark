@@ -3557,11 +3557,15 @@ def description_weights(technique_id: str) -> dict[str, Fraction]:
 # A negating word, and where the clause a description word sits in begins: a
 # description word after a negating word of its own clause ("and nothing is
 # decoded", "no export walk") is no hit, whatever the absence reader makes of it.
+# A dot before a lower-case letter or a digit, or between capitals, stands inside a name
+# ("loader.dll", "SETUP.EXE") and ends none; "a file.It restores" is two sentences.
 _DESCRIPTION_CLAUSE_NEGATED_RE = re.compile(
     r"\b(?:no|not|never|nothing|none|neither|nor|without|cannot)\b|n't\b", re.IGNORECASE
 )
 _DESCRIPTION_CLAUSE_START_RE = re.compile(
-    r"[.;:!?,(]|\b(?:and|but|while|whereas|although|though)\b", re.IGNORECASE
+    r"(?-i:\.(?![a-z\d_]|(?<=[A-Z\d]\.)[A-Z][A-Z\d]))|[;:!?,(]"
+    r"|\b(?:and|but|while|whereas|although|though)\b",
+    re.IGNORECASE,
 )
 
 
