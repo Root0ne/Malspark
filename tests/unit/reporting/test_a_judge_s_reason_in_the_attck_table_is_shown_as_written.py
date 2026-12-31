@@ -18,7 +18,13 @@ import re
 
 import pytest
 
-from malspark.reporting.judge_reasons import JUDGE_REASON_WIDTH, status_parts, status_shown
+from malspark.reporting.judge_reasons import (
+    JUDGE_REASON_WIDTH,
+    judge_reason_spans,
+    judge_reasons_shown,
+    status_parts,
+    status_shown,
+)
 from malspark.reporting.models import (
     CapabilityCell,
     FileHashes,
@@ -36,7 +42,12 @@ from malspark.reporting.renderers.markdown import (
     _quote_written,
     _value_parts,
 )
-from malspark.schemas.isr_models import judge_dropped_reason
+from malspark.schemas.isr_models import (
+    JUDGE_CONTRADICTED_NOTE,
+    judge_dropped_reason,
+    judge_kept_note,
+    judge_row_note,
+)
 
 # A judge's reason holding a code span, a link, a pipe, bold, a backslash and a reference.
 REASON = "the claim says `a` [l](#t) | **b** \\ &lt; x"
@@ -92,6 +103,44 @@ def test_a_status_cut_to_its_width_is_written_as_this_frozen_line() -> None:
     status = "the judge described it: (" + " ".join([REASON] * 3)
     written = _quote_written(status_parts(status, 60, _value_parts))
     assert written == "the judge described it: (the claim says \\`a\\` \\[l\\](#t) \\|\u2026)"
+
+
+DOUBT = f"; {JUDGE_CONTRADICTED_NOTE}"
+LONG = " ".join(["The loader resolves its imports by plain name"] * 8)
+
+
+@pytest.mark.parametrize(
+    "reason",
+    [LONG, f"a) no hash is read. b) {LONG}", f"(as the draft says. {LONG}", f":( {LONG} :)"],
+    ids=["none", "closed too often", "left open", "both"],
+)
+@pytest.mark.parametrize("width", [60, JUDGE_REASON_WIDTH])
+def test_a_doubt_on_the_decision_is_printed_whole_whatever_brackets_the_reason_holds(
+    reason: str, width: int
+) -> None:
+    status = judge_dropped_reason(reason, contradicted=True)
+
+    shown = status_shown(f"{status}, asked after a finding", width)
+
+    assert LONG not in shown and "\u2026" in shown
+    assert f"){DOUBT}" in shown
+    # The reason keeps to its own width, and the doubt is none of its words.
+    [(start, end, close)] = judge_reason_spans(shown)
+    assert end - start <= JUDGE_REASON_WIDTH and shown.startswith(DOUBT, close)
+
+
+def test_a_doubt_on_a_decision_with_no_reason_is_printed_whole() -> None:
+    status = judge_dropped_reason("", contradicted=True)
+
+    assert status_shown(status, 60) == status
+    assert status_shown(f"{status}, asked after a finding", 60).startswith(status)
+
+
+def test_a_doubt_on_a_keep_is_printed_behind_the_row_it_names() -> None:
+    row = judge_row_note("ev_0001", "which was not found there as quoted")
+    note = f"{judge_kept_note(f'(as the draft says. {LONG}')}; {row}{DOUBT}"
+
+    assert judge_reasons_shown(note)[0].endswith(f"\u2026); {row}{DOUBT}")
 
 
 def test_a_line_ending_inside_a_quote_counts_as_one_space_before_the_cut() -> None:

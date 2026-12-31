@@ -1347,11 +1347,14 @@ def _stored_review(run: _Run) -> Any:
             continue
         if not_published.startswith(dropped):
             asked.append(tid)
+            said = not_published.replace(f"; {JUDGE_CONTRADICTED_NOTE}", "", 1)
+            if said != not_published:
+                contradicted.append(tid)
             decisions.append(
                 TechniqueDecision(
                     technique_id=tid,
                     decision="drop",
-                    reason=_reason_after(not_published, dropped),
+                    reason=_reason_after(said, dropped),
                 )
             )
             continue

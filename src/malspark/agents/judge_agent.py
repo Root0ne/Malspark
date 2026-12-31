@@ -34,7 +34,7 @@ import re
 import threading
 import uuid
 from collections import Counter
-from collections.abc import Collection, Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple, cast
 
@@ -1768,10 +1768,15 @@ _DECISION_AT_RE = re.compile(
     r"(keep|kept|drop|dropped)(?![A-Za-z'])",
     re.IGNORECASE,
 )
+# What closes a decision in that position. A further word makes it part of a
+# sentence about the technique ("kept out of the answer", "keep needs a row").
+_DECISION_CLOSED_RE = re.compile(r"[ \t*_`]*(?:\Z|[\r\n:;,.(|}=>\-\u2013\u2014\u2192])")
 # What leads a line and what separates a decision from its reason: markdown
 # list and table marks, numbering, arrows, colons and dashes. Never a line break.
 _LINE_LEAD_RE = re.compile(r"^[ \t|*_`>#\-•]*(?:\d+[.)][ \t]*)?")
 _REASON_LEAD_RE = re.compile(r"^[ \t|*_`:\-–—→>=,.;)\]]*")
+# Quotation marks round the words of a row that is no JSON.
+_QUOTES_RE = re.compile("[\"'\u201c\u201d]")
 # The key a piece of JSON that does not parse writes before its reason, behind
 # the mark that closes the decision and any other key.
 _REASON_KEY_RE = re.compile(
@@ -2220,21 +2225,32 @@ class _AnswerRow(NamedTuple):
     that does not, a row may be the text another row copies, and so may any
     row where text goes on right behind one. ``decided``: its technique and
     decision are the answer's own words, which they also are in the first row
-    that does not read, where they stand before its texts.
+    that does not read, where they stand before its texts. ``at`` and ``end``
+    are where the value it is read from stands in the answer, and ``marked`` says
+    that it is an item of a list.
     """
 
     fields: dict[str, Any]
     whole: bool = True
     decided: bool = True
+    at: int = 0
+    end: int = 0
+    marked: bool = False
 
 
 _BLANKS = " \t\r\n"
 # A quotation mark no backslash escapes.
 _QUOTE_RE = re.compile(r'(?<!\\)(?:\\\\)*"')
+# The mark of a list's item, from the start of its line: a bullet or a number.
+_ITEM_MARK = r"[ \t>]*+(?:[-+*\u2022]|(?:\*\*)?\(?\d{1,3}[.)](?:\*\*)?)[ \t]*+"
+_ITEM_MARK_RE = re.compile(rf"^{_ITEM_MARK}\Z", re.MULTILINE)
+# How far back what stands right before a value is read.
+_LEAD_ROOM = 80
 # What may follow a row object: another, the end of what holds it, or a new line,
 # and never the rest of a string.
 _AFTER_ROW_RE = re.compile(
     r"\s*+(?:\Z|[{`]|,\s*+(?:[{\]}]|\"T\d{4}|\Z)|[\]}][\]}\s]*+(?!\"))|[ \t\r]*+\n\s*+(?![\",])"
+    rf"|,[ \t\r]*+\n{_ITEM_MARK}\{{"
 )
 
 
@@ -2243,6 +2259,12 @@ def _before_blanks(text: str, at: int, least: int) -> int:
     while at >= least and text[at] in _BLANKS:
         at -= 1
     return at
+
+
+def _item_mark(text: str, at: int, least: int) -> int:
+    """Where the list mark opens that alone stands before ``at`` on its line, or ``at``."""
+    mark = _ITEM_MARK_RE.search(text, max(least, at - _LEAD_ROOM), at)
+    return at if mark is None else mark.start()
 
 
 def _closes_a_row(text: str, at: int, least: int) -> bool:
@@ -2259,13 +2281,28 @@ def _row_starts(text: str, at: int) -> list[re.Match[str]]:
     """Where the row objects of an answer open in ``text`` from ``at`` on.
 
     One that opens while a string of the row before it is open is that row's
-    text, unless the text before it closes a row.
+    text, unless the text before it closes a row. The mark of a list's item
+    before it is no text, but for a row with words behind it and, beside one
+    such, a row that does not parse.
     """
+    found = list(_ROW_START_RE.finditer(text, at))
+    marks = {m: mark for m in found if (mark := _item_mark(text, m.start(), at)) < m.start()}
+    ends: dict[re.Match[str], int | None] = dict.fromkeys(marks)
+    for match, until in zip(marks, [*list(marks.values())[1:], len(text)], strict=False):
+        # No row that parses goes on over the next item of its list.
+        with contextlib.suppress(RecursionError, ValueError):
+            item = text[match.start() : until]
+            _row, end = json.JSONDecoder().raw_decode(item, item.index("{"))
+            ends[match] = match.start() + end
+    worded = {m for m, end in ends.items() if end and not _AFTER_ROW_RE.match(text, end)}
+    if worded:
+        marks = {m: mark for m, mark in marks.items() if ends[m] and m not in worded}
     starts: list[re.Match[str]] = []
     quotes, counted = 0, at
-    for match in _ROW_START_RE.finditer(text, at):
-        before = _before_blanks(text, match.start() - 1, at)
-        broke = "\n" in text[before + 1 : match.start()]
+    for match in found:
+        opens = marks.get(match, match.start())
+        before = _before_blanks(text, opens - 1, at)
+        broke = match in marks or "\n" in text[before + 1 : opens]
         if before >= at and not broke and text[before] not in "[{,}`":
             continue
         if starts:
@@ -2355,13 +2392,15 @@ def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[_AnswerRow], boo
         last = index + 1 == len(starts)
         brace = text.index("{", start.start())
         keyed = {"id": start.group(1)} if start.group(1) else {}
+        marked = _item_mark(text, start.start(), at) < start.start()
         row: Any = None
         try:
             row, read_to = decoder.raw_decode(text, brace)
         except RecursionError:
             return rows, False
         except ValueError:
-            segment = text[brace : len(text) if last else starts[index + 1].start()]
+            until = len(text) if last else _item_mark(text, starts[index + 1].start(), brace)
+            segment = text[brace:until]
             body = segment[: segment.rfind("}") + 1]
             row = safe_parse_json(body, ended=not (cut and last), alone=True) if body else None
             read_to = brace + len(body)
@@ -2370,22 +2409,38 @@ def _loose_rows(text: str, at: int, *, cut: bool) -> tuple[list[_AnswerRow], boo
                 decided = sure and _decides_first(row, keyed=bool(keyed))
                 sure = False
                 if row:
-                    rows.append(_AnswerRow({**keyed, **row}, whole=False, decided=decided))
+                    place = (start.start(), read_to, marked)
+                    rows.append(_AnswerRow({**keyed, **row}, False, decided, *place))
                 continue
         apart = apart and _AFTER_ROW_RE.match(text, read_to) is not None
         if row:
-            rows.append(_AnswerRow({**keyed, **row}, whole=sure, decided=sure))
+            place = (start.start(), read_to, marked)
+            rows.append(_AnswerRow({**keyed, **row}, sure, sure, *place))
     return (rows if apart else _unsure(rows)), parsed and apart
 
 
 def _unsure(rows: Iterable[_AnswerRow]) -> list[_AnswerRow]:
     """``rows`` where the answer's form does not say which of them is its own."""
-    return [_AnswerRow(row.fields, whole=False, decided=False) for row in rows]
+    return [row._replace(whole=False, decided=False) for row in rows]
 
 
 def _decided_in(rows: Iterable[_AnswerRow]) -> set[str]:
     """The techniques ``rows`` give a decision for, in whatever words."""
     return {_row_technique(row.fields) for row in rows if row.fields.get("decision")} - {""}
+
+
+# A word right before a value on its line, and one right behind it.
+_WORD_BEFORE_RE = re.compile(r"[^\W\d_][ \t`'(]*+\Z")
+_WORD_BEHIND_RE = re.compile(r"[ \t`'),]*+[^\W\d_]")
+
+
+def _in_a_sentence(text: str, at: int, after: int) -> bool:
+    """Whether words stand on both sides of the value of ``text`` from ``at`` to ``after``.
+
+    On its own line. Words on one side alone introduce an answer or follow it.
+    """
+    before = _WORD_BEFORE_RE.search(text, max(0, at - _LEAD_ROOM), at)
+    return before is not None and _WORD_BEHIND_RE.match(text, after) is not None
 
 
 # Where a JSON answer may open: a list of objects, or an object with a field.
@@ -2429,7 +2484,7 @@ def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], boo
             index += 1
             continue
         if rows := _rows_of(value):
-            later, end = [_AnswerRow(row) for row in rows], after
+            later, end = [_AnswerRow(row, at=index, end=after) for row in rows], after
             # A string goes on behind it: then it is what that string copies.
             copied = text.startswith('"', after)
             named = _decided_in(later)
@@ -2444,7 +2499,7 @@ def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], boo
     starts = _row_starts(text, end)
     if not found and (rows := _rows_of(safe_parse_json(text, ended=not cut))):
         if len(rows) >= len(starts):
-            return [_AnswerRow(row) for row in rows], bool(starts) or not cut
+            return [_AnswerRow(row, end=len(text)) for row in rows], bool(starts) or not cut
     if not starts:
         return found, apart
     loose, parsed = _loose_rows(text, end, cut=cut)
@@ -2455,6 +2510,82 @@ def _answer_rows(text: str, *, cut: bool = False) -> tuple[list[_AnswerRow], boo
     if whole and decided <= _decided_in(loose):
         return loose, True
     return [*found, *_unsure(loose)], False
+
+
+class _Value(NamedTuple):
+    """A JSON value of an answer that decides a technique: where it stands, and its rows."""
+
+    at: int
+    end: int
+    rows: list[_AnswerRow]
+    listed: bool
+
+
+class _Unlined(str):
+    """A text of which a decoding error names no line.
+
+    ``json.JSONDecodeError`` counts the line breaks of all that stands before it,
+    so an answer full of values that do not parse was read in quadratic time.
+    """
+
+    def count(self, *_args: Any) -> int:
+        return 0
+
+    def rfind(self, *_args: Any) -> int:
+        return -1
+
+
+def _values_in(text: str) -> Iterator[_Value | None]:
+    """The values of ``text`` that decide a technique, in order; ``None`` for one that is no JSON."""
+    decoder = json.JSONDecoder()
+    text = _Unlined(text)
+    index = 0
+    while opens := _ANSWER_OPENS_RE.search(text, index):
+        at = opens.start()
+        try:
+            value, index = decoder.raw_decode(text, at)
+        except RecursionError:
+            yield None
+            return
+        except ValueError as error:
+            yield None
+            index = max(at + 1, getattr(error, "pos", 0))
+            continue
+        listed = _rows_of(value)
+        rows = [_AnswerRow(row) for row in listed or [value] if isinstance(row, dict)]
+        if _decided_in(rows):
+            yield _Value(at, index, rows, bool(listed))
+
+
+def _blanked(text: str, places: Iterable[tuple[int, int]]) -> str:
+    """``text`` with blanks in ``places``, so that all beside them stands where it stood."""
+    parts: list[str] = []
+    index = 0
+    for at, end in sorted(places):
+        parts += [text[index:at], " " * (end - at)]
+        index = end
+    return "".join([*parts, text[index:]])
+
+
+def _without_quoted(text: str) -> tuple[str, frozenset[int]]:
+    """``text`` with blanks for the values it quotes behind its answer, and where those stand.
+
+    Quoted is a value with words on both sides of it on its line
+    (:func:`_in_a_sentence`), where what the answer begins with, or a list before
+    it, stands in none. Where a part does not parse, nothing is told to be
+    quoted.
+    """
+    quoted: dict[int, int] = {}
+    begun = stood = False
+    for value in _values_in(text):
+        if value is None:
+            return text, frozenset()
+        if not _in_a_sentence(text, value.at, value.end):
+            stood = stood or not begun or value.listed
+        elif stood:
+            quoted[value.at] = value.end
+        begun = True
+    return _blanked(text, quoted.items()), frozenset(quoted)
 
 
 # A decision as the answer's record holds it.
@@ -2880,8 +3011,8 @@ class TechniqueReading(NamedTuple):
 
     ``doubted`` are the techniques it keeps or maps in a row that was not read
     whole: where the entry and row read of it do not stand, the judge may have
-    named others. ``contradicted`` are those it keeps or maps for certain and a
-    later part, not read for certain, drops or declines.
+    named others. ``contradicted`` are those it decides for certain and a later
+    part, not read for certain, decides otherwise.
     """
 
     decisions: list[Any]
@@ -2926,6 +3057,9 @@ class _StatedRow(NamedTuple):
     named: _Named
     whole: bool = True
     decided: bool = True
+    at: int = 0
+    end: int = 0
+    marked: bool = False
 
 
 def _settled_rows(stated: Sequence[_StatedRow]) -> list[_StatedRow]:
@@ -2951,11 +3085,91 @@ def _settled_rows(stated: Sequence[_StatedRow]) -> list[_StatedRow]:
     return settled
 
 
-def _contradicted_in(stated: Iterable[_StatedRow]) -> frozenset[str]:
-    """The techniques a row that is not sure drops or declines."""
-    return frozenset(
-        r.stated[0] for r in stated if not r.decided and r.stated[1] in ("drop", "decline")
-    )
+_LeftForm = Literal["row", "restated", "quoted", "line", "words"]
+
+
+class _Left(NamedTuple):
+    """A decision an answer states in a part that the reading of its rows left.
+
+    ``form``: a row object; a list, or rows, quoted in sentences that decide all
+    the answer does (``restated``); another value it quotes, or a row that is
+    not sure (``quoted``); a line with its decision right behind the technique
+    (``line``), or anywhere else in what it says (``words``).
+    """
+
+    stated: _Stated
+    at: int
+    form: _LeftForm
+
+
+def _decides_at_once(line: str) -> bool:
+    """Whether ``line`` has its decision right behind the technique it names first.
+
+    The decision and nothing more: with a further word behind it, it is a
+    sentence about the technique and may say the opposite.
+    """
+    tid = _TECHNIQUE_ID_RE.search(line)
+    separator = _ID_SEPARATOR_RE.search(line, tid.end()) if tid else None
+    rest = line[separator.end() :] if separator else ""
+    decision = _DECISION_AT_RE.match(rest) or _MAP_DECISION_AT_RE.match(rest)
+    return bool(decision and _DECISION_CLOSED_RE.match(rest, decision.end()))
+
+
+def _left_in(
+    text: str, rows: Sequence[_AnswerRow], quoted: Collection[int], mapped: Collection[str]
+) -> Iterator[_Left]:
+    """What ``text`` decides beside the ``rows`` read of it; ``quoted`` is where a quote stands."""
+    answered = _decided_in(rows)
+    rest = _blanked(text, {(row.at, row.end) for row in rows})
+    values = [value for value in _values_in(rest) if value is not None]
+    quotes = [value for value in values if value.at in quoted]
+    every = answered <= _decided_in(row for value in quotes for row in value.rows)
+    every = every and (len(quotes) > 1 or any(value.listed for value in quotes))
+    for value in values:
+        form: _LeftForm = "row"
+        if value.at in quoted:
+            form = "restated" if every else "quoted"
+        for row in value.rows:
+            read = _row_decision(row.fields), _row_map_decision(row.fields)
+            if one := _stated(*read, mapped):
+                yield _Left(one, value.at, form)
+    at = 0
+    for line in _blanked(rest, {(v.at, v.end) for v in values}).splitlines(keepends=True):
+        # A row that does not parse is read as its words.
+        words = _QUOTES_RE.sub(" ", line)
+        if one := _stated(_line_decision(words), _line_map_decision(words), mapped):
+            yield _Left(one, at, "line" if _decides_at_once(words) else "words")
+        at += len(line)
+
+
+def _compared(
+    settled: Mapping[str, _StatedRow], left: Iterable[_Left], *, marked: bool
+) -> tuple[set[str], set[str]]:
+    """The techniques that what a reading ``left`` makes unread, and those it is a doubt on.
+
+    Beside rows that are the items of a list (``marked``) one that only what was
+    left decides is unread, and so is one it decides otherwise behind its row:
+    which is the last word cannot be told. Beside other rows a technique that
+    was left out stays so, unless a row or a line keeps it: one value the answer
+    quotes and a note on why one was left out decide nothing. One decided
+    otherwise is unread where a whole answer is restated in sentences; else the
+    row read (``settled``) stands, with the doubt told. A line is no doubt.
+    """
+    unread: set[str] = set()
+    doubts: set[str] = set()
+    for one in left:
+        tid, word = one.stated[:2]
+        held = settled.get(tid)
+        if held is None:
+            if marked or (one.form not in ("quoted", "words") and word in ("keep", "map")):
+                unread.add(tid)
+        elif one.at < held.end or word == held.stated[1]:
+            continue
+        elif held.marked or one.form == "restated":
+            unread.add(tid)
+        elif one.form not in ("line", "words"):
+            doubts.add(tid)
+    return unread, doubts - unread
 
 
 def read_technique_answer(
@@ -2985,13 +3199,20 @@ def technique_reading(
     or ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
     other form states nothing, and the id is left undecided. The entry and row
     a keep or a map names are read beside it (``_row_named``, ``_line_named``).
-    ``cut`` says that the output limit ended the answer. Of an answer that is
-    not read whole, only what is sure is taken (:func:`_settled_rows`).
+    ``cut`` says that the output limit ended the answer. A value the answer
+    quotes behind it takes no place in it (:func:`_without_quoted`), unless
+    nothing else of it can be read. Of an answer that is not read whole, only
+    what is sure is taken (:func:`_settled_rows`). What the reading of its rows
+    leaves is compared with them (:func:`_compared`).
     """
-    body = _without_reasoning(text)
+    said = _without_reasoning(text)
+    body, quoted = _without_quoted(said)
     wanted = {str(tid).upper() for tid in asked}
     mapped = {str(tid).upper() for tid in mappable}
     rows, whole = _answer_rows(body, cut=cut)
+    if quoted and not rows:
+        body, quoted = said, frozenset()
+        rows, whole = _answer_rows(body, cut=cut)
     unreadable: set[str] = set()
     stated: list[_StatedRow] = []
     if rows:
@@ -3001,8 +3222,7 @@ def technique_reading(
             kept, map_ = _row_decision(row.fields), _row_map_decision(row.fields)
             decision = _stated(kept, map_, mapped)
             if decision is not None:
-                named = _row_named(row.fields)
-                stated.append(_StatedRow(decision, named, row.whole, row.decided))
+                stated.append(_StatedRow(decision, _row_named(row.fields), *row[1:]))
             elif kept is None and map_ is None and (tid := _row_technique(row.fields)):
                 unreadable.add(tid)
     else:
@@ -3013,28 +3233,26 @@ def technique_reading(
             for line in body.splitlines()
             if (d := _stated(_line_decision(line), _line_map_decision(line), mapped)) is not None
         ]
-    found: dict[str, Any] = {}
-    doubted: set[str] = set()
-    for one in stated if whole else _settled_rows(stated):
-        tid = one.stated[0]
-        if tid not in wanted:
-            continue
-        found.pop(tid, None)
-        found[tid] = _decision(one.stated, one.named)
-        if not one.whole:
-            doubted.add(tid)
+    settled = {one.stated[0]: one for one in (stated if whole else _settled_rows(stated))}
+    unsure = [_Left(one.stated, one.at, "quoted") for one in stated if not one.decided]
+    left = _left_in(said, rows, quoted, mapped) if rows else ()
+    lost, doubts = _compared(settled, [*unsure, *left], marked=any(row.marked for row in rows))
+    found = {
+        tid: _decision(one.stated, one.named)
+        for tid, one in settled.items()
+        if tid in wanted and tid not in lost
+    }
     order = [str(t).upper() for t in asked]
     reading = _reading_of(
         sorted(found.values(), key=lambda d: order.index(d.technique_id)),
         asked,
         whole=whole,
-        unreadable=unreadable,
+        unreadable=unreadable | lost,
         rows_asked=rows_asked,
     )
-    standing = {d.technique_id for d in reading.decisions if d.decision in ("keep", "map")}
     return reading._replace(
-        doubted=frozenset(doubted),
-        contradicted=frozenset() if whole else _contradicted_in(stated) & standing,
+        doubted=frozenset(tid for tid in found if not settled[tid].whole),
+        contradicted=frozenset(doubts & {d.technique_id for d in reading.decisions}),
     )
 
 

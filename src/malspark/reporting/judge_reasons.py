@@ -11,12 +11,21 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from malspark.schemas.isr_models import (
+    JUDGE_CONTRADICTED_NOTE,
+    JUDGE_DROPPED_MARKER,
+    JUDGE_ROW_NOTE,
+)
 from malspark.utils.marked_cut import CUT_MARK
 
 # The words a judge's reason is printed after in the ATT&CK table, and the
 # width its printed reason keeps to.
 _JUDGE_REASON_OPENERS = ("the judge dropped it (", "kept by the judge when asked (")
 JUDGE_REASON_WIDTH = 200
+# What the platform says behind a reason whose decision a later part of the answer doubts, and
+# the bracket that closes such a reason: the row it names may stand between them.
+_DOUBT = f"; {JUDGE_CONTRADICTED_NOTE}"
+_DOUBTED_CLOSE_RE = re.compile(rf"\)(?=(?:; {re.escape(JUDGE_ROW_NOTE)}[^;]*)?{re.escape(_DOUBT)})")
 # Where one sentence ends and the next begins.
 _SENTENCE_BREAK_RE = re.compile(r"(?<=[.!?])[\"')\]]?\s+(?=[A-Z\"'(\[])")
 # A sentence that is the model's own working rather than its reason: one that
@@ -198,6 +207,21 @@ def _word_kept(text: str, width: int) -> int:
     return len(cut.rstrip(" ,;:"))
 
 
+def _reason_end(text: str, lowered: str, at: int) -> tuple[int, bool]:
+    """Where the bracket of the reason that starts at ``at`` ends, and whether it closes.
+
+    A bracket the judge's own words leave open or close too often does not hide the doubt the
+    platform sets behind them; else it ends where it balances, or with ``text``."""
+    later = [found for opener in _JUDGE_REASON_OPENERS if (found := lowered.find(opener, at)) >= 0]
+    if doubted := _DOUBTED_CLOSE_RE.search(text, at, min(later, default=len(text))):
+        return doubted.end(), True
+    depth, end = 1, at
+    while end < len(text) and depth:
+        depth += {"(": 1, ")": -1}.get(text[end], 0)
+        end += 1
+    return end, depth == 0
+
+
 def judge_reason_spans(text: str) -> list[tuple[int, int, int]]:
     """Where each judge's reason stands in ``text``, a status or a note as
     :func:`judge_reasons_shown` prints it: for each, where the judge's words start and end
@@ -219,11 +243,8 @@ def judge_reason_spans(text: str) -> list[tuple[int, int, int]]:
         open_at = start + next(
             len(opener) for opener in _JUDGE_REASON_OPENERS if lowered.startswith(opener, start)
         )
-        depth, end = 1, open_at
-        while end < len(text) and depth:
-            depth += {"(": 1, ")": -1}.get(text[end], 0)
-            end += 1
-        inner = end - 1 if depth == 0 else len(text)
+        end, closed = _reason_end(text, lowered, open_at)
+        inner = end - 1 if closed else len(text)
         words = text[open_at:inner].rstrip()
         # The cut mark ends the reason as printed: only closing brackets follow it.
         cut = words.rfind(CUT_MARK)
@@ -241,7 +262,8 @@ def judge_reasons_shown(text: str) -> tuple[str, int]:
     The reason is the bracket after "the judge dropped it" or "kept by the
     judge when asked", to its matching close (to the end, where the bracket is
     never closed). The second value is where the last reason printed ends in
-    the returned text, ``0`` when there is none.
+    the returned text, with the platform's doubt right behind it, ``0`` when
+    there is neither.
     """
     said, through, _cut = _reasons_shown(text)
     return said, through
@@ -278,15 +300,7 @@ def _reasons_shown(text: str) -> tuple[str, int, list[int]]:
             break
         start, opener = min(starts)
         open_at = start + len(opener)
-        depth = 1
-        end = open_at
-        while end < len(text) and depth:
-            if text[end] == "(":
-                depth += 1
-            elif text[end] == ")":
-                depth -= 1
-            end += 1
-        closed = depth == 0
+        end, closed = _reason_end(text, lowered, open_at)
         inner = text[open_at : end - 1] if closed else text[open_at:]
         shown, left = _reason_shown(inner, JUDGE_REASON_WIDTH)
         # A reason printed in part ends in the cut mark (:func:`_reason_shown`).
@@ -295,6 +309,11 @@ def _reasons_shown(text: str) -> tuple[str, int, list[int]]:
         out.append(text[at:open_at] + shown + (")" if closed else ""))
         at = end
         through = len("".join(out))
+    # The doubt is printed whole with the decision it is on, which may have no reason.
+    if through and text.startswith(_DOUBT, at):
+        through += len(_DOUBT)
+    elif not through and text.startswith(f"{JUDGE_DROPPED_MARKER}{_DOUBT}"):
+        through = len(JUDGE_DROPPED_MARKER) + len(_DOUBT)
     out.append(text[at:])
     return "".join(out), through, marks
 

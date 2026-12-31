@@ -1086,8 +1086,8 @@ class TechniqueReview(_SpecConformantModel):
     # cut at the output limit or whose JSON is broken: each stands as one of a
     # question that had no answer, never as one the judge left out.
     unread: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
-    # The techniques the answer keeps or maps and a later part of it, not read
-    # for certain, drops or declines: each stands, and its row says so.
+    # The techniques the answer decides and a later part of it, not read for
+    # certain, decides otherwise: each stands as decided, and its row says so.
     contradicted: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     # Of the techniques the question had no answer for, or none that could be
     # read, the ones no entry cited for which holds a row that can show an act:
