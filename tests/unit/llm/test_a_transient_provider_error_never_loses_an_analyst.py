@@ -23,8 +23,10 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
+import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -113,7 +115,9 @@ def _no_real_backoff(monkeypatch: pytest.MonkeyPatch) -> list[float]:
         waits.append(seconds)
 
     monkeypatch.setattr(asyncio, "sleep", _record)
-    monkeypatch.setattr("malspark.llm.transient.time.sleep", waits.append)
+    # The module's own clock: under load another part of the platform sleeps in between.
+    clock = SimpleNamespace(**{**vars(time), "sleep": waits.append})
+    monkeypatch.setattr("malspark.llm.transient.time", clock)
     return waits
 
 
