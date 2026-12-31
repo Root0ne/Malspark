@@ -535,13 +535,13 @@ _FIELD_LABEL_RE = re.compile(
 _FIELD_LINE_RE = re.compile(_FIELD_LABEL_RE.pattern + r"[ \t*_]*+:", re.IGNORECASE)
 # One that cites an entry or states a number or a technique id.
 _FIELD_STATED_RE = re.compile(_FIELD_LINE_RE.pattern + r"[^\n\d]*+\d", re.IGNORECASE)
-# What a ``WITHDRAW`` line writes after its reason as the finding in its place: a part
-# that says no more than "superseded" or "corrected finding", and then words that do
-# not name a claim ("superseded: see claim 5" points at one written elsewhere).
+# The label a ``WITHDRAW`` line gives the finding it writes in the place of the claim
+# ("Corrected finding: ..."), and words that neither name a claim written elsewhere nor
+# say there is none. A word alone ("superseded.", "replaced: ...") may open a reason.
 _CORRECTED_RE = re.compile(
-    r"[:.;\-\u2013\u2014)][ \t*_]*+(?:superseded|replaced|corrected|restated|revised)"
-    r"(?:[ \t]++(?:claim|finding|statement|wording))?+[ \t*_]*+[:.;\-\u2013\u2014][ \t*_]*+"
-    r"(?!(?:(?:see|by|in|as|with)[ \t]++)?+claims?\b)(?=\w)",
+    r"[:.;\-\u2013\u2014)][ \t*_]*+(?:corrected|restated|revised)"
+    r"[ \t]++(?:claim|finding|statement|wording)[ \t*_]*+[:\-\u2013\u2014][ \t*_]*+"
+    r"(?!(?:(?:see|by|in|as|with)[ \t]++)?+claims?\b|none\b)[`\"'(\[\u2018\u201c]?+\w",
     re.IGNORECASE,
 )
 

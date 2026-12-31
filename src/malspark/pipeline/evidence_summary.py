@@ -99,6 +99,25 @@ def asserted_techniques(
     return _named_in(entry, rows_of_the_sample(getattr(entry, "structured", None), asked))
 
 
+def asserting_entries(ledger: Sequence[Any] | None) -> dict[str, list[str]]:
+    """``{technique id: [entry id]}``: the asserting entries whose own rows name each technique.
+
+    In ledger order, each id as the entry writes it. An entry that repeats an earlier
+    one and an id the catalogue does not hold (:func:`invalid_technique_ids`) are left out.
+    """
+    entries = list(ledger or ())
+    invalid = invalid_technique_ids(entries)
+    ordered = launch_ordered(entries)
+    found: dict[str, list[str]] = {}
+    for entry in entries:
+        if asserting_source(entry) is None or getattr(entry, "repeated_of", None):
+            continue
+        for tid in asserted_techniques(entry, ordered):
+            if tid not in invalid:
+                found.setdefault(tid, []).append(str(getattr(entry, "id", "") or ""))
+    return found
+
+
 def _named_in(entry: Any, structured: Any) -> set[str]:
     """The technique ids ``structured``, an answer of ``entry``'s tool, names as it declares."""
     if read_by_name(entry):

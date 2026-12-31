@@ -2014,28 +2014,41 @@ class RootCount:
         """Count what ``(text, ids cited, those cited for an absence)`` per statement read.
 
         An entry cited for an absence gives no root. It is noted as cited so unless
-        another of the statements cites it for what is there, or it is among
-        ``shown``, the entries whose own rows show the technique.
+        another of the statements cites it for what is there. One among ``shown``, the
+        entries whose own rows name the technique, is read as any other.
         """
-        cited = [(roots._citations(text, ids), absent) for text, ids, absent in statements]
-        there = {str(i).strip().lower() for i in shown}
-        there.update(c for held, absent in cited for c, *_ in held if c not in absent)
+        own = {str(i).strip().lower() for i in shown}
+        cited = [
+            (roots._citations(text, ids), {i for i in absent if i not in own})
+            for text, ids, absent in statements
+        ]
+        there = {c for held, absent in cited for c, *_ in held if c not in absent}
         noted = {f"{c}: {CITED_FOR_AN_ABSENCE}" for c in there}
         for held, absent in cited:
             found, reasons = _roots_of(held, absent)
             self.add(found, [reason for reason in reasons if reason not in noted])
 
 
+def _read_nothing(citation: str, reasons: Sequence[str]) -> bool:
+    """Whether ``reasons`` say the run holds no ``citation``, or only a call that failed."""
+    nothing = (FAILED, NO_ENTRY.format(entry=citation), NO_ITEM.format(item=citation))
+    return any(reason == f"{citation}: {why}" for reason in reasons for why in nothing)
+
+
 def _roots_of(
     cited: Sequence[tuple[str, list[str], list[str]]], absent: Collection[str]
 ) -> tuple[list[str], list[str]]:
-    """``(roots, no: reasons)`` of one statement's citations (``RunRoots._citations``)."""
+    """``(roots, no: reasons)`` of one statement's citations (``RunRoots._citations``).
+
+    One cited for an absence (``absent``) gives no root. An id the run does not hold
+    and a call that failed show no absence either, and keep the reason they have.
+    """
     if not cited:
         return [], [NO_CITATION]
     roots: dict[str, None] = {}
     reasons: list[str] = []
     for citation, held, said in cited:
-        if citation in absent:
+        if citation in absent and not _read_nothing(citation, said):
             reasons.append(f"{citation}: {CITED_FOR_AN_ABSENCE}")
             continue
         roots.update(dict.fromkeys(held))
