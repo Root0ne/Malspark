@@ -19,7 +19,7 @@ from langchain_core.language_models.fake_chat_models import FakeMessagesListChat
 
 from malspark.core.config import Settings
 from malspark.core.container import ServiceContainer
-from malspark.llm.context_window import CHARS_PER_TOKEN, WindowFact, output_cap_for
+from malspark.llm.context_window import UNMEASURED_CHARS_PER_TOKEN, WindowFact, output_cap_for
 
 # Hosted models whose vendors declare a maximum output in the vendored table.
 DEEPSEEK = "deepseek-v4-pro"
@@ -123,7 +123,7 @@ class TestAMaximumOutputPastTheWindow:
     def test_the_sections_have_room_for_their_prompt(self) -> None:
         _narrative, composer, _judge = _stage(200000, DEEPSEEK)
 
-        assert composer._room_chars() == (200000 - 50000) * CHARS_PER_TOKEN
+        assert composer._room_chars() == (200000 - 50000) * UNMEASURED_CHARS_PER_TOKEN
 
     def test_a_section_is_written_with_its_claims(self) -> None:
         from malspark.reporting.composer import SELECTED_NOTE
@@ -157,7 +157,7 @@ class TestAMillionTokenWindow:
     def test_the_section_prompt_has_room(self) -> None:
         _narrative, composer, _judge = _stage(1000000, HAIKU)
 
-        assert composer._room_chars() == (1000000 - HAIKU_MAXIMUM) * CHARS_PER_TOKEN
+        assert composer._room_chars() == (1000000 - HAIKU_MAXIMUM) * UNMEASURED_CHARS_PER_TOKEN
         prompt, degradations = _compose_one(composer)
         assert "The sample writes example value 4." in prompt
         assert not [reason for reason in degradations if "window" in reason]
@@ -202,7 +202,7 @@ class TestAMixedFallbackList:
     def test_the_evidence_room_fits_every_model_of_the_list(self) -> None:
         composer = self._composer()
 
-        assert composer._room_chars() == (65536 - 16384) * CHARS_PER_TOKEN
+        assert composer._room_chars() == (65536 - 16384) * UNMEASURED_CHARS_PER_TOKEN
 
     def test_a_prompt_every_model_holds_beside_its_cap_is_not_held(self) -> None:
         from langchain_core.messages import HumanMessage

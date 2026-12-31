@@ -1643,8 +1643,8 @@ def selected_request(
     frame: SelectedFrame, material: Material, room: int, *, window: int | None = None
 ) -> _Request:
     """The request of a section with a selection of its ``material`` in ``room`` characters, the
-    system text in them; in what its model's ``window`` holds where ``room``, a price step's,
-    takes not even the names of the material."""
+    system text in them; in what its model's ``window`` holds at most where ``room``, a price
+    step's or worked out at a cautious rate, takes not even the names of the material."""
 
     def _with(shown: Selection, spare: int = 0) -> _Request:
         """The request that shows ``shown``; ``spare`` is the room it is known to leave."""
@@ -1703,7 +1703,7 @@ def selected_request(
 
     request = _within(room)
     if request is None and (window is None or window > room):
-        # The price step is no bound of the model's: what it does not hold, the window may.
+        # Neither is a bound of the model's: what they do not hold, the window may.
         least = len(_SYSTEM) + len(_chosen(0, False).text) + LEAST_SELECTED_CHARS
         request = _within(least if window is None else min(window, least))
     if request is None:
@@ -3100,7 +3100,9 @@ class ReportComposer:
             reads=reads,
         )
 
-        request = selected_request(frame, material, room, window=self._room_chars())
+        from malspark.llm.context_window import CHARS_PER_TOKEN
+
+        request = selected_request(frame, material, room, window=self._room_chars(CHARS_PER_TOKEN))
         logger.info(
             "ReportComposer: section '%s' is shown %d of %d characters of its request: the "
             "selection for the %d there is room for.",
@@ -3168,7 +3170,8 @@ class ReportComposer:
             # No shorter request can be built: a prompt past the window is stated, never cut.
             self._note_degradation(
                 f"The {section} section's prompt ({whole} characters) exceeds the {room} its "
-                "model's context window leaves after the reply: its rules, its facts and the "
+                "model's context window leaves after the reply, reckoned at "
+                f"{self._room_rate():.2g} characters a token: its rules, its facts and the "
                 "names of its material alone take more."
             )
         # How much of the text is the head the other sections of its group
@@ -3343,20 +3346,26 @@ class ReportComposer:
         """``(window, output cap)`` for each model of the list whose window is known."""
         return [(window, cap) for _label, window, cap in self._model_rooms()]
 
-    def _room_chars(self) -> int | None:
+    def _room_rate(self) -> float:
+        """The characters a token a section's room is worked out at."""
+        from malspark.llm.context_window import room_chars_per_token
+
+        return room_chars_per_token(getattr(self, "input_meter", None), REPORTER_AGENT_KEY)
+
+    def _room_chars(self, rate: float | None = None) -> int | None:
         """The characters a section's whole prompt may take, or ``None`` with no window known.
 
         ``(window − output budget) × chars per token`` for each model of the
         list (:meth:`_room_pairs`), the smallest of them, and never below zero:
-        a budget that takes the whole window leaves no room, not a debt. A
-        window nothing reported sizes nothing.
+        a budget that takes the whole window leaves no room, not a debt. The
+        characters a token are what the run's calls held (:meth:`_room_rate`),
+        or ``rate``. A window nothing reported sizes nothing.
         """
         pairs = self._room_pairs()
         if not pairs:
             return None
-        from malspark.llm.context_window import chars_for_tokens
-
-        return min(max(0, chars_for_tokens(window - cap)) for window, cap in pairs)
+        held = rate or self._room_rate()
+        return min(max(0, int((window - cap) * held)) for window, cap in pairs)
 
     def _call_bound(self, turns: Sequence[BaseMessage]) -> int | None:
         """The ``max_tokens`` one call of this section is held to, or ``None``.
@@ -4004,7 +4013,10 @@ class ReportComposer:
                         no_more_room,
                     )
                     return False
-            room = self._room_chars()
+            from malspark.llm.context_window import CHARS_PER_TOKEN
+
+            # What is not sent is lost for certain, so the budget's own rate decides it.
+            room = self._room_chars(CHARS_PER_TOKEN)
             if room is None:
                 return True
             fits = sum(len(_message_text(turn)) for turn in turns) <= room

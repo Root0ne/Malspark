@@ -5785,7 +5785,7 @@ class JudgeAgent(BudgetMeter):
             if isinstance(budget, ContextBudget) and budget.derives:
                 reserve += int(budget.tool_budget_chars() * ANSWER_SHARE)
                 cap = int(self._built_cap_tokens() or 0)
-                reserve += int(cap * float(budget.chars_per_token))
+                reserve += int(cap * self._room_rate(budget.chars_per_token))
         except Exception as exc:  # noqa: BLE001 — a reserve not read keeps the question's
             self.logger.debug("Mediator: the entries' reserve was not read (%s).", exc)
         return reserve
@@ -6332,7 +6332,7 @@ class JudgeAgent(BudgetMeter):
             # an answer could close in; with less room than the output cap it
             # is sent, held to that room (``_turn``).
             nonlocal retry_unsent
-            left = self._output_left(turns)
+            left = self._output_left(turns, whether=True)
             retry_unsent = left is not None and left < least
             return not retry_unsent
 
@@ -7350,7 +7350,7 @@ class JudgeAgent(BudgetMeter):
         slot = object()
         try:
             cap = self._output_cap().tokens or None
-            left = self._output_left(turns)
+            left = self._output_left(turns, whether=True)
             if left is not None and left < min(cap or _LEAST_VERDICT_TOKENS, _LEAST_VERDICT_TOKENS):
                 self.logger.warning("%s not asked: it fills the model's window.", what)
                 return "", "not asked: it leaves no room for an answer in the model's window"
@@ -7391,21 +7391,28 @@ class JudgeAgent(BudgetMeter):
         text = _answer_text(answer).strip()
         return text, "" if text else self._no_answer_reason(answer, cap)
 
-    def _output_left(self, turns: list[Any]) -> int | None:
-        """The answer tokens the window holds after ``turns``; ``None`` where none is known."""
-        room = self._question_room(_prompt_chars(turns), 0)
-        if room is None:
-            return None
+    def _output_left(self, turns: list[Any], *, whether: bool = False) -> int | None:
+        """The answer tokens the window holds after ``turns``; ``None`` where none is known.
+
+        At the measured rate, the budget's where no call was counted. With ``whether`` the
+        question is whether to send ``turns`` at all, and the budget's own rate decides it: a
+        question not sent is lost for certain, one refused loses no more.
+        """
         from malspark.llm.context_window import CHARS_PER_TOKEN
 
-        per_token = getattr(self._context_budget(), "chars_per_token", None) or CHARS_PER_TOKEN
-        return int(room / float(per_token))
+        most = getattr(self._context_budget(), "chars_per_token", None) or CHARS_PER_TOKEN
+        rate = float(most) if whether else self._room_rate(most, unmeasured=most)
+        room = self._question_room(_prompt_chars(turns), 0, rate)
+        return None if room is None else int(room / rate)
 
-    def _question_room(self, fixed_chars: int, cap_tokens: int) -> int | None:
-        """How many characters of evidence text the technique question can carry, or ``None``.
+    def _question_room(
+        self, fixed_chars: int, cap_tokens: int, rate: float | None = None
+    ) -> int | None:
+        """How many characters of text a question of the judge can carry, or ``None``.
 
-        The job's learned window, less the judge's output cap, in the budget's
-        own characters per token, less what the rest of the question weighs.
+        The job's learned window, less the judge's output cap, at the characters a
+        token the run's calls held (:meth:`_room_rate`) or at ``rate``, less what the
+        rest of the question weighs.
         ``None`` when no window is learned: there is nothing to measure
         against, and the evidence goes whole.
         """
@@ -7413,7 +7420,7 @@ class JudgeAgent(BudgetMeter):
         if budget is None or not getattr(budget, "derives", False):
             return None
         try:
-            per_token = float(budget.chars_per_token)
+            per_token = rate or self._room_rate(budget.chars_per_token)
             room = int((int(budget.window.tokens) - int(cap_tokens)) * per_token)
         except Exception:  # noqa: BLE001 — a budget that cannot say measures nothing
             return None

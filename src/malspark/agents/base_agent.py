@@ -145,6 +145,7 @@ from malspark.llm.anthropic_history import (
 from malspark.llm.context_window import (
     CHARS_PER_TOKEN,
     NO_ROOM_RUN_STATE,
+    UNMEASURED_CHARS_PER_TOKEN,
     chars_for_tokens,
     tool_definition_chars,
     window_full_error,
@@ -6102,6 +6103,16 @@ class BudgetMeter:
     def _input_meter(self) -> Any:
         """The job's input meter (``core.input_meter``), or ``None`` outside a job."""
         return getattr(getattr(self, "_container", None), "input_meter", None)
+
+    def _room_rate(
+        self, most: float = CHARS_PER_TOKEN, unmeasured: float = UNMEASURED_CHARS_PER_TOKEN
+    ) -> float:
+        """The characters a token one question's room is worked out at, at most ``most``
+        (``context_window.room_chars_per_token``)."""
+        from malspark.llm.context_window import room_chars_per_token
+
+        meter = getattr(getattr(self, "_container", None), "input_meter", None)
+        return room_chars_per_token(meter, str(getattr(self, "name", "") or ""), most, unmeasured)
 
     def _note_request(
         self, messages: Sequence[Any], *, kind: str, loop: Any = None, definitions: int = 0
@@ -13241,15 +13252,17 @@ class BaseAnalyst(BudgetMeter, ABC):
     def _fits_the_window(self, messages: list[Any], cap: int) -> bool:
         """Whether ``messages`` and an answer of ``cap`` tokens fit this model's window.
 
-        Measured against the job's learned window, in the budget's own
-        characters per token. With no window learned there is nothing to
-        measure against, and the question is asked.
+        Measured against the job's learned window, at the characters a token
+        the run's calls held (:meth:`_room_rate`), the budget's where none was
+        counted: what is not asked is lost for certain. With no window learned
+        there is nothing to measure against, and the question is asked.
         """
         budget = BaseAnalyst._context_budget(self)  # type: ignore[arg-type]
         if budget is None or not getattr(budget, "derives", False):
             return True
         try:
-            per_token = float(budget.chars_per_token)
+            most = float(budget.chars_per_token)
+            per_token = BudgetMeter._room_rate(self, most, unmeasured=most)
             room = (int(budget.window.tokens) - int(cap)) * per_token
         except Exception:  # noqa: BLE001 — a budget that cannot say leaves the question asked
             return True
@@ -13655,20 +13668,19 @@ class BaseAnalyst(BudgetMeter, ABC):
     def _window_room_chars(self, cap: int) -> float | None:
         """The characters a prompt may take beside an answer of ``cap`` tokens, or ``None``.
 
-        The job's learned window first, in the budget's own characters per
-        token; with none learned, the window recorded on the model as the
-        settings declared it or its server reported it, then the vendored
-        table's row for its family. ``None`` when no window is known.
+        At the characters a token the run's calls held (:meth:`_room_rate`).
+        The job's learned window first; with none learned, the window recorded
+        on the model as the settings declared it or its server reported it, then
+        the vendored table's row for its family. ``None`` when no window is known.
         """
         from malspark.llm.context_window import WindowFact, built_window, table_window
 
         budget = BaseAnalyst._context_budget(self)  # type: ignore[arg-type]
-        per_token = float(CHARS_PER_TOKEN)
-        tokens = 0
+        tokens, most = 0, float(CHARS_PER_TOKEN)
         try:
             learned = isinstance(getattr(budget, "window", None), WindowFact)
             if budget is not None and learned and getattr(budget, "derives", False) is True:
-                per_token = float(budget.chars_per_token)
+                most = float(budget.chars_per_token)
                 tokens = int(budget.window.tokens)
             else:
                 model = getattr(self, "llm", None)
@@ -13681,7 +13693,7 @@ class BaseAnalyst(BudgetMeter, ABC):
             return None
         # The tool definitions a question carries are part of its prompt.
         definitions = BaseAnalyst._question_definition_chars(self)  # type: ignore[arg-type]
-        return (tokens - int(cap)) * per_token - definitions
+        return (tokens - int(cap)) * BudgetMeter._room_rate(self, most) - definitions
 
     def _with_cited_entries(
         self,

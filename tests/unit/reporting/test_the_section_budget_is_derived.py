@@ -174,11 +174,11 @@ class TestNeverPastTheModelsMaximum:
         assert "held at the model's 16384-token context window" in composer.budget_note
 
     def test_a_million_token_window_leaves_the_rest_for_the_evidence(self) -> None:
-        from malspark.llm.context_window import CHARS_PER_TOKEN
+        from malspark.llm.context_window import UNMEASURED_CHARS_PER_TOKEN
 
         composer, _built = _hosted()
 
-        assert composer._room_chars() == (MILLION - MILLION_QUARTER) * CHARS_PER_TOKEN
+        assert composer._room_chars() == (MILLION - MILLION_QUARTER) * UNMEASURED_CHARS_PER_TOKEN
 
 
 class TestTheReportersModel:
@@ -228,10 +228,10 @@ class TestTheMaterialSharesTheWindow:
 
     def test_the_room_is_what_the_window_leaves_after_the_reply(self) -> None:
         composer, _built = _composer(16384)
-        from malspark.llm.context_window import CHARS_PER_TOKEN
+        from malspark.llm.context_window import UNMEASURED_CHARS_PER_TOKEN
 
-        assert composer._room_chars() == (16384 - 4096) * CHARS_PER_TOKEN
-        fits = (16384 - 4096) * CHARS_PER_TOKEN - len(composer_module._SYSTEM)
+        assert composer._room_chars() == (16384 - 4096) * UNMEASURED_CHARS_PER_TOKEN
+        fits = int((16384 - 4096) * UNMEASURED_CHARS_PER_TOKEN) - len(composer_module._SYSTEM)
         assert not composer._passes_its_room("x" * fits, composer_module._IntroOut)
         assert composer._passes_its_room("x" * (fits + 1), composer_module._IntroOut)
 
@@ -245,7 +245,9 @@ class TestTheMaterialSharesTheWindow:
 
         assert (
             "A section is given its whole material where the 16384-token window holds it beside "
-            "the output budget, at 3 characters a token, else a selection of it"
+            "the output budget, at nine tenths of the characters a token the run's requests "
+            "held (2 where none was counted), at most 3, "
+            "else a selection of it"
         ) in composer.budget_note
 
 
@@ -300,8 +302,27 @@ class TestTheClaimsShareTheWindow:
         assert whole <= (4000 - 1000) * CHARS_PER_TOKEN
         assert whole > (4000 - 1000) * CHARS_PER_TOKEN * 3 // 4
 
+    @pytest.mark.parametrize("window", [3_600, 4_000, 5_200, 8_192])
+    def test_a_cautious_rate_makes_no_section_longer(self, window: int) -> None:
+        """What the smaller room does not hold is chosen for the window's, never past it."""
+        from malspark.core.input_meter import InputMeter
 
-def _compose(isr_reports: dict[str, Any], report: Any = None, **composer: int) -> dict[str, str]:
+        claims = [
+            SimpleNamespace(claim=f"It writes value {i}. " + "x" * 260, evidence_ref="ev_0001")
+            for i in range(40)
+        ]
+        isrs = {"static": SimpleNamespace(claims=claims)}
+        room = {"window_tokens": window, "output_cap": 1000}
+
+        wide, cautious = _compose(isrs, **room), _compose(isrs, input_meter=InputMeter(), **room)
+
+        longer = {s: (len(wide[s]), len(text)) for s, text in cautious.items() if s in wide}
+        longer.pop("_degradations")
+        assert longer
+        assert not {s: two for s, two in longer.items() if two[1] > two[0]}
+
+
+def _compose(isr_reports: dict[str, Any], report: Any = None, **composer: Any) -> dict[str, str]:
     """The human turn each section was sent, by section, from a live ``compose``."""
     import asyncio
     import json
@@ -436,10 +457,10 @@ class TestAWindowTheBudgetFills:
         finally:
             model_output_limits.forget_learned()
 
-        from malspark.llm.context_window import CHARS_PER_TOKEN
+        from malspark.llm.context_window import UNMEASURED_CHARS_PER_TOKEN
 
         assert composer.output_cap == 32768
-        assert composer._room_chars() == (131072 - 32768) * CHARS_PER_TOKEN
+        assert composer._room_chars() == (131072 - 32768) * UNMEASURED_CHARS_PER_TOKEN
         assert composer._call_bound([HumanMessage(content="x" * 3000)]) is None
 
     def test_a_local_judge_cap_past_the_window_is_held_per_call(self) -> None:

@@ -2486,12 +2486,17 @@ class ServiceContainer:
                     for label, (_tokens, why, _window) in budgets.items()
                 )
                 if window_tokens > 0:
-                    from malspark.llm.context_window import CHARS_PER_TOKEN
+                    from malspark.llm.context_window import (
+                        CHARS_PER_TOKEN,
+                        UNMEASURED_CHARS_PER_TOKEN,
+                    )
 
                     budget_note += (
                         ". A section is given its whole material where the "
                         f"{window_tokens}-token window holds it beside the output budget, at "
-                        f"{CHARS_PER_TOKEN} characters a token, else a selection of it"
+                        "nine tenths of the characters a token the run's requests held "
+                        f"({UNMEASURED_CHARS_PER_TOKEN:g} where none was counted), at most "
+                        f"{CHARS_PER_TOKEN}, else a selection of it"
                     )
                 if rc.sections_aim_at_price_step:
                     budget_note += (

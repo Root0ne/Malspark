@@ -104,7 +104,7 @@ class TestAWindowThatCannotHoldIt:
         seen: list[str] = []
         # A window whose room, less the output cap, cannot hold both long parts.
         judge = _judge(seen, window_tokens=0)
-        judge._question_room = lambda fixed, cap: 6_000  # type: ignore[method-assign]
+        judge._question_room = lambda fixed, cap, rate=None: 6_000  # type: ignore[method-assign]
 
         _verdict(judge)
 

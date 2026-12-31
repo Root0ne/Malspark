@@ -1,0 +1,3 @@
+### Fixed
+
+- **A question of the judge is no longer larger than its model's window.** How much a question may hold was worked out at three characters a token, while code and tool answers hold about two, so a question packed to a 200,000-token window could be refused as too long. The room of the mediation, the verdict, the questions after it, an analyst's question after its loop and a section of the report is now worked out at the characters a token the run's own requests held, less a tenth, and at two where the server reports no count. A question that fits is sent as before; one that does not is shortened, and says so, as before.
