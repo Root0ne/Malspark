@@ -6,3 +6,6 @@
   cites under `NOT IN:` no longer counts as an evidence root of the technique, in the report,
   in the corroboration record or in the judge's question. The row counts it apart, as "1
   source cited for an absence".
+- **A corrected finding on a `WITHDRAW` line is asked about.** An answer that only withdrew
+  claims, with the finding in their place on the same line ("superseded. The sample writes …")
+  or with one field under it, was taken as whole and the finding was lost.
