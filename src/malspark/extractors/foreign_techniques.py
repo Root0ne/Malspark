@@ -570,23 +570,21 @@ def _statements(
 
     The absences are the ones the analyst states (``analysis.stated_absence``).
     """
-    from malspark.analysis.stated_absence import absences_of
     from malspark.extractors.capability_matrix import _claim_statement, _finding_statement
 
     out: dict[str, list[tuple[str, list[str], frozenset[str]]]] = {}
     for isr in reports.values():
         said = [
-            ([getattr(claim, "technique_id", None)], _claim_statement("", claim)[1], claim)
+            ([getattr(claim, "technique_id", None)], _claim_statement("", claim)[1])
             for claim in getattr(isr, "claims", None) or []
         ]
         said += [
-            (list(getattr(one, "technique_ids", None) or []), _finding_statement("", one)[1], one)
+            (list(getattr(one, "technique_ids", None) or []), _finding_statement("", one)[1])
             for one in getattr(isr, "findings", None) or []
         ]
-        for tids, (text, ids), statement in said:
-            absent = absences_of(statement) or frozenset()
+        for tids, cited in said:
             for tid in tids:
-                out.setdefault(str(tid or "").strip().upper(), []).append((text, ids, absent))
+                out.setdefault(str(tid or "").strip().upper(), []).append(cited)
     return out
 
 
@@ -675,7 +673,7 @@ def foreign_techniques(
                 if source not in denied and source not in absent_here:
                     rows.behind(alone, source, placed)
             behind.unsettled = behind.unsettled or any(
-                _unsettled(reason) for reason in roots.of_statement(text, ids)[1]
+                _unsettled(reason) for reason in roots.of_statement(text, ids, absent_here)[1]
             )
         own = _of_the_tree(tags, rows, processes)
         if (

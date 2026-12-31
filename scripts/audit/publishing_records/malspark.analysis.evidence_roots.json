@@ -31,6 +31,16 @@
    "text_digest": "a824fe56944b4bbe0bd133edef3bb83810818e09b14e64416f8f45088966d004"
   },
   {
+   "constant": "malspark.analysis.evidence_roots:CITED_FOR_AN_ABSENCE",
+   "condition": "the reason of a cited entry or sandbox item that every statement of the technique citing it says it cites for an absence; stored as '<citation>: <reason>' in roots_not_read of the technique's corroboration row, ATT&CK row and capability cell, which the served full report carries; the ATT&CK table only counts it, apart from the citations whose root could not be read",
+   "basis": ["ClaimEvidence.evidence_ref, the ids after its NOT IN: label", "Finding.not_in_ids"],
+   "test": [
+    "tests/unit/analysis/test_corroboration_counts_evidence_roots.py::TestAnEntryCitedForAnAbsence::test_it_gives_no_root_on_any_surface",
+    "tests/unit/analysis/test_corroboration_counts_evidence_roots.py::TestAnEntryCitedForAnAbsence::test_a_finding_says_it_in_its_field"
+   ],
+   "text_digest": "00c8cf53e54ea4079dd904a82d3656e797ab0816aea41896b64ccc464b1efff1"
+  },
+  {
    "constant": "malspark.analysis.evidence_roots:DEBUG_DIRECTORY",
    "condition": "the root of a PE header answer that states a PDB path; stored in evidence_roots of the technique's corroboration row, ATT&CK row and capability cell, which the served full report carries; the ATT&CK table names it where it is the row's one root",
    "basis": ["pe_info pdb_path"],
@@ -431,15 +441,16 @@
   },
   {
    "function": "malspark.analysis.evidence_roots:roots_phrase",
-   "condition": "prints in an ATT&CK table row's corroboration words where the row holds roots or unread citations: one root named, several counted, the unread citations counted beside them or alone; nothing where it holds neither",
+   "condition": "prints in an ATT&CK table row's corroboration words where the row holds roots or unread citations: one root named, several counted, the unread citations and, apart from them, the sources cited for an absence counted beside them or alone; nothing where it holds none of them",
    "basis": ["TTPMapping.evidence_roots", "TTPMapping.roots_not_read"],
    "test": [
     "tests/unit/analysis/test_evidence_roots_writes_each_root_and_each_reason_in_words.py::TestTheRowSaysHowManyRootsItHas::test_one_root_is_named_and_several_are_counted",
     "tests/unit/analysis/test_evidence_roots_writes_each_root_and_each_reason_in_words.py::TestTheRowSaysHowManyRootsItHas::test_the_citations_that_gave_none_are_counted_beside_them",
     "tests/unit/analysis/test_evidence_roots_writes_each_root_and_each_reason_in_words.py::TestTheRowSaysHowManyRootsItHas::test_a_row_with_neither_says_nothing",
+    "tests/unit/analysis/test_corroboration_counts_evidence_roots.py::TestAnEntryCitedForAnAbsence::test_the_words_count_it_apart_from_a_citation_not_read",
     "tests/unit/analysis/test_corroboration_counts_evidence_roots.py::TestTheWords::test_the_report_row_carries_them_inside_its_corroboration_words"
    ],
-   "text_digest": "149181599cc600ec813065ead35561215e2a6de2027adc00b7a85b316eec81a0"
+   "text_digest": "ae631a86d77e6d2770abbf9fd8130712c4a197b2a0b08f72920d4276ae69ca1e"
   }
  ]
 }

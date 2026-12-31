@@ -22263,7 +22263,8 @@ def technique_roots(
 
     ``{tid: RootCount}``, read over the sources ``evidence_summary.collect``
     counts: a valid claim's statement and evidence line, a finding's text and
-    ``evidence_ids``, and each asserting tool's rows that name the id. Empty
+    ``evidence_ids``, and each asserting tool's rows that name the id. An entry
+    a statement cites for an absence gives it no root (``RootCount.read``). Empty
     without a ledger.
     """
     from malspark.analysis.evidence_roots import RootCount, run_roots
@@ -22279,7 +22280,7 @@ def technique_roots(
         return {}
     if found is None:
         found = run_roots(entries)
-    out: dict[str, RootCount] = {}
+    stated: dict[str, list[tuple[str, list[str], frozenset[str]]]] = {}
     for isr in (isrs or {}).values():
         for claim in getattr(isr, "claims", None) or []:
             if not getattr(claim, "technique_id_valid", True):
@@ -22294,16 +22295,18 @@ def technique_roots(
             # ids are fixed-width, so the sort is their issue order; an id a
             # model wrote at another width sorts as a string.
             cited = [*sorted(entry_ids_in(said)), *item_ids_in(ref)]
-            out.setdefault(tid, RootCount()).add(*found.of_statement(said, cited))
+            stated.setdefault(tid, []).append((said, cited, absences_of(claim) or frozenset()))
         for finding in getattr(isr, "findings", None) or []:
             said = f"{getattr(finding, 'title', '') or ''} {getattr(finding, 'detail', '') or ''}"
             cited = [str(i) for i in getattr(finding, "evidence_ids", None) or [] if i]
+            absent = absences_of(finding) or frozenset()
             for raw in getattr(finding, "technique_ids", None) or []:
                 tid = str(raw or "").strip().upper()
                 if tid:
-                    out.setdefault(tid, RootCount()).add(*found.of_statement(said, cited))
+                    stated.setdefault(tid, []).append((said, cited, absent))
     invalid = invalid_technique_ids(entries)
     ordered = launch_ordered(entries)
+    asserting: dict[str, list[str]] = {}
     for entry in entries:
         if asserting_source(entry) is None:
             continue
@@ -22311,9 +22314,13 @@ def technique_roots(
             continue
         for tid in asserted_techniques(entry, ordered):
             if tid not in invalid:
-                out.setdefault(tid, RootCount()).add(
-                    *found.of_assertion(str(getattr(entry, "id", "") or ""), tid)
-                )
+                asserting.setdefault(tid, []).append(str(getattr(entry, "id", "") or ""))
+    out: dict[str, RootCount] = {}
+    for tid in dict.fromkeys([*stated, *asserting]):
+        count = out[tid] = RootCount()
+        count.read(found, stated.get(tid, ()), asserting.get(tid, ()))
+        for entry_id in asserting.get(tid, ()):
+            count.add(*found.of_assertion(entry_id, tid))
     return out
 
 
