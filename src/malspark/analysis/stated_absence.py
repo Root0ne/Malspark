@@ -186,6 +186,14 @@ def stated_absences(evidence_ref: str) -> frozenset[str] | None:
     return frozenset() if none_cited else None
 
 
+def only_cites(line: str) -> bool:
+    """Whether ``line`` is a citation and no sentence: a list of ids and nothing else, or one that
+    begins with the label and cites an id after it. A dash or a star may stand before either."""
+    if _only_ids(line):
+        return True
+    return bool(_LABEL_RE.match(line.lstrip(" \t*_`-")) and stated_absences(line))
+
+
 def ids_marked_absent(value: Any) -> list[str] | None:
     """A finding's ``not_in_ids`` as its analyst wrote it: the ids alone.
 

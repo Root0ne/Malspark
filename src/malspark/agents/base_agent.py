@@ -105,6 +105,7 @@ from malspark.analysis.slot_names import slot_names
 from malspark.analysis.stated_absence import (
     NONE_CITED,
     ids_as_line,
+    only_cites,
     opens_with_label,
     stated_absences,
 )
@@ -2193,6 +2194,18 @@ def _field(
     return at_line_start.search(tail) or anywhere.search(tail)
 
 
+def _cited_under_technique(tail: str, end: int) -> list[str]:
+    """The lines right under a block's TECHNIQUE value, which ends at ``end``, that only cite
+    (``only_cites``).
+
+    An analyst writes there what it left off the EVIDENCE line ("NOT IN: a Run value
+    [ev_0007]"). A sentence that names an id is left out: it may take an entry back, or be the
+    first of the next claim. Each line is read once.
+    """
+    lines = (strip_tool_call_scaffolding(line).strip() for line in tail[end:].splitlines()[1:])
+    return list(itertools.takewhile(only_cites, lines))
+
+
 _ONE_TECHNIQUE_RE = re.compile(ID_BODY, re.IGNORECASE)
 # What a TECHNIQUE line says to claim none.
 _NO_TECHNIQUE = frozenset({"", "NONE", "—", "–", "-"})
@@ -3095,7 +3108,8 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
     A block without an ``EVIDENCE:`` line, or with one that was nothing but
     tool-call scaffolding, cites what its claim sentence cites in brackets:
     those ledger ids (``ledger_ids_cited``) are its evidence, as they would be
-    on the line. An id named in the prose is no citation.
+    on the line. An id named in the prose is no citation. A line right under the
+    TECHNIQUE line that only cites is evidence too (:func:`_cited_under_technique`).
 
     ``require_evidence`` is the static, dynamic and network analysts'
     stricter reading: a block that cites no ledger id, on an EVIDENCE line or
@@ -3158,6 +3172,12 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
                     [i for i in cited if i not in absent],
                     [i for i in cited if i in absent] if absent else [NONE_CITED],
                 )
+        technique_match = _field(tail, _LINE_TECHNIQUE_RE, _BLOCK_TECHNIQUE_LINE_RE)
+        if technique_match:
+            held = {line.strip() for line in evidence_text.splitlines()}
+            under = _cited_under_technique(tail, technique_match.end())
+            under = [line for line in under if line not in held]
+            evidence_text = "\n".join([*filter(None, [evidence_text]), *under])
         if require_evidence and not evidence_text:
             without_evidence += 1
             continue
@@ -3177,7 +3197,6 @@ def read_claim_blocks(text: str, *, require_evidence: bool = False) -> ClaimRead
         # each the analyst's sentence, evidence and confidence as written —
         # what the analyst was asked to rewrite it as — so each id is checked
         # as a technique on its own claim.
-        technique_match = _field(tail, _LINE_TECHNIQUE_RE, _BLOCK_TECHNIQUE_LINE_RE)
         technique_said = technique_match.group(1) if technique_match else ""
         technique_ids, technique_line = read_technique_line(technique_said)
         technique_reason = technique_line_reason(technique_said)
