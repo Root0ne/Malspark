@@ -365,8 +365,7 @@ class TestTheOtherPromptsCarryTheNote:
         words = " It goes on so." * 90
         for claim, room, held in (
             (f"Routine 0xb984 has not been read.{words}", 700, True),
-            (f"It starts.{words} Routine 0xb984 has not been read.", 700, True),
-            (f"It starts.{words} Routine 0xb984 has not been read.", 270, False),
+            (f"It starts.{words} Routine 0xb984 has not been read.", 700, False),
         ):
             rows = [{"label": "static claim 1", "claim": claim, "evidence_ref": ""}]
             material = _material({"claims": rows}, _entries(), None)

@@ -222,6 +222,7 @@ from malspark.reporting.section_selection import (
     ELSEWHERE_CHARS,
     LEFT_OUT,
     SHORT_TAIL_CHARS,
+    WHERE_QUOTED_LEAD,
     Answer,
     Claim,
     Denials,
@@ -1289,17 +1290,15 @@ SELECTED_NOTE = (
     "THIS REQUEST HOLDS A PART OF THE SECTION'S MATERIAL, chosen by code for its length. "
     f"{LEFT_OUT} marks a place where text is left out. A heading that ends in (12 of 80 rows) "
     "shows that many rows of its answer, a row being a line or a piece of a long one. Claims "
-    "shown by their opening or by their label alone say so."
+    "shown by their opening or by their label alone say so. What is left out stands in this run's "
+    "record and is only not shown here, or was cut from an answer before it came here: that alone "
+    "is no ground to write that something was not shown, not read, not found or not established."
 )
 SELECTED_READS_NOTE = (
-    f" {READ_EVIDENCE_TOOL} opens an entry by its id, and a claim whole by its label "
-    '("static claim 3") in place of the id. Before this section says that something was not '
-    "found or not established, open what would hold it."
+    f" Open it, or leave the point out: {READ_EVIDENCE_TOOL} opens an entry by its id, and a "
+    'claim whole by its label, {"evidence_id": "static claim 3"}.'
 )
-SELECTED_NO_READS_NOTE = (
-    " What is left out cannot be opened from here: never write of it that it was not found or "
-    "does not exist."
-)
+SELECTED_NO_READS_NOTE = " It cannot be opened from here: leave the point out."
 # What the marks of the detonations say, where a run has more than one.
 SELECTED_DETONATIONS_NOTE = (
     " (d1), (d2) before a row or in the heading of an answer name the detonation of the sample it "
@@ -1329,8 +1328,8 @@ LIST_SELECTED_NO_READS_NOTE = (
     " A claim it lacks cannot be opened from here: never write of one that it does not exist."
 )
 CLAIMS_BY_OPENING_HEADING = (
-    f"CLAIMS OF THIS SECTION BY THEIR OPENING AND WHAT THEY ADD ({LEFT_OUT} marks what is left "
-    "out):"
+    f"CLAIMS OF THIS SECTION BY THEIR OPENING ({LEFT_OUT} at its end: the rest is left out, and it "
+    "can limit or take back what the opening says; never state the claim from its opening alone):"
 )
 COMPARED_IN_WHOLE_LEAD = (
     "Read by the platform from the whole of the code, rows of which stand above:"
@@ -1386,6 +1385,7 @@ def _material(
     pack: str = "",
     elsewhere: Sequence[Elsewhere] = (),
     standing: str = "",
+    task: str = "",
     detonations: Mapping[str, str] | None = None,
     reads: bool = False,
 ) -> Material:
@@ -1427,6 +1427,7 @@ def _material(
         facts=_facts_part(bundle),
         elsewhere=elsewhere,
         standing=standing,
+        task=task,
         detonations=detonations or {},
         reads=reads,
     )
@@ -1762,7 +1763,6 @@ RULE_ONLY_NOTE = (
     "analyst: write that the rule matched and what it matched, never that the sample "
     "does what the technique names."
 )
-WHERE_QUOTED_LEAD = "the run's evidence: "
 
 
 def _where_quoted(
@@ -3095,6 +3095,7 @@ class ReportComposer:
             pack=str(getattr(self, "_facts_block", "") or ""),
             elsewhere=claims_elsewhere(isr_reports, ELSEWHERE_CHARS),
             standing="\n".join([*filter(None, [frame.state]), *frame.published, instruction]),
+            task=instruction,
             detonations=sandbox_detonations(report),
             reads=reads,
         )
