@@ -218,7 +218,7 @@ class TestARetryInAFullWindow:
         llm = _Llm(*answers)
         judge = JudgeAgent(llm)  # type: ignore[arg-type]
 
-        def _room(fixed_chars: int, cap_tokens: int) -> int:
+        def _room(fixed_chars: int, cap_tokens: int, rate: float | None = None) -> int:
             del fixed_chars, cap_tokens
             return left * CHARS_PER_TOKEN if llm.calls else 10**6
 
@@ -285,7 +285,7 @@ class TestARetryInAFullWindow:
         """A retry that reads evidence grows after it was found to fit."""
         judge, llm = self._judge("I cannot tell.", FIRST, left=0)
         left = iter([2000, 500])
-        judge._output_left = lambda turns: next(left)  # type: ignore[method-assign]
+        judge._output_left = lambda turns, **_: next(left)  # type: ignore[method-assign]
         judge._spend_admits = lambda *_args, **_kwargs: 600  # type: ignore[method-assign]
         await _verdict(judge=judge)
 
@@ -682,7 +682,7 @@ class TestALeafThatCouldNotBeRead:
     @pytest.mark.asyncio
     async def test_is_recorded_where_the_retry_was_not_sent(self) -> None:
         judge = JudgeAgent(_Llm(UNREAD_LEAF))  # type: ignore[arg-type]
-        judge._output_left = lambda turns: 0  # type: ignore[method-assign]
+        judge._output_left = lambda turns, **_: 0  # type: ignore[method-assign]
         verdict = await _verdict(judge=judge)
 
         assert verdict.retries == 0
@@ -928,7 +928,7 @@ class TestTheRetrySOwnWordUnderAnotherVerdict:
         judge = JudgeAgent(_Llm("Verdict: Malware. It injects.", retry))  # type: ignore[arg-type]
         judge._container = MagicMock(event_sink=lambda kind, data: published.append(data))
         # The stand-in container knows no window: the retry is sent.
-        judge._output_left = lambda turns: None  # type: ignore[method-assign]
+        judge._output_left = lambda turns, **_: None  # type: ignore[method-assign]
         verdict = await _verdict(judge=judge)
 
         assert decide_from_bundle(verdict.bundle) == "Malware"

@@ -421,7 +421,7 @@ class TestTheJudgeRecordsWhatItsVerdictPromptShowed:
         seen: list[str] = []
         container = _Container()
         judge = self._judge(seen, container)
-        judge._question_room = lambda fixed, cap: 4_000  # type: ignore[method-assign]
+        judge._question_room = lambda fixed, cap, rate=None: 4_000  # type: ignore[method-assign]
 
         self._verdict(judge, store)
 

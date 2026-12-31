@@ -744,7 +744,9 @@ class TestTheQuestionIsAskedInPartsThatFit:
             LedgerEntry(id="ev_0090", tool="read_memory", output=self.HUGE),
         ]
         if window is not None:
-            analyst._container = MagicMock(get_context_budget=lambda: ContextBudget(window))
+            analyst._container = MagicMock(
+                input_meter=None, get_context_budget=lambda: ContextBudget(window)
+            )
         return analyst
 
     def _settle(self, analyst: _Analyst, *, huge: bool = False) -> AgentISR:
@@ -816,7 +818,7 @@ class TestTheQuestionIsAskedInPartsThatFit:
         base = sum(len(str(m.content)) for m in framed)
         # 42,000 characters past the conversation and a 2,000-character question frame.
         analyst._container = MagicMock(
-            get_context_budget=lambda: _budget(16_384 + (base + 44_000) // 3)
+            input_meter=None, get_context_budget=lambda: _budget(16_384 + (base + 44_000) // 3)
         )
 
         analyst._settle_retry_drops(

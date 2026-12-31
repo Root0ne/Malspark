@@ -159,7 +159,9 @@ class TestTheEntriesFitTheWindow:
         analyst._evidence_entries[1] = LedgerEntry(
             id="ev_0080", agent=NAME, tool="batch_decompile", output="A" * 60_000
         )
-        analyst._container = MagicMock(get_context_budget=lambda: ContextBudget(window))
+        analyst._container = MagicMock(
+            input_meter=None, get_context_budget=lambda: ContextBudget(window)
+        )
         return analyst
 
     def test_an_entry_that_does_not_fit_is_named_by_id_and_the_rest_shown(self) -> None:
@@ -248,7 +250,9 @@ class TestEveryTurnFitsTheLearnedWindow:
         analyst._evidence_entries[2] = LedgerEntry(
             id="ev_0081", agent=NAME, tool="batch_decompile", output="B" * (body // 2)
         )
-        analyst._container = MagicMock(get_context_budget=lambda: ContextBudget(window))
+        analyst._container = MagicMock(
+            input_meter=None, get_context_budget=lambda: ContextBudget(window)
+        )
         return analyst
 
     @staticmethod

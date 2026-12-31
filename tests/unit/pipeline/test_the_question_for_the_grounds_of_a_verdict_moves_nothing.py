@@ -417,7 +417,7 @@ class TestWhatItLeaves:
         llm = _Llm([WRONG], [WRONG])
         judge = JudgeAgent(llm=llm)  # type: ignore[arg-type]
         room = iter(left)
-        monkeypatch.setattr(judge, "_output_left", lambda _turns: next(room))
+        monkeypatch.setattr(judge, "_output_left", lambda _turns, **_: next(room))
         capped = SimpleNamespace(tokens=cap, sentence="")
         monkeypatch.setattr(judge, "_output_cap", lambda: capped)
         return judge, llm

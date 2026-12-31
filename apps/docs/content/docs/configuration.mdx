@@ -1256,6 +1256,19 @@ analyst's salvage is also held to what that time can read and answer at the
 model's measured rates, and is not sent when not even the task fits (see the
 time cap in [architecture](/docs/architecture/evidence-ledger/)).
 
+A question sent once has no such count to correct it: the judge's mediation, its
+verdict, its question about the techniques and the one about the verdict's
+grounds, an analyst's question after its loop, and a section of the report.
+Its room is the window less the reply, at nine tenths of the characters a token
+the run's own requests held as their servers counted them (the agent's own
+requests where it made any, else the whole run's), and at two characters a token
+where no server has reported a count. It is never worked out at more than the
+three above. A question the room holds is sent whole; what does not fit is
+shortened or named by its id, and that is said as it always was. Whether a
+question is sent at all is not decided by the cautious two: where no count was
+reported, for the question about the grounds, and for a second call of the judge
+or of a section, three decides it.
+
 The window itself is learned free of charge and without asking the operator
 anything. In order:
 
@@ -1443,9 +1456,9 @@ and the round's rules, and says nothing. A budget that fills the
 window — a gateway that declares its window as its maximum output, a local
 `llm.judge_max_tokens` at or past the window — so leaves the section no room
 for claims and tool answers. A section whose facts do not fit what the window
-leaves records the degradation "the section's prompt without its claims and
-tool answers … exceeds the … its model's context window leaves after the
-reply", its claims and tool answers are shown as the no-room sentence, and
+leaves records the degradation "the … section's prompt (… characters) exceeds
+the … its model's context window leaves after the reply, reckoned at …
+characters a token", its claims and tool answers are shown as the no-room sentence, and
 the section is still asked.
 
 Every list a section's model writes — flow steps, configuration items,

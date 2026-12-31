@@ -117,6 +117,7 @@ __all__ = [
     "UNKNOWN_WINDOW_TOOL_OUTPUT_CHARS",
     "believable",
     "chars_for_tokens",
+    "room_chars_per_token",
     "declared_window",
     "derive_tool_output_chars",
     "forget_learned_windows",
@@ -189,6 +190,36 @@ def tokens_for_chars(chars: int, per_token: int = CHARS_PER_TOKEN, *, ceil: bool
 def chars_for_tokens(tokens: int, per_token: int = CHARS_PER_TOKEN) -> int:
     """The characters ``tokens`` tokens hold at ``per_token`` characters a token."""
     return int(tokens) * per_token
+
+
+# The share of the measured rate a question's room is worked out at: a question holds more code
+# and tool answers than the calls it was measured over. And the rate where nothing is measured.
+MEASURED_RATE_SHARE, UNMEASURED_CHARS_PER_TOKEN = 0.9, 2.0
+
+
+def room_chars_per_token(
+    meter: Any,
+    agent: str = "",
+    most: float = CHARS_PER_TOKEN,
+    unmeasured: float = UNMEASURED_CHARS_PER_TOKEN,
+) -> float:
+    """The characters a token the room of one whole question is worked out at.
+
+    :data:`MEASURED_RATE_SHARE` of what a token of the run's requests held as ``meter``
+    (``core.input_meter``) read it, ``agent``'s own where it made any, else the run's;
+    ``unmeasured`` where it read nothing yet. Never above ``most``, the budget's own rate,
+    which stands outside a job (no ``meter``), and never below one character. A tool loop's
+    answers keep the budget's rate: the server's count of each turn corrects that one, and
+    nothing corrects a question sent once.
+    """
+    if meter is None:
+        return float(most)
+    read = getattr(meter, "chars_per_token", None)
+    held = read(agent) if callable(read) else None
+    rate = unmeasured
+    if isinstance(held, int | float) and held > 0:
+        rate = held * MEASURED_RATE_SHARE
+    return min(float(most), max(1.0, rate))
 
 
 # What one tool answer may take of the room that is left when it arrives.
