@@ -17,10 +17,7 @@ from typing import Any
 import pytest
 
 from malspark.providers.sandbox_tools import sandbox_services_and_tasks
-from malspark.reporting.evidence_bundles import sandbox_saw_no_persistence
 from malspark.reporting.ledger_projection import persistence_from_ledger
-from malspark.reporting.ledger_report import build_sections
-from malspark.reporting.models import DynamicBehavior, FileHashes, MalwareReport, SampleIdentity
 from malspark.reporting.recorded_events import arranges_a_task
 from malspark.schemas.evidence import EvidenceCounter
 from tests.linear_cost import assert_scales
@@ -86,14 +83,41 @@ class TestAService:
         )
         assert _rows(answer) == [("service", "HarborSvc", "T1543.003")]
 
-    def test_a_create_the_record_says_failed_created_nothing(self) -> None:
+    @pytest.mark.parametrize(
+        "status", [False, 0, "0", "false", "FAILURE", "failed", "error", None, "", "pending", 7]
+    )
+    def test_a_create_the_record_does_not_say_worked_is_no_word_that_it_did(
+        self, status: Any
+    ) -> None:
         answer = sandbox_services_and_tasks(
-            _report([_call("CreateServiceA", "HarborSvc", status=False)])
+            _report([_call("CreateServiceA", "HarborSvc", status=status)])
         )
 
         assert answer["services"] == ["HarborSvc"]
         assert "created_services" not in answer
         assert _rows(answer) == []
+
+    @pytest.mark.parametrize("status", [True, 1, "1", "SUCCESS", "true"])
+    def test_a_create_the_record_says_worked_in_any_form_is_a_row(self, status: Any) -> None:
+        answer = sandbox_services_and_tasks(
+            _report([_call("CreateServiceA", "HarborSvc", status=status)])
+        )
+
+        assert _rows(answer) == [("service", "HarborSvc", "T1543.003")]
+
+    def test_a_failed_create_outweighs_the_summary_s_list_and_one_that_worked_does_not(
+        self,
+    ) -> None:
+        failed = _call("CreateServiceW", "HarborSvc", status=False)
+        listed = {"created_services": ["HarborSvc"]}
+
+        answer = sandbox_services_and_tasks(_report([failed], **listed))
+        assert (answer["services"], "created_services" in answer) == (["HarborSvc"], False)
+        again = sandbox_services_and_tasks(_report([failed, _call("CreateServiceW", "HarborSvc")]))
+        assert again["created_services"] == ["HarborSvc"]
+        unread = _call("CreateServiceW", "HarborSvc", status=None)
+        kept = sandbox_services_and_tasks(_report([unread], **listed))
+        assert kept["created_services"] == ["HarborSvc"]
 
     def test_a_page_says_it_of_its_own_services(self) -> None:
         report = _report(created_services=["One", "Two"], started_services=["Three"])
@@ -130,6 +154,9 @@ ENCODED = base64.b64encode(CREATES.encode("utf-16-le")).decode()
         'cmd /c "echo go" & schtasks /create /tn Harbor /tr h.exe',
         "cmd /c echo y | schtasks /create /tn Harbor /tr h.exe",
         'cmd /c start "" /min schtasks /create /tn Harbor /tr h.exe',
+        'cmd /c start /b "" schtasks /create /tn Harbor /tr h.exe',
+        "cmd /c if not exist C:\\work\\h.job schtasks /create /tn Harbor /tr h.exe",
+        'cmd /c if /i not "%1"=="go" schtasks /create /tn Harbor /tr h.exe',
         "cmd /c cmd /c call schtasks /create /tn Harbor /tr h.exe",
         "cmd /c (schtasks /create /tn Harbor /tr h.exe)",
         "powershell -NoProfile -ExecutionPolicy Bypass -Command \"schtasks /create /tn 'H U' "
@@ -187,35 +214,6 @@ def test_any_other_command_stays_in_the_list_and_is_no_row(command: str) -> None
 @pytest.mark.parametrize("command", [None, "", '"', "'", "cmd /c", 'cmd /c "', "start", "\\"])
 def test_a_line_that_says_nothing_arranges_nothing(command: str | None) -> None:
     assert arranges_a_task(command) is False
-
-
-ASKS = ["schtasks", "cmd /c schtasks /query /fo LIST", "schtasks /delete /tn Harbor /f",
-        "schtasks /change /tn Harbor /disable", "schtasks /create /?"]  # fmt: skip
-UNREAD = ['wmic process call create "schtasks /create /tn Harbor /tr h.exe"',
-          "schtasks %1 %2", "schtasks /create /sc daily", "harbor.exe --with schtasks",
-          "schtasks /query & forfiles /c schtasks"]  # fmt: skip
-
-
-@pytest.mark.parametrize(
-    ("command", "says"), [*((c, True) for c in ASKS), *((c, False) for c in UNREAD)]
-)
-def test_no_persistence_is_said_only_over_commands_that_are_read(command: str, says: bool) -> None:
-    """A command that may have created a task gives no row, and no word that none was made."""
-    answer = sandbox_services_and_tasks(
-        _report(executed_commands=[command], started_services=["TimeSync"])
-    )
-    ledger = [entry("sandbox_services_and_tasks", answer, EvidenceCounter(), agent="dynamic")]
-    report = MalwareReport(
-        identity=SampleIdentity(hashes=FileHashes(sha256="a" * 64)),
-        verdict="Malware",
-        dynamic=DynamicBehavior(given=["registry", "files"]),
-        persistence=persistence_from_ledger(ledger),
-        sections=build_sections(ledger),
-    )
-
-    assert arranges_a_task(command) is (False if says else None)
-    assert report.persistence == []
-    assert sandbox_saw_no_persistence(report) is says
 
 
 @pytest.mark.parametrize(

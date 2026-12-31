@@ -37,7 +37,13 @@ LOCAL = {
     "mcp.servers.tarn.url": "",
     "mcp.servers.fell.transport": "streamable-http",
     "mcp.servers.fell.url": "https://fell.example/mcp",
+    "mcp.servers.hill.transport": "streamable-http",
+    "mcp.servers.hill.url": "",
 }
+UNTOLD = (
+    "the settings do not say where a local tool server sends what it is given, so where the "
+    "calls' content went cannot be told"
+)
 READ = {"v": 1, "kind": "", "discloses_sample": True, "platform_read": ["discloses_sample"]}
 DECLARED = {"v": 1, "kind": "", "discloses_sample": True, "platform_read": []}
 UNRECORDED = {"v": 1, "kind": "", "discloses_sample": True}
@@ -100,8 +106,8 @@ def test_a_call_the_platform_only_read_as_sending_is_not_said_as_an_upload() -> 
     assert row["said_by"] == "read"
     assert _upload_lines(record) == [
         "Sample upload not ruled out: tool server `tarn` (stdio, run on this machine) was given "
-        "the sample's path 5 times. No declaration says whether the tools behind these calls "
-        "send the sample on, so an upload cannot be ruled out."
+        f"the sample's path 5 times; {UNTOLD}. No declaration says whether the tools behind "
+        "these calls send the sample on, so an upload cannot be ruled out."
     ]
     assert not any("declared to send it out" in line for line in disclosure_lines(record))
 
@@ -135,8 +141,9 @@ def test_an_entry_stored_before_the_origin_was_recorded_is_not_said_as_declared(
     assert row["said_by"] == "unrecorded"
     assert _upload_lines(record) == [
         "Sample upload not ruled out: tool server `tarn` (stdio, run on this machine) was given "
-        "the sample's path 2 times. The record marks the tools behind these calls as sending the "
-        "sample out and does not say whether a declaration did, so an upload cannot be ruled out."
+        f"the sample's path 2 times; {UNTOLD}. The record marks the tools behind these calls as "
+        "sending the sample out and does not say whether a declaration did, so an upload cannot "
+        "be ruled out."
     ]
 
 
@@ -146,11 +153,66 @@ def test_a_tool_read_as_submitting_does_not_look_harmless() -> None:
     assert record["uploads"] == []
     assert _upload_lines(record) == [
         "Sample upload not ruled out: tool server `fell` (streamable-http) at `fell.example` "
-        "(outside this machine) was given the sample's path once. The tools behind these calls "
-        "are taken as handing a service outside the deployment something to analyse. What these "
-        "calls held went to that host, and no declaration says whether it was the sample, so an "
-        "upload cannot be ruled out."
+        "(outside this machine) was given the sample's path once. What these calls held was "
+        "addressed to that host. The tools behind these calls are read as submitting what they "
+        "are given and no declaration confirms it, so an upload cannot be ruled out."
     ]
+
+
+@pytest.mark.parametrize("server", ["tarn", "fell", "hill"])
+def test_a_submission_given_the_sample_s_path_says_one_thing_of_it(server: str) -> None:
+    """Said to have been given the sample's path, and nowhere that it is not known what it was."""
+    record = _record(_entry(READ_SUBMISSION, server=server, tool="push"))
+    (line,) = _upload_lines(record)
+
+    for said in (line, left_the_machine(record)):
+        assert "was given the sample's path once" in said
+        assert "no declaration confirms it" in said
+        assert "whether it was the sample" not in said
+        assert "whether the sample's content was in it" not in said
+
+
+@pytest.mark.parametrize("facts", [READ, READ_SUBMISSION, UNRECORDED])
+@pytest.mark.parametrize(
+    ("oks", "failure"),
+    [
+        (
+            (False, False),
+            "; 2 of the attempts failed or did not finish, so whether they arrived cannot be told",
+        ),
+        (
+            (False, True),
+            "; 1 of the attempts failed or did not finish, so whether it arrived cannot be told",
+        ),
+        ((True, True), ""),
+    ],
+)
+def test_no_sentence_says_a_call_that_failed_went_to_the_host(
+    facts: dict[str, Any], oks: tuple[bool, ...], failure: str
+) -> None:
+    record = _record(*(_entry(facts, server="fell", tool="push", ok=ok) for ok in oks))
+    (line,) = _upload_lines(record)
+    short = left_the_machine(record)
+
+    assert f"was given the sample's path 2 times{failure}. " in line
+    assert "What these calls held was addressed to that host" in line
+    assert f"was given the sample's path 2 times{failure}; what it was given was addressed" in short
+    assert "went to" not in line + short
+
+
+def test_a_receiver_the_record_does_not_place_is_said_as_such() -> None:
+    record = _record(_entry(READ, server="hill", tool="push"))
+
+    assert _upload_lines(record) == [
+        "Sample upload not ruled out: tool server `hill` (streamable-http) was given the "
+        "sample's path once; the address recorded for it names no host, so where the calls' "
+        "content went cannot be told. No declaration says whether the tools behind these calls "
+        "send the sample on, so an upload cannot be ruled out."
+    ]
+    assert (
+        "Sample upload not ruled out: tool server `hill` was given the sample's path once, "
+        "destination not recorded; no declaration says whether it sends the sample on."
+    ) in left_the_machine(record)
 
 
 def test_one_server_s_declared_and_read_tools_are_two_rows() -> None:
@@ -168,10 +230,13 @@ def test_only_the_calls_given_the_sample_are_counted_as_given() -> None:
     (row,) = record["possible_uploads"]
     assert (row["calls"], row["given"], row["failed"]) == (4, 3, 1)
     (line,) = _upload_lines(record)
-    assert "was called 4 times, 3 times with the sample's path (1 of the calls failed)." in line
+    assert (
+        "was called 4 times, 3 times with the sample's path; 1 of the attempts failed or did not "
+        f"finish, so whether it arrived cannot be told; {UNTOLD}. No declaration"
+    ) in line
 
     (line,) = _upload_lines(_record(other))
-    assert "(stdio, run on this machine) was called once. No declaration" in line
+    assert f"(stdio, run on this machine) was called once; {UNTOLD}. No declaration" in line
 
 
 def test_a_file_carved_out_of_the_sample_is_not_counted_as_the_sample_s_path() -> None:
@@ -202,7 +267,7 @@ def test_an_answer_without_a_run_is_counted_beside_the_calls() -> None:
     (row,) = record["possible_uploads"]
     assert (row["calls"], row["served"], row["given"]) == (1, 1, 1)
     (line,) = _upload_lines(record)
-    assert "was given the sample's path once (+1 answered without a run)." in line
+    assert "was given the sample's path once (+1 answered without a run); the settings" in line
 
 
 def test_the_report_s_short_form_says_the_same() -> None:
@@ -210,23 +275,26 @@ def test_the_report_s_short_form_says_the_same() -> None:
         _record(
             _entry(READ),
             _entry(READ, ok=False),
+            _entry(READ, server="fell"),
             _entry(READ_SUBMISSION, server="fell", tool="push"),
         )
     )
 
+    lead = "Sample upload not ruled out: tool server"
+    fell = "`fell` at `fell.example` (outside this machine) was given the sample's path once"
     assert said == (
-        "Sample upload not ruled out: tool server `fell` at `fell.example` (outside this "
-        "machine) was given the sample's path once, is taken as handing a service outside the "
-        "deployment something to analyse, and no declaration says whether it was the sample. "
-        "Sample upload not ruled out: tool server `tarn` was given the sample's path 2 times "
-        "(1 of the calls failed), and no declaration says whether it sends the sample on. "
-        + LEFT_THE_MACHINE_RECORD
+        f"{lead} {fell}; what it was given was addressed to that host, and no declaration says "
+        "whether the sample's content was in it. "
+        f"{lead} {fell}; what it was given was addressed to that host; it is read as submitting "
+        "what it is given, and no declaration confirms it. "
+        f"{lead} `tarn` was given the sample's path 2 times, destination not recorded; 1 of the "
+        "attempts failed or did not finish, so whether it arrived cannot be told; no declaration "
+        "says whether it sends the sample on. " + LEFT_THE_MACHINE_RECORD
     )
     old = left_the_machine(_record(_entry(UNRECORDED)))
     assert (
-        "Sample upload not ruled out: tool server `tarn` was given the sample's path once, is "
-        "marked as sending the sample out, and the record does not say whether a declaration "
-        "says so."
+        f"{lead} `tarn` was given the sample's path once, destination not recorded; it is marked "
+        "as sending the sample out, and the record does not say whether a declaration says so."
     ) in old
 
 

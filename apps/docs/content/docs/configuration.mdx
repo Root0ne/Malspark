@@ -5143,6 +5143,16 @@ the built-in sandbox tools' answers get: a `run` root per process or flow, a
 place among the sandbox's entries (observed steps) and the built-in section
 drawn from the declared rows.
 
+**What a tool of the kind `sandbox_services` answers.** An object of lists of
+names: `services` holds every service of the run, `created_services` those of
+them the run created, `started_services` those it started, `tasks` the commands
+that name the task tool and `commands` every command that ran. A text in place
+of a list is read as one name, and anything else as none. A service is a
+persistence row of the report only where `created_services` names it. An answer
+that lists services and leaves `created_services` out does not say which were
+created: none of them is a row, and the report does not say either that no
+persistence was observed, unless `started_services` names them all.
+
 **Where an undeclared tool's answers go.** The composer shows a technical
 section the captured output of a tool its source declares no kind for when a
 claim the section is given cites the output's entry (the entry the report's

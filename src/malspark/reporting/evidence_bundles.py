@@ -37,7 +37,6 @@ from malspark.reporting.models import (
     NetworkURL,
     is_open_question_section,
 )
-from malspark.reporting.recorded_events import arranges_a_task
 from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, flow_row_read, section_id
 from malspark.schemas.signature_indicators import PROCESS
 from malspark.tools.strings import URL_MAY_END_EARLIER
@@ -1505,9 +1504,9 @@ def sandbox_watched_persistence(report: MalwareReport) -> bool:
     """Whether the sandbox was seen to give the registry and a part on files.
 
     Neither may be named unavailable. A report stored before the given parts
-    were kept (``DynamicBehavior.given``) answers by that alone. Not where it
-    lists a command that names the task tool and is not read as one that
-    arranges no task (``recorded_events.arranges_a_task``).
+    were kept (``DynamicBehavior.given``) answers by that alone. Not where its
+    answers list something that may have arranged persistence and is no row
+    (``DynamicBehavior.persistence_open``).
     """
     dyn = report.dynamic
     if dyn is None:
@@ -1515,21 +1514,10 @@ def sandbox_watched_persistence(report: MalwareReport) -> bool:
     blind = {section_id(name) for name in dyn.unavailable}
     if blind & {"registry", "files", "file", "file_operations", "filesystem"}:
         return False
-    if any(arranges_a_task(command) is None for command in _listed_task_commands(report)):
+    if dyn.persistence_open:
         return False
     given = dyn.given
     return given is None or ("registry" in given and bool({"files", "dropped_files"} & set(given)))
-
-
-def _listed_task_commands(report: MalwareReport) -> list[str]:
-    """The commands naming the task tool that the sandbox's services and tasks table lists."""
-    return [
-        row[1]
-        for section in report.sections
-        if section.key == "sandbox_services_and_tasks"
-        for row in section.rows
-        if len(row) > 1 and row[0] == "task"
-    ]
 
 
 def sandbox_recorded(report: MalwareReport) -> bool:

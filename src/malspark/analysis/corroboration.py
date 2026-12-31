@@ -211,8 +211,9 @@ class SampleActs:
         """Those of ``entry_ids`` that record an act of the sample's a statement affirms.
 
         A row every process of which the platform marked as of the sample's tree holds a
-        value a statement of ``said`` names outside what it denies: a path, a file, an option
-        or a name, never a number or an address, which name no act. Left out: the sample's
+        value a statement of ``said`` names outside what it denies, as a whole name or a whole
+        part of a path (``_indicator_denylists.whole_value_in``): a path, a file, an option or
+        a name, never a number or an address, which name no act. Left out: the sample's
         own launch and what its arguments hold, and a signature those arguments asked for. An
         entry that does not say whose its rows are is not one.
         """
@@ -238,10 +239,27 @@ class SampleActs:
             asked = self._ordered.get(entry_id.strip().lower())
             read = SimpleNamespace(structured=_without_asked(data, asked)) if asked else entry
             if any(
-                row.in_tree and not self._launched(row, entry) for row in held_rows(read, wanted)
+                row.in_tree and _names_one(row, wanted) and not self._launched(row, entry)
+                for row in held_rows(read, wanted)
             ):
                 out.append(entry_id)
         return out
+
+
+# What parts the names of a path, a key or an address.
+_PARTS_OF_A_PATH = str.maketrans("\\/:", "   ")
+
+
+def _names_one(row: Any, values: Iterable[str]) -> bool:
+    """Whether a row holds one of ``values`` whole: ``net.exe``, never inside ``dotnet.exe``."""
+    from malspark.agents._indicator_denylists import whole_value_in
+
+    text = "\n".join(value for _key, value in row.fields).lower()
+    parted = text.translate(_PARTS_OF_A_PATH)
+    return any(
+        whole_value_in(value, text, plain=True) or whole_value_in(value, parted, plain=True)
+        for value in values
+    )
 
 
 def _without_asked(data: Any, asked: Collection[str], depth: int = 0) -> Any:

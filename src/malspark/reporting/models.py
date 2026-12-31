@@ -712,6 +712,11 @@ class DynamicBehavior(BaseModel):
     # under the names ``unavailable`` uses: "none observed" is said of these alone.
     # ``None``, and left out of the dump, on a report stored before it was kept.
     given: list[str] | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the run's sandbox answers list something that may have arranged persistence and
+    # that no row says did: "no persistence observed" is then not said
+    # (``ledger_projection.persistence_left_open``). ``False``, and left out of the dump, where
+    # they list none and on a report stored before it was kept.
+    persistence_open: bool = Field(default=False, exclude_if=lambda value: not value)
 
 
 # ---------------------------------------------------------------------------

@@ -133,6 +133,29 @@ def test_a_record_that_shows_no_act_of_the_sample_leaves_the_mark(
     assert "T1112" in _marked([row])
 
 
+@pytest.mark.parametrize(
+    ("named", "command", "shown"),
+    [
+        ("net.exe", "dotnet.exe run", False),
+        ("dotnet.exe", "dotnet.exe run", True),
+        ("net.exe", "C:\\Windows\\System32\\net.exe use", True),
+        ("net.exe", "C:/tools/net.exe use", True),
+        ("net.exe", "C:\\work\\net.exe.bak", False),
+        ("C:\\work\\helm.exe", "cmd.exe /c C:\\work\\helm.exe -q", True),
+        ("C:\\work\\helm.exe", "cmd.exe /c C:\\work\\helm.exe.tmp", False),
+        ("helm.exe", "cmd.exe /c C:\\work\\my-helm.exe", False),
+    ],
+)
+def test_a_name_counts_whole_and_never_inside_a_longer_one(
+    named: str, command: str, shown: bool
+) -> None:
+    """A whole name, or a whole part of a path."""
+    ledger = [_processes(_process("97", command, "work.dat", "90"))]
+    said = f"The sample runs {named} (ev_0002)."
+
+    assert SampleActs(ledger).shown([said], ["ev_0002"]) == (["ev_0002"] if shown else [])
+
+
 def test_a_failed_call_shows_nothing() -> None:
     ledger = [_signatures(), _processes(CHILD, ok=False)]
     assert SampleActs(ledger).shown([SAID], ["ev_0002"]) == []

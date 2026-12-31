@@ -1824,6 +1824,16 @@ def _lookup_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: b
     return f"Lookups: {server} ({_how(row)}){_at(row, code)} {asked}: {kinds}{_untold(row)}."
 
 
+def _arrival_untold(failed: int) -> str:
+    """That ``failed`` of a row's attempts may not have arrived, behind its count."""
+    if not failed:
+        return ""
+    return (
+        f"; {failed} of the attempts failed or did not finish, so whether "
+        f"{'it' if failed == 1 else 'they'} arrived cannot be told"
+    )
+
+
 def _upload_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: bool = False) -> str:
     """An upload row's sentence; ``short``, what was sent, how many times and to whom, a
     submission's launch arguments and a detonation's askers being the block's alone (T-719)."""
@@ -1831,12 +1841,7 @@ def _upload_line(row: Mapping[str, Any], code: Callable[[str], str], *, short: b
     failed = int(row.get("failed") or 0)
     times = _times(calls)
     at = _at(row, code)
-    failure = (
-        f"; {failed} of the attempts failed or did not finish, so whether "
-        f"{'it' if failed == 1 else 'they'} arrived cannot be told"
-        if failed
-        else ""
-    )
+    failure = _arrival_untold(failed)
     untold = "" if _placed(row) else _untold(row, "it")
     by = row.get("by")
     if short:
@@ -1890,23 +1895,29 @@ _OPEN_UPLOAD = "so an upload cannot be ruled out"
 _NO_WORD_ON_SENDING = (
     "No declaration says whether the tools behind these calls send the sample on, " + _OPEN_UPLOAD
 )
+# What is known of a call to a server outside this machine, one that failed included.
+_ADDRESSED = "was addressed to that host"
 _NO_WORD_ON_WHAT_WENT = (
-    "What these calls held went to that host, and no declaration says whether it was the sample, "
-    + _OPEN_UPLOAD
+    f"What these calls held {_ADDRESSED}, and no declaration says whether the sample's content "
+    f"was in it, {_OPEN_UPLOAD}"
+)
+_NO_WORD_ON_SUBMITTING = (
+    "The tools behind these calls are read as submitting what they are given and no declaration "
+    "confirms it, " + _OPEN_UPLOAD
 )
 _ORIGIN_UNRECORDED = (
     "The record marks the tools behind these calls as sending the sample out and does not say "
     "whether a declaration did, " + _OPEN_UPLOAD
 )
-_SUBMITTING = "taken as handing a service outside the deployment something to analyse"
 
 
 def _possible_upload_line(
     row: Mapping[str, Any], code: Callable[[str], str], *, short: bool = False
 ) -> str:
     """A row of calls whose tools the platform read as sending the sample out and no
-    declaration says do: how often they were called and given the sample's path, and that an
-    upload is not ruled out; never that one happened, nor that none did."""
+    declaration says do: how often they were called and given the sample's path, what is known
+    of where that went, as an upload row says it, and that an upload is not ruled out; never
+    that one happened, nor that none did."""
     from malspark.analysis.tool_effects import FROM_READ
 
     calls, given = int(row.get("calls") or 0), int(row.get("given") or 0)
@@ -1917,27 +1928,32 @@ def _possible_upload_line(
         done = f"was called {_times(calls)}"
         if given:
             done += f", {_times(given)} with the sample's path"
-    failure = f" ({failed} of the calls failed)" if failed else ""
+    failure = _arrival_untold(failed)
     server = _server(str(row.get("source") or ""), code)
-    lead, at = "Sample upload not ruled out", _at(row, code)
+    lead = "Sample upload not ruled out"
     read, submits = row.get("said_by") == FROM_READ, bool(row.get("submits"))
     outside = row.get("where") == REMOTE
     if short:
-        said = f"{lead}: {server}{at} {done}{failure}"
+        tail = f"; what it was given {_ADDRESSED}" if outside else ""
         if not read:
-            return (
-                f"{said}, is marked as sending the sample out, and the record does not say "
-                "whether a declaration says so."
+            tail += (
+                "; it is marked as sending the sample out, and the record does not say whether a "
+                "declaration says so"
             )
-        if submits:
-            return f"{said}, is {_SUBMITTING}, and no declaration says whether it was the sample."
-        return f"{said}, and no declaration says whether it sends the sample on."
-    said = f"{lead}: {server} ({_how(row)}){at} {done}{_again(row)}{failure}."
-    if read and submits:
-        said += f" The tools behind these calls are {_SUBMITTING}."
-    if not read:
-        return f"{said} {_ORIGIN_UNRECORDED}."
-    return f"{said} {_NO_WORD_ON_WHAT_WENT if outside else _NO_WORD_ON_SENDING}."
+        elif submits:
+            tail += "; it is read as submitting what it is given, and no declaration confirms it"
+        elif outside:
+            tail += ", and no declaration says whether the sample's content was in it"
+        else:
+            tail += "; no declaration says whether it sends the sample on"
+        return _short(lead, _receiver(row, server, code), f" {done}", row, calls, failure + tail)
+    untold = "" if _placed(row) else _untold(row, "the calls' content")
+    said = f"{lead}: {server} ({_how(row)}){_at(row, code)} {done}{_again(row)}{failure}{untold}."
+    if read and not submits:
+        return f"{said} {_NO_WORD_ON_WHAT_WENT if outside else _NO_WORD_ON_SENDING}."
+    if outside:
+        said += f" What these calls held {_ADDRESSED}."
+    return f"{said} {_NO_WORD_ON_SUBMITTING if read else _ORIGIN_UNRECORDED}."
 
 
 def _detonation_of(row: Mapping[str, Any]) -> str:

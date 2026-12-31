@@ -229,6 +229,8 @@ def _tasks_made(command: str) -> list[str]:
 _TASK_TOOL = frozenset({"schtasks", "schtasks.exe"})
 _COMMAND_SHELL = frozenset({"cmd", "cmd.exe", "%comspec%"})
 _POWERSHELL = frozenset({"powershell", "powershell.exe", "pwsh", "pwsh.exe"})
+# The words of the command shell that run the command written behind them.
+_HANDS_ON = frozenset({"start", "call", "if"})
 _TASK_VERBS = frozenset({"-create", "-change", "-query", "-delete", "-run", "-end", "-showsid"})
 # What may stand before a command's program: a bracket, the mark that calls or silences it,
 # and a quote of a line that was itself handed over in quotes.
@@ -273,11 +275,20 @@ class _CommandLine:
         if program == "call":
             return self.at
         word, start = self._next()
-        if program == "start":
-            if word.startswith('"'):
+        if program == "if":
+            while word.lower() in ("/i", "not"):
                 word, start = self._next()
-            while word.startswith("/"):
-                if word.lower() in _START_TAKES_A_WORD:
+            if word.lower() in ("exist", "defined", "errorlevel"):
+                self._next()  # What the condition asks of.
+            elif "==" not in word.strip("="):
+                return None
+            return self.at
+        if program == "start":
+            titled = False
+            while word.startswith("/") or (word.startswith('"') and not titled):
+                if word.startswith('"'):
+                    titled = True
+                elif word.lower() in _START_TAKES_A_WORD:
                     self._next()
                 word, start = self._next()
             return start if word else None
@@ -335,7 +346,7 @@ class _CommandLine:
                 self.at += 1  # A mark no word begins with.
                 continue
             program = re.split(r"[\\/]", re.sub(r'\\?"', "", word).strip("'"))[-1].lower()
-            if program in _COMMAND_SHELL or program in _POWERSHELL or program in ("start", "call"):
+            if program in _HANDS_ON or program in _COMMAND_SHELL or program in _POWERSHELL:
                 handed = self._handed(program)
                 if handed is not None:
                     self._open(handed)
@@ -347,10 +358,11 @@ def arranges_a_task(command: Any) -> bool | None:
     """Whether a command line creates a named scheduled task, or gives one what to run.
 
     Read as arguments: the task tool is a command's program, on its own or in the line a shell
-    is handed (``cmd /c``, ``powershell -c``, ``start``). ``False`` where each place the line
-    names the tool is a command that asks for, runs, ends, deletes or only switches a task;
-    ``None`` where one is not read so, which arranges nothing the record shows and is not
-    shown to arrange nothing. Linear in the line.
+    is handed (``cmd /c``, ``powershell -c``, ``start``, ``if exist``). ``False`` where each
+    place the line names the tool is a command that asks for, runs, ends, deletes or switches
+    off a task; ``None`` where one is not read so, or changes a task in another way (switches
+    it on), which arranges nothing the record shows and is not shown to arrange nothing.
+    Linear in the line.
     """
     line = _with_decoded(str(command or ""))
     unread = line.lower().count("schtasks")
@@ -362,9 +374,72 @@ def arranges_a_task(command: Any) -> bool | None:
         if "-?" not in said and _behind(words, "-tn"):
             if verb == "-create" or (verb == "-change" and _behind(words, "-tr")):
                 return True
+        if verb == "-change" and ("-disable" not in said or "-enable" in said):
+            continue
         if not words or "-?" in said or verb not in ("", "-create"):
             unread -= 1
     return None if unread else False
+
+
+# What a command line says where it may create, register or switch on a service or a task: a
+# cmdlet or method that does, a tool that does nothing else, the time tool with a time, and the
+# places a system keeps them in as files.
+_ARRANGES_RE = re.compile(
+    r"(?<![\w-])(?:new-service|(?:new|register|set|enable)-scheduled(?:task|job)"
+    r"|registertask(?:definition)?|crontab|update-rc\.d|rc-update|chkconfig"
+    r"|installutil(?:\.exe)?\s+\S+|at(?:\.exe)?\s+(?:\\\\\S+\s+|-f\s+\S+\s+)?(?:\d{1,2}:\d\d|\d{4}|now|noon|midnight|teatime))"
+    r"(?![\w-])"
+    r"|/etc/(?:cron|init\.d|systemd)|/launch(?:agents|daemons)/"
+)
+_A_START = "auto automatic automaticdelayedstart boot system binpath binarypathname"
+_CONTROL_SET = "currentcontrolset controlset001 controlset002 controlset003"
+# The programs that do so only with a word of theirs, the task tool's own options where a line
+# leaves its program out, and the registry's place of a service: each set of the first part holds
+# one word of the line. Not so where the line has a word of the second part, which only asks or
+# switches off, and none of the third.
+_ARRANGES_WITH = tuple(
+    (
+        tuple(frozenset(words.split()) for words in needs),
+        frozenset(off.split()),
+        frozenset(on.split()),
+    )
+    for needs, off, on in (
+        (("sc sc.exe", "create"), "", ""),
+        (("sc sc.exe", "config"), "disabled", _A_START),
+        (("set", "service"), "disabled status", _A_START),
+        (("create", "tn"), "", ""),
+        (("wmic wmic.exe", "service job", "create"), "", ""),
+        (("win32_service win32_scheduledjob", "create"), "", ""),
+        (("wmic wmic.exe win32_service", "change changestartmode"), "disabled", _A_START),
+        (("services", _CONTROL_SET, "imagepath servicedll"), "query get", "add set new"),
+        (("services", _CONTROL_SET, "start"), "query get 4 0x4 00000004", "0 1 2 0x0 0x1 0x2"),
+        (("systemctl", "enable reenable link preset unmask"), "", ""),
+        (("launchctl", "load bootstrap submit enable"), "", ""),
+    )
+)
+# What a shell takes off a word before it runs it.
+_TAKEN_OFF = str.maketrans("", "", "\"'^`")
+
+
+def may_arrange(command: Any) -> bool:
+    """Whether a command line may arrange a service or a task to run, by any program of the
+    system; no claim that it does.
+
+    Read more widely than :func:`arranges_a_task`: a line that names such a program with the
+    words that do so, wherever they stand in it, and one that names the task tool and is not
+    read as arranging nothing. Linear in the line.
+    """
+    if arranges_a_task(command) is not False:
+        return True
+    written = _with_decoded(str(command or "")).lower()
+    line = written.translate(_TAKEN_OFF)
+    if line.count("schtasks") > written.count("schtasks") or _ARRANGES_RE.search(line):
+        return True
+    words = set(re.findall(r"[\w.]+", line))
+    return any(
+        all(words & one for one in needs) and (not words & off or bool(words & on))
+        for needs, off, on in _ARRANGES_WITH
+    )
 
 
 def _registry_path(text: str) -> str:

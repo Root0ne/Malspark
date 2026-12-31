@@ -69,7 +69,7 @@ from malspark.reporting.dedupe import (
     indicator_fingerprint,
     merge_cell,
 )
-from malspark.reporting.ledger_projection import later_detonation
+from malspark.reporting.ledger_projection import later_detonation, names_listed
 from malspark.reporting.models import OPEN_QUESTION_SOURCE, EvidenceSection
 from malspark.schemas.entry_reading import (
     ABSENT,
@@ -1385,7 +1385,7 @@ def _sandbox_services(acc: _Sections, entry: LedgerEntry, data: dict[str, Any]) 
     )
     added = False
     for kind in ("services", "tasks", "commands"):
-        for value in data.get(kind) or []:
+        for value in names_listed(data.get(kind)):
             acc.add_row(table, [kind[:-1] if kind != "commands" else "command", _text(value)])
             added = True
     if added:
