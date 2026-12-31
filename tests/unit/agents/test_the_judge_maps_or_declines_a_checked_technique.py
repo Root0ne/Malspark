@@ -260,16 +260,53 @@ class TestTheAnswer:
             ("decline", []),
         ]
 
-    def test_an_answer_in_the_other_kind_s_form_leaves_the_id_undecided(self) -> None:
+    def test_a_row_that_uses_the_other_kind_s_words_says_the_same(self) -> None:
+        # Where a question lists both kinds, a model may answer all of it with one pair of words.
         answer = json.dumps(
             [
-                {"id": CHECKED, "decision": "keep", "reason": "kept"},
-                {"id": "T1124", "decision": "map", "evidence_ids": ["ev_0004"]},
-                {"id": "T1083", "decision": "map it", "evidence_ids": ["ev_0004"]},
+                {"id": CHECKED, "decision": "keep", "evidence_id": "ev_0005", "row": "send(s);"},
+                {"id": "T1083", "decision": "dropped", "reason": "nothing lists files"},
+                {"id": "T1124", "decision": "map", "evidence_ids": ["ev_0004"], "row": "x = t();"},
+                {"id": "T1057", "decision": "decline", "reason": "no list"},
+                {"id": "T1082", "decision": "map it", "evidence_ids": ["ev_0004"]},
             ]
         )
+        asked = [CHECKED, "T1083", "T1124", "T1057", "T1082"]
+        read = {d.technique_id: d for d in read_technique_answer(answer, asked, {CHECKED, "T1083"})}
 
-        assert read_technique_answer(answer, [CHECKED, "T1124", "T1083"], {CHECKED, "T1083"}) == []
+        assert {tid: d.decision for tid, d in read.items()} == {
+            CHECKED: "map",
+            "T1083": "decline",
+            "T1124": "keep",
+            "T1057": "drop",
+        }
+        assert read[CHECKED].evidence_ids == ["ev_0005"]
+        assert (read["T1124"].evidence_id, read["T1124"].row) == ("ev_0004", "x = t();")
+
+    def test_a_line_in_the_other_kind_s_words_leaves_the_id_undecided(self) -> None:
+        text = f"{CHECKED}: keep\nT1124: map - ev_0004"
+
+        assert read_technique_answer(text, [CHECKED, "T1124"], {CHECKED}) == []
+
+    @pytest.mark.parametrize(
+        ("line", "decided"),
+        [
+            ("T1124: the act is shown, so I do not drop it", []),
+            ("T1124 - no row shows the act, so I drop it", ["drop"]),
+            ("T1124: there is no reason to keep it, I drop it", ["drop"]),
+            ("T1124: I do not drop it, I keep it", ["keep"]),
+            ("T1124: there is no reason to drop it", []),
+            ("T1124: not shown - drop it", ["drop"]),
+            ("T1124: no row shows the act and I drop it", ["drop"]),
+            ("T1124: not supported by any row \u2192 drop", ["drop"]),
+            ("T1124: without a row I drop it", ["drop"]),
+            ("T1124: keep\nT1124: not shown - drop it", ["drop"]),
+        ],
+    )
+    def test_a_drop_said_not_to_be_made_is_none(self, line: str, decided: list[str]) -> None:
+        read = read_technique_answer(line, ["T1124"], set())
+
+        assert [d.decision for d in read] == decided
 
     def test_a_malformed_answer_is_unanswered_as_before(self) -> None:
         review, _llm = _ask("I would map it, probably.")
