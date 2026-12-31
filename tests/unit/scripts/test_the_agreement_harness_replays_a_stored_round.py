@@ -13,6 +13,7 @@ live round over neutral synthetic values.
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import re
 from collections.abc import Callable
@@ -1314,6 +1315,24 @@ def _newly_ended(record: dict[str, Any]) -> set[str]:
     }
 
 
+def _unlisted_as_stored(build: Callable[..., Any]) -> Callable[..., Any]:
+    """The facts ``build`` gives, on code no entry lists in the words the stored runs were
+    shown."""
+
+    def built(*args: Any, **kwargs: Any) -> Any:
+        return [
+            dataclasses.replace(
+                fact,
+                text=fact.text.replace("read: in the answers read as code, ", "read: "),
+                label=fact.label.replace("no answer read as code lists", "no entry lists"),
+                qualifier=fact.qualifier.replace(" in the answers read as code", ""),
+            )
+            for fact in build(*args, **kwargs)
+        ]
+
+    return built
+
+
 @pytest.mark.skipif(
     not _runs_keeping_answers(),
     reason="a stored run keeping the round's answers is not on this machine",
@@ -1324,9 +1343,15 @@ def test_a_stored_run_whose_first_turn_is_reproduced_replays_to_its_stored_repor
     """Every end but the wording of a refusal: a stored run keeps the message its own build
     wrote, and a later build may say the same refusal in other words."""
     # The stored runs were asked before a cell of values alone could stand on its entries, and
-    # before the fact on the sandbox's start called the report's number of a process one.
+    # before the fact on the sandbox's start called the report's number of a process one, and
+    # before a fact on code no entry lists named the answers read as code.
     monkeypatch.setattr(section_agreement, "_values_alone", lambda *_: False)
     monkeypatch.setattr(evidence_bundles, "_process_named", lambda node: f"pid {node.pid}")
+    unlisted = section_agreement._NOT_LISTED.removesuffix(" in an answer read as code")
+    monkeypatch.setattr(section_agreement, "_NOT_LISTED", unlisted)
+    for name in ("_ledger_passages", "_inventory_passages"):
+        built = _unlisted_as_stored(getattr(section_agreement, name))
+        monkeypatch.setattr(section_agreement, name, built)
     checked = 0
     wrong: dict[str, Any] = {}
     for run in _runs_keeping_answers():

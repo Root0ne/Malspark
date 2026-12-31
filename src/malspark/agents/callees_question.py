@@ -1241,7 +1241,7 @@ def _heads_violation(found: CalleesFound) -> Violation:
     return Violation(
         code=UNREAD_CALLEES_CODE,
         message=(
-            f"{known}, but the function index states functions no listing of this run holds: "
+            f"{known}, but the function index states functions no answer read as code holds: "
             f"{listed}.{_heads_said(found)}{_in_part_said(found)} Decide whether any matters to "
             "this analysis: you may "
             "read any of them with your tools and add or change claims for what their code does "
@@ -1311,10 +1311,10 @@ def _not_listed_whole(found: CalleesFound) -> str:
     around = len(left) - own
     if not own:
         listed = listed if found.source == FROM_INDEX else "around the routines you read"
-        return f"{opening}No listing of this run holds {around} function(s) {listed}{part}"
+        return f"{opening}No answer read as code holds {around} function(s) {listed}{part}"
     others = f", nor {around} other function(s) around the routines you read" if around else ""
     return (
-        f"No listing of this run holds {own} of the {found.own_stated} functions the file's "
+        f"No answer read as code holds {own} of the {found.own_stated} functions the file's "
         f"function table places in the program's own code{others}{part}"
     )
 

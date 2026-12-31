@@ -830,7 +830,8 @@ def read_shape(document: Any) -> ShapeReading:
       are ``stats``, its ``suspicious`` the
       suspicious count, and the ``source``, ``service``, ``provider`` or
       ``vendor`` text in it or beside it the service the counts are
-      attributed to;
+      attributed to; the verdict counts at the top of an answer, where it
+      keys no object for them, are read as such an object;
     * the **engine count**: the first whole number under a key whose words
       hold ``engines``;
     * the **detections**: the first list of texts under a key whose words hold
@@ -853,7 +854,12 @@ def read_shape(document: Any) -> ShapeReading:
     labels: dict[int, list[str]] = {0: [], 1: [], 2: []}
     first: list[str] = []
     last: list[str] = []
-    for order, node in enumerate(nodes):
+    held = document if isinstance(document, Mapping) else {}
+    # The verdict counts the answer writes at its top, last: read only where no key held a tally.
+    flat = _Node("", {k: held[k] for k in _VERDICT_KEYS if k in held}, 0, held)
+    for order, node in enumerate([*nodes, flat]):
+        if node is flat and tally is not None:
+            break
         words = _key_words(node.key)
         if isinstance(node.value, Mapping) and not words & _VOTE_WORDS:
             count = next((node.value.get(k) for k in _MALICIOUS_KEYS if k in node.value), None)

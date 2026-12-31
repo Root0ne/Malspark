@@ -653,7 +653,7 @@
     "short_analyses": []
   },
   "printed": [
-    "Code read: 61 routines have listed code; 68 routines they call have none, first on the start path: offsets 0xa59c, 0x904c.",
+    "Code read: in the answers read as code, 61 routines have listed code; 68 routines they call have none, first on the start path: offsets 0xa59c, 0x904c.",
     "Tools the run could not offer: check_domain_reputation, check_hash (\"VIRUSTOTAL_API_KEY is not configured\"); check_ip_reputation (\"VIRUSTOTAL_API_KEY is not configured; ABUSEIPDB_API_KEY is not configured\").",
     "Sandbox report [ev_0026]: events, apistats, registry, api_calls and screenshots are unavailable from the sandbox; files, alerts, mutexes, commands, services, procdumps and resolved_apis are not in the sandbox report as read.",
     "Packet capture [ev_0017] covers 600.2 s (1,323 packets); traffic outside that window was not captured.",

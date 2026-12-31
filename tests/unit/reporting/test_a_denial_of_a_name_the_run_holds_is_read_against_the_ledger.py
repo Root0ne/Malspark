@@ -62,7 +62,6 @@ from malspark.reporting.section_agreement import (
     UNKNOWN_SOURCE_CODE,
     Passage,
     _carries_clause,
-    _corrected,
     _failure_redone_check,
     _joined_clauses,
     _qualified,
@@ -1870,9 +1869,8 @@ def test_names_with_one_answer_are_said_in_one_clause(
         for n, clause in enumerate(clauses, 1)
     ]
     cites = "".join(f"[ev_000{n}]" for n in range(1, len(names) + 1))
-    said = f"Neither is called; {head}{listed}{tail} {cites}."
+    said = f"Neither is called. The record says: {head}{listed}{tail} {cites}."
     assert _qualified("Neither is called.", facts) == said
-    assert _corrected("Neither is called.", facts) == said
     # Each clause is read as said already, and a name the sentence does not list is not.
     assert all(_carries_clause(said, clause) for clause in clauses)
     assert not _carries_clause(said, f"{head}Open{tail}")

@@ -12,10 +12,13 @@ from typing import Any
 from malspark.analysis.run_summary import RunSummaryBuilder
 from malspark.providers.sample_open import LISTED_SHARED_WITHHELD, withheld_unpinned
 from malspark.reporting.builder import MalwareReportBuilder
+from malspark.reporting.renderers.markdown import _inline_safe
 
 WITHHELD = withheld_unpinned(
     "remote http://localhost:8089 (backend 1)", "run_ghidra_script", LISTED_SHARED_WITHHELD
 )
+# As the summary's text writer prints it, the one the report uses.
+PRINTED = _inline_safe(WITHHELD)
 LOST = "server.analysis.capa_unavailable(capa is not installed (No module named 'capa'))"
 
 
@@ -35,13 +38,13 @@ class TestTheRunSummary:
     def test_its_markdown_lists_them_outside_the_banner(self) -> None:
         text = _summary([LOST, WITHHELD]).to_markdown()
         banner = text.split("**Degradation reasons:**", 1)[1].split("**Not configured", 1)[0]
-        assert WITHHELD not in banner
-        assert f"**Not configured or withheld by choice:**\n\n- {WITHHELD}" in text
+        assert PRINTED not in banner
+        assert f"**Not configured or withheld by choice:**\n\n- {PRINTED}" in text
 
     def test_they_are_listed_on_a_run_that_is_not_degraded(self) -> None:
         text = _summary([WITHHELD], degraded=False).to_markdown()
         assert "DEGRADED RUN" not in text
-        assert f"- {WITHHELD}" in text
+        assert f"- {PRINTED}" in text
 
     def test_a_summary_with_none_has_no_key(self) -> None:
         assert "operator_choices" not in _summary([LOST]).to_dict()

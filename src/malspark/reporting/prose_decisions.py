@@ -38,6 +38,7 @@ from malspark.analysis.technique_ids import ID_BODY
 from malspark.core.logger import logger
 from malspark.reporting.judge_reasons import judge_reasons_shown
 from malspark.reporting.models import FlaggedStatement, MalwareReport, TechnicalSubsection
+from malspark.reporting.sentence_ends import FACT_AFTER
 
 # A sentence of the report model's prose that calls a technique this run
 # publishes a candidate or not confirmed; marked in place with the publication.
@@ -166,8 +167,9 @@ _BRACKET_RE = re.compile(r"[()\[\]]")
 _CLAUSE_RE = re.compile(r"[;:]|\s[—–-]\s|,\s*(?:and|but|while|whereas|although|though|yet)\b", re.I)
 # A code span or a quotation: words about a text, not a statement of the report.
 _QUOTED_RE = re.compile(r"`[^`]*`|\"[^\"]*\"|“[^”]*”")
-# Where one sentence of a paragraph ends and the next begins.
-_SENTENCE_RE = re.compile(r"(?<=[.!?])[\"')\]]?\s+(?=[A-Z\"'(\[])")
+# Where one sentence of a paragraph ends and the next begins: not before the platform's own
+# fact on it.
+_SENTENCE_RE = re.compile(rf"(?<=[.!?])[\"')\]]?(?!{FACT_AFTER})\s+(?=[A-Z\"'(\[])")
 
 
 def _sentences(text: str) -> list[str]:

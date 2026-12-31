@@ -87,10 +87,10 @@ then said opposite things (T-562). Where the statement's own clause names the
 routine (not a noun it modifies, not a clause about it), the ledger itself
 contradicts the sentence: it is answered in the model's words, even in section
 5, and a retry names the listing (``UNREAD_STANDING_CODE``); one the answer
-still leaves standing gets the ledger's fact appended ("; the ledger lists the
-code of the routine at offset 0x2800 (decompiled or disassembled) [ev_0003]"),
-never an inference about the sentence, recorded (``QUALIFIED_CODE``), and is
-never left out. A sentence
+still leaves standing gets the ledger's fact after it ("The record says: the
+ledger lists the code of the routine at offset 0x2800 (decompiled or
+disassembled) [ev_0003]."), never an inference about the sentence, recorded
+(``QUALIFIED_CODE``), and is never left out. A sentence
 that reports or refutes another's claim ("They say ... was not read",
 "according to", "... is also wrong") is held only: what it calls not read is
 that claim's, and the model answers it. A "not read as" or "not read at
@@ -139,9 +139,10 @@ resting on a fact that states again the
 absence the fact contradicts, the same words on the same addresses
 (``absence_answers.kept_absence``), or calling unread a routine a closing
 passage's listing shows read, is refused. A section 5 sentence denying what a
-decoded value's fact states is answered in the model's words, never with the
-fact's clause appended beside the denial; only where no rewrite passes is the
-clause added, as before, and recorded. A section 5 sentence calling something
+decoded value's fact states is answered in the model's words; only where no
+rewrite passes does the fact follow it, recorded. A fact set to any sentence
+follows it as a sentence of its own ("The record says: ..."), the sentence
+whole (:func:`_qualified`). A section 5 sentence calling something
 not established, naming no address, is a whole-code absence. A sentence of any
 section giving failed calls a number is held to the ledger's count
 (``calls.1``).
@@ -282,6 +283,7 @@ from malspark.reporting.absence_answers import (
     QUOTE_FLOOR,
     FailureCounts,
     carries_negation,
+    clauses_of,
     content_words,
     count_disagrees,
     denied_groups,
@@ -323,7 +325,7 @@ from malspark.reporting.models import (
     TechnicalAnalysis,
     TechnicalSubsection,
 )
-from malspark.reporting.sentence_ends import close_end, ends_sentence, pieces
+from malspark.reporting.sentence_ends import FACT_AFTER, close_end, ends_sentence, pieces
 from malspark.schemas.evidence import entry_ids_in
 from malspark.schemas.isr_models import (
     JUDGE_ANSWER_NOT_READ_MARKER,
@@ -428,7 +430,7 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 # the ledger's own lines hold, and one of a value cell or a capability bullet where
 # a row was read, is left out instead, as its question says. Also a
 # section 5 denial a decoded value's fact contradicts whose rewrite in the model's
-# words passed no check: the fact's clause is added, and what stood recorded.
+# words passed no check: the fact follows it, and what stood recorded.
 QUALIFIED_CODE = "agreement.qualified"
 # A sentence of the conclusion or the limitations, of a record's value cell or of a
 # capability bullet, or a held absence of the body, that the answer kept on no
@@ -1865,8 +1867,9 @@ def _offsets(addresses: Sequence[int], bases: Sequence[int]) -> str:
     return ", ".join(hex(a) for a in addresses)
 
 
-# What a fact about a routine whose code no entry lists says, in the facts' words.
-_NOT_LISTED = "no entry lists its code (decompiled or disassembled)"
+# What a fact about a routine whose code no entry lists says, in the facts' words: of the
+# answers read as code, since a tool the run holds no declaration of may have listed it.
+_NOT_LISTED = "no entry lists its code (decompiled or disassembled) in an answer read as code"
 
 
 # Words that call code not read, not listed or not in the evidence: what makes a
@@ -1890,10 +1893,12 @@ _CLAUSE_BREAK = re.compile(r"[;:,()\u2014\u2013]|\s(?:but|while|whereas|although
 # The clause the platform adds to a section 5 sentence on an unread callee
 # (``unread_callee_clause``): its callers are read routines, named by the fact.
 # ``whole`` is empty where the clause has no such end: what is matched then runs to the
-# semicolon or the text's end, holds no whole clause, and stays.
+# semicolon or the text's end, holds no whole clause, and stays. A report written before the
+# clause named the answers read as code ends it at the bracket.
 _UNREAD_CLAUSE = re.compile(
     r"the routine at [^;]*?(?:, called by the read routines? at [^;]*?"
-    r"(?:(?P<whole>, has no listed code \(decompiled or disassembled\))|(?=;)|\Z)|(?=;)|\Z)",
+    r"(?:(?P<whole>, has no listed code \(decompiled or disassembled\)"
+    r"(?: in the answers read as code)?)|(?=;)|\Z)|(?=;)|\Z)",
     re.IGNORECASE,
 )
 
@@ -2994,8 +2999,6 @@ def name_readings(
     an entry id in brackets, wherever it stands, cuts no clause and writes no name. The
     reading keeps the sentence as written. Linear in the sentence and the names: the
     sentence is read once, and a name is found in its clauses by its own words."""
-    from malspark.reporting.absence_answers import clauses_of
-
     uncited = _uncited(sentence).strip()
     clauses = negated_clauses(_CALL_MARKS.sub("", uncited))
     if not clauses or set_in_a_run(uncited):
@@ -3181,9 +3184,17 @@ def _joined_clauses(clauses: Iterable[str]) -> str:
     )
 
 
+# What a report written before wrote in a clause: "ev_0003 lists the code of" for the ledger,
+# and an unread callee's clause without the answers it speaks of.
+_CLAUSE_BEFORE = re.compile(r"\bev_\w+ lists? (?=the code of |only part of the code )")
+_CLAUSE_SINCE = " in the answers read as code"
+
+
 def _carries_clause(text: str, clause: str) -> bool:
-    """Whether ``text`` says ``clause`` already, alone or among the names of a joined one."""
-    text, clause = text.lower(), clause.lower()
+    """Whether ``text`` says ``clause`` already as it is printed, now or in a report written
+    before, alone or among the names of a joined one."""
+    text = _CLAUSE_BEFORE.sub("the ledger lists ", text.lower())
+    clause = clause.lower().removesuffix(_CLAUSE_SINCE)
     one = _ONE_NAME.fullmatch(clause)
     if one is None:
         return clause in text
@@ -3736,11 +3747,11 @@ def _name_passages(
 _LISTED_AS = "decompiled or disassembled"
 
 
-def listed_routine_clause(routine: str, ids: str, verb: str, in_part: str = "") -> str:
+def listed_routine_clause(routine: str, in_part: str = "") -> str:
     """The clause a section 5 sentence qualified on a listed routine gains, in its words:
     ``in_part`` is how much of its code is kept, where no entry keeps it whole."""
     some = f"only part of the code ({in_part})" if in_part else "the code"
-    return f"{ids} {verb} {some} of the routine at {routine} ({_LISTED_AS})"
+    return f"the ledger lists {some} of the routine at {routine} ({_LISTED_AS})"
 
 
 def unread_callee_clause(routine: str, callers: str, plural: str) -> str:
@@ -3751,7 +3762,7 @@ def unread_callee_clause(routine: str, callers: str, plural: str) -> str:
     """
     return (
         f"the routine at {routine}, called by the read {plural} at {callers}, has no listed "
-        "code (decompiled or disassembled)"
+        "code (decompiled or disassembled) in the answers read as code"
     )
 
 
@@ -3796,7 +3807,7 @@ def _ledger_passages(
             out.append(
                 Passage(
                     id=f"unread.{len(out) + 1}",
-                    label="routine a read routine calls whose code no entry lists",
+                    label="routine a read routine calls whose code no answer read as code lists",
                     # The entries that read the callers and state the calls are
                     # the passage's citations, listed beside it.
                     text=(
@@ -3818,7 +3829,7 @@ def _ledger_passages(
         out.append(
             Passage(
                 id=f"unread.{len(out) + 1}",
-                label="routines read routines call whose code no entry lists",
+                label="routines read routines call whose code no answer read as code lists",
                 text=(
                     f"{left} more {'routine' if left == 1 else 'routines'} that read routines "
                     f"call, none of them named by a passage; for each, {_NOT_LISTED}"
@@ -3853,9 +3864,7 @@ def _ledger_passages(
                 cites=cites,
                 addresses=_spelled_both([listed.address], bases),
                 on_absence=True,
-                qualifier=listed_routine_clause(
-                    _offsets([listed.address], bases), ids, verb, listed.in_part
-                ),
+                qualifier=listed_routine_clause(_offsets([listed.address], bases), listed.in_part),
                 lists_code=True,
             )
         )
@@ -5530,7 +5539,6 @@ def _uncited_denials(rewrite: str, shown: frozenset[str]) -> list[str]:
     cut by ``clauses_of``, which parts a citation's bracket from its clause) that no entry of
     ``shown`` follows at once: the clauses made only of entry ids directly after one name
     none of them (T-600). In order; one pass over the clauses."""
-    from malspark.reporting.absence_answers import clauses_of
     from malspark.schemas.evidence import ENTRY_ID_RE
 
     out: list[str] = []
@@ -7137,16 +7145,43 @@ def _whole_code_sentence(passage: Passage, sentence: str) -> bool:
     return passage.kind == SECTION_5 and sentence in passage.whole_code
 
 
+# How much of the text before a sentence is read for the routine it is about.
+_BEFORE_CHARS = 2000
+
+
+def _of_the_routine_before(before: str, sentence: str) -> bool:
+    """Whether ``sentence``, naming no address, calls not read the routine at the last address
+    of the text ``before`` it: a routine, its code, anything decompiled, or the noun written
+    there for the address ("The gate at 0x2800 ...", "The gate (`0x2800`) ..."), not "the
+    contents of the dropped files"."""
+    between = r"[\s(,`*]+"
+    # Words that stand between a routine's noun and its address, and name nothing themselves.
+    joins = r"(?:at|offset|address|routine|function|the|of|and|or|in|from|by|to|with|is|are)\b"
+    noun = re.findall(
+        rf"\b(?!{joins})(\w+)(?:{between}{joins})*{between}(?:0x|fun_)", before.lower()
+    )[-1:]
+    unread = " ".join(c.lower() for c in clauses_of(sentence) if _SAID_UNREAD.search(c))
+    said = _SUBJECT_ENDS.union(noun, ("decompiled", "disassembled"))
+    return not denied_heads(unread) or not said.isdisjoint(re.findall(r"\w+", unread))
+
+
 def _decisive_unread(passage: Passage, sentence: str) -> tuple[str, ...]:
     """The ``listed.N`` facts about the routine ``sentence``'s own clause calls not read,
     or none: a sentence reporting or refuting another's claim is that claim's. In a
     closing passage, every routine it calls not read: each of its sentences is answered,
-    and "0x6328, 0x3074 and 0x8560 were not read" names three (T-568)."""
+    and "0x6328, 0x3074 and 0x8560 were not read" names three (T-568); of a routine only the
+    text before it names, one on that routine (:func:`_of_the_routine_before`)."""
     for held, ids, own in passage.unread_listed:
         if held == sentence:
             if _reports_a_claim(sentence):
                 return ()
-            return ids if passage.closing else own
+            if not passage.closing:
+                return own
+            if _addresses_named(sentence):
+                return ids
+            at = passage.text.find(sentence)
+            before = passage.text[max(0, at - _BEFORE_CHARS) : at]
+            return ids if _of_the_routine_before(before, sentence) else ()
     return ()
 
 
@@ -7476,24 +7511,62 @@ def _states_an_absence(sentence: str) -> bool:
     return any(reader.named_as_absent(m.start(), m.end()) for m in _A_WORD.finditer(sentence))
 
 
-def _qualified(sentence: str, facts: Sequence[Passage]) -> str:
-    """The sentence as written, with each fact's own clause and the entries they cite added.
+# The one clause of a sentence saying only that the routine it names was not read, or that no
+# routine calls the API it names, without a word that joins it to another.
+_ONLY_UNREAD = re.compile(
+    r"(?:the )?(?:(?:code|body) (?:of|at) )?(?:the )?(?:(?:routine|function) )?(?:at )?"
+    r"(?:offset )?\S+ (?:(?:is|was|has been) (?:not|never) read|(?:is|was) unread)"
+    r"(?: (?:here|in this (?:run|analysis)))?"
+)
+_ONLY_UNCALLED = re.compile(
+    r"no (?:routine|function) calls (\S+)|(\S+) (?:has no callers?|is (?:not|never) called)"
+)
+_JOINING = re.compile(r"^(?:and|but|so|while|whereas|although|though|because|since)\s+|[ .!?]+$")
 
-    The rewrite of a section 5 sentence on a fact is the platform's: the model
-    decides that the sentence is qualified, and its words for it are not read.
+
+def _gives_way(sentence: str, fact: Passage) -> bool:
+    """Whether all ``sentence`` says is that the routine was not read whose code ``fact`` lists,
+    or that the API is not called it lists a call to: one clause in a closed form, no other
+    name, address, word or entry."""
+    clause, *more = clauses_of(_CALL_MARKS.sub("", _uncited(sentence)).lower()) or [""]
+    if more or not entry_ids_in(sentence) <= fact.cites:
+        return False
+    clause = _JOINING.sub("", clause)
+    if fact.qualifier.startswith("the ledger lists the code of "):
+        named = _addresses_named(sentence)
+        return bool(named and _ONLY_UNREAD.fullmatch(clause)) and fact.addresses.issuperset(named)
+    if not fact.qualifier.startswith("the function index lists a call to "):
+        return False
+    said = _ONLY_UNCALLED.fullmatch(clause)
+    name = (said[1] or said[2]).strip("`'\"") if said else ""
+    return name in {name.lower() for name in fact.names}
+
+
+def _qualified(sentence: str, facts: Sequence[Passage]) -> str:
+    """The sentence as written, whole, and after it, as a sentence of its own, each fact's own
+    clause and the entries they cite ("The record says: the function index lists ...").
+
+    The rewrite of a section 5 sentence on a fact is the platform's: the model decides that
+    the sentence is qualified, and its words for it are not read. Whether the fact contradicts
+    the sentence, agrees with it or adds to it is not read either: the opening is true of each.
+    Only a sentence that says nothing but what the fact contradicts gives way to it
+    (:func:`_gives_way`).
     """
-    base = sentence.rstrip()
-    # A quote or a bracket closing after the end mark stays with the words it
-    # closes; the end mark moves after the clauses.
-    core = base.rstrip("\"')]")
-    closers = base[len(core) :]
-    end = "."
-    if core and core[-1] in ".!?":
-        end = core[-1]
-        base = core[:-1].rstrip() + closers
-    clauses = _joined_clauses(fact.qualifier for fact in facts)
     cites = "".join(f"[{c}]" for c in sorted(set().union(*(fact.cites for fact in facts))))
-    return f"{base}; {clauses} {cites}{end}"
+    clauses = f"{_joined_clauses(fact.qualifier for fact in facts)} {cites}"
+    if any(_gives_way(sentence, fact) for fact in facts):
+        return _sentence_start(clauses)
+    whole = sentence.rstrip(" \t\n;:,")
+    ended = re.search(r"[.!?\u2026][\"')\]*_`\u2019\u201d]*(?:\[ev_[^\[\]]*\])*$", whole)
+    return f"{whole}{'' if ended else '.'}{FACT_AFTER}{clauses}."
+
+
+def _as_one(rewrite: str) -> str:
+    """A rewrite as the prose checks read it: a sentence and the platform's fact after it
+    (:func:`_qualified`) as the one statement they make, borne by the entries of both. The
+    sentence alone is the report's, and no answer's fault."""
+    *before, last = rewrite.split(FACT_AFTER)
+    return "; ".join([*(part.rstrip(".!?") for part in before), last])
 
 
 class _PlacedFrom:
@@ -8085,7 +8158,7 @@ def rewrites_violations(
                 path=f"sentences.{index}.rewrite",
                 statements=_in_row(violation.statements, index),
             )
-            for violation in _rewrite_violations(row.rewrite, citable, items, entries)
+            for violation in _rewrite_violations(_as_one(row.rewrite), citable, items, entries)
             if violation.code in RECORDED_ONLY_CODES
         )
     return out
@@ -8113,12 +8186,13 @@ SYSTEM_PROMPT = (
     "passages under PASSAGES WRITTEN WITHOUT THE CODE from the analysts' claims, shown "
     "neither the code nor section 5; section 5's passages from the code and the tool "
     "answers. The facts were read from the evidence by code and outrank every model's "
-    "words. A routine no entry lists means its code was not examined, not that it does or "
-    "does not do anything; it contradicts only a sentence that says that code was read, or "
-    "that calls a behaviour absent from the sample on the grounds of the code read; it never "
-    "contradicts what another entry (a rule match, an emulation, a call graph) states about "
-    "that routine. A routine an entry lists was read: the listing contradicts a sentence that "
-    "calls that routine's code or body not read, not shown or not in the evidence. "
+    "words. A routine no entry lists means its code was not examined in the answers read as "
+    "code, not that it does or does not do anything; it contradicts only a sentence that says "
+    "that code was read, or that calls a behaviour absent from the sample on the grounds of the "
+    "code read; it never contradicts what another entry (a rule match, an emulation, a call "
+    "graph) states about that routine. A routine an entry lists was read: the listing "
+    "contradicts a sentence that calls that routine's code or body not read, not shown or not "
+    "in the evidence. "
     "A call a later call answered did not fail for good. "
     "A ledger.N fact states what the run's answers hold of a name: the routines calling an "
     "API (the call lines, each slot named), an export's address and callees, a decoded "
@@ -8979,7 +9053,7 @@ def _checked_rows(
                 for answer in (_with_sentence(row, unit[2]) for unit in units)
             ]
         rewritten = (
-            _asked_of_a_rewrite(row.rewrite, citable, items, entries)
+            _asked_of_a_rewrite(_as_one(row.rewrite), citable, items, entries)
             if row.decision == "rewrite"
             else []
         )
@@ -9995,36 +10069,6 @@ def _reports_a_claim(sentence: str) -> bool:
     return _REPORTED.search(sentence) is not None
 
 
-# A listed fact's own clause, by what the ledger lists: "the code of the routine
-# at offset 0x2800 (decompiled or disassembled)".
-_LISTS_WHAT = re.compile(r"\blists?\s+(the code of .*)$")
-
-
-def _corrected(sentence: str, facts: Sequence[Passage]) -> str:
-    """The sentence as written, with the ledger's fact appended after a semicolon.
-
-    "... is not read; the ledger lists the code of the routine at offset 0x2800
-    (decompiled or disassembled) [ev_0003]." Only the ledger's fact is added,
-    never an inference about the sentence: a subject read wrong adds a true fact
-    at worst. The model's words stand as written before it, after any dash or
-    bracket of theirs.
-    """
-    base = sentence.rstrip()
-    core = base.rstrip("\"')]")
-    closers = base[len(core) :]
-    end = "."
-    if core and core[-1] in ".!?":
-        end = core[-1]
-        base = core[:-1].rstrip() + closers
-    said: list[str] = []
-    for fact in facts:
-        found = _LISTS_WHAT.search(fact.qualifier)
-        said.append(f"the ledger lists {found.group(1)}" if found else fact.qualifier)
-    clauses = _joined_clauses(said)
-    cites = "".join(f"[{c}]" for c in sorted(set().union(*(fact.cites for fact in facts))))
-    return f"{base}; {clauses} {cites}{end}"
-
-
 def _qualify_unread_left(
     passages: Sequence[Passage],
     by_id: dict[str, Passage],
@@ -10039,7 +10083,7 @@ def _qualify_unread_left(
     A sentence whose own clause calls code not read that an entry lists
     (:func:`unread_listed_sentences`) says the opposite of the ledger, in the
     body as much as in the closing sections: where no row rewrote or left it
-    out, the platform appends its correction to it as it stands (``_corrected``),
+    out, the platform sets the listing after it as it stands (``_qualified``),
     so every section that names the routine says the ledger lists it (T-562).
     A sentence reporting or refuting another's claim gets none. The model's
     words are never changed, only appended to; what stood is recorded. A sentence the
@@ -10067,7 +10111,7 @@ def _qualify_unread_left(
             facts = [f for f in facts if not _carries_clause(span[2], f.qualifier)]
             if not facts:
                 continue
-            rewrite = _corrected(span[2], facts)
+            rewrite = _qualified(span[2], facts)
             taken.append((span[0], span[1], rewrite))
             counts["qualified"] += 1
             out.append(
@@ -10355,7 +10399,7 @@ async def _ask(
         if _row_violations(shown, 0, by_id, _sentences):
             return False
         return read.decision != "rewrite" or not _asked_of_a_rewrite(
-            shown.rewrite, citable, items, evidence_texts
+            _as_one(shown.rewrite), citable, items, evidence_texts
         )
 
     def _on_feedback(asked: Sequence[Violation]) -> None:

@@ -1032,7 +1032,7 @@ def own_code_line(code: OwnCode) -> str:
         return ""
     line = (
         f"program's own functions: {len(code.functions)} stated by [{code.index.entry}], "
-        f"{len(code.read())} listed by an agent"
+        f"{len(code.read())} listed by an agent in the answers read as code"
     )
     if in_part:
         named = ", ".join(hex(function.address) for function in in_part[:_PARTS_NAMED])

@@ -788,8 +788,11 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   whose image is a path the system ships (the catalogue of shipped paths,
   asked whole through `stated_host_values.shipped_match` by the process view,
   of the image path the row states, its name only where it states none), or
-  a bare name the system ships, is never a candidate, and the sandbox's own
-  flag on a process is not read; a path the report shows written during the run
+  a bare name the system ships, is never a candidate, nor is a process any of
+  whose listed ancestors is a program the system does not ship (the kernel's own
+  processes, listed by a name alone, count as the system's): that one may be
+  the sample under another name, and its child a copy it installed; the sandbox's
+  own flag on a process is not read; a path the report shows written during the run
   (`written_during_the_run`: the collected files and the file-write
   operations, compared with the image path the row states, each part where the reader declares it fills it, and with
   no reader every part, counted only where it is not empty, read once per
@@ -1382,8 +1385,8 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   (`core.ctype_locale.yara_case_folding_problem`: a `nocase` run of 32 `i`, far
   longer than an atom, matched against 32 `I`, since a string that fits in one
   atom is matched without the engine's locale-built case table); under a
-  locale whose `tolower` leaves a capital I alone its `nocase` strings and its
-  import-hash clause would be wrong, so the draft is not checked rather than said to miss,
+  locale whose `tolower` leaves a capital I alone its `nocase` strings would be
+  wrong, so the draft is not checked rather than said to miss,
   and the platform's processes pin `LC_CTYPE` so that this does not arise (see
   [Native runs pin `LC_CTYPE`](/docs/development/#native-runs-pin-lc_ctype)). A drafted
   rule carries the sample's own sha256, so it always matches by that clause

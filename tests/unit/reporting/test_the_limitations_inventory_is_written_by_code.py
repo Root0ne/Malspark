@@ -969,6 +969,29 @@ def test_a_capture_entry_that_failed_is_not_read() -> None:
     assert build_inventory(_report(ledger, build=False), ledger).capture is None
 
 
+def test_the_code_row_and_the_facts_speak_of_the_answers_read_as_code() -> None:
+    """A tool the run holds no declaration of may list a routine in an answer nothing reads as
+    code: neither the row, nor a fact, nor the clause of one says the run holds no such code."""
+    from malspark.reporting.section_agreement import unread_callee_clause
+
+    undeclared = _listing("ev_0002", HELPER).model_copy(update={"tool": "show_it", "facts": {}})
+    ledger = [_listing("ev_0001", GATE, HELPER), undeclared]
+    report = _report(ledger, paragraph=f"The helper {hex(HELPER)} is not described [ev_0001].")
+    (row,) = [r for r in inventory_rows(report.limitation_inventory) if r.part == "code"]
+    assert row.text == (
+        "Code read: in the answers read as code, 1 routine has listed code; 1 routine they call "
+        "has none."
+    )
+    (fact,) = [p for p in passages_of(report, entries=ledger) if p.id.startswith("unread.")]
+    assert fact.text.endswith(
+        "no entry lists its code (decompiled or disassembled) in an answer read as code"
+    )
+    assert "in the answers read as code" in fact.qualifier
+    assert unread_callee_clause("0x10", "offset 0x20", "routine").endswith(
+        ", has no listed code (decompiled or disassembled) in the answers read as code"
+    )
+
+
 def test_the_start_path_names_only_a_callee_on_it(monkeypatch: pytest.MonkeyPatch) -> None:
     import malspark.agents.callees_question as callees
 

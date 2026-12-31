@@ -1621,8 +1621,8 @@ def _run_on_sample(
     The engine is asked first whether it folds case
     (``core.ctype_locale.yara_case_folding_problem``). Where it does not, as
     under a locale whose ``tolower`` leaves a capital I alone, its ``nocase``
-    and import-hash answers would be wrong, and the draft is not checked
-    rather than said to miss its sample.
+    answers would be wrong, and the draft is not checked rather than said to
+    miss its sample.
     """
     folding = ctype_locale.yara_case_folding_problem()
     if folding is not None:

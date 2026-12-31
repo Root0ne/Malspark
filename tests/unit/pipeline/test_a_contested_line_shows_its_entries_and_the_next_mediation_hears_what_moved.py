@@ -118,7 +118,7 @@ class TestTheEntriesALineCites:
     def test_a_function_index_is_no_listing(self) -> None:
         fact = (
             f'For the line "{LINE_DELETE}": 0x3a24 is a function of the run\'s function index '
-            "[ev_0001], and the ledger holds no listing of it."
+            "[ev_0001], and no answer read as code holds its listing."
         )
 
         assert line_entry_ids([LINE_DELETE], [fact]) == []

@@ -1682,6 +1682,10 @@ def started_by_the_sandbox(
       sandbox's own flag on a process is not read: it stands on the sample's
       children and the desktop's processes, not on the process the sandbox
       started;
+    * a process under a listed one that is no program the system ships, by
+      whatever steps, is no candidate (:func:`_started_by_the_system`): that one may
+      be the sample under a name the reading does not know, and its child a copy
+      the sample installed under its submitted name;
     * a path the report shows written during the run (``written``, the paths
       :func:`written_during_the_run` reads, read once and only where a
       process qualifies) is the sample's doing and never this: an image that
@@ -1706,6 +1710,8 @@ def started_by_the_sandbox(
     for task, held in grouped.items():
         placed = _placed(held, file_name, sha256)
         qualifying: list[tuple[Any, str]] = []
+        told: dict[int, bool] = {}
+        outside: set[int] = set()
         for index in sorted(placed.runs):
             parent = placed.parents[index]
             node, _pid, name = placed.nodes[index]
@@ -1714,10 +1720,15 @@ def started_by_the_sandbox(
             ):
                 image = str(_node_field(node, "image_path") or "") or name
                 qualifying.append((node, _image_path(image)))
+                if _started_by_the_system(index, placed, shipped, told):
+                    outside.add(id(node))
         if not qualifying or not _parents_told(qualifying, held, task, ProcessIdentities()):
             continue
-        if shipped is not None:
-            qualifying = [(node, path) for node, path in qualifying if not shipped(path)]
+        qualifying = [
+            (node, path)
+            for node, path in qualifying
+            if id(node) in outside and not (shipped is not None and shipped(path))
+        ]
         if not qualifying:
             continue
         if paths is None:
@@ -1735,6 +1746,42 @@ def started_by_the_sandbox(
         if first is not None:
             found.add(first)
     return [node for node in _listed(roots) if id(node) in found]
+
+
+# The kernel's own processes, which run no image file: a listing names them and states no path,
+# so no catalogue of shipped paths holds them.
+_KERNEL_ROWS = frozenset(
+    {
+        "system",
+        "registry",
+        "secure system",
+        "memory compression",
+        "[system process]",
+        "system idle process",
+    }
+)
+
+
+def _started_by_the_system(
+    index: int, placed: _Placed, shipped: Callable[[str], bool] | None, told: dict[int, bool]
+) -> bool:
+    """Whether every listed process above ``index`` is a program the system ships or the
+    kernel's own (:data:`_KERNEL_ROWS`, by the name alone), or none is listed. ``told`` keeps
+    each process's answer, so a chain is walked once."""
+    chain: list[int] = []
+    above = placed.parents[index]
+    while above is not None and above not in told:
+        told[above] = False  # a chain that comes back to itself names no start
+        chain.append(above)
+        above = placed.parents[above]
+    answer = above is None or told[above]
+    for one in reversed(chain):
+        node, _pid, name = placed.nodes[one]
+        image = _image_path(str(_node_field(node, "image_path") or "") or name)
+        answer = told[one] = (
+            answer and shipped is not None and (image in _KERNEL_ROWS or shipped(image))
+        )
+    return answer
 
 
 def _parents_told(qualifying: list[tuple[Any, str]], held: list[Any], task: str, ids: Any) -> bool:

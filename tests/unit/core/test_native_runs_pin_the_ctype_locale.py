@@ -224,7 +224,8 @@ class TestTheEngineSelfTest:
         )
         reason = _last_line(out)
         assert reason == ctype_locale.YARA_FOLDING_BROKEN.format(ctype=TURKISH)
-        assert "the import-hash clause" in reason
+        # What cannot be checked, and no clause that no drafted rule holds.
+        assert reason.endswith("so nocase strings cannot be checked")
 
     def test_an_engine_that_raises_is_not_blamed_on_the_locale(
         self, monkeypatch: pytest.MonkeyPatch
@@ -240,6 +241,7 @@ class TestTheEngineSelfTest:
 
         assert reason == ctype_locale.YARA_SELF_TEST_FAILED.format(why="Error: internal error: 30")
         assert "LC_CTYPE" not in reason
+        assert reason.endswith("so nocase strings cannot be checked")
 
     def test_its_string_is_far_longer_than_any_atom(self) -> None:
         assert ctype_locale._SELF_TEST_TEXT == "i" * 32

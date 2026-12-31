@@ -114,8 +114,8 @@ def test_an_inventory_with_none_in_part_is_stored_as_before() -> None:
 
 
 def test_the_clause_says_how_much_of_the_code_is_kept() -> None:
-    whole = listed_routine_clause("0x1000", "ev_0001", "lists")
-    part = listed_routine_clause("0x1000", "ev_0001", "lists", "4 of 9 characters")
+    whole = listed_routine_clause("0x1000")
+    part = listed_routine_clause("0x1000", "4 of 9 characters")
 
     assert "lists the code of the routine at 0x1000" in whole
     assert "lists only part of the code (4 of 9 characters) of the routine at 0x1000" in part

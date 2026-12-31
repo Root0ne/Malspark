@@ -1249,12 +1249,13 @@ def same_points(before: Sequence[str], after: Sequence[str]) -> bool:
 
 # The head of the places a revision round is told, after the ledger's counts.
 PLACE_FACTS_HEAD = "The run's record of the functions the lines naming you name:"
-# The words a place fact uses for a function the ledger holds no listing of.
-NO_LISTING = "the ledger holds no listing of it"
-# What an analyst with tools is told beside a function the ledger never listed.
+# The words a place fact uses for a function no answer read as code lists: a tool the run
+# holds no declaration of may have listed it.
+NO_LISTING = "no answer read as code holds its listing"
+# What an analyst with tools is told beside such a function.
 PLACE_READ_OFFER = (
-    "A function the ledger holds no listing of can be read in this round with your tools that "
-    "take an address; what you keep, correct or withdraw about it is yours to decide."
+    "A function whose listing no answer read as code holds can be read in this round with your "
+    "tools that take an address; what you keep, correct or withdraw about it is yours to decide."
 )
 
 
@@ -1364,7 +1365,7 @@ def place_facts(
 
 
 def names_an_unlisted_place(facts: Iterable[str]) -> bool:
-    """Whether any of these place facts names a function the ledger holds no listing of."""
+    """Whether any of these place facts names a function no answer read as code lists."""
     return any(NO_LISTING in str(f) for f in facts)
 
 

@@ -230,8 +230,8 @@ def test_an_answer_that_leaves_the_body_standing_is_corrected_by_the_platform() 
     body = ta.persistence_detail.body
     # The sentence as it stood, then the ledger's fact alone, no inference.
     assert body.endswith(
-        "is not read, so the task is not confirmed [ev_0002]; the ledger lists the code of the "
-        "routine at offset 0x2800 (decompiled or disassembled) [ev_0003]."
+        "is not read, so the task is not confirmed [ev_0002]. The record says: the ledger lists "
+        "the code of the routine at offset 0x2800 (decompiled or disassembled) [ev_0003]."
     ), body
     assert "so it was read" not in body
     codes = [r["code"] for r in done.tally.unresolved]
@@ -288,7 +288,9 @@ def test_a_rewrite_still_calling_the_routine_unread_is_asked_again_then_correcte
     assert len(reporter.asked) == 2
     ta = report.technical_analysis
     assert ta is not None and ta.persistence_detail is not None
-    assert "; the ledger lists the code of the routine" in ta.persistence_detail.body
+    assert (
+        " The record says: the ledger lists the code of the routine" in ta.persistence_detail.body
+    )
     assert done.summary["qualified"] == 1
 
 
@@ -500,7 +502,8 @@ def test_haiku11_s_section_5_absence_is_held_and_states_the_listing() -> None:
     ta = report.technical_analysis
     assert ta is not None and ta.persistence_detail is not None
     body = ta.persistence_detail.body
-    assert "; the ledger lists the code of the routine at offset 0x3728" in body
+    said = "The record says: the ledger lists the code of the routine at offset 0x3728"
+    assert f"{sentence} {said}" in body
 
 
 # -- round 2: whole-code absences, closing negations, reported claims ----------
@@ -977,9 +980,8 @@ def test_the_ledger_s_fact_reads_after_the_model_s_own_dash_or_bracket(sentence:
     done, _reporter = _ask(report)
     ta = report.technical_analysis
     assert ta is not None and ta.persistence_detail is not None
-    stem = sentence.removesuffix(".")
     assert ta.persistence_detail.body.endswith(
-        f"{stem}; the ledger lists the code of the routine at offset 0x2800 (decompiled or "
-        "disassembled) [ev_0003]."
+        f"{sentence} The record says: the ledger lists the code of the routine at offset 0x2800 "
+        "(decompiled or disassembled) [ev_0003]."
     ), ta.persistence_detail.body
     assert done.summary["qualified"] == 1
