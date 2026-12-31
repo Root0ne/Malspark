@@ -6,6 +6,7 @@ and the statement check (``reporting.statement_round``) asks their writer about 
 - :func:`of_the_report`: it speaks of the report, its decision and how sure it is, or of how far
   its analysis went, in the words of one short closed list with the values of its own verdict. A
   word from outside it, a finding or a number of anything else makes it one about the file;
+- :func:`only_hedges`: all it denies is what the analysis did, in the words of that same list;
 - :func:`only_names_its_topic`: a few words that open a paragraph, as a heading does;
 - :func:`gives_advice`: it says what somebody should do, which no row of a run shows.
 
@@ -18,7 +19,12 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable
 
-from malspark.reporting.absence_answers import _NUMBERS, carries_negation, content_words
+from malspark.reporting.absence_answers import (
+    _NUMBERS,
+    carries_negation,
+    content_words,
+    rules_out_the_rest,
+)
 from malspark.reporting.entry_denials import checkable_values, denied_parts
 
 # ---------------------------------------------------------------------------
@@ -107,7 +113,7 @@ def _set(words: str) -> frozenset[str]:
 # What a part of a sentence may be about: the report and its analysis,
 _REPORT = _set(
     "we report verdict severity confidence classification attribution assessment conclusion "
-    "conclusions analysis analyses detonation detonations coverage"
+    "conclusions analysis analyses detonation detonations coverage lookup"
 )
 # the file, of which only the decision itself may be said,
 _FILE = _set("file sample binary executable program family category")
@@ -125,6 +131,8 @@ _DOES = _set(
     "consist consists consisted comprise comprises comprised"
 )
 _ENDS = _set("ended failed stopped")
+# What was not done to a finding, or of a step of the analysis: said of it only as a denial.
+_UNDONE = _set("confirmed verified checked corroborated emulated consulted made")
 _VERBS = _IS | _READ | _DECIDES | _DOES | _ENDS
 _RATED = _set(
     "high higher low lower medium moderate strong stronger weak weaker limited partial incomplete "
@@ -134,9 +142,10 @@ _RATED = _set(
 _BESIDE = _set(
     "a an the this these our its in on at of for to with than rather more less most mostly mainly "
     "only also not no both each all alone some overall therefore however here early part partly "
-    "partially as static dynamic sandbox evidence level findings specifically"
+    "partially as static dynamic sandbox evidence level findings specifically by emulation "
+    "separately it third party exists available"
 )
-_WORDS = _REPORT | _FILE | _ROUTINES | _VERBS | _RATED | _BESIDE
+_WORDS = _REPORT | _FILE | _ROUTINES | _VERBS | _RATED | _BESIDE | _UNDONE
 _DECIDED = {"malware": ("malware", "malicious")}
 _SEVERITIES = _set("critical high medium low informational")
 _NAME_WORDS = 3
@@ -155,6 +164,10 @@ _OF_WHAT = re.compile(r"\b(?:evidence|indications?|attributions?)\s+(?:of|for|to
 _THE_ONE = re.compile(r"\b(the|this)\s+(?:submitted|analy[sz]ed|examined)\s+", re.IGNORECASE)
 _DIGEST = re.compile(r"\b(?:sha-?(?:1|256)|md5)\s+(?=`?[0-9a-f]{32,64}\b)", re.IGNORECASE)
 _WORK = re.compile(r"\b(?:static|dynamic|static\s+and\s+dynamic)\s+work\b", re.IGNORECASE)
+_LOOKUP = re.compile(
+    r"\b(?:(?:external|independent|reputation)\s+)+(?:lookup|check|source|service)s?\b",
+    re.IGNORECASE,
+)
 _PARTS = re.compile(
     r"[,;:()]|\b(?:and|but|or|so|because|since|that|which|while|whereas|although|though)\b",
     re.IGNORECASE,
@@ -182,7 +195,8 @@ def of_the_report(sentence: str, judged: Collection[str] = ()) -> bool:
     about its code only to say how much was read. In doubt it is not."""
     if _OF_WHAT.search(sentence):
         return False
-    plain = _WORK.sub("analysis", _THE_ONE.sub(r"\1 ", _DIGEST.sub("", sentence)))
+    plain = _LOOKUP.sub("lookup", sentence)
+    plain = _WORK.sub("analysis", _THE_ONE.sub(r"\1 ", _DIGEST.sub("", plain)))
     counted = _COUNTED.sub("", _SURE.sub(r"\1", plain))
     parts = [
         [
@@ -219,9 +233,62 @@ def of_the_report(sentence: str, judged: Collection[str] = ()) -> bool:
             stands = acts in _IS and bool(does & _READ)
         elif acts in _ENDS:
             stands = about in _REPORT and not does & (_FILE | _ROUTINES)
+        elif acts in _UNDONE:
+            stands = about in _REPORT
         else:
             stands = about in (_REPORT if acts in _IS | _DOES else _WHO)
+        if does & _UNDONE and (about not in _REPORT or not _DENIES & set(part)):
+            # That a finding was confirmed is a statement of the file, as is what was not
+            # confirmed of it.
+            stands = False
         if not stands:
+            return False
+    return True
+
+
+# ---------------------------------------------------------------------------
+# A finding with a remark on how far it was checked
+# ---------------------------------------------------------------------------
+
+_DENIES = frozenset({"no", "not", "never"})
+_IDS = re.compile(r"[\[(](?:[\s,;]*\bev_\w+)+[\s,;]*[\])]|\bev_\w+", re.IGNORECASE)
+# A denial that names nothing: the finding it stands beside is meant.
+_OF_THE_FINDING = re.compile(r"(?:and\s+|but\s+)?(?=(?:not|never)\b)", re.IGNORECASE)
+# What was not done to a finding, and what an entry may show was done or shown all the same.
+_UNCHECKED = _UNDONE - {"made", "consulted"}
+_AN_ENTRY_SHOWS = _ROUTINES | _set("detonation detonations sandbox static dynamic evidence")
+# What leaves a thing open, or says it is not there, without a word of negation.
+_LEFT_OPEN = re.compile(
+    r"\b(?:whether|absent|absence|lack(?:s|ed|ing)?|missing|open|unclear|un\w+ed"
+    r"|fail(?:s|ed)?\s+to)\b",
+    re.IGNORECASE,
+)
+
+
+def only_hedges(sentence: str, *, looked_up: bool = False) -> bool:
+    """Whether ``sentence`` denies something, and all it denies is a check of what it finds:
+    "not confirmed by emulation" beside a finding, "no reputation lookup was made". Each denied
+    part is one :func:`of_the_report` says so of. What it denies of the file, or leaves open of
+    it, is no such denial, nor is what an entry may show all the same: that code was read, or a
+    thing seen in a run, or, in a run a lookup answered in (``looked_up``), that none was made.
+    In doubt it is none."""
+    said = _IDS.sub(" ", _LOOKUP.sub("lookup", sentence))
+    parts = denied_parts(said)
+    if not parts or rules_out_the_rest(said) or _LEFT_OPEN.search(said):
+        return False
+    for part in parts:
+        words = set(re.findall(r"\w+", part.lower()))
+        unchecked = not words.isdisjoint(_UNCHECKED)
+        if looked_up and words & {"lookup", "party"}:
+            return False
+        if words & _AN_ENTRY_SHOWS or not (unchecked or words & {"lookup", "party"}):
+            return False
+        if beside := _OF_THE_FINDING.match(part):
+            # "Not verified." alone has nothing it is said of.
+            if not unchecked or not affirms(said):
+                return False
+            part = f"the assessment is {part[beside.end() :]}"
+        if not of_the_report(part):
             return False
     return True
 

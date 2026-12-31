@@ -6337,6 +6337,27 @@ def _held_by_clauses(
     return "the rule does not match it" + (f" ({counted})." if declared else ".")
 
 
+# The characters by which the copy of a sentence at a message's end is known.
+_COPY_BEGINS = 40
+# The most of a left-out sentence that is printed: no sentence is longer, a text without an end is.
+_QUOTED_CHARS = 4_000
+
+
+def _quoted_whole(row: Mapping[str, Any]) -> str:
+    """A finding's message, the sentence it is about quoted whole where the record keeps it so
+    (``stood``) and the message ends on a cut copy of it: the bundle is where a reader is sent
+    for a sentence the report leaves out."""
+    message, stood = str(row.get("message") or ""), str(row.get("stood") or "")
+    if not stood or not message.rstrip("'\".").endswith("…"):
+        return message
+    if len(stood) > _QUOTED_CHARS:
+        stood = f"{stood[:_QUOTED_CHARS]}… (cut at {_QUOTED_CHARS:,} characters)"
+    # The copy's quotation mark may differ: a mark past the cut decides which one is written.
+    begins = repr(stood)[1 : _COPY_BEGINS + 1]
+    at = max(message.rfind(f"{mark}{begins}") for mark in "'\"")
+    return f"{message[:at]}{stood!r}." if at >= 0 else f"{message} It read whole: {stood!r}."
+
+
 def _finding_text(row: dict[str, Any], plain: Callable[[str], str] = _defanged_text) -> str:
     """A finding's message as the report prints it: written whole by the value writer.
 
@@ -6348,9 +6369,8 @@ def _finding_text(row: dict[str, Any], plain: Callable[[str], str] = _defanged_t
     own defanger (``ctx.plain``): the run's recorded values first, then every
     other value.
     """
-    message = str(row.get("message") or "")
     try:
-        return _inline_safe(message, plain=plain)
+        return _inline_safe(_quoted_whole(row), plain=plain)
     except Exception as exc:  # noqa: BLE001 — never the raw values
         logger.debug("markdown: a finding was not written (%s).", exc)
         return STATE_UNKNOWN
