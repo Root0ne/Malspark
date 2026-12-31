@@ -45,3 +45,12 @@ def test_many_short_texts_are_all_kept() -> None:
         for text in texts:
             read(text)
     assert len(asked) == len(texts)
+
+
+def test_what_is_kept_is_given_up_when_asked() -> None:
+    read, asked = _reader(8)
+    read("aa")
+    read.forget()
+    assert read.characters == 0
+    assert read("aa") == "AA"
+    assert asked == ["aa", "aa"]

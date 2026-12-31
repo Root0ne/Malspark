@@ -1692,7 +1692,9 @@ TECHNIQUE_ANSWER_FORM = (
     "it. A rule match, a signature's name, a stored string, or a routine that only starts "
     "another routine nobody read shows no act by itself. A tool the sample started that "
     "does this as a side effect of another job is not the sample doing it. If the rows show "
-    "a wider or a different act than the technique names, drop it. A technique with no such "
+    "a wider or a different act than the technique names, drop it. A line of code counts "
+    "whether or not a run executed it; say so in the reason, and do not drop the technique "
+    "for it. A technique with no such "
     "row, or one you leave out, is not published, and the report says so."
 )
 # Said after the system text only when the question lists such a technique.
@@ -1758,6 +1760,11 @@ _TECHNIQUE_ID_RE = re.compile(r"(?<![A-Za-z0-9])(T\d{4}(?:[./]\d{3})?)(?![0-9])"
 # the decision position, straight after the id's separator: elsewhere they are
 # words of the reason ("the second stage is dropped to disk").
 _DECISION_RE = re.compile(r"(?<![A-Za-z'])(keep|drop)(?![A-Za-z'])", re.IGNORECASE)
+# A drop that is said not to be made ("I do not drop it", "no reason to drop it").
+_NOT_DROPPED_RE = re.compile(
+    r"(?:\b(?:not|never|cannot)|n['\u2019]t|\bno (?:reason|ground|cause|need))\s+(?:to\s+)?(drop)\b",
+    re.IGNORECASE,
+)
 # The separator after an id (and any name written after it) that the decision
 # follows: a colon, a table bar, a dash or an arrow, never a line break.
 _ID_SEPARATOR_RE = re.compile(r"[:|=\u2013\u2014\u2192]|->|[ \t]-[ \t]")
@@ -2590,6 +2597,9 @@ def _without_quoted(text: str) -> tuple[str, frozenset[int]]:
 
 # A decision as the answer's record holds it.
 _Decision = Literal["keep", "drop"]
+# The words of a JSON row's decision, one meaning whichever kind of technique the row names.
+_PUBLISHES = ("keep", "kept", "map", "mapped")
+_WITHHOLDS = ("drop", "dropped", "decline", "declined")
 
 
 def _technique_id(match: re.Match[str]) -> str:
@@ -2598,7 +2608,7 @@ def _technique_id(match: re.Match[str]) -> str:
 
 
 def _as_decision(word: str) -> _Decision:
-    return "keep" if word.lower() in ("keep", "kept") else "drop"
+    return "keep" if word.lower() in _PUBLISHES else "drop"
 
 
 # The keys a JSON row may name its technique under.
@@ -2644,11 +2654,12 @@ def _row_decision(row: Mapping[str, Any]) -> tuple[str, _Decision, str] | None:
     """``(id, keep|drop, reason)`` for one JSON row, or ``None`` when it states none.
 
     The ``decision`` field is read as one whole word — keep, drop, kept or
-    dropped — and anything else ("do not keep; drop") states no decision.
+    dropped, or the checked kind's map or decline, which say the same — and
+    anything else ("do not keep; drop") states no decision.
     """
     tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
-    if not tid or word.lower() not in ("keep", "kept", "drop", "dropped"):
+    if not tid or word.lower() not in _PUBLISHES + _WITHHOLDS:
         return None
     return tid, _as_decision(word), str(row.get("reason") or "").strip()
 
@@ -2679,10 +2690,11 @@ def _line_decision(line: str) -> tuple[str, _Decision, str] | None:
     The line's first technique id, then its decision from the decision
     position: the word straight after the first separator that follows the id
     (past a technique name, markup or a "Decision:" label), and failing that
-    the last standalone keep or drop on the line — never a word inside the
-    reason that follows the decision. The reason is the rest of the line after
-    the decision, without its separators or a table's closing bar, and the
-    text before the decision when nothing follows it.
+    the last standalone keep or drop on the line, a drop said not to be made
+    left out ("I do not drop it") — never a word inside the reason that follows
+    the decision. The reason is the rest of the line after the decision, without
+    its separators or a table's closing bar, and the text before the decision
+    when nothing follows it.
     """
     body = _LINE_LEAD_RE.sub("", line)
     tid = _TECHNIQUE_ID_RE.search(body)
@@ -2696,7 +2708,8 @@ def _line_decision(line: str) -> tuple[str, _Decision, str] | None:
         word = at.group(1)
         before = ""
     else:
-        standalone = list(_DECISION_RE.finditer(rest))
+        not_made = {m.start(1) for m in _NOT_DROPPED_RE.finditer(rest)}
+        standalone = [m for m in _DECISION_RE.finditer(rest) if m.start(1) not in not_made]
         if not standalone:
             return None
         start, end, word = standalone[-1].start(1), standalone[-1].end(1), standalone[-1].group(1)
@@ -2726,7 +2739,7 @@ _MapDecision = Literal["map", "decline"]
 
 
 def _as_map_decision(word: str) -> _MapDecision:
-    return "map" if word.lower() in ("map", "mapped") else "decline"
+    return "map" if word.lower() in _PUBLISHES else "decline"
 
 
 def _entry_ids(value: Any) -> list[str]:
@@ -2747,14 +2760,16 @@ def _row_map_decision(row: Mapping[str, Any]) -> tuple[str, _MapDecision, str, l
 
     The ``decision`` field is read as one whole word, as :func:`_row_decision`
     reads it; the entries are the ledger ids the row lists under
-    ``evidence_ids`` (or ``evidence``, ``entries``), never ones its reason
-    writes.
+    ``evidence_ids`` (or ``evidence``, ``entries``), else the one a map names for
+    its row, never ones its reason writes.
     """
     tid = _row_technique(row)
     word = str(row.get("decision") or "").strip().strip(".").strip()
-    if not tid or word.lower() not in ("map", "mapped", "decline", "declined"):
+    if not tid or word.lower() not in _PUBLISHES + _WITHHOLDS:
         return None
     entries = next((_entry_ids(row[k]) for k in _EVIDENCE_KEYS if row.get(k)), [])
+    if not entries and _as_map_decision(word) == "map":
+        entries = _entry_ids(_row_named(row).evidence_id)
     return tid, _as_map_decision(word), str(row.get("reason") or "").strip(), entries
 
 
@@ -3195,9 +3210,10 @@ def technique_reading(
     answer for an id wins, since a model restates before it concludes. Each
     reason is kept whole, as written, and a decision with no reason has an
     empty one. A technique that was not asked is not read. An id in
-    ``mappable`` (a checked technique) is read only as ``map`` with its entries
-    or ``decline``, and any other id only as ``keep`` or ``drop``: a row in the
-    other form states nothing, and the id is left undecided. The entry and row
+    ``mappable`` (a checked technique) is read as ``map`` with its entries or
+    ``decline``, and any other id as ``keep`` or ``drop``: a JSON row may use
+    either pair of words, a line that uses the other one states nothing, and the
+    id is left undecided. The entry and row
     a keep or a map names are read beside it (``_row_named``, ``_line_named``).
     ``cut`` says that the output limit ended the answer. A value the answer
     quotes behind it takes no place in it (:func:`_without_quoted`), unless

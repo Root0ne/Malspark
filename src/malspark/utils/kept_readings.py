@@ -37,3 +37,9 @@ class KeptReadings:
                 while self.characters > self._limit:
                     self.characters -= sum(map(len, self._kept.popitem(last=False)))
         return read
+
+    def forget(self) -> None:
+        """Give up every answer kept."""
+        with self._lock:
+            self._kept.clear()
+            self.characters = 0

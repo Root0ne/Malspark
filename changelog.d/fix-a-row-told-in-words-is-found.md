@@ -1,0 +1,5 @@
+### Fixed
+
+- **A row the judge tells in words is found in its entry.** For a technique the judge decides after its verdict it names an entry and copies the row that shows the act. A process or a signature's event copied as a person tells it was often not found, and the technique was then not published: "pid 93, ppid 85, a.exe, command_line: …", or a command with its process in brackets behind it. Such a row now stands where one record of the entry accounts for all of it: its event whole, the process that acted by its own name and number, and a field by its name with its own value. A word more, another record's value or number, or a value cut short, and it is told as not found, as before; so is a record of an act on a second process, where the order of the words would say who did it.
+- **A decision is read in either pair of words.** Techniques an agent only checked are mapped or declined, all others kept or dropped. A model that answered the whole list with one pair lost its decisions on the rest, which were then not published.
+- **"I do not drop it" is no longer read as a drop.** In an answer written in lines it was read by its last word.

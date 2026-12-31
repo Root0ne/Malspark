@@ -262,6 +262,14 @@ class TestNoDecision:
 
 
 class TestTheQuestion:
+    def test_the_form_says_that_code_need_not_have_run(self) -> None:
+        _review, sent = _asked([_row(DELETES, "ev_0002", ROW)])
+
+        assert (
+            "A line of code counts whether or not a run executed it; say so in the reason, and "
+            "do not drop the technique for it." in sent
+        )
+
     def test_the_forms_ask_for_the_entry_and_the_row(self) -> None:
         _review, sent = _asked([_row(DELETES, "ev_0002", ROW)])
 

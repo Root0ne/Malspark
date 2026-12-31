@@ -772,3 +772,17 @@ def test_on_macos_the_clock_is_the_process_s_user_time(monkeypatch: pytest.Monke
     assert linear_cost._clock_of(None, whole_process=False) is time.thread_time
     assert linear_cost.default_clock() is time.thread_time
     assert linear_cost._user_seconds() > 0
+
+
+@pytest.mark.parametrize("times", [1, 3])
+def test_no_run_is_timed_on_what_an_earlier_one_kept(times: int) -> None:
+    from malspark.pipeline import validation
+
+    kept: list[int] = []
+
+    def call() -> None:
+        kept.append(validation._strings_read.characters)
+        validation._strings_read('{"a": "b"}')
+
+    cpu_seconds(linear_cost.repeated(call, times), repeats=2, clock=time.perf_counter)
+    assert kept == [0] * (2 * times)

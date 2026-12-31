@@ -10,7 +10,8 @@ and never by a tool's name:
 - the row is found in the entry's answer, as the ledger keeps it or as the
   judge was shown it (:func:`folded`: white space, JSON escapes, quotation
   marks, doubled backslashes, line numbers and cut marks aside; the fields of
-  a record in any order, a cut one by its pieces);
+  a record in any order, a cut one by its pieces), or is one record of it told
+  in words (``extractors.told_rows``);
 - the row's kind can show an act: a line of code or of a script, or a record of
   the run: a process, a flow, a query, a file, or what a signature was seen on.
 
@@ -35,6 +36,7 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from malspark.core.safe_json import dumps
+from malspark.extractors.told_rows import records_in, tells_a_record
 from malspark.schemas.evidence import (
     ENTRY_ID_RE,
     answer_not_shown,
@@ -194,7 +196,10 @@ class _Quoted:
     """One quoted row, read once for every comparison it is put to."""
 
     def __init__(self, row: str):
-        text = str(row or "")[:ROW_CHARS].strip()
+        given = str(row or "").strip()
+        text = given[:ROW_CHARS].strip()
+        # The row as it was given, or nothing where a part of it is not read.
+        self.text = text if text == given else ""
         self.whole = folded(text)
         # The pieces a cut leaves; one too short to place is not asked for.
         self.pieces = _pieces(text)
@@ -604,12 +609,19 @@ def _mappings(value: Any) -> Iterator[Mapping[str, Any]]:
             waiting.extend(node)
 
 
+def _ends_of(named: Mapping[str, Any]) -> set[str]:
+    """The fields a flow, a query or a request says where it went in, none for another row."""
+    for one, other in _TRAFFIC_FIELDS:
+        if not one.isdisjoint(named) and not other.isdisjoint(named):
+            return set(other & named.keys())
+    return set()
+
+
 def _event_of(row: Mapping[str, Any]) -> list[str]:
     """The event a row states: a command line, a flow, or an act beside its process."""
     named = {str(key).lower(): held for key, held in row.items() if held not in (None, "", [], {})}
-    for one, other in _TRAFFIC_FIELDS:
-        if not one.isdisjoint(named) and not other.isdisjoint(named):
-            return [t for key in sorted(other & named.keys()) for t in _texts(named[key])]
+    if ends := _ends_of(named):
+        return [t for key in sorted(ends) for t in _texts(named[key])]
     commands = [t for key in _COMMAND_FIELDS for t in _texts(named.get(key))]
     if commands:
         return commands
@@ -668,6 +680,35 @@ def _signature_events(data: Any, *, heads: bool = True) -> list[str]:
                 if key != "description" or _tells_an_act(held):
                     events.append(held)
     return events
+
+
+def _indicators(data: Any) -> Iterator[Mapping[str, Any]]:
+    """The rows in ``data`` that say what a signature was seen on: each names its signature or
+    stands in a signature's list of them, and then is given that signature's id and name."""
+    waiting: list[tuple[Any, bool, dict[str, Any]]] = [(data, False, {})]
+    while waiting:
+        node, listed, signature = waiting.pop()
+        if isinstance(node, list | tuple):
+            waiting.extend((held, listed, signature) for held in node)
+        elif isinstance(node, Mapping):
+            named = {str(key).lower(): held for key, held in node.items()}
+            if listed or named.get("signature"):
+                yield {**signature, **node}
+                continue
+            fields = named.get("fields")
+            heads = [named, fields if isinstance(fields, Mapping) else {}]
+            names = [one.get(key) for one in heads for key in ("id", *_HEAD_FIELDS)]
+            if any(names):
+                signature = {"signature": [name for name in names if isinstance(name, str)]}
+            waiting.extend(
+                (held, key in _INDICATOR_LISTS, signature) for key, held in named.items()
+            )
+
+
+def _seen_on(indicator: Mapping[str, Any]) -> list[str]:
+    """The event of one such row, without the process it was done to."""
+    own = {key: held for key, held in indicator.items() if str(key).lower() != "target"}
+    return _signature_events({"signature": "-", **own})
 
 
 def _labels_and_rest(data: Any) -> tuple[list[str], list[str]]:
@@ -989,6 +1030,24 @@ class ActRows:
             self._parts[entry_id] = folded(said)
         return row.in_text(self._parts[entry_id]) or row.in_a_record(records)
 
+    def _tells(self, entry_id: str, row: _Quoted) -> bool:
+        """Whether the row is one of the entry's records of what a process did, told in words."""
+        shown = self._of(entry_id)
+        if shown.code or row.said:
+            return False
+        data = _data(*self._read(entry_id))
+        records: list[tuple[Mapping[str, Any], list[str]]] = []
+        if shown.signatures:
+            if shown.events and not shown.matched:
+                records += [(one, _seen_on(one)) for one in _indicators(data)]
+            data = list(shown.records)
+        if shown.any_row or shown.events or shown.records:
+            acts = (
+                one for one in records_in(data) if not _ends_of({str(k).lower(): 0 for k in one})
+            )
+            records += [(one, _event_of(one)) for one in acts]
+        return tells_a_record(row.text, records)
+
     def _names_only(self, entry_id: str, row: _Quoted) -> bool:
         """Whether the found row is seen to be a name, a grade or a label alone."""
         shown = self._of(entry_id)
@@ -1014,6 +1073,8 @@ class ActRows:
         quoted = _Quoted(row)
         no_event = f"the row it quoted of {entry_id} states no event of the run"
         if not self._finds(entry_id, quoted):
+            if self._tells(entry_id, quoted):
+                return RowCheck()
             if self._is_cut(entry_id) and not (shown.signatures and quoted.is_label):
                 return RowCheck("", False, ROW_SHORTENED)
             if shown.lenient:

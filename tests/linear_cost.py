@@ -207,11 +207,13 @@ def repeated(call: Callable[[], Any], times: int) -> Callable[[], None]:
 
     For a call too quick for the clock, or one whose cost does not grow with
     its input: the ratio of ``times`` runs is the ratio of one, and an answer
-    is freed before the next run, so the measure holds one answer at a time.
+    is freed before the next run, so the measure holds one answer at a time, and
+    each run reads its input anew.
     """
 
     def run() -> None:
         for _ in range(times):
+            _forget_kept_readings()
             call()
 
     return run
@@ -253,13 +255,23 @@ def clock_grain(clock: Callable[[], float]) -> float:
     return _GRAIN[clock]
 
 
+def _forget_kept_readings() -> None:
+    """Empty the decoded strings the checks keep for the whole process, where they are loaded."""
+    checks = sys.modules.get("malspark.pipeline.validation")
+    if checks is not None:
+        checks._strings_read.forget()
+
+
 def _timed_once(call: Callable[[], Any], clock: Callable[[], float]) -> float:
     """One run of ``call`` by ``clock``, the collector held during it.
 
     Only the young generations are emptied before the run: what an earlier
     run left is young, and a full collection of the test process's heap
-    before every run would cost more than most runs it precedes.
+    before every run would cost more than most runs it precedes. What an
+    earlier run read and the process keeps is forgotten, so that every run
+    reads its input: one size kept and the other read is no ratio.
     """
+    _forget_kept_readings()
     was_enabled = gc.isenabled()
     gc.collect(1)
     gc.disable()
