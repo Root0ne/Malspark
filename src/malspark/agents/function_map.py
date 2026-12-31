@@ -8,10 +8,11 @@ again. The map is kept for it by the platform, from facts only:
   entries that hold each listing (read the way the decompiled-not-described
   check reads them, ``pipeline.validation.decompiled_functions``);
 * the artefacts the analysis server tied to each function: the Windows names a
-  hash in it resolves to (``resolve_api_hashes``), the texts it refers to and
-  the call sites they are passed to (``decode_string_blobs``), and the strings
-  FLOSS decoded in it (``floss``) — only where the answer puts the place
-  *inside* the function, never after a function start;
+  hash in it resolves to (``resolve_api_hashes``; none that chance explains),
+  the texts it refers to and the call sites they are passed to
+  (``decode_string_blobs``), and the strings FLOSS decoded in it (``floss``) —
+  only where the answer puts the place *inside* the function, never after a
+  function start;
 * the first sentence of the first of the analyst's own parsed claims that
   names the function;
 * whether the function is a row of the pack's function index
@@ -51,7 +52,9 @@ from malspark.pipeline.validation import (
     generic_function_name,
     image_bases_in,
 )
+from malspark.reporting.code_constants import HashStanding, answer_standing, hash_standings
 from malspark.schemas.evidence import answer_not_shown
+from malspark.tools.artefact_index import names_read
 from malspark.tools.index_answer import left_out_of
 from malspark.utils.written_forms import pack_escaped
 
@@ -162,6 +165,8 @@ class FunctionArtefacts:
     # the offsets of the rows that are the program's own functions.
     index_left_out: int = 0
     index_own: frozenset[int] = frozenset()
+    # The hash resolutions read, whose scans an analyst's own are read beside.
+    hash_entries: tuple[Any, ...] = field(default=(), repr=False, compare=False)
 
     def add(self, address: int, artefact: Artefact, *, virtual: bool = False) -> None:
         self.by_function.setdefault(address, []).append(artefact)
@@ -269,7 +274,9 @@ def _stated_base(data: Mapping[str, Any]) -> int | None:
     return _hex(data.get("image_base"))
 
 
-def function_artefacts(entries: Iterable[Any]) -> FunctionArtefacts:
+def function_artefacts(
+    entries: Iterable[Any], pack: FunctionArtefacts | None = None
+) -> FunctionArtefacts:
     """What the analysis server's answers among ``entries`` tie to each function.
 
     Read from answered calls only. A hash hit's place and a blob's reference
@@ -279,7 +286,9 @@ def function_artefacts(entries: Iterable[Any]) -> FunctionArtefacts:
     one call-site fact more when the answer followed where its bytes are
     passed. A FLOSS string counts for the routine FLOSS names, as an offset
     when FLOSS gave one and otherwise as a virtual address, made an offset by
-    the image base another answer stated.
+    the image base another answer stated. ``pack`` is what the pack's entries tie, where
+    ``entries`` are an analyst's own: a value the pack's scan left at chance names nothing
+    when it is asked again by hand (``code_constants.hash_standings``).
     """
     entries = list(entries)
     rows = [e for e in entries if getattr(e, "ok", True)]
@@ -319,10 +328,13 @@ def function_artefacts(entries: Iterable[Any]) -> FunctionArtefacts:
             bases.append(base)
         parsed.append((entry, kind, data))
     found.image_bases = tuple(bases)
+    found.hash_entries = tuple(entry for entry, kind, _ in parsed if kind == _HASH_KIND)
+    standing_of = hash_standings([*(pack.hash_entries if pack else ()), *rows])
     for entry, kind, data in parsed:
         entry_id = str(getattr(entry, "id", "") or "")
         if kind == _HASH_KIND:
-            _hash_artefacts(found, data, entry_id)
+            standing = standing_of(entry) or answer_standing(data)
+            _hash_artefacts(found, data, entry_id, standing)
         elif kind == _BLOB_KIND:
             _blob_artefacts(found, data, entry_id)
         else:
@@ -367,22 +379,20 @@ def _index_rows(
     found.index_unread = ""
 
 
-def _hash_artefacts(found: FunctionArtefacts, data: Mapping[str, Any], entry_id: str) -> None:
+def _hash_artefacts(
+    found: FunctionArtefacts, data: Mapping[str, Any], entry_id: str, standing: HashStanding
+) -> None:
     for hit in data.get("hits") or []:
         if not isinstance(hit, dict):
             continue
-        names = [
-            str(reading.get("name") or "")
-            for reading in hit.get("readings") or []
-            if isinstance(reading, dict) and reading.get("set") != "modules" and reading.get("name")
-        ]
+        names = names_read(hit, standing)
         if not names:
             continue
         for place in hit.get("occurrences") or []:
             address = _hex(place.get("function")) if isinstance(place, dict) else None
             if address is None:
                 continue
-            for name in dict.fromkeys(names):
+            for name in names:
                 found.add(address, Artefact("name", name, entry_id))
 
 
@@ -626,7 +636,7 @@ def build_function_map(
         and not answer_not_shown(e)
         and not getattr(e, "repeated_of", None)
     ]
-    found = _merged(artefacts, function_artefacts(entries))
+    found = _merged(artefacts, function_artefacts(entries, artefacts))
     bases = tuple(dict.fromkeys([*image_bases, *found.image_bases, *image_bases_in(entries)]))
     visited: list[MapEntry] = _fold_spellings(
         [

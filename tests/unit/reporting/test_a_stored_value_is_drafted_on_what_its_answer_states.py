@@ -560,11 +560,19 @@ class TestAHashIsDraftedOnItsAnswersFigures:
         assert record is not None
         assert {
             key: record["values"][key]
-            for key in ("candidates_tested", "names_tried", "algorithms_tried")
+            for key in (
+                "candidates_tested",
+                "candidates_given",
+                "names_tried",
+                "algorithms_tried",
+                "matched_alone",
+            )
         } == {
             "candidates_tested": "/candidates/scanned",
+            "candidates_given": "/candidates/given",
             "names_tried": "/names/names",
             "algorithms_tried": "/algorithms",
+            "matched_alone": "/lone_hits/*",
         }
 
         def shipped(figures: dict[str, int]) -> LedgerEntry:

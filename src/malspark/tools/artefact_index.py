@@ -77,8 +77,9 @@ What it states, and nothing else:
   emulator decoded at a call site inside it (a stack or tight string: in the
   function the emulator names).
 * **The names its hashes resolve to** where the hash resolution states the
-  place inside it, and **the rules** that matched at its start or at an
-  address inside it, under the name of the tool that matched them.
+  place inside it and chance does not explain the reading (``names_read``), and
+  **the rules** that matched at its start or at an address inside it, under the
+  name of the tool that matched them.
 * **The calls it makes through slots the hash resolution fills.** In the
   straight-line run of code holding a hashed value (up to a transfer of
   control), the slot that value's name is stored to: after a call exactly one
@@ -135,7 +136,7 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from malspark.tools import function_table, pe_image
 from malspark.tools.argument_lists import (
@@ -169,6 +170,9 @@ from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
 from malspark.utils.answer_fields import cells as _cells_at
 from malspark.utils.answer_fields import listed, mapped
+
+if TYPE_CHECKING:
+    from malspark.reporting.code_constants import HashStanding
 
 __all__ = [
     "CALLS_UNNAMED",
@@ -295,6 +299,14 @@ class _Graph:
 
 # -- reading the code -------------------------------------------------------
 
+
+# x86: ``mov reg, esp`` in its two encodings, which takes the address of the
+# frame's lowest slot as ``lea reg, [esp]`` does. Into ``ebp`` it lays the frame out.
+_STACK_POINTER_TAKEN = frozenset(
+    pair
+    for reg in (0, 1, 2, 3, 6, 7)
+    for pair in (bytes([0x89, 0xE0 | reg]), bytes([0x8B, 0xC4 | reg << 3]))
+)
 
 # How many code bytes one page of decoded-instruction marks covers: it bounds
 # the memory a walk that reads a few bytes of a large section takes, never
@@ -812,9 +824,12 @@ class _Reader:
             function.spans[-1][1] = rva + ins.length
         else:
             function.spans.append([rva, rva + ins.length])
-        if not function.takes_frame and 0x8D in code[at : at + 2]:
-            taken_slot = _frame_ref(code, at)
-            function.takes_frame = taken_slot is not None and taken_slot[1] == 0x8D
+        if not function.takes_frame:
+            if 0x8D in code[at : at + 2]:
+                taken_slot = _frame_ref(code, at)
+                function.takes_frame = taken_slot is not None and taken_slot[1] == 0x8D
+            elif not self.image.is64:
+                function.takes_frame = bytes(code[at : at + 2]) in _STACK_POINTER_TAKEN
         if ins.kind == "stop" and _indirect_jump(code, at, self.image.is64):
             slot = self._through(code, at, rva, ins, jump=True)
             if slot is not None:
@@ -1817,8 +1832,11 @@ def index_image(
     ``function``, callers and callees included, with no artefacts when it
     holds none; with no reading answering, ``function`` is a ``no:`` sentence.
     """
+    from malspark.reporting.code_constants import answer_standing
+
     _, info = _source(pe_info)
     hash_id, hash_data = _source(hashes)
+    standing = answer_standing(hash_data)
     blob_id, blob_data = _source(blobs)
     base = image.image_base
 
@@ -1851,7 +1869,7 @@ def index_image(
 
     wanted = _places_wanted(rule_hits, site_strings, hash_data, blob_data, base)
     wanted.update(offset for _, offset in addresses)
-    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data), table)
+    graph = _read_code(image, seeds, wanted, _hashed_places(hash_data, standing), table)
     # The two sources only some files have are named where this one has them.
     order = (
         _EXCEPTION_DIRECTORY,
@@ -1900,13 +1918,7 @@ def index_image(
     for hit in hash_data.get("hits") or []:
         if not isinstance(hit, Mapping):
             continue
-        resolved = [
-            str(reading.get("name") or "")
-            for reading in hit.get("readings") or []
-            if isinstance(reading, Mapping)
-            and reading.get("set") != "modules"
-            and reading.get("name")
-        ]
+        resolved = names_read(hit, standing)
         for occurrence in hit.get("occurrences") or []:
             if not isinstance(occurrence, Mapping) or not resolved:
                 continue
@@ -1914,7 +1926,7 @@ def index_image(
             where = placer.stated(occurrence.get("function")) or (
                 placer.holders(rva) if rva is not None else []
             )
-            for name in dict.fromkeys(resolved):
+            for name in resolved:
                 place(where, "name", name, hash_id, "resolve_api_hashes")
 
     for result in blob_data.get("results") or []:
@@ -2528,25 +2540,36 @@ def _list(
     return out
 
 
-def _hashed_places(hashes: Mapping[str, Any]) -> dict[int, tuple[str, ...]]:
+def names_read(hit: Mapping[str, Any], standing: HashStanding) -> tuple[str, ...]:
+    """The function names a hash resolution's row reads, once each.
+
+    A module's name is no function name, and one read under an algorithm whose
+    matches chance explains by the answer's own figures
+    (``code_constants.HashStanding.by_chance``) names nothing.
+    """
+    return tuple(
+        dict.fromkeys(
+            str(reading["name"])
+            for reading in hit.get("readings") or []
+            if isinstance(reading, Mapping)
+            and reading.get("set") != "modules"
+            and reading.get("name")
+            and not standing.by_chance(hit.get("value"), reading.get("algorithm"))
+        )
+    )
+
+
+def _hashed_places(hashes: Mapping[str, Any], standing: HashStanding) -> dict[int, tuple[str, ...]]:
     """Each place the hash resolution states a value at, with the function names it reads.
 
-    A module's name is no function name: a place reading only modules is kept
-    with no names, so a table's records stay counted as records.
+    A place that reads no name (:func:`names_read`) is kept with none, so a
+    table's records stay counted as records.
     """
     places: dict[int, tuple[str, ...]] = {}
     for hit in hashes.get("hits") or []:
         if not isinstance(hit, Mapping):
             continue
-        names = tuple(
-            dict.fromkeys(
-                str(reading.get("name") or "")
-                for reading in hit.get("readings") or []
-                if isinstance(reading, Mapping)
-                and reading.get("set") != "modules"
-                and reading.get("name")
-            )
-        )
+        names = names_read(hit, standing)
         for occurrence in hit.get("occurrences") or []:
             rva = _hex(occurrence.get("rva")) if isinstance(occurrence, Mapping) else None
             if rva is not None:

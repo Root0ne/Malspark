@@ -361,9 +361,13 @@ Each row holds, with the entry id that states each cell:
   number or a null, that is filled from its end downwards. A structure that is whole with
   its texts and a null is stated as a list of them: nothing in the code tells the two apart. In x86 code
   that does not count its texts, a list whose slots are addressed by `esp` after a call
-  is not stated. At most 8 MiB of code are read for
-  lists; the functions past that and the bytes of their code are counted
-  (`text_lists_unread`). A text the function itself writes over, and one that may
+  is not stated. A function is looked at for lists where it takes the address of a
+  slot of its frame, by `lea` or, on x86, by a copy of `esp` into another register.
+  Neither stated nor counted are a list copied into the frame whole (`rep movs`), one
+  whose entries are stored before another call than the one it is handed to, and one
+  handed on by `push esp` in a function that takes no slot's address besides. At
+  most 8 MiB of code are read for lists; the functions past that and the bytes of
+  their code are counted (`text_lists_unread`). A text the function itself writes over, and one that may
   as well be the first letter of a UTF-16 text, are not read. A function with a jump to a computed address
   states no list, nor does one that holds nothing else the index lists. A list
   has the same bounds as a table, all lists together at most the file's size,
@@ -560,9 +564,11 @@ read). A text line counts a routine's strings without writing them, so its
 strings are said counted, never absent.
 
 A sample that resolves its imports by hash calls each through a pointer it
-fills itself, so its import cells alone name almost nothing. The index reads
-which slot each hashed name fills, in the straight-line run of code that holds
-the hashed value (bounded by the next transfer of control, never by an
+fills itself, so its import cells alone name almost nothing. A name read under
+an algorithm whose matches chance explains by the answer's own figures
+(`code_constants.HashStanding.by_chance`) names no slot and no function. For the
+others the index reads which slot each hashed name fills, in the straight-line
+run of code that holds the hashed value (bounded by the next transfer of control, never by an
 instruction count), two ways:
 
 - *A call and its store.* A call is tied to a hashed name only when exactly one

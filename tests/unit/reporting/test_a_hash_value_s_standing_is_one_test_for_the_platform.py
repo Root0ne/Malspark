@@ -17,18 +17,22 @@ from typing import Any
 
 import pytest
 
+from malspark.analysis.evidence_roots import files_read
 from malspark.reporting.code_constants import (
     CHANCE_BOUND,
+    HashStanding,
     answer_standing,
     chance_of_matches,
     code_constants_from_ledger,
     hash_standing,
+    hash_standings,
     held,
 )
-from malspark.reporting.ledger_projection import static_from_ledger
+from malspark.reporting.ledger_projection import _names_resolved_at_runtime, static_from_ledger
 from malspark.reporting.models import StaticAnalysis
 from malspark.schemas.evidence import LedgerEntry
 from malspark.tools import knowledge
+from tests.linear_cost import assert_scales_grown
 
 SRC = Path(__file__).resolve().parents[3] / "src"
 
@@ -184,6 +188,69 @@ class TestTheStandingOfEachValue:
             chance_of_matches(3, WIDE["scanned"], WIDE["names"], 2)
         )
 
+    @pytest.mark.parametrize(
+        "facts",
+        [
+            None,
+            # As an entry stored before the declaration named the values given.
+            {
+                "v": 1,
+                "kind": "api_hash_resolution",
+                "rows": "/hits/*",
+                "values": {
+                    "candidates_tested": "/candidates/scanned",
+                    "names_tried": "/names/names",
+                },
+            },
+            {
+                "v": 1,
+                "kind": "api_hash_resolution",
+                "rows": "/hits/*",
+                "values": {"candidates_given": "/asked"},
+            },
+        ],
+        ids=["shipped", "stored", "declared elsewhere"],
+    )
+    def test_values_asked_by_hand_stand_or_fall_by_the_same_bound(
+        self, facts: dict[str, Any] | None
+    ) -> None:
+        def asked(given: Any) -> HashStanding:
+            entry = _resolver([(HELD_VALUES[0], "schemeB", HELD_NAMES[0])], WIDE)
+            assert isinstance(entry.structured, dict)
+            del entry.structured["candidates"]
+            if facts and "candidates_given" in facts["values"]:
+                entry.structured["asked"] = given
+            else:
+                entry.structured["candidates"] = {"given": given}
+            if facts:
+                entry.source, entry.facts = "mcp:acme", facts
+            standing = hash_standing(entry)
+            assert standing is not None
+            return standing
+
+        one, many, unstated = asked(1), asked(200), asked("some")
+
+        stood = one.of(HELD_VALUES[0])
+        assert stood is not None
+        assert stood.chance == pytest.approx(
+            chance_of_matches(1, 1, WIDE["names"], WIDE["algorithms"])
+        )
+        assert one.reads(HELD_VALUES[0], "schemeB")
+        assert not one.by_chance(HELD_VALUES[0], "schemeB")
+        # One match among as many values as chance explains it.
+        assert not many.reads(HELD_VALUES[0], "schemeB")
+        assert many.by_chance(HELD_VALUES[0], "schemeB")
+        # With no figure one match is not held, and chance is not said to explain it.
+        assert not unstated.reads(HELD_VALUES[0], "schemeB")
+        assert not unstated.by_chance(HELD_VALUES[0], "schemeB")
+
+    def test_a_scan_s_own_count_goes_before_the_values_given(self) -> None:
+        entry = _mixed(WIDE)
+        assert isinstance(entry.structured, dict)
+        entry.structured["candidates"]["given"] = 1
+
+        assert hash_standing(entry) == hash_standing(_mixed(WIDE))
+
     def test_an_answer_of_no_kind_a_failed_call_or_an_error_has_no_standing(self) -> None:
         other = LedgerEntry(id="ev_0002", tool="strings", structured={"hits": []})
         failed = _mixed()
@@ -227,8 +294,6 @@ class TestEveryReaderAsksIt:
                 structured=knowledge.api_capability(names),
             ),
         ]
-        from malspark.reporting.ledger_projection import _names_resolved_at_runtime
-
         static = static_from_ledger(ledger)
         assert static is not None
         assert _names_resolved_at_runtime(ledger, static) == set(HELD_NAMES)
@@ -247,7 +312,6 @@ class TestEveryReaderAsksIt:
         )
         standing = hash_standing(entry)
         assert standing is not None
-        from malspark.reporting.ledger_projection import _names_resolved_at_runtime
 
         assert _names_resolved_at_runtime([entry], StaticAnalysis()) == set(HELD_NAMES)
         assert standing.holds(HELD_VALUES[0])
@@ -265,6 +329,143 @@ class TestEveryReaderAsksIt:
             if path != home and pattern.search(path.read_text(encoding="utf-8"))
         ]
         assert computing == []
+
+
+# The first value and name of the scan at chance, as a row.
+PICKED = (AT_CHANCE_VALUES[0], "schemeA", AT_CHANCE_NAMES[0])
+
+
+def _scan(figures: dict[str, int] | None = WIDE, alone: bool = False, **args: str) -> LedgerEntry:
+    """A scan that matched two values under one algorithm, or ``PICKED`` alone under it."""
+    entry = _resolver([PICKED, (AT_CHANCE_VALUES[1], "schemeA", AT_CHANCE_NAMES[1])], figures)
+    assert isinstance(entry.structured, dict)
+    if alone:
+        entry.structured["lone_hits"] = entry.structured["hits"][:1]
+        entry.structured["hits"] = []
+    entry.args.update(args)
+    return entry
+
+
+def _by_hand(*rows: tuple[str, str, str], **args: str) -> LedgerEntry:
+    """An agent's own question about the values of ``rows``, every one of them matched."""
+    entry = _resolver(list(rows), WIDE, entry="ev_0052")
+    assert isinstance(entry.structured, dict)
+    entry.structured["candidates"] = {"given": len(rows)}
+    entry.agent = "static"
+    entry.args.update(args)
+    return entry
+
+
+class TestAValueAScanTestedKeepsTheScansStanding:
+    """The one value given is not the number tried where an agent picked it out of a scan."""
+
+    @staticmethod
+    def _resolved(*ledger: LedgerEntry) -> set[str]:
+        """What the run resolved at runtime, the same in either order of the entries."""
+        read = _names_resolved_at_runtime(list(ledger), StaticAnalysis())
+        assert _names_resolved_at_runtime(list(reversed(ledger)), StaticAnalysis()) == read
+        return read
+
+    @pytest.mark.parametrize("alone", [False, True], ids=["among its hits", "matched alone"])
+    def test_one_the_scan_left_at_chance_is_not_lifted(self, alone: bool) -> None:
+        assert self._resolved(_by_hand(PICKED)) == {PICKED[2]}
+        assert self._resolved(_scan(alone=alone), _by_hand(PICKED)) == set()
+
+        standing = hash_standings(ledger := [_by_hand(PICKED), _scan(alone=alone)])(ledger[0])
+        assert standing is not None
+        assert standing.by_chance(PICKED[0], "schemeA") and not standing.holds(PICKED[0])
+        assert standing.matched == {"schemeA": 1}, "what the answer matched is still said"
+
+    @pytest.mark.parametrize(
+        "scans",
+        [
+            [],
+            # A scan that holds the value, alone or beside one that does not.
+            [_scan(NARROW)],
+            [_scan(WIDE), _scan(NARROW)],
+            # One that states no figures says nothing of chance.
+            [_scan(None)],
+            # A scan of another file, by either argument.
+            [_scan(carved_path="/carved/child.bin")],
+            [_by_hand(path="probe.exe"), _scan(path="/other/child.bin")],
+        ],
+        ids=["none", "held", "one of two holds", "no figures", "carved file", "other path"],
+    )
+    def test_any_other_scan_leaves_the_answer_its_own_figure(
+        self, scans: list[LedgerEntry]
+    ) -> None:
+        assert PICKED[2] in self._resolved(*scans, _by_hand(PICKED))
+
+    def test_a_scan_of_the_same_carved_file_counts(self) -> None:
+        child = {"carved_path": "/carved/child.bin"}
+
+        assert self._resolved(_scan(**child), _by_hand(PICKED, **child)) == set()
+        assert self._resolved(_scan(), _by_hand(PICKED, **child)) == {PICKED[2]}
+
+    def test_two_calls_that_name_no_one_file_are_not_about_the_same(self) -> None:
+        scan, asked = _scan(), _by_hand(PICKED)
+        scan.args["carved_path"], asked.args["carved_path"] = ["child.bin"], ["other.bin"]
+
+        assert files_read([scan, asked])(scan) is None
+        assert PICKED[2] in self._resolved(scan, asked)
+
+    @pytest.mark.parametrize("stated", [{"page_offset": 4}, {"page_offset": 0, "next_offset": 2}])
+    def test_a_page_of_a_scan_says_nothing_of_what_the_whole_one_holds(
+        self, stated: dict[str, int]
+    ) -> None:
+        page, whole = _scan(), _scan()
+        assert isinstance(page.structured, dict) and isinstance(whole.structured, dict)
+        page.structured.update(stated)
+        whole.structured.update({"page_offset": 0, "next_offset": None})
+
+        assert self._resolved(page, _by_hand(PICKED)) == {PICKED[2]}
+        assert self._resolved(whole, _by_hand(PICKED)) == set()
+
+    def test_reading_many_scans_and_many_questions_is_linear_in_them(self) -> None:
+        def build(size: int) -> list[LedgerEntry]:
+            return [one for _ in range(size * 4) for one in (_scan(), _by_hand(PICKED))]
+
+        assert_scales_grown(build, 20, hash_standings)
+
+    def test_another_value_or_algorithm_keeps_its_own_figure(self) -> None:
+        other = (HELD_VALUES[0], "schemeA", HELD_NAMES[0])
+        elsewhere = (PICKED[0], "schemeB", HELD_NAMES[1])
+        asked = _by_hand(PICKED, other, elsewhere)
+
+        assert self._resolved(_scan(), asked) == {other[2], elsewhere[2]}
+        standing = hash_standings(ledger := [_scan(), asked])(ledger[1])
+        assert standing is not None
+        # The value picked from the scan counts as no match beside the other one.
+        stood = standing.of(other[0])
+        assert stood is not None
+        assert stood.chance == pytest.approx(
+            chance_of_matches(1, 3, WIDE["names"], WIDE["algorithms"])
+        )
+
+    def test_one_that_stands_nowhere_in_the_file_resolves_no_name(self) -> None:
+        asked = _by_hand(PICKED)
+        assert isinstance(asked.structured, dict)
+        [hit] = asked.structured["hits"]
+        hit["occurrences"] = []
+
+        assert self._resolved(asked) == set()
+        # A plain question about its name reads no import either.
+        static = static_from_ledger([_imports(IMPORTED), asked, _catalogue([PICKED[2]])])
+        assert static is not None and static.api_capabilities == {}
+
+        # An answer that left places out, or states none, does not say that it stands nowhere.
+        asked.structured["occurrences_cut"] = "3 places are left out"
+        assert self._resolved(asked) == {PICKED[2]}
+        del asked.structured["occurrences_cut"], hit["occurrences"]
+        assert self._resolved(asked) == {PICKED[2]}
+
+    def test_a_draft_does_not_match_on_two_values_picked_from_the_scan(self) -> None:
+        second = (AT_CHANCE_VALUES[1], "schemeA", AT_CHANCE_NAMES[1])
+        asked = _by_hand(PICKED, second)
+
+        assert [held(c) for c in code_constants_from_ledger([asked])] == [True, True]
+        for ledger in ([asked, _scan()], [_scan(), asked]):
+            assert [held(c) for c in code_constants_from_ledger(ledger)] == [False, False]
 
 
 def _catalogue(names: list[str], resolved: list[str] | None = None) -> LedgerEntry:

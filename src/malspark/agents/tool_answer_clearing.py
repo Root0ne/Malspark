@@ -119,11 +119,12 @@ _REFERENCE = re.compile(r"\[cleared (ev_\d{3,})\]")
 _CITED = re.compile(r"(?<![A-Za-z0-9_])(ev_\d{3,})(?![0-9])", re.IGNORECASE)
 
 
-def cleared_reference(entry_id: str, chars: int) -> str:
-    """What a cleared tool answer is replaced with: its id, its size and how to read it again."""
+def cleared_reference(entry_id: str, chars: int, why: str = CLEARED_FOR_REFUSAL) -> str:
+    """What a cleared tool answer is replaced with: its id, its size, why, how to read it again."""
+    so = "in the lower price tier" if why == CLEARED_FOR_TIER else "small enough to send"
     return (
         f"[cleared {entry_id}] This tool answer ({int(chars):,} characters) was cleared from "
-        "the conversation to keep the request small enough to send; the evidence ledger "
+        f"the conversation to keep the request {so}; the evidence ledger "
         f"keeps it. Call {READ_EVIDENCE_TOOL} with evidence_id {entry_id} to read it again, "
         f"and cite {entry_id} as before."
     )
@@ -347,9 +348,13 @@ class ToolAnswerClearing:
         return out
 
     def _candidates(
-        self, out: list[Any], sizes: list[int], measure: Callable[[Any], int]
+        self,
+        out: list[Any],
+        sizes: list[int],
+        measure: Callable[[Any], int],
+        why: str = CLEARED_FOR_REFUSAL,
     ) -> list[_Candidate]:
-        """The clearable answers, oldest first.
+        """The clearable answers, oldest first, each with the reference a clear for ``why`` leaves.
 
         Before the last model turn only: the newest turn's answers stay. An
         answer found not clearable is remembered and never looked at again.
@@ -366,7 +371,7 @@ class ToolAnswerClearing:
             if entry_id is None or not isinstance(content, str):
                 self._unclearable.add(key)
                 continue
-            cleared = _with_content(message, cleared_reference(entry_id, len(content)))
+            cleared = _with_content(message, cleared_reference(entry_id, len(content), why))
             saving = sizes[index] - measure(cleared)
             if saving <= 0:
                 self._unclearable.add(key)
@@ -416,7 +421,8 @@ class ToolAnswerClearing:
         over_tier = tier is not None and size > tier
         if not (refused or past or over_tier):
             return None
-        candidates = self._candidates(out, sizes, measure)
+        why = CLEARED_FOR_REFUSAL if refused or past else CLEARED_FOR_TIER
+        candidates = self._candidates(out, sizes, measure, why)
         if not candidates:
             return None
         if refused or past:

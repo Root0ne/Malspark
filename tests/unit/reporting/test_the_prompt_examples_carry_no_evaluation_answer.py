@@ -129,6 +129,7 @@ from malspark.agents.static_analyst import (
     _tool_use_line,
 )
 from malspark.agents.tool_answer_clearing import (
+    CLEARED_FOR_TIER,
     READ_EVIDENCE_DESCRIPTION,
     READ_OWN_EVIDENCE_DESCRIPTION,
     UNKNOWN_EVIDENCE_REMEDIATION,
@@ -2289,6 +2290,7 @@ PROMPTS: dict[str, str] = {
     "a cleared tool answer's reference and the tool that reads it again": " ".join(
         [
             cleared_reference("ev_0001", 12_345),
+            cleared_reference("ev_0001", 12_345, CLEARED_FOR_TIER),
             unknown_evidence_message("ev_0002"),
             read_again_note("ev_0001"),
             READ_EVIDENCE_DESCRIPTION,

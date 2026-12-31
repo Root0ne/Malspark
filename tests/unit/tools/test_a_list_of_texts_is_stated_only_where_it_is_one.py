@@ -233,6 +233,26 @@ def test_an_x86_list_addressed_by_esp_after_a_call_is_counted() -> None:
     assert _read([room, _call(), *texts, *hand], data=ENDED, is64=False) == ([], 1)
 
 
+@pytest.mark.parametrize("take", [b"\x89\xe0", b"\x8b\xc4", b"\x89\xe6", b"\x8b\xfc"])
+def test_an_x86_list_whose_address_is_the_stack_pointer_s_is_read(take: bytes) -> None:
+    """``mov reg, esp``, in both encodings, where a compiler hands on the frame's lowest slot."""
+    register = take[1] & 7 if take[0] == 0x89 else (take[1] >> 3) & 7
+
+    def body(*behind: Emit) -> list[Emit]:
+        slots = [0x400000 + DATA + E_FIRST, 0x400000 + DATA + E_SECOND, 0]
+        texts = [
+            _raw(b"\xc7\x44\x24" + struct.pack("<bI", 4 * n, slot)) for n, slot in enumerate(slots)
+        ]
+        hand = [_raw(take + bytes([0x50 | register])), _call(), _raw(b"\x83\xc4\x04")]
+        return [_raw(bytes([0x83, 0xEC, 0x0C + 4 * len(behind)])), *texts, *behind, *hand]
+
+    ((one,), unsure) = _read(body(), data=ENDED, is64=False)
+    assert (one["items"], unsure) == (["first part", "second part"], 0)
+    # mov [esp+12], ecx: what stands behind the null may be a structure's member.
+    member = _raw(b"\x89\x4c\x24\x0c")
+    assert _read(body(member), data=ENDED, is64=False) == ([], 1)
+
+
 def test_the_code_past_the_bound_is_not_read_and_is_counted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

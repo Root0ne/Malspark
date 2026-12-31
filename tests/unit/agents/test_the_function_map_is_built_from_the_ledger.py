@@ -15,6 +15,8 @@ import json
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from malspark.agents.function_map import (
     FUNCTION_MAP_HEAD,
     build_function_map,
@@ -54,6 +56,79 @@ def _hashes(entry_id: str = "ev_0020") -> LedgerEntry:
         ],
     }
     return _entry(entry_id, "resolve_api_hashes", {}, json.dumps(output), server="pipeline")
+
+
+def _at_chance(entry_id: str = "ev_0024") -> LedgerEntry:
+    """A wide scan: two values under one algorithm, which chance explains, and six under another."""
+    names = ["StrayOne", "StrayTwo", *(f"Held{n}" for n in range(6))]
+    output = {
+        "tool": "resolve_api_hashes",
+        "image_base": hex(BASE),
+        "candidates": {"scanned": 257_331},
+        "names": {"names": 11_629},
+        "algorithms": [f"scheme{n}" for n in range(8)],
+        "hits": [
+            {
+                "value": hex(0x6B3D1F87 + n),
+                "readings": [
+                    {"algorithm": f"scheme{int(n > 1)}", "set": "exports", "name": name},
+                    # The first held value is also read under the algorithm at chance.
+                    *([{"algorithm": "scheme0", "name": "StrayToo"}] if n == 2 else []),
+                ],
+                "occurrences": [{"rva": hex(0x50B7 + 8 * n), "function": "0x50ac"}],
+            }
+            for n, name in enumerate(names)
+        ],
+    }
+    text = json.dumps(output)
+    return _entry(entry_id, "resolve_api_hashes", {}, text, server="pipeline", structured=output)
+
+
+def test_a_name_whose_reading_chance_explains_is_tied_to_no_function() -> None:
+    held = function_artefacts([_at_chance()]).by_function[0x50AC]
+
+    assert sorted(a.value for a in held) == [f"Held{n}" for n in range(6)]
+
+
+def _asked(told: dict[str, int], entry_id: str = "ev_0025") -> LedgerEntry:
+    """An analyst's own question about the first value of :func:`_at_chance`."""
+    output = {
+        "image_base": hex(BASE),
+        "candidates": told,
+        "names": {"names": 11_629},
+        "algorithms": [f"scheme{n}" for n in range(10)],
+        "hits": [
+            {
+                "value": "0x6b3d1f87",
+                "readings": [{"algorithm": "scheme0", "set": "exports", "name": "OpenThing"}],
+                "occurrences": [{"rva": "0x50b7", "function": "0x50ac"}],
+            }
+        ],
+    }
+    text = json.dumps(output)
+    return _entry(entry_id, "resolve_api_hashes", {}, text, server="analysis", structured=output)
+
+
+@pytest.mark.parametrize("told", [{"given": 1}, {}], ids=["one value given", "no figures"])
+def test_a_name_chance_does_not_explain_is_kept(told: dict[str, int]) -> None:
+    (held,) = function_artefacts([_asked(told)]).by_function[0x50AC]
+
+    assert (held.value, held.entry) == ("OpenThing", "ev_0025")
+
+
+def test_a_value_the_pack_s_scan_left_at_chance_names_nothing_asked_by_hand() -> None:
+    pack = function_artefacts([_at_chance()])
+    asked = _asked({"given": 1})
+    names = {a.value for a in pack.by_function[0x50AC]}
+
+    # The analyst's own entries are read apart from the pack's, whose scan still counts.
+    (reached,) = build_function_map([asked], pack, []).unvisited
+    assert {a.value for a in reached[1]} == names
+    (alone,) = build_function_map([asked], None, []).unvisited
+    assert {a.value for a in alone[1]} == {"OpenThing"}
+    # And in one ledger, whichever comes first.
+    for entries in ([_at_chance(), asked], [asked, _at_chance()]):
+        assert {a.value for a in function_artefacts(entries).by_function[0x50AC]} == names
 
 
 def _blobs(entry_id: str = "ev_0021") -> LedgerEntry:
