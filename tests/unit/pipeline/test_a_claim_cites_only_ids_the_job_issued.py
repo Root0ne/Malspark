@@ -41,7 +41,7 @@ from malspark.schemas.isr_models import (
     Finding,
     OpenQuestion,
 )
-from tests.linear_cost import assert_scales
+from tests.linear_cost import assert_scales_grown
 
 
 def _claim(evidence: str, technique: str | None = None, text: str = "it reads a file") -> Any:
@@ -338,8 +338,8 @@ class TestSandboxItemIds:
             written = " ".join(f"d2 [file:{n}]" for n in range(20, 20 + size))
             return _claim(f"[ev_0002] {written}", text="in d3 it reads a file")
 
-        assert_scales(cited, 200, lambda claim: self._asked(claim, self.SEVERAL))
-        assert_scales(cited, 200, lambda claim: _items_meant(claim, self.SEVERAL))
+        assert_scales_grown(cited, 200, lambda claim: self._asked(claim, self.SEVERAL))
+        assert_scales_grown(cited, 200, lambda claim: _items_meant(claim, self.SEVERAL))
 
     @pytest.mark.parametrize("item", ["file:3", "d2/file:1"])
     def test_an_item_the_report_holds_is_not_asked(self, item: str) -> None:
