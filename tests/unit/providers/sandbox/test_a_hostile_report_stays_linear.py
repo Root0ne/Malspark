@@ -358,14 +358,15 @@ class TestManyQuestionsTimesManyAnswers:
 
     N = 3_000
 
-    def _task(self, named: bool) -> dict[str, Any]:
-        questions = [{"name": f"q{i}.relay-h8.net", "type": "A"} for i in range(self.N)]
+    @staticmethod
+    def _task(named: bool, n: int) -> dict[str, Any]:
+        questions = [{"name": f"q{i}.relay-h8.net", "type": "A"} for i in range(n)]
         answers = [
             {
                 **({"name": f"q{i}.relay-h8.net", "type": "A"} if named else {}),
                 "value": f"45.{i // 250 % 250}.{i % 250}.1",
             }
-            for i in range(self.N)
+            for i in range(n)
         ]
         request = {"domain_req": {"questions": questions}, "domain_resp": {"answers": answers}}
         return {"network": {"requests": [request]}}
@@ -376,18 +377,32 @@ class TestManyQuestionsTimesManyAnswers:
         from malspark.parsers.network_parser import NetworkParser
         from malspark.reporting.ledger_projection import network_from_sandbox_report
 
-        task = self._task(named)
-        body = json.dumps(task)
-        parsed_bytes, parsed = _held(lambda: json.loads(body))
-        document = sandbox_document(
-            triage_overview_to_sandbox_report(
-                {}, provider="triage", source_format="triage", task_reports={"t": parsed}
+        def document_of(task: dict[str, Any]) -> dict[str, Any]:
+            return sandbox_document(
+                triage_overview_to_sandbox_report(
+                    {}, provider="triage", source_format="triage", task_reports={"t": task}
+                )
             )
-        )
-        held, network = _held(lambda: network_from_sandbox_report(document, None))
-        assert network is not None
-        assert len(network.domains) == self.N
-        assert held <= 4 * parsed_bytes, (held, parsed_bytes)
+
+        def held_of(n: int) -> tuple[int, int, str, dict[str, Any], Any]:
+            body = json.dumps(self._task(named, n))
+            parsed_bytes, parsed = _held(lambda: json.loads(body))
+            document = document_of(parsed)
+            held, network = _held(lambda: network_from_sandbox_report(document, None))
+            assert network is not None
+            assert len(network.domains) == n
+            return held, parsed_bytes, body, document, network
+
+        # The first call of a process also loads the modules and tables the reader uses,
+        # which its result does not hold: a small report pays for them before the measure.
+        held_of(3)
+        half = held_of(self.N // 2)[0]
+        held, parsed_bytes, body, document, network = held_of(self.N)
+        # Twice the rows hold twice as much; every answer kept for every question would hold
+        # four times as much. What one row costs is the interpreter's (3.9 times the parsed
+        # row on one build, 4.2 on another), so its bound is a wide one.
+        assert held <= 2.5 * half, (held, half)
+        assert held <= 6 * parsed_bytes, (held, parsed_bytes)
         # Each name's row has a fixed set of fields beside its addresses.
         assert len(json.dumps(network.model_dump(mode="json"))) <= 6 * len(body)
         analyst_input = NetworkParser().parse(document["network"])
