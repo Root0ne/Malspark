@@ -1692,7 +1692,9 @@ TECHNIQUE_ANSWER_FORM = (
     "it. A rule match, a signature's name, a stored string, or a routine that only starts "
     "another routine nobody read shows no act by itself. A tool the sample started that "
     "does this as a side effect of another job is not the sample doing it. If the rows show "
-    "a wider or a different act than the technique names, drop it. A technique with no such "
+    "a wider or a different act than the technique names, drop it. A line of code counts "
+    "whether or not a run executed it; say so in the reason, and do not drop the technique "
+    "for it. A technique with no such "
     "row, or one you leave out, is not published, and the report says so."
 )
 # Said after the system text only when the question lists such a technique.
