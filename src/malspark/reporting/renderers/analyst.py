@@ -86,13 +86,14 @@ from malspark.reporting.renderers.markdown import (
     _PARAGRAPH_BREAK_RE,
     _PIPE,
     ANALYST_LIMITATIONS_TITLE,
+    BEFORE_RULE,
     EXTRACTED_NOTE,
     EXTRACTED_TITLE,
     NO_ACTION_RECOMMENDED,
     STATE_UNKNOWN,
+    STEP_CITES,
     SUMMARY_SUBJECTS,
     TLS_MAKER_UNSTATED,
-    WHOLE_STEP,
     _code_span,
     _degraded_sentence,
     _divider,
@@ -892,7 +893,8 @@ def printed_procedures(report: MalwareReport) -> dict[str, str]:
 
     Plain text as the cell holds it: the sentences the cell keeps after the agreement
     question's left-out step and the flagged-statement gate, without the note markers its
-    citations become, before the defang and the Markdown escapes the page applies, and with
+    citations become and with the mark of a claim written before a further detonation, before
+    the defang and the Markdown escapes the page applies, and with
     each pack spelling of a recorded text read as the text (``prose_forms.unspelled``). No
     consumer may render it as Markdown or HTML. Where the page's defang pass leaves the
     cell with a spelling it no longer matches (a host inside a path), these words hold the
@@ -1588,6 +1590,8 @@ class _Analyst:
         # (:func:`printed_procedures`).
         self.procedure_words: dict[str, str] = {}
         self._words_writing: dict[str, str] = {}
+        # Whether a row of that table marks its claim as older than a further detonation.
+        self._claim_dated = False
 
     # -- the parts a verdict leaves to the bundle ---------------------------
 
@@ -2507,7 +2511,7 @@ class _Analyst:
             whole = entries_of_the_step(step.action, step.evidence_refs)
             said = self._line(step.action, () if whole else step.evidence_refs)
             if whole and said != "-":
-                mark = f"{mark}; {WHOLE_STEP}: {self.notes.marker(whole)}"
+                mark = f"{mark}; {STEP_CITES}: {self.notes.marker(whole)}"
             said = f"{said} _({mark})_"
             lines.append(_prose_step(index, said))
         return "\n".join([*lines, "", _behind("flow", self.ctx.keep)])
@@ -3844,6 +3848,7 @@ class _Analyst:
         # A writing that does not return leaves no procedure words.
         self.procedure_words = {}
         self._words_writing = {}
+        self._claim_dated = False
         mappings = {m.technique_id: m for m in report.ttp_mappings}
         # The composer's one sentence per technique, where it wrote one.
         self._procedures = {
@@ -3935,6 +3940,8 @@ class _Analyst:
         noted = judge_cut_note(self.shortened, report)
         if noted:
             lines.extend(["", noted])
+        if self._claim_dated:
+            lines.extend(["", f"_{BEFORE_RULE}_"])
         section = "\n".join([*lines, "", _behind("attack", self.ctx.keep)])
         self.procedure_words = self._words_writing
         return section
@@ -4162,7 +4169,12 @@ class _Analyst:
             if written is not None:
                 return self._procedure_line(written.procedure, written.evidence_refs, words)
             return "-"
-        return self._procedure_line(said, ids, words)
+        line, mark = self._procedure_line(said, ids, words), self.ctx.before_mark(claim)
+        if line == "-" or not mark:
+            return line
+        self._claim_dated = True
+        words[-1] += mark
+        return line + mark
 
     # -- 11. limitations ---------------------------------------------------
 

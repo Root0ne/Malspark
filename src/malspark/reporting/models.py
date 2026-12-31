@@ -2720,7 +2720,8 @@ class VerdictGround(BaseModel):
     ``points_to`` is the judge's word (:data:`HARM`, :data:`HARMLESS`, :data:`OPEN`), ``""``
     where it gave none of them. ``shows`` are the words it copied from the answer of one of the
     entries, a tool's or the sample's text, or with ``from_summary`` from the platform's own line
-    on it. ``absent`` are the names the sentence denies and none of the entries holds.
+    on it; with ``shows_each`` they are several texts, each of which stands there by itself.
+    ``absent`` are the names the sentence denies and none of the entries holds.
     ``shows_nothing_of_it`` are entries the judge named beside the others that code did not find
     to show it. ``reason`` says why the ground is left out of the report, and is absent on one
     that stands.
@@ -2733,6 +2734,7 @@ class VerdictGround(BaseModel):
     points_to: Literal["harm", "harmless", "open", ""] = ""
     shows: str = Field(default="", exclude_if=lambda value: not value)
     from_summary: bool = Field(default=False, exclude_if=lambda value: not value)
+    shows_each: bool = Field(default=False, exclude_if=lambda value: not value)
     absent: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     shows_nothing_of_it: list[str] = Field(default_factory=list, exclude_if=lambda value: not value)
     reason: str = Field(default="", exclude_if=lambda value: not value)

@@ -83,7 +83,7 @@ class TestTheSandboxLines:
         network: dict[str, Any] = {k: [] for k in sandbox_tools.NETWORK_VIEW_KINDS}
         network[kind] = [{"dst": "203.0.113.7", "domain": "a.example"}] * 2
         line = _line("sandbox_network", sandbox_tools.sandbox_network({"network": network}))
-        assert line.endswith(f": {kind} 2")
+        assert line.endswith(f": {kind} 2; the entry lists all 2 rows")
 
     def test_the_kinds_not_given_are_named_beside_the_ones_given(self) -> None:
         report = {"network": {"dns": [{"request": "a.example"}], "tcp": []}}
@@ -100,7 +100,7 @@ class TestTheSandboxLines:
         network: dict[str, Any] = {k: [] for k in sandbox_tools.NETWORK_VIEW_KINDS}
         network["dns"] = [{"request": f"h{i}.example"} for i in range(9)]
         answer = sandbox_tools.sandbox_network({"network": network}, limit=2)
-        assert _line("sandbox_network", answer).endswith(": dns 9")
+        assert _line("sandbox_network", answer).endswith(": dns 9; the entry lists 2 of the 9 rows")
 
     def test_the_head_of_the_line_keeps_the_sentence(self) -> None:
         entry = _entry("sandbox_processes", sandbox_tools.sandbox_processes({"info": {"id": 1}}))

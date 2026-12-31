@@ -193,8 +193,10 @@ from tests.unit.reporting.test_an_entry_without_a_source_is_read_as_before impor
 # not in the ATT&CK catalogue", "no technique of this file's platform"), where it named the
 # check, and the note under a table with a cut value no longer to say that no code is cut: those
 # cells and those notes are the only change; the STIX did not change.
+# run7 re-pinned when an execution step's mark came to say "the step cites" for "whole step": eight
+# step lines are the only change; the STIX did not change.
 STORED_RENDERS = {
-    "run7": ("e5fe9afe65621e50", "4662d67d3c1f88ad", "b15eda451166721a"),
+    "run7": ("d8c3d3793d88a67f", "af250ed8051c679c", "b15eda451166721a"),
     "run5": ("d9413c05f0420505", "40d6d68c1d4fb077", "da124711a6423447"),
     "run4": ("b837b70cd968ae0b", "32e83b2d42a1accf", "c98bd74e8825a72a"),
     "local8": ("85492a96212b8836", "560019555f185069", "5ef0ca19f5e5ec42"),

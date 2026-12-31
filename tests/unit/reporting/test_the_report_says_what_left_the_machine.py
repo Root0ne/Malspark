@@ -363,12 +363,14 @@ def test_the_enrichment_queued_after_the_report_is_named_then_what_it_asked() ->
 # "an id not in the ATT&CK catalogue", "no technique of this file's platform"), where it named
 # the check, and the note under a table with a cut value no longer to say that no code is cut:
 # those cells and those notes are the only change.
+# run7 and haiku4 re-pinned when the mark on an execution step came to say "the step cites" for
+# "whole step": those lines, eight and thirteen, are the only change.
 STORED_RENDERS = {
-    "run7": ("e5fe9afe65621e50", "4662d67d3c1f88ad"),
+    "run7": ("d8c3d3793d88a67f", "af250ed8051c679c"),
     "run5": ("d9413c05f0420505", "40d6d68c1d4fb077"),
     "run4": ("b837b70cd968ae0b", "32e83b2d42a1accf"),
     "local8": ("85492a96212b8836", "560019555f185069"),
-    "haiku4": ("c609be982a9d1230", "42fbf2f355e4e910"),
+    "haiku4": ("5c0523306d51cf6f", "46717d070eef3fde"),
 }
 
 

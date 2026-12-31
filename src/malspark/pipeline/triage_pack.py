@@ -3803,7 +3803,8 @@ def render_pack(entries: list[LedgerEntry], max_chars: int, later_chars: int | N
     value's process and on the start path: :data:`_WORDS_ROOM`): the entries
     shown, the trailer's count and every cut are that layout's. Each line the
     layout shows whole then takes its words in what room the block leaves
-    (:func:`_with_words`). A later detonation's lines take none.
+    (:func:`_with_words`). A later detonation's lines take none. Last of all, a line of
+    counts says how many of the rows counted its entry lists (:func:`_with_rows_listed`).
 
     The function index's lines come after the job's own, in a room beside
     ``max_chars`` (:func:`_with_index`): every other line reads as it would
@@ -3818,12 +3819,14 @@ def _pack_and_index_chars(
     """:func:`render_pack`, and how many characters of it list the function index's functions."""
     first, later = _by_detonation(entries)
     own, listed, _unsaid = _own_and_index(first, max_chars, counts_said=bool(later))
+    own = _with_rows_listed(own, first, max_chars, listed)
     if later:
         # A later detonation's lines carry none of the words, at any room.
         token = _WORDS_ROOM.set(0)
         in_code = _LAUNCH_VALUES_HELD.set(_launches_in_code(entries, later))
         try:
-            rest = _later_lines(later, max_chars if later_chars is None else later_chars)
+            room = max_chars if later_chars is None else later_chars
+            rest = _with_rows_listed(_later_lines(later, room), later, room)
         finally:
             _LAUNCH_VALUES_HELD.reset(in_code)
             _WORDS_ROOM.reset(token)
@@ -3845,6 +3848,57 @@ def _own_and_index(
         return own, 0, []
     text, listed, unsaid = _with_index(own, first, max_chars)
     return _with_functions_named(text, first, max_chars, listed), listed, unsaid
+
+
+# The renderers whose lines give counts of the rows alone: each list of the answer, with the
+# field that counts it.
+_COUNTED_LISTS: dict[str, Mapping[str, str]] = {
+    "sandbox_network": {kind: f"{kind}_total" for kind in sandbox_tools.NETWORK_VIEW_KINDS},
+    "sandbox_dropped_files": {
+        "dropped": "total",
+        "files": "total",
+        "platform_files": "platform_files_total",
+    },
+}
+
+
+def _rows_listed(entry: LedgerEntry) -> str:
+    """How many of the rows a line of counts counts its entry itself lists; ``""`` where it
+    lists none or more than it counts, states a count that is none, or was cut or read in part.
+    Counts alone read as if it held no more."""
+    kind, data = _shown(entry)
+    totals = _COUNTED_LISTS.get(kind, {})
+    if not data or not totals or entry.truncated or cut_note(entry) or data.get("read_in_part"):
+        return ""
+    lists = {key: rows for key in totals if isinstance(rows := data.get(key), list) and rows}
+    counts = {totals[key]: data.get(totals[key], len(rows)) for key, rows in lists.items()}
+    if not lists or not all(isinstance(count, int) for count in counts.values()):
+        return ""
+    held, total = sum(map(len, lists.values())), sum(counts.values())
+    if held > total:
+        return ""
+    if total == 1:
+        return "; the entry lists the row"
+    which = f"all {_n(total)}" if held == total else f"{_n(held)} of the {_n(total)}"
+    return f"; the entry lists {which} rows"
+
+
+def _with_rows_listed(
+    text: str, entries: Iterable[LedgerEntry], max_chars: int, listed: int = 0
+) -> str:
+    """``text`` with :func:`_rows_listed` behind each line of counts, in the room the finished
+    lines leave of ``max_chars`` (``listed`` characters of ``text`` stand beside it), so that
+    it costs no other word."""
+    left = max_chars - (len(text) - listed) if max_chars > 0 else None
+    said = {str(entry.id): words for entry in entries if (words := _rows_listed(entry))}
+    lines = text.split("\n") if said else []
+    for at, line in enumerate(lines):
+        found = _LINE_ID.match(line)
+        words = said.get(found.group(1), "") if found is not None else ""
+        if words and (left is None or len(words) <= left):
+            lines[at] = f"{line}{words}"
+            left = None if left is None else left - len(words)
+    return "\n".join(lines) if said else text
 
 
 # The places a rule's item shows, behind its name (:func:`_capa_item`).

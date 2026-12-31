@@ -167,6 +167,20 @@ class TestTheBundleAndTheSingleFile:
             # A summary proves no absence, so the name is said of the entry.
             assert text.count('; not in the entry: `"OpenThing') == 1
 
+    def test_texts_that_stand_apart_are_not_printed_as_one_quotation(self) -> None:
+        apart = HARMS.model_copy(update={"shows": '"keep.txt", "deleted"', "shows_each": True})
+        summed = apart.model_copy(update={"from_summary": True})
+        report = _report(standing=[HARMS, apart, summed], borne_out=True)
+        products = render_products(report)
+        listed = products.bundle_markdown.rsplit(LISTED_TITLE, 1)[1]
+        single = MarkdownRenderer().render(report)
+        for text in (_section_1(products.report_markdown), listed, single):
+            assert text.count(" The entry holds, each by itself: `") == 1
+            assert text.count(" The platform's summary of the entry holds, each by itself: `") == 1
+            assert len(re.findall(r"`[^`]*keep\.txt[^`]*`, `[^`]*deleted[^`]*`", text)) == 2
+            assert text.count(" The entry reads: `") == 1
+        assert report.model_dump(mode="json")["verdict_grounds"]["standing"][1]["shows_each"]
+
     def test_the_bundle_holds_the_whole_list(self) -> None:
         report = _report(standing=[HARMS, SIGNED], left_out=[LEFT], borne_out=True, not_read=2)
         products = render_products(report)

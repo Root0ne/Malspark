@@ -244,7 +244,7 @@ class TestWhoseRowsTheNetworkLineCounts:
         network = {"tcp": _rows(TREE, OUTSIDE, UNLISTED, {}), "hosts": [{"ip": NO_ROW}]}
         assert _network_line(network).endswith(
             "; of 5 rows, 3 name a process: 1 name one of the sample's process tree, "
-            "1 one outside it, 1 one the report does not list"
+            "1 one outside it, 1 one the report does not list; the entry lists all 5 rows"
         )
 
     def test_none_of_the_sample_s_tree_is_said_as_zero(self) -> None:

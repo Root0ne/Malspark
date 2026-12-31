@@ -1033,7 +1033,7 @@ class MarkdownRenderer:
             # "-", as the analyst report prints it (T-600).
             action = ctx.line(step.action) or "-"
             if whole := entries_of_the_step(step.action, step.evidence_refs):
-                said = f"{action} ({mark}; {WHOLE_STEP}: {_cite(whole)})"
+                said = f"{action} ({mark}; {STEP_CITES}: {_cite(whole)})"
             else:
                 said = _cited(f"{action} ({mark})", step.evidence_refs, step.action)
             lines.append(_prose_step(index, said + ctx.cited_row_mark(step) + note))
@@ -1924,7 +1924,7 @@ class MarkdownRenderer:
             return "\n".join(
                 lines
                 + _not_published_lines(report, ctx)[0]
-                + _mbc_lines(report)
+                + _mbc_lines(report, ctx)
                 + _unmapped_behaviour_lines(report)
             )
 
@@ -1987,7 +1987,7 @@ class MarkdownRenderer:
             seen.add(tid)
             folded = rules_by_tid.get(tid, [])
             procedure = (
-                ctx.cell(str(mapping.evidence_quotes[0])) if mapping.evidence_quotes else "-"
+                ctx.claim_cell(str(mapping.evidence_quotes[0])) if mapping.evidence_quotes else "-"
             )
             lines.append(
                 _row(
@@ -2015,11 +2015,17 @@ class MarkdownRenderer:
         held, cut = _not_published_lines(report, ctx)
         cuts += cut
         noted = judge_cut_note(cuts, report)
+        held_by = {cell.technique_id for cell in cells}
+        firsts = [text for cell in report.capability_matrix for text in cell.evidence[:1]]
+        for tid, mapping in mappings.items():
+            firsts += mapping.evidence_quotes[:1] if tid not in held_by else []
+        dated = any(ctx.before_mark(str(text)) for text in firsts)
         return "\n".join(
             lines
             + held
             + (["", noted] if noted else [])
-            + _mbc_lines(report)
+            + (["", f"_{BEFORE_RULE}_"] if dated else [])
+            + _mbc_lines(report, ctx)
             + _unmapped_behaviour_lines(report)
         ).rstrip()
 
@@ -3135,6 +3141,8 @@ class _Context:
         self._command_lines: str | None = None
         self._nonce = secrets.token_hex(8)
         self._labels: set[str] | None = None
+        # The claims in force by their words, each with the detonations it was written before.
+        self._older_claims: dict[str, Sequence[str]] | None = None
         self._hosts: set[str] | None = None
         # How a model-written cell writes the citations in it (:meth:`cell`): as
         # written here, where prose prints them so; the layout whose prose moves
@@ -3903,6 +3911,23 @@ class _Context:
             whole = self.cell_citations(whole)
         marks = [*self.kept_cell_mark(kept, raw), *self.cell_marks(raw)]
         return f"{whole} {' '.join(marks)}" if marks else whole
+
+    def before_mark(self, text: str) -> str:
+        """The mark of a claim in force beside its words, wherever a section prints them: which
+        further detonations reported after it was written; ``""`` for any other text."""
+        if self._older_claims is None:
+            older: dict[str, Sequence[str]] = {}
+            for row in getattr(self.report, "claims_in_force", None) or []:
+                # Of two claims of the same words, the one written last says how old they are.
+                names = row.written_before
+                older[row.claim] = min(older.get(row.claim, names), names, key=len)
+            self._older_claims = older
+        said = _written_before(self._older_claims.get(text, ()))
+        return f" ({said})" if said else ""
+
+    def claim_cell(self, text: str) -> str:
+        """:meth:`cell` for the words of a claim, with :meth:`before_mark` after them."""
+        return self.cell(text) + self.before_mark(text)
 
     def note_kept(self, passage: str, pieces: Sequence[str]) -> None:
         """Count, for the section being written (:attr:`kept_here`), the sentences of the
@@ -6101,11 +6126,15 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
 
 def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
     """The words of an entry a ground of the verdict quotes and the names it says are not in
-    it, as they stand after its sentence."""
+    it, as they stand after its sentence. Texts found each by itself are no one quotation."""
+    from malspark.reporting.verdict_grounds import texts_of
+
     said = []
     if ground.shows:
         source = "platform's summary of the entry" if ground.from_summary else "entry"
-        said.append(f"The {source} reads: {_quoted_texts([ground.shows], None, ctx)}")
+        texts = texts_of(ground.shows) if ground.shows_each else []
+        verb = "holds, each by itself" if texts else "reads"
+        said.append(f"The {source} {verb}: {_quoted_texts(texts or [ground.shows], None, ctx)}")
     if ground.absent:
         # A summary proves no absence: the name was looked up in the entry.
         where = "the entry" if ground.shows and ground.from_summary else "it"
@@ -6756,6 +6785,13 @@ def _claims_in_the_table(report: MalwareReport) -> dict[str, str]:
     return out
 
 
+def _written_before(names: Sequence[str]) -> str:
+    """Which further detonations reported after a claim was written, ``""`` for none."""
+    numbers = [_inline_safe(name.removeprefix("d")) for name in names]
+    many = "s" if len(numbers) > 1 else ""
+    return f"written before detonation{many} {' and '.join(numbers)}" if numbers else ""
+
+
 def _carried_words(row: Any, ctx: _Context) -> str:
     """The short marks of a claim in force: carried forward unwritten, named by an
     objection, and the further detonations made after it was written. The reason of a ruling
@@ -6764,9 +6800,7 @@ def _carried_words(row: Any, ctx: _Context) -> str:
 
     since = row.carried_since_round
     said = f"carried forward unwritten since round {since}" if since else ""
-    numbers = [_inline_safe(name.removeprefix("d")) for name in row.written_before]
-    many = "s" if len(numbers) > 1 else ""
-    before = f"written before detonation{many} {' and '.join(numbers)}" if numbers else ""
+    before = _written_before(row.written_before)
     objection = _inline_safe(objection_mark(row), plain=ctx.plain)
     return "; ".join(mark for mark in (said, before, objection) if mark)
 
@@ -7473,17 +7507,18 @@ def _cited(text: str, ids: Iterable[str], written: str) -> str:
     return f"{text} {_cite(rest)}"
 
 
-# What stands before the entries of a step of several sentences, in its mark.
-WHOLE_STEP = "whole step"
+# What stands before the entries of a step of several sentences, in its mark: those its writer
+# listed. Whether they show every act of the step is not checked, and the words do not say so.
+STEP_CITES = "the step cites"
 # A citation written after the stop of the sentence it belongs to.
 _CITED_AFTER_THE_STOP = re.compile(r"([.!?])\s*((?:\[ev_\d+(?:,\s*ev_\d+)*\])+)")
 
 
 def entries_of_the_step(action: str, ids: Iterable[Any]) -> list[str]:
-    """The entries of a step to print as the whole step's, or ``[]``.
+    """The entries of a step to print as those the step cites, or ``[]``.
 
     Printed after a step of several sentences, they read as the last sentence's
-    alone. They are named as the whole step's where a sentence of it cites nothing,
+    alone. They are named as the step's where a sentence of it cites nothing,
     or where an entry of the step stands in no sentence. A step of one sentence and
     one whose sentences cite every entry between them, each its own, need no word."""
     from malspark.reporting.composer_pro import sentences
@@ -8529,7 +8564,7 @@ def _attack_row(
         status += f"; {observed}"
     tactic = _tactic_cell(cell, names)
     # The statement whole: a table cell wraps, it is never cut.
-    procedure = ctx.cell(str(cell.evidence[0])) if cell.evidence else "-"
+    procedure = ctx.claim_cell(str(cell.evidence[0])) if cell.evidence else "-"
     return (
         _row(
             tactic,
@@ -9682,7 +9717,7 @@ def _is_mbc_id(technique_id: str) -> bool:
     return bool(_MBC_ID_RE.match(str(technique_id or "").strip().upper()))
 
 
-def _mbc_lines(report: MalwareReport) -> list[str]:
+def _mbc_lines(report: MalwareReport, ctx: _Context) -> list[str]:
     """The behaviours a producer named by their MBC id, under the ATT&CK table.
 
     They are claims, kept as the producer wrote them, and not ATT&CK
@@ -9705,6 +9740,7 @@ def _mbc_lines(report: MalwareReport) -> list[str]:
                 f"{cell.technique_id}"
                 + (f" {name}" if name else "")
                 + (f": {_one_line(cell.evidence[0])}" if cell.evidence else "")
+                + (ctx.before_mark(str(cell.evidence[0])) if cell.evidence else "")
                 + f" (claimed by {source}"
                 + (f"; {', '.join(said)}" if said else "")
                 + "; not an ATT&CK technique, not published)"
