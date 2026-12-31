@@ -893,7 +893,8 @@ class _Cover:
         return self.worth[at] / (self.sizes[at] + self.lead)
 
     def show(self, told: Iterable[str]) -> None:
-        for value in told:
+        # In one order: a set's own differs between processes, and so would the last digit.
+        for value in sorted(told):
             if value in self.shown:
                 continue
             self.shown.add(value)
@@ -1365,7 +1366,7 @@ class _Pool:
                 )
             if len(row) > self.most:
                 continue
-            worth = sum(self.weight(value) for value in told) + unit_row.more
+            worth = math.fsum(self.weight(value) for value in told) + unit_row.more
             self.seen += 1
             heapq.heappush(self.held, (worth / (len(row) + 40), -self.seen, unit_row, told))
             self.chars += len(row)
