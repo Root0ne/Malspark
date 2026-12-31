@@ -655,6 +655,18 @@ Two producers use it:
   also changed sentences and left them out, is rendered as it was: the sentences left out
   (`statement.left_out`) are counted in their sections.
 
+  Where the check did not run, `reporting.unnamed_statements` reads the finished report after
+  the agreement round, without a model: which statements name no entry the run issued, neither
+  themselves nor by the record they stand in, read as the check reads it, nor by the row of the
+  ATT&CK table they stand in. They are kept under
+  `MalwareReport.statements_without_entry`, each with its place, the entries its paragraph
+  cites behind other sentences, and what it is as far as its place and words tell: a finding,
+  advice, or what the report says of itself (the judge's decision, how far the analysis went,
+  the limitations). The bundle lists them, the findings first, and section 11 of the analyst
+  report says how many findings of the report and its bundle there are, how many stand in a paragraph that
+  cites entries, and where. Whether an entry of the run shows one is
+  not looked for, and no sentence changes. A report whose check ran keeps the check's own list.
+
   The grounds of the verdict (`reporting.verdict_grounds`,
   `core.reporting.verdict_grounds`, on by default) are a question to the judge after
   its verdict, never a part of the verdict call. The report node asks it first of all,

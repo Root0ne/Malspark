@@ -27,7 +27,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from malspark.reporting.models import MalwareReport, VerdictGround
+from malspark.reporting.models import MalwareReport, UnnamedStatement, VerdictGround
 from malspark.reporting.renderers.analyst import (
     SIGNALS_TITLE,
     CitationNote,
@@ -118,7 +118,7 @@ def bundle_sections(
     )
     if looks := open_looks_records(report):
         out.append(renderer._safe_section("bundle_open_looks", lambda: _looks_section(looks)))
-    letters = iter("GH" if looks else "FGH")
+    letters = iter("GHI" if looks else "FGHI")
     if report.verdict_grounds is not None or _grounds_unanswered(report):
         at = next(letters)
         out.append(
@@ -132,7 +132,52 @@ def bundle_sections(
     )
     if moved:
         out.append(moved)
+        letter = next(letters)
+    # After it: a sentence quoted here is printed nowhere for the parts moved.
+    if report.statements_without_entry:
+        out.append(
+            renderer._safe_section(
+                "bundle_unnamed_statements", lambda: _unnamed_section(report, ctx, letter)
+            )
+        )
     return out
+
+
+# The groups of the list, the findings first.
+_NATURES = (
+    ("finding", "Findings"),
+    ("advice", "Advice"),
+    ("report", "What the report says of itself: the judge's decision, how far the analysis went"),
+)
+
+
+def _unnamed_section(report: MalwareReport, ctx: _Context, letter: str) -> str:
+    """Every statement of the report that names no evidence entry, by what it is."""
+    from malspark.reporting.unnamed_statements import LISTED_TITLE
+
+    lines = [
+        _appendix_heading(letter, LISTED_TITLE, MEASURED),
+        "",
+        "_Read by code from the finished report: these statements name no evidence entry, neither "
+        "themselves nor by the record or table row they stand in. Whether the run holds one that "
+        "shows them was not looked for. Entries cited in the same paragraph stand behind other "
+        "sentences and are named beside._",
+    ]
+
+    def item(row: UnnamedStatement) -> str:
+        subject = f"{ctx.value(row.subject, pipes=True)}: " if row.subject else ""
+        said = f"{_inline_safe(row.where)}: {subject}{ctx.value(row.statement, pipes=True)}"
+        if row.paragraph_cites:
+            said += f" (its paragraph cites {', '.join(map(_inline_safe, row.paragraph_cites))})"
+        return _item(said)
+
+    for nature, title in _NATURES:
+        rows = [row for row in report.statements_without_entry if row.nature == nature]
+        if rows:
+            beside = sum(bool(row.paragraph_cites) for row in rows)
+            of_them = f", of them {beside} in a paragraph that cites entries" if beside else ""
+            lines.extend(["", f"**{title} ({len(rows)}{of_them}):**", "", *map(item, rows)])
+    return "\n".join(lines)
 
 
 def _grounds_unanswered(report: MalwareReport) -> str:

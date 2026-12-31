@@ -2498,6 +2498,25 @@ class BoundValue(BaseModel):
     fall_through: bool = False
 
 
+class UnnamedStatement(BaseModel):
+    """A statement of the finished report that names no evidence entry
+    (``reporting.unnamed_statements``), as it is printed.
+
+    ``where`` is the place it stands in and ``subject`` what a cell is about; ``nature`` is what
+    it is as far as its words tell: a finding, advice, or what the report says of itself (the
+    judge's decision, how far the analysis went). ``paragraph_cites`` are the entries its
+    paragraph cites behind other sentences, which nothing says show this one.
+    """
+
+    model_config = _STRICT_CONFIG
+
+    where: str
+    statement: str
+    subject: str = ""
+    nature: Literal["finding", "advice", "report"] = "finding"
+    paragraph_cites: list[str] = Field(default_factory=list)
+
+
 class ClaimNotDiscussed(BaseModel):
     """An analyst claim in force whose code locations or API names the body does not name.
 
@@ -3258,6 +3277,12 @@ class MalwareReport(BaseModel):
     # Every analyst claim in force, whole, which the bundle lists. Left out of the
     # dump when empty: a run with no claim, or a report stored before the field existed.
     claims_in_force: list[ClaimInForceRow] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
+    # The statements that name no evidence entry, read off the finished report where the
+    # statement check did not run (``reporting.unnamed_statements``), which the bundle lists.
+    # Left out of the dump when empty.
+    statements_without_entry: list[UnnamedStatement] = Field(
         default_factory=list, exclude_if=lambda value: not value
     )
     # Per matched rule a claim in force doubts or denies, those claims by their labels

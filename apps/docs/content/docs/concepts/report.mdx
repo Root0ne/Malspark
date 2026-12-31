@@ -172,7 +172,9 @@ The reporter writes; the code checks. Before the report is stored:
   statement where a second reading gives a row of it and finds that no part of the statement is
   missing. No statement is
   changed or left out: one for which no entry holds stands and is listed in the evidence bundle
-  as one without evidence, with the reason;
+  as one without evidence, with the reason. Where the check is off, code reads the finished
+  report for the statements that name no entry: the bundle lists them, the findings first,
+  and the limitations say how many findings of the report and its bundle there are;
 - the judge is asked what its verdict rests on
   (`core.reporting.verdict_grounds`, on by default): each ground it names is held to
   the entries behind it, and the first section prints those that hold beside the words of
@@ -238,7 +240,7 @@ What the checks left out of the report, changed in it or could not settle is one
 list there, each sentence with its place, its words and the reason.
 
 What the verdict leaves out of the report and no other section of the bundle holds
-word for word is the bundle's last appendix, "What the analyst report leaves to this
+word for word is an appendix of the bundle, "What the analyst report leaves to this
 bundle".
 
 With `validation.open_looks` on (it is off by default), Appendix F of the bundle lists

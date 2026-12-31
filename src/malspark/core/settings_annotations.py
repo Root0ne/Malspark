@@ -1587,7 +1587,8 @@ ANNOTATIONS: dict[str, Annotation] = {
         "title": "Statement check",
         "description": (
             "Looks for the evidence entry behind each statement of the report that names none, "
-            "once the composer has written the sections. off: no check. question: the report "
+            "once the composer has written the sections. off: no check, and the evidence bundle "
+            "lists the statements that name none. question: the report "
             "model is asked which entry shows the statement, and an entry is written behind it "
             "where a second reading gives a row of it and finds no part of the statement "
             "missing. reading: the report model first reads every statement against its entries, "

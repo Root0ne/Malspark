@@ -4183,6 +4183,7 @@ class _Analyst:
         the report prints less than the whole one, and ``further`` its last items."""
         from malspark.reporting.claim_coverage import undiscussed_counted
         from malspark.reporting.limitation_inventory import NOT_DISCUSSED, undiscussed_sentence
+        from malspark.reporting.unnamed_statements import findings_unnamed_sentence
 
         undiscussed_as = undiscussed_as or NOT_DISCUSSED
         last = [*(_item(line) for line in further), ""] if further else []
@@ -4194,6 +4195,8 @@ class _Analyst:
             said.append(f"No verdict was given: {_one_line(report.verdict_not_given)}.")
         if report.degraded_mode:
             said.append(_degraded_sentence(report, ctx))
+        if unnamed := findings_unnamed_sentence(report):
+            said.append(unnamed)
         if report.limitation_inventory is not None:
             return self._measured_limitations(
                 report.limitation_inventory, said, undiscussed_as, last

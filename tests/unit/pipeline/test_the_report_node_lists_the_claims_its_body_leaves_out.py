@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from malspark.reporting.models import MalwareReport
+from malspark.reporting.models import MalwareReport, TechnicalAnalysis, TechnicalSubsection
 from malspark.reporting.renderers import MarkdownRenderer
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -87,3 +87,44 @@ async def test_a_line_the_claim_quotes_is_looked_for_in_the_run_s_entries(contai
 
     (held,) = MalwareReport.model_validate(result["malware_report"]).claims_in_force
     assert [line.state for line in held.quoted_lines] == ["found", "not found"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("fails", [False, True])
+async def test_the_statements_without_an_entry_are_listed_after_the_agreement_round(
+    container: Any, monkeypatch: pytest.MonkeyPatch, fails: bool
+) -> None:
+    from malspark.pipeline import nodes
+    from malspark.reporting import unnamed_statements
+
+    class _Composer:
+        async def compose(self, report: Any, *_args: Any, **_kwargs: Any) -> Any:
+            body = TechnicalSubsection(title="Discovery", body="It lists files. It runs [ev_0001].")
+            report.technical_analysis = TechnicalAnalysis(discovery=body)
+            return report
+
+    async def _agreed(report: Any, *_args: Any, **_kwargs: Any) -> None:
+        body = report.technical_analysis.discovery
+        body.body = body.body.replace("lists files", "lists drives")
+
+    container.get_report_composer.return_value = _Composer()
+    monkeypatch.setattr(nodes, "_ask_section_agreement", _agreed)
+    read = unnamed_statements.unnamed_statements
+
+    def _read(*args: Any, **kwargs: Any) -> Any:
+        if fails:
+            raise ValueError("unread")
+        return read(*args, **kwargs)
+
+    monkeypatch.setattr(unnamed_statements, "unnamed_statements", _read)
+    state = _state()
+    state["evidence_ledger"] = [
+        LedgerEntry(id="ev_0001", agent="static", server="s", tool="read", output="a table")
+    ]
+    stage = next(step for step in container.active_profile().stages if step.kind == "report")
+
+    node = nodes.make_report_node(container, stage=stage, announces=False)
+    result = await node(state)  # type: ignore[arg-type]
+
+    listed = MalwareReport.model_validate(result["malware_report"]).statements_without_entry
+    assert [one.statement for one in listed] == ([] if fails else ["It lists drives."])

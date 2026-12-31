@@ -36,7 +36,7 @@ import copy
 import logging
 from bisect import bisect_right
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -209,15 +209,7 @@ class _Round:
         self.after: dict[str, str] = {}
         # The words that only name what their paragraph is about, by place and number.
         self.topics: set[tuple[str, int]] = set()
-        severity, family = report.severity, report.attribution.family
-        file = report.identity
-        self.judged = judged_words(
-            report.verdict,
-            severity.rating if severity else "",
-            family,
-            report.malware_category,
-            digests=file.hashes.model_dump().values(),
-        )
+        self.judged = judged_in(report)
         sure = (report.overall_confidence, report.attribution.family_confidence)
         self.rules = replace(
             rules, judged=self.judged, sure=tuple(one for one in sure if one is not None)
@@ -285,7 +277,7 @@ class _Round:
         if _fixed(one) or (found.read is not None and found.read.status == asked.OTHERWISE):
             return _fixed(one)
         said = found.unit.sentence
-        return one.place == "limitations" or gives_advice(said) or of_the_report(said, self.judged)
+        return nature_of(one, said, self.judged) != FINDING
 
     def _fails_on(self, one: Statement, exc: Exception) -> None:
         """Keep a fault of the check with the statement it came from, which stands as written."""
@@ -779,10 +771,43 @@ def _closed(one: Statement) -> bool:
     return one.stands_in is None or one.stands_in.write is None
 
 
+# The places that hold the judge's decision itself.
+_JUDGED_PLACES = frozenset({"attribution.family", "malware_category"})
+
+
 def _fixed(one: Statement) -> bool:
     """Whether a statement is what the judge decided, or stands where no entry can be written:
     never asked about, only recorded."""
-    return _closed(one) or one.place in ("attribution.family", "malware_category")
+    return _closed(one) or one.place in _JUDGED_PLACES
+
+
+# What a statement is, as far as its place and its words tell.
+FINDING: Literal["finding"] = "finding"
+GIVES_ADVICE: Literal["advice"] = "advice"
+OF_THE_REPORT: Literal["report"] = "report"
+
+
+def nature_of(
+    one: Statement, said: str, judged: Collection[str]
+) -> Literal["finding", "advice", "report"]:
+    """What ``one``, whose words without its ids are ``said``, is: advice, what the report says of
+    itself (its decision, how far its analysis went), or else a finding."""
+    if one.place == "limitations" or one.place in _JUDGED_PLACES or of_the_report(said, judged):
+        return OF_THE_REPORT
+    # Why something is advised says what the file does, unless its words advise too.
+    advised = one.kind == ADVICE and not one.place.endswith(".rationale")
+    return GIVES_ADVICE if advised or gives_advice(said) else FINDING
+
+
+def judged_in(report: MalwareReport) -> frozenset[str]:
+    """The words the judge's decision of ``report`` is told by (``judged_words``)."""
+    return judged_words(
+        report.verdict,
+        report.severity.rating if report.severity else "",
+        report.attribution.family,
+        report.malware_category,
+        digests=report.identity.hashes.model_dump().values(),
+    )
 
 
 def _record(report: MalwareReport, place: str) -> Any:
