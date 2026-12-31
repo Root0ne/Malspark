@@ -159,7 +159,8 @@ jobs:
   windows-tests:
     name: Tests (Windows, Python 3.13, ${{ matrix.shard }})
     runs-on: windows-latest
-    timeout-minutes: 60
+    # The pipeline shard takes 47 to 55 minutes, the others 20 to 25.
+    timeout-minutes: 80
     defaults:
       run:
         shell: pwsh

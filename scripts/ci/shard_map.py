@@ -5,7 +5,7 @@ or the group of test files lying directly in one of those two. Every test file
 in the tree falls in exactly one unit, so a test added later lands in a shard
 without an edit here: a new file joins the unit of its directory or of the
 loose files beside it, and a new directory is a unit of its own. A unit not in
-``WEIGHTS`` (a new directory, or the first loose file directly in ``tests/``)
+its suite's table (a new directory, or the first loose file directly in ``tests/``)
 is placed with ``UNMEASURED`` seconds until the table is rebalanced. Units are
 placed longest first, each on the shard with the least time so far (ties go to
 the lower shard number), which makes the map a pure function of the tree and
@@ -15,7 +15,7 @@ the table.
     shard_map.py --suite linux --list      every shard with its units and seconds
     shard_map.py --suite linux --check     fails unless the shards together collect
                                            every test of the suite exactly once
-    shard_map.py --weigh junit-*.xml       a WEIGHTS table from the shards' JUnit reports
+    shard_map.py --weigh junit-*.xml       a table of weights from one run's JUnit reports
 
 The workflows' shard matrices must list 1..``Suite.shards``; a unit test holds
 them to it.
@@ -43,50 +43,76 @@ LOOSE_FILES = "test_*.py"
 # pytest's default ``python_files``; pyproject.toml does not change it.
 TEST_FILE_PATTERNS = ("test_*.py", "*_test.py")
 
-# Seconds per unit on ubuntu-latest, summed from the shards' reports of CI run
-# 52262663222. The macOS shards are balanced on the same table: that runner's
-# times per unit differ, and its longest shard stays within its time limit.
-WEIGHTS: dict[str, float] = {
-    "tests/unit/pipeline": 1644,
-    "tests/unit/reporting": 1303,
-    "tests/integration": 861,
-    "tests/unit/agents": 684,
-    "tests/unit/test_*.py": 628,
-    "tests/unit/scripts": 480,
-    "tests/unit/core": 408,
-    "tests/unit/providers": 339,
-    "tests/unit/tools": 292,
-    "tests/unit/api": 282,
-    "tests/unit/servers": 235,
-    "tests/unit/analysis": 186,
-    "tests/unit/llm": 167,
-    "tests/api": 129,
-    "tests/unit/extractors": 44,
-    "tests/unit/memory": 26,
-    "tests/unit/schemas": 9,
-    "tests/unit/enrichment": 4,
-    "tests/unit/parsers": 1,
+# Seconds per unit on ubuntu-latest: the mean of the shards' reports of CI runs
+# 52866016337, 52878012816 and 52885163250.
+LINUX_WEIGHTS: dict[str, float] = {
+    "tests/unit/reporting": 2109,
+    "tests/unit/pipeline": 1654,
+    "tests/unit/agents": 1131,
+    "tests/unit/test_*.py": 1007,
+    "tests/integration": 963,
+    "tests/unit/tools": 601,
+    "tests/unit/scripts": 584,
+    "tests/unit/providers": 429,
+    "tests/unit/core": 392,
+    "tests/unit/api": 375,
+    "tests/unit/analysis": 329,
+    "tests/unit/servers": 272,
+    "tests/unit/llm": 214,
+    "tests/api": 157,
+    "tests/unit/extractors": 71,
+    "tests/unit/memory": 37,
+    "tests/unit/schemas": 14,
+    "tests/unit/enrichment": 6,
+    "tests/unit/utils": 2,
     "tests/unit/loaders": 1,
-    "tests/unit/utils": 1,
+    "tests/unit/parsers": 1,
     # Skipped in the shards, which have no PostgreSQL; ci.yml's test-postgres runs it.
     "tests/postgres": 1,
 }
 
-# The weight of a unit the table does not name yet.
+# Seconds per unit on macos-15: the mean of the shards' reports of macOS Tests
+# runs 52878012793, 52880203520 and 52885163270. That runner is faster on some
+# units and slower on others, so Linux's table would not balance its shards.
+MACOS_WEIGHTS: dict[str, float] = {
+    "tests/unit/reporting": 1756,
+    "tests/unit/pipeline": 1195,
+    "tests/unit/agents": 1030,
+    "tests/unit/test_*.py": 647,
+    "tests/unit/scripts": 603,
+    "tests/unit/core": 453,
+    "tests/unit/tools": 384,
+    "tests/unit/providers": 335,
+    "tests/unit/api": 326,
+    "tests/unit/analysis": 251,
+    "tests/unit/servers": 239,
+    "tests/unit/llm": 205,
+    "tests/api": 163,
+    "tests/unit/extractors": 36,
+    "tests/unit/memory": 28,
+    "tests/unit/schemas": 8,
+    "tests/unit/enrichment": 3,
+    "tests/unit/loaders": 1,
+    "tests/unit/parsers": 1,
+    "tests/unit/utils": 1,
+}
+
+# The weight of a unit its suite's table does not name yet.
 UNMEASURED = 60.0
 
 
 class Suite(NamedTuple):
     roots: tuple[str, ...]
     shards: int
+    weights: dict[str, float]
 
 
 SUITES = {
     # ci.yml: the whole suite on ubuntu-latest.
-    "linux": Suite(roots=("tests",), shards=6),
+    "linux": Suite(roots=("tests",), shards=6, weights=LINUX_WEIGHTS),
     # macos.yml: the unit and API suites on macos-15. Four shards and the map
     # check fill the five macOS runners an account runs at once.
-    "macos": Suite(roots=("tests/unit", "tests/api"), shards=4),
+    "macos": Suite(roots=("tests/unit", "tests/api"), shards=4, weights=MACOS_WEIGHTS),
 }
 
 
@@ -129,14 +155,14 @@ def units(root: Path = ROOT, roots: tuple[str, ...] = ("tests",)) -> dict[str, l
     return grouped
 
 
-def assign(unit_keys: list[str], shards: int) -> list[list[str]]:
+def assign(unit_keys: list[str], shards: int, weights: dict[str, float]) -> list[list[str]]:
     """Longest unit first, each on the least loaded shard; the lower shard wins a tie."""
     loads = [0.0] * shards
     placed: list[list[str]] = [[] for _ in range(shards)]
-    for key in sorted(unit_keys, key=lambda k: (-WEIGHTS.get(k, UNMEASURED), k)):
+    for key in sorted(unit_keys, key=lambda k: (-weights.get(k, UNMEASURED), k)):
         index = min(range(shards), key=lambda i: (loads[i], i))
         placed[index].append(key)
-        loads[index] += WEIGHTS.get(key, UNMEASURED)
+        loads[index] += weights.get(key, UNMEASURED)
     return placed
 
 
@@ -145,7 +171,7 @@ def shard_paths(suite: Suite, shard: int, root: Path = ROOT) -> list[str]:
     if not 1 <= shard <= suite.shards:
         raise SystemExit(f"shard {shard} is outside 1..{suite.shards}")
     grouped = units(root, suite.roots)
-    keys = assign(list(grouped), suite.shards)[shard - 1]
+    keys = assign(list(grouped), suite.shards, suite.weights)[shard - 1]
     if not keys:
         # pytest given no path would run its whole test path: never hand it none.
         raise SystemExit(f"shard {shard} of {suite.shards} has no unit")
@@ -225,12 +251,14 @@ def main() -> int:
         print("\n".join(shard_paths(suite, args.shard)))
         return 0
     if args.list:
-        for number, keys in enumerate(assign(list(units(ROOT, suite.roots)), suite.shards), 1):
-            total = sum(WEIGHTS.get(key, UNMEASURED) for key in keys)
+        weights = suite.weights
+        placed = assign(list(units(ROOT, suite.roots)), suite.shards, weights)
+        for number, keys in enumerate(placed, 1):
+            total = sum(weights.get(key, UNMEASURED) for key in keys)
             print(f"shard {number}/{suite.shards}: {total:.0f} s")
             for key in keys:
-                measured = "" if key in WEIGHTS else " (unmeasured)"
-                print(f"  {WEIGHTS.get(key, UNMEASURED):6.0f} {key}{measured}")
+                measured = "" if key in weights else " (unmeasured)"
+                print(f"  {weights.get(key, UNMEASURED):6.0f} {key}{measured}")
         return 0
     if args.check:
         return check(suite)

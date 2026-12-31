@@ -97,7 +97,9 @@ jobs:
   test-shard:
     name: Tests (3.13, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The longest shard, tests/unit/reporting alone, takes about 36 minutes and
+    # has taken 44 on a slow runner.
+    timeout-minutes: 60
     needs: quality
 
     strategy:

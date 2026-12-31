@@ -76,7 +76,7 @@ def test_a_directory_or_file_added_later_lands_in_a_shard(tmp_path: Path) -> Non
     ):
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / name).write_text("")
-    suite = shard_map.Suite(roots=("tests",), shards=3)
+    suite = shard_map.Suite(roots=("tests",), shards=3, weights={})
     every = [p for n in (1, 2, 3) for p in shard_map.shard_paths(suite, n, tmp_path)]
     assert sorted(every) == sorted(
         [
@@ -89,13 +89,26 @@ def test_a_directory_or_file_added_later_lands_in_a_shard(tmp_path: Path) -> Non
     )
 
 
-def test_the_placement_is_longest_first_and_stable() -> None:
-    keys = list(shard_map.WEIGHTS)
-    placed = shard_map.assign(keys, 3)
-    assert placed == shard_map.assign(list(reversed(keys)), 3)
+@pytest.mark.parametrize("suite_name", sorted(shard_map.SUITES))
+def test_the_placement_is_longest_first_and_stable(suite_name: str) -> None:
+    weights = shard_map.SUITES[suite_name].weights
+    keys = list(weights)
+    placed = shard_map.assign(keys, 3, weights)
+    assert placed == shard_map.assign(list(reversed(keys)), 3, weights)
     assert sorted(k for shard in placed for k in shard) == sorted(keys)
-    heaviest = max(keys, key=lambda k: shard_map.WEIGHTS[k])
+    heaviest = max(keys, key=lambda k: weights[k])
     assert placed[0][0] == heaviest
+
+
+def test_each_suite_is_balanced_on_its_own_weights(tmp_path: Path) -> None:
+    for name in ("a", "b", "c"):
+        (tmp_path / "tests" / name).mkdir(parents=True)
+        (tmp_path / "tests" / name / "test_x.py").write_text("")
+    heavy_a = {"tests/a": 9.0, "tests/b": 1.0, "tests/c": 1.0}
+    heavy_c = {"tests/a": 1.0, "tests/b": 1.0, "tests/c": 9.0}
+    for weights, alone in ((heavy_a, "tests/a"), (heavy_c, "tests/c")):
+        suite = shard_map.Suite(roots=("tests",), shards=2, weights=weights)
+        assert shard_map.shard_paths(suite, 1, tmp_path) == [alone]
 
 
 def test_a_shard_outside_the_suite_is_refused() -> None:
@@ -132,6 +145,22 @@ def test_each_workflow_runs_every_shard_of_its_suite(
     # Every test the shard's paths hold runs: no selection narrows them.
     assert 'pytest "${paths[@]}" -q --tb=short' in run
     assert " -k " not in run and " -m " not in run
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "suite_name"),
+    [("ci.yml", "test-shard", "linux"), ("macos.yml", "test-macos-shard", "macos")],
+)
+def test_a_slow_runner_finishes_the_longest_shard_in_time(
+    workflow: str, job: str, suite_name: str
+) -> None:
+    suite = shard_map.SUITES[suite_name]
+    keys = list(shard_map.units(ROOT, suite.roots))
+    longest = max(
+        sum(suite.weights.get(key, shard_map.UNMEASURED) for key in placed)
+        for placed in shard_map.assign(keys, suite.shards, suite.weights)
+    )
+    assert _jobs(workflow)[job]["timeout-minutes"] * 60 >= 1.5 * longest
 
 
 def test_the_linux_shards_run_after_the_quality_gate_on_the_named_python() -> None:
@@ -247,5 +276,5 @@ def test_the_map_check_fails_a_test_missing_or_run_twice(
     monkeypatch.setattr(
         shard_map, "shard_paths", lambda suite, n, root: [("tests/a", "tests/b")[n - 1]]
     )
-    assert shard_map.check(shard_map.Suite(roots=("tests",), shards=2)) == code
+    assert shard_map.check(shard_map.Suite(roots=("tests",), shards=2, weights={})) == code
     assert said in capsys.readouterr().out
