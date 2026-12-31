@@ -4,7 +4,8 @@ C code folds case with the C library's ``tolower``, by the process's
 ``LC_CTYPE``. Under a Turkish or Azerbaijani one a capital I does not fold, since
 the dotless ı has no single byte: the YARA engine's ``nocase`` table, built by
 the ``LC_CTYPE`` in force when the engine loads, then never matches an I
-against an i, and its ``pe.imphash()`` over an import name holding one differs.
+against an i. Its ``pe.imphash()`` over an import name holding one would differ
+too; no rule the platform drafts calls it.
 
 Each of the platform's own processes therefore pins ``LC_CTYPE``, and nothing
 else, at its start (:func:`pin_character_classification`): messages, times,
@@ -33,12 +34,11 @@ CANDIDATES: tuple[str, ...] = ("C.UTF-8", "C.utf8")
 # Said by a YARA pass whose engine fails the case-folding self-test.
 YARA_FOLDING_BROKEN = (
     "the YARA engine's case folding is broken in this process's locale "
-    "(LC_CTYPE={ctype}), so nocase strings and the import-hash clause cannot be checked"
+    "(LC_CTYPE={ctype}), so nocase strings cannot be checked"
 )
 # Said by a YARA pass whose engine raised instead of answering the self-test.
 YARA_SELF_TEST_FAILED = (
-    "the YARA engine's case-folding self-test failed ({why}), so nocase strings and "
-    "the import-hash clause cannot be checked"
+    "the YARA engine's case-folding self-test failed ({why}), so nocase strings cannot be checked"
 )
 # The self-test's string, far longer than the engine's longest atom (four bytes
 # in this build, and a build may set a longer one). A string that fits in one

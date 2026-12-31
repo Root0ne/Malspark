@@ -64,6 +64,7 @@ from malspark.reporting.evidence_bundles import (
     verdict_said,
 )
 from malspark.reporting.models import CapabilityBullet, MalwareReport, TechniqueProcedure
+from malspark.reporting.sentence_ends import FACT_AFTER
 from malspark.schemas.evidence import read_text
 
 # ---------------------------------------------------------------------------
@@ -507,8 +508,11 @@ _VALUE_FIELDS = frozenset(
         "kind",
     }
 )
-# A number after "no." numbers what stands before it ("claim no. 44"): no end.
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z(\"'\[])|(?<=[.!?])(?<!\b[Nn]o\.)\s+(?=[0-9])")
+# A number after "no." numbers what stands before it ("claim no. 44"): no end. Nor is one
+# where the platform's own fact follows.
+_SENTENCE_END = re.compile(
+    rf"(?<=[.!?])(?!{FACT_AFTER})\s+(?=[A-Z(\"'\[])|(?<=[.!?])(?<!\b[Nn]o\.)\s+(?=[0-9])"
+)
 
 
 def agent_names(report: MalwareReport) -> list[str]:

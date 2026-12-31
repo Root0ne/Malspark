@@ -21,6 +21,8 @@ from malspark.analysis.run_summary import (
     NegotiationMetrics,
     RunSummary,
     RunSummaryBuilder,
+    TokenUsageMetrics,
+    ValidationMetrics,
     _rolling_std,
 )
 from malspark.schemas.isr_models import AgentISR, ClaimEvidence
@@ -330,6 +332,62 @@ class TestRunSummaryToMarkdown:
     def test_contains_validation_section(self) -> None:
         md = self._make_summary().to_markdown()
         assert "## Validation" in md
+
+    def test_what_the_sample_or_a_tool_wrote_prints_as_text(self) -> None:
+        # A live address, a table's bar and a tag: the report's text writer defangs the
+        # first and escapes the others, and this summary stands where no report does.
+        hostile = "see http://bad.example/a|b <img src=x>"
+        builder = _make_builder()
+        builder.set_sample("abc123", "in`voice|http://bad.example/x.exe")
+        builder.set_verdict("Malware", 12)
+        builder.set_negotiation(_make_state(is_consensus=True))
+        summary = builder.build()
+        summary.degraded_mode = True
+        summary.degradation_reasons = [hostile]
+        summary.operator_choices = [hostile]
+        summary.negotiation.dropped_claims = [hostile]
+        summary.validation = ValidationMetrics(
+            unresolved=[{"agent": "static", "code": "a_code", "message": hostile}],
+            answers={"retry_withdrawals": [{"sentence": hostile}]},
+        )
+        summary.sandbox = {"statement": hostile}
+        summary.models = {
+            "static": {
+                "refusals": [{"model": "m|n", "reason": hostile}],
+                "fallbacks": [{"reason": hostile}],
+                "retries": [{"model": "m|n", "reason": hostile}],
+            }
+        }
+        md = summary.to_markdown()
+        assert md.count("see ") == 9
+        assert "http://" not in md and "bad.example" not in md
+        assert "\\<img" in md and "<img" not in md.replace("\\<", "")
+        # One code span, though the name holds a backtick.
+        assert "**Sample**: `` in`voice|" in md and "x.exe (abc123) ``" in md
+        for line in md.splitlines():
+            if "see " in line:
+                assert "|" not in line.replace("\\|", ""), line
+
+    def test_a_tool_s_and_a_model_s_name_print_as_text(self) -> None:
+        # The platform's own code span stays one; what stands in it or beside it is escaped.
+        summary = self._make_summary()
+        summary.connection_waits = [
+            {"agent": "static", "model": "m|n", "reason": "lost `x` <b>", "waited_s": 4, "tries": 2}
+        ]
+        summary.tool_latency = {
+            "static": {"calls": 1, "total_ms": 4_000, "slowest": {"tool": "pe`ek", "ms": 4_000}}
+        }
+        summary.tokens = TokenUsageMetrics(
+            llm_calls=1,
+            input_tokens=3,
+            output_tokens=4,
+            total_tokens=7,
+            per_agent={"static": {"llm_calls": 1, "models": {"m|n": 1}}},
+        )
+        md = summary.to_markdown()
+        assert "- `static` (m\\|n): lost \\`x\\` \\<b\\>; waited 4 s, 2 tries; " in md
+        assert "slowest `` pe`ek `` 4.0s" in md
+        assert "| m\\|n ×1 |" in md
 
     def test_confidence_history_shown(self) -> None:
         md = self._make_summary().to_markdown()

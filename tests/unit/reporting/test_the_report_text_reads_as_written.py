@@ -194,7 +194,8 @@ class TestALongCallerListIsAList:
         named = ", ".join(_CALLERS[:CALLERS_IN_PROSE])
         assert (
             f"the routine at offset 0xad34, called by 19 read routines (offsets {named} and 16 "
-            "more, every one listed in the evidence bundle), has no listed code"
+            "more, every one listed in the evidence bundle), has no listed code (decompiled or "
+            "disassembled) in the answers read as code."
         ) in markdown
         assert _CALLERS[-1] not in markdown
 
@@ -208,6 +209,14 @@ class TestALongCallerListIsAList:
             lines = markdown.splitlines()
             at = lines.index(paragraph)
             assert lines[at + 1] == "" and lines[at + 2] == listed
+
+    def test_a_clause_a_stored_report_holds_is_shortened_as_today_s_is(self) -> None:
+        report = _clause_report(_CALLERS)
+        body = report.technical_analysis.payloads.body
+        for named in (body, body.replace(" in the answers read as code", "")):
+            report.technical_analysis.payloads.body = named
+            markdown = MarkdownRenderer(layout=ANALYST).render(report)
+            assert "and 16 more, every one listed in the evidence bundle), has no" in markdown
 
     def test_a_short_caller_list_stays_in_the_sentence(self) -> None:
         few = _CALLERS[:CALLERS_IN_PROSE]

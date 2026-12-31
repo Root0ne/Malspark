@@ -180,8 +180,8 @@ def test_a_section_5_sentence_calling_a_listed_routine_unread_is_qualified() -> 
     done = _ask(report, {"sentences": [row]})
     body = report.technical_analysis.persistence_detail.body
     assert body.endswith(
-        "it copies the module; ev_0175 lists the code of the routine at offset 0x7504 "
-        "(decompiled or disassembled) [ev_0175]."
+        "it copies the module. The record says: the ledger lists the code of the routine at offset "
+        "0x7504 (decompiled or disassembled) [ev_0175]."
     )
     assert done.summary["rewritten"] == 1
     assert [r["code"] for r in done.tally.unresolved] == [REWRITTEN_CODE]

@@ -1116,6 +1116,8 @@ def _prompt_read(generation: Mapping[str, Any], row: Mapping[str, Any]) -> str:
 
 def refusal_lines(models: Mapping[str, Any] | None) -> list[str]:
     """The answers a provider ended as refused, one line each; ``[]`` where there was none."""
+    from malspark.reporting.renderers.markdown import _inline_safe
+
     refused = [
         (agent, row)
         for agent, block in sorted((models or {}).items())
@@ -1129,7 +1131,8 @@ def refusal_lines(models: Mapping[str, Any] | None) -> list[str]:
         f"{count_label(len(refused), 'answer')} ended as refused by the model or its provider:",
         "",
         *(
-            f"- `{agent}` ({row.get('model', '')}): {row.get('reason', '')}"
+            f"- `{agent}` ({_inline_safe(row.get('model', ''))}): "
+            f"{_inline_safe(row.get('reason', ''))}"
             for agent, row in refused
         ),
         "",
@@ -1302,6 +1305,8 @@ def tool_latency_lines(latency: Any) -> list[str]:
     only this says which. An agent whose calls were never timed contributes
     nothing rather than a row of zeros.
     """
+    from malspark.reporting.renderers.markdown import _code_span
+
     rows = []
     for agent, row in sorted((latency or {}).items()):
         if not isinstance(row, dict):
@@ -1322,7 +1327,8 @@ def tool_latency_lines(latency: Any) -> list[str]:
         again = f" (+{', '.join(apart)})" if apart else ""
         rows.append(
             f"{agent} {int(row.get('calls') or 0)} calls{again} in {total:.1f}s, "
-            f"slowest `{slowest.get('tool')}` {float(slowest.get('ms') or 0) / 1000.0:.1f}s"
+            f"slowest {_code_span(str(slowest.get('tool')))} "
+            f"{float(slowest.get('ms') or 0) / 1000.0:.1f}s"
             f"{spread}"
         )
     return [f"**Tool calls**: {'; '.join(rows)}  "] if rows else []
@@ -1546,8 +1552,14 @@ class RunSummary:
         return ""
 
     def to_markdown(self) -> str:
-        """Render the full run summary as a human-readable Markdown report."""
+        """Render the full run summary as a human-readable Markdown report.
+
+        The file's name and each sentence that may quote the sample, a tool or a model are
+        written by the report's own text writer (``_inline_safe``): escaped, then defanged.
+        """
         from malspark.pipeline.outcome import verdict_as_published
+        from malspark.reporting.renderers.markdown import _code_span, _defanged_text
+        from malspark.reporting.renderers.markdown import _inline_safe as said
 
         sample_label = f"{self.file_hash}"
         if self.file_name:
@@ -1556,11 +1568,11 @@ class RunSummary:
         lines: list[str] = [
             "# Malspark Analysis Report",
             "",
-            f"**Sample**: `{sample_label}`  ",
+            f"**Sample**: {_code_span(_defanged_text(sample_label))}  ",
             f"**Verdict**: {verdict_as_published(self.final_decision, self.verdict_not_given)}  ",
             f"**STIX objects**: {self.stix_object_count}{self._judge_bundle_note()}  ",
             f"**Elapsed**: {self.elapsed_seconds:.1f}s  ",
-            *([f"**Sandbox**: {self.sandbox['statement']}  "] if self.sandbox else []),
+            *([f"**Sandbox**: {said(self.sandbox['statement'])}  "] if self.sandbox else []),
             *(
                 [
                     f"**Sandbox run-time limit**: {self.sandbox_run_limit['seconds']} s, "
@@ -1592,13 +1604,13 @@ class RunSummary:
             if self.degradation_reasons:
                 lines += ["**Degradation reasons:**", ""]
                 for reason in self.degradation_reasons:
-                    lines.append(f"- {reason}")
+                    lines.append(f"- {said(reason)}")
                 lines.append("")
         # Listed whether or not the run is degraded, and never under the
         # banner: they cost the run no evidence its configuration would give.
         if self.operator_choices:
             lines += [f"**{OPERATOR_CHOICES_HEADING}:**", ""]
-            lines.extend(f"- {reason}" for reason in self.operator_choices)
+            lines.extend(f"- {said(reason)}" for reason in self.operator_choices)
             lines.append("")
 
         # Negotiation
@@ -1627,30 +1639,30 @@ class RunSummary:
             lines.append("")
         if n.revision_replacements:
             lines += ["**Revisions that replaced an answer with fewer claims:**", ""]
-            lines += [f"- {sentence}" for sentence in n.revision_replacements]
+            lines += [f"- {said(sentence)}" for sentence in n.revision_replacements]
             lines.append("")
         if n.dropped_claims:
             lines += ["**Values a revision states nowhere:**", ""]
-            lines += [f"- {sentence}" for sentence in n.dropped_claims]
+            lines += [f"- {said(sentence)}" for sentence in n.dropped_claims]
             lines.append("")
         if n.not_blocking:
             lines += ["**Listed lines the mediator marked not blocking:**", ""]
-            lines += [f"- {sentence}" for sentence in n.not_blocking]
+            lines += [f"- {said(sentence)}" for sentence in n.not_blocking]
             lines.append("")
         if n.ledger_facts:
             lines += ["**Ledger counts put to the mediator:**", ""]
-            lines += [f"- {sentence}" for sentence in n.ledger_facts]
+            lines += [f"- {said(sentence)}" for sentence in n.ledger_facts]
             lines.append("")
         if n.ledger_stated:
             lines += ["**Blocking lines the ledger states, told before:**", ""]
-            lines += [f"- {sentence}" for sentence in n.ledger_stated]
+            lines += [f"- {said(sentence)}" for sentence in n.ledger_stated]
             lines.append("")
         if n.limit_rulings:
             lines += ["**Rulings on the blocking lines the round limit left:**", ""]
-            lines += [f"- {sentence}" for sentence in n.limit_rulings]
+            lines += [f"- {said(sentence)}" for sentence in n.limit_rulings]
             lines.append("")
         if n.mediation_notes:
-            lines += [f"- {sentence}" for sentence in n.mediation_notes]
+            lines += [f"- {said(sentence)}" for sentence in n.mediation_notes]
             lines.append("")
 
         # Agent ISR statistics
@@ -1696,7 +1708,8 @@ class RunSummary:
                 claimed = ", ".join(sources.get("claimed_by") or []) or "—"
                 associated = ", ".join(sources.get("associated_by") or []) or "—"
                 lines.append(
-                    f"| {technique_label(tid, sources)} | {asserted} | {claimed} | {associated} |"
+                    f"| {said(technique_label(tid, sources))} | {said(asserted)} | "
+                    f"{said(claimed)} | {said(associated)} |"
                 )
             lines.append("")
             if self.techniques_by_layer:
@@ -1755,12 +1768,12 @@ class RunSummary:
                 lines += ["**Items a kept validation retry left out:**", ""]
                 from malspark.pipeline.validation import retry_drop_sentences
 
-                lines += [f"- {sentence}" for sentence in retry_drop_sentences(drops)]
+                lines += [f"- {said(sentence)}" for sentence in retry_drop_sentences(drops)]
                 lines.append("")
             withdrawn = v.answers.get("retry_withdrawals") or []
             if withdrawn:
                 lines += ["**Items a validation retry withdrew:**", ""]
-                lines += [f"- {row.get('sentence', '')}" for row in withdrawn]
+                lines += [f"- {said(row.get('sentence', ''))}" for row in withdrawn]
                 lines.append("")
             for heading, left in (
                 ("**Still wrong after the retry:**", listed),
@@ -1774,7 +1787,7 @@ class RunSummary:
                     times = f" (left {row['count']} times)" if row.get("count") else ""
                     lines.append(
                         f"- `{row.get('agent', '?')}` / `{row.get('code', '?')}`{times}: "
-                        f"{row.get('message', '')}"
+                        f"{said(row.get('message', ''))}"
                     )
                 lines.append("")
         else:
@@ -1791,7 +1804,7 @@ class RunSummary:
                 ]
                 for agent, spent in sorted(tok.per_agent.items()):
                     turns: dict[str, Any] = dict(spent.get("models") or {})
-                    answered = ", ".join(f"{name} ×{count}" for name, count in turns.items())
+                    answered = ", ".join(f"{said(name)} ×{count}" for name, count in turns.items())
                     # Nothing reported is said, not printed as a zero count.
                     silent = int(spent.get("unreported_calls", 0) or 0) >= int(
                         spent.get("llm_calls", 0) or 0
@@ -1812,7 +1825,7 @@ class RunSummary:
         if fallbacks:
             lines += ["## Model Fallbacks", ""]
             for agent, row in fallbacks:
-                lines.append(f"- `{agent}`: {row.get('reason', '')}")
+                lines.append(f"- `{agent}`: {said(row.get('reason', ''))}")
             lines.append("")
 
         retried = [
@@ -1829,20 +1842,24 @@ class RunSummary:
                 "",
             ]
             for agent, row in retried:
-                lines.append(f"- `{agent}` ({row.get('model', '')}): {row.get('reason', '')}")
+                lines.append(
+                    f"- `{agent}` ({said(row.get('model', ''))}): {said(row.get('reason', ''))}"
+                )
             lines.append("")
 
         lines += refusal_lines(self.models)
 
         if self.connection_waits:
             lines += ["## Waits for a Lost Connection", ""]
-            lines += [f"- {connection_wait_sentence(row)}" for row in self.connection_waits]
+            for row in self.connection_waits:
+                quoted = {key: said(row.get(key)) for key in ("model", "reason")}
+                lines.append(f"- {connection_wait_sentence({**row, **quoted})}")
             lines.append("")
 
         if self.server_rests:
             lines += ["## Tool Servers Rested", ""]
             for row in self.server_rests:
-                lines.append(f"- {server_rest_sentence(row)}")
+                lines.append(f"- {said(server_rest_sentence(row))}")
             lines.append("")
 
         generation = generation_lines(self.generation)
@@ -1900,10 +1917,10 @@ class RunSummary:
             if trunc.evidence_corpus_partial_reason:
                 lines += [
                     "Grounding searched less than this run produced "
-                    f"({trunc.evidence_corpus_partial_reason}): "
+                    f"({said(trunc.evidence_corpus_partial_reason)}): "
                     f"{trunc.evidence_corpus_missing_answers} answer(s) not kept"
                     + (
-                        f", from {', '.join(trunc.evidence_corpus_missing_tools)}"
+                        f", from {said(', '.join(trunc.evidence_corpus_missing_tools))}"
                         if trunc.evidence_corpus_missing_tools
                         else ""
                     )

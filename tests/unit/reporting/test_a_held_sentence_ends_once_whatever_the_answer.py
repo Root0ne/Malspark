@@ -244,7 +244,7 @@ def test_a_refused_answer_another_end_took_first_is_counted_not_applied() -> Non
 
 def test_the_platform_s_section_5_qualification_is_no_rewrite_the_denial_check_reads() -> None:
     # R7: a section 5 sentence held on a name and rewritten by the platform on the fact
-    # (the sentence and the fact's clause) is put in; its denial is the sentence's own.
+    # (the sentence and the fact after it) is put in; its denial is the sentence's own.
     denied = f"Routine 0x5a10 does not call `{CALLED}`."
     report = _report(FIRST)
     report.technical_analysis.evasion_antiforensics = TechnicalSubsection(
@@ -253,8 +253,8 @@ def test_the_platform_s_section_5_qualification_is_no_rewrite_the_denial_check_r
     row = {**_row(denied, "rewrite", ["ledger.1"], rewrite="x"), "passage": "evasion_antiforensics"}
     counts, records = _applied(report, [row])
     qualified = (
-        f"{denied[:-1]}; the function index lists a call to {CALLED} from the routine at offset "
-        "0x5a10 [ev_0102][ev_0107][ev_0109]."
+        f"{denied} The record says: the function index lists a call to {CALLED} from the routine "
+        "at offset 0x5a10 [ev_0102][ev_0107][ev_0109]."
     )
     assert report.technical_analysis.evasion_antiforensics.body == (
         f"The gate runs at 0x5a10 [ev_0107]. {qualified}"

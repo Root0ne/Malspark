@@ -310,8 +310,8 @@ def test_a_section_5_sentence_on_a_fact_and_held_is_qualified_as_before() -> Non
     passages = passages_of(report, entries=ledger)
     evasion = next(p for p in passages if p.id == "evasion_antiforensics")
     assert denied in evasion.on_fact and denied in dict(evasion.ledger_named)
-    # A rewrite in the model's words that passes no check: the platform adds the fact's
-    # clause, as it does for any such sentence, and nothing else is recorded of it.
+    # A rewrite in the model's words that passes no check: the platform adds the fact after
+    # the sentence, as it does for any such sentence, and nothing else is recorded of it.
     row = {
         "passage": "evasion_antiforensics",
         "sentence": denied,
@@ -328,7 +328,9 @@ def test_a_section_5_sentence_on_a_fact_and_held_is_qualified_as_before() -> Non
     assert counts["qualified"] == 1 and counts["dropped"] == 0
     assert [v.code for v in records] == [QUALIFIED_CODE]
     body = report.technical_analysis.evasion_antiforensics.body
-    assert body.startswith(f"The gate calls `{CALLED}` [ev_0107]. {denied[:-1]}; the code passes")
+    assert body.startswith(
+        f"The gate calls `{CALLED}` [ev_0107]. {denied} The record says: the code passes"
+    )
 
 
 def test_a_subsection_whose_only_sentence_is_left_out_says_so_in_print() -> None:

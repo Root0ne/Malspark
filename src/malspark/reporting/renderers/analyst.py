@@ -157,7 +157,7 @@ from malspark.reporting.renderers.markdown import (
 from malspark.reporting.renderers.moved_parts import MOVED_TITLE
 from malspark.reporting.renderers.prose_forms import section_reference
 from malspark.reporting.report_shape import WHOLE, Shape, shape_of
-from malspark.reporting.sentence_ends import SENTENCE_CLOSE, close_end, ends_sentence
+from malspark.reporting.sentence_ends import FACT_AFTER, SENTENCE_CLOSE, close_end, ends_sentence
 from malspark.reporting.signals_explained import (
     Explained,
     questioned,
@@ -219,8 +219,8 @@ _CITATION_RUN = re.compile(
 _BARE_IDS = re.compile(r"\bev_\d+(?:\s*,\s*ev_\d+)*\b")
 # The numbering a model writes in front of a claim it quotes ("5. Routine …").
 _CLAIM_NUMBER = re.compile(r"^\s*\d{1,3}\.\s+")
-# Where a procedure's first sentence ends.
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9(\"'])")
+# Where a procedure's first sentence ends: not before the platform's own fact on it.
+_SENTENCE_END = re.compile(rf"(?<=[.!?])(?!{FACT_AFTER})\s+(?=[A-Z0-9(\"'])")
 
 # A value a statement names: an address, or a name with a capital, a digit or an
 # underscore inside it (an API, a symbol, a token the sample compares). An

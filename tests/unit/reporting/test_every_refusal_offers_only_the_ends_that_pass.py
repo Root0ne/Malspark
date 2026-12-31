@@ -401,7 +401,9 @@ def _end(subject: _Subject, answer: Any) -> str:
     after = next(
         (p.text for p in passages_of(report, entries=_ledger()) if p.id == subject.pid), ""
     )
-    if subject.sentence.rstrip(".") + "; the ledger lists the code" in after:
+    if "The ledger lists the code" in after:
+        # Of a sentence saying nothing but that the routine was not read, the fact stands alone.
+        assert subject.sentence.rstrip(".") not in after
         return "appended"
     if subject.sentence in after:
         return "as written"

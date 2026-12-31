@@ -237,6 +237,9 @@ def test_a_mark_nothing_closes_hides_nothing_after_it() -> None:
     assert _without_unread_clauses(
         f"{_CALLEE}; {_CALLEE}, has no listed code (decompiled or disassembled), {_CALLEE}"
     ) == (f"{_CALLEE}; , {_CALLEE}")
+    # The clause as it reads since it names the answers read as code: whole, to its last word.
+    named = "(decompiled or disassembled) in the answers read as code"
+    assert _without_unread_clauses(f"{_CALLEE}, has no listed code {named}; more") == "; more"
     call = '```json\n{"name": "a", "arguments": {}}\n```'
     for kept in ("<tool_call and no more", "```json\n{ and no more"):
         assert base_agent.strip_tool_call_scaffolding(f"{call}Text. {kept}") == f"Text. {kept}"

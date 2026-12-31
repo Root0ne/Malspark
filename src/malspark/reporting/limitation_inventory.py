@@ -13,7 +13,8 @@ before the report's prose is written, and stored on the report
   redid it by the one redo map (``redone_calls.redo_map``), else each address a
   later call answered for (``limitation_facts.failed_calls``); and how many
   entries were trimmed to the budget, as the run's evidence bounds count them.
-* **Code read**: how many routines have listed code, how many routines they
+* **Code read**: in the answers read as code (what another answer holds the run
+  cannot say), how many routines have listed code, how many routines they
   call have none (``agreement_facts.ledger_facts``), and the first of those on
   the path from a start the run's answers state, by the rank the analysts'
   unread-callees question uses (``callees_question.callees_to_read``), never by
@@ -649,7 +650,8 @@ def _code_row(inv: LimitationInventory) -> list[InventoryRow]:
     # One not listed whole may have no code in its entry: it is not said to have any.
     whole, in_part = inv.listed - inv.listed_in_part, inv.listed_in_part
     listed = (
-        f"Code read: {_number(whole)} {_plural(whole, 'routine has', 'routines have')} listed code"
+        f"Code read: in the answers read as code, {_number(whole)} "
+        f"{_plural(whole, 'routine has', 'routines have')} listed code"
         + (
             f", {_number(in_part)} more {_plural(in_part, 'is', 'are')} not listed whole"
             if in_part

@@ -141,7 +141,11 @@ is a path the system itself ships, asked of the platform's one catalogue of
 shipped paths (`data/host_benign_locations_v1.json`, read by
 `stated_host_values.shipped_match`, the path whole), is never the place; a
 row that states no folder and whose name the system ships cannot be told and
-is not marked either. The sandbox's own flag on a process is not
+is not marked either. Nor is a process that a listed program the system does
+not ship started, by itself or through others: that program may be the sample
+under another name, and the process a copy it installed. The kernel's own
+processes (`System`, `Registry`), listed by a name alone, count as the
+system's. The sandbox's own flag on a process is not
 read: it stands on the sample's children and the desktop's processes, not on
 the process the sandbox started. A path the report shows written during the run (the files it collected
 and its file-write operations, each part where the reader declares it fills

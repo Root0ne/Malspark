@@ -257,6 +257,30 @@ def test_the_tally_counting_verdicts_wins_over_one_counting_other_things() -> No
     assert (shape.malicious, shape.stats["undetected"]) == (0, 60)
 
 
+def test_the_counts_at_the_top_of_an_answer_are_read_as_those_under_a_key() -> None:
+    counts = {"malicious": 44, "suspicious": 1, "harmless": 3, "undetected": 20}
+    flat = read_shape({"found": True, "reputation": -7, "source": "Acme", **counts})
+    keyed = read_shape({"found": True, "reputation": -7, "stats": {"source": "Acme", **counts}})
+    # The verdict counts alone: another whole number beside them counts no engine.
+    assert (flat.malicious, flat.suspicious, flat.stats) == (44, 1, counts)
+    assert (flat.malicious, flat.suspicious, flat.stats) == (
+        keyed.malicious,
+        keyed.suspicious,
+        keyed.stats,
+    )
+    assert flat.service == keyed.service == "Acme"
+    # Two counts are no tally here either, and a tally under a key wins a tie.
+    assert read_shape({"malicious": 3, "harmless": 1, "reputation": 5}).malicious is None
+    both = read_shape({**counts, "stats": dict(counts, malicious=43)})
+    assert both.malicious == 43
+    # Nor does any number of counts at the top weigh against one: a tally of fewer is read.
+    tally = {"malicious": 44, "suspicious": 1, "harmless": 3}
+    both = read_shape({**counts, "malicious": 2, "last_analysis_stats": tally})
+    assert (both.malicious, both.stats) == (44, tally)
+    # Where the text is not an object there is nothing to read at its top.
+    assert read_shape([counts["malicious"], 1, 2]).malicious is None
+
+
 def test_the_shape_reading_is_bounded() -> None:
     deep: Any = {"last_analysis_stats": {"malicious": 1, "harmless": 2, "undetected": 3}}
     for _ in range(40):

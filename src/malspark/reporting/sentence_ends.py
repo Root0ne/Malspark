@@ -13,7 +13,9 @@ wildcard's ``*.*`` closes nothing. A period ends no sentence when
 
 * it closes a run of two or more single letters each followed by a period ("e.g.",
   "i.e.", "U.S."), or
-* it sits inside a number ("1.2": no white space follows it).
+* it sits inside a number ("1.2": no white space follows it), or
+* the platform's own fact on the sentence follows it (:data:`FACT_AFTER`): the two are one
+  statement, and no reader keeps one of them without the other.
 
 Nothing else joins. The rule names no abbreviation and reads no word after the period:
 where it cannot tell ("approx. half", "Fig. 3", a sentence opening on a lower-case name),
@@ -40,6 +42,9 @@ _WORD_OPEN = "\"'\u2018\u201c([*_`"
 # no sentence.
 _SINGLE_LETTERS = re.compile(r"(?:[^\W\d_]\.){2,}")
 
+# What opens the sentence in which the platform sets a fact of the run after one of the report
+# (``section_agreement._qualified``): with its colon, words of the platform's alone.
+FACT_AFTER = " The record says: "
 
 # Where a mark of emphasis may open or close emphasis: the first of its run, following no
 # character of ``_NO_EMPHASIS_AFTER``.
@@ -117,7 +122,7 @@ def ends_sentence(text: str, at: int) -> bool:
     if text[at : at + 1] not in (".", "!", "?"):
         return False
     after = close_end(text, at)
-    if after < len(text) and not text[after].isspace():
+    if after < len(text) and not text[after].isspace() or text.startswith(FACT_AFTER, after):
         return False
     if text[at] != ".":
         return True

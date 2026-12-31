@@ -535,8 +535,8 @@ def test_a_rewrite_stating_the_denial_again_is_refused_then_the_fact_is_added() 
     assert ABSENCE_KEPT_CODE in str(reporter.asked[1][-1].content)
     ta = report.technical_analysis
     assert ta is not None and ta.string_resolution is not None
-    # As before the model's words were asked for: the fact's clause, recorded.
-    assert ta.string_resolution.body.startswith(MUTEX[:-1] + "; the code passes")
+    # The sentence as written and the fact after it, recorded.
+    assert ta.string_resolution.body.startswith(f"{MUTEX} The record says: the code passes")
     assert done.summary["qualified"] == 1
     assert QUALIFIED_CODE in [r["code"] for r in done.tally.unresolved]
 

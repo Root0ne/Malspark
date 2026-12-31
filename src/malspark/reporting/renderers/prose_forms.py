@@ -18,9 +18,9 @@ holds, never off a number or a value written into this module:
   ``\\Registry\\Machine\\``. Each such spelling of a value the run recorded is
   printed as the value (:func:`pack_spellings`), in prose, cells and code
   spans; a fenced block (a rule's body, a diagram) is left as written.
-* **The platform's unread-callee clause.** The agreement round appends to a
+* **The platform's unread-callee clause.** The agreement round sets after a
   section 5 sentence the clause "the routine at …, called by the read routines
-  at …, has no listed code" with every caller's offset; nineteen offsets ran
+  at …, has no listed code …" with every caller's offset; nineteen offsets ran
   inside one sentence. A clause naming more than :data:`CALLERS_IN_PROSE`
   callers names that many in the analyst report, with the count and the
   bundle as the place of the rest; the single-file report and the bundle
@@ -400,7 +400,8 @@ _UNREAD_CLAUSE = re.compile(
     r"(?P<lead>\b[Tt]he routine at (?P<routine>(?:offset )?0x[0-9a-fA-F]+)), called by the read "
     r"routines at (?P<word>offsets )?(?P<callers>0x[0-9a-fA-F]+(?:, 0x[0-9a-fA-F]+){"
     + str(CALLERS_IN_PROSE)
-    + r",})(?P<tail>, has no listed code \(decompiled or disassembled\))"
+    + r",})(?P<tail>, has no listed code \(decompiled or disassembled\)"
+    r"(?: in the answers read as code)?)"
 )
 # A line that is not a paragraph's: a table row, a list item, a quote, a
 # heading, an indented code line. The table separator is named, as the

@@ -105,6 +105,68 @@ class TestNothingIsGuessed:
         assert _pids(rows, "submission.zip", "a" * 64) == []
 
 
+class TestACopyTheSampleInstalledIsNotTheSandboxS:
+    """The sample, run under another name, installs itself under its submitted one and runs that.
+
+    No row says so: the reading does not know the first name, and a sandbox may record no
+    write. What is listed is that a program the system does not ship started the copy.
+    """
+
+    COPY = "C:\\ProgramData\\Qwz\\invoice.exe"
+    SHELL = "C:\\Windows\\System32\\cmd.exe"
+
+    def _marked(self, rows: list[dict[str, Any]], shipped: Any = None) -> list[Any]:
+        marked = started_by_the_sandbox(rows, "invoice.exe", DIGEST, lambda: [], shipped)
+        return [row["pid"] for row in marked]
+
+    def _ships(self, path: str) -> bool:
+        return path.lower().startswith("c:\\windows\\")
+
+    def test_a_copy_a_listed_program_started_is_not_marked(self) -> None:
+        rows = [
+            _row(10, 4, "C:\\Users\\u\\AppData\\Local\\Temp\\a8f3k2.exe"),
+            _row(11, 10, self.COPY),
+        ]
+        assert self._marked(rows) == []
+        assert self._marked(rows, self._ships) == []
+
+    def test_nor_one_it_started_through_a_program_the_system_ships(self) -> None:
+        rows = [
+            _row(10, 4, "C:\\Users\\u\\AppData\\Local\\Temp\\a8f3k2.exe"),
+            _row(11, 10, self.SHELL, "cmd.exe /c run.cmd"),
+            _row(12, 11, self.COPY),
+        ]
+        assert self._marked(rows, self._ships) == []
+
+    def test_the_file_under_the_system_s_own_programs_or_under_none_listed_is_marked(self) -> None:
+        above = [_row(3, 1, "C:\\Windows\\explorer.exe"), _row(4, 3, self.SHELL)]
+        assert self._marked([*above, _row(10, 4, self.COPY)], self._ships) == [10]
+        assert self._marked([_row(10, 4, self.COPY)], self._ships) == [10]
+        assert self._marked([_row(10, 4, self.COPY)]) == [10]
+
+    def test_the_kernel_s_own_rows_above_it_are_the_system_s(self) -> None:
+        # A process with no image file is listed by its name alone, which no path catalogue holds.
+        above = [_row(3, 4, "C:\\Windows\\explorer.exe"), _row(10, 3, self.COPY)]
+        for name in ("System", "Registry"):
+            assert self._marked([_row(4, 0, name), *above], self._ships) == [10], name
+        # The name alone: a file of that name in a folder is a program like any other, and so
+        # is a program of another bare name.
+        for name in ("C:\\Users\\u\\System", "a8f3k2.exe", ""):
+            assert self._marked([_row(4, 0, name), *above], self._ships) == [], name
+
+    def test_the_sandbox_s_start_keeps_its_mark_beside_a_copy_elsewhere_in_the_tree(self) -> None:
+        rows = [
+            _row(10, 4, STAGED),
+            _row(20, 5, "C:\\Users\\u\\helper.exe"),
+            _row(21, 20, self.COPY),
+        ]
+        assert self._marked(rows, self._ships) == [10]
+
+    def test_parents_that_name_each_other_start_nothing(self) -> None:
+        rows = [_row(3, 4, self.SHELL), _row(4, 3, self.SHELL), _row(10, 4, self.COPY)]
+        assert self._marked(rows, self._ships) == []
+
+
 class TestTheWordsReadTheMarkAlone:
     def test_only_a_true_mark_gives_the_words(self) -> None:
         assert staged_words({STAGED_KEY: True}) == STAGED_WORDS

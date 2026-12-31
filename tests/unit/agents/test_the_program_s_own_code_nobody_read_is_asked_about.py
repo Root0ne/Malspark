@@ -192,7 +192,7 @@ class TestTheList:
 
         assert _addresses(found) == [BIG, WIDE, SMALL, PLAIN]
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
-        assert message.startswith("No listing of this run holds 3 of the 5 functions")
+        assert message.startswith("No answer read as code holds 3 of the 5 functions")
         assert "program's own code; 1 more is not listed whole. Ranked" in message
         assert "0x402000 (20 artefact(s); 256 bytes; not listed whole, see [ev_0004])" in message
 
@@ -211,7 +211,7 @@ class TestTheList:
         message = unread_callees_violation(_found(*read)).message  # type: ignore[union-attr]
 
         assert message.startswith(
-            "No listing of this run holds 1 function(s) around the routines you read. Ranked"
+            "No answer read as code holds 1 function(s) around the routines you read. Ranked"
         )
 
     def test_the_order_is_said_where_the_program_s_own_stand_first(self) -> None:
@@ -589,7 +589,7 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             "0: iload_0\n1: iload_1\n2: iadd\n3: ireturn",
             "IL_0000: ldarg.0\nIL_0001: ldarg.1\nIL_0005: ret",
             "error_handler:\n  push ebx\n  ret",
-            "push rbp\n" * 400,
+            pytest.param("push rbp\n" * 400, id="a long run of one line"),
         ],
     )
     def test_any_other_answer_is_not_listed_whole_whatever_it_says(self, output: str) -> None:
@@ -904,13 +904,21 @@ class TestAnAnswerThatHoldsLessThanTheFunction:
             return own_code_line(own_code_of_ledger([*rows, entry])), row.text
 
         line, text = said(_answered("decompile_function", self.PSEUDO[:40]))
-        assert line.endswith("4 listed by an agent; not listed whole: 0x402000")
+        assert line.endswith(
+            "4 listed by an agent in the answers read as code; not listed whole: 0x402000"
+        )
         assert text.startswith(
-            "Code read: 4 routines have listed code, 1 more is not listed whole; 1 of the 5"
+            "Code read: in the answers read as code, 4 routines have listed code, 1 more is not "
+            "listed whole; 1 of the 5"
         )
         line, text = said(_answered("disassemble", _asm(BIG, *["invalid"] * 64)))
-        assert line.endswith("4 listed by an agent; not listed: 0x402000")
-        assert text.startswith("Code read: 4 routines have listed code; 1 of the 5 functions")
+        assert line.endswith(
+            "4 listed by an agent in the answers read as code; not listed: 0x402000"
+        )
+        assert text.startswith(
+            "Code read: in the answers read as code, 4 routines have listed code; 1 of the 5 "
+            "functions"
+        )
 
 
 def _lines(form: str) -> Any:
@@ -970,7 +978,7 @@ class TestAListingInAFormOfItsOwn:
         found = _found(entry)
         assert found.own_read == 1 and SMALL not in _addresses(found)
         line = own_code_line(own_code_of_ledger([_index(), entry]))
-        assert "1 listed by an agent; not listed: " in line
+        assert "1 listed by an agent in the answers read as code; not listed: " in line
 
     @pytest.mark.parametrize("form", UNADDRESSED)
     def test_one_it_does_not_know_is_in_part_and_never_not_listed(self, form: str) -> None:
@@ -1031,7 +1039,7 @@ class TestTheQuestion:
 
         assert question is not None and question.advisory
         assert question.message == (
-            "No listing of this run holds 4 of the 5 functions the file's function table "
+            "No answer read as code holds 4 of the 5 functions the file's function table "
             "places in the program's own code. Ranked by artefacts and texts, by power of two, "
             "then size: 0x402000 (20 artefact(s); 256 bytes); 0x403000 (3 artefact(s); 2304 "
             "bytes); 0x404000 (2 artefact(s); 64 bytes); 0x405000 (128 bytes). Decide whether "
@@ -1222,14 +1230,16 @@ class TestTheQuestionAndTheRunStateReadTheSameListings:
         first.check()
 
         assert "holds 2 of the 5 functions" in first.asked[0]
-        assert self._line(first).endswith("3 listed by an agent; not listed: 0x404000, 0x405000")
+        assert self._line(first).endswith(
+            "3 listed by an agent in the answers read as code; not listed: 0x404000, 0x405000"
+        )
         assert "ledger: 2 entries (ev_0002–ev_0003)" in current_run_state(first)
 
     def test_an_agent_with_no_entry_of_its_own_reads_it_too(self) -> None:
         first, _second = self._team()
         first._evidence_entries, first._function_map_rows = [], []
 
-        assert "2 listed by an agent" in self._line(first)
+        assert "2 listed by an agent in the answers read as code" in self._line(first)
         assert "ledger: 1 entries" in current_run_state(first)
 
     def test_a_listing_filed_between_the_two_changes_neither_until_the_next_call(self) -> None:
@@ -1237,7 +1247,7 @@ class TestTheQuestionAndTheRunStateReadTheSameListings:
         first.check()
         second._live_map_entries = [_decompile("ev_0006", SMALL)]
 
-        assert "3 listed by an agent" in self._line(first)
+        assert "3 listed by an agent in the answers read as code" in self._line(first)
 
         first._live_map_entries = [_decompile("ev_0007", PLAIN)]
         assert not [x for x in current_run_state(first).splitlines() if x.startswith("program's")]
@@ -1260,8 +1270,8 @@ class TestWhatTheRunSays:
         lines = render_run_state({"evidence_ledger": rows}).splitlines()
 
         assert [line for line in lines if line.startswith("program's own")] == [
-            "program's own functions: 5 stated by [ev_0002], 2 listed by an agent; "
-            "not listed: 0x402000, 0x404000, 0x405000"
+            "program's own functions: 5 stated by [ev_0002], 2 listed by an agent in the answers "
+            "read as code; not listed: 0x402000, 0x404000, 0x405000"
         ]
 
     def test_it_says_nothing_when_all_are_read_or_none_is_stated(self) -> None:
@@ -1287,16 +1297,19 @@ class TestWhatTheRunSays:
 
         line, text = said(*self._ledger(MAIN, WIDE), _shown("ev_0009", BIG, BIG + 48))
         assert line == (
-            "program's own functions: 5 stated by [ev_0002], 2 listed by an agent; "
-            "not listed whole: 0x402000; not listed: 0x404000, 0x405000"
+            "program's own functions: 5 stated by [ev_0002], 2 listed by an agent in the answers "
+            "read as code; not listed whole: 0x402000; not listed: 0x404000, 0x405000"
         )
         assert text == (
-            "Code read: 2 routines have listed code, 1 more is not listed whole; 2 of the 5 "
+            "Code read: in the answers read as code, 2 routines have listed code, 1 more is not "
+            "listed whole; 2 of the 5 "
             "functions of the program's own code have none, first by what they hold: "
             "0x404000, 0x405000; 1 more is not listed whole."
         )
         line, text = said(*self._ledger(MAIN, WIDE, SMALL, PLAIN), _shown("ev_0009", BIG, BIG + 48))
-        assert line.endswith("4 listed by an agent; not listed whole: 0x402000")
+        assert line.endswith(
+            "4 listed by an agent in the answers read as code; not listed whole: 0x402000"
+        )
         assert text.endswith(
             "1 of the 5 functions of the program's own code is not listed whole, first by "
             "what they hold: 0x402000."
@@ -1320,7 +1333,8 @@ class TestWhatTheRunSays:
             return found
 
         assert row(MAIN, WIDE).text == (
-            "Code read: 2 routines have listed code; 3 of the 5 functions of the program's own "
+            "Code read: in the answers read as code, 2 routines have listed code; 3 of the 5 "
+            "functions of the program's own "
             "code have none, first by what they hold: 0x402000, 0x404000."
         )
         assert row(MAIN, WIDE).printed
@@ -1358,7 +1372,7 @@ class TestTheHeadsOfCodeNobodyReaches:
         message = unread_callees_violation(found).message  # type: ignore[union-attr]
         assert message.startswith(
             "No call from the routines you read is known, but the function index states functions "
-            "no listing of this run holds: 0x410000 (no known call to it; calls 2; leads to 3 "
+            "no answer read as code holds: 0x410000 (no known call to it; calls 2; leads to 3 "
             "function(s), 3 of them unread and led to by nothing else; its address is taken in "
             "0x403000). Those with no known call to them are 1 of the 1 function(s)"
         )
