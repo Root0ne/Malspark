@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -3490,7 +3491,11 @@ class _Analyst:
         export the value.
         """
         from malspark.reporting.renderers.stix_renderer import publishes
-        from malspark.reporting.stated_host_values import ends_not_marked, identifier_values
+        from malspark.reporting.stated_host_values import (
+            created_in_code_alone,
+            ends_not_marked,
+            identifier_values,
+        )
 
         report, ctx = self.report, self.ctx
         rows: list[tuple[str, str, str]] = []
@@ -3517,6 +3522,7 @@ class _Analyst:
                     ctx.context(ioc),
                     origin,
                     ends_not_marked(ioc.published),
+                    created_in_code_alone(ioc.published),
                     f"recovered by {ctx.recovered(ioc)}" if ioc.recovered_by else "",
                     _observed_cell(ioc.observed_in, ctx),
                 )
@@ -3620,11 +3626,25 @@ class _Analyst:
                 "the exported values live: the STIX 2.1 "
                 f"bundle ({_code_span(f'/reports/{rid}/stix')}), the indicator list "
                 f"({_code_span(f'/reports/{rid}/iocs')}) and the MISP attributes of the JSON "
-                f"report ({_code_span(f'/reports/{rid}/full')}).",
+                f"report ({_code_span(f'/reports/{rid}/full')}).{self._not_in_stix()}",
                 "",
             ]
         )
         return lines
+
+    def _not_in_stix(self) -> str:
+        """The exported values the STIX bundle carries no object for, by type; ``""`` for none."""
+        from malspark.reporting.renderers.stix_renderer import INDICATOR_ROLE, publishes
+
+        kinds = Counter(
+            _one_line(self.ctx.value(ioc.type))
+            for ioc in self.ctx.iocs
+            if ioc.source != "identity" and publishes(ioc.published) and ioc.role != INDICATOR_ROLE
+        )
+        if not kinds:
+            return ""
+        named = ", ".join(f"{kind} ({count})" for kind, count in sorted(kinds.items()))
+        return f" The STIX bundle leaves out {sum(kinds.values())} of them: {named}."
 
     def _why_not_exported(self, value: str, answer: str, state: str = "") -> str:
         """The publish rule's answer beside a value it does not export, and the ``state`` of

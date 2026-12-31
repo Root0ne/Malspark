@@ -1568,6 +1568,10 @@ class DetectionRule(BaseModel):
     # the body is left out. Absent on a rule stored before the field existed.
     printed: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     standing: str | None = Field(default=None, exclude_if=lambda value: value is None)
+    # Whether the draft passed the check a body is printed by
+    # (``detection_signatures.analyst_print_gate``): the default download serves
+    # it, wherever its body is printed. Absent as the two above are.
+    passed_check: bool | None = Field(default=None, exclude_if=lambda value: value is None)
     # Each value narrowing took out of a built Sigma draft, with why
     # (``detection_signatures.selection_specific``). Left out of the stored row
     # when empty.
@@ -1901,8 +1905,19 @@ class HostIdentifier(BaseModel):
     # written as a piece of a command (``<key> /v <name>``) and the record of
     # that write settles it (``stated_host_values.command_piece``), or the
     # value itself where a cited entry lists that very text beside its commands.
-    # Every surface writes it in place of ``value``; left out of the dump else.
+    # A registry value held by its name alone is written under the one key the entries
+    # it cites give that name. Every surface writes it in place of ``value``; left out of
+    # the dump else.
     recorded_as: SkipJsonSchema[str | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    # Code's too: the entry of the program's own code that holds the whole command
+    # creating the value (``reporting.own_commands``), and whether no record of a run
+    # names it. ``None``, and left out of the dump, anywhere else.
+    created_in: SkipJsonSchema[list[str] | None] = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+    in_no_run: SkipJsonSchema[bool | None] = Field(
         default=None, exclude_if=lambda value: value is None
     )
 

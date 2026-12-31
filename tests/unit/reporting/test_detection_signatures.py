@@ -249,7 +249,7 @@ class TestRansomwareSigma:
             "selection_payload": {"Details|contains": ["\\lockbit.exe"]},
             "condition": "1 of selection_*",
         }
-        assert rule.printed is True
+        assert rule.passed_check is True
         # No row names the key alone, so none was there to leave out.
         assert rule.values_left_out == []
 

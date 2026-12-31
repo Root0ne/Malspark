@@ -613,6 +613,12 @@ class RunRecords:
             words.update(_WORDS_RE.findall(rows[-1]))
         return "\n".join(rows), frozenset(words)
 
+    def states(self, path: str) -> bool:
+        """Whether one record holds ``path`` whole, or its place and its name apart."""
+        whole = _searched(path)
+        place, _, name = whole.rpartition("\\")
+        return self.holds(whole, place, name)
+
     def holds(self, whole: str, place: str, name: str, *, open_ended: bool = False) -> bool:
         """:func:`_holds` of the records. A name that stands in a text whole has each of its
         words there whole, so the text is searched for the few that have; the rest cost one
@@ -863,6 +869,10 @@ class RunEvents:
         if seen:
             return Standing()
         return self._held(refs, source, recorded or self._named(kind, element, open_ended))
+
+    def names(self, kind: str, value: str) -> bool:
+        """Whether any record of a run, or another tool's, holds ``value`` whole."""
+        return self._named(kind, value, open_ended=False)
 
     def _task_is_kept(self, name: str) -> bool:
         """Whether a record states the task's own file or its key in the task store, which no

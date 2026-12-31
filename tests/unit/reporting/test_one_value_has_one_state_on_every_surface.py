@@ -23,7 +23,6 @@ from malspark.reporting.models import (
 from malspark.reporting.renderers.stix_renderer import pattern_values, publishes, report_types_for
 from malspark.reporting.stated_host_values import (
     GENERIC_NOTE,
-    NO_STIX_OBJECT,
     NO_STIX_OBJECT_LISTED,
     with_held_in,
 )
@@ -101,7 +100,8 @@ def test_a_listed_name_does_not_say_a_rule_draft_carries_it() -> None:
 
     assert GENERIC_NOTE in said["Updater"]
     assert NO_STIX_OBJECT_LISTED in said["Updater"] and "Sigma" not in said["Updater"]
-    assert NO_STIX_OBJECT in said["Relay_update"]
+    assert "no STIX object for a folder not written from a drive or a share" in said["Relay_update"]
+    assert "carried by /iocs, MISP and Sigma" in said["Relay_update"]
     report.consolidated_iocs = ioc_table(report)
     assert "Updater" in json.dumps(build_misp_attributes(report, owner="t"), default=str)
 

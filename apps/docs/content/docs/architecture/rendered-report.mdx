@@ -1050,21 +1050,40 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   a service row that meets all of these is still refused, since the statement
   does not tell a service the sample installed from one that already existed
   (a service is not published on the analysis's statement alone).
+  **A creation the program's own code states counts as shown.** Where the function
+  index lists, for a function of the program's own, the whole command that creates a
+  task (`schtasks /create` with its name and what it runs), a service (`sc create`
+  with its name and its program) or a registry value or key (`reg add`), as a list of
+  texts handed to a call or as one text (`reporting.own_commands`; the text's first
+  line is such a command, or it is a batch text that opens with `@`), a row typed "not
+  shown" is asked as one the sample creates, a service among them. The entry is
+  recorded (`HostIdentifier.created_in`), and the answer and the analyst report's role
+  cell say that the code holds the command and, where no record of a run names the
+  value (`in_no_run`), that no run showed it. A name the code fills in, one that was
+  not read and one a text ends with are no name.
+  **A registry value named without its key** is written under it where the
+  entries the row cites show one key for that name: a recorded command, a registry
+  record or a signature's indicator of a write, its key and name in one record of such
+  an entry, or a command of the own code. With two keys or none, or one whose hive no
+  record states, it stays as stated. The hive of a signed-in user of the guest is
+  written `HKEY_CURRENT_USER`, never by the account's number.
   The table adds a row for each one it publishes after every tool row, or
   turns a refused tool row of the same kind and value into it; section 9
   prints every identifier's answer. A generic name carries a false-positive
   note (`listed_only`): MISP lists it with `to_ids` off, and no YARA string,
   Sigma selection, Suricata content or STIX indicator is made of it. A
   registry value is a STIX `windows-registry-key` with its value's name, a
-  rooted folder a `directory`; a kind STIX has no object for says so, and
-  `/iocs`, MISP and Sigma carry it.
+  rooted folder a `directory`; a kind STIX has no object for says so, as does a
+  registry value without its key and a folder without a drive or a share, and
+  `/iocs`, MISP and Sigma carry it (a service `/iocs` and MISP alone). Section 8.1
+  counts by type the exported values the STIX bundle leaves out.
   A row under a free-text kind or without a use is refused with its reason.
   Bounds: 256 rows, 16 cited entries a row, 1024 characters a value. **A Sigma
   draft selects only whole values a log records**, one draft per log source:
   registry keys and images the table publishes or a sandbox watched, and the
   stated values in `file_event`, `create_stream_hash`, Security 4698 and
   `pipe_created` (`detection_signatures._stated_drafts`, at most 64 values a
-  selection; a service is never published, so none is selected on), each value written with Sigma's wildcards escaped
+  selection; a service is selected on in none), each value written with Sigma's wildcards escaped
   (`sigma_literal`). A sandbox signature selects nothing. A numbered
   control set (`SYSTEM\ControlSet001`) is the same key as
   `CurrentControlSet` (`dedupe.selected_control_set`): the two are one row, which
@@ -1418,11 +1437,13 @@ description: "The rendered Malspark report: its numbered layout and labelled voi
   "Not run against the sample it was drafted from: …". A rule that does not
   match is kept. Sigma and Suricata drafts, which no engine runs on a file,
   carry no check, and a stored rule without the check renders without it. Every
-  drafted rule's record also carries `printed` (whether it passed the analyst
-  report's check, so that a report whose shape prints rule bodies prints this one) and `standing` (the sentence it prints beside the rule's
-  name: the Precision line, or why the body is left out), both set where the
-  record is built from `detection_signatures.rule_standing`, their single
-  source, which the analyst report prints from and the console reads; a stored rule without them carries neither.
+  drafted rule's record also carries `printed` (whether the analyst report prints its
+  body: not where the report's shape leaves the bodies to the bundle), `standing`
+  (the sentence it prints beside the rule's name: the Precision line, or why the rule
+  did not pass) and `passed_check` (whether it passed the report's check, which the
+  default download and the console read), set where the record is built from
+  `detection_signatures.rule_standing` and `analyst_print_gate`; a stored rule without
+  them carries none.
 * **A matched rule is named only where the report rests on it.** The detection
   section says once that a match is a pattern found, not that the program does
   what the rule is called, and gives one line an engine (any tool that declares

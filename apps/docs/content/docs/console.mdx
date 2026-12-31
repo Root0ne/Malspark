@@ -314,8 +314,8 @@ nowhere, or why the rule was not checked
 (`apps/web/src/components/analysis/sampleMatch.ts`). A Sigma or Suricata draft,
 and a stored rule without the check, carries no such badge. Every drafted
 rule's row and side panel also show the analyst report's §8.2 sentence for it,
-read from the record's `printed` and `standing`: the Precision line in muted
-text, or why its body is not printed there; a stored rule without those fields shows the badge alone.
+read from the record's `standing`: the Precision line in muted text for a rule that
+passed the report's check (`passed_check`), or why it did not; a stored rule without those fields shows the badge alone.
 
 A Behaviour tab signature's number is the sandbox's own, and its scale depends on
 which sandbox produced it: a CAPEv2 signature declares 1 to 3 (low, medium,

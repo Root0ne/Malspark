@@ -14,7 +14,9 @@ one of these holds:
   host object; a free-text kind (a report stored before the vocabulary) is read
   and printed as written and never exported.
 * **Created or written.** The model says the evidence shows the sample creating
-  or writing it (``creates/writes``); a value it only reads or checks is every
+  or writing it (``creates/writes``), or says it is not shown and the program's
+  own code holds the whole command that creates it (``own_commands``, recorded as
+  ``HostIdentifier.created_in``); a value it only reads or checks is every
   host's (a known folder's name, a key Windows keeps).
 * **Whole in an entry it cites.** Code found the value whole in at least one of
   the ledger entries the row cites, when the composer applied the section
@@ -44,10 +46,10 @@ one of these holds:
   file named by its digest or by the name it was submitted under).
 * **A verdict that publishes.** Not Benign, and stated with a confidence, as a
   call binding's value is asked.
-* **Not a service.** A service row every check above lets through is still
-  refused: the statement does not tell a service the sample installed from
-  one that already existed, so a service is not published on the analysis's
-  statement alone.
+* **Not a service on the statement alone.** A service row every check above lets
+  through is still refused: the statement does not tell a service the sample
+  installed from one that already existed. The command that creates it, whole in
+  the program's own code, does.
 
 A name ordinary software also gives its own tasks and files (the
 catalogue's ``generic_names``) is exported with a note that it may match
@@ -68,12 +70,13 @@ import json
 import re
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from typing import Any, NamedTuple
 
 from malspark.agents._indicator_denylists import IOC_FILE_EXTENSIONS
 from malspark.core.paths import resolve_data
 from malspark.reporting.dedupe import (
+    full_hive,
     hive_names,
     indicator_fingerprint,
     registry_command_write,
@@ -81,6 +84,7 @@ from malspark.reporting.dedupe import (
     registry_record,
     selected_control_set,
 )
+from malspark.reporting.own_commands import OwnCommands, own_commands, task_name
 from malspark.reporting.own_texts import OwnRows, own_rows
 
 DEFAULT_KINDS = "data/host_identifier_kinds_v1.json"
@@ -90,6 +94,8 @@ DEFAULT_CATALOGUE = "data/host_benign_locations_v1.json"
 ANALYSIS_SOURCE = "analysis"
 # The one use that is exported.
 CREATES_OR_WRITES = "creates/writes"
+# The use the program's own code may show all the same (``own_commands``).
+NOT_SHOWN = "not shown"
 
 # How many rows of a report's identifier table are read, how many cited
 # entries of one row, and the longest value checked. A Windows path may be
@@ -117,8 +123,19 @@ def listed_only(answer: Any) -> bool:
 
 # What an exported value of a kind STIX has no object for says.
 NO_STIX_OBJECT = "no STIX object for this kind; carried by /iocs, MISP and Sigma"
-# The same of a row that is listed only, which no Sigma selection names.
+# The same of a row no Sigma selection names: one that is listed only, and a service.
 NO_STIX_OBJECT_LISTED = "no STIX object for this kind; carried by /iocs and MISP"
+# What stands for "this kind" where STIX has an object for the kind and the value lacks a
+# part the object is written with.
+_NO_STIX_OBJECT_WITHOUT = {
+    "registry_value": "a value named without its key",
+    "folder": "a folder not written from a drive or a share",
+}
+# What an answer says of a value the program's own code creates and no run is read as naming.
+CREATED_IN_CODE = "the program's own code holds the whole command that creates it"
+NO_RUN_SHOWED_IT = "no run showed it"
+# The identifier of one machine's or one directory's user account, the guest's in a run.
+_ACCOUNT_RE = re.compile(r"S-1-(?:5-21|12-1)-\d", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -972,6 +989,10 @@ class StatedHostValue:
     unlisted: bool = False
     unread: int = 0
     read_in_part: bool = False
+    # The entry of the program's own code that holds the whole command creating it, and
+    # whether no record of a run names it.
+    created_in: tuple[str, ...] = ()
+    in_no_run: bool = False
 
     @property
     def holders(self) -> tuple[str, ...]:
@@ -1028,6 +1049,8 @@ def read_stated(item: Any, report: Any = None, *, beyond_rows: bool = False) -> 
         unlisted=kind is not None and unlisted_of_the_tree(report, kind.sandbox_kinds, value),
         unread=unread,
         read_in_part=bool(unread) and indicators_read_in_part(report),
+        created_in=tuple(str(ref) for ref in getattr(item, "created_in", None) or ()),
+        in_no_run=bool(getattr(item, "in_no_run", None)),
     )
 
 
@@ -1140,7 +1163,7 @@ def stated_refusal(stated: StatedHostValue, verdict: Any) -> str:
         if kind.word == "template":
             return "the analysis typed it a template, which no log records whole"
         return "the analysis typed it a string, which names no host object"
-    if stated.use != CREATES_OR_WRITES:
+    if stated.use != CREATES_OR_WRITES and not (stated.use == NOT_SHOWN and stated.created_in):
         if stated.use == "reads/checks":
             return "the analysis says the sample only reads or checks it, which every host may do"
         return "the analysis does not show the sample creating or writing it"
@@ -1172,8 +1195,8 @@ def stated_refusal(stated: StatedHostValue, verdict: Any) -> str:
     )
     if benign:
         return benign
-    if kind.table_kind == "service":
-        # True of every service row, whatever its entries hold: the words speak
+    if kind.table_kind == "service" and not stated.created_in:
+        # True of every such row, whatever its entries hold: the words speak
         # of the rule and the statement, never of the record.
         return (
             "a service is not published on the analysis's statement alone, since the statement "
@@ -1186,9 +1209,10 @@ def stated_reason(stated: StatedHostValue) -> str:
     """Why an exported value stands: the analysis's statement and the entries holding it.
 
     A value STIX has no object for (a bare folder name, a task, a stream, a
-    pipe) says so; a mutex, a file, a rooted folder and a registry key or
-    value are STIX indicators. A service is never exported
-    (:func:`stated_refusal`).
+    pipe) says so, and so does one that lacks a part its object is written with;
+    a mutex, a file, a rooted folder and a registry key or value under its key are
+    STIX indicators. One the program's own code creates, which no run showed or the
+    statement does not say, names the code.
     """
     from malspark.reporting.renderers.stix_renderer import indicator_pattern
 
@@ -1197,9 +1221,16 @@ def stated_reason(stated: StatedHostValue) -> str:
     generic = kind is not None and is_generic(kind, stated.value)
     entries = ", ".join(stated.holders)
     found = f"found whole in {entries}" if stated.held_in else FOUND_INSIDE.format(entries=entries)
-    said = f"stated by the analysis ({word}, {stated.use}), {found}"
+    shown = stated.use == CREATES_OR_WRITES
+    said = f"stated by the analysis ({word}{f', {stated.use}' if shown else ''}), {found}"
+    if stated.created_in and (stated.in_no_run or not shown):
+        said += f"; {CREATED_IN_CODE} ({', '.join(stated.created_in)})"
+        said += f", and {NO_RUN_SHOWED_IT}" if stated.in_no_run else ""
     if kind is not None and indicator_pattern(kind.table_kind, stated.value) is None:
-        said += f"; {NO_STIX_OBJECT_LISTED if generic else NO_STIX_OBJECT}"
+        listed = generic or kind.table_kind == "service"
+        words = NO_STIX_OBJECT_LISTED if listed else NO_STIX_OBJECT
+        without = _NO_STIX_OBJECT_WITHOUT.get(kind.table_kind, "")
+        said += f"; {words.replace('this kind', without) if without else words}"
     if generic:
         said += f"; {GENERIC_NOTE}"
     if stated.unread:
@@ -1225,6 +1256,16 @@ def ends_not_marked(answer: Any) -> str:
 
     said = str(answer or "")
     return f"found {ENDS_NOT_MARKED}" if publishes(said) and ENDS_NOT_MARKED in said else ""
+
+
+def created_in_code_alone(answer: Any) -> str:
+    """What a published answer says of a value only the program's own code creates, without the
+    entry; ``""`` for any other answer."""
+    from malspark.reporting.renderers.stix_renderer import publishes
+
+    said = str(answer or "")
+    alone = CREATED_IN_CODE in said and NO_RUN_SHOWED_IT in said
+    return f"{CREATED_IN_CODE}, and {NO_RUN_SHOWED_IT}" if publishes(said) and alone else ""
 
 
 def identifier_answers(report: Any) -> list[tuple[StatedHostValue, str]]:
@@ -2571,16 +2612,13 @@ def _channel_records(report: Any) -> list[tuple[str, str, str]]:
     """Each key or value the sandbox recorded being created or changed, as one record, its
     key under the hive the record states."""
     mods = getattr(getattr(report, "dynamic", None), "registry_mods", None) or ()
-    return [
-        registry_record(
-            mod.key
-            if mod.hive == "UNKNOWN" or hive_names(mod.key)[0]
-            else f"{mod.hive}\\{mod.key}",
-            mod.value_name,
-        )
-        for mod in mods
-        if mod.operation in ("create", "modify")
-    ]
+    return [_channel_record(mod) for mod in mods if mod.operation in ("create", "modify")]
+
+
+def _channel_record(mod: Any) -> tuple[str, str, str]:
+    """One record of the registry channel, its key under the hive the record states."""
+    stated = mod.hive == "UNKNOWN" or hive_names(mod.key)[0]
+    return registry_record(mod.key if stated else f"{mod.hive}\\{mod.key}", mod.value_name)
 
 
 def _report_lines(report: Any) -> list[RecordedLine]:
@@ -2732,13 +2770,18 @@ def with_held_in(rows: list[Any], entries: Any, report: Any = None) -> list[Any]
     (:func:`command_piece`): the value the command lines its holders record, or
     ``report`` does, settle it is; else the row's own text, where one of its holders
     lists it whole beside its commands (:func:`_strings_beside_commands`): a name may
-    look like an option. Any other piece is held nowhere.
+    look like an option. Any other piece is held nowhere. A registry value held by its
+    name alone is brought to its key the same way, where the entries the
+    row cites show one key for that name (:class:`_Creations`).
 
     A registry value stated as its key and name that no cited entry writes whole
     is held by the cited entries that record the write of it as a command. A value
     of any other kind is held as the scan says, whatever a command does with it.
-    Last, a value a cited function of the program's own refers to as one whole text
+    Then a value a cited function of the program's own refers to as one whole text
     is held by the function index that lists it (:class:`_OwnFunctionRows`).
+
+    And ``created_in``, for a value held: the entry of the program's own code that holds
+    the whole command creating it, with ``in_no_run`` where no record of a run names it.
     """
     from malspark.reporting.renderers.stix_renderer import one_reading
 
@@ -2784,6 +2827,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
 
     failed = _failed_in(entries)
     own = _OwnFunctionRows(entries)
+    creations = _Creations(entries, report)
     for index, item in enumerate(rows):
         scan = (
             scan_cited(entries, item) if entries is not None and index < MAX_STATED_ROWS else None
@@ -2792,7 +2836,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
         # What the same scan found where nothing holds it whole: the refusal's words.
         item.unheld_as = (scan.unheld_as or None) if scan is not None else None
         item.recorded_as = None
-        item.held_inside = None
+        item.held_inside = item.created_in = item.in_no_run = None
         if scan is None:
             continue
         kind = typed_kind(getattr(item, "kind", ""))
@@ -2817,6 +2861,7 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
                 item.held_in = own.holding(item, kind, stated)
                 if item.held_in:
                     item.unheld_as = item.held_inside = None
+            creations.write(item, kind, ())
             continue
         piece = command_piece(
             kind, stated, report, (write for ref in scan.held for write in _writes_in(ref))
@@ -2827,6 +2872,133 @@ def _write_held_in(rows: list[Any], entries: Any, report: Any) -> None:
             item.recorded_as = stated
         elif piece is not None:
             item.held_in, item.unheld_as = [], NOT_WHOLE
+        creations.write(item, kind, (write for ref in scan.held for write in _writes_in(ref)))
+
+
+class _Creations:
+    """What the program's own code creates by a whole command (``own_commands``), and the key
+    the entries a row cites give a registry value's name. Read once for all the rows."""
+
+    def __init__(self, entries: Any, report: Any) -> None:
+        self._entries: Mapping[str, Any] = getattr(entries, "entries", None) or {}
+        self._report = report
+
+    @cached_property
+    def _own(self) -> OwnCommands:
+        return own_commands(self._entries.values())
+
+    @cached_property
+    def _written(self) -> list[_Write]:
+        """The registry writes the own code's commands state."""
+        return [_write(*held) for held in self._own.writes]
+
+    @cached_property
+    def _events(self) -> Any:
+        from malspark.reporting.recorded_events import RunEvents
+
+        return RunEvents(self._report)
+
+    def write(self, item: Any, kind: HostKind | None, cited: Iterable[_Write]) -> None:
+        """Record on a row what this knows of its value; ``cited`` are the writes its holders
+        record."""
+        from malspark.reporting.detection_signatures import hiveless_key
+
+        if kind is None or not (item.held_in or item.held_inside):
+            return
+        stated = str(item.value or "").strip()
+        if item.recorded_as is None and kind.table_kind == "registry_value":
+            if "\\" not in stated and "/" not in stated:
+                item.recorded_as = self._under_its_key(item, kind, stated, list(cited))
+        value = item.recorded_as or stated
+        if not self._creates(kind, value):
+            return
+        item.created_in = [self._own.entry]
+        # A run may write a key's hive in another spelling than the code does.
+        looked_for = hiveless_key(value, value_suffix=False) if kind.shape == "key" else value
+        if self._report is not None and not self._events.names(kind.table_kind, looked_for):
+            item.in_no_run = True
+
+    def _under_its_key(
+        self, item: Any, kind: HostKind, stated: str, cited: list[_Write]
+    ) -> str | None:
+        """The registry value called ``stated`` under the one key the entries a row cites show
+        it written to, ``None`` where they show none or several, or one of no known hive.
+
+        A write the report records counts where a cited entry records it as a command, or holds
+        its key and its name in one record: the name alone may be another key's value.
+        """
+        from malspark.reporting.detection_signatures import hiveless_key
+        from malspark.reporting.recorded_events import RunRecords
+
+        refs = [ref.lower() for ref in _cited(getattr(item, "evidence_refs", None) or [])]
+        records = RunRecords(self._entries[ref] for ref in refs if ref in self._entries)
+        commanded = {write.of_path for write in cited}
+
+        def _shown(write: _Write) -> bool:
+            at = hiveless_key(write.path, value_suffix=False)
+            return write.of_path in commanded or records.states(at)
+
+        # The report's first: an entry's text is read in one case. One that names no account
+        # before one that does.
+        known = [write for write in _writes_of_the_name(self._report, stated) if _shown(write)]
+        known += [*(self._written if self._own.entry.lower() in refs else ()), *cited]
+        known.sort(key=lambda write: _ACCOUNT_RE.search(write.path) is not None)
+        found = _settled(kind, ("", stated), known)
+        if _ACCOUNT_RE.search(found):
+            found = full_hive(found)
+        if not hive_names(found)[0] or _ACCOUNT_RE.search(found):
+            return None
+        key, name = found[: -len(stated)], found[-len(stated) :]
+        return key + (stated if name == name.lower() else name)
+
+    def _creates(self, kind: HostKind, value: str) -> bool:
+        if kind.table_kind == "scheduled_task":
+            return task_name(value) in self._own.tasks
+        if kind.table_kind == "service":
+            return task_name(value) in self._own.services
+        if kind.shape != "key":
+            return False
+        at = indicator_fingerprint("registry", value)
+        named = kind.table_kind == "registry_value"
+        return any(write.of_path == at and bool(write.name) is named for write in self._written)
+
+
+def _writes_of_the_name(report: Any, name: str) -> list[_Write]:
+    """The writes ``report`` records of registry values called ``name``, by a process no record
+    places outside the sample's tree: its commands', its registry channel's, and those a
+    signature's indicator states."""
+    from malspark.reporting.renderers.stix_renderer import is_another_process_s
+
+    called = name.lower()
+    dynamic = getattr(report, "dynamic", None)
+    own = [
+        _write(*_channel_record(mod))
+        for mod in getattr(dynamic, "registry_mods", None) or ()
+        if mod.operation in ("create", "modify")
+        and str(mod.value_name or "").lower() == called
+        and not is_another_process_s(report, mod)
+    ]
+    for record in getattr(dynamic, "indicator_records", None) or ():
+        key, _, last = record.value.rpartition("\\")
+        if (
+            last.lower() == called
+            # What the sandbox's words say was done tells a write; the form does where they say
+            # nothing.
+            and (
+                {"set", "created"} & set(record.registry_acts)
+                if record.registry_acts
+                else record.kind == "registry_value"
+            )
+            and not is_another_process_s(report, record)
+        ):
+            own.append(_write(key, last, record.value))
+    held = _report_writes(report)
+    commands = [
+        write
+        for write in held.by_name.get(called, ())
+        if write.of_path in held.names and write.of_path not in held.outside
+    ]
+    return [*commands, *own]
 
 
 class _OwnFunctionRows:
