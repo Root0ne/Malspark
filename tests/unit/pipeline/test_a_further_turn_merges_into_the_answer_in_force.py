@@ -248,11 +248,12 @@ class TestAnAnswerThatOnlyWithdraws:
     @pytest.mark.parametrize(
         "answer",
         [
-            "WITHDRAW CLAIM 2: superseded. The host is nine.example.",
+            "WITHDRAW CLAIM 2: Corrected claim: the host is nine.example.",
             "WITHDRAW CLAIM 2: wrong host. **Corrected finding:** the host is nine.example.",
+            "WITHDRAW CLAIM 2: wrong host. **Corrected finding:** `nine.example` is the host.",
             "WITHDRAW CLAIM 2: wrong host, it is nine.example.\nEVIDENCE: [ev_0002] nine.example",
             "WITHDRAW CLAIM 2: wrong host, it is nine.example.\n\nCONFIDENCE: 0.8",
-            "- WITHDRAW CLAIM 2 \u2014 corrected: the host is nine.example.\n",
+            "- WITHDRAW CLAIM 2 \u2014 revised finding \u2014 the host is nine.example.\n",
         ],
     )
     def test_a_corrected_finding_on_the_withdraw_line_is_asked_about_and_kept(
@@ -277,6 +278,13 @@ class TestAnAnswerThatOnlyWithdraws:
             "superseded by claim 1.",
             "superseded: see claim 1",
             "replaced. Claim 1 states it.",
+            "superseded; duplicate of claim 1.",
+            "superseded: covered by claim 1.",
+            "superseded. Now stated in claim 1.",
+            "replaced: no entry shows the key.",
+            "corrected. The call failed.",
+            "corrected finding: see claim 1.",
+            "wrong host. Corrected finding: none.",
             "the corrected listing shows no such host.",
             "wrong host.\nCONFIDENCE: unchanged",
         ],

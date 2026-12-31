@@ -16,10 +16,12 @@ from malspark.analysis.evidence_roots import (
     BLOB_UNMATCHED,
     CITED_FOR_AN_ABSENCE,
     EXPORT_TABLE,
+    FAILED,
     FILE_UNTOLD,
     IMPORT_TABLE,
     NAMES_NO_ROW,
     NO_CITATION,
+    NO_ENTRY,
     OFFSET_UNPLACED,
     SHARED_COMMAND,
     WHOLE_FILE,
@@ -428,7 +430,9 @@ class TestAnEntryCitedForAnAbsence:
     BLOB = "0x5010 in .data"
 
     @staticmethod
-    def _read(*claims: ClaimEvidence, findings: Any = ()) -> tuple[Any, dict[str, Any], str]:
+    def _read(
+        *claims: ClaimEvidence, findings: Any = (), tid: str = "T1059.003"
+    ) -> tuple[Any, dict[str, Any], str]:
         """The published row, the corroboration row and the judge's line of one technique."""
         isrs = {
             "static": AgentISR(
@@ -437,9 +441,9 @@ class TestAnEntryCitedForAnAbsence:
         }
         _, mappings = build_capability_matrix(stix_output=None, isr_reports=isrs, ledger=_ledger())
         questions, _ = judge_questions({"objects": []}, isrs, ledger=_ledger())
-        (line,) = [q.roots for q in questions if q.technique_id == "T1059.003"]
-        row = corroboration(isrs, _ledger())["T1059.003"]
-        return next((m for m in mappings if m.technique_id == "T1059.003"), None), row, line
+        (line,) = [q.roots for q in questions if q.technique_id == tid]
+        row = corroboration(isrs, _ledger())[tid]
+        return next((m for m in mappings if m.technique_id == tid), None), row, line
 
     def test_it_gives_no_root_on_any_surface(self) -> None:
         said = "It runs whoami through a shell and imports no VirtualAlloc."
@@ -477,6 +481,24 @@ class TestAnEntryCitedForAnAbsence:
             _claim("It exports `run`.", "[ev_0002]"),
         )
         assert row["evidence_roots"] == [EXPORT_TABLE] and "roots_not_read" not in row
+
+    def test_an_entry_whose_own_rows_name_the_technique_is_a_root_on_every_surface(self) -> None:
+        said = "The strings are hidden; no name of an interface stands in the rule's match."
+        mapping, row, line = self._read(
+            _claim(said, "[ev_0004]; NOT IN: [ev_0015]", "T1027"), tid="T1027"
+        )
+        roots = ["0x5010 in .data", "0x1300 in .text"]
+        assert mapping.evidence_roots == row["evidence_roots"] == roots
+        assert mapping.roots_not_read == [] and "roots_not_read" not in row
+        assert line == "1 layer, 2 evidence roots"
+
+    def test_a_failed_call_and_an_unknown_id_keep_their_own_reason(self) -> None:
+        said = "It runs whoami through a shell and imports no VirtualAlloc."
+        mapping, row, _line = self._read(
+            _claim(said, '[ev_0003] "cmd.exe /c whoami"; NOT IN: [ev_0007], [ev_0999]')
+        )
+        why = [f"ev_0007: {FAILED}", f"ev_0999: {NO_ENTRY.format(entry='ev_0999')}"]
+        assert mapping.roots_not_read == row["roots_not_read"] == why
 
     def test_none_and_no_label_read_as_before(self) -> None:
         for end in ("", "; NOT IN: NONE"):

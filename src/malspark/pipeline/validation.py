@@ -22506,12 +22506,7 @@ def technique_roots(
     without a ledger.
     """
     from malspark.analysis.evidence_roots import RootCount, run_roots
-    from malspark.analysis.launch_ordered import launch_ordered
-    from malspark.pipeline.evidence_summary import (
-        asserted_techniques,
-        asserting_source,
-        invalid_technique_ids,
-    )
+    from malspark.pipeline.evidence_summary import asserting_entries
 
     entries = list(ledger or ())
     if not entries:
@@ -22542,17 +22537,7 @@ def technique_roots(
                 tid = str(raw or "").strip().upper()
                 if tid:
                     stated.setdefault(tid, []).append((said, cited, absent))
-    invalid = invalid_technique_ids(entries)
-    ordered = launch_ordered(entries)
-    asserting: dict[str, list[str]] = {}
-    for entry in entries:
-        if asserting_source(entry) is None:
-            continue
-        if getattr(entry, "repeated_of", None):
-            continue
-        for tid in asserted_techniques(entry, ordered):
-            if tid not in invalid:
-                asserting.setdefault(tid, []).append(str(getattr(entry, "id", "") or ""))
+    asserting = asserting_entries(entries)
     out: dict[str, RootCount] = {}
     for tid in dict.fromkeys([*stated, *asserting]):
         count = out[tid] = RootCount()

@@ -61,6 +61,7 @@ from malspark.extractors.act_rows import (
     ReadCode,
     refusal_finding,
 )
+from malspark.pipeline.evidence_summary import asserting_entries
 from malspark.reporting.export_gate import TECHNIQUE_WITHOUT_A_SOURCE, names_nothing
 from malspark.reporting.models import CapabilityCell, MalwareReport, TTPMapping
 from malspark.schemas.evidence import ENTRY_ID_RE, entry_ids_in
@@ -249,6 +250,7 @@ def build_capability_matrix(
     if not techniques:
         return [], []
     roots_of = run_roots(ledger) if ledger else None
+    asserting = asserting_entries(ledger)
     rows = _corroboration_rows(isr_reports, ledger)
     # The run's entries in ledger order, the order a technique's evidence is
     # listed in, less the entries that only looked the catalogue up, which are
@@ -313,7 +315,7 @@ def build_capability_matrix(
         retry_only = list(dict.fromkeys(retry_only))
         counted = RootCount()
         if roots_of is not None:
-            counted.read(roots_of, info.get("cited") or [])
+            counted.read(roots_of, info.get("cited") or [], asserting.get(tid.upper(), ()))
         row = corroboration_row(rows.get(tid.upper())) if rows else {}
         # A technique the judge mapped rests on the entries it mapped it to.
         held = list(row.get("sources") or []) or list(info.get("mapped_entries") or [])
@@ -1940,6 +1942,7 @@ def judge_questions(
         # credits and the roots of every statement naming the id, each read
         # from its text and its evidence line, as the matrix reads them.
         roots_of = roots_of if roots_of is not None else run_roots(ledger)
+        asserting = asserting_entries(ledger)
         statements = technique_statements(isr_reports)
         by_id: dict[str, str] = {}
         for raw in statements:
@@ -1948,7 +1951,7 @@ def judge_questions(
             key = question.technique_id
             said, cited = statements.get(key) or statements.get(by_id.get(key, ""), ([], []))
             counted = RootCount()
-            counted.read(roots_of, cited)
+            counted.read(roots_of, cited, asserting.get(key.upper(), ()))
             layers = len(independent_statements(said)[0])
             question.roots = layers_and_roots(layers, counted.roots, counted.not_read)
             if processes is not None:
