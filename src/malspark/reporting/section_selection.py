@@ -208,15 +208,18 @@ _VALUE_RE = re.compile(_VALUE_SPAN)
 # character, a text or a name in capitals that is no place of the program's; that is a case of a
 # switch; or that uses what a call answers it hands a text, as a comparison of texts is written.
 _CONSTANT = (
-    r"(?:-?(?:0[xX]0*[1-9a-fA-F][0-9a-fA-F]*|(?=[0-9.]*[1-9])[0-9][0-9.]*(?:[eE]-?[0-9]+)?)"
-    r"[uUlLfF]{0,3}\b|[LuU]?(?:'(?!\\0')[^'\n]{1,10}'|\"[^\"\n]{0,200}\")"
-    r"|(?!NULL\b|FALSE\b|[A-Z]+_[0-9a-fA-F]{6,}\b)[A-Z][A-Z0-9_]{2,}\b)"
+    r"(?:-?(?:0[xX]0*[1-9a-fA-F][0-9a-fA-F]*+|(?=[0-9.]*[1-9])[0-9][0-9.]*+(?:[eE]-?[0-9]++)?+)"
+    r"[uUlLfF]{0,3}+\b|[LuU]?(?:'(?!\\0')[^'\n]{1,10}'|\"[^\"\n]{0,200}\")"
+    r"|(?!NULL\b|FALSE\b|(?:PTR_)?[A-Z]+_[0-9a-fA-F]{6,}\b)[A-Z][A-Z0-9_]{2,}\b)"
 )
+_CAST = r"(?:\([\w ]{1,40}\*{0,3}\) ?)?"
 _COMPARES_RE = re.compile(
-    rf"(?:[=!]=|(?<![<>-])[<>]=?(?![<>=])) ?{_CONSTANT}(?![\w.]*>)"
+    rf"(?:[=!]=|(?<![<>-])[<>]=?(?![<>=])) ?{_CAST}{_CONSTANT}(?![\w.]*>)"
     rf"|(?:\(|&&|\|\||\breturn) ?{_CONSTANT} ?(?:[=!]=|[<>]=?(?![<>=]))"
-    r"|\bcase [^\s:][^:\n]{0,60}:|(?:[=(!]|&&|\|\||\breturn) ?[\w.]++\([^;\"]{0,200}\""
+    rf"|\bcase [^\s:][^:\n]{{0,60}}:|(?:[=(!]|&&|\|\||\breturn) ?{_CAST}[\w.]++\([^;\"]{{0,200}}\""
 )
+# And one that hands a call a text at all: what a program prints or opens.
+_HANDS_A_TEXT_RE = re.compile(r"\w\([^;\"]{0,200}\"")
 _CALLED_RE = re.compile(r"(?<![\w.])([\w.]++)\(")
 # What a long line is parted by: its values, its brackets and the marks its parts end with.
 _LINE_PARTS_RE = re.compile(
@@ -1224,15 +1227,17 @@ class _Row:
     # Whether it is a running text, and what the list it stands in is a list of.
     whole: bool = False
     head: str = ""
-    # Whether it is code that compares or calls what the claims speak of (:data:`DECIDES`).
+    # Whether it is code that decides, which the heading counts, and whether it counts as much
+    # (:data:`DECIDES`): so does a row that hands a call a text, in a function a claim names.
     decides: bool = False
+    counts: bool = False
 
     @property
     def more(self) -> float:
         """What it counts beside its values: the first row of a unit, where a run begins, and
-        code that decides."""
+        code that decides or hands a call a text."""
         begins = RUN_BEGINS if not self.whole and _RUN_BEGINS_RE.search(self.text) else 0.0
-        more = begins + DECIDES * self.decides
+        more = begins + DECIDES * self.counts
         return more if self.place else FIRST_ROW + more
 
     @property
@@ -1337,9 +1342,10 @@ class _Pool:
             self.count[kind, unit] += 1
             told = self._told(row)
             decides = code and self._decides(row, named > 0)
+            counts = decides or (code and named > 0 and _HANDS_A_TEXT_RE.search(row) is not None)
             self.deciding[kind, unit] += decides
             unit_row = _Row(
-                kind, unit, place, row, begins, inside, piece.whole, piece.head, decides
+                kind, unit, place, row, begins, inside, piece.whole, piece.head, decides, counts
             )
             if not place and not piece.whole:
                 self.first[kind, unit] = unit_row

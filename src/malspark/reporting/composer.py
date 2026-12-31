@@ -1291,9 +1291,8 @@ SELECTED_NOTE = (
     f"{LEFT_OUT} marks a place where text is left out. A heading that ends in (12 of 80 rows) "
     "shows that many rows of its answer, a row being a line or a piece of a long one. Claims "
     "shown by their opening or by their label alone say so. What is left out stands in this run's "
-    "record and is only not shown here, or the tool itself cut it, which a row of its answer says: "
-    "that alone is no ground to write that something was not shown, not read, not found or not "
-    "established."
+    "record and is only not shown here, or was cut from an answer before it came here: that alone "
+    "is no ground to write that something was not shown, not read, not found or not established."
 )
 SELECTED_READS_NOTE = (
     f" Open it, or leave the point out: {READ_EVIDENCE_TOOL} opens an entry by its id, and a "
@@ -1330,8 +1329,7 @@ LIST_SELECTED_NO_READS_NOTE = (
 )
 CLAIMS_BY_OPENING_HEADING = (
     f"CLAIMS OF THIS SECTION BY THEIR OPENING ({LEFT_OUT} at its end: the rest is left out, and it "
-    "can limit or take back what the opening says; open the claim before you state it, or leave it "
-    "out):"
+    "can limit or take back what the opening says; never state the claim from its opening alone):"
 )
 COMPARED_IN_WHOLE_LEAD = (
     "Read by the platform from the whole of the code, rows of which stand above:"

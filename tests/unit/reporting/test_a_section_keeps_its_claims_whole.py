@@ -12,6 +12,7 @@ from dataclasses import replace
 import pytest
 
 from malspark.pipeline.validation import EntryTexts
+from malspark.reporting import section_selection
 from malspark.reporting.composer import (
     CLAIMS_BY_OPENING_HEADING,
     SELECTED_NO_READS_NOTE,
@@ -22,6 +23,7 @@ from malspark.reporting.composer import (
 )
 from malspark.reporting.section_selection import (
     _COMPARES_RE,
+    _HANDS_A_TEXT_RE,
     CLAIMS_SHARE,
     DECIDING_LEFT,
     LEFT_OUT,
@@ -218,6 +220,21 @@ class TestTheCodeOfAFunction:
         assert left == of - shown
 
 
+@pytest.mark.parametrize("words", [f"The function {PLACE} runs.", "Another one runs."])
+def test_a_row_that_prints_a_text_counts_and_is_not_in_the_number(
+    words: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(section_selection, "DECIDES", 50.0)
+    call = '  report_problem("The archive is damaged");'
+    body = _code().replace("  field_140 = table_140.name_140 + base_140;", call)
+    answer = Answer(f'- "decompile" ["{PLACE}"] (source: ev_0009)', body)
+    given = select(Material(claims=[_claim(1, words)], answers=[answer]), 2_000).answers[0]
+
+    assert given is not None
+    assert (call.strip() in given[0]) is (PLACE in words)
+    assert re.fullmatch(r"\(\d+ of \d+ rows\)", given[1])
+
+
 @pytest.mark.parametrize(
     "row",
     [
@@ -234,6 +251,9 @@ class TestTheCodeOfAFunction:
         "case 5:",
         'iVar1 = strcmp(p,"-s");',
         'if (strcmp(p,"-s") == 0) {',
+        "if (x == (int)0x1f4) {",
+        "if (*p == (char *)0x20) {",
+        'iVar1 = (int)strcmp(p,"-s");',
     ],
 )
 def test_a_row_that_decides(row: str) -> None:
@@ -250,6 +270,8 @@ def test_a_row_that_decides(row: str) -> None:
         "if (x == NULL) {",
         "if (x == '\\0') {",
         "if (x == DAT_00401000) {",
+        "if (x == PTR_DAT_00401000) {",
+        "if (x == (int)y) {",
         'puts("hello");',
         'log_message(1, "started");',
         "vector<abc> v;",
@@ -272,14 +294,16 @@ def test_what_a_place_left_out_does_not_mean_is_said_once(reads: bool) -> None:
     assert note == SELECTED_NOTE + (SELECTED_READS_NOTE if reads else SELECTED_NO_READS_NOTE)
     assert note.count("no ground to write") == note.count("leave the point out") == 1
     assert ("read_evidence" in note) is reads
-    # A tool can have cut its answer itself: what it cut nobody read.
-    assert "stands in this run's record" in note and "or the tool itself cut it" in note
+    # A tool, or the bound of an answer, can have cut it: what was cut nobody read.
+    assert "stands in this run's record" in note
+    assert "or was cut from an answer before it came here" in note
     assert "was read in this run" not in note
 
 
 def test_the_heading_of_the_openings_says_what_the_rest_of_a_claim_can_do() -> None:
     assert "can limit or take back what the opening says" in CLAIMS_BY_OPENING_HEADING
-    assert "open the claim before you state it, or leave it out" in CLAIMS_BY_OPENING_HEADING
+    # True where nothing can be opened too: how to open one the note says.
+    assert "never state the claim from its opening alone" in CLAIMS_BY_OPENING_HEADING
 
 
 @pytest.mark.parametrize(
@@ -310,3 +334,17 @@ def test_the_cost_is_linear_in_a_hostile_text(piece: str) -> None:
         return Material(claims=claims, answers=[Answer(f'- "code" ["{PLACE}"]', body)])
 
     assert_scales(_of, 20_000, lambda material: select(material, 3_000), factor=4)
+
+
+@pytest.mark.parametrize("piece", ["1.", "0.", "0.0", "1e", "a ", "x*", "_a.b"])
+def test_what_compares_is_read_in_a_time_that_grows_with_the_row(piece: str) -> None:
+    def _of(size: int) -> list[str]:
+        long = piece * (size // len(piece))
+        return [f'"< {long}1>"', f"x == ({long}1>", f"x == ({long})1>", f"f({long}1>"] * 5
+
+    def _read(rows: list[str]) -> None:
+        for row in rows:
+            _COMPARES_RE.search(row)
+            _HANDS_A_TEXT_RE.search(row)
+
+    assert_scales(_of, 40_000, _read, factor=4)
