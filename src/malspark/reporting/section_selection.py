@@ -187,8 +187,8 @@ _HOLDER_RE = re.compile(
     rf'"(?:[^"\\]|\\.)*+"(?P<more> \([^()]*+\))? is in '
     rf"(?P<where>{_NAMED_ENTRY}(?:, {_NAMED_ENTRY})*+)"
 )
-_LETTER_RE = re.compile(r"[a-z0-9]")
-_LOWER = {ord(c): c.lower() for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZ"}
+# A letter or digit of any script, or one a quoted value writes as an escape.
+_LETTER_RE = re.compile(r"\\+u([0-9a-f]{4})|[^\W_]")
 # Where a sentence ends for what it denies: a denial never reaches into the next one.
 _ENDS_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
 # What one value has in common with another spelling of it: a URL's host, a host or an address
@@ -440,7 +440,10 @@ class OwnText:
 
     def stands_in(self, answer: str) -> bool:
         """Whether ``answer`` holds the text whole, however either is escaped."""
-        return _letters(self.text)[0] in _letters(answer)[0]
+        letters = _letters(self.text)[0]
+        if not letters:
+            return _same(self.text) in " ".join(answer.split())
+        return letters in _letters(answer)[0]
 
 
 @dataclass
@@ -508,10 +511,23 @@ def _told(text: str) -> set[str]:
 
 
 def _letters(text: str) -> tuple[str, list[int]]:
-    """The letters and digits of ``text`` in lower case, and the place of each in it."""
-    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), text.translate(_LOWER))
-    places = [m.start() for m in _LETTER_RE.finditer(plain)]
-    return "".join(plain[at] for at in places), places
+    """The letters and digits of ``text``, of any script, in lower case, and the place of each."""
+    low = text.lower()
+    if len(low) != len(text):  # a letter whose lower case is two
+        low = "".join(c.lower()[0] for c in text)
+    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), low)
+    letters, places = [], []
+    for found in _LETTER_RE.finditer(plain):
+        letter = chr(int(found[1], 16)).lower()[0] if found[1] else found[0]
+        if letter.isalnum():
+            letters.append(letter)
+            places.append(found.start())
+    return "".join(letters), places
+
+
+def _same(text: str) -> str:
+    """What two spellings of one text share: its letters, or the text itself where it has none."""
+    return _letters(text)[0] or " ".join(text.split())
 
 
 class _Quoted:
@@ -1317,7 +1333,7 @@ class _Pool:
         """Take note of the running texts of ``text``, which is shown whole."""
         if len(text) >= TEXT_CHARS:
             self.stand.update(
-                hash(_letters(piece.text)[0]) for piece in rows_of(text, self.quoted) if piece.whole
+                hash(_same(piece.text)) for piece in rows_of(text, self.quoted) if piece.whole
             )
 
     def _told(self, text: str) -> frozenset[str]:
@@ -1358,7 +1374,7 @@ class _Pool:
                         _text_chars(row),
                         len(row),
                         _text_begins(row),
-                        hash(_letters(row)[0]),
+                        hash(_same(row)),
                         self.spoken(told),
                         unit_row if len(row) <= self.most else None,
                         row,
@@ -1366,7 +1382,7 @@ class _Pool:
                 )
             if len(row) > self.most:
                 continue
-            worth = math.fsum(self.weight(value) for value in told) + unit_row.more
+            worth = sum(self.weight(value) for value in told) + unit_row.more
             self.seen += 1
             heapq.heappush(self.held, (worth / (len(row) + 40), -self.seen, unit_row, told))
             self.chars += len(row)
