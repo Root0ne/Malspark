@@ -283,7 +283,12 @@ is assembled from what the run gathered rather than recomputed beside it:
   with no address, a Sigma match with no one process joined) gives none
   either, with its reason. The capability row and the published technique carry the distinct
   roots (`evidence_roots`) and one `<entry>: no: <reason>` per cited entry
-  that gave none (`roots_not_read`); the corroboration record carries the same
+  that gave none (`roots_not_read`). An entry a statement says it cites for an
+  absence (`NOT IN:`, `not_in_ids`) gives that statement no root; where no other statement
+  cites it for what is there, its line is "`<entry>: no: cited for an absence`" and the row's
+  words count it apart ("one evidence root (0x1a40 in .text), and 1 source cited for an
+  absence", or "no evidence root (1 source cited for an absence)"). The
+  corroboration record carries the same
   two lists, adding the rows of each asserting tool's entry that name the
   technique; the judge's technique question states "2 layers, one evidence
   root (0x1a40 in .text)" under each technique's mentions, the same layer

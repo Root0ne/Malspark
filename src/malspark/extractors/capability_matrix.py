@@ -313,8 +313,7 @@ def build_capability_matrix(
         retry_only = list(dict.fromkeys(retry_only))
         counted = RootCount()
         if roots_of is not None:
-            for text, ids in info.get("cited") or []:
-                counted.add(*roots_of.of_statement(text, ids))
+            counted.read(roots_of, info.get("cited") or [])
         row = corroboration_row(rows.get(tid.upper())) if rows else {}
         # A technique the judge mapped rests on the entries it mapped it to.
         held = list(row.get("sources") or []) or list(info.get("mapped_entries") or [])
@@ -1157,9 +1156,7 @@ def _collect_techniques(
                 elif quote and quote not in row["evidence"]:
                     row["evidence"].append(str(quote))
                 if _stands_for_its_technique(claim):
-                    row.setdefault("said", []).append(
-                        (*_claim_statement("", claim)[1], absences_of(claim) or frozenset())
-                    )
+                    row.setdefault("said", []).append(_claim_statement("", claim)[1])
                 if not unbacked:
                     statement, cited = _claim_statement(str(layer), claim)
                     row.setdefault("statements", []).append(statement)
@@ -1288,7 +1285,7 @@ def _technique_evidence(
         *held,
         *(info.get("mapped_entries") or ()),
         str(info.get("kept_entry") or ""),
-        *(eid for _text, ids in info.get("cited") or () for eid in ids),
+        *(eid for _text, ids, _absent in info.get("cited") or () for eid in ids),
     ]
     ids = list(
         dict.fromkeys(
@@ -1395,8 +1392,13 @@ class _Statement(NamedTuple):
     printed: str
 
 
-def _claim_statement(layer: str, claim: Any) -> tuple[_Statement, tuple[str, list[str]]]:
-    """A claim's statement and what it cites ``(text read, entry ids)``.
+# What a statement cites: the text read for its evidence roots, the ids it cites, and those
+# of them its analyst says it cites for an absence (``analysis.stated_absence``).
+Cited = tuple[str, list[str], frozenset[str]]
+
+
+def _claim_statement(layer: str, claim: Any) -> tuple[_Statement, Cited]:
+    """A claim's statement and what it cites (:data:`Cited`).
 
     The text read for its evidence roots is the claim's statement and its
     evidence line together, and the ids are the ones either writes.
@@ -1407,28 +1409,29 @@ def _claim_statement(layer: str, claim: Any) -> tuple[_Statement, tuple[str, lis
     from malspark.analysis.sandbox_sections import item_ids_in
 
     statement = _Statement(layer, str(quote), with_beside_note(str(quote), claim))
-    return statement, (said, [*sorted(entry_ids_in(said)), *item_ids_in(ref)])
+    cited = [*sorted(entry_ids_in(said)), *item_ids_in(ref)]
+    return statement, (said, cited, absences_of(claim) or frozenset())
 
 
-def _finding_statement(layer: str, finding: Any) -> tuple[_Statement | None, tuple[str, list[str]]]:
+def _finding_statement(layer: str, finding: Any) -> tuple[_Statement | None, Cited]:
     """A finding's statement (its detail, ``None`` without one) and what it cites."""
     detail = str(getattr(finding, "detail", "") or "").strip()
     cited = [str(i) for i in getattr(finding, "evidence_ids", None) or [] if i]
     title = str(getattr(finding, "title", "") or "")
     statement = _Statement(layer, detail, detail) if detail else None
-    return statement, (f"{title} {detail}", cited)
+    return statement, (f"{title} {detail}", cited, absences_of(finding) or frozenset())
 
 
 def technique_statements(
     isr_reports: dict[str, Any] | None,
-) -> dict[str, tuple[list[tuple[str, str]], list[tuple[str, list[str]]]]]:
+) -> dict[str, tuple[list[tuple[str, str]], list[Cited]]]:
     """Per technique id, its statements and what they cite, as the matrix reads them.
 
     ``{tid: (statements, cited)}``: the same lists, in the same order, the
     matrix row of the id counts its independent layers (``independent_statements``)
     and its evidence roots over, so a surface stating either states the row's.
     """
-    out: dict[str, tuple[list[tuple[str, str]], list[tuple[str, list[str]]]]] = {}
+    out: dict[str, tuple[list[tuple[str, str]], list[Cited]]] = {}
     for agent_name, isr in (isr_reports or {}).items():
         layer = str(getattr(isr, "domain", None) or agent_name or "agent")
         for claim in getattr(isr, "claims", None) or []:
@@ -1945,8 +1948,7 @@ def judge_questions(
             key = question.technique_id
             said, cited = statements.get(key) or statements.get(by_id.get(key, ""), ([], []))
             counted = RootCount()
-            for text, ids in cited:
-                counted.add(*roots_of.of_statement(text, ids))
+            counted.read(roots_of, cited)
             layers = len(independent_statements(said)[0])
             question.roots = layers_and_roots(layers, counted.roots, counted.not_read)
             if processes is not None:
@@ -1959,7 +1961,7 @@ def _offer_read_code(
     questions: Sequence[TechniqueQuestion],
     isr_reports: dict[str, Any] | None,
     ledger: Sequence[Any],
-    statements: Mapping[str, tuple[Any, list[tuple[str, list[str]]]]],
+    statements: Mapping[str, tuple[Any, list[Cited]]],
     by_id: Mapping[str, str],
 ) -> None:
     """Give each question the code read on its routines that nothing cites for it.
@@ -1979,12 +1981,12 @@ def _offer_read_code(
         for question in questions:
             tid = question.technique_id
             _said, cited = statements.get(tid) or statements.get(by_id.get(tid, ""), ([], []))
-            ids = [i for _text, held in cited for i in held]
+            ids = [i for _text, held, _absent in cited for i in held]
             ids += [i for _agent, _text, held in question.mentions for i in held]
             if question.kind == "checked":
                 ids += [entry_id for _agent, entry_id, _place in question.checked]
             question.offered = read.offered(
-                [text for text, _held in cited],
+                [text for text, *_ in cited],
                 ids,
                 agents=claiming.get(tid),
                 rules_naming=tid,

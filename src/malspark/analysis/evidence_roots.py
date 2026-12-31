@@ -88,7 +88,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -148,6 +148,8 @@ WHOLE_OTHER_FILE = "the whole of file {file}"
 
 NO_ENTRY = "no: {entry} is not an entry of this run's ledger"
 NO_CITATION = "no: the statement cites no ledger entry"
+# Of a citation its analyst gives for what is not in it (``analysis.stated_absence``).
+CITED_FOR_AN_ABSENCE = "no: cited for an absence"
 FAILED = "no: the call failed, so it read nothing"
 REFERENCE = "no: {tool} is a reference lookup and reads nothing of the sample"
 # Each reason says what the reading did and what it gave, in its own voice:
@@ -1985,6 +1987,7 @@ class RootCount:
 
     ``not_read`` holds one ``<entry id>: no: <reason>`` per cited entry that
     gave no root, and the one sentence for a statement citing nothing.
+    :meth:`read` is the one reading of a technique's statements.
     """
 
     roots: list[str] = field(default_factory=list)
@@ -2001,6 +2004,43 @@ class RootCount:
             if reason not in self._said:
                 self._said.add(reason)
                 self.not_read.append(reason)
+
+    def read(
+        self,
+        roots: RunRoots,
+        statements: Iterable[tuple[str, Sequence[str], Collection[str]]],
+        shown: Collection[str] = (),
+    ) -> None:
+        """Count what ``(text, ids cited, those cited for an absence)`` per statement read.
+
+        An entry cited for an absence gives no root. It is noted as cited so unless
+        another of the statements cites it for what is there, or it is among
+        ``shown``, the entries whose own rows show the technique.
+        """
+        cited = [(roots._citations(text, ids), absent) for text, ids, absent in statements]
+        there = {str(i).strip().lower() for i in shown}
+        there.update(c for held, absent in cited for c, *_ in held if c not in absent)
+        noted = {f"{c}: {CITED_FOR_AN_ABSENCE}" for c in there}
+        for held, absent in cited:
+            found, reasons = _roots_of(held, absent)
+            self.add(found, [reason for reason in reasons if reason not in noted])
+
+
+def _roots_of(
+    cited: Sequence[tuple[str, list[str], list[str]]], absent: Collection[str]
+) -> tuple[list[str], list[str]]:
+    """``(roots, no: reasons)`` of one statement's citations (``RunRoots._citations``)."""
+    if not cited:
+        return [], [NO_CITATION]
+    roots: dict[str, None] = {}
+    reasons: list[str] = []
+    for citation, held, said in cited:
+        if citation in absent:
+            reasons.append(f"{citation}: {CITED_FOR_AN_ABSENCE}")
+            continue
+        roots.update(dict.fromkeys(held))
+        reasons += said
+    return list(roots), reasons
 
 
 class RunRoots:
@@ -2205,23 +2245,20 @@ class RunRoots:
             out.append((eid, found.ordered(named), reasons))
         return out
 
-    def of_statement(self, text: str, entry_ids: Iterable[str]) -> tuple[list[str], list[str]]:
+    def of_statement(
+        self, text: str, entry_ids: Iterable[str], absent: Collection[str] = ()
+    ) -> tuple[list[str], list[str]]:
         """``(roots, no: reasons)`` for one statement citing ``entry_ids``.
+
+        ``absent`` is the ids, lower-cased, that the statement says it cites for an
+        absence (``analysis.stated_absence``): each gives no root, and says so.
 
         A sandbox item id is a citation where ``entry_ids`` carries it (read
         from a citing field) or the statement cites it in brackets, in a run
         whose ledger holds the section index; the statement's own words are
         never read for one.
         """
-        cited = self._citations(text, entry_ids)
-        if not cited:
-            return [], [NO_CITATION]
-        roots: dict[str, None] = {}
-        reasons: list[str] = []
-        for _citation, held, said in cited:
-            roots.update(dict.fromkeys(held))
-            reasons += said
-        return list(roots), reasons
+        return _roots_of(self._citations(text, entry_ids), absent)
 
     def sources_of_statement(
         self, text: str, entry_ids: Iterable[str]
@@ -2615,20 +2652,25 @@ def roots_phrase(roots: Sequence[str], not_read: Sequence[str]) -> str:
 
     One root says so in those words and names it; several are counted, and
     listed only in the record (``evidence_roots``); the cited entries whose
-    root could not be read are counted beside them. Nothing is said for a row
-    with neither.
+    root could not be read are counted beside them, and apart from those the
+    ones cited for an absence. Nothing is said for a row with none of them.
     """
     if not roots and not not_read:
         return ""
-    unread = len(not_read)
-    unread_words = f"{unread} citation{'' if unread == 1 else 's'} whose root could not be read"
+    absent = sum(1 for reason in not_read if reason.endswith(CITED_FOR_AN_ABSENCE))
+    unread = len(not_read) - absent
+    beside = []
+    if unread:
+        beside.append(f"{unread} citation{'' if unread == 1 else 's'} whose root could not be read")
+    if absent:
+        beside.append(f"{absent} source{'' if absent == 1 else 's'} cited for an absence")
     if not roots:
-        return f"no evidence root read ({unread_words})"
+        return f"no evidence root{' read' if unread else ''} ({', '.join(beside)})"
     if len(roots) == 1:
         said = f"one evidence root ({roots[0]})"
     else:
         said = f"{len(roots)} evidence roots"
-    return f"{said}, and {unread_words}" if unread else said
+    return ", and ".join([", ".join([said, *beside[:-1]]), *beside[-1:]])
 
 
 def layers_and_roots(layers: int, roots: Sequence[str], not_read: Sequence[str]) -> str:
