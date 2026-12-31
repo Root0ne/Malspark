@@ -284,10 +284,14 @@ def is_judge_unconfirmed(note: str) -> bool:
 JUDGE_DROPPED_MARKER = "the judge dropped it"
 
 
-def judge_dropped_reason(reason: str) -> str:
-    """Why a technique the judge dropped when asked is not published, in its own words."""
+def judge_dropped_reason(reason: str, *, contradicted: bool = False) -> str:
+    """Why a technique the judge dropped when asked is not published, in its own words.
+
+    ``contradicted`` says that a later part of the same answer keeps it.
+    """
     said = str(reason or "").strip()
-    return f"{JUDGE_DROPPED_MARKER} ({said})" if said else JUDGE_DROPPED_MARKER
+    said = f"{JUDGE_DROPPED_MARKER} ({said})" if said else JUDGE_DROPPED_MARKER
+    return f"{said}; {JUDGE_CONTRADICTED_NOTE}" if contradicted else said
 
 
 # How the row of a technique opens that is published only on the judge's keep, where the
@@ -328,8 +332,8 @@ UNREAD_ANSWER_AND_NO_ROW_REASON = (
 )
 # What the row of such a technique says that is published, before the unconfirmed marker.
 JUDGE_ANSWER_UNREAD_NOTE = "the judge's answer could not be read for it"
-# What the row of a technique says that the judge kept or mapped and a later part of the
-# same answer, broken or quoted, drops or declines.
+# What the row of a technique says that the judge kept, mapped or dropped and a later part
+# of the same answer, broken or quoted, decides otherwise.
 JUDGE_CONTRADICTED_NOTE = "a later part of the judge's answer, not read for certain, says otherwise"
 
 
@@ -395,7 +399,7 @@ def is_judge_dropped(not_published: str) -> bool:
     one was (``reporting.judge_decision``, T-717)."""
     said = str(not_published or "").strip()
     return said == JUDGE_DROPPED_MARKER or said.startswith(
-        (f"{JUDGE_DROPPED_MARKER} (", f"{JUDGE_DROPPED_MARKER}, ")
+        (f"{JUDGE_DROPPED_MARKER} (", f"{JUDGE_DROPPED_MARKER}, ", f"{JUDGE_DROPPED_MARKER}; ")
     )
 
 

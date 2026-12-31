@@ -589,23 +589,38 @@ is assembled from what the run gathered rather than recomputed beside it:
   working prints its last sentence, a first sentence longer than the cell is
   cut at a word, and the cut mark stands where anything is left out; every
   network value in it is defanged. A technique an answer leaves out while it
-  decides others is not published and reads "not answered". An answer whose JSON
-  is broken is read object by object, a row that does not parse by its fields;
+  decides others is not published and reads "not answered". An answer may be one
+  JSON value or one object a line, a list's bullet or number before each or not.
+  One whose JSON is broken is read object by object, a row that does not parse
+  by its fields;
   a technique whose decision cannot be read out of an answer that is broken, or
   that the output limit cut, is recorded as `unread` and treated as one of a
   question with no answer, its row saying that the judge's answer could not be
   read for it. In such an answer the text a row copies may read as a row of its
   own, so a technique is dropped or declined only by a row that is whole, with
   all before it whole too, or by the words that open the first row that is not;
-  one decided in two ways is `unread`, except that what whole rows keep, nothing
-  behind them undoes; and a keep or a map read in part whose row does not stand
-  is `unread`, never refused. A later JSON value or row takes the place of what
-  the answer said before it only where it decides every technique that did;
-  otherwise it may be the rest of the answer or a text the answer quotes, so it
-  adds what it says as not certain, and the answer counts as not read whole. A
-  keep or a map that such a later part drops or declines stands (`contradicted`),
-  and its row says "a later part of the judge's answer, not read for certain,
-  says otherwise". With no answer at all — the question timed out or failed, the verdict itself timed out, or no
+  one decided in two ways is `unread`, except that what whole rows keep, no
+  broken part behind them undoes; and a keep or a map read in part whose row does
+  not stand is `unread`, never refused. A later JSON value or row takes the place
+  of what the answer said before it only where it decides every technique that
+  did; otherwise it may be the rest of the answer or a text the answer quotes, so
+  it adds what it says as not certain, and the answer counts as not read whole. A
+  value with words on both sides of it on its line, behind an answer that has
+  none, is quoted, and takes no place in the answer; with words on one side alone
+  it is the answer restated. Where nothing but quoted values can be read, they are
+  read as any other. What the reading of the rows leaves is then compared with
+  them: a quoted value, a row object behind words in its list item, a line that
+  decides in words. Where the rows are the items of a list, a technique that only
+  such a part decides is `unread`, never "not answered", and so is one that it
+  decides otherwise behind the row, since which of the two is the judge's last
+  word cannot be told. Beside other rows a technique that was left out is "not
+  answered", unless a row, or a line with its decision right behind the
+  technique, keeps it, which makes it `unread`; a value quoted alone and a note on
+  why one was left out decide nothing. There one decided otherwise is `unread`
+  where the quoted values decide every technique the answer does; else the
+  decision stands, a drop as a keep (`contradicted`), and its row says "a later
+  part of the judge's answer, not read for certain, says otherwise", and a line in
+  words changes nothing. With no answer at all — the question timed out or failed, the verdict itself timed out, or no
   line of the answer is in the form asked — a technique only another process did
   is withheld where the question was put, above, and a claimed one the bundle
   does not carry is withheld where no entry cited for it holds a row that can

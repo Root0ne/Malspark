@@ -386,7 +386,9 @@ def build_capability_matrix(
         elif out_of_scope.get(tid) and not refused_map:
             not_published = out_of_scope[tid]
         elif decided is not None and decided.decision == "drop":
-            not_published = judge_dropped_reason(decided.reason)
+            not_published = judge_dropped_reason(
+                decided.reason, contradicted=review is not None and tid in review.contradicted
+            )
             asked_after = " and ".join(fact for fact in (undescribed, foreign) if fact)
             if asked_after:
                 not_published = f"{not_published}, asked after {asked_after}"

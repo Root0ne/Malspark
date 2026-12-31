@@ -466,6 +466,8 @@ def test_a_matrix_row_the_judge_dropped_is_read_with_or_without_its_reason() -> 
     assert is_judge_dropped(judge_dropped_reason("No write is shown."))
     assert is_judge_dropped(judge_dropped_reason(""))
     assert is_judge_dropped(f"{judge_dropped_reason('')}, asked after a finding")
+    for reason in ("", "No write is shown."):
+        assert is_judge_dropped(judge_dropped_reason(reason, contradicted=True))
     assert not is_judge_dropped("an id the ATT&CK catalogue has no entry for")
 
 
