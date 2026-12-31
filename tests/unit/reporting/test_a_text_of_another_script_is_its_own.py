@@ -12,7 +12,16 @@ import re
 import pytest
 
 from malspark.agents.tool_fence import quoted_value
-from malspark.reporting.section_selection import Material, OwnText, _letters, _Quoted, _same, select
+from malspark.reporting.section_selection import (
+    Claim,
+    Material,
+    OwnText,
+    _letters,
+    _Quoted,
+    _same,
+    rows_of,
+    select,
+)
 from tests.linear_cost import assert_scales
 
 FIRST = "\n".join(["Ваши файлы закрыты и не будут открыты."] * 9)
@@ -61,19 +70,51 @@ def test_an_entry_holds_a_text_by_all_of_its_letters() -> None:
 
 
 def test_the_places_of_the_letters_are_those_of_the_text() -> None:
-    text = "İki DOSYA \\u0412 \\u001b, Übung\\n№ 7"
-    letters, places = _letters(text)
-    assert letters == "ikidosyaвübung7"
-    assert [text[at] for at in places] == list("İkiDOSYA\\Übung7")
+    text = "İki DOSYA \\u0412 \\u001b, Übung\\n№ 7 \\ud840\\udc00"
+    letters, begins, ends = _letters(text)
+    assert letters == "ikidosyaвübung7𠀀"
+    held = [text[a:b] for a, b in zip(begins, ends, strict=True)]
+    assert held == [*"İkiDOSYA", "\\u0412", *"Übung7", "\\ud840\\udc00"]
+
+
+@pytest.mark.parametrize(
+    ("one", "other"),
+    [
+        ("ΟΙ ΦΑΚΕΛΟΙ ΣΑΣ", json.dumps("ΟΙ ΦΑΚΕΛΟΙ ΣΑΣ")),
+        ("𠀀𠀁 text", json.dumps("𠀀𠀁 text")),
+        ("Ваши файлы", json.dumps("ВАШИ ФАЙЛЫ").upper().replace("U", "u")),
+    ],
+    ids=["greek", "a pair of halves", "upper case digits"],
+)
+def test_two_spellings_are_one_text(one: str, other: str) -> None:
+    assert _same(one) == _same(other)
+
+
+def test_two_paths_are_two_texts() -> None:
+    assert _same(r"C:\udead1") != _same(r"C:\udaaa1")
+
+
+def test_a_quotation_written_as_escapes_ends_no_row_inside_one() -> None:
+    quoted = "Ваши файлы закрыты навсегда ключ"
+    claims = [Claim("static claim 1", "", f'The note says "{quoted}".', "")]
+    around = [json.dumps(f"слово{n} ещё", ensure_ascii=True)[1:-1] for n in range(120)]
+    text = " ".join([*around[:60], json.dumps(quoted)[1:-1], *around[60:]])
+    rows = [piece.text for piece in rows_of(text, _Quoted(claims))]
+    assert len(rows) > 2 and "".join(rows).replace(" ", "") == text.replace(" ", "")
+    assert any(json.dumps(quoted)[1:-1] in row for row in rows)
+    assert not [row for row in rows if re.search(r"\\(?:u[0-9a-f]{0,3})?\Z", row)]
 
 
 def test_a_text_a_claim_quotes_is_found_in_its_own_script() -> None:
     quoted = _Quoted([])
-    letters = _letters("Напишите нам письмо")[0]
+    letters = _same("Напишите нам письмо")
     quoted.by_start[letters[:8]] = [letters]
     row = "x" * 40 + "Напишите нам письмо" + "y" * 40
     assert quoted.within(row) == [(letters, 40, 40 + len("Напишите нам письмо"))]
 
 
-def test_reading_the_letters_stays_linear() -> None:
-    assert_scales(lambda size: "Напишите \\u0412\\\\" * size, 4_000, _letters)
+@pytest.mark.parametrize(
+    "unit", ["Напишите \\u0412 ", "\\", "\\ud840"], ids=["text", "run", "halves"]
+)
+def test_reading_the_letters_stays_linear(unit: str) -> None:
+    assert_scales(lambda size: unit * (size // len(unit)), 40_000, _letters)

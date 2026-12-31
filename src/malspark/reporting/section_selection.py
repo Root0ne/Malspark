@@ -187,8 +187,11 @@ _HOLDER_RE = re.compile(
     rf'"(?:[^"\\]|\\.)*+"(?P<more> \([^()]*+\))? is in '
     rf"(?P<where>{_NAMED_ENTRY}(?:, {_NAMED_ENTRY})*+)"
 )
-# A letter or digit of any script, or one a quoted value writes as an escape.
-_LETTER_RE = re.compile(r"\\+u([0-9a-f]{4})|[^\W_]")
+# A letter or digit of any script, or one a quoted value writes as an escape, a pair of halves too.
+_LETTER_RE = re.compile(
+    r"(?<!\\)\\++u(?:(d[89ab][0-9a-f]{2})\\++u(d[c-f][0-9a-f]{2})|(?!d[89a-f])([0-9a-f]{4}))"
+    r"|[^\W_]"
+)
 # Where a sentence ends for what it denies: a denial never reaches into the next one.
 _ENDS_RE = re.compile(r"(?<=[.!?;])\s+|\n+")
 # What one value has in common with another spelling of it: a URL's host, a host or an address
@@ -510,19 +513,28 @@ def _told(text: str) -> set[str]:
     return values(text) | {m.group(0) for m in ENTRY_ID_RE.finditer(text)} | quoted
 
 
-def _letters(text: str) -> tuple[str, list[int]]:
-    """The letters and digits of ``text``, of any script, in lower case, and the place of each."""
+def _letters(text: str) -> tuple[str, list[int], list[int]]:
+    """The letters and digits of ``text``, of any script, in lower case, and where each begins
+    and ends: one written as an escape is longer than itself."""
     low = text.lower()
     if len(low) != len(text):  # a letter whose lower case is two
         low = "".join(c.lower()[0] for c in text)
-    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), low)
-    letters, places = [], []
+    # The Greek letter that is written in another way at the end of a word.
+    plain = _ESCAPES_RE.sub(lambda m: " " * len(m.group()), low.replace("ς", "σ"))
+    letters, begins, ends = [], [], []
     for found in _LETTER_RE.finditer(plain):
-        letter = chr(int(found[1], 16)).lower()[0] if found[1] else found[0]
+        letter, (high, half, one) = found[0], found.groups()
+        if one:
+            letter = chr(int(one, 16)).lower()[0].replace("ς", "σ")
+        elif high:
+            letter = chr(
+                0x10000 + ((int(high, 16) & 0x3FF) << 10) + (int(half, 16) & 0x3FF)
+            ).lower()
         if letter.isalnum():
             letters.append(letter)
-            places.append(found.start())
-    return "".join(letters), places
+            begins.append(found.start())
+            ends.append(found.end())
+    return "".join(letters), begins, ends
 
 
 def _same(text: str) -> str:
@@ -551,14 +563,14 @@ class _Quoted:
         """Each quoted text ``text`` holds, with where it begins and ends there."""
         if not self.by_start or len(text) < _GRAM:
             return []
-        letters, places = _letters(text)
+        letters, begins, ends = _letters(text)
         starts = {letters[at : at + _GRAM] for at in range(len(letters) - _GRAM + 1)}
         found = []
         for start in starts & self.by_start.keys():
             for quoted in self.by_start[start]:
                 at = letters.find(quoted)
                 if at >= 0:
-                    found.append((quoted, places[at], places[at + len(quoted) - 1] + 1))
+                    found.append((quoted, begins[at], ends[at + len(quoted) - 1]))
         return found
 
 
