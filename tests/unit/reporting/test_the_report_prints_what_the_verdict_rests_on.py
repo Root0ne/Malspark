@@ -177,7 +177,7 @@ class TestTheBundleAndTheSingleFile:
         for text in (_section_1(products.report_markdown), listed, single):
             assert text.count(" The entry holds, each by itself: `") == 1
             assert text.count(" The platform's summary of the entry holds, each by itself: `") == 1
-            assert len(re.findall(r"`[^`]*keep\.txt[^`]*`, `[^`]*deleted[^`]*`", text)) == 2
+            assert text.count('`"keep.txt"`, `"deleted"`') == 2
             assert text.count(" The entry reads: `") == 1
         assert report.model_dump(mode="json")["verdict_grounds"]["standing"][1]["shows_each"]
 
@@ -189,6 +189,14 @@ class TestTheBundleAndTheSingleFile:
         assert "vault_note" in part and "Left out: ev_0001 does not show" in part
         assert "2 more the judge listed were not read." in part
         assert json.loads(products.bundle_json)
+
+    def test_the_words_of_one_left_out_are_not_told_as_the_entry_s(self) -> None:
+        words = {"shows": '"dropped": "Other_Note.txt"', "absent": ["OpenThing"]}
+        text = render_products(_report(left_out=[LEFT.model_copy(update=words)])).bundle_markdown
+        listed = text.rsplit(LISTED_TITLE, 1)[1]
+        assert " The judge gave as shown: `" in listed and "Other_Note.txt" in listed
+        assert "; the judge gave as absent: `" in listed
+        assert "The entry reads" not in listed and "ot in it: `" not in listed
 
     @pytest.mark.parametrize("why", ["the question timed out", NOT_YET])
     def test_the_bundle_says_why_there_are_none(self, why: str) -> None:

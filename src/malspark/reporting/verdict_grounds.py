@@ -683,7 +683,7 @@ _LISTED_TEXT = re.compile(rf"\s*({_QUOTED_TEXT})\s*(?:[,;]\s*(?:and\s)?|\band\s|
 
 
 # The field a text names, where it is a field with its value.
-_FIELD_OF = re.compile(r"""(\"(?:[^\"\\]|\\.)+\")\s*:""")
+FIELD_OF = re.compile(r"""(\"(?:[^\"\\]|\\.)+\")\s*:""")
 
 
 def texts_of(words: str, denies: bool = False) -> list[str]:
@@ -698,7 +698,7 @@ def texts_of(words: str, denies: bool = False) -> list[str]:
             return []
         texts.append(found[1])
         at = found.end()
-    fields = {found[1] if (found := _FIELD_OF.match(text)) else "" for text in texts}
+    fields = {found[1] if (found := FIELD_OF.match(text)) else "" for text in texts}
     return texts if len(texts) > 1 and len(fields) == 1 else []
 
 

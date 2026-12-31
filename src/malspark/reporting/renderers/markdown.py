@@ -6126,16 +6126,25 @@ def _quoted_texts(texts: list[str], total: int | None, ctx: _Context) -> str:
 
 def _shown_by(ground: VerdictGround, ctx: _Context) -> str:
     """The words of an entry a ground of the verdict quotes and the names it says are not in
-    it, as they stand after its sentence. Texts found each by itself are no one quotation."""
-    from malspark.reporting.verdict_grounds import texts_of
+    it, as they stand after its sentence. Texts found each by itself are no one quotation. Of a
+    ground left out both are told as the judge's own words: code found one of them untrue."""
+    from malspark.reporting.verdict_grounds import FIELD_OF, texts_of
 
     said = []
-    if ground.shows:
+    if ground.reason:
+        said += [
+            f"the judge gave as {what}: {_quoted_texts(texts, None, ctx)}"
+            for what, texts in (("shown", [ground.shows]), ("absent", ground.absent))
+            if any(texts)
+        ]
+    elif ground.shows:
         source = "platform's summary of the entry" if ground.from_summary else "entry"
         texts = texts_of(ground.shows) if ground.shows_each else []
+        # The marks of a quoted text are its quotation's; a field's stand in the entry.
+        texts = [one if FIELD_OF.match(one) else one[1:-1] for one in texts]
         verb = "holds, each by itself" if texts else "reads"
         said.append(f"The {source} {verb}: {_quoted_texts(texts or [ground.shows], None, ctx)}")
-    if ground.absent:
+    if ground.absent and not ground.reason:
         # A summary proves no absence: the name was looked up in the entry.
         where = "the entry" if ground.shows and ground.from_summary else "it"
         said.append(f"not in {where}: {_quoted_texts(ground.absent, None, ctx)}")
