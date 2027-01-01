@@ -111,17 +111,16 @@ The reporter writes; the code checks. Before the report is stored:
   word that stands in another entry than the cited one is asked about;
 - the closing sections, the Conclusion and the Limitations, are held against
   the body and the ledger, so a "not established" sentence cannot contradict a
-  section that establishes the fact. A closing sentence, a value cell or a
-  summary bullet the reporter keeps stays only on the quoted words of a source
-  that state the same. Where the quote is refused only by the two word tests
-  (it holds too few of the words before the sentence's negation, or none of
-  what a denied item is) and stands whole, in whole words, in one sentence of a
-  section 5 passage, the reporter's sentence stands as written, and the run
-  records the source and the quote (`agreement.kept_on_its_quote`). A keep
-  quoting only a fact or a debate round, or resting on an analyst's claim, does
-  not hold its sentence so. The analyst report, its HTML and PDF say at the end
-  of a section how many of its sentences deny something on a quote that names too
-  little of what they deny, and so stand as the report model wrote them; the
+  section that establishes the fact. Such a sentence is left out only where
+  the reporter drops it, or where the ledger itself says otherwise of it and no
+  answer for it passes. One whose answer the checks refuse, kept or rewritten,
+  stands as written: the section says once, at its end, how many of its
+  sentences stand so, and the evidence bundle prints each whole with the reason
+  (`agreement.held_kept`). That says nothing against the sentence, which may be
+  true: it says that the ground given for it was not accepted. In a report stored by an earlier version the record
+  may name the quote (`agreement.kept_on_its_quote`): the analyst report, its
+  HTML and PDF then say at the end of a section how many of its sentences deny
+  something on a quote that names too little of what they deny, and the
   evidence bundle lists each with its quote and the reason. A value cell printed elsewhere (the single-file report the bundle
   prints, the console, the channel cells of the run comparison, where it is
   shown and never compared) carries one short mark saying the same. The
@@ -130,9 +129,7 @@ The reporter writes; the code checks. Before the report is stored:
   its text changed), nothing is counted or marked. Both are drawn from the
   round's record when the report is rendered, so the report document carries no
   field for them and a stored report prints them too. No sentence is moved into
-  another section, and no list of words decides what a sentence refers to. Where
-  the round itself leaves that source sentence out or changes it, the closing
-  sentence is left out;
+  another section, and no list of words decides what a sentence refers to;
 - a rewrite of a closing sentence (of the conclusion, the limitations, a value
   cell or a capability bullet) is read as keeping it, and is checked as a keep,
   where each of the two holds at least 80% of the other's counted words and the
@@ -146,20 +143,12 @@ The reporter writes; the code checks. Before the report is stored:
   words for the check to read it as a new sentence, never that the words are
   the same and with no figure, and names as sources only the facts, section 5
   passages and debate rounds the round holds.
-  A sentence of the conclusion or the limitations whose rewrite is still
-  refused after the last turn is left out and recorded where every name its row
-  gives is such a source or a passage shown as a source only; a name the round
-  holds no source for does not change that end: the sentence is also left out
-  where a refusal other than that name stands and the row names a source the
-  round holds (a passage shown as a source only among them), and where the
-  rewrite was read as keeping it and that keep was refused, whatever the row
-  names. The record names only the sources the round holds, or says the row
-  names none. A row refused only for an unknown name prints its sentence as
-  written, and a sentence the platform qualifies with the ledger's listing fact
-  keeps that end. A value cell and a capability bullet end by their own rule:
-  answered whole, a sentence of one is left out whatever its row names where
-  no answer for it passes, a cell left with no sentence printing "-" and a
-  bullet left with none not printed. One that denies only what the analysis did
+  A sentence whose rewrite is still refused after the last turn stands as
+  written, and the section that prints it says so. Only a sentence the ledger
+  itself says otherwise of is left out where no answer for it passes, whatever
+  the row names; where the platform sets the ledger's listing fact after it, it
+  stands with that. A value cell left with no sentence prints "-", and a
+  bullet left with none is not printed. A sentence that denies only what the analysis did
   ("not confirmed by emulation") is not asked about and stands;
 - a sentence of a section the report models wrote is read against the
   judge's decision as the run records it (the verdict, the family or none, each
@@ -222,7 +211,11 @@ where it stands whole (a sentence, a list item's or one in emphasis among them,
 or the whole of a table cell), never out of
 another sentence that names the same value, and each section ends with a line
 counting the sentences, bullets and cell sentences left out of it, if any; the
-evidence bundle lists each with the reason. A value cell left empty that way (a
+evidence bundle prints each with the reason. A sentence that cites an entry not
+holding a value it names is not left out: it stands with the one entry of the
+run that holds the value cited beside its own, or, where code finds no one such
+entry or the value is a common word or a small number, which stands in some one
+entry by chance, with a remark that says so. A value cell left empty that way (a
 field of the encryption scheme, a channel's protocol, encryption or message
 format) says so. A configuration or identifier row
 whose value runs over a string its label names in brackets, or runs into the

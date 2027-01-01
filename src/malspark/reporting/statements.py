@@ -80,8 +80,9 @@ class Statement:
     cites: tuple[str, ...] = ()
     of_record: tuple[str, ...] = ()
     of_paragraph: tuple[str, ...] = ()
-    # Whether it states anything: a heading, a line that only opens a list and a text with no
-    # letter or digit do not.
+    # Whether it states anything of its own: a heading and a text with no letter or digit do
+    # not, and a line that opens a list, a table or a block of code is shown by what stands in
+    # it, where that cites.
     states: bool = True
     # The place itself, by which it is written. A place is written once, with every change of it,
     # and before the agreement question.
@@ -195,15 +196,18 @@ def places_of(report: MalwareReport, *, narrative_written: bool = True) -> list[
             continue
         if passage.write is None and not passage.verbatim:
             continue
+        # The analyst report may print a part of it; the bundle prints it whole (:func:`_cells`).
+        if passage.id == JUDGES_REASON:
+            continue
         out.append(_place(report, passage, rests.get(passage.id, frozenset())))
     out.extend(_cells(report, narrative_written))
     return out
 
 
+# The judge's own words on the rating.
+JUDGES_REASON = "judge.business_impact"
 # The passages of ``passages_of`` that are one text of many sentences beside the sections.
-_LONG = frozenset(
-    {"executive_summary", "introduction", "judge.business_impact", "judge.conclusion"}
-)
+_LONG = frozenset({"executive_summary", "introduction", "judge.conclusion"})
 
 
 # What ends the id of the passage that holds the rest of a text printed in part.
@@ -266,7 +270,8 @@ def _record_of(report: MalwareReport, pid: str) -> Any:
 
 
 def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
-    """The texts a model wrote that the agreement question is not asked about."""
+    """The texts a model wrote that the agreement question is not asked about, and the judge's
+    reason for the rating, whole."""
 
     def _cell(
         pid: str,
@@ -312,6 +317,13 @@ def _cells(report: MalwareReport, narrative_written: bool) -> Iterator[Place]:
                     write=_write,
                 )
 
+    if report.severity is not None and report.severity.business_impact.strip():
+        yield Place(
+            id=JUDGES_REASON,
+            label="the judge's reason for the severity",
+            text=report.severity.business_impact,
+            kind=SECTION,
+        )
     for n, text in enumerate(report.capabilities_narrative):
         if text.strip():
 
@@ -531,6 +543,7 @@ def _note_places(
 _LIST_ITEM = re.compile(r"[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+")
 _LINE_END = re.compile(r"[\r\n]")
 _TABLE_ROW = re.compile(r"[ \t]*\|")
+_ITEM_OR_ROW = re.compile(rf"{_LIST_ITEM.pattern}|{_TABLE_ROW.pattern}")
 _HEADING = re.compile(r"[ \t]*(?:#{1,6}[ \t]|(\*\*|__)[^*_\n]{1,200}\1:?[ \t]*$)")
 # The characters of the line under a table's heads.
 _DIVIDER = frozenset("|:- \t\n")
@@ -569,6 +582,7 @@ def statements_in(place: Place) -> list[Statement]:
         beside.setdefault(number, {}).update(dict.fromkeys(ids))
     # One tuple a paragraph, shared by its statements.
     paragraph = {number: tuple(ids) for number, ids in beside.items()}
+    shown = _shown_below(text, spans, block, cited)
     out: list[Statement] = []
     before = ""
     for n, (start, end) in enumerate(spans):
@@ -589,13 +603,29 @@ def statements_in(place: Place) -> list[Statement]:
                 cites=cited[n],
                 of_record=place.cites,
                 of_paragraph=paragraph[block[n]],
-                states=_states(said, following if apart else ""),
+                states=_states(said, following if apart else "", shown[n]),
                 stands_in=place,
             )
         )
         if any(ch.isalnum() for ch in said) and _LIST_ITEM.fullmatch(f"{said} ") is None:
             before = said
     return out
+
+
+def _shown_below(
+    text: str, spans: list[tuple[int, int]], block: list[int], cited: list[tuple[str, ...]]
+) -> list[bool]:
+    """For each of ``spans``, whether the list, the table or the block of code that stands right
+    under it cites: what follows it in its paragraph, and each item and row after that."""
+    shown = [False] * len(spans)
+    in_list = [False] * len(spans)
+    for n, (start, _end) in enumerate(spans):
+        same = n > 0 and block[n] == block[n - 1]
+        in_list[n] = in_list[n - 1] if same else bool(_ITEM_OR_ROW.match(text, start))
+    for n in range(len(spans) - 2, -1, -1):
+        below = block[n + 1] == block[n] or in_list[n + 1]
+        shown[n] = below and (bool(cited[n + 1]) or shown[n + 1])
+    return shown
 
 
 def _spans(text: str) -> list[tuple[int, int]]:
@@ -689,8 +719,9 @@ def _paragraphs(text: str) -> list[int]:
     return out
 
 
-def _states(said: str, following: str) -> bool:
-    """Whether a sentence or a cell states anything, ``following`` the line after it."""
+def _states(said: str, following: str, shown: bool) -> bool:
+    """Whether a sentence or a cell states anything of its own, ``following`` the line after it
+    and ``shown`` whether what stands under it cites (:func:`_shown_below`)."""
     if not any(ch.isalnum() for ch in said) or _LIST_ITEM.fullmatch(f"{said} "):
         return False
     if _HEADING.match(said) or _FENCE.match(said):
@@ -700,7 +731,7 @@ def _states(said: str, following: str) -> bool:
     opens = said.rstrip(_CLOSING_MARKS).endswith(":")
     return not (
         opens
-        and following
+        and shown
         and (_LIST_ITEM.match(following) or _TABLE_ROW.match(following) or _FENCE.match(following))
     )
 

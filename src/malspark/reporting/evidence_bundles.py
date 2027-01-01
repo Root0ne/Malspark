@@ -931,6 +931,14 @@ _RATED_FACTS = frozenset(
         "likely_targets",
     }
 )
+# What the platform prints under a section's text, which the writer cannot see: a text that says
+# the report leaves it out is contradicted by the table under it.
+PRINTED_UNDER_FACT = "printed_under_your_text"
+_FILES_PRINTED_UNDER = (
+    "the platform prints a table of dropped_files and carved_payloads, of every detonation, under "
+    "your text, with names, sizes and digests, and says of the rows it leaves out where they "
+    "stand: do not write that the report does not list or name the files"
+)
 JUDGED_FACTS: frozenset[str] = _DECIDED_FACTS | _RATED_FACTS | {"family"}
 LISTED_FACTS: frozenset[str] = frozenset({"persistence_assessed", LISTED_NETWORK_FACT})
 # The facts that are technique ids a rule's author tagged the rule with, and the bundle's key
@@ -950,6 +958,7 @@ RECORD_FACTS: frozenset[str] = frozenset(
         NOT_PRINTED_FACT,
         LISTED_QUESTIONS_FACT,
         OTHER_QUESTIONS_FACT,
+        PRINTED_UNDER_FACT,
     }
 )
 # The bundle's key for the facts the judge stated in this report.
@@ -2817,7 +2826,12 @@ def _payload_facts(report: MalwareReport) -> dict[str, Any]:
         for op in (report.dynamic.file_operations if report.dynamic else [])
         if isinstance(op, dict) and op.get("operation") == "write"
     ]
-    return {"carved_payloads": carved, "dropped_files": [d for d in dropped if d]}
+    named = [d for d in dropped if d]
+    return {
+        "carved_payloads": carved,
+        "dropped_files": named,
+        **({PRINTED_UNDER_FACT: _FILES_PRINTED_UNDER} if carved or named else {}),
+    }
 
 
 def is_empty(bundle: dict[str, Any]) -> bool:
@@ -2843,7 +2857,7 @@ def _opens_section(value: Any) -> bool:
 
 
 # The facts that name where to look or who else was busy, not what the sample did.
-_POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT})
+_POINTER_FACTS = frozenset({TRAFFIC_MAKERS_FACT, VALUE_HOLDERS_FACT, PRINTED_UNDER_FACT})
 _NETWORK_FACTS = frozenset({"domains", "ips", "urls", "user_agents"})
 # The words of the network section that say how a program connects; "network" alone names
 # the subject ("before any network step").

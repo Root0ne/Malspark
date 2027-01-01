@@ -6,8 +6,8 @@ passage, a debate round, a passage shown as a source only) that fails another ch
 it out. A drop naming no such source records it as asked about and left standing, the state
 the report, the API and the console list: the analyst report treats it as any sentence a
 check left standing, the bundle marking it where its copy stands, by its place, and a judge's
-words in that state stay printed. A keep no check passes leaves it out. The question says so
-in few words (T-613). Every address, entry and name here is a
+words in that state stay printed. A keep no check passes leaves it standing too. The question
+says the ends in few words (T-613). Every address, entry and name here is a
 neutral synthetic value.
 """
 
@@ -101,14 +101,13 @@ def test_a_judge_s_words_in_that_state_stay_printed_and_are_listed_as_standing()
     assert written in MarkdownRenderer(layout=ANALYST).render(report)
 
 
-def test_a_keep_no_check_passes_leaves_it_out() -> None:
+def test_a_keep_no_check_passes_leaves_it_standing() -> None:
     report, counts = _ended(
         decision="keep", sources=["string_resolution"], quote="The second stage is a loader"
     )
 
-    assert counts["kept"] == 0
-    assert [(r.code, r.left_out) for r in report.flagged_statements] == [(DROPPED_CODE, [_PID])]
-    assert not _printed(report)
+    assert counts["dropped"] == 0
+    assert report.flagged_statements == [] and _printed(report)
 
 
 def test_the_question_states_the_three_ends_and_the_sources_of_a_drop() -> None:
@@ -117,7 +116,7 @@ def test_the_question_states_the_three_ends_and_the_sources_of_a_drop() -> None:
     assert (
         'or drop it naming in "sources" the source it contradicts (a fact, a section 5 '
         "passage, a debate round or a passage marked (verbatim, a source only)), with "
-        '"reason". A keep no check passes, or a refused drop naming such a source, leaves it '
+        '"reason". A drop naming such a source leaves it '
         "out of the analyst report, which the bundle prints whole; a drop naming no such "
         "source is recorded as asked about and left standing."
     ) in text

@@ -446,7 +446,9 @@ def test_a_quote_of_the_rows_lies_in_one_row_naming_a_value(quote: str) -> None:
     assert "no single row" in refused.message
 
 
-def test_a_closing_keep_quoting_a_row_that_says_otherwise_is_left_out_after_the_retry() -> None:
+def test_a_closing_keep_refused_on_the_row_it_quotes_stands_after_the_retry_and_is_recorded() -> (
+    None
+):
     report = _report(flow="It resolves its imports [ev_0002].")
     fact = _entry_fact(report)
     quote = 'pid "41"; ppid "12"'
@@ -457,9 +459,10 @@ def test_a_closing_keep_quoting_a_row_that_says_otherwise_is_left_out_after_the_
     rows = _rest(report, [row])
     done, reporter = _ask(report, {"sentences": rows}, {"sentences": rows})
     assert len(reporter.asked) == 2
-    assert PARENTS not in report.technical_analysis.analyst_limitations.body
-    dropped = [r["message"] for r in done.tally.unresolved if r["code"] == DROPPED_CODE]
-    assert any(PARENTS[:30] in m for m in dropped)
+    # The refusal says that the quote states no absence, not that a row states otherwise.
+    assert PARENTS in report.technical_analysis.analyst_limitations.body
+    codes = [r["code"] for r in done.tally.unresolved]
+    assert KEEP_UNQUOTED_CODE in codes and DROPPED_CODE not in codes
 
 
 def test_a_body_absence_kept_on_a_row_of_the_entry_it_cites_is_recorded() -> None:
@@ -629,9 +632,9 @@ def test_a_long_speaking_sentence_is_quoted_by_its_shortest_passing_beginning() 
     assert _speaking_sources(DENIED, by_id, by_id["evasion_antiforensics"]) == []
 
 
-def test_a_true_closing_absence_kept_twice_on_its_rows_is_left_out_and_recorded() -> None:
-    # Consistent with T-568: a closing keep the checks refuse after the retry is left
-    # out and recorded; the retry points to the rewrite on the rows.
+def test_a_true_closing_absence_kept_twice_on_its_rows_stands_and_is_recorded() -> None:
+    # A closing keep the checks refuse for its quote alone is recorded and stands; the retry
+    # points to the rewrite on the rows.
     true = "No child of process 90 is recorded [ev_0003]."
     report = _report(flow="It resolves its imports [ev_0002].", limitations=true)
     fact = _entry_fact(report)
@@ -640,7 +643,6 @@ def test_a_true_closing_absence_kept_twice_on_its_rows_is_left_out_and_recorded(
     assert "rewrite it on them" in refused.message
     rows = _rest(report, [row])
     done, _ = _ask(report, {"sentences": rows}, {"sentences": rows})
-    assert true not in report.technical_analysis.analyst_limitations.body
-    assert any(
-        r["code"] == DROPPED_CODE and true[:25] in r["message"] for r in done.tally.unresolved
-    )
+    assert true in report.technical_analysis.analyst_limitations.body
+    codes = [r["code"] for r in done.tally.unresolved]
+    assert KEEP_UNQUOTED_CODE in codes and DROPPED_CODE not in codes

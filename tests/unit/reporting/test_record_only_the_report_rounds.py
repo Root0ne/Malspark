@@ -23,7 +23,7 @@ from malspark.reporting.question_round import (
     SCHEMA_CODE,
     answer_questions,
 )
-from malspark.reporting.section_agreement import DROPPED_CODE
+from malspark.reporting.section_agreement import KEEP_UNQUOTED_CODE
 from tests.unit.reporting.test_a_denial_of_a_name_the_run_holds_is_read_against_the_ledger import (
     _UNKNOWN,
     _ask,
@@ -245,13 +245,10 @@ class TestTheSectionAgreement:
 
         done = _ask(report, reporter)
 
-        # The held sentence no answer passes for is left out in both modes.
-        assert report.intro_background == first
-        assert done.summary["dropped"] == 1
-        assert [r["subject"] for r in done.tally.unresolved if r["code"] == DROPPED_CODE] == [
-            "introduction"
-        ]
-        refusals = [r for r in done.tally.unresolved if r["code"] != DROPPED_CODE]
+        # A refused keep leaves the sentence standing in both modes, and is recorded.
+        assert report.intro_background == f"{first} {_UNKNOWN}"
+        assert done.summary["dropped"] == 0
+        refusals = [r for r in done.tally.unresolved if r["code"] == KEEP_UNQUOTED_CODE]
         assert refusals
         if mode == "feed_back":
             assert len(reporter.asked) == 2

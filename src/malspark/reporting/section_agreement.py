@@ -64,15 +64,11 @@ model is told what is wrong and asked once more. A rewrite that passes takes
 its sentence's place, read against the passage as it was written, its new ids
 added to the record's own list, and what it replaced is recorded as the model's
 answer; a sentence kept, or a rewrite that still fails, stays as written, and
-the finding is recorded. A sentence of the conclusion or the limitations a row
-lists against sources it may rest on, whose rewrite still fails, is left out
-instead, and
-recorded with what stood: neither states what section 5 says otherwise of. A
-name the round holds no source for decides no such end: a row naming one beside
-such a source, refused for more than that name, ends as the row without it, and a
-rewrite the round reads as keeping its sentence whose keep is refused is left out
-whatever the row names, the record naming only the sources the round holds, unless
-the platform appends the ledger's listing fact to the sentence instead (T-895).
+the finding is recorded. Nothing goes out of the report unasked: a sentence is left out
+where the model drops it, or where the ledger itself says otherwise of it and no answer for it
+passes, and is recorded with what stood. That a source speaks of what a sentence names states
+nothing otherwise of it, nor does a rewrite of it the checks refuse: such a sentence stands, is
+recorded (``HELD_KEPT_CODE``), and the section printing it says how many stand so.
 A sentence of either that calls open an address or a value a section 5
 passage or a fact states, or says the run's own reading left something open,
 is held (:func:`held_closing_sentences`): the prompt names it, and an answer
@@ -122,16 +118,14 @@ reason where no fact about a routine it names, and no section 5 passage or fact
 holding what it denies something of, is shown; rewrites it; or leaves it out
 ("drop") with its reason. A keep on a quote that passes is counted; a keep on no
 source with its reason, and every drop, is recorded. A kept closing sentence
-the ledger itself says otherwise of (a failed call a later call redid), or kept
-on no source or a quote a check refused, is left out after the retry, and
-recorded (a section 5 keep a check refuses stands, as before), unless it is a cell of
-values alone that the entries it cites hold (:func:`_cell_held`); but one whose
-quote the checks refused only on the words of what it denies something of, the
-whole quote standing in one sentence of a section 5 passage the round leaves as
-it is, stands as written, recorded (``KEPT_ON_ITS_QUOTE_CODE``, T-736). The analyst
-report counts such sentences in one line at the end of the section that prints
-them, and a value cell carries the platform's mark (``KEPT_ON_ITS_QUOTE_MARK``)
-everywhere else, both drawn from that record when the report is rendered (T-881).
+the ledger itself says otherwise of (a failed call a later call redid, code an entry lists
+called not read) is left out after the retry, and recorded; one refused for its source or
+its quote alone stands, is recorded, and is counted by the section that prints it. Runs stored
+by earlier versions record some of these
+under a code of their own (``LEGACY_KEPT_ON_ITS_QUOTE_CODE``): the analyst report counts such
+sentences in one line at the end of the section that prints them, and a value cell carries
+the platform's mark (``KEPT_ON_ITS_QUOTE_MARK``) everywhere else, both drawn from that
+record when the report is rendered (T-881).
 A number of
 failed calls the ledger's count does not hold is recorded, never a reason to
 leave a sentence out. A rewrite
@@ -185,23 +179,22 @@ a declared data label, where no decoded row holds a text at it, holds its senten
 a ``ledger.N`` fact of that routine's data: the routines its lines naming them call,
 the texts the function index ties to it, and that no decoded row holds a text there,
 said only where a row's address and a listing's are spelled alike (T-652).
-Where no answer for such a sentence passes the checks after the retry, refused or
-never given, it is left out, of the body as of a closing section, and recorded with
-what holds it, unless the platform's own end (its fact qualification, a closing
-sentence it leaves out) already changes it; the
-question and every refusal of it say so. A drop of it is an answer in the body too.
+Where no answer for such a sentence passes the checks after the retry, one the ledger says
+otherwise of (a failed call a later call redid) is left out, of the body as of a closing
+section, and recorded with what holds it, unless the platform's fact qualification already
+changes it; one the ledger only holds lines on stands. The question and every refusal of it
+say so. A drop of it is an answer in the body too.
 A rewrite of it follows each clause denying something with a citation of an entry
 shown for it (in the limitations, also a failed call no later call redid). An answer
-that passes answers it, whatever another row says; one written twice in its passage is
-left out each time; a question that got no answer at all leaves each such sentence out
-for that one reason.
+that passes answers it, whatever another row says; one the ledger says otherwise of that is
+written twice in its passage is left out each time; a question that got no answer changes
+nothing.
 
 A record's value cell (a channel's protocol, encryption and packet layout; a scheme's
 cipher, mode, library and IV) and each capability bullet of the summary is answered
 whole, as a closing section is, held for being that kind of field, never for its words
-(T-600): a sentence of one no answer passes is left out, a cell left with no sentence
-printing "-" and a bullet left with none not printed; where no row could be read, it
-prints as written. Their facts on a name come after the conclusion's and the
+(T-600), a cell left with no sentence printing "-" and a bullet left with none not
+printed. Their facts on a name come after the conclusion's and the
 limitations'. On every path an answer that passes answers its sentence, and a refused
 row for the same sentence is not applied. A quote shorter than
 ``absence_answers.QUOTE_FLOOR`` is refused as such, and the question states the floor.
@@ -311,13 +304,10 @@ from malspark.reporting.entry_denials import (
     HeldValues,
     affirmed_values,
     called_unshown,
-    checkable_values,
     entry_shown,
     new_denials,
     new_hedge,
-    only_values,
     says_what,
-    value_held,
 )
 from malspark.reporting.models import (
     C2Channel,
@@ -397,32 +387,22 @@ LISTED_CODE = "agreement.listed"
 # A rewrite of a limitations sentence that still says a call failed, or a
 # reading could not be made, where a later call redid it.
 FAILURE_REDONE_CODE = "agreement.failure_redone"
-# A sentence of the conclusion or the limitations paragraph listed as saying
-# otherwise than a section 5 passage, a fact or a closed debate line, whose
-# rewrite passed no check: left out of the section, which only sums up what
-# sections 4 to 6 state, and recorded here with what stood; one the answer
-# leaves out with its reason, keeps while the ledger says otherwise (a failed call a
-# later call redid), or keeps on no source or a quote the checks refused, the same
-# way, with the refused keep's sources, quote or reason. Also a sentence the
-# ledger's own lines hold, in the body as in a closing section, and a sentence of a
-# record's value cell or a capability bullet of the summary, that no answer passing
-# the checks answers after the retry (refused, never answered, or standing twice in
-# its passage), or that the round dropped: left out with what holds it, a cell left
-# with no sentence printing "-" and a bullet left with none not printed. Also a
+# A sentence the answer leaves out with its reason, or one the ledger itself says otherwise of (a
+# failed call a later call redid, code an entry lists called not read) that no answer passing the
+# checks answers or that stands twice in its passage, recorded here with what stood. A cell left
+# with no sentence prints "-", a bullet left with none is not printed. A refused keep or rewrite of
+# any other sentence leaves nothing out (``HELD_KEPT_CODE``): that a source speaks of what a
+# sentence names states nothing otherwise of it. Also a
 # sentence of a passage printed in its writer's own words (an analyst's statement or claim
-# sentence, the judge's words in its note, reason or sentences) that the round dropped naming
-# a source it contradicts (a fact, a section 5 passage, a debate round or a passage shown as a
-# source only), whether or not another check refused that drop, or listed and no keep passing
-# the checks answers: left out of the analyst report at every place the sentence prints,
-# whichever text it stands in there, and counted there, its passage's text and the bundle
-# keeping it whole, and recorded naming the passage, as left out. A record of the
-# round's own keeps its sentence whole on its row (``stood``), its message a bounded copy.
-# A name the round holds no source for decides no closing sentence's end: a row
-# also naming one is left out as the same row without it, where a refusal other than that
-# name stands and it names a source the round holds, and where the round read its rewrite
-# as keeping the sentence and refused that keep, whatever it names; but where the platform
-# appends the ledger's listing fact instead. The record names only the sources the round
-# holds, or says the row names none.
+# sentence, the judge's words in its note, reason or sentences) that the round dropped or
+# rewrote naming a source it contradicts (a fact, a section 5 passage, a debate round or a
+# passage shown as a source only), whether or not another check refused that: left out of the
+# analyst report at every place the sentence prints, whichever text it stands in there, and
+# counted there, its passage's text and the bundle keeping it whole, and recorded naming the
+# passage, as left out. A record of the round's own keeps its sentence whole on its row
+# (``stood``), its message a bounded copy. A name the round holds no source for decides no
+# closing sentence's end, and the record names only the sources the round holds; where the
+# platform appends the ledger's listing fact instead, that end stands.
 DROPPED_CODE = "agreement.dropped"
 # A held sentence (any sentence of the conclusion or the limitations, of a
 # record's value cell or of a capability bullet; one calling open an address or a
@@ -435,7 +415,7 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 # failed rewrite; in a closing section a refused drop or a rewrite that failed resting
 # on no source): the platform adds what the ledger shows to it, in
 # the facts' own words, and records what stood. Never left as written; a sentence
-# the ledger's own lines hold, and one of a value cell or a capability bullet where
+# naming a redone call, and one of a value cell or a capability bullet where
 # a row was read, is left out instead, as its question says. Also a
 # section 5 denial a decoded value's fact contradicts whose rewrite in the model's
 # words passed no check: the fact follows it, and what stood recorded. And a sentence a
@@ -444,11 +424,11 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 QUALIFIED_CODE = "agreement.qualified"
 # A sentence of the conclusion or the limitations, of a record's value cell or of a
 # capability bullet, or a held absence of the body, that the answer kept on no
-# source with its reason, or on a source a check refused (a body absence stands
-# then too): it stands, and is recorded where a reader finds it. One kept on a
-# source whose quote passed every check is counted, not recorded. A cell of values alone stands
-# too where the checks refused its quote and the entries it cites hold each value
-# (:func:`_cell_held`).
+# source with its reason: it stands, and is recorded where a reader finds it. One kept on a
+# source whose quote passed every check is counted, not recorded. Also any sentence that
+# stands though a check refused the answer for it: its record quotes it whole and names its
+# passage, and the section of the analyst report that prints it says at its end how many of
+# its sentences stand so.
 HELD_KEPT_CODE = "agreement.held_kept"
 # A held sentence whose own clause calls code not read that an entry lists,
 # which the answer left standing or rewrote still calling it not read: the
@@ -470,11 +450,8 @@ ABSENCE_KEPT_CODE = "agreement.absence_kept"
 # it (the rows of an entry it cites among them). The refusal of a
 # body absence names the sources that speak of it, which a rewrite of a section 5 one may
 # rest on, and offers a keep on the words of each that state the same absence. Still so
-# after the retry, a closing sentence is left out and recorded (``DROPPED_CODE``), but where
-# only those two word tests refuse a quote standing whole in one sentence of a section 5
-# passage: the sentence then stands as written (``KEPT_ON_ITS_QUOTE_CODE``); a body
-# absence stands, recorded
-# (``HELD_KEPT_CODE``). A rewrite the round reads as keeping its sentence
+# after the retry, the sentence stands as written, recorded (``HELD_KEPT_CODE``). A rewrite
+# the round reads as keeping its sentence
 # (``repeats_sentence``) is refused as such a keep, the refusal saying that the rewrite
 # changes too few of the sentence's words for the round's check to read it as a new sentence
 # (a number written in digits alone not counted as a word), with no figure, and naming as
@@ -483,20 +460,14 @@ ABSENCE_KEPT_CODE = "agreement.absence_kept"
 # written without the code, never a passage shown as a source only. Where the row names
 # none, it says so, and nothing of a quote.
 KEEP_UNQUOTED_CODE = "agreement.keep_unquoted"
-# A sentence of the conclusion or the limitations, of a record's value cell or of a
-# capability bullet, kept on a quote that stands whole, in whole words, in one sentence of a
-# section 5 passage it names, the body the code's reading backs, and that the checks refused
-# only on the words of what the sentence denies something of (the words before its negation,
-# what a denied item is), still so after the retry: the composer's sentence stands as written,
-# recorded with the source and the quote, and counted (``kept_on_quote``); the source's
-# sentence is not moved. A quote no one sentence of a section 5 passage it names holds
-# (one running across two, one standing only in a fact or a debate round, which the report
-# does not print), or one whose sentence the round itself leaves out or changes, leaves the
-# sentence out as before (``DROPPED_CODE``). The analyst report counts such sentences in one
-# line at the end of the section that prints them; a value cell printed elsewhere carries the
-# platform's mark (``KEPT_ON_ITS_QUOTE_MARK``), drawn from this record when the report is
-# rendered.
-KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote"
+# Written by earlier versions, and read from the runs they stored by the analyst report, the
+# single-file report, the console and the run comparison: a sentence of a closing
+# passage kept on a quote that stands whole in one sentence of a section 5 passage it names,
+# refused only on the words of what the sentence denies something of. The sentence stands as
+# written. The analyst report counts such sentences in one line at the end of the section that
+# prints them; a value cell printed elsewhere carries the platform's mark
+# (``KEPT_ON_ITS_QUOTE_MARK``), drawn from this record when the report is rendered.
+LEGACY_KEPT_ON_ITS_QUOTE_CODE = "agreement.kept_on_its_quote"
 # A row of the answer the row schema accepts, naming a passage no list of the question
 # writes, whose copy exactly one passage a row may answer holds, each of its sentences once
 # there and none of them in another passage: placed there by its text, checked and ended as
@@ -595,8 +566,7 @@ class Passage:
     # rewrite (the limitations paragraph: a failure a later call redid).
     sourced_check: Callable[[str, Sequence[str], str, str], list[Violation]] | None = None
     # A closing passage (the conclusion, the limitations paragraph): a sentence
-    # of it listed against a source whose rewrite passes no check is left out,
-    # never kept as written (T-554).
+    # of it the ledger says otherwise of is never kept as written (``denied``, T-554).
     closing: bool = False
     # The sentences of a closing passage that call open what a section 5
     # passage or a fact states (:func:`held_closing_sentences`): each one is
@@ -669,8 +639,7 @@ class Passage:
     unredone_failed: frozenset[str] = frozenset()
     # A passage answered whole by being that kind of field, a record's value cell or a
     # capability bullet of the summary (T-600): what its record of a sentence left out
-    # says of it, and what an emptied one prints. A sentence of it no answer passing the
-    # checks answers is left out, as one the ledger's lines hold is (:func:`_ends_on_answer`).
+    # says of it (:func:`_ends_on_answer`), and what an emptied one prints.
     whole: str = ""
     emptied: str = ""
     # The sentences of a closing passage all of whose denials are of what the analysis did
@@ -686,6 +655,9 @@ class Passage:
     # checks of a keep read it (:func:`_ledger_refuses_keep`). Each is offered a rewrite or a
     # drop alone (T-600).
     unkept: tuple[str, ...] = ()
+    # Those of them the ledger itself says otherwise of (:func:`_ledger_contradicts`), whatever
+    # else is wrong with them: a count of failed calls alone is none.
+    denied: tuple[str, ...] = ()
     # A fact that speaks of no sentence: a row of the limitations inventory shown where the
     # paragraph is not held to the failed calls, where dev showed none of its facts. It is
     # shown and may be named, but raises no refusal of a row that does not name it, no item a
@@ -694,10 +666,9 @@ class Passage:
     # A text the analyst report prints in its writer's own words (an analyst's statement or
     # claim sentence, the judge's note, reason or sentences): who wrote it, in the words of the
     # record of a sentence of it left out; ``""`` for any other passage. Such a passage is
-    # shown to be listed and is never rewritten: a sentence of it listed is kept on a quote
-    # that passes, or left out of the analyst report, the bundle printing it whole, but where a
-    # drop of it names no source it is read against, which records it as asked about and left
-    # standing (T-613).
+    # shown to be listed and is never rewritten: a sentence of it listed is kept, or, dropped
+    # naming a source it is read against, left out of the analyst report, the bundle
+    # printing it whole; a drop naming none records it as asked about and left standing (T-613).
     verbatim: str = ""
     # Where such a passage's sentence the round leaves out is recorded, the sentence given:
     # never its text, which stays whole for the bundle; and where one a drop names no source
@@ -1443,6 +1414,9 @@ def passages_of(
                 if _ledger_refuses_keep(passage, sentence, by_id)
             )
         if passage.closing and _writable(passage):
+            passage.denied = tuple(
+                s for s in passage.unkept if _ledger_contradicts(passage, s, by_id)
+            )
             # Last, over what every reading before it holds a sentence to.
             cell = passage.whole == _CELL_WHOLE
             field_name = passage.id.rpartition(".")[2].replace("_", " ") if cell else ""
@@ -5474,17 +5448,14 @@ def _row_violations(
     return out
 
 
-# What becomes of a sentence the ledger's own lines hold (:func:`_held_by_the_ledger`) that no
+# What becomes of a sentence the ledger says otherwise of (:func:`_ledger_denies`) that no
 # answer passing the checks answers after the round's retry, refused or never answered, as the
 # question and every refusal of an answer for it say: it is left out, in a closing passage and
 # in the body alike (T-600).
 _LEFT_OUT_END = "if no answer for it passes the checks, it is left out of the report"
-# What a text describing the end of such a sentence adds of one the entries alone may bear out
-# (:func:`_cell_held`).
-_VALUES_STAND = (
-    "a sentence of values alone stands where only its quote is refused and the entries it "
-    "cites hold each value"
-)
+# What becomes of a sentence the ledger only holds lines on, or of a field answered whole: no
+# refused keep or rewrite of it leaves it out, for no source states otherwise of it.
+_ONLY_A_DROP_END = "only a drop leaves it out of the report"
 # What a rewrite of such a sentence carries, as every text describing one says: each clause
 # denying something (``absence_answers.negated_clauses``) followed at once by a citation of an
 # entry shown for that sentence (:func:`_uncited_denials`, T-600).
@@ -5654,6 +5625,20 @@ _ON_THE_JUDGE = (
 )
 
 
+def _ledger_denies_call(passage: Passage, sentence: str) -> bool:
+    """Whether ``sentence`` names a failed call, or says one failed, that a later call redid."""
+    redone = (*passage.redone_named, *passage.failure_said)
+    return any(named == sentence for named, _ids in redone)
+
+
+def _ledger_denies(passage: Passage, sentence: str) -> bool:
+    """Whether the ledger itself says otherwise of ``sentence``: a failed call it names or says
+    failed that a later call redid, or, in a closing passage, code an entry lists that it calls
+    not read (``Passage.denied``). Only such a sentence is left out where no answer for it
+    passes; a count of failed calls is recorded and never a reason to (:func:`apply_rows`)."""
+    return _ledger_denies_call(passage, sentence) or sentence in passage.denied
+
+
 def _held_by_the_ledger(passage: Passage, sentence: str) -> str:
     """What holds ``sentence`` of ``passage`` to the ledger's own lines (T-600), in the words
     of the record of one left out: what the ``ledger.N`` facts shown for it hold lines on, the
@@ -5675,8 +5660,8 @@ def _held_by_the_ledger(passage: Passage, sentence: str) -> str:
 
 
 def _ends_on_answer(passage: Passage, sentence: str) -> str:
-    """What leaves ``sentence`` of ``passage`` out where no answer for it passes the checks,
-    in the words of its record: the ledger's lines that hold it (:func:`_held_by_the_ledger`),
+    """What ``sentence`` of ``passage`` is asked about for, in the words of its record where it
+    is left out: the ledger's lines that hold it (:func:`_held_by_the_ledger`),
     or the kind of field answered whole it stands in (``Passage.whole``), or who wrote the
     passage printed in its writer's own words it stands in (``Passage.verbatim``, T-613);
     ``""`` for any other sentence, which ends by the other rules."""
@@ -5738,7 +5723,7 @@ def _told_the_end(
 ) -> list[Violation]:
     """``found``, the refusals of an answer for ``sentence`` of ``passage``, each saying what
     becomes of a sentence the ledger's lines hold when its last answer is refused
-    (:data:`_LEFT_OUT_END`) where it does not say so already, and, once, on its last refusal,
+    (:func:`_left_out_end`) where it does not say so already, and, once, on its last refusal,
     its own ends where no refusal of the row carries them; a closing sentence no keep passes
     for (``Passage.unkept``) that nothing else holds is told its ends the same way, once, and
     ends as before, unsaid; as they are for any other.
@@ -5771,10 +5756,10 @@ def _told_the_end(
         ]
     # What becomes of it, said by every refusal: a sentence the ledger's lines hold is left
     # out; one no keep passes for that nothing else holds ends as before, unsaid (``""``).
-    end = _left_out_end(passage) if held else ""
+    end = _left_out_end(passage, sentence) if held else ""
     told = [
         violation
-        if end[:-1] in violation.message or _LEFT_OUT_END in violation.message
+        if end[:-1] in violation.message
         else replace(violation, message=f"{violation.message.rstrip()} {end}")
         for violation in found
     ]
@@ -5798,7 +5783,7 @@ def _told_the_end(
     return [
         *told[:-1],
         replace(violation, message=f"{violation.message.rstrip()} {ends}")
-        if end[:-1] in violation.message or _LEFT_OUT_END in violation.message
+        if end[:-1] in violation.message
         else replace(violation, message=f"{violation.message.rstrip()} {ends} {end}"),
     ]
 
@@ -5817,7 +5802,7 @@ def _held_name_ends(unredone: bool = False) -> str:
 
 # What a body sentence held on a name the run holds may do, as the question and every
 # refusal of a keep of it say: the fact speaks to it, so a keep names the fact and quotes a
-# row of it naming what the sentence names; a drop leaves it out, as one no answer passes is.
+# row of it naming what the sentence names; a drop leaves it out.
 _HELD_NAME_BODY_ENDS = (
     'keep it naming that fact, with "quote": words inside one of its rows that name what '
     f"the sentence names, copied exactly; or {_ON_THE_LINES}, citing an entry the fact "
@@ -5882,15 +5867,16 @@ def _sentence_start(text: str) -> str:
     return f"{text[:1].upper()}{text[1:]}."
 
 
-def _left_out_end(passage: Passage) -> str:
-    """:data:`_LEFT_OUT_END` as a sentence of its own, saying, for a field answered whole,
-    what it prints once every sentence of it is left out (``Passage.emptied``), and for a
-    passage printed in its writer's own words that the bundle prints it whole."""
+def _left_out_end(passage: Passage, sentence: str) -> str:
+    """What leaves ``sentence`` out, as a sentence of its own: :data:`_LEFT_OUT_END` where the
+    ledger says otherwise of it (:func:`_ledger_denies`), else :data:`_ONLY_A_DROP_END`; for a
+    field answered whole, what it prints once every sentence of it is left out
+    (``Passage.emptied``), and for a passage printed in its writer's own words that the bundle
+    prints it whole."""
     if passage.verbatim:
         return _sentence_start(_VERBATIM_LEFT_OUT)
-    return _sentence_start(
-        f"{_LEFT_OUT_END}, and {passage.emptied}" if passage.whole else _LEFT_OUT_END
-    )
+    end = _LEFT_OUT_END if _ledger_denies(passage, sentence) else _ONLY_A_DROP_END
+    return _sentence_start(f"{end}, and {passage.emptied}" if passage.whole else end)
 
 
 # What a sentence of a field answered whole (a value cell, a capability bullet) may end as,
@@ -5916,14 +5902,14 @@ _VERBATIM_ENDS = (
 # What a drop of such a sentence naming no source is told: it is left out only on the source
 # it contradicts, as a keep stands only on its quote (T-613).
 _VERBATIM_DROP = 'name in "sources" the source it contradicts: only that leaves it out'
-# What becomes of such a sentence where its answer does not pass (``apply_rows``): left out of
-# the analyst report, which the bundle prints whole, on a keep or on a drop naming one of those
-# sources; recorded as asked about and left standing on a drop naming none, which the analyst
-# report treats as any sentence a check left standing (T-613).
+# What becomes of such a sentence (``apply_rows``): left out of the analyst report, which the
+# bundle prints whole, on a drop naming one of those sources; recorded as asked about and left
+# standing on a drop naming none, which the analyst report treats as any sentence a check left
+# standing (T-613).
 _VERBATIM_LEFT_OUT = (
-    "a keep no check passes, or a refused drop naming such a source, leaves it out of the "
-    "analyst report, which the bundle prints whole; a drop naming no such source is recorded "
-    "as asked about and left standing"
+    "a drop naming such a source leaves it out of the analyst report, which the "
+    "bundle prints whole; a drop naming no such source is recorded as asked about and left "
+    "standing"
 )
 
 
@@ -5931,9 +5917,8 @@ def _whole_ends(passage: Passage, sentence: str) -> str:
     """Every end that passes for ``sentence`` of a field answered whole, and what becomes of
     it where none does: its own where the ledger's lines hold it or no keep passes for it
     (:func:`_closing_ends`), :data:`_WHOLE_ENDS` for any other."""
-    values = f" {_sentence_start(_VALUES_STAND)}" if _values_alone(passage, sentence) else ""
     return _closing_ends(passage, sentence) or (
-        f"{_WHOLE_ENDS}. {safe_finding_value(_left_out_end(passage))}{values}"
+        f"{_WHOLE_ENDS}. {safe_finding_value(_left_out_end(passage, sentence))}"
     )
 
 
@@ -5955,7 +5940,7 @@ def _closing_ends(passage: Passage, sentence: str) -> str:
     if held or not passage.closing or sentence not in passage.unkept:
         return held
     return f"{_UNKEPT_ENDS}." + (
-        f" {safe_finding_value(_left_out_end(passage))}" if passage.whole else ""
+        f" {safe_finding_value(_left_out_end(passage, sentence))}" if passage.whole else ""
     )
 
 
@@ -5993,6 +5978,16 @@ def _listing_says_read(
     return listing
 
 
+def _ledger_contradicts(passage: Passage, sentence: str, by_id: Mapping[str, Passage]) -> bool:
+    """Whether the ledger itself says otherwise of ``sentence`` of a closing ``passage``: it calls
+    code not read that an entry lists (:func:`_listing_says_read`), or says a call failed that a
+    later call redid, whatever else it holds."""
+    return bool(
+        _listing_says_read(passage, sentence, by_id)
+        or (passage.sourced_check is not None and passage.sourced_check(sentence, (), "", ""))
+    )
+
+
 def _ledger_refuses_keep(passage: Passage, sentence: str, by_id: Mapping[str, Passage]) -> bool:
     """Whether the checks of a keep refuse every keep of ``sentence`` of a closing ``passage``,
     whatever sources it names: the ledger's listing says otherwise of it
@@ -6005,10 +6000,8 @@ def _ledger_refuses_keep(passage: Passage, sentence: str, by_id: Mapping[str, Pa
         return bool(
             count_disagrees(sentence, passage.counts) or _decisive_unread(passage, sentence)
         )
-    return bool(
-        _listing_says_read(passage, sentence, by_id)
-        or (passage.sourced_check is not None and passage.sourced_check(sentence, (), "", ""))
-        or count_disagrees(sentence, passage.counts)
+    return _ledger_contradicts(passage, sentence, by_id) or count_disagrees(
+        sentence, passage.counts
     )
 
 
@@ -6017,8 +6010,9 @@ def _unread_end(
 ) -> str:
     """What becomes of ``sentence`` where ``row`` (``None``: no row lists it), a row whose
     refusal names a listing of code it or its rewrite calls not read, is its last answer and
-    refused: in a closing passage, a keep leaves it out, and a rewrite too where every source
-    it names is one the passage rests on (:func:`_rests_on_a_source`); else, for a sentence
+    refused: in a closing passage, a keep leaves it out, and a rewrite too where the ledger says
+    otherwise of the sentence (``Passage.denied``) and every source the row names is one the
+    passage rests on (:func:`_rests_on_a_source`); else, for a sentence
     whose own clause calls code not read that an entry lists (:func:`_decisive_unread`), the
     platform appends the ledger's listing fact to it, in the body whatever the row, in a
     closing passage where a rewrite names no such source, where a drop of it is refused, or
@@ -6026,12 +6020,12 @@ def _unread_end(
     a sentence of a field answered whole or one the ledger's lines hold, each told its own
     end, left out (:func:`_told_the_end`, T-600)."""
     appended = "the platform appends the ledger's listing fact to it"
-    if passage.whole or _held_by_the_ledger(passage, sentence):
+    if passage.whole or _ledger_denies_call(passage, sentence):
         return ""
     if passage.closing and row is not None and row.decision == "keep":
         return "a keep of it is refused whatever it names, and leaves it out of the report"
     if passage.closing and row is not None and row.decision == "rewrite":
-        if _rests_on_a_source(row, by_id):
+        if sentence in passage.denied and _rests_on_a_source(row, by_id):
             return "refused, a rewrite resting on the sources it names leaves it out of the report"
     if not _decisive_unread(passage, sentence):
         return ""
@@ -6100,7 +6094,7 @@ def _held_ends(passage: Passage, sentence: str) -> str:
         [
             f"{said[0]}.",
             *(_sentence_start(part) for part in said[1:]),
-            _left_out_end(passage),
+            _left_out_end(passage, sentence),
         ]
     )
 
@@ -6118,7 +6112,7 @@ def _named_body_ends(passage: Passage, sentence: str) -> str:
         f"{'holds' if len(ids) == 1 else 'hold'} lines on: "
         + (_HELD_UNKEPT_BODY_ENDS if sentence in passage.unkept else _HELD_NAME_BODY_ENDS)
         + ". "
-        + _sentence_start(_LEFT_OUT_END)
+        + _sentence_start(_ONLY_A_DROP_END)
     )
 
 
@@ -6174,8 +6168,8 @@ def _answer_violations(
     number = safe_finding_value(index + 1)
     where = safe_finding_value(passage.id)
     out: list[Violation] = []
-    # A sentence the ledger's own lines hold is left out where no answer for it passes
-    # (:data:`_LEFT_OUT_END`): a drop of it is an answer, in the body as in a closing passage.
+    # A drop of a sentence the ledger's own lines hold is an answer, in the body as in a
+    # closing passage.
     held = span is not None and bool(_held_by_the_ledger(passage, span[2]))
     # A passage printed in its writer's own words: a sentence of it is kept on a source's words
     # or dropped on its reason, never rewritten (T-613).
@@ -8141,7 +8135,7 @@ def _held_unlisted(
     (the retry's question; its record keeps the bounded copy, T-736); one whose own clause calls
     listed code not read and that no row rewrote is asked about with the listing named. One
     the passage writes more than once, which no row can name, is not asked about: a refusal
-    the round cannot act on opens no retry, and one the ledger's own lines hold is left out
+    the round cannot act on opens no retry, and one the ledger says otherwise of is left out
     each time it stands (:func:`apply_rows`, T-600). A sentence of a field answered whole
     is told what the field is, its ends and what an emptied one prints; where no row could
     be read (``read`` false), one nothing but its field's kind holds is not asked about:
@@ -8559,7 +8553,7 @@ def prompt_text(passages: Sequence[Passage]) -> str:
                     lines.append(
                         f"  [{passage.id}] each of these denies something and names what a "
                         f"ledger.N fact shows (an API's call lines, an export, a decoded text); "
-                        f"{ends}; {_LEFT_OUT_END}: "
+                        f"{ends}; {_ONLY_A_DROP_END}: "
                         + "; ".join(
                             f"{quoted_value(sentence)} ({', '.join(ids)})"
                             for sentence, ids in by_ends.items()
@@ -8645,13 +8639,10 @@ def prompt_text(passages: Sequence[Passage]) -> str:
         # Said once for every field answered whole, not per passage (T-600).
         lines.append(
             f"Of these, {', '.join(f'[{p.id}]' for p in whole)} are value cells and capability "
-            f"bullets: for each sentence of them{but}, {_LEFT_OUT_END}; "
+            f"bullets: for each sentence of them{but}, {_ONLY_A_DROP_END.removeprefix('only ')}; "
             + "; ".join(dict.fromkeys(p.emptied for p in whole))
             + "."
         )
-        alone = [p.id for p in whole if any(_values_alone(p, s) for s in _sentences_of(p.text))]
-        if alone:
-            lines.append(f"In {', '.join(f'[{pid}]' for pid in alone)} {_VALUES_STAND}.")
     return "\n".join(lines)
 
 
@@ -8776,41 +8767,6 @@ def _rests_on_a_source(row: AgreementRow, by_id: dict[str, Passage]) -> bool:
         (source := by_id.get(_form(name))) is not None
         and (source.kind in (FACT, SECTION_5, DEBATE) or source.source_only)
         for name in row.sources
-    )
-
-
-def _held_sources(row: AgreementRow, by_id: dict[str, Passage]) -> list[str]:
-    """The names a row gives that are sources the round holds (:func:`_names_a_source`), in
-    the row's order, each once: what a record of its sentence names as its sources (T-895)."""
-    return list(
-        dict.fromkeys(
-            source.id
-            for name in row.sources
-            if (source := by_id.get(_form(name))) is not None
-            and (source.kind in (FACT, SECTION_5, DEBATE) or source.source_only)
-        )
-    )
-
-
-def _unkept_closing_rewrite(
-    passage: Passage,
-    sentence: str,
-    row: AgreementRow,
-    found: Sequence[Violation],
-    by_id: dict[str, Passage],
-) -> bool:
-    """Whether a closing sentence whose rewrite is still refused after the retry, on a row
-    naming something the round holds no such source for, is left out as the same row naming
-    only sources is: a refusal other than the unknown name stands and the row names a source
-    the round holds, whatever else it names; or the round read the rewrite as keeping the
-    sentence (:func:`repeats_sentence`) and refused that keep, whatever the row names. Never
-    where the round told the sentence the platform's qualification instead
-    (:func:`_unread_end`): that end stands (T-895)."""
-    if not passage.closing or _unread_end(passage, sentence, row, by_id):
-        return False
-    refused = any(violation.code != UNKNOWN_SOURCE_CODE for violation in found)
-    return (refused and _names_a_source(row, by_id)) or (
-        _unbacked(found) and repeats_sentence(sentence, row.rewrite)
     )
 
 
@@ -9057,44 +9013,6 @@ def _loses_a_held_value(
 
 # The refusals of a keep that speak of its quote and the source given for it alone.
 _QUOTE_CODES = frozenset({KEEP_UNQUOTED_CODE, UNKNOWN_SOURCE_CODE})
-
-
-def _values_alone(passage: Passage, sentence: str) -> bool:
-    """Whether ``sentence`` is a value cell's, states values and no act
-    (:func:`entry_denials.only_values`), and no line of the ledger's holds it."""
-    return (
-        passage.whole == _CELL_WHOLE
-        and not passage.verbatim
-        and only_values(sentence)
-        and not _held_by_the_ledger(passage, sentence)
-    )
-
-
-def _cell_held(
-    passage: Passage, sentence: str, found: Sequence[Violation], refuted: Refuted
-) -> list[str]:
-    """The cited entries that hold every value of a cell of values alone
-    (:func:`_values_alone`) whose keep was refused for its quote alone (``found``), and write
-    each of its plain words; ``[]`` for any other sentence, and where one value is held
-    nowhere or only as the platform gave it."""
-    held = refuted.held
-    if (
-        held is None
-        or any(v.code not in _QUOTE_CODES for v in found)
-        or not _values_alone(passage, sentence)
-    ):
-        return []
-    ids = [i for i in sorted(entry_ids_in(sentence) | passage.cites) if held.entries.has_text(i)]
-    values = checkable_values(sentence)
-    out: list[str] = []
-    for value in (*values, *sorted(content_words(sentence))):
-        if value in values and refuted.gave(value):
-            return []
-        holder = next((i for i in ids if value_held(held.entries, i, value)), "")
-        if not holder:
-            return []
-        out.append(holder)
-    return list(dict.fromkeys(out))
 
 
 # The most characters of rows one sentence's question shows, and one retry's in all.
@@ -9346,6 +9264,7 @@ def apply_rows(
     entries: EntryTexts | None = None,
     asked: bool = True,
     refuted: Refuted | None = None,
+    unasked: Collection[tuple[str, str]] = frozenset(),
 ) -> tuple[dict[str, int], list[Violation]]:
     """Put each rewrite that passes every check where its sentence stands; the counts.
 
@@ -9358,30 +9277,27 @@ def apply_rows(
     with what stood; a sentence of a passage shown for reading is listed:
     kept, and returned the same way (``LISTED_CODE``). A section 5 rewrite
     resting on a routine whose code no entry lists is the platform's
-    (``_platform_rewrites``). A sentence of a closing passage (the conclusion,
-    the limitations) whose rewrite still fails, on a row every source of which it
-    may rest on, is left out of the passage and returned with what stood
-    (``DROPPED_CODE``); so is one on a row also naming what the round holds no source for,
-    where :func:`_unkept_closing_rewrite` says so, its record naming only the sources the
-    round holds (T-895). A sentence the ledger's own lines hold (:func:`_held_by_the_ledger`)
-    that no answer passing the checks answers is left out the same way, of a closing passage
-    or of the body, where it would otherwise print as written: one whose answer a check
-    refuses, recorded with what holds it and every code refusing the answer, and one no row
-    answers, recorded with what holds it; where this function already changes or leaves out
-    the sentence, that end stands, with its own record, and the platform's qualification
-    takes neither such a sentence nor, where a row was read, one of a field answered whole
-    (:func:`_qualify_unread_left`). A drop of it is the round's answer, recorded with what
-    holds it (T-600). A row that passes answers its sentence, whatever another row for it
-    says. One the passage writes more than once, which no row can name, is left out each
-    time it stands. Where
-    no row at all can be read, or the question got no answer (``asked`` false: the call
-    failed; nothing else is changed then), each such sentence is left out for that one
-    reason. A sentence of a passage printed in its writer's own words whose answer does not
-    pass is left out, but where its drop names no source such a sentence is read against
-    (:func:`_names_a_source`): recorded as asked about and left standing, as the text its
-    place stores holds it (T-613). A sentence whose rewrite the run's record says otherwise of
-    (:data:`_STANDS_CODES`) stands as written in every passage, a closing one and one the
-    ledger's lines hold among them. Every other answer ends by the rules above.
+    (``_platform_rewrites``).
+
+    Left out of its passage and returned with what stood (``DROPPED_CODE``) is a sentence
+
+    - the model drops; of a passage whose sentences are answered each (:func:`_ends_on_answer`),
+      also where the checks refused the drop, was the model told why: a refusal in ``unasked``
+      was raised when no turn was left (:func:`_had_its_turn`);
+    - the ledger itself says otherwise of (:func:`_ledger_denies`), the sentence and not a
+      rewrite of it, where nothing that passes answers it, or it is written more than once,
+      which no row can name; where the platform sets the ledger's fact after it
+      (:func:`_qualify_unread_left`) it stands with that.
+
+    Any other sentence asked about, or that the answer rewrites, whose answer the checks refuse
+    stands as written and is recorded with its passage (``HELD_KEPT_CODE``), which the section
+    printing it counts at its end. Where the question got no answer (``asked`` false) nothing
+    changes. Where this function already changes a sentence, that end stands with its own record. A
+    row that passes answers its sentence, whatever another row for it says. A sentence of a passage
+    printed in its writer's own words is left out only on a row naming a source it is read against
+    (:func:`_names_a_source`); a drop naming none is recorded as asked about and left standing, as
+    the text its place stores holds it (T-613). A sentence whose rewrite the run's record says
+    otherwise of (:data:`_STANDS_CODES`) stands as written in every passage, with no such record.
     """
     by_id = {passage.id: passage for passage in passages}
     if refuted is None:
@@ -9407,33 +9323,16 @@ def apply_rows(
         "dropped": 0,
         "qualified": 0,
         "held_kept": 0,
-        # Closing sentences kept as written on a quote standing whole in one sentence of a
-        # section 5 passage, refused only on the words of what they deny something of (T-736).
-        "kept_on_quote": 0,
     }
     # Each row placed by its sentence, recorded so (T-736).
     listed: list[Violation] = _placed_records(payload) if asked else []
     written: list[Violation] = []
     spans: dict[str, list[tuple[int, int, str]]] = {}
-    # Each closing sentence kept on a quote standing in one sentence of its source, with where
-    # its span stands among the passage's: decided once every other end is in, as the round
-    # may leave that source's sentence out or change it (T-736).
-    moved: list[
-        tuple[
-            Passage,
-            int,
-            str,
-            tuple[int, int, str, int],
-            AgreementRow,
-            Sequence[Violation],
-            Passage,
-            str,
-        ]
-    ] = []
-    # Each sentence the ledger's own lines hold that would print as written though no answer
-    # for it passed: left out once every other end is in (T-600), with the record of why.
+    # Each sentence to be left out once every other end is in (T-600), with the record of why.
     unpassed: list[tuple[Passage, tuple[int, int, str, int], str, Sequence[Violation], str]] = []
     answered: set[tuple[str, int]] = set()
+    # Each sentence standing though a check refused its answer, with its record.
+    unaccepted: dict[tuple[str, int], tuple[tuple[int, int, str, int], Violation]] = {}
     rows = _rows(payload) if asked else []
     checked, passed = _checked_rows(rows, by_id, _sentences, citable, items, entries, refuted)
     for index, row, passage, own, rewritten, span, _told in checked:
@@ -9449,26 +9348,25 @@ def apply_rows(
             passage is not None
             and span is not None
             and span[2] in dict(passage.recorded)
-            and not _held_by_the_ledger(passage, span[2])
+            and not _ledger_denies(passage, span[2])
             and found
         ):
             # The recorded fact follows it below (:func:`_after_the_sentence`).
             counts["not_applied"] += 1
             continue
         held = _ends_on_answer(passage, span[2]) if passage and span else ""
+        denied = passage is not None and span is not None and _ledger_denies(passage, span[2])
         # Why such a sentence is left out where its answer is refused.
-        refused = (
-            ("the ledger says otherwise; " if _ledger_says_otherwise(found) else "")
-            + (
+        refused = "; ".join(
+            [
+                *(["the ledger says otherwise"] if denied else []),
                 "no rewrite of it passed the checks"
                 if row.decision == "rewrite"
-                else f"its last answer, a {row.decision}, was refused"
-            )
-            + f"; {held}"
-            if held and found
-            else ""
+                else f"its last answer, a {row.decision}, was refused",
+                *([held] if held else []),
+            ]
         )
-        if refused and passage is not None and span is not None:
+        if found and passage is not None and span is not None:
             if passage.verbatim and row.decision == "drop" and not _names_a_source(row, by_id):
                 # A verbatim sentence is left out only on a source it contradicts: a drop
                 # naming none records it as asked about and left standing; one naming one
@@ -9477,12 +9375,11 @@ def apply_rows(
                 if passage.left_standing is not None:
                     passage.left_standing(span[2])
                 continue
-            if row.decision == "drop" or (
-                row.decision == "keep"
-                and not (passage.closing and (_ledger_says_otherwise(found) or _unbacked(found)))
+            if row.decision == "drop" and (
+                denied or (held and _had_its_turn(found, f"sentences.{index}", unasked))
             ):
-                # A refused drop, or a refused keep this function would let stand: left out
-                # below, unless the platform's qualification takes the sentence first.
+                # A refused drop: left out below, unless the platform's qualification takes
+                # the sentence first.
                 unpassed.append((passage, span, refused, found, f"sentences.{index}"))
                 continue
         if row.decision == "keep":
@@ -9512,75 +9409,55 @@ def apply_rows(
                         answered=True,
                     )
                 )
-            elif (
-                passage is not None
-                and passage.closing
-                and (_ledger_says_otherwise(found) or _unbacked(found))
+            elif passage is not None and (
+                (passage.closing and _ledger_says_otherwise(found)) or (found and denied)
             ):
-                # A closing sentence the ledger itself says otherwise of (a failed
-                # call a later call redid), or kept on no source or a quote the checks
-                # refused, is never kept as written: the closing sections state only
-                # what a source backs. Left out, and recorded with what stood and the
-                # refused keep's sources, quote or reason (T-568).
+                # A sentence the ledger itself says otherwise of (a failed call a later
+                # call redid, code an entry lists called not read) is never kept as written: left
+                # out, and recorded with what stood (T-568). A keep refused on its source or its
+                # quote alone stands: no source states otherwise of it.
                 taken = spans.setdefault(passage.id, [])
                 if span is None or any(
                     span[0] < end and start < span[1] for start, end, _ in taken
                 ):
                     counts["not_applied"] += 1
                     continue
-                in_words = _in_source_words(passage, span[2], row, found, by_id)
-                if in_words is not None:
-                    # Refused only on the words of what it denies something of, its quote
-                    # standing in one sentence of its source: it stands as written where the
-                    # round leaves that sentence as it is, decided once the round's every
-                    # removal and qualification is in (T-736).
-                    moved.append(
-                        (passage, len(taken), f"sentences.{index}", span, row, found, *in_words)
-                    )
-                    taken.append((span[0], span[1], ""))
-                    continue
-                if holders := _cell_held(passage, span[2], found, refuted):
-                    # A cell of values: its quote backs it not, and the entries it cites do.
-                    counts["kept"] += 1
-                    counts["held_kept"] += 1
-                    listed.append(
-                        _kept_without_its_quote(
-                            passage,
-                            f"sentences.{index}",
-                            span[2],
-                            found,
-                            f"{', '.join(holders)} "
-                            f"{'holds' if len(holders) == 1 else 'hold'} every value it states",
-                        )
-                    )
-                    continue
                 taken.append((*left_out_span(passage.text, span[0], span[1]), ""))
                 counts["dropped"] += 1
-                why = (
-                    "the ledger says otherwise"
-                    if _ledger_says_otherwise(found)
-                    else "kept on no source a check accepts: "
-                    + (
-                        f"{', '.join(_form(s) for s in row.sources)}, quoting "
-                        f"{_capped(row.quote)!r}"
-                        if row.sources
-                        else f"no source, because {_capped(row.reason)!r}"
+                written.append(
+                    _left_out(
+                        passage,
+                        f"sentences.{index}",
+                        span[2],
+                        "the ledger says otherwise",
+                        found,
                     )
                 )
-                written.append(_left_out(passage, f"sentences.{index}", span[2], why, found))
             else:
                 counts["kept"] += 1
+                asked_about = (
+                    passage is not None and standing is not None and standing[2] in passage.held
+                )
+                if found and asked_about and passage is not None and standing is not None:
+                    # Its ground refused: it stands, and its section says so. A keep of a
+                    # sentence nothing was asked of says nothing about it.
+                    unaccepted.setdefault(
+                        (passage.id, standing[0]),
+                        (standing, _unaccepted(passage, standing[2], row, found, index)),
+                    )
                 if (
                     passage is not None
                     and (passage.closing or absent)
                     and standing is not None
-                    and standing[2] in passage.held
+                    and asked_about
                 ):
                     counts["held_kept"] += 1
+                    if found:
+                        continue
                     # A closing sentence kept on a source whose quote passed every
                     # check, on two or more words of what it denies something of, is
-                    # counted; one kept on no source, on a source a check refused, or
-                    # on fewer of those words, is recorded with what it rests on (T-568).
+                    # counted; one kept on no source, or on fewer of those words, is recorded with
+                    # what it rests on (T-568).
                     reason = (
                         entry_keep_reason(
                             standing[2], row.quote, [by_id.get(_form(n)) for n in row.sources]
@@ -9597,15 +9474,13 @@ def apply_rows(
                         )
                         or keep_record_reason(standing[2], row.quote, generic_words(by_id))
                     )
-                    if row.sources and not found and not reason:
+                    if row.sources and not reason:
                         continue
                     rests = (
                         f"{', '.join(_form(s) for s in row.sources)}, quoting "
-                        f"{_capped(row.quote)!r}, "
-                        + (f"a source the checks refused ({_codes_of(found)})" if found else reason)
+                        f"{_capped(row.quote)!r}, {reason}"
                         if row.sources
                         else f"no source, because {_capped(row.reason)!r}"
-                        + (f", which the checks refused ({_codes_of(found)})" if found else "")
                     )
                     listed.append(
                         Violation(
@@ -9630,6 +9505,11 @@ def apply_rows(
                 or any(span[0] < end and start < span[1] for start, end, _ in taken)
             ):
                 counts["not_applied"] += 1
+                if found and passage is not None and span is not None:
+                    unaccepted.setdefault(
+                        (passage.id, span[0]),
+                        (span, _unaccepted(passage, span[2], row, found, index)),
+                    )
                 continue
             # Left out on the model's reason, recorded with what stood (T-568), and, for a
             # sentence the ledger's lines hold, what holds it (T-600).
@@ -9679,35 +9559,28 @@ def apply_rows(
             counts["not_applied"] += 1
             continue
         if found:
-            if _stands(found) or _decided_by_none(row, index, passage, span[2], by_id):
+            if not denied and (
+                _stands(found) or _decided_by_none(row, index, passage, span[2], by_id)
+            ):
                 # What decides the sentence is the entry it cites, or the judge's decision, and
                 # both say what it says; an open question decides nothing: it is neither
                 # rewritten nor left out.
                 counts["not_applied"] += 1
                 continue
-            if passage.closing and (
-                _rests_on_a_source(row, by_id)
-                or (not refused and _unkept_closing_rewrite(passage, span[2], row, found, by_id))
-            ):
-                # A closing sentence a source says otherwise than is never kept
-                # as written: left out, and recorded with what stood. A name the round holds
-                # no source for decides no such end: the record names the sources it holds,
-                # or says it holds none (T-895).
+            if denied and passage.closing and _rests_on_a_source(row, by_id):
+                # A closing sentence the ledger says otherwise of is never kept
+                # as written: left out, and recorded with what stood.
                 taken.append((*left_out_span(passage.text, span[0], span[1]), ""))
                 counts["dropped"] += 1
-                held_names = ", ".join(_held_sources(row, by_id))
                 written.append(
                     Violation(
                         code=DROPPED_CODE,
                         message=(
                             "The agreement question lists a sentence of "
                             f"{safe_finding_value(passage.label)}"
-                            + (
-                                f" as saying otherwise than {safe_finding_value(held_names)}"
-                                if held_names
-                                else ", its row naming no source the round holds"
-                            )
-                            + ", and no rewrite of it passed the checks: it is left out of the "
+                            " as saying otherwise than "
+                            f"{safe_finding_value(', '.join(_form(s) for s in row.sources))}"
+                            ", and no rewrite of it passed the checks: it is left out of the "
                             f"section: {safe_finding_value(span[2])!r}."
                         ),
                         path=f"sentences.{index}",
@@ -9737,12 +9610,15 @@ def apply_rows(
                         path=f"sentences.{index}",
                     )
                 )
-            elif refused:
-                # A refused rewrite of a sentence the ledger's lines hold, which would print
+            elif denied:
+                # A refused rewrite of a sentence the ledger says otherwise of, which would print
                 # as written: left out below, unless the platform's qualification takes it.
                 unpassed.append((passage, span, refused, found, f"sentences.{index}"))
             else:
                 counts["not_applied"] += 1
+                unaccepted.setdefault(
+                    (passage.id, span[0]), (span, _unaccepted(passage, span[2], row, found, index))
+                )
             continue
         # A section 5 rewrite is the platform's, built from the passage's own
         # text: put in as it stands, never read back.
@@ -9775,26 +9651,18 @@ def apply_rows(
             _qualify_unread_left(passages, by_id, spans, _sentences, counts, whole=not rows)
         )
     written.extend(_after_the_sentence(passages, by_id, spans, _sentences, counts, passed))
-    # Why a held sentence no row answers is left out: one reason for every such sentence
-    # where the question got no answer at all.
-    unanswered = (
-        "no answer was given for it" if rows else "the agreement question got no answer at all"
-    )
-    for passage in passages:
+    # What the ledger says otherwise of, which the question put to the model by name and no row
+    # answers, is left out; nothing is where the call failed.
+    for passage in passages if asked else ():
         if not _writable(passage) or passage.write is None:
             continue
-        ledger_held = [
-            s for s, _ids in (*passage.ledger_named, *passage.redone_named, *passage.failure_said)
-        ]
-        # A field answered whole leaves out each sentence no answer reached, but not where
-        # the question got no answer at all: a failed call blanks no table and no summary.
-        whole = _sentences_of(passage.text) if passage.whole and rows else []
-        whole = [sentence for sentence in whole if sentence not in passage.hedges]
-        for sentence in dict.fromkeys([*ledger_held, *whole]):
+        named = [s for s, _ids in (*passage.redone_named, *passage.failure_said)]
+        for sentence in dict.fromkeys([*named, *passage.denied]):
             span = _sentences(passage).span(sentence)
             held = _ends_on_answer(passage, sentence)
             if span is not None and (passage.id, span[0]) not in answered:
-                unpassed.append((passage, span, f"{unanswered}; {held}", (), _held_at(passage)))
+                why = f"no answer was given for it; {held or 'the ledger says otherwise'}"
+                unpassed.append((passage, span, why, (), _held_at(passage)))
             elif span is None:
                 # Written more than once: no row can name it, so it is left out each time.
                 copied = sentence.strip()
@@ -9804,7 +9672,7 @@ def apply_rows(
                             passage,
                             (start, start + len(copied), copied, -1),
                             f"it stands more than once in the passage, so no answer could "
-                            f"name it; {held}",
+                            f"name it; {held or 'the ledger says otherwise'}",
                             (),
                             _held_at(passage),
                         )
@@ -9821,8 +9689,12 @@ def apply_rows(
         taken.append((*left_out_span(passage.text, span[0], span[1]), ""))
         counts["dropped"] += 1
         written.append(_left_out(passage, path, span[2], why, refusals, every_code=True))
-    for passage, at, path, span, row, refusals, source, said in moved:
-        written.append(_moved(passage, at, path, span, row, refusals, source, said, spans, counts))
+    # Of these, the ones no other end took stand.
+    listed.extend(
+        record
+        for (pid, _at), (span, record) in unaccepted.items()
+        if not any(span[0] < end and start < span[1] for start, end, _ in spans.get(pid, ()))
+    )
     for pid, rewrites in spans.items():
         if not rewrites:
             continue
@@ -9841,58 +9713,37 @@ def apply_rows(
     return counts, [*listed, *written]
 
 
-def _moved(
-    passage: Passage,
-    at: int,
-    path: str,
-    span: tuple[int, int, str, int],
-    row: AgreementRow,
-    found: Sequence[Violation],
-    source: Passage,
-    said: str,
-    spans: dict[str, list[tuple[int, int, str]]],
-    counts: dict[str, int],
-) -> Violation:
-    """End a closing sentence kept on a quote standing in one sentence of its source, once every
-    other end of the round is in, and its record (T-736).
-
-    The sentence stands as written (``KEPT_ON_ITS_QUOTE_CODE``) unless the round left the
-    source's sentence holding the quote out of its passage or changed it there: then it is left
-    out, as any refused keep (``DROPPED_CODE``). ``at`` is where its span stands among the
-    passage's in ``spans``."""
-    taken = spans[passage.id]
-    starts = _sentence_units(source.text)[0][said][0]
-    ends = starts + len(said)
-    if not any(start < ends and starts < end for start, end, _ in spans.get(source.id, [])):
-        taken[at] = (span[0], span[1], passage.text[span[0] : span[1]])
-        counts["kept_on_quote"] += 1
-        return _kept_on_its_quote(passage, path, span[2], row, source)
-    taken[at] = (*left_out_span(passage.text, span[0], span[1]), "")
-    counts["dropped"] += 1
-    why = f"the sentence of {source.id} holding its quote is left out or changed by this round"
-    return _left_out(passage, path, span[2], why, found)
-
-
-def _kept_without_its_quote(
-    passage: Passage, path: str, sentence: str, found: Sequence[Violation], why: str
-) -> Violation:
-    """The record of a closing sentence that stands though the quote given for it was refused."""
-    return Violation(
-        code=HELD_KEPT_CODE,
-        message=(
-            "The agreement question kept a held sentence of "
-            f"{safe_finding_value(passage.label)} on a quote the checks refused "
-            f"({safe_finding_value(_codes_of(found))}), and {safe_finding_value(why)}: "
-            f"{safe_finding_value(sentence)!r} stands as written."
-        ),
-        path=path,
-        answered=True,
-    )
-
-
 def _codes_of(found: Sequence[Violation]) -> str:
     """The codes of the findings, each once, in order."""
     return ", ".join(dict.fromkeys(violation.code for violation in found))
+
+
+def _unaccepted(
+    passage: Passage, sentence: str, row: AgreementRow, found: Sequence[Violation], index: int
+) -> Violation:
+    """The record of a ``sentence`` that stands though the checks refused its ``row``, quoted
+    whole, naming the passage whose section counts it (``analyst.counted``)."""
+    return Violation(
+        code=HELD_KEPT_CODE,
+        message=(
+            (
+                f"The agreement question kept a sentence of {safe_finding_value(passage.label)} on "
+                f"{safe_finding_value(', '.join(_form(s) for s in row.sources) or 'no source')}, "
+                f"{safe_finding_value('quoting' if row.sources else 'because')} "
+                f"{safe_finding_value(_capped(row.quote if row.sources else row.reason))!r}, "
+                f"which the checks refused ({safe_finding_value(_codes_of(found))})"
+                if row.decision == "keep"
+                else "The agreement question's answer for a sentence of "
+                f"{safe_finding_value(passage.label)}, a {safe_finding_value(row.decision)}, was "
+                f"refused by the checks ({safe_finding_value(_codes_of(found))})"
+            )
+            + f": {safe_finding_value(sentence, whole=True)!r} stands as written."
+        ),
+        path=f"sentences.{index}",
+        answered=True,
+        subject=passage.id,
+        stood=safe_finding_value(sentence, whole=True),
+    )
 
 
 def _fact_fallback(
@@ -9919,14 +9770,22 @@ def _fact_fallback(
 _LEDGER_CODES = frozenset({FAILURE_REDONE_CODE, UNREAD_STANDING_CODE})
 
 
+def _refusal(violation: Violation) -> tuple[str, str]:
+    """A refusal by its check and the row it is of, whatever its message and its place add."""
+    return violation.code, ".".join(violation.path.split(".")[:2])
+
+
+def _had_its_turn(
+    found: Sequence[Violation], row: str, unasked: Collection[tuple[str, str]]
+) -> bool:
+    """Whether the model was asked about a refusal of its ``row`` and answered: a refusal no
+    turn was left for is recorded, and changes nothing in the report."""
+    return any((violation.code, row) not in unasked for violation in found)
+
+
 def _ledger_says_otherwise(found: Sequence[Violation]) -> bool:
     """Whether a row's findings include one the ledger decides (:data:`_LEDGER_CODES`)."""
     return any(violation.code in _LEDGER_CODES for violation in found)
-
-
-def _unbacked(found: Sequence[Violation]) -> bool:
-    """Whether a closing keep's findings say no source backs it (``KEEP_UNQUOTED_CODE``)."""
-    return any(violation.code == KEEP_UNQUOTED_CODE for violation in found)
 
 
 def _keep_sources(sources: Sequence[Passage | None], *, body: bool) -> list[Passage]:
@@ -9943,84 +9802,9 @@ def _keep_sources(sources: Sequence[Passage | None], *, body: bool) -> list[Pass
     ]
 
 
-def _in_source_words(
-    passage: Passage,
-    sentence: str,
-    row: AgreementRow,
-    found: Sequence[Violation],
-    by_id: dict[str, Passage],
-) -> tuple[Passage, str] | None:
-    """The source and its one sentence holding the quote of a closing sentence the row keeps,
-    on which that sentence stands as written, or ``None`` (T-705, T-736).
-
-    Only for a keep of a sentence of the conclusion, the limitations, a value cell or a
-    capability bullet whose every finding is the quote's refusal (``KEEP_UNQUOTED_CODE``),
-    where the checks refuse the quote on the words of what the sentence denies something of
-    alone (:data:`_SUBJECT_REFUSALS`: too few of the words before its negation, or none of what
-    a denied item is): read without those two tests, the quote passes every other. The words
-    are the one sentence of a section 5 passage the row names, the body the code's reading
-    backs, that holds the whole quote in whole words (:func:`_holding`), as it writes them. No
-    word decides what the sentence refers to: it is not moved. A quote no one such sentence
-    holds (one running across two, or standing in two) gives none, as a fact or a debate round
-    does. A text printed in its writer's own words gives none either.
-    """
-    if (
-        row.decision != "keep"
-        or not passage.closing
-        or passage.verbatim
-        or not found
-        or any(violation.code != KEEP_UNQUOTED_CODE for violation in found)
-    ):
-        return None
-    named = _keep_sources([by_id.get(_form(name)) for name in row.sources], body=False)
-    asked = partial(
-        _quote_problem,
-        sentence,
-        row.quote,
-        named,
-        generic_words(by_id),
-        by_id,
-        place=passage.place_label,
-    )
-    if asked() not in _SUBJECT_REFUSALS or asked(subject=False):
-        return None
-    held = [
-        (source, said)
-        for source in named
-        if source.kind == SECTION_5
-        for said in _holding(source.text, row.quote)
-    ]
-    if len(held) != 1:
-        return None
-    return held[0]
-
-
-def _holding(text: str, quote: str) -> list[str]:
-    """Each sentence of ``text`` (:func:`_sentence_units`) that holds the whole quote, as
-    :func:`absence_answers.quote_stands` reads it, beginning and ending at word boundaries;
-    as written, in order, once for each place it stands."""
-    from malspark.reporting.absence_answers import _quoted, _spaced
-
-    said = _quoted(quote)
-    if quote_too_short(quote):
-        return []
-    # The quote's first and last characters, where they are a word's, stand at its edges.
-    whole = re.compile(
-        (r"(?<!\w)" if re.match(r"\w", said) else "")
-        + re.escape(said)
-        + (r"(?!\w)" if re.search(r"\w$", said) else "")
-    )
-    starts, _ends = _sentence_units(text)
-    return [
-        unit
-        for _at, unit in sorted((at, unit) for unit, ats in starts.items() for at in ats)
-        if whole.search(_spaced(unit))
-    ]
-
-
 # The words of the mark beside a value cell kept as written on its quote
-# (``KEPT_ON_ITS_QUOTE_CODE``), in the console, the run comparison and the single-file report the
-# bundle prints. The analyst report says the same once at the end of the section
+# (``LEGACY_KEPT_ON_ITS_QUOTE_CODE``), in the console, the run comparison and the single-file
+# report the bundle prints. The analyst report says the same once at the end of the section
 # (``analyst._stands_as_written``).
 KEPT_ON_ITS_QUOTE_MARK = (
     "stands as the report model wrote it: the quote given for it names too little of what it "
@@ -10031,25 +9815,6 @@ KEPT_ON_ITS_QUOTE_MARK = (
 _KEPT_HEAD = "The agreement question keeps a sentence of "
 _KEPT_SOURCE = " as written on "
 _KEPT_TAIL = " stands as written."
-
-
-def _kept_on_its_quote(
-    passage: Passage, path: str, sentence: str, row: AgreementRow, source: Passage
-) -> Violation:
-    """The record of a closing sentence kept as written on a quote standing whole in one
-    sentence of ``source``, refused only on the words of what it denies something of (T-736)."""
-    return Violation(
-        code=KEPT_ON_ITS_QUOTE_CODE,
-        message=(
-            f"{_KEPT_HEAD}{safe_finding_value(passage.label)}"
-            f"{_KEPT_SOURCE}{safe_finding_value(source.id)}, quoting "
-            f"{safe_finding_value(row.quote)!r}, which stands whole in one sentence there, "
-            "though the keep was refused only on the words of what the sentence denies "
-            f"something of ({KEEP_UNQUOTED_CODE}): {safe_finding_value(sentence)!r}{_KEPT_TAIL}"
-        ),
-        path=path,
-        answered=True,
-    )
 
 
 # What a backslash in a string literal ``repr`` writes stands for: one character, or the code
@@ -10137,7 +9902,7 @@ def kept_on_its_quote_records(summary: Any) -> list[tuple[str, str]]:
     return [
         found
         for row in rows or ()
-        if isinstance(row, Mapping) and row.get("code") == KEPT_ON_ITS_QUOTE_CODE
+        if isinstance(row, Mapping) and row.get("code") == LEGACY_KEPT_ON_ITS_QUOTE_CODE
         if (found := kept_on_its_quote_named(str(row.get("message") or ""))) is not None
     ]
 
@@ -10154,7 +9919,7 @@ def kept_under(named: Iterable[tuple[str, str]], label: str) -> tuple[str, ...]:
 
 def kept_on_its_quote(report: MalwareReport) -> dict[str, tuple[str, ...]]:
     """By passage id, the sentences the round kept as written on their quote
-    (``KEPT_ON_ITS_QUOTE_CODE``), each as its record writes it (one line, bounded: a long one
+    (``LEGACY_KEPT_ON_ITS_QUOTE_CODE``), each as its record writes it (one line, bounded: a long one
     ends in the cut mark), read off the run's own records (``run_summary.validation``) when
     the report is rendered: the report holds no field of them, and a stored report reads as a
     new one. Each record names one, so two sentences cut to the same words stand twice. A record
@@ -10319,8 +10084,8 @@ def _qualify_unread_left(
     out, the platform sets the listing after it as it stands (``_qualified``),
     so every section that names the routine says the ledger lists it (T-562).
     A sentence reporting or refuting another's claim gets none. The model's
-    words are never changed, only appended to; what stood is recorded. A sentence the
-    ledger's own lines hold is never qualified, and one of a field answered whole only with
+    words are never changed, only appended to; what stood is recorded. A sentence
+    naming a redone call is never qualified, and one of a field answered whole only with
     ``whole``, where no row could be read: else each such sentence no answer passing the
     checks answers is left out, as its question says (:func:`apply_rows`, T-600).
     """
@@ -10330,9 +10095,9 @@ def _qualify_unread_left(
             continue
         taken = spans.setdefault(passage.id, [])
         for sentence, _ids, _own in passage.unread_listed:
-            if _held_by_the_ledger(passage, sentence):
-                # Held by the ledger's lines: left out where no answer passes, as its question
-                # says (:func:`apply_rows`, T-600).
+            if _ledger_denies_call(passage, sentence):
+                # Held to a call a later call redid: left out where no answer passes, as its
+                # question says (:func:`apply_rows`, T-600).
                 continue
             decisive = _decisive_unread(passage, sentence)
             facts = [by_id[i] for i in decisive if i in by_id and by_id[i].qualifier]
@@ -10374,7 +10139,7 @@ def _after_the_sentence(
 ) -> list[Violation]:
     """Put the counted fact behind each sentence a ``record.N`` fact is about and no answer
     passed for, and behind a kept number of runs (:data:`RUNS_COUNTED`). The sentence stays as
-    written; one the ledger's own lines hold has its own end.
+    written; one the ledger denies has its own end (:func:`_ledger_denies`).
     """
     out: list[Violation] = []
     for passage in passages:
@@ -10386,7 +10151,7 @@ def _after_the_sentence(
             if (
                 span is None
                 or not facts
-                or _held_by_the_ledger(passage, sentence)
+                or _ledger_denies(passage, sentence)
                 or any(span[0] < end and start < span[1] for start, end, _ in taken)
             ):
                 continue
@@ -10589,7 +10354,7 @@ async def _ask(
         # A retry answering only what it was asked keeps the first answer's rows
         # that passed every check; one that did not is the retry's to fix or leave,
         # but for a sentence the ledger's lines hold, whose refused row stays its last
-        # answer: no answer for it passed, and it is left out as refused (T-600).
+        # answer, and its end is that of a refused one (T-600).
         parsed = _merged_rows(
             answered[0], parsed, lambda row: _sound(row) or _held(row), _where, _apart
         )
@@ -10682,8 +10447,7 @@ async def _ask(
         shown.extend(k for v in asked for k in _by_place(v, checked[0], _places))
         tally.count([v for v in asked if not v.question_only])
 
-    # The call failing, wherever it fails, is no answer at all: each sentence the ledger's
-    # lines hold is left out for that reason, every other stands as written (T-600).
+    # The call failing, wherever it fails, is no answer at all: every sentence stands as written.
     failed = ""
     # Why the question's correction brought no answer, where it brought none.
     uncorrected: list[str] = []
@@ -10761,6 +10525,8 @@ async def _ask(
         entries=evidence_texts,
         asked=not failed,
         refuted=refuted,
+        unasked={_refusal(v) for v in violations}
+        - {_refusal(v) for v in violations if retries and not uncorrected and v not in late},
     )
     if listed:
         tally.count(listed)
@@ -10779,7 +10545,7 @@ async def _ask(
     logger.info(
         "section agreement: %d passage(s) asked about; %d sentence(s) listed, %d rewritten, "
         "%d kept, %d listed for reading, %d not applied, %d left out, %d qualified on the "
-        "ledger, %d kept on a quote standing in their source.",
+        "ledger.",
         counts["passages"],
         counts["sentences"],
         counts["rewritten"],
@@ -10788,7 +10554,6 @@ async def _ask(
         counts["not_applied"],
         counts["dropped"],
         counts["qualified"],
-        counts["kept_on_quote"],
     )
     return AgreementRound(
         summary=summary, tally=tally, degradations=[*said(), *(s for s in (failed, stands) if s)]

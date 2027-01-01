@@ -54,7 +54,7 @@ def test_a_keep_of_a_rewritable_passage_on_its_quote_is_refused() -> None:
     )
 
     assert refusals
-    assert counts["kept"] == 0
+    assert counts["dropped"] == 0
 
 
 def test_a_rewrite_repeating_its_sentence_is_no_keep_on_it() -> None:
@@ -85,7 +85,7 @@ def test_a_keep_of_a_verbatim_sentence_on_its_quote_is_refused() -> None:
     )
 
     assert refusals
-    assert counts["kept"] == 0
+    assert counts["dropped"] == 0
 
 
 def test_it_may_be_named_as_what_a_rewritable_passage_is_rewritten_against() -> None:

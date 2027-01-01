@@ -86,7 +86,7 @@ def test_a_claim_sentence_left_out_prints_a_dash_and_the_section_counts_it() -> 
 
     assert sentence not in attack and sentence not in html
     assert "| Defense Evasion | T1622 | Debugger Evasion | - |" in attack
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         attack
     )
     _bundle_keeps(bundle, "attack_claim.T1622", "returns -1 when the BeingDebugged byte is set")
@@ -98,7 +98,7 @@ def test_a_judge_note_left_out_is_not_printed_and_is_counted() -> None:
 
     assert "The judge read only the flag check" not in attack
     assert "The judge read only the flag check" not in html
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         attack
     )
     _bundle_keeps(bundle, "attack_note.T1622", "The judge read only the flag check")
@@ -114,7 +114,7 @@ def test_a_reason_left_out_leaves_the_technique_claimed_and_not_published() -> N
     )
     assert "No write into another process" not in attack
     assert "No write into another process" not in html
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         attack
     )
     _bundle_keeps(bundle, "attack_note.T1055", "No write into another process is shown")
@@ -126,7 +126,7 @@ def test_a_judge_sentence_of_section_7_left_out_is_not_printed_and_is_counted() 
 
     assert "The loader checks for a debugger at 0x5b20" in conclusion
     assert "0x5c30" not in conclusion and "0x5c30" not in html
-    assert "_1 sentence of this section was left out; the bundle lists each with the reason._" in (
+    assert "_1 sentence of this section was left out; the bundle prints each with the reason._" in (
         conclusion
     )
     _bundle_keeps(bundle, "judge.business_impact", IMPACT.split(" [ev_0103]")[0], "0x5c30 first")

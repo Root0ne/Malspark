@@ -95,7 +95,7 @@ def test_a_sentence_left_out_is_left_out_at_every_place_it_prints() -> None:
     assert "| Defense Evasion | T1622 | Debugger Evasion | - |" in markdown
     assert "| Defense Evasion | T1497.001 | System Checks | - |" in markdown
     assert (
-        "_2 sentences of this section were left out; the bundle lists each with the reason._"
+        "_2 sentences of this section were left out; the bundle prints each with the reason._"
         in (markdown)
     )
 

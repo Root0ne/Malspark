@@ -62,6 +62,11 @@ def _cell(report: MalwareReport) -> str:
     return str(report.technical_analysis.encryption_scheme.cipher or "")
 
 
+def _held(report: MalwareReport) -> tuple[str, ...]:
+    """The sentences of the cell the round asks about."""
+    return next(p for p in passages_of(report, entries=_ledger()) if p.id == PLACE).held
+
+
 def _applied(report: MalwareReport, *rows: dict[str, Any]) -> list[str]:
     ledger = _ledger()
     beside = _keep("limitations", LIMIT, [], "no source speaks of it")
@@ -163,9 +168,10 @@ def test_the_cell_stands_whatever_a_keep_of_it_quotes(rows: list[dict[str, Any]]
 def test_a_cell_that_denies_something_of_the_file_is_asked_as_before() -> None:
     cell = "Quill20, not confirmed by emulation; no key is stored in the file [ev_0107]"
     report = _with_cell(cell)
+    assert cell in _held(report)
     row = {**_keep(PLACE, cell, ["string_resolution"]), "quote": QUOTE}
-    assert _applied(report, row) == [DROPPED_CODE]
-    assert _cell(report) == ""
+    assert DROPPED_CODE not in _applied(report, row)
+    assert _cell(report) == cell
 
 
 @pytest.mark.parametrize(
@@ -186,8 +192,10 @@ def test_a_cell_that_denies_something_of_the_file_is_asked_as_before() -> None:
 def test_a_cell_the_report_says_otherwise_of_is_asked_as_before(told: str, claim: str) -> None:
     report = _with_cell(told=told)
     report.claims_in_force = [ClaimInForceRow(agent="reverser", claim_number=1, claim=claim)]
-    row = {**_keep(PLACE, CELL, ["string_resolution"]), "quote": QUOTE}
-    assert _applied(report, row) == [DROPPED_CODE]
+    assert CELL in _held(report)
+    assert _applied(report, {**_keep(PLACE, CELL, [], "said above"), "decision": "drop"}) == [
+        DROPPED_CODE
+    ]
     assert _cell(report) == ""
 
 
@@ -274,7 +282,12 @@ def test_a_sentence_left_out_is_printed_whole_in_the_bundle() -> None:
     report = _with_cell(long)
     ledger = _ledger()
     _counts, records = apply_rows(
-        {"sentences": [_keep("limitations", LIMIT, [], "no source speaks of it")]},
+        {
+            "sentences": [
+                _keep("limitations", LIMIT, [], "no source speaks of it"),
+                {**_keep(PLACE, long, [], "said above"), "decision": "drop"},
+            ]
+        },
         passages_of(report, entries=ledger),
         entries=EntryTexts.from_ledger(ledger),
     )

@@ -32,16 +32,14 @@ from malspark.reporting.models import (
 )
 from malspark.reporting.section_agreement import (
     _LIMITATIONS_HELD_LABEL,
-    CLAIM_LED,
     KEPT_ON_ITS_QUOTE_MARK,
-    SECTION_5,
-    AgreementRow,
-    Passage,
     _closing_places,
-    _kept_on_its_quote,
     _label_names,
     holds_kept,
     kept_on_its_quote_named,
+)
+from tests.unit.reporting.test_a_sentence_kept_on_its_quote_prints_with_its_mark import (
+    stored_message,
 )
 
 FIXTURE = (
@@ -59,13 +57,8 @@ WIDE = "Marker \U0001f9ed" * 30 + " was not decoded."
 
 
 def _written(label: str, source: str, quote: str, sentence: str) -> dict[str, Any]:
-    """One record as the round writes it, and what the inputs were."""
-    passage = Passage(id="p", label=label, text=sentence, kind=CLAIM_LED)
-    origin = Passage(id=source, label=source, text=quote, kind=SECTION_5)
-    row = AgreementRow(
-        passage="p", sentence=sentence, decision="keep", sources=[source], quote=quote
-    )
-    message = _kept_on_its_quote(passage, "sentences.0", sentence, row, origin).message
+    """One record as an earlier version wrote it, and what the inputs were."""
+    message = stored_message(label, source, quote, sentence)
     named = kept_on_its_quote_named(message)
     return {"message": message, "named": list(named) if named else None}
 
