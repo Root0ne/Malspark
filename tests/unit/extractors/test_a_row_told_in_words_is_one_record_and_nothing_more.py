@@ -15,10 +15,10 @@ from typing import Any
 import pytest
 
 from malspark.core.declared_reading import facts_record
-from malspark.extractors.act_rows import ActRows, RowCheck, row_stands
-from malspark.extractors.told_rows import tells_a_record
+from malspark.extractors.act_rows import ActRows, ReadCode, RowCheck, row_stands
+from malspark.extractors.told_rows import _Record, tells_a_record
 from malspark.schemas.evidence import LedgerEntry
-from malspark.schemas.isr_models import ROW_NOT_FOUND
+from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND
 from tests.linear_cost import assert_scales_grown
 
 EVENT = "cmd.exe /c vssadmin delete shadows /all"
@@ -337,8 +337,51 @@ class TestASignaturesEvent:
             "Deletes itself: a.exe (process 84, pid 4520, in the sample's process tree)",
         ],
     )
-    def test_any_other_is_refused_as_before(self, row: str) -> None:
-        assert _checked(SIGNATURES, row).refused
+    def test_any_other_is_not_found(self, row: str) -> None:
+        assert not _checked(SIGNATURES, row).found
+
+    @pytest.mark.parametrize(
+        ("row", "stands"),
+        [
+            (f"Lists drives: b.exe (process 87): {OPENED}; ioc=\\??\\E:", True),
+            (f"Writes into a process: a.exe -> b.exe: {WROTE}", True),
+            (f"b.exe (pid 7): {OPENED}", True),
+            ("Lists drives (it looks for every drive of the machine), seen 25 times", False),
+            ("r1/sig:2 indicator: process 86 b.exe (Lists drives), times 2", False),
+            ("Deletes itself: a.exe (process 84, pid 4520)", False),
+            # What another signature was seen on is not this one's event.
+            (f"Deletes itself: a.exe (process 84), {OPENED}", False),
+            ('{"signature": "Lists drives", "severity": 9}', False),
+            # A short word a command and a name share is no name cut short.
+            ("b.exe (process 7) command b.exe /x write...", True),
+            # A name cut short is the name alone, and a word that says nothing is no row.
+            ("Writes into a...: process 84 a.exe, times 7", False),
+            ("r1/sig:4 Writes into a proc... process 84 a.exe", False),
+            ("Writes into a pro\u2026 (process 84, a.exe)", False),
+            ("n/a", False),
+            ("none", False),
+            ("...", False),
+        ],
+    )
+    def test_a_name_told_with_other_words_shows_no_act(self, row: str, stands: bool) -> None:
+        why = "" if stands else "the row it copied was not found in ev_0001"
+        checked = _checked(SIGNATURES, row)
+        assert checked == RowCheck(why, False, ROW_NOT_FOUND if stands else "")
+
+    @pytest.mark.parametrize(
+        "more",
+        [
+            {"process": {"id": 86, "name": "defrag.exe"}},
+            {"target": {"id": 86, "name": "defrag.exe"}},
+            {"values": {"name": "defrag.exe"}},
+        ],
+    )
+    def test_the_name_of_what_it_was_seen_on_is_not_its_own(self, more: Any) -> None:
+        held = {"signature": "Opens", "description": OPENED, **more}
+        entry = _entry("sandbox_signatures", {"indicators": [held]})
+
+        checked = _checked(entry, "defrag.exe (process 86) read the file C:\\Data\\one.txt")
+        assert checked == RowCheck("", False, ROW_NOT_FOUND)
 
     @pytest.mark.parametrize(
         ("row", "found"),
@@ -360,7 +403,18 @@ class TestASignaturesEvent:
         ]
         checked = _checked(_entry("sandbox_signatures", {"items": items}), row)
 
-        assert (checked == RowCheck()) is found and checked.refused is not found
+        assert (checked == RowCheck()) is found and checked.found is found
+
+    @pytest.mark.parametrize("name", ["Lists drives", "Lists dri..."])
+    def test_a_name_with_an_event_listed_beside_it_is_more_than_the_name(self, name: str) -> None:
+        seen = {"description": OPENED, "values": {"ioc": "\\??\\E:"}, "process": OTHER}
+        item = {"id": "r1/sig:2", "fields": {"name": "Lists drives"}, "indicators": [seen]}
+        entry = _entry("sandbox_signatures", {"items": [item]})
+
+        shown = _checked(entry, f"{name}: b.exe (process 7): {OPENED}")
+        assert shown == RowCheck("", False, ROW_NOT_FOUND)
+        bare = _checked(entry, f"{name}: b.exe (process 7), times 2")
+        assert bare == RowCheck("the row it copied was not found in ev_0001", False)
 
     @pytest.mark.parametrize(
         ("more", "row"),
@@ -393,7 +447,7 @@ class TestASignaturesEvent:
     def test_what_it_was_done_on_is_never_who_did_it(self, more: Any, row: str) -> None:
         held = {"signature": "S", "description": OPENED, "process": ACTOR, **more}
 
-        assert _checked(_entry("sandbox_signatures", {"indicators": [held]}), row).refused
+        assert not _checked(_entry("sandbox_signatures", {"indicators": [held]}), row).found
 
     def test_a_record_of_two_processes_is_not_told_so(self) -> None:
         held = {"signature": "S", "description": WROTE, "process": {**ACTOR, "ppid": 7}}
@@ -408,11 +462,11 @@ class TestASignaturesEvent:
             f"S: target pid 3500 (a.exe): {WROTE}",
             f"S: C:\\c.exe target b.exe: {WROTE}",
         ):
-            assert _checked(two, said).refused, said
+            assert not _checked(two, said).found, said
         assert _checked(one, f"S: {WROTE}: a.exe (process 84, pid 4520, ppid 7)") == RowCheck()
         # What stands behind the parent's number would be the parent's.
         for said in (row, f"S: parent pid 7: {WROTE}", f"S: {WROTE} (parent pid 7 a.exe)"):
-            assert _checked(one, said).refused, said
+            assert not _checked(one, said).found, said
 
     def test_a_rule_s_match_is_not_read_so(self) -> None:
         held = {"matches": [{"rule": "Starts a tool", "matched_fields": {"command_line": EVENT}}]}
@@ -421,6 +475,172 @@ class TestASignaturesEvent:
         )
 
         assert _checked(entry, f"Starts a tool, on {EVENT}, blocked") != RowCheck()
+        # Its value is what the rule was seen on, its name alone shows nothing.
+        entry = _entry("sigma_match_sandbox", held)
+        assert _checked(entry, f"Starts a tool, on {EVENT}, blocked").note == ROW_NOT_FOUND
+        assert _checked(entry, "Starts a tool, twice").refused
+
+
+SHARES = "\\REGISTRY\\MACHINE\\SYSTEM\\Services\\Server\\Parameters\\NullShares = 73796e63"
+PICTURE = '\\REGISTRY\\USER\\S-1-5-21-7\\Control Panel\\Desktop\\Wallpaper = "C:\\\\d\\\\new.bmp"'
+ENDS = "\\Server\\Parameters\\NullShares = 73796e63"
+
+
+def _set(number: int, image: str, value: str, said: str = "Set value (data)") -> dict[str, Any]:
+    actor = {"id": str(number), "guest_pid": f"5{number}", "image": image}
+    actor["sample_process_tree"] = True  # type: ignore[assignment]
+    return {"signature": "Opens", "description": said, "values": {"ioc": value}, "process": actor}
+
+
+WRITES = _entry(
+    "sandbox_signatures",
+    {
+        "indicators": [
+            _set(43, "reg.exe", SHARES),
+            _set(44, "a.exe", PICTURE, "Set value (str)"),
+            _set(45, "b.exe", "\\REGISTRY\\MACHINE\\SOFTWARE\\Run\\Updater_one = 1"),
+            _set(45, "b.exe", "\\REGISTRY\\USER\\SOFTWARE\\Run\\Updater_one = 1"),
+        ]
+    },
+)
+
+
+class TestAMarkOfSomethingLeftOut:
+    @pytest.mark.parametrize(
+        "row",
+        [
+            f"Opens: reg.exe (process 43, pid 543): Set value (data) ... {SHARES}",
+            f"Opens: reg.exe (process 43) [...] Set value (data) (\u2026) {SHARES}",
+            f"reg.exe (process 43): Set value (data) ...{ENDS}",
+            f"reg.exe (process 43): Set value (data) ... {ENDS[1:]}",
+            f"reg.exe (process 43): Set value (data), ioc: ...{ENDS}",
+            f"reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\...{ENDS}",
+            "reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\SYSTEM\\...",
+            "a.exe (process 44, sample_process_tree true): Set value (str) ... "
+            'Wallpaper = "C:\\d\\new.bmp"',
+        ],
+    )
+    def test_is_read_as_that(self, row: str) -> None:
+        assert _checked(WRITES, row) == RowCheck()
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            f"b.exe (process 43): Set value (data) ...{ENDS}",
+            f"reg.exe (process 44): Set value (data) ...{ENDS}",
+            f"reg.exe (process 43): Set value (str) ...{ENDS}",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\OtherShares = 73796e63",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\NullShares = 7379",
+            "reg.exe (process 43): Set value (data) ... Shares = 73796e63",
+            "reg.exe (process 43): Set value (data) ... \\Parameters\\NullSha",
+            f"reg.exe (process 43): Set value (data), \\REGISTRY\\USER\\...{ENDS}",
+            "reg.exe (process 43): Set value (data), \\REGISTRY\\MACHINE\\SYST ...",
+            f"reg.exe (process 43): Set value (data) ... never written ... {ENDS}",
+            "reg.exe (process 43): Set value (data) ...",
+            "reg.exe (process 43) ... \\Server\\Parameters\\NullShares = 73796e63",
+            "Opens ... reg.exe (process 43)",
+            # Too short to say which value is meant.
+            "b.exe (process 45): Set value (data), \\REGISTRY\\...",
+            # Two values end so.
+            "b.exe (process 45): Set value (data) ... \\Run\\Updater_one = 1",
+            # A number cut short is not the number.
+            f"reg.exe (process 43\u2026): Set value (data) ...{ENDS}",
+            f"reg.exe (pid 543\u2026): Set value (data) ...{ENDS}",
+        ],
+    )
+    def test_leaves_what_is_written_to_be_one_record_s(self, row: str) -> None:
+        assert _checked(WRITES, row) == RowCheck("", False, ROW_NOT_FOUND)
+
+    def test_of_two_values_told_as_far_the_event_is_the_one_told(self) -> None:
+        event = "deletes shadow copies with vssadmin.exe"
+        names = ["deletes shadow copies, as others do", "deletes shadow copies at once"]
+        for row, at in (("deletes shadow copies ...", 0), ("... shadow\\copies\\all", 4)):
+            values = [event, *names] if at == 0 else [f"{v}\\shadow\\copies\\all" for v in "abc"]
+            record = _Record({}, [values[0]], row)
+            told = {record.in_part(at, order)[0] for order in (values, values[::-1])}
+            assert told == {values[0]}, row
+            # Of two that are no event, the same one in every order.
+            told = {record.in_part(at, order)[0] for order in (values[1:], values[:0:-1])}
+            assert len(told) == 1, row
+
+    def test_in_a_command_is_read_by_its_beginning(self) -> None:
+        for row in (
+            "pid 12, ppid 4, command_line: cmd.exe /c vssadmin ...",
+            "cmd.exe /c vssadmin delete... (pid 12, parent pid 4)",
+        ):
+            assert _checked(PROCESSES, row) == RowCheck()
+        for row in (
+            "pid 93, command_line: cmd.exe /c vssadmin ...",
+            "pid 12, command_line: cmd.exe /c vssadm...",
+            "pid 12, command_line: cmd.exe ...",
+            "pid 12, command_line: ... shadows /all",
+            "pid 12, command_line: cmd.exe /c vssadmin ... /quiet",
+        ):
+            assert _checked(PROCESSES, row).note == ROW_NOT_FOUND, row
+
+
+class TestACallOfTheIndex:
+    TEXTS = ("firewall", "set", "group=Found Things", "enable=Yes")
+
+    def _index(self) -> LedgerEntry:
+        calls = [
+            {"at": at, "callee": "0x402000", "before": [name], "entries": len(items)}
+            | {"items": list(items)}
+            for at, name, items in (
+                ("0x401080", "netsh", self.TEXTS),
+                ("0x4010c0", "sc", ("start", "helper")),
+            )
+        ]
+        row = {"function": "0x401000", "name": "main.run", "text_lists": calls}
+        held = {"image_base": "0x400000", "rows": [row]}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    def test_is_found_as_the_analysts_are_told_it(self) -> None:
+        whole = ", ".join(f'"{text}"' for text in self.TEXTS)
+        for row in (
+            f'0x401080 calls 0x402000 with "netsh" and the list {whole}',
+            '0x401080 calls 0x402000 with "netsh" ... "group=Found Things", "enable=Yes"',
+            '0x401080 ... "netsh" \u2026 "enable=Yes"',
+        ):
+            assert _checked(self._index(), row) == RowCheck(), row
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x4010c0 calls 0x402000 with "netsh" ... "enable=Yes"',
+            '0x401080 calls 0x402000 with "net" ... "enable=Yes"',
+            '0x401080 calls 0x402000 with "netsh" ... "start", "helper"',
+            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" ... "firewall"',
+            '0x401080 calls 0x402000 with "netsh" ... "enable=Yes" on every host',
+            # What the call is given is the row; its places alone say nothing of it.
+            "0x401080 calls 0x402000",
+            "0x401080 calls 0x402000 ...",
+            '0x401080 calls 0x402000 with "..."',
+            '0x401080 calls 0x402000 with ""',
+            "0x401080 ... and the list",
+        ],
+    )
+    def test_with_a_part_of_another_is_not(self, row: str) -> None:
+        assert _checked(self._index(), row).note == ROW_NOT_FOUND
+
+    def test_its_texts_alone_name_no_call(self) -> None:
+        for row in ('"netsh" ... "enable=Yes"', "group=Found Things"):
+            assert _checked(self._index(), row).note == ROW_KIND_UNREAD
+
+    def test_is_cited_where_the_row_was_given_as_another_entry_s(self) -> None:
+        code = LedgerEntry(
+            id="ev_0002",
+            tool="decompile_function",
+            output="void FUN_00401000(void)\n{\n  FUN_00402000(&DAT_00409000,5);\n}\n",
+            agent="reverser",
+        )
+        ledger = [self._index(), code]
+        row = '0x401080 calls 0x402000 with "netsh" ... "enable=Yes"'
+
+        found = ActRows(ledger).elsewhere("ev_0002", row, ["ev_0001"], ReadCode(ledger))
+        assert found == "ev_0001"
 
 
 class TestTheCost:
@@ -449,3 +669,21 @@ class TestTheCost:
 
         row = "S: a.exe (process 999999): writes into a file"
         assert_scales_grown(build, 20, lambda entry: row_stands(entry, row))
+
+    def test_a_shortened_row_is_found_in_linear_time(self) -> None:
+        def build(size: int) -> LedgerEntry:
+            value = "\\a/" * 400
+            return _entry(
+                "sandbox_signatures",
+                {"indicators": [_set(n, "a.exe", f"{value}{n}") for n in range(size * 2)]},
+            )
+
+        row = "Opens: a.exe: Set value (data) ..." + "\\a/" * 300 + "x"
+        assert_scales_grown(build, 20, lambda entry: row_stands(entry, row))
+
+    def test_a_row_of_many_marks_is_read_in_linear_time(self) -> None:
+        def build(size: int) -> tuple[_Record, int]:
+            row = "... a " * (size * 100)
+            return _Record({}, [], row), len(row)
+
+        assert_scales_grown(build, 20, lambda held: held[0].in_part(held[1], ["a value told"]))
