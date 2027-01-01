@@ -46,6 +46,24 @@ describe("the rest of the technical-analysis spine", () => {
     expect(hasTechnicalAnalysis(mr)).toBe(true);
   });
 
+  it("draws lateral movement and impact where they have a text", () => {
+    const mr = report({
+      technical_analysis: {
+        discovery: { title: "", body: "It lists hosts." },
+        lateral_movement: { title: "", body: "It copies itself to each host.", evidence_refs: ["ev_0004"] },
+        impact: { title: "Impact", body: "It stops the backup service." },
+      },
+    });
+    expect(technicalSubsections(mr).map((b) => [b.key, b.title])).toEqual([
+      ["discovery", "Discovery"],
+      ["lateral_movement", "Lateral movement"],
+      ["impact", "Impact"],
+    ]);
+    expect(technicalSubsections(mr)[1].evidence).toEqual(["ev_0004"]);
+    const blank = report({ technical_analysis: { impact: { title: "Impact", body: " " } } });
+    expect(hasTechnicalAnalysis(blank)).toBe(false);
+  });
+
   it("leaves a per-file key the model did not establish out rather than saying no", () => {
     const mr = report({ technical_analysis: { encryption_scheme: { cipher: "ChaCha20", per_file_key: null } } });
     expect(technicalSubsections(mr)[0].facts).toEqual([["Cipher", "ChaCha20"]]);
