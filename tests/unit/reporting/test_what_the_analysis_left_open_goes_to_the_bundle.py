@@ -140,6 +140,16 @@ def test_a_sentence_on_what_the_analysis_left_open_goes_whole(said: str) -> None
             "so whether it holds code is not established",
         ),
         (
+            "No lookup is listed, so contact with a server is not established.",
+            "No lookup is listed.",
+            "so contact with a server is not established",
+        ),
+        (
+            "We assess that the names are resolved at run time, since the routine was not read.",
+            "We assess that the names are resolved at run time.",
+            "since the routine was not read",
+        ),
+        (
             "It calls the helper, whose body was not read, so its role is not established.",
             "It calls the helper.",
             "whose body was not read, so its role is not established",
@@ -202,6 +212,41 @@ def test_the_finding_keeps_the_citation_at_the_end_unless_it_has_its_own() -> No
         "The family is not named in the evidence read.",
         "The rule did not match, so the family is not established.",
         "No signer was looked up, so the attribution is unknown.",
+        # The same caveat as a question or a noun.
+        "Which family the sample belongs to is not established.",
+        "Whether the string is a family label is not established.",
+        "Whether the file is benign is not established.",
+        "Whether the sample is malicious is not established.",
+        "Whether the sample belongs to the same campaign is not known.",
+        "Whether the sample is a variant of a known loader is not established.",
+        "Whether it is the same build is not established.",
+        "Whether the certificate is valid is not known.",
+        "Whether the signature is valid is not established.",
+        "Which cipher it uses is not established.",
+        "Whether the curve is the standard one is not established.",
+        "Whether this is the operator's address is not known.",
+        "The sample resembles a known tool, but which actor uses it is not known.",
+        "The tool is signed, but which company holds the key is not established.",
+        "The name of the actor is not known.",
+        "The role of the operator is not known.",
+        "Who signed the file is not established.",
+        "Who controls the address is not known.",
+        "It is not known who built the file.",
+        "No version data is there, so who built it is not established.",
+        "Two strings match a known kit, so who wrote it is not established.",
+        "It was not confirmed whether the key is reused.",
+        "How the key is made was not verified.",
+        # A conclusion on a finding, not on what is denied or open.
+        "The routine opens a process and writes to it, so injection is not established.",
+        "The table lists the service functions, so installing a service is not established.",
+        "It reads the keyboard state, so keylogging is not established.",
+        "The import of the call is the only sign, so encryption is not established.",
+        "The sandbox score is 10, so malicious intent is not established.",
+        "The name is random, so its target is unknown.",
+        "The loop ends, so the rest of the bytes was not read.",
+        # What a program does, and why.
+        "The handler returns an error because the bytes were not read.",
+        "The service retries, since the content was not read.",
         "No lookup was made, so the build is not confirmed.",
         "The evidence does not establish that it is a loader.",
         "The evidence does not rule out a second payload.",
@@ -209,10 +254,19 @@ def test_the_finding_keeps_the_citation_at_the_end_unless_it_has_its_own() -> No
         "Persistence is not established.",
         "Anti-debugging is not established.",
         "API resolution by hash was not established.",
+        "The use of process hollowing is not established.",
+        "The use of a hard-coded key is not shown.",
         # Whether something worked or happened in a run.
         "Whether any of these deletions succeeded is not shown.",
         "The evidence does not show whether the command completed.",
         "Whether the copy was deleted remains open.",
+        "Whether the host answers is not known.",
+        "Whether the note gets written is not established.",
+        "Whether it is able to reach the host is not established.",
+        "How many files were deleted is not recorded.",
+        "What the process wrote is not recorded.",
+        "What data was stolen is not known.",
+        "The source of the traffic is not established.",
         "Whether the deletion succeeded is not shown in the evidence read.",
         "The report has no such section, so whether any traffic occurred is not known.",
         "No file section is there, so the outcome of the encryption is unknown.",
@@ -264,7 +318,7 @@ def test_a_reading_is_told_from_a_doing() -> None:
 
 @pytest.mark.parametrize(
     "value",
-    ["`-wipe`", "FUN_00402000", "0x402000", "b.dll", "--path", "X25519", "Blowfish"],
+    ["`-wipe`", "FUN_00402000", "0x402000", "b.dll", "--path", "X25519", "Blowfish", "4444"],
 )
 def test_a_value_the_report_names_nowhere_else_keeps_its_sentence(value: str) -> None:
     said = f"The callers of {value} were not read."
@@ -283,6 +337,9 @@ def test_a_value_the_report_names_nowhere_else_keeps_its_sentence(value: str) ->
         "It opens.\n\n    the content was not read.\n\nIt ends.",
         "It opens.\n\n```\nthe content was not read.\n\nthe rows were not read.\n```\nIt ends.",
         "| a | b |\nThe content was not read.\n\nIt ends.",
+        "It opens. `Pay. The content was not read. Pay.` It ends.",
+        "It opens. ``Pay. The `content` was not read. The rows were not read. Pay.`` It ends.",
+        "It opens. It says: «Pay. The content was not read. Pay.» It ends.",
     ],
 )
 def test_what_is_set_apart_over_sentences_or_lines_is_not_touched(body: str) -> None:
@@ -303,6 +360,23 @@ def test_what_is_set_apart_over_sentences_or_lines_is_not_touched(body: str) -> 
         "Accordingly the act is a lead.",
         "Without it, no file can be restored.",
         "The latter would show it.",
+        "In consequence it is a lead.",
+        "Because of this, it is a lead.",
+        "Despite this, the file is written.",
+        "Given this, the act is a lead.",
+        "As such, the act is a lead.",
+        "Until then the act is a lead.",
+        "Even then, the file is written.",
+        "Even so, the file is written.",
+        "On that basis the act is a lead.",
+        "In that case the act is a lead.",
+        "Only then can the claim stand.",
+        "If it were read, the claim could stand.",
+        "Reading them would settle the claim.",
+        "Two of them write the file.",
+        "The gap matters for the verdict.",
+        "Here the gap matters.",
+        "Because of that gap the claim is a lead.",
     ],
 )
 def test_a_sentence_the_next_one_points_back_to_stays(after: str) -> None:
@@ -355,6 +429,7 @@ def test_a_row_of_the_bundle_makes_sense_alone() -> None:
     assert "[ev_0001](#ev_0001)" in listed
     assert "[ev_0002](#ev_0002)" in listed
     assert "ev\\_0002" not in listed
+    assert ".. Left" not in listed
 
 
 def test_a_text_with_nothing_else_to_say_stays() -> None:
@@ -378,6 +453,16 @@ def test_a_line_left_empty_goes_with_its_break() -> None:
     items = "- It stops.\n- The rows were not read.\n- It ends."
     body = f"{FOUND}\n\nThe callers were not read.\n\n{items}"
     assert _body(_moved(body)) == f"{FOUND}\n\n- It stops.\n- It ends."
+
+
+def test_a_line_left_empty_goes_with_its_break_where_lines_end_in_two_characters() -> None:
+    body = f"{FOUND}\r\n\r\nThe callers were not read.\r\n\r\nIt ends."
+    assert _body(_moved(body)) == f"{FOUND}\r\n\r\nIt ends."
+
+
+def test_a_paragraph_a_colon_leads_to_stays() -> None:
+    body = "It opens the store:\n\nThe callers were not read.\n\nIt ends."
+    assert _body(_moved(body)) == body
 
 
 def test_what_is_read_and_what_is_not() -> None:
@@ -482,6 +567,10 @@ def test_the_bundle_lists_each_once_and_the_report_says_nothing_of_it() -> None:
         "**",
         '"a ',
         "`a_1` were not read. ",
+        "``a ",
+        "«a ",
+        "so no ",
+        "how is ",
         "> a\n",
         "whether it ",
     ],

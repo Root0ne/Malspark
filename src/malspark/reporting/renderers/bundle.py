@@ -262,7 +262,8 @@ def _open_points_section(report: MalwareReport, ctx: _Context, letter: str) -> s
             cites = [one for one in row.cites if one not in row.left.lower()]
             beside = f" ({said(', '.join(cites))})" if cites else ""
             stayed = f" Left in the section: {said(row.left)}" if row.left else ""
-            lines.append(_item(said(row.text) + beside + ("." + stayed if stayed else "")))
+            stop = "." if stayed and (beside or not row.text.endswith((".", "!", "?"))) else ""
+            lines.append(_item(said(row.text) + beside + stop + stayed))
     return "\n".join(lines)
 
 

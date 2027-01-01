@@ -22,11 +22,13 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
 from malspark.reporting.absence_answers import (
+    CONCLUDES,
+    NOT_AT_HAND,
+    NOTHING_SHOWN,
     STATING_VERB,
-    answers_nothing,
+    carries_negation,
     depends_or_is_said,
     leaves_unsettled,
-    not_at_hand,
 )
 from malspark.reporting.models import MalwareReport, OpenPoint
 from malspark.reporting.sentence_ends import FACT_AFTER
@@ -57,9 +59,13 @@ _PROSE = (
 # The one section that is about what the analysis left open.
 _LIMITS = "limitations"
 
+# A span of code in a line, in one backtick or two.
+_CODE = r"(?<!`)(?:`[^`\n]+`|``(?:[^`\n]|`(?!`))+``)(?!`)"
+_CODE_SPAN = re.compile(_CODE)
 # A text set apart, whose words are not the sentence's own.
 _APART = re.compile(
-    r"`[^`\n]{1,400}`|\"[^\"\n]{1,400}\"|“[^“”\n]{1,400}”|(?<!\w)'[^'\n]{1,400}'(?!\w)"
+    rf"{_CODE}|\"[^\"\n]{{1,400}}\"|“[^“”\n]{{1,400}}”|«[^«»\n]{{1,400}}»"
+    r"|(?<!\w)'[^'\n]{1,400}'(?!\w)"
     r"|\([^()\n]{1,400}\)|\[[^\[\]\n]{1,400}\]"
 )
 # Where a clause of its own begins. After "and" and before "whose" one begins only where a
@@ -84,11 +90,8 @@ _JOINS = re.compile(r"\s(?:and|whose|which)\s", re.IGNORECASE)
 # "We assess that A is B and that C is not settled", "it ends in a jump that was not resolved":
 # the clause states something before its "that".
 _STATES_THAT = re.compile(r"^\W*(?:it|they|we)\b.*\sthat\s", re.IGNORECASE)
-# What follows from an open point without a word of the analysis: "so no deletion is shown".
-_NOTHING_SHOWN = re.compile(
-    r"\b(?:no|not)\s[^,;]{0,160}?\b(?:shown|stated|described|established|attributed?)\b",
-    re.IGNORECASE,
-)
+# A clause in which the analysis speaks of itself: an unread listing may be its reason.
+_WE_SPEAK = re.compile(r"\b(?:we|confidence)\b", re.IGNORECASE)
 # What begins with such a word is no sentence of its own, and what stands behind it hangs on it.
 _SUBORDINATE = re.compile(
     r"^\W*(?:although|though|while|whereas|because|since|if|when|where|whether|how|what|which)\b",
@@ -99,39 +102,41 @@ _ASKS = re.compile(r"\W*(?:whether|how|what|which|who|where|when|why)\b", re.IGN
 _LAST_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]\Z")
 _BRACKET_WITHIN = 400
 _A_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]")
-# What begins by pointing back at the sentence before it, and what points at all it said and so
-# at the clause at its end too ("We assess this as ...", "None of these ...").
+# What begins by pointing back at the sentence before it: a word that does, or one behind at most
+# three others ("Because of this", "Only then"); and what points at all it said and so at the
+# clause at its end too.
+_AFTER = r"(?:[\w'-]+,?\s+){0,3}?"
+_THIS = r"this|that|these|those|such|them|then|the\s+gap"
 _ALL_SAID = (
-    r"(?:(?:we\s+[a-z]+|(?:none|all|each|most|some|any|one|both|neither)\s+of)\s+)?"
-    r"(?:this|these|those|them)|that|such|both|neither|therefore|thus|hence|so|otherwise"
-    r"|as\s+a\s+(?:result|consequence)|for\s+(?:this|that|these)\s+reasons?|consequently"
-    r"|accordingly|still|yet|nevertheless|nonetheless|even\s+so|with(?:out)?\s+(?:it|them|this|that)"
+    rf"{_AFTER}(?:{_THIS})|both|neither|therefore|thus|hence|(?:even\s+)?so|otherwise|(?:as|in)\s+(?:a\s+)?"
+    r"(?:result|consequence)|consequently|accordingly|still|yet|nevertheless|nonetheless"
     r"|the\s+(?:latter|former)"
 )
 _POINTS_AT_ALL = re.compile(rf"\W*(?:{_ALL_SAID})\b", re.IGNORECASE)
 _POINTS_BACK = re.compile(
-    rf"\W*(?:{_ALL_SAID}|it|its|they|their|either|however|but|instead|nor|the\s+same)\b",
+    rf"\W*(?:{_ALL_SAID}|{_AFTER}it|its|they|their|either|however|but|instead|nor|the\s+same)\b",
     re.IGNORECASE,
 )
 _NO_SENTENCE = re.compile(r"[ \t]*(?:>|\||#{1,6}[ \t]|```|~~~)")
 _MARKER = re.compile(r"[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+")
 _CODE_LINE = re.compile(r" {4}|\t")
+_BREAK = re.compile(r"\r?\n")
 _FENCE = re.compile(r"[ \t]*(?:```|~~~)")
 # A quotation over the lines of one paragraph. One that is never closed runs to its end.
 _QUOTATION = re.compile(
-    r"\"(?:[^\"\n]|\n(?![ \t]*\n))*\"?|“(?:[^“”\n]|\n(?![ \t]*\n))*”?|(?<!\w)'[^'\n]+'(?!\w)"
+    r"\"(?:[^\"\n]|\n(?![ \t]*\n))*\"?|“(?:[^“”\n]|\n(?![ \t]*\n))*”?"
+    r"|«(?:[^«»\n]|\n(?![ \t]*\n))*»?|(?<!\w)'[^'\n]+'(?!\w)"
 )
-_CODE_SPAN = re.compile(r"`[^`\n]+`")
 # A mark of emphasis, a tag, a quote or a bracket left in a clause: what opened or closes it
 # stands outside, or it holds words of its own.
-_MARKED = re.compile(r"[*<>~|\"“”()\[\]]|(?<!\w)_|_(?!\w)")
+_MARKED = re.compile(r"[*<>~|\"“”«»()\[\]]|(?<!\w)_|_(?!\w)")
 # The end of one sentence inside what was cut as one ("… not read [ev_0001].The store …").
 _TWO_IN_ONE = re.compile(r"[.!?]_*\s*[A-Z]")
 # What a word is made of, and what makes it a value: an address, a function, a file, an option,
-# the name of an algorithm.
+# the name of an algorithm, a number of three digits or more.
 _WORD = re.compile(r"[^\s,;()\[\]\"“”`<>|]+")
 _IS_VALUE = re.compile(
-    r"(?=.*[A-Za-z])(?:.*\d|.*[_/\\]|.+[A-Z]|.*\w\.\w|--?[A-Za-z])|[A-Z]", re.DOTALL
+    r"(?=.*[A-Za-z])(?:.*\d|.*[_/\\]|.+[A-Z]|.*\w\.\w|--?[A-Za-z])|[A-Z]|\d{3}", re.DOTALL
 )
 
 
@@ -189,25 +194,29 @@ _LABEL_WORDS = 2
 
 
 def _open_clauses(parts: Sequence[_Part], clauses: Sequence[str]) -> list[bool]:
-    """Which clauses are open points, a conclusion that only leaves something open too ("so its
-    role is not known"). After an open point, so are its reason, that something was not at hand,
-    and what follows without a word of the analysis ("so no deletion is shown")."""
+    """Which clauses are open points. A conclusion is one only where the clause before it is open
+    or denies something, which is its ground; a reason only where that clause is open or the
+    analysis speaks of itself in it. What stands before may allow more than the forms of a clause
+    of its own: a conclusion on a behaviour, and behind an open point its plain reason or that
+    nothing is shown."""
     out: list[bool] = []
+    before, is_open = "", False
     for part, clause in zip(parts, clauses, strict=True):
+        concludes, reason = part.word.endswith("so"), part.word in ("because", "since")
+        more = [CONCLUDES] if concludes else []
+        if is_open and reason:
+            more.append(NOT_AT_HAND)
+        if is_open and (concludes or (part.word == "and" and clause[:3].lower() == "no ")):
+            more.append(NOTHING_SHOWN)
         # The relative word is the clause's subject.
         said = f"which {clause}" if part.word.endswith("which") else clause
-        concludes = part.word.endswith("so")
-        follows = bool(out) and out[-1]
-        out.append(
-            leaves_unsettled(said)
-            or (concludes and answers_nothing(clause))
-            or (follows and part.word in ("because", "since") and not_at_hand(clause))
-            or (
-                follows
-                and (concludes or (part.word == "and" and clause[:3].lower() == "no "))
-                and _NOTHING_SHOWN.search(clause) is not None
-            )
+        rests = is_open or not (
+            (concludes and not carries_negation(before))
+            or (reason and not _WE_SPEAK.search(before))
         )
+        is_open = rests and leaves_unsettled(said, *more)
+        out.append(is_open)
+        before = clause
     return out
 
 
@@ -330,8 +339,8 @@ def _values_in(text: str) -> set[str]:
 
 
 def _untouched(text: str, statements: Sequence[Statement]) -> set[int]:
-    """The statements of one text that stand in a quotation, a quoted block, a table or a block
-    of code, by their place among them."""
+    """The statements of one text that stand in a quotation, a code span, a quoted block, a table
+    or a block of code, by their place among them."""
     spans: list[tuple[int, int, bool]] = []
     at, fenced, block = 0, False, False
     for line in text.splitlines(keepends=True):
@@ -344,6 +353,7 @@ def _untouched(text: str, statements: Sequence[Statement]) -> set[int]:
             spans.append((at, at + len(line), False))
         fenced = fenced != fence
         at += len(line)
+    spans += [(*found.span(), True) for found in _CODE_SPAN.finditer(text)]
     plain = _CODE_SPAN.sub(lambda found: "_" * len(found.group()), text)
     spans += [(*found.span(), True) for found in _QUOTATION.finditer(plain)]
     begins = [one.start for one in statements]
@@ -392,23 +402,23 @@ def _cuts(text: str, statements: Sequence[Statement], found: dict[int, _Cut]) ->
 
 def _keep_under_a_topic(text: str, statements: Sequence[Statement], found: dict[int, _Cut]) -> None:
     """Take back what would leave a heading or a topic with nothing under it, or a list shorter
-    than the line that opens it says ("Two were seen:")."""
+    than the line that opens it says ("Two were seen:"). So does a paragraph behind a colon."""
     line: list[int] = []
-    bare = listing = False
+    bare = listing = colon = False
     for n, one in enumerate(statements):
         line.append(n)
         if n + 1 < len(statements) and "\n" not in text[one.end : statements[n + 1].start]:
             continue
         gone = [m for m in line if m in found and not found[m].left]
         stays = [statements[m] for m in line if m not in gone]
-        listing = listing and _MARKER.match(statements[line[0]].text) is not None
+        listing = colon or listing and _MARKER.match(statements[line[0]].text) is not None
         says = any(at.states and not only_names_its_topic(at.text) for at in stays)
         if gone and not says and (stays or bare or listing):
             for m in gone:
                 del found[m]
             says = True
         bare = not says and (bool(stays) or bare)
-        listing = listing or statements[line[-1]].text.rstrip(" *_").endswith(":")
+        colon = statements[line[-1]].text.rstrip(" *_").endswith(":")
         line = []
 
 
@@ -430,13 +440,19 @@ def _without(text: str, statements: Sequence[Statement], cuts: dict[int, _Cut]) 
         start, end = left_out_span(text, one.start, one.end)
         if line_of[n] not in stays_on:
             start = lines[line_of[n]]
-            end += text.startswith("\n", end)
-            if text[max(start - 2, 0) : start] in ("", "\n\n"):
-                end += text.startswith("\n", end)
+            end = _past_break(text, end)
+            if not start or text.endswith(("\n\n", "\n\r\n"), 0, start):
+                end = _past_break(text, end)
         pieces.append(text[at : max(at, start)])
         at = max(at, end)
     pieces.append(text[at:])
     return "".join(pieces).rstrip()
+
+
+def _past_break(text: str, at: int) -> int:
+    """The place behind the line break that stands at ``at``, or ``at`` where none does."""
+    found = _BREAK.match(text, at)
+    return found.end() if found else at
 
 
 def _read_here(place: Place) -> bool:
