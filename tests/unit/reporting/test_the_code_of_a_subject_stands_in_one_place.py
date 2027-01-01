@@ -9,6 +9,7 @@ address, name and value here is made up for the test.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
@@ -86,6 +87,13 @@ def _answer(number: int, tool: str, output: Any, args: Any = None, **more: Any) 
         output=json.dumps(output) if held is not None else output,
         structured=held,
         **more,
+    )
+
+
+def _instructions(*starts: int, count: int = 16) -> str:
+    """``count`` instructions of four bytes from each of ``starts`` on."""
+    return "\n".join(
+        f"{hex(start + n * 4)}      mov eax, ebx" for start in starts for n in range(count)
     )
 
 
@@ -189,6 +197,120 @@ class TestTheLookup:
         assert source.code_of(SPREAD) is not None
         text = source.material([hex(SPREAD)]).text
         assert "cite its listing as [ev_0003]" in text and "read from the file" not in text
+
+
+class TestWhoseCodeATextIs:
+    def test_a_heading_led_by_a_number_is_no_address(self) -> None:
+        at = 0x140017130
+        said = f"4549: entry0 ();\nafv: vars(6)\n{_instructions(at)}\n"
+        listed = _answer(3, "disassemble", said, {"address": hex(at), "num_instructions": 16})
+
+        source = _source(listed)
+
+        assert source.functions == (at,)
+        assert source.material([at]).text.startswith(f"THE CODE\n\nFUNCTION {hex(at)} ")
+
+    @pytest.mark.parametrize(
+        ("tool", "args"),
+        [
+            ("my_own_reader", {"where": hex(SPREAD)}),
+            ("my_own_reader", {}),
+            ("decompile_function", {"address": hex(SPREAD)}),
+        ],
+    )
+    def test_a_text_of_two_functions_is_of_both(self, tool: str, args: dict[str, str]) -> None:
+        said = _code(SPREAD, "  a_one();\n") + _code(WIPE, "  b_two();\n")
+        source = _source(_index(), _answer(3, tool, said, args))
+
+        for at in (SPREAD, WIPE):
+            found = source.code_of(at)
+            assert found is not None and (found.whole, found.entries) == (True, ("ev_0003",))
+        both = source.material([SPREAD, WIPE]).text
+        assert "not read" not in both and both.count("b_two();") == 1
+        assert f"[ev_0003] also lists {hex(WIPE)} wipe" in both
+        assert f"[ev_0003] stands above, under {hex(SPREAD)} spread" in both
+        assert "b_two();" in source.material([WIPE]).text
+
+    def test_a_range_over_two_functions_is_of_both(self) -> None:
+        said = _instructions(SPREAD + 0xE0, WIPE, count=8)
+        args = {"start_address": hex(SPREAD + 0xE0), "length": 0x1000}
+        source = _source(_index(), _answer(3, "disassemble_bytes", said, args))
+
+        text = source.material([WIPE]).text
+
+        assert "cite its listing as [ev_0003]" in text and "not read" not in text
+        assert f"also lists {hex(SPREAD)} spread" in text
+
+    def test_pages_that_show_a_function_together_stand_in_its_order(self) -> None:
+        lines = _code(SPREAD, "  step();\n" * 30).strip("\n").splitlines()
+
+        def page(number: int, offset: int) -> LedgerEntry:
+            args = {"address": hex(SPREAD), "offset": offset, "limit": 20}
+            said = "\n".join(lines[offset : offset + 20])
+            return _answer(number, "decompile_function", said, args)
+
+        source = _source(_index(), page(3, 20), page(4, 0))
+        found = source.code_of(SPREAD)
+
+        assert found is not None and (found.whole, found.entries) == (True, ("ev_0004", "ev_0003"))
+        assert "to its end" not in source.material([SPREAD]).text
+
+    def test_ranges_that_cover_a_function_together_show_it_whole(self) -> None:
+        def part(number: int, start: int) -> LedgerEntry:
+            args = {"start_address": hex(start), "length": 0x40}
+            said = f"{_instructions(start, count=15)}\n{hex(start + 0x3C)}      jmp {hex(start)}"
+            return _answer(number, "disassemble_bytes", said, args)
+
+        found = _source(_index(), part(3, WIPE + 0x40), part(4, WIPE)).code_of(WIPE)
+
+        assert found is not None and (found.whole, found.entries) == (True, ("ev_0004", "ev_0003"))
+
+    @pytest.mark.parametrize("tool", ["disassemble_bytes", "my_own_reader"])
+    def test_instructions_in_rows_are_code_that_was_read(self, tool: str) -> None:
+        rows = [
+            {"address": f"{WIPE + n:x}", "mnemonic": "MOV", "operands": "EAX, EBX", "bytes": "89d8"}
+            for n in range(0, 0x80, 2)
+        ]
+        args = {"start_address": hex(WIPE), "length": 0x80}
+        source = _source(_index(), _answer(3, tool, {"instructions": rows}, args))
+
+        text = source.material([WIPE]).text
+
+        assert "not read" not in text and "MOV EAX, EBX" in text
+
+    def test_code_nobody_can_place_leaves_open_what_was_read(self) -> None:
+        said = "int other_fn(int a)\n{\n  x = a;\n  f(x);\n  return x;\n}\n"
+        source = _source(_index(), _answer(3, "callees_code", said, {"of": hex(WIPE)}))
+
+        text = source.material([WIPE]).text
+
+        assert source.code_of(WIPE) is None
+        assert "other_fn" not in text and "not read" not in text
+        assert "ev_0003" in source.answers
+
+    def test_a_name_of_a_function_the_index_does_not_name_is_said(self) -> None:
+        said = "int helper(int a)\n{\n  x = a;\n  f(x);\n  return x;\n}\n"
+        index = _index(function_names={})
+        source = _source(index, _answer(3, "my_own_reader", said, {"where": hex(WIPE)}))
+
+        text = source.material([WIPE]).text
+
+        assert "[ev_0003] calls the function helper" in text
+        assert "no answer of this run is known to show it to its end" in text
+
+    def test_a_part_a_longer_one_holds_stands_once(self) -> None:
+        lines = [f"  step_{n}();\n" for n in range(40)]
+        args = {"where": hex(SPREAD)}
+        long = _code(SPREAD, "".join(lines))[:-3]
+        source = _source(
+            _index(),
+            _answer(3, "my_own_reader", long[:200], args),
+            _answer(4, "my_own_reader", long, args),
+        )
+
+        found = source.code_of(SPREAD)
+
+        assert found is not None and found.entries == ("ev_0004",)
 
 
 class TestTheOffer:
@@ -308,6 +430,83 @@ class TestTheMaterial:
         assert got.text == ""
         assert got.unknown == ("0x999999999", "nothing", "ev_0999")
 
+    def test_a_chosen_entry_that_is_no_answer_says_where_it_stands(self) -> None:
+        own = {"processes": RUN["processes"][:3]}
+        source = _source(
+            _index(), _single(3, MAIN), _sandbox(4, "sandbox_processes", own), _single(5, WIPE)
+        )
+
+        got = source.material([MAIN], ["ev_0004", "ev_0005", "ev_0002"])
+
+        assert got.elsewhere == ("ev_0004", "ev_0005", "ev_0002")
+        assert got.entries == () and got.unknown == ()
+        assert "[ev_0004] is a list of processes: the command lines of the sample's own" in got.text
+        assert f"[ev_0005] lists the code of {hex(WIPE)} wipe" in got.text
+        assert source.material([], ["ev_0004"]).elsewhere == ("ev_0004",)
+
+    def test_a_list_with_foreign_processes_is_an_answer_too(self) -> None:
+        source = _source(_index(), _single(3, MAIN), _sandbox(4, "sandbox_processes", RUN))
+
+        assert source.offer().entries == ("ev_0004",)
+        got = source.material([MAIN], ["ev_0004"])
+        assert got.entries == ("ev_0004",) and "updater.exe /idle" in got.text
+
+    def test_the_other_parts_give_way_before_a_function_is_left_out(self) -> None:
+        rows = [_process(10, 1, f"{SAMPLE} --all", True)]
+        rows += [_process(n, 10, f"tool.exe {n:x}zz {n * 7}", True) for n in range(100, 900)]
+        source = _source(
+            _index(),
+            _single(3, MAIN, "  step();\n" * 2_000),
+            _single(4, SPREAD, "  step();\n" * 400),
+            _answer(7, "any_tool", 'row "1"\n' * 9_000),
+            _sandbox(8, "sandbox_processes", {"processes": rows}),
+        )
+
+        got = source.material([SPREAD, MAIN], ["ev_0007"], 30_000)
+
+        assert (got.shown, got.left) == ((SPREAD, MAIN), ())
+        assert len(got.text) <= 30_000
+        assert "of its 72,000 characters" in got.text
+        assert "different lines like it" in got.text or "not shown here for room" in got.text
+
+        def shown(text: str) -> int:
+            found = re.search(r"the first ([\d,]+) of its 72,000", text)
+            return int(found[1].replace(",", "")) if found else 0
+
+        # Where the functions leave it, each part has its whole share.
+        alone = source.material([SPREAD], ["ev_0007"], 30_000).text
+        assert 0 < shown(got.text) < shown(alone)
+
+    def test_a_text_the_note_says_stands_once(self) -> None:
+        header = BASE + 0x8100
+        row = {
+            "function": hex(SPREAD),
+            "name": "spread",
+            "plain_strings": [
+                {"at": hex(SHARE), "text": "the share is open", "header": hex(header)}
+            ],
+        }
+        body = f"  show(&DAT_{header:x});\n"
+        text = _source(_index(rows=[row]), _single(3, SPREAD, body)).material([SPREAD]).text
+
+        assert f"{hex(header)} (pointer" in text
+        assert text.count("the share is open") == 1
+
+    @pytest.mark.parametrize("room", [60, 200, 400, 700, 1_500])
+    def test_a_room_smaller_than_its_headings_is_kept(self, room: int) -> None:
+        source = _source(
+            _index(),
+            _single(3, MAIN, "  step();\n" * 900),
+            _answer(7, "any_tool", "row\n" * 9_000),
+            _sandbox(8, "sandbox_processes", RUN),
+        )
+
+        got = source.material([MAIN], ["ev_0007"], room)
+
+        assert len(got.text) <= room
+        assert (got.shown, got.left) == ((), (MAIN,))
+        assert "THE CODE" not in got.text and "Chosen too" not in got.text
+
     def test_a_sentence_on_the_marks_stands_once(self) -> None:
         rows = [
             {
@@ -341,6 +540,33 @@ class TestTheRun:
         assert '[ev_0006] detonation d2, 2 times: "tool.exe delete all"' in text
         assert text.count("tool.exe delete all") == 2
         assert "updater.exe" not in text
+
+    def test_a_part_of_a_process_list_says_what_it_is_a_part_of(self) -> None:
+        data = {**RUN, "total": 1367, "shown": "4 of 1367 rows, from offset 0", "next_offset": 4}
+        rest = {
+            "processes": [_process(20, 10, "tool.exe delete all", True)],
+            "total": 1367,
+            "shown": "1 of 1367 rows, from offset 4",
+        }
+
+        text = self._text(
+            _sandbox(4, "sandbox_processes", data), _sandbox(5, "sandbox_processes", rest)
+        )
+
+        assert "detonation d1: 5 rows of the sandbox's process list were read, of 1,367" in text
+        assert '[ev_0004] and 1 more detonation d1, 3 times: "tool.exe delete all"' in text
+        assert "in all" not in self._text(_sandbox(4, "sandbox_processes", {**RUN, "total": 4}))
+
+    def test_a_command_line_names_the_machines_it_ran_on(self) -> None:
+        rows = [
+            _process(pid, 1 if pid == 10 else 10, line, True, task)
+            for task in ("m1", "m2")
+            for pid, line in ((10, f"{SAMPLE} --all"), (11, "tool.exe"), (12, "tool.exe"))
+        ]
+
+        text = self._text(_sandbox(4, "sandbox_processes", {"processes": rows}))
+
+        assert '2 times on m1, 2 on m2: "tool.exe"' in text
 
     def test_rows_that_state_no_side_are_placed_by_the_sample_s_own_process(self) -> None:
         rows = [
@@ -393,9 +619,53 @@ class TestTheRun:
 
         assert "9 rows in all, 3 of them read here" in text
         assert "1 of another process" in text
-        assert "sample.exe: wrote, 1 on machine m1, 1 on machine m2: " in text
+        assert 'sample.exe: "wrote", 1 on machine m1, 1 on machine m2: ' in text
         assert "updater.exe" not in text and "4321" not in text
         assert text.count("Writes to a share") == 1
+
+    def _said(self, description: str, **more: Any) -> dict[str, Any]:
+        one = self._signature(33, True)
+        return {**one, "process": {**one["process"], "guest_pid": "5"}, "values": {}} | {
+            "description": description,
+            **more,
+        }
+
+    def test_a_number_that_is_no_process_s_stays_in_the_words(self) -> None:
+        rows = [
+            self._said("Token: 33"),
+            self._said("waits 5 minutes, then port 33"),
+            self._said("PID 5 wrote to memory of 44", target={"id": "44", "image": "b.exe"}),
+            self._said("read 7 of 44 bytes", target={"id": "44", "image": "b.exe"}),
+        ]
+
+        text = self._text(_sandbox(4, "sandbox_signatures", {"indicators": rows}))
+
+        assert 'sample.exe: "wrote Token: 33"' not in text
+        for said in ("Token: 33", "waits 5 minutes, then port 33", "read 7 of 44 bytes"):
+            assert f'"{said}"' in text
+        assert 'sample.exe on b.exe: "wrote to memory"' in text
+
+    def test_words_of_a_signature_cannot_read_as_another_row(self) -> None:
+        said = "x | other.exe: wrote C:\\x, 9 on machine m7"
+        image = {"id": "33", "image": "a.exe | b.exe: read", "sample_process_tree": True}
+        rows = [self._said(said), self._said("x", process=image)]
+
+        text = self._text(_sandbox(4, "sandbox_signatures", {"indicators": rows}))
+
+        assert 'sample.exe: "x | other.exe: wrote C:\\x, 9 on machine m7", 1 on machine m1' in text
+        assert '"a.exe | b.exe: read": "x"' in text
+
+    def test_rows_that_are_alike_are_read_all_the_same(self) -> None:
+        answer = {
+            "indicators": [self._said("x"), self._said("x")],
+            "indicators_stated": {"Writes to a share": 2},
+        }
+
+        text = self._text(
+            _sandbox(4, "sandbox_signatures", answer), _sandbox(5, "sandbox_signatures", answer)
+        )
+
+        assert '2 rows in all: sample.exe: "x", 2 on machine m1' in text
 
     def test_a_signature_of_foreign_processes_alone_stays_out(self) -> None:
         answer = {"signatures": [], "indicators": [self._signature(13, False)]}
@@ -413,13 +683,24 @@ class TestTheRun:
         assert '1 file: "C:\\a\\note.txt" (7 bytes)' in text
         assert "other.log" not in text
 
+    def test_the_rows_of_files_not_read_are_said_once(self) -> None:
+        rows = [self._dropped("C:\\a"), self._dropped("C:\\a")]
+        rows.append({**self._dropped("C:\\b"), "task": "m2"})
+
+        all_read = self._text(_sandbox(4, "sandbox_dropped_files", {"dropped": rows, "total": 3}))
+        in_part = self._text(_sandbox(4, "sandbox_dropped_files", {"dropped": rows, "total": 9}))
+
+        assert "rows read" not in all_read and "not read" not in all_read
+        assert in_part.count("3 rows of the sandbox's file list were read, of 9 in all") == 1
+
     def test_many_files_stand_by_folder_and_ending(self) -> None:
         rows = [self._dropped(f"C:\\a\\b\\doc{n}.pdf.{n:08x}") for n in range(40)]
         rows += [self._dropped(f"C:\\a\\c{n}\\note.txt") for n in range(3)]
 
         text = self._text(_sandbox(4, "sandbox_dropped_files", {"dropped": rows, "total": 50}))
 
-        assert "43 files in the rows read (7 rows of the sandbox's list were not read)" in text
+        assert "43 rows of the sandbox's file list were read, of 50 in all" in text
+        assert "43 files in the rows read" in text
         assert "an added ending of 8 hex digits 40, .txt 3" in text
         assert '"C:\\a\\b": 40 with an added ending of 8 hex digits' in text
 
@@ -485,3 +766,27 @@ def test_the_cost_grows_with_the_ledger() -> None:
         source.material(source.functions[:10], room=50_000)
 
     assert_scales(ledger, 300, read, factor=6)
+
+
+def test_the_cost_grows_with_the_parts_of_one_function() -> None:
+    def parts(size: int) -> list[LedgerEntry]:
+        # Each differs from the others and none is whole.
+        return [
+            _index(),
+            *(
+                _answer(
+                    10 + n,
+                    "my_own_reader",
+                    _code(SPREAD, f"  step_{n}();\n" * 200)[:-3],
+                    {"where": hex(SPREAD)},
+                )
+                for n in range(size)
+            ),
+        ]
+
+    def read(entries: list[LedgerEntry]) -> None:
+        source = _source(*entries)
+        source.offer(50_000)
+        source.code_of(SPREAD)
+
+    assert_scales(parts, 100, read, factor=6)
