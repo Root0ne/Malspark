@@ -86,8 +86,9 @@ def _swapped(tmp_path: Path, *steps: dict[str, Any]) -> Any:
 @pytest.mark.usefixtures("settings")
 class TestASwappedMatchersLine:
     TWO_RULES = (
-        "RuleMatch: 2 rules matched over 3 functions (hash data with CRC32 @ 0x1200, "
-        "contains a loop @ 0x1100); each rule @ the offsets from the image base where it matched"
+        "RuleMatch: 2 rules matched over the 3 functions it found before the analysis "
+        "(hash data with CRC32 @ 0x1200, contains a loop @ 0x1100); each rule @ the offsets "
+        "from the image base where it matched"
         f"; {A_MATCH_IS_A_LEAD}"
     )
 
@@ -107,7 +108,8 @@ class TestASwappedMatchersLine:
         assert line == f"[{match.id}] {self.TWO_RULES}"
         # The shipped line's shape: a count, each rule where it matched.
         assert capa.split(": ", 1)[1].startswith(
-            "1 rule matched over 2 functions (hash data with CRC32 @ 0x1200)"
+            "1 rule matched over the 2 functions it found before the analysis "
+            "(hash data with CRC32 @ 0x1200)"
         )
 
     def test_the_techniques_it_asserts_are_shown(self, settings: Settings, tmp_path: Path) -> None:

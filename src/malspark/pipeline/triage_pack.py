@@ -130,6 +130,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from enum import Enum
 from functools import partial
 from pathlib import Path
@@ -5551,7 +5552,7 @@ def _signature(data: dict[str, Any]) -> str:
             detail = _sample_text(reason[len(lead) :], None)
             return f"unknown (not a readable fat Mach-O: {detail})"
         return f"unknown ({_sample_text(reason, None)})"
-    return "; ".join(present) or "none"
+    return "; ".join(present) or "none in the file"
 
 
 def _imports_summary(data: dict[str, Any]) -> str:
@@ -5580,8 +5581,30 @@ def _sections_summary(data: dict[str, Any]) -> str:
     )
 
 
+def _header_time(stamp: Any) -> str:
+    """The time stamp the file's header states, in words also where it is none; ``""`` unread."""
+    if isinstance(stamp, bool) or not isinstance(stamp, int):
+        return ""
+    if not stamp:
+        return "header time stamp 0 (not set)"
+    try:
+        when = datetime.fromtimestamp(stamp, UTC).strftime("%Y-%m-%d %H:%M:%S UTC")
+    except (ValueError, OverflowError, OSError):
+        return f"header time stamp {stamp}"
+    return f"header time stamp {stamp} ({when}, as the file states it)"
+
+
 def _pe(data: dict[str, Any]) -> str:
-    parts = [f"{'dll' if data.get('is_dll') else 'executable'}, machine {data.get('machine')}"]
+    from malspark.reporting.ledger_projection import PE_MACHINES
+
+    machine = data.get("machine")
+    known = PE_MACHINES.get(machine) if isinstance(machine, int) else None
+    parts = [
+        f"{'dll' if data.get('is_dll') else 'executable'}"
+        + (f" for {known} (machine {machine})" if known else f", machine {machine}")
+    ]
+    if said := _header_time(data.get("timestamp")):
+        parts.append(said)
     parts.append(_sections_summary(data))
     parts.append(_imports_summary(data))
     if data.get("exports"):
@@ -5594,10 +5617,10 @@ def _pe(data: dict[str, Any]) -> str:
         p.get("name", p) if isinstance(p, dict) else p for p in data.get("packer_signatures") or []
     ]
     if packers:
-        parts.append(f"packer signatures {_names(packers)}")
+        parts.append(f"patterns of known packers matched: {_names(packers)}")
     elif data.get("packer_signatures") is not None:
         # A list of known packers that names none is no word on whether one was used.
-        parts.append("packer signatures none matched (no proof that none is used)")
+        parts.append("no known packer's pattern matched (no proof that none is used)")
     overlay = data.get("overlay") or {}
     if isinstance(overlay, dict) and overlay.get("present"):
         parts.append(f"overlay {_n(overlay.get('size'))} bytes")
@@ -5748,8 +5771,19 @@ def _archive(data: dict[str, Any]) -> str:
 def _strings(data: dict[str, Any]) -> str:
     rows = data.get("strings") or []
     total = data.get("total")
-    text = f"{len(rows)} of {_n(total)} runs recorded" if total is not None else f"{len(rows)} runs"
-    return f"{text} (min length {STRINGS_MIN_LEN})"
+    what = f"printable texts of {STRINGS_MIN_LEN} characters or more"
+    if total is None:
+        return f"{_n(len(rows))} {what} in this entry"
+    if len(rows) == total:
+        return f"all {_n(total)} {what} the file holds are in this entry"
+    return f"{_n(len(rows))} of the {_n(total)} {what} the file holds are in this entry"
+
+
+# What a kind in the file's own list of values is, said before them.
+IOCS_BY_SHAPE = (
+    "texts of the file sorted by their shape alone, which does not prove what one is or that it "
+    "is used"
+)
 
 
 def _iocs(data: dict[str, Any]) -> str:
@@ -5763,15 +5797,16 @@ def _iocs(data: dict[str, Any]) -> str:
             continue
         kind = str(row.get("kind") or "other")
         counts[kind] = counts.get(kind, 0) + 1
-    summary = ", ".join(f"{n} {kind}" for kind, n in sorted(counts.items()))
     # Only a URL's longer reading carries this note: it is counted with the
     # shorter one, and without the note would read as a second address.
-    values = [
-        _sample(str(r.get("value") or ""))
-        + (f" [{URL_MAY_END_EARLIER}]" if r.get("notes") == URL_MAY_END_EARLIER else "")
-        for r in rows
-    ]
-    return f"{summary} ({_names(values)}){left_out}"
+    values: dict[str, list[str]] = {}
+    for row in rows:
+        note = f" [{URL_MAY_END_EARLIER}]" if row.get("notes") == URL_MAY_END_EARLIER else ""
+        value = f"{_sample(str(row.get('value') or ''))}{note}"
+        values.setdefault(str(row.get("kind") or "other"), []).append(value)
+    # Each kind with its own values: in one list a word of one kind reads as another's.
+    said = [f"{kind} {_n(counts.get(kind, 0))} ({_names(values[kind])})" for kind in sorted(values)]
+    return f"{IOCS_BY_SHAPE}: {'; '.join(said)}{left_out}"
 
 
 def _addresses_left_out(data: dict[str, Any]) -> str:
@@ -5847,9 +5882,9 @@ def _capa(data: dict[str, Any]) -> str:
     it, and the rules left out for room are counted with theirs.
     """
     rows = [r for r in (data.get("capabilities") or []) if isinstance(r, dict)]
-    text = f"{_n(len(rows))} rule{'' if len(rows) == 1 else 's'} matched{_over_functions(data)}"
     if not rows:
-        return text
+        return f"no rule matched{_over_functions(data, named=True)}"
+    text = f"{_n(len(rows))} rule{'' if len(rows) == 1 else 's'} matched{_over_functions(data)}"
     head = _detail().list_head
     shown = rows if head is None else rows[:head]
     items = [item for item in (_capa_item(r) for r in shown) if item.strip()]
@@ -5870,23 +5905,34 @@ A_MATCH_IS_A_LEAD = (
 )
 
 
-def _over_functions(data: dict[str, Any]) -> str:
-    """`` over N functions``: how many the rules were matched in, or ``""`` where unstated.
+# As few function starts as a rule matcher's line names.
+_STARTS_NAMED = 3
+
+
+def _over_functions(data: dict[str, Any], *, named: bool = False) -> str:
+    """`` over the N functions it found before the analysis``, or ``""`` where unstated.
+
+    ``named`` gives the starts of a few of them: with no rule matched no place says where.
 
     The function starts the answer lists, without those it names as library
     code, which no rule is matched against.
     """
     starts = {str(start) for start in data.get("function_starts") or []}
-    named = data.get("library_functions")
+    known = data.get("library_functions")
     library = {
         str(row.get("address"))
-        for row in (named if isinstance(named, list) else [])
+        for row in (known if isinstance(known, list) else [])
         if isinstance(row, dict)
     }
     if not starts:
         return ""
-    count = len(starts - library)
-    return f" over {_n(count)} function" + ("" if count == 1 else "s")
+    own = sorted(starts - library)
+    count = len(own)
+    few = f" ({', '.join(own)})" if named and 0 < count <= _STARTS_NAMED else ""
+    return (
+        f" over the {_n(count)} function{'' if count == 1 else 's'} it found before the "
+        f"analysis{few}"
+    )
 
 
 def _rules_left_out(rows: list[dict[str, Any]]) -> str:
@@ -5923,7 +5969,7 @@ def _capa_item(row: dict[str, Any]) -> str:
 # shows a further one, and the renderers whose lines hold such a count.
 OF_THE_OWN_DETONATION = " of the job's own detonation"
 _COUNTED_RENDERERS = frozenset({"event_rules", "command_match"})
-_COUNTED = re.compile(r": \S+ hits over \S+ (?:events|command lines)")
+_COUNTED = re.compile(r": (?:\S+ hits over )?\S+ (?:events?|command lines)\b")
 
 
 def _own_counts_said(text: str, entries: Sequence[LedgerEntry], max_chars: int) -> str:
@@ -5950,8 +5996,11 @@ def _own_counts_said(text: str, entries: Sequence[LedgerEntry], max_chars: int) 
 def _sigma(data: dict[str, Any]) -> str:
     matches = [m for m in (data.get("matches") or []) if isinstance(m, dict)]
     names = [str(m.get("title") or m.get("rule") or "") for m in matches]
-    text = f"{len(matches)} hits over {data.get('event_count', '?')} events"
+    count = data.get("event_count", "?")
+    counted_events = f"{count} event{'' if count == 1 else 's'}"
+    text = f"{len(matches)} hits over {counted_events}" if matches else counted_events
     text = f"{text} ({_names(names)})" if names else text
+    judged = text
     # What could not be decided is said here, or its silence reads as a negative.
     unknown = data.get("not_evaluable")
     rows = unknown.get("rows") if isinstance(unknown, dict) else None
@@ -5988,6 +6037,9 @@ def _sigma(data: dict[str, Any]) -> str:
             f"{row.get('rules', '?')} for {row.get('why')}" for row in whys if isinstance(row, dict)
         ]
         text += f"; {left.get('rules', '?')} rules not evaluated ({_names(said)})"
+    if not matches:
+        # None matched is said last, of the rules that were left to match.
+        text += f"; no {'rule' if text == judged else 'other rule'} matched"
     return text
 
 
@@ -6002,7 +6054,11 @@ def _benign_share(rate: Any) -> tuple[float, str] | None:
 
 def _with_shares(shares: dict[str, tuple[float, str] | None], what: str) -> str:
     """The names, each with its share where one was measured, behind what the shares are of."""
-    head = f" (with the share of benign files {what})" if any(shares.values()) else ""
+    head = (
+        f" (the percentage is the share of benign files {what}, no score of this file)"
+        if any(shares.values())
+        else ""
+    )
     named = [f"{name} {share[1]}" if share else name for name, share in shares.items()]
     return f"{head} {_names(named)}"
 
@@ -6285,6 +6341,99 @@ def _sandbox_processes(data: dict[str, Any]) -> str:
     return f"{text} ({_names(names)})" if names else text
 
 
+# The most of the sample's own processes told one by one, and the characters of their arguments.
+_OWN_PROCESSES_SHOWN = 12
+_OWN_ARGUMENTS_CHARS = 80
+
+
+def _sample_s_processes(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+    """The sample's own processes one by one: who started each, its arguments, what it started.
+
+    Its own are those of its process tree that run the image the submitted file was started
+    as: by the sandbox (``staged_words``), or by the launcher the platform generated. Said where
+    a task holds more than one, since the count of an image does not tell which of them did
+    what; processes alike in all of it stand together. ``""`` else, and for a page of the
+    rows, whose ids and children are not all there.
+    """
+    head = _detail().list_head
+    if head == 0 or data.get("total", len(rows)) != len(rows) or "next_offset" in data:
+        return ""
+    ids: dict[int, str] = {}
+    by_id: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    children: dict[tuple[str, str], Counter[str]] = {}
+    seen: Counter[str] = Counter()
+    for row in rows:
+        pid, task = str(row.get("pid") or ""), str(row.get("task") or "")
+        seen[pid] += 1
+        ids[id(row)] = f"proc:{pid}" + (f".{seen[pid]}" if seen[pid] > 1 else "")
+        by_id.setdefault((task, pid), []).append(row)
+        started_by = (task, str(row.get("ppid") or ""))
+        children.setdefault(started_by, Counter())[_image_name(row)] += 1
+    # An id a task gives twice names no one parent.
+    settled = {key: held[0] for key, held in by_id.items() if key[1] and len(held) == 1}
+    tree = [row for row in rows if row.get(SAMPLE_TREE_KEY) is True]
+
+    def parent_of(row: dict[str, Any]) -> dict[str, Any] | None:
+        return settled.get((str(row.get("task") or ""), str(row.get("ppid") or "")))
+
+    def submitted(row: dict[str, Any]) -> bool:
+        return bool(staged_words(row)) or (
+            (parent_of(row) or {}).get(LINEAGE_KEY) == LINEAGE_LAUNCHER
+        )
+
+    begins = {_image_name(row) for row in tree if submitted(row)}
+    own = [row for row in tree if _image_name(row) in begins and ids[id(row)] != "proc:"]
+    if len(own) <= len({str(row.get("task") or "") for row in own}):
+        return ""
+    alike: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for row in own:
+        parent = parent_of(row)
+        if parent is not None:
+            by = f"started by {_sample(_image_name(parent), path=True)}"
+        elif (str(row.get("task") or ""), str(row.get("ppid") or "")) in by_id:
+            by = "more than one listed process has its parent's id"
+        else:
+            by = "its parent is not listed"
+        given = _arguments_of(row)
+        ran = f'with arguments "{given}"' if given else "without arguments"
+        if not str(row.get("command_line") or "").strip():
+            ran = "no command line recorded"
+        key = (str(row.get("task") or ""), str(row.get("pid") or ""))
+        started = children.get(key, Counter()).most_common() if key in settled else []
+        what = _names([f"{_sample(image, path=True)} ×{_n(n)}" for image, n in started])
+        done = f"started {what}" if what else "started no listed process"
+        if key not in settled:
+            done = "what it started is not settled, its id being listed twice"
+        alike.setdefault((f"{by}, {ran}", done), []).append(row)
+    shown = _OWN_PROCESSES_SHOWN if head is None else min(head, _OWN_PROCESSES_SHOWN)
+    told = [
+        f"{', '.join(ids[id(row)] for row in same)} {ran}, {'each ' if len(same) > 1 else ''}{done}"
+        for (ran, done), same in list(alike.items())[:shown]
+    ]
+    left = sum(len(same) for same in list(alike.values())[shown:])
+    if left:
+        told.append(f"{_n(left)} more in the entry")
+    return f"; the sample's own {_n(len(own))} processes one by one: {' | '.join(told)}"
+
+
+def _image_name(row: Mapping[str, Any]) -> str:
+    """The file name of a process row's image."""
+    return re.split(r"[\\/]", str(row.get("name") or "").strip().strip('"'))[-1]
+
+
+def _arguments_of(row: Mapping[str, Any]) -> str:
+    """What a process row's command line holds after its image, cut; ``""`` for nothing."""
+    line, name = str(row.get("command_line") or "").strip(), str(row.get("name") or "")
+    bare = line.lower().startswith(name.lower()) and name
+    rest = line[len(name) :] if bare else re.sub(r'^(?:"[^"]*"|\S+)', "", line, count=1)
+    width = _detail().text_head
+    return _sample_text(
+        rest.strip(),
+        _OWN_ARGUMENTS_CHARS if width is None else min(width, _OWN_ARGUMENTS_CHARS),
+        quoted=True,
+    )
+
+
 def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
     groups: dict[bool | None, dict[tuple[str, str], list[dict[str, Any]]]] = {}
     for row in rows:
@@ -6320,6 +6469,8 @@ def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str
         # A report that places no process says nothing of the tree.
         text += f"; {whose}: " if len(groups) > 1 or side is not None else ": "
         text += " | ".join(image for image, _all_of_it in said)
+        if side is True:
+            text += _sample_s_processes(data, rows)
     # A line cut to its count alone is an entry left out, which the pack says itself.
     if not whole and head != 0 and current is not None:
         from malspark.analysis.detonation_reads import later_detonation_name
@@ -6344,11 +6495,21 @@ def _sandbox_network(data: dict[str, Any]) -> str:
         if data.get(key)
     ]
     none = "no row of the kinds given" if data.get("absent") else NO_NETWORK_ROW
-    text = ", ".join(parts) or none
+    text = (", ".join(parts) or none) + _no_capture_said()
     # Whose rows they are is said in the room the pack leaves its words.
     makers = _network_makers() if _FURTHER_WORDS.get() else ""
     room = _WORDS_ROOM.get()
     return text + makers if room is None or len(makers) <= room else text
+
+
+def _no_capture_said() -> str:
+    """That the pack summarises no packet capture of a further detonation: its one capture line
+    is of the job's own, and its silence on another reads as traffic that was not there."""
+    from malspark.analysis.detonation_reads import later_detonation_name
+
+    entry = _CURRENT.get()
+    later = entry is not None and later_detonation_name(entry)
+    return "; no packet capture of this detonation is summarised here" if later else ""
 
 
 def _network_makers() -> str:
@@ -6685,8 +6846,28 @@ def _sandbox_channels(data: dict[str, Any]) -> str:
 SECTIONS_SERVED_BY = "each item is served by the sandbox_items tool"
 
 
+# How a process's id follows from its own row, said where the ids themselves take more room.
+PROCESS_ID_FORM = (
+    "ids {form}:<pid of its row>{repeated}{unstated}; the sandbox_processes tool lists the rows"
+)
+PROCESS_ID_REPEATED = ", for a second row of one pid {form}:<pid>.2"
+PROCESS_ID_UNSTATED = ", for a row without a pid {form}:p<its place in the list>"
+
+
+def _process_ids_said(row: Mapping[str, Any], detonation: str) -> str:
+    """The process ids an index row states, or the form they have where that is shorter."""
+    listed = _names(sandbox_sections.process_id_forms(row))
+    if not listed:
+        return ""
+    form = sandbox_sections.qualified(detonation, "proc")
+    repeated = PROCESS_ID_REPEATED.format(form=form) if row.get("repeats") else ""
+    unstated = PROCESS_ID_UNSTATED.format(form=form) if row.get("unstated") else ""
+    said = PROCESS_ID_FORM.format(form=form, repeated=repeated, unstated=unstated)
+    return listed if len(listed) <= len(said) else said
+
+
 def _sandbox_sections(data: dict[str, Any]) -> str:
-    """Each section's count and id form; the process ids as the detail allows.
+    """Each section's count and id form; a few process ids are listed, of many the form is said.
 
     A section the report holds more of than was read says so after its count. Before them
     stands what the detonation recorded of each kind, with the entries that hold it, and after
@@ -6713,8 +6894,8 @@ def _sandbox_sections(data: dict[str, Any]) -> str:
         if not isinstance(count, int) or not count:
             parts.append(f"{named} 0")
         elif name == "processes":
-            forms = sandbox_sections.process_id_forms(row)
-            parts.append(f"{named} {count} ({_names(forms)})" if forms else f"{named} {count}")
+            ids = _process_ids_said(row, str(data.get("detonation") or ""))
+            parts.append(f"{named} {count} ({ids})" if ids else f"{named} {count}")
         elif row.get(PLATFORM_FILES_KEY) or row.get(MEMORY_REGIONS_KEY):
             launcher = row.get(PLATFORM_FILES_KEY) or 0
             regions = row.get(MEMORY_REGIONS_KEY) or 0
@@ -7265,6 +7446,18 @@ def _passed_to(place: dict[str, Any]) -> str:
     return f" ({said})" if said else ""
 
 
+def _by_section(places: Sequence[dict[str, Any]], written: Callable[[dict[str, Any]], str]) -> str:
+    """``.text 0xd9ec1 0xd9ec5 .data 0x25b880``: each place, its section before the first in it."""
+    said: list[str] = []
+    last = None
+    for place in places:
+        section = str(place.get("section") or "")
+        named = f"{_sample(section, path=True)} " if section and section != last else ""
+        said.append(f"{named}{written(place)}")
+        last = section
+    return " ".join(said)
+
+
 def _hash_place(place: dict[str, Any]) -> str:
     where = str(place.get("rva") or f"file {place.get('offset')}")
     return f"{where}{_around(place)}"
@@ -7286,7 +7479,7 @@ def _hash_item(row: dict[str, Any]) -> str:
     places = [p for p in row.get("occurrences") or [] if isinstance(p, dict)]
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    where = _part_of(len(shown), len(places)) + " ".join(_hash_place(p) for p in shown)
+    where = _part_of(len(shown), len(places)) + _by_section(shown, _hash_place)
     return f"{row.get('value')} = {readings}" + (f" @ {where}" if where else "")
 
 
@@ -7322,15 +7515,14 @@ def _hash_standing(data: dict[str, Any]) -> HashStanding:
 def _not_held(rows: list[dict[str, Any]], standing: HashStanding) -> list[tuple[str, str]]:
     """What the line says of the values its answer's own figures do not hold; none for none.
 
-    For each algorithm they are under, what the tool reported of them and
-    why their names are not handed to the API catalogue, as two parts: the
-    reason a YARA draft's closing comment gives (``detection_signatures``);
-    for a value that is no 32-bit number, that; with no figures to compute a
-    chance with, that the algorithm names nothing else; with no algorithm
-    stated, that.
+    For each algorithm they are under, two parts: what the scan matched, and that the
+    platform does not look the names up in the API catalogue, with why. The reason is the
+    one a YARA draft's closing comment gives (``detection_signatures``); for a value that
+    is no 32-bit number, that; with no figures to compute a chance with, that the
+    algorithm names nothing else; with no algorithm stated, that.
     """
     from malspark.reporting.code_constants import CHANCE_BOUND
-    from malspark.reporting.detection_signatures import STORED_HASHES_NOT_HELD
+    from malspark.reporting.detection_signatures import AS_MANY_BY_CHANCE
 
     # Grouped by the algorithms stated and by whether the value is a 32-bit
     # number at all: one that is not has no standing to give a reason from.
@@ -7348,22 +7540,19 @@ def _not_held(rows: list[dict[str, Any]], standing: HashStanding) -> list[tuple[
         under = f" under {' and '.join(stated)}" if stated else ""
         stood = standing.of(unheld[0].get("value"))
         if not stated:
-            why = f"{_n(n)} stated under no algorithm"
+            why = "no algorithm is stated"
         elif stood is None:
-            why = f"{_n(n)} stated as no 32-bit value"
+            why = "no 32-bit value is stated"
         elif stood.chance is not None:
-            what, its = ("a name hash", "its") if n == 1 else ("name hashes", "their")
-            why = STORED_HASHES_NOT_HELD.format(
-                n=_n(n), what=what, bound=f"{CHANCE_BOUND:g}", its=its
-            )
+            why = AS_MANY_BY_CHANCE.format(bound=f"{CHANCE_BOUND:g}")
         else:
-            why = f"{_n(n)} under an algorithm that names nothing else in the file"
-        names = "its name is" if n == 1 else "their names are"
+            why = "the algorithm names nothing else in the file"
+        these = "this name" if n == 1 else f"these {_n(n)} names"
         said.append(
             (
-                f"{_n(n)} value{'' if n == 1 else 's'} the file holds equal hashes of Windows "
-                f"function or module names{under}",
-                f"{why}, so {names} not handed to the API catalogue",
+                f"the scan matched {_n(n)} value{'' if n == 1 else 's'} of the file with hashes "
+                f"of Windows function or module names{under}",
+                f"the platform does not look {these} up in the API catalogue: {why}",
             )
         )
     return said
@@ -7420,12 +7609,12 @@ def _resolved_hashes(data: dict[str, Any], max_chars: int | None = None) -> str:
         if not unheld:
             opening = f"{_n(total)} {name} {scanned}"
         else:
-            clauses = [f"{subject}: {why}" for subject, why in not_held]
+            clauses = [f"{subject}; {why}" for subject, why in not_held]
             if unheld < total:
                 opening = "; ".join([f"{_n(total - unheld)} {name} {scanned}", *clauses])
             else:
                 subject, why = not_held[0]
-                opening = "; ".join([f"{subject} {scanned}: {why}", *clauses[1:]])
+                opening = "; ".join([f"{subject} {scanned}", why, *clauses[1:]])
         return (
             f"{opening}{_lone(listed)}; each as value = DLL!name [algorithm] or module name "
             "[algorithm] @ the offsets from the image base where the value stands (in the "
@@ -7460,9 +7649,9 @@ def _resolved_hashes(data: dict[str, Any], max_chars: int | None = None) -> str:
     # its key before it sheds itself: the counts and the reason, then where
     # the values are, as long as that fits.
     if unheld < total:
-        counts = [f"{_n(total - unheld)} {name}", *(f"{s}: {w}" for s, w in not_held)]
+        counts = [f"{_n(total - unheld)} {name}", *(f"{s}; {w}" for s, w in not_held)]
     else:
-        counts = [f"{s}: {w}" for s, w in not_held]
+        counts = [f"{s}; {w}" for s, w in not_held]
     rest = RESOLVED_HASHES_ROOM_SENTENCE.format(shown=0, total=_n(total), offset=0)
     for shortest in ("; ".join([*counts, rest]), "; ".join(counts)):
         if len(shortest) <= max_chars:
@@ -7672,14 +7861,12 @@ def _behaviour_holding(holding: Mapping[str, Any], functions: Any) -> str:
     return f"{place} in {behaviour_code.function_words(holding, functions)}"
 
 
-def _behaviour_item(
-    row: Mapping[str, Any], functions: Any, only: str, *, with_words: bool = True
-) -> str:
-    """``mutex "X" (mutex:1) held at …; …``, or ``… observed only``.
+def _behaviour_item(row: Mapping[str, Any], functions: Any, *, with_words: bool = True) -> str:
+    """``mutex "X" (mutex:1) held at …; …``, or ``mutex "X" (mutex:1)`` for a value held nowhere.
 
-    Without its words (``with_words``) the item is laid out as it is sized: the publish
-    rule's words on its process said as "process not attributed", the start
-    path's words unsaid.
+    What holds for every value held nowhere is said once, before them. Without its words
+    (``with_words``) the item is laid out as it is sized: the publish rule's words on its
+    process said as "process not attributed", the start path's words unsaid.
     """
     items = [str(i) for i in row.get("items") or []]
     head = _detail().list_head
@@ -7699,7 +7886,7 @@ def _behaviour_item(
         said += f" ({cited})"
     held = [h for h in row.get("held") or [] if isinstance(h, Mapping)]
     if not held:
-        return f"{said} {only}"
+        return said
     places = held if head is None else held[:head]
     words = _part_of(len(places), len(held))
     words += " and ".join(_behaviour_holding(h, functions) for h in places)
@@ -7719,7 +7906,6 @@ def _behaviour_code(data: dict[str, Any], max_chars: int | None = None) -> str:
     compared = [c for c in data.get("compared") or [] if isinstance(c, Mapping)]
     absent = data.get(behaviour_code.NOT_READ) or {}
     read = ", ".join(behaviour_code.compared_words(c) for c in compared) or "no static answer"
-    only = str(data.get("observed_only_label") or behaviour_code.OBSERVED_ONLY)
     if isinstance(functions, Mapping):
         whence = f"functions from [{functions.get('entry')}] {functions.get('tool')}"
     else:
@@ -7735,11 +7921,21 @@ def _behaviour_code(data: dict[str, Any], max_chars: int | None = None) -> str:
         )
         + behaviour_code.unread_words(data)
     )
+    observed, held = int(data.get("observed") or 0), int(data.get("held") or 0)
+    values = f"{_n(observed)} value{'' if observed == 1 else 's'} the sandbox observed"
+    found = (
+        f"{_n(held)} of the {values} {'stands' if held == 1 else 'stand'}"
+        if held
+        else f"none of the {values} stands"
+        if observed
+        else "the sandbox observed no value to compare"
+    )
+    # What a value held nowhere means is said here, once for all of them.
+    lacks = f"; {behaviour_code.HELD_NOWHERE}" if observed > held else ""
     head = (
-        f"{_n(data.get('observed') or 0)} values the sandbox observed, compared exactly (after "
-        f"the platform's normalisation for each kind, nothing fuzzy) with the texts of {read}: "
-        f"{_n(data.get('held') or 0)} held, {_n(data.get('observed_only') or 0)} {only}; "
-        f"{whence}" + (f"; {missing}" if missing else "") + f"; {BEHAVIOUR_CODE_PROVENANCE}"
+        f"{found}{' as a text in what was read of the file' if observed else ''}{lacks}; read: "
+        f"{read}; compared exactly (after the platform's normalisation for each kind, nothing "
+        f"fuzzy); {whence}" + (f"; {missing}" if missing else "") + f"; {BEHAVIOUR_CODE_PROVENANCE}"
     )
 
     def _line(shown: int, with_words: bool = True) -> str:
@@ -7748,10 +7944,15 @@ def _behaviour_code(data: dict[str, Any], max_chars: int | None = None) -> str:
             if shown >= total
             else PASS_ROOM_SENTENCE.format(shown=_n(shown), total=_n(total))
         )
-        items = "; ".join(
-            _behaviour_item(row, functions, only, with_words=with_words) for row in rows[:shown]
-        )
-        return f"{head}; {said}" + (f": {items}" if shown else "")
+        found_in: dict[bool, list[str]] = {True: [], False: []}
+        for row in rows[:shown]:
+            item = _behaviour_item(row, functions, with_words=with_words)
+            found_in[bool(row.get("held"))].append(item)
+        nowhere = "; ".join(found_in[False])
+        if held and nowhere:
+            nowhere = f"held nowhere in it: {nowhere}"
+        listed = "; ".join(part for part in ("; ".join(found_in[True]), nowhere) if part)
+        return f"{head}; {said}" + (f": {listed}" if listed else "")
 
     strings_shown = _detail().strings_shown
     shown = total if strings_shown is None else min(total, strings_shown)
@@ -8004,7 +8205,7 @@ def _place(place: dict[str, Any]) -> str:
 def _places(places: list[dict[str, Any]]) -> str:
     head = _detail().list_head
     shown = places if head is None else places[:head]
-    return _part_of(len(shown), len(places)) + " ".join(_place(p) for p in shown)
+    return _part_of(len(shown), len(places)) + _by_section(shown, _place)
 
 
 def _constant_item(row: dict[str, Any]) -> str:

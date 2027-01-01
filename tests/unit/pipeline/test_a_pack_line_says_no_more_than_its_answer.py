@@ -53,9 +53,11 @@ def test_a_signature_says_whether_it_was_verified(block: dict[str, Any], said: s
 
 def test_no_packer_name_is_no_proof_of_no_packer() -> None:
     held = {"machine": 1, "sections": [], "packer_signatures": []}
-    assert "packer signatures none matched (no proof that none is used)" in _line("pe_info", held)
+    assert "no known packer's pattern matched (no proof that none is used)" in _line(
+        "pe_info", held
+    )
     held["packer_signatures"] = [{"name": "Squeeze"}]
-    assert "packer signatures Squeeze" in _line("pe_info", held)
+    assert "patterns of known packers matched: Squeeze" in _line("pe_info", held)
     # An answer that holds no such list says nothing of one.
     del held["packer_signatures"]
     assert "packer" not in _line("pe_info", held)
@@ -88,8 +90,8 @@ def test_a_behaviour_carries_the_share_of_benign_files_importing_it() -> None:
     }
     line = _line("api_capability", answer)
     assert (
-        "behaviours (with the share of benign files whose imports hold it) execution 93.5%, "
-        "tunnelling" in line
+        "behaviours (the percentage is the share of benign files whose imports hold it, no score "
+        "of this file) execution 93.5%, tunnelling" in line
     )
     del answer["behaviour_rates"]
     assert _line("api_capability", answer).endswith("behaviours execution, tunnelling")
@@ -109,8 +111,8 @@ def test_a_technique_carries_the_share_of_the_rarest_rule_matched_for_it() -> No
         ]
     }
     assert _line("api_capability", answer).endswith(
-        "associated techniques (with the share of benign files its rarest matched rule fires "
-        "on) T1055 0.5%, T1010 <0.1%, T1113"
+        "associated techniques (the percentage is the share of benign files its rarest matched "
+        "rule fires on, no score of this file) T1055 0.5%, T1010 <0.1%, T1113"
     )
     answer["capabilities"] = answer["capabilities"][1:]
     assert _line("api_capability", answer).endswith("associated techniques T1113")

@@ -329,7 +329,7 @@ class TestWhatWasMatchedIsTheJobsOwn:
     def test_beside_a_further_detonation(self) -> None:
         rows = [*self.OWN, *_later_rows(_record(MIXED))]
         text = "\n".join(_lines(rows))
-        assert f"0 hits over 11 events{OF_THE_OWN_DETONATION}" in text
+        assert f"sigma: 11 events{OF_THE_OWN_DETONATION}; no rule matched" in text
         assert f"0 hits over 8 command lines{OF_THE_OWN_DETONATION}" in text
         assert OF_THE_OWN_DETONATION in pack_row_heads(rows)["ev_0101"]
 
@@ -339,7 +339,7 @@ class TestWhatWasMatchedIsTheJobsOwn:
         for spare, times in ((0, 0), (len(OF_THE_OWN_DETONATION), 1), (999, 2)):
             text = render_pack(pack_entries(rows), len(own) + spare)
             assert text.count(OF_THE_OWN_DETONATION) == times
-            assert "lolbin" in text and "0 hits over 11 events" in text
+            assert "lolbin" in text and "sigma: 11 events" in text
 
     def test_alone_as_it_was(self) -> None:
         assert OF_THE_OWN_DETONATION not in "\n".join(_lines(self.OWN))
