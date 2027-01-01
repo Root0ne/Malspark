@@ -869,7 +869,8 @@ class SubjectSource:
         from malspark.schemas.sandbox_report import dumped_from_memory
 
         wrote: dict[tuple[str, str], dict[str, dict[str, None]]] = {}
-        entry_of: dict[tuple[str, str], str] = {}
+        # The entries that name a machine's files, each where it says what no earlier one does.
+        named_by: defaultdict[tuple[str, str], dict[str, None]] = defaultdict(dict)
         read: defaultdict[str, _RowsRead] = defaultdict(_RowsRead)
         for entry, data in _payloads(self._ledger, "sandbox_dropped_files", detonations=True):
             detonation = later_detonation_name(entry) or OWN
@@ -884,16 +885,16 @@ class SubjectSource:
                 if not own or not path or dumped_from_memory(row, data):
                     continue
                 key = (detonation, task)
-                entry_of.setdefault(key, str(entry.id))
                 size = row.get("size")
-                sizes = wrote.setdefault(key, {}).setdefault(path, {})
-                if type(size) is int:
-                    sizes[f"{size:,}"] = None
+                said = [f"{size:,}"] if type(size) is int else []
+                if path not in wrote.get(key, {}) or not wrote[key][path].keys() >= {*said}:
+                    named_by[key][str(entry.id)] = None
+                wrote.setdefault(key, {}).setdefault(path, {}).update(dict.fromkeys(said))
         lines: list[str] = []
         unread = {at: read[at].said(at, "file list") for at, _task in wrote}
         for (detonation, task), files in wrote.items():
             machine = f", machine {_plain(task)}" if task else ""
-            head = f"[{entry_of[detonation, task]}] detonation {detonation}{machine}: "
+            head = f"{_ids(named_by[detonation, task])} detonation {detonation}{machine}: "
             head += f"{len(files):,} {'file' if len(files) == 1 else 'files'}"
             if of_all := unread[detonation]:
                 head += " in the rows read"
@@ -969,7 +970,8 @@ class SubjectSource:
             ),
             (
                 "WHAT THE SANDBOX'S SIGNATURES SAY PROCESSES OF THE SAMPLE'S OWN TREE DID "
-                "(its words, without the numbers of processes)",
+                "(its words, without the numbers of processes; an act that ends with an entry "
+                "rests on that one)",
                 self._marks(share(MARKS_SHARE)),
                 "\n",
             ),
@@ -1260,13 +1262,18 @@ class _Signature:
             counted += f", {elsewhere:,} of another process"
         if unsaid := sum(times[key] for key, row in self.rows.items() if row[0] is None):
             counted += f", {unsaid:,} that name no process of the tree"
-        acts: dict[str, tuple[Counter[str], dict[str, None]]] = {}
+        holders = {key: [*dict.fromkeys(at[0] for at in self.stands[key])] for key in own}
+        # The entry that holds most of the rows stands at the head, another behind its act.
+        held_by = Counter(entry for entries in holders.values() for entry in entries)
+        cite = max(held_by, key=held_by.__getitem__, default=self.entry)
+        acts: dict[str, tuple[Counter[str], dict[str, None], dict[str, None]]] = {}
         for key, (_own, said, task, values) in own.items():
-            machines, held = acts.setdefault(said, (Counter(), {}))
+            machines, held, entries = acts.setdefault(said, (Counter(), {}, {}))
             machines[task] += times[key]
             held.update(dict.fromkeys(values))
+            entries[cite if cite in holders[key] else holders[key][0]] = None
         parts = []
-        for said, (machines, held) in [*acts.items()][:most]:
+        for said, (machines, held, entries) in [*acts.items()][:most]:
             where = ", ".join(
                 f"{n:,} on machine {_plain(task)}" if task else _times(n)
                 for task, n in machines.items()
@@ -1277,12 +1284,18 @@ class _Signature:
                 f"{said}, {where}"
                 + (f": {shown}" if shown else "")
                 + (f"; and {more:,} more values" if more > 0 else "")
+                + ("" if [*entries] == [cite] else f" {_ids(entries)}")
             )
         if left := [*acts.values()][most:]:
-            rows = sum(machines.total() for machines, _held in left)
+            rows = sum(machines.total() for machines, _held, _entries in left)
             parts.append(f"and {len(left):,} more acts of its processes, {_rows(rows)}")
         did = " | ".join(parts) or "marked as of the sample's tree, with no row read that says more"
-        return f"[{self.entry}] detonation {detonation}, {plain_name(name)}, {counted}: {did}"
+        return f"[{cite}] detonation {detonation}, {plain_name(name)}, {counted}: {did}"
+
+
+def _ids(entries: Iterable[str]) -> str:
+    """Entries to cite, every one."""
+    return " ".join(f"[{entry}]" for entry in entries)
 
 
 def _rows(n: int) -> str:

@@ -746,6 +746,21 @@ class TestTheRun:
         assert "updater.exe" not in text and "4321" not in text
         assert text.count("Writes to a share") == 1
 
+    def test_a_signature_is_cited_by_the_entries_that_hold_its_rows(self) -> None:
+        first = {"indicators": [self._said("opens a key"), self._said("closes a key")]}
+        second = {"indicators": [self._said("opens a key"), self._said("writes a value")]}
+
+        text = self._text(
+            _sandbox(4, "sandbox_signatures", first), _sandbox(5, "sandbox_signatures", second)
+        )
+
+        line = next(line for line in text.splitlines() if "Writes to a share" in line)
+        assert line.startswith("[ev_0004] detonation d1")
+        cited = {act.split('"')[1]: act.split('"')[2] for act in line.split(" | ")}
+        assert set(cited) == {"opens a key", "closes a key", "writes a value"}
+        assert "[ev_0005]" in cited["writes a value"]
+        assert "[ev_" not in cited["opens a key"] + cited["closes a key"]
+
     def _said(self, description: str, **more: Any) -> dict[str, Any]:
         one = self._signature(33, True)
         return {**one, "process": {**one["process"], "guest_pid": "5"}, "values": {}} | {
@@ -874,6 +889,15 @@ class TestTheRun:
 
         assert '1 file: "C:\\a\\note.txt" (7 bytes)' in text
         assert "other.log" not in text
+
+    def test_files_are_cited_by_every_entry_that_names_one(self) -> None:
+        def page(number: int, *paths: str) -> LedgerEntry:
+            rows = [self._dropped(path) for path in paths]
+            return _sandbox(number, "sandbox_dropped_files", {"dropped": rows})
+
+        text = self._text(page(4, "C:\\a"), page(5, "C:\\a"), page(6, "C:\\a", "C:\\b"))
+
+        assert "[ev_0004] [ev_0006] detonation d1" in text and "2 files: " in text
 
     def test_the_rows_of_files_not_read_are_said_once(self) -> None:
         rows = [self._dropped("C:\\a"), self._dropped("C:\\a")]
