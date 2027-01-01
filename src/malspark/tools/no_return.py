@@ -13,13 +13,14 @@ states neither that nor its handlers: in one the imports alone are known.
 
 Nothing is said where the code leaves a doubt: an instruction that is not
 decoded, a jump through a register, a breakpoint, a system call, a code section
-the program may write, an import slot it stores to, and every way back that is
-no branch of the function:
+the program may write, an import slot it stores to or hands on, and every way
+back that is no branch of the function:
 
 * an exception handler its unwind data names;
-* a function it calls that drops its return address, and so returns further up;
-* its own return address taken off the stack, or code of its own right behind a
-  call to it, as where a call only reads its own address;
+* a function it calls that does not leave its return address alone, and so may
+  return further up or elsewhere;
+* its own return address read, changed or taken off the stack, or code of its own
+  right behind a call to it, as where a call only reads its own address;
 * a deferred call, behind which a program with its own function table goes on
   after a panic;
 * a return in the function's stated range that no branch leads to;
@@ -40,7 +41,12 @@ from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
-from malspark.tools.call_sites import Instruction, decode
+from malspark.tools.call_sites import (
+    _ONE_BYTE_MODRM,
+    _TWO_BYTE_PLAIN,
+    Instruction,
+    decode,
+)
 from malspark.tools.pe_image import Code, Image
 
 __all__ = [
@@ -49,7 +55,7 @@ __all__ = [
     "import_never_returns",
     "is_a_return",
     "never_return",
-    "stores",
+    "only_reads",
 ]
 
 # Imports that end the process or the thread, by how the modules that export them are called.
@@ -97,17 +103,19 @@ _NEVER_RETURN_NAMES = frozenset(
 _DEFERS = "runtime.defer"
 
 # The most bytes of code read for all functions together, also as a multiple of the code's
-# size, how often one function is asked about, and the most places of one function.
+# size, how often one function is asked about, the most places of one function, and how often
+# one place is read with the stack higher than before.
 CODE_READ = 16 << 20
 _TIMES_READ = 12
 _TIMES_ASKED = 6
 _PLACES = 20_000
+_VISITS = 4
 
 _STACK_POINTER = 4
 _PREFIXES = frozenset({0xF0, 0xF2, 0xF3, 0x2E, 0x36, 0x3E, 0x26, 0x64, 0x65, 0x66, 0x67})
 _RETURNS = frozenset({0xC2, 0xC3, 0xCA, 0xCB, 0xCF})
-# mov and xchg to a place, and mov of a number to one.
-_STORES = frozenset({0x87, 0x89, 0xA3, 0xC7})
+# A load, a compare and a test, which only read an operand in memory.
+_READS = frozenset({0x39, 0x3B, 0x63, 0x84, 0x85, 0x8B})
 
 
 def import_never_returns(name: str) -> bool:
@@ -132,6 +140,10 @@ class Routine:
     doubt: bool = False
     # Whether the file states a handler for it.
     handled: bool = False
+    # Whether it makes a call whose target is not told.
+    open_calls: bool = False
+    # The addresses it takes, of data and of code.
+    takes: Iterable[int] = ()
     name: str = ""
 
 
@@ -155,11 +167,13 @@ class _Walk:
     calls: bool = False
     seen: set[int] = field(default_factory=set)
     leads_to: set[int] = field(default_factory=set)
-    # How far above its return address it leaves the stack, whether that is not known, and
-    # whether it takes its return address off on the way.
+    # How far above its return address it leaves the stack; whether it may return elsewhere than
+    # behind the call to it; whether it reads its return address; and whether how high the stack
+    # is where it is left is not known.
     drops: int = 0
-    unsure: bool = False
-    takes_its_return: bool = False
+    strays: bool = False
+    reads: bool = False
+    unknown: bool = False
 
 
 def never_return(
@@ -257,7 +271,11 @@ class _Reading:
 
         ``calls`` is whether a call stands on its paths.
         """
-        if routine.doubt or routine.handled or self._look(routine.start).takes_its_return:
+        if routine.doubt or routine.handled or self._is_strange(routine.start):
+            return True
+        if routine.open_calls and (
+            self._one_strays or any(self._look(taken).strays for taken in routine.takes)
+        ):
             return True
         callees = [callee for callee in routine.callees if callee not in self.ended]
         self.room -= len(callees)
@@ -274,7 +292,7 @@ class _Reading:
             if not self.named and routine.returns:
                 return True
         elif calls and not routine.ranges:
-            # A function that calls states its range; one that does not is no whole function.
+            # A function that calls states its range: one that does not is no whole function.
             return True
         return self._hides_a_return(routine) or self.room <= 0
 
@@ -284,17 +302,23 @@ class _Reading:
         return routine.handled or not (self.own_table or routine.ranges)
 
     def _look(self, start: int) -> _Walk:
-        """What the function does on any path, calls walked past; read once."""
+        """What the function does on any path; read once."""
         held = self.looks.get(start)
         if held is None:
             held = self.looks[start] = self._walk(start, cut=False)
             held.seen.clear()
         return held
 
+    def _is_strange(self, start: int) -> bool:
+        """Whether what a function does leaves open that it returns behind the call to it."""
+        look, routine = self._look(start), self.routines.get(start)
+        if routine is None or not routine.ranges:
+            return look.strays or look.reads or look.unknown or not look.ends
+        return look.strays or (look.reads and routine.open_calls)
+
     def _drops(self, start: int) -> bool:
-        """Whether a function may return past its caller: it, or one it goes on in, leaves the
-        stack above its return address, or one it calls does by more than that one. Of one that
-        states no range it is asked too whether this is known."""
+        """Whether a function may return elsewhere than behind the call to it: it, or one it goes
+        on in, does not leave its return address alone, or one it calls returns further up."""
         if self._one_drops_many:
             return True
         pending, met = [start], {start}
@@ -303,9 +327,9 @@ class _Reading:
             look = self._look(at)
             routine = self.routines.get(at)
             callees = () if routine is None else tuple(routine.callees)
-            if look.drops or any(self._look(c).drops > self.word for c in callees):
+            if self._is_strange(at):
                 return True
-            if (look.unsure or not look.ends) and not (routine is not None and routine.ranges):
+            if any(self._look(c).drops > self.word for c in callees):
                 return True
             self.room -= 1 + len(callees)
             pending += look.leads_to - met
@@ -313,10 +337,19 @@ class _Reading:
         return bool(pending)
 
     @cached_property
+    def _bare(self) -> list[_Walk]:
+        """What the functions without a stated range do."""
+        return [self._look(s) for s, routine in self.routines.items() if not routine.ranges]
+
+    @cached_property
     def _one_drops_many(self) -> bool:
-        """Whether a function without a stated range returns past more callers than are asked."""
-        bare = (start for start, routine in self.routines.items() if not routine.ranges)
-        return any(self._look(start).drops > 2 * self.word for start in bare)
+        """Whether one of them returns past more callers than are asked."""
+        return any(look.drops > 2 * self.word for look in self._bare)
+
+    @cached_property
+    def _one_strays(self) -> bool:
+        """Whether one of them returns elsewhere: a call whose target is not told may go to it."""
+        return any(look.strays for look in self._bare)
 
     def _hides_a_return(self, routine: Routine) -> bool:
         """Whether its stated ranges hold a return, or code not decoded, no branch leads to."""
@@ -328,7 +361,7 @@ class _Reading:
     def _reads_a_hidden_return(self, routine: Routine) -> bool:
         if not routine.ranges:
             return False
-        seen = self._walk(routine.start, cut=False).seen
+        seen = self._walk(routine.start, cut=False, past=True).seen
         for begin, end in routine.ranges:
             found = self.places.section(begin)
             if found is None:
@@ -345,26 +378,33 @@ class _Reading:
                 at += ins.length
         return False
 
-    def _walk(self, start: int, *, cut: bool) -> _Walk:
-        """Follow every branch from ``start``.
+    def _walk(self, start: int, *, cut: bool, past: bool = False) -> _Walk:
+        """Follow every branch from ``start``, a path ending at a call that never returns.
 
-        With ``cut`` a path ends at a call that never returns, and the walk stops at the first
-        path that does not end so; without it every call is walked past, and what the function
-        does on its way is noted.
+        With ``cut`` the walk stops at the first path that does not end so; without it what the
+        function does on its way is noted. With ``past`` every call is walked past.
         """
         out = _Walk()
+        heights: dict[int, int | None] = {}
+        visits: Counter[int] = Counter()
         # Each place with how far the stack pointer is above its value at the entry, where known.
         pending: list[tuple[int, int | None]] = [(start, 0)]
         while pending:
             rva, height = pending.pop()
-            while rva not in out.seen:
+            while rva not in out.seen or _is_above(height, heights[rva]):
                 if rva != start and rva in self.routines:
                     if cut and rva not in self.ended:
                         return out
                     out.leads_to.add(rva)
                     out.drops = max(out.drops, height or 0)
                     break
+                # Where two paths meet with another stack each, the highest counts.
+                visits[rva] += 1
+                if visits[rva] > _VISITS:
+                    out.strays = True
+                    break
                 out.seen.add(rva)
+                heights[rva] = height
                 found = self.places.section(rva)
                 if found is None or found[0] in self.writable or len(out.seen) > _PLACES:
                     return out
@@ -379,7 +419,7 @@ class _Reading:
                     height = self._noted(out, code, at, ins, height)
                 if ins.kind == "call":
                     out.calls = True
-                    if cut and self._call_ends(rva - ins.length, ins):
+                    if not past and self._call_ends(rva - ins.length, ins):
                         break
                 elif ins.target[0] == "branch":
                     pending.append((rva + ins.target[1], height))
@@ -403,19 +443,28 @@ class _Reading:
     def _noted(
         self, out: _Walk, code: Code, at: int, ins: Instruction, height: int | None
     ) -> int | None:
-        """Note what one instruction does; how high it leaves the stack pointer."""
+        """Note what one instruction does to the return address; how high it leaves the stack."""
+        is64 = self.image.is64
+        place = _place_on_the_stack(code, at, ins, is64)
+        if place is not None and height is not None and -self.word < height + place < self.word:
+            out.strays |= not only_reads(code, at, is64)
+            # A program with a function table of its own reads it to grow its stack.
+            out.reads |= not self.own_table
+        out.unknown |= _copies_the_stack_pointer(code, at, is64)
         if ins.kind == "stop":
-            if ins.target[0] not in ("jump", "branch"):
-                out.unsure |= height is None
-                # A jump through a register may hold the one return address taken off.
-                kept = 0 if is_a_return(code, at, self.image.is64) else self.word
-                out.drops = max(out.drops, height if height and height > kept else 0)
+            back = is_a_return(code, at, is64)
+            if back or only_reads(code, at, is64):
+                out.unknown |= height is None
+                # A jump through a register may be one over a table, the stack still in use.
+                out.strays |= back and height is not None and height < 0
+                out.drops = max(out.drops, height or 0)
             return height
-        if ins.kind == "call" or _STACK_POINTER not in ins.writes or height is None:
+        if ins.kind == "call" or _STACK_POINTER not in ins.writes:
             return height
-        moved = _stack_moved(code, at, ins, self.image.is64)
-        height = None if moved is None else height + moved
-        out.takes_its_return |= height is not None and height > 0
+        moved = None if height is None else _stack_moved(code, at, ins, is64)
+        height = None if height is None or moved is None else height + moved
+        # Its return address is off the stack.
+        out.strays |= height is not None and height > 0
         return height
 
     def _call_ends(self, rva: int, ins: Instruction) -> bool:
@@ -431,6 +480,11 @@ class _Reading:
         if bytes(code[at : at + 2]) == b"\xcd\x29":
             return True
         return self._import_ends(self.places.jumps_to(code, at, rva, ins))
+
+
+def _is_above(height: int | None, first: int | None) -> bool:
+    """Whether the stack is known to be higher than at the ``first`` reading of a place."""
+    return height is not None and first is not None and height > first
 
 
 def _abort_path(code: Code, at: int, ins: Instruction, is64: bool) -> int | None:
@@ -480,10 +534,53 @@ def is_a_return(code: Code, at: int, is64: bool) -> bool:
     return place < len(code) and code[place] in _RETURNS
 
 
-def stores(code: Code, at: int, is64: bool) -> bool:
-    """Whether the instruction at ``at`` may write its operand in memory."""
+def only_reads(code: Code, at: int, is64: bool) -> bool:
+    """Whether the instruction at ``at`` is one that reads its operand in memory, calls or jumps
+    through it or pushes it: any other may store there or hand the place on."""
     place = _opcode_at(code, at, is64)
-    return place < len(code) and code[place] in _STORES
+    if place + 1 >= len(code):
+        return False
+    if code[place] == 0xFF:
+        return (code[place + 1] >> 3) & 7 >= 2
+    return code[place] in _READS
+
+
+def _copies_the_stack_pointer(code: Code, at: int, is64: bool) -> bool:
+    """Whether an instruction is a ``mov`` of the stack pointer to another register."""
+    place = _opcode_at(code, at, is64)
+    if place + 1 >= len(code) or code[place + 1] >> 6 != 3:
+        return False
+    rex, registers = _rex(code, place, at), code[place + 1]
+    if code[place] == 0x8B:
+        return registers & 7 == _STACK_POINTER and not rex & 1
+    return code[place] == 0x89 and (registers >> 3) & 7 == _STACK_POINTER and not rex & 4
+
+
+def _place_on_the_stack(code: Code, at: int, ins: Instruction, is64: bool) -> int | None:
+    """How far above the stack pointer the operand in memory of an instruction is, where the
+    pointer alone and a number name it."""
+    place = _opcode_at(code, at, is64)
+    end = at + ins.length
+    if place + 1 >= end:
+        return None
+    op, second = code[place], code[place + 1]
+    if op == 0x0F:
+        if 0x80 <= second <= 0x8F or second in _TWO_BYTE_PLAIN:
+            return None
+        modrm = place + (3 if second in (0x38, 0x3A) else 2)
+    elif op in _ONE_BYTE_MODRM:
+        modrm = place + 1
+    else:
+        return None
+    if modrm + 1 >= end or code[modrm] >> 6 == 3 or code[modrm] & 7 != 4:
+        return None
+    if op == 0x8D and _STACK_POINTER in ins.writes:
+        return None  # It moves the stack pointer, and takes no address.
+    rex = _rex(code, place, at)
+    if code[modrm + 1] & 0x3F != 0x24 or rex & 3:
+        return None
+    width = (0, 1, 4)[code[modrm] >> 6]
+    return int.from_bytes(code[modrm + 2 : modrm + 2 + width], "little", signed=True)
 
 
 def _loads_the_stack_pointer(code: Code, at: int, is64: bool) -> bool:

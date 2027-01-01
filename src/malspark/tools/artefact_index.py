@@ -175,7 +175,7 @@ from malspark.tools.no_return import (
     import_never_returns,
     is_a_return,
     never_return,
-    stores,
+    only_reads,
 )
 from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
@@ -308,7 +308,7 @@ class _Graph:
     lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
-    # The imports whose slot an instruction stores to: what a call through one reaches is open.
+    # The imports whose slot an instruction may store to: what a call through one reaches is open.
     stored_to: set[str] = field(default_factory=set)
     # The functions that never return (``tools.no_return``).
     never_return: set[int] = field(default_factory=set)
@@ -663,6 +663,8 @@ class _Reader:
                 function.returns,
                 function.undecoded or function.shared,
                 any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                function.unnamed_calls > 0 or bool(function.slot_calls),
+                function.data_refs,
                 names.get(start, ""),
             )
             for start, function in self.graph.functions.items()
@@ -913,12 +915,9 @@ class _Reader:
         taken = self._read_events(code, at, rva, ins, hashed)
         if taken is not None and taken != function.start and taken in self.known:
             function.taken.add(taken)
-        if ins.kind != "call" and stores(code, at, self.image.is64):
-            slot = self._slot_of(code, at, rva, ins)
-            if slot is not None and slot in self.imports:
-                self.graph.stored_to.add(self.imports[slot])
         if ins.kind != "call":
             data_target = _data_address(self.image, code, at, ins, rva + ins.length)
+            self._may_store(code, at, rva, ins, data_target)
             if data_target is not None:
                 function.data_refs.add(data_target)
                 if data_target == 0 and _takes_address(code, at, self.image.is64):
@@ -959,6 +958,20 @@ class _Reader:
             }
         if arguments:
             function.passes.append((rva, callee, arguments))
+
+    def _may_store(
+        self, code: Code, at: int, rva: int, ins: Instruction, target: int | None
+    ) -> None:
+        """Keep the import whose slot an instruction stores to or takes the address of."""
+        found = _operand_bytes(code, at, self.image.is64)
+        if found is not None and found[0] == 0xC7:
+            target = self._slot_of(code, at, rva, ins)
+        elif found is not None and found[0] == 0xA3:
+            width = 8 if self.image.is64 else 4
+            address = int.from_bytes(code[found[2] : found[2] + width], "little")
+            target = address - self.image.image_base
+        if target in self.imports and not only_reads(code, at, self.image.is64):
+            self.graph.stored_to.add(self.imports[target])
 
     def _slot_of(self, code: Code, at: int, rva: int, ins: Instruction) -> int | None:
         """The slot an instruction's memory operand names, by offset, or ``None``."""

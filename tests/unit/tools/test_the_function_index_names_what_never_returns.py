@@ -216,6 +216,13 @@ class TestWhatIsNotSaid:
             b"\x48\x01\xc4" + RET,
             # Nor where it goes on: no instruction of x64.
             b"\x06",
+            # Another address pushed in front of it.
+            b"\x51" + RET,
+            # Written over by a copy of the stack pointer.
+            b"\x48\x89\xe0\x48\x89\x08" + RET,
+            # Read and called, by a register and where it stands.
+            b"\x48\x8b\x04\x24\xff\xd0\xeb\xfe",
+            b"\xff\x14\x24\xeb\xfe",
         ],
     )
     def test_a_call_to_a_function_that_may_drop_its_return_address(
@@ -229,6 +236,12 @@ class TestWhatIsNotSaid:
 
         assert not self._behind(tmp_path, behind_a_jump)
 
+        def into_a_function(program: _Program) -> None:
+            behind_a_jump(program)
+            program.go(MAIN).raw(b"\x74\x0e").go(MAIN + 0x10).call(LEAF).raw(RET)
+
+        assert not self._behind(tmp_path, into_a_function)
+
     @pytest.mark.parametrize("links", [0, 1, 2])
     def test_return_addresses_dropped_from_a_call_further_down(
         self, tmp_path: Path, links: int
@@ -241,10 +254,92 @@ class TestWhatIsNotSaid:
 
         assert not self._behind(tmp_path, write)
 
-    def test_a_function_that_keeps_its_stack_even(self, tmp_path: Path) -> None:
-        # Two registers kept, a push taken off again, and a return address moved and put back.
-        even = b"\x41\x54\x53\x6a\x01\x48\x83\xc4\x08\x5b\x41\x5c\x59\xff\xe1"
+    @pytest.mark.parametrize(
+        "code",
+        [
+            # Taken off on one of two ways to the same return.
+            b"\x74\x01" + RET + b"\x58\xeb\xfc",
+            b"\x74\x01\x50\x58" + RET,
+            # Changed where it stands: added to, written over, exchanged.
+            b"\x48\x83\x04\x24\x06" + RET,
+            b"\x48\x89\x0c\x24" + RET,
+            b"\x48\x87\x0c\x24" + RET,
+            # Read and called.
+            b"\x48\x8b\x04\x24\xff\xd0\xeb\xfe",
+        ],
+    )
+    def test_a_range_does_not_answer_for_the_return_address(
+        self, tmp_path: Path, code: bytes
+    ) -> None:
+        program = _Program()
+        program.go(ENDER).raw(b"\x90" + RET)
+        program.go(MIDDLE).call(ENDER).call_import("ExitProcess").raw(RET)
+        program.go(MAIN).raw(b"\x74\x05").call(MIDDLE).raw(RET)
+        assert _named(program.read(tmp_path)) == {MIDDLE}
+        program.go(ENDER).raw(code)
+        assert MIDDLE not in _named(program.read(tmp_path))
+
+    def test_a_loop_that_takes_the_stack_down_costs_the_others_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        # DEEP is read before MIDDLE, and calls LEAF: pop rax; jne to it.
+        program = _chain(_Program())
+        program.image.functions += [(s, s + SIZE, PLAIN) for s in (LEAF, DEEP)]
+        program.go(LEAF).raw(b"\x58\x75\xfd" + RET)
+        program.go(DEEP).call(LEAF).call_import("ExitProcess")
+        assert _named(program.read(tmp_path)) == {MIDDLE, ENDER}
+
+    def test_a_call_through_a_register_may_go_to_what_drops_its_return_address(
+        self, tmp_path: Path
+    ) -> None:
+        def write(program: _Program) -> None:
+            # call rax; MAIN calls ENDER, so that the index knows it.
+            program.go(MIDDLE).raw(b"\xff\xd0\x90\x90\x90").call_import("ExitProcess")
+            program.go(MAIN + 0x10).call(ENDER).raw(RET)
+            program.go(MAIN).raw(b"\x74\x0e")
+
+        def dropped(program: _Program) -> None:
+            write(program)
+            program.go(ENDER).raw(b"\x58" + RET)
+
+        assert self._behind(tmp_path, write) == {MIDDLE}
+        assert not self._behind(tmp_path, dropped)
+
+    def test_a_call_through_a_register_to_code_it_takes_the_address_of(
+        self, tmp_path: Path
+    ) -> None:
+        def write(program: _Program) -> None:
+            # lea rax, [LEAF]; call rax; LEAF is called by no one.
+            program.go(MIDDLE).call(LEAF, b"\x48\x8d\x05").raw(b"\xff\xd0")
+            program.call_import("ExitProcess").go(LEAF).raw(RET)
+
+        def dropped(program: _Program) -> None:
+            write(program)
+            program.go(LEAF).raw(b"\x58" + RET)
+
+        assert self._behind(tmp_path, write) == {MIDDLE}
+        assert not self._behind(tmp_path, dropped)
+
+    @pytest.mark.parametrize(
+        "even",
+        [
+            # Two registers kept, a push taken off again, and a place of its own written.
+            b"\x41\x54\x53\x6a\x01\x48\x89\x0c\x24\x48\x83\xc4\x08\x5b\x41\x5c" + RET,
+            # A register kept, and a jump as over a table.
+            b"\x53\xff\xe0",
+        ],
+    )
+    def test_a_function_that_keeps_its_stack_even(self, tmp_path: Path, even: bytes) -> None:
         write: Write = lambda program: program.go(ENDER).raw(even) and None  # noqa: E731
+        assert self._behind(tmp_path, write) == {MIDDLE}
+
+    def test_what_stands_behind_the_end_is_no_way_of_the_function(self, tmp_path: Path) -> None:
+        def write(program: _Program) -> None:
+            # Room taken; given back before the return, still taken where the process ends.
+            program.go(ENDER).raw(b"\x48\x83\xec\x18\x74\x05\x48\x83\xc4\x18" + RET)
+            # Behind it mov [rsp+18h], rcx, as the code of another way would do at its height.
+            program.call_import("ExitProcess").raw(b"\x48\x89\x4c\x24\x18\xeb\xfe")
+
         assert self._behind(tmp_path, write) == {MIDDLE}
 
     def test_a_function_that_calls_and_states_no_range(self, tmp_path: Path) -> None:
@@ -296,6 +391,10 @@ class TestWhatIsNotSaid:
             b"\x48\x89\x05",  # mov [slot], rax
             b"\x48\x87\x05",  # xchg [slot], rax
             b"\x4c\x89\x05",  # mov [slot], r8
+            b"\x48\x01\x05",  # add [slot], rax
+            b"\xf0\x48\x0f\xb1\x0d",  # lock cmpxchg [slot], rcx
+            b"\x0f\x11\x05",  # movups [slot], xmm0
+            b"\x48\x8d\x05",  # lea rax, [slot]
         ],
     )
     def test_an_import_slot_the_program_stores_to(self, tmp_path: Path, store: bytes) -> None:
@@ -307,6 +406,23 @@ class TestWhatIsNotSaid:
         answer = program.read(tmp_path)
         assert not _named(answer)
         assert artefact_index.IMPORTS_NEVER_RETURN not in answer
+
+    @pytest.mark.parametrize("is64", [True, False])
+    def test_an_import_slot_stored_to_by_its_address(self, tmp_path: Path, is64: bool) -> None:
+        program = _chain(_Program(is64=is64))
+        address = program.image.image_base + program.slots["ExitProcess"]
+        load, store = (b"\x48\xa1", b"\x48\xa3") if is64 else (b"\xa1", b"\xa3")
+        slot = struct.pack("<Q" if is64 else "<I", address)
+        for opcode, named in ((load, True), (store, False)):
+            program.go(MAIN).raw(opcode + slot + RET)
+            answer = program.read(tmp_path, function_starts=_starts(BASE * is64 + MAIN))
+            assert (artefact_index.IMPORTS_NEVER_RETURN in answer) is named
+
+    def test_a_number_stored_to_an_import_slot(self, tmp_path: Path) -> None:
+        program = _chain(_Program())
+        at = program.slots["ExitProcess"] - MAIN - 11
+        program.go(MAIN).raw(b"\x48\xc7\x05" + struct.pack("<ii", at, 0) + RET)
+        assert artefact_index.IMPORTS_NEVER_RETURN not in program.read(tmp_path)
 
     def test_a_library_of_another_maker_may_export_the_name(self, tmp_path: Path) -> None:
         program = _Program(library="tools.dll")
@@ -343,13 +459,15 @@ class TestAProgramWithItsOwnFunctionTable:
     """A panic in one goes on behind a deferred call, which its names tell from another."""
 
     @staticmethod
-    def _named(extra: str, behind: bytes = b"", more: str = "runtime.deferreturn") -> set[str]:
+    def _named(
+        extra: str, behind: bytes = b"", more: str = "runtime.deferreturn", body: bytes = RET
+    ) -> set[str]:
         def call(at: int, name: str) -> bytes:
             return b"\xe8" + struct.pack("<i", names.index(name) * STRIDE - at - 5)
 
         names = ["main.main", "main.stop", extra, "os.Exit", more]
         stop = call(STRIDE, extra) + call(STRIDE + 5, "os.Exit") + behind
-        bodies = [call(0, "main.stop") + RET, stop, RET, RET, RET]
+        bodies = [call(0, "main.stop") + RET, stop, body, RET, RET]
         program = Program(list(zip(names, bodies, strict=True)))
         answer = artefact_index.index_image(
             pe_image.parse(program.bytes()), pe_info=("ev_0001", {"entry_point": TEXT_RVA})
@@ -358,6 +476,11 @@ class TestAProgramWithItsOwnFunctionTable:
 
     def test_a_call_that_defers_nothing(self) -> None:
         assert self._named("main.note") == {"main.main", "main.stop", "os.Exit"}
+
+    def test_a_call_to_one_that_reads_where_it_is_called_from(self) -> None:
+        # mov rax, [rsp]; call rcx; ret, as the code that grows a stack does.
+        read = b"\x48\x8b\x04\x24\xff\xd1" + RET
+        assert self._named("main.note", body=read) == {"main.main", "main.stop", "os.Exit"}
 
     def test_a_deferred_call(self) -> None:
         assert self._named("runtime.deferproc") == {"os.Exit"}

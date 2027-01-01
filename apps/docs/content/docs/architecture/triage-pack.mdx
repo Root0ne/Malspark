@@ -412,10 +412,10 @@ Each row holds, with the entry id that states each cell:
   own; in any other, every x86 program among them, the imports alone are. Where the
   code leaves a doubt (an exception handler, a deferred call, a jump through a
   register, code not decoded, a return no branch leads to, another stack, its own
-  return address taken off, an import's slot the program stores to, a call to a
-  function that may drop its return address) nothing is said, so a function missing
-  here may still never return. The code read for it is at most a small multiple of
-  the program's code. The callers of such a function that may hold a handler are
+  return address read, changed or taken off, an import's slot the program stores to
+  or hands on, a call to a function that may not leave its return address alone)
+  nothing is said, so a function missing here may still never return. The code read
+  for it is at most a small multiple of the program's code. The callers of such a function that may hold a handler are
   `their_callers_with_a_handler`.
 
 A place is inside a function when an instruction the decoder read there
