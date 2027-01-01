@@ -103,11 +103,11 @@ _NEVER_RETURN_NAMES = frozenset(
 _DEFERS = "runtime.defer"
 
 # The most bytes of code read for all functions together, also as a multiple of the code's
-# size, how often one function is asked about, the most places of one function, and how often
-# one place is read with the stack higher than before.
-CODE_READ = 16 << 20
-_TIMES_READ = 12
-_TIMES_ASKED = 6
+# size (a real program needs about one), how often one function is asked about, the most places
+# of one function, and how often one place is read with the stack higher than before.
+CODE_READ = 8 << 20
+_TIMES_READ = 7
+_TIMES_ASKED = 4
 _PLACES = 20_000
 _VISITS = 4
 
@@ -158,7 +158,7 @@ class _Places:
     jumps_to: Callable[[Code, int, int, Instruction], str]
 
 
-@dataclass
+@dataclass(slots=True)
 class _Walk:
     """What one walk found: whether every path was followed to an end, the places it read,
     whether it met a call, and the other functions its branches lead to."""

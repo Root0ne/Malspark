@@ -415,8 +415,8 @@ Each row holds, with the entry id that states each cell:
   return address read, changed or taken off, an import's slot the program stores to
   or hands on, a call to a function that may not leave its return address alone)
   nothing is said, so a function missing here may still never return. The code read
-  for it is at most a small multiple of the program's code. The callers of such a function that may hold a handler are
-  `their_callers_with_a_handler`.
+  for it is at most a small multiple of the program's code. The callers of such a
+  function that may hold a handler are `their_callers_with_a_handler`.
 
 A place is inside a function when an instruction the decoder read there
 covers it, or else when the exception directory's range holds it. A place no

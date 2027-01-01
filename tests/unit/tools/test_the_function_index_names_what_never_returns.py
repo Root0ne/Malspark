@@ -537,7 +537,7 @@ def test_the_cost_stays_linear(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         target.write_bytes(_ladder(links))
         read[0] = 0
         answer = artefact_index.function_index(str(target))
-        assert read[0] < 12 * target.stat().st_size
+        assert read[0] < 7 * target.stat().st_size
         # The long functions are given up, and take nothing from the chain.
         assert len(_named(answer)) == links
 
