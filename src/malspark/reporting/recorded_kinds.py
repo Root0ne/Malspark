@@ -80,13 +80,16 @@ _RUN_NAMED = re.compile(
 _ORDINALS = {"first": "d1", "second": "d2", "third": "d3"}
 _A_RUN = re.compile(r"\b(?:runs?|detonations?)\b", re.IGNORECASE)
 
-_NUMBER = re.compile(r"(?<![\w.,])\d{1,3}(?:,\d{3})+(?![\w,]|\.\d)|(?<![\w.,])\d+(?![\w]|[.,]\d)")
+# A longer run of digits is no count, and Python reads none of over 4,300 digits as a number.
+_NUMBER = re.compile(
+    r"(?<![\w.,])\d{1,3}(?:,\d{3}){1,4}(?![\w,]|\.\d)|(?<![\w.,])\d{1,15}(?![\w]|[.,]\d)"
+)
 _RUNS = r"(?:runs|times|processes|launches|instances|invocations|executions|starts)"
-_N = r"(?<![\w.,~\u2248\u2013\u2014-])(?P<n>\d[\d,]*)"
+_N = r"(?<![\w.,~\u2248\u2013\u2014-])(?P<n>\d[\d,]{0,15})"
 _MARKS = "\"'`\u201c\u201d\u2018\u2019"
 _BEFORE = re.compile(rf"{_N}\s+{_RUNS}\s+of\s+(?:the\s+)?[{_MARKS}]?$", re.IGNORECASE)
 _AFTER = re.compile(
-    rf"[{_MARKS}]?(?:\s+ran)?\s+{_N}\s+times\b|[{_MARKS}]?\s*\((?P<beside>\d[\d,]*)\s+{_RUNS}\)",
+    rf"[{_MARKS}]?(?:\s+ran)?\s+{_N}\s+times\b|[{_MARKS}]?\s*\((?P<beside>\d[\d,]{{0,15}})\s+{_RUNS}\)",
     re.IGNORECASE,
 )
 # The number may be of this command and of what follows it, or the end of a span of numbers.
@@ -100,10 +103,12 @@ _NEXT_WORD = re.compile(rf"(?P<shut>[{_MARKS}]*)[ \t]+[{_MARKS}]?(?P<word>[^\s{_
 
 @dataclass(frozen=True)
 class Said:
-    """What was counted of the thing one sentence speaks of, and the entries that hold it."""
+    """What was counted of the thing one sentence speaks of, and the entries that hold it;
+    ``runs`` for a command's number of runs, which no keep makes true."""
 
     fact: str
     cites: tuple[str, ...]
+    runs: bool = False
 
 
 class RecordReader:
@@ -240,6 +245,7 @@ class RecordReader:
                             else f"{lines:,} different command lines"
                         ),
                         (run.kinds["processes"].entry,),
+                        runs=True,
                     )
 
 

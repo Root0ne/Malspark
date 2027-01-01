@@ -439,7 +439,8 @@ HELD_UNLISTED_CODE = "agreement.held_unlisted"
 # a row was read, is left out instead, as its question says. Also a
 # section 5 denial a decoded value's fact contradicts whose rewrite in the model's
 # words passed no check: the fact follows it, and what stood recorded. And a sentence a
-# ``record.N`` fact is about for which no answer passed: the fact follows it.
+# ``record.N`` fact is about for which no answer passed, or a kept number of runs: the fact
+# follows it.
 QUALIFIED_CODE = "agreement.qualified"
 # A sentence of the conclusion or the limitations, of a record's value cell or of a
 # capability bullet, or a held absence of the body, that the answer kept on no
@@ -1680,6 +1681,11 @@ def _count_fact(counts: FailureCounts, failed: Sequence[FailedCall]) -> Passage:
     )
 
 
+# The label of a ``record.N`` fact on how often a command ran: a number it speaks against is wrong
+# whatever the answer, where a denial may be true of the list it means.
+RUNS_COUNTED = "how often a command ran in the detonations"
+
+
 def _record_passages_of(passages: Sequence[Passage], entries: Sequence[Any]) -> list[Passage]:
     """Read each sentence of ``passages`` against what the detonations recorded
     (``recorded_kinds.RecordReader``): one fact for each thing counted otherwise."""
@@ -1695,7 +1701,7 @@ def _record_passages_of(passages: Sequence[Passage], entries: Sequence[Any]) -> 
                     said.fact,
                     Passage(
                         id=f"record.{len(facts) + 1}",
-                        label="what the detonations recorded",
+                        label=RUNS_COUNTED if said.runs else "what the detonations recorded",
                         text=said.fact,
                         kind=FACT,
                         cites=_ids(said.cites),
@@ -10367,28 +10373,30 @@ def _after_the_sentence(
     passed: Collection[tuple[str, int]],
 ) -> list[Violation]:
     """Put the counted fact behind each sentence a ``record.N`` fact is about and no answer
-    passed for. The sentence stays as written; one the ledger's own lines hold has its own end.
+    passed for, and behind a kept number of runs (:data:`RUNS_COUNTED`). The sentence stays as
+    written; one the ledger's own lines hold has its own end.
     """
     out: list[Violation] = []
     for passage in passages:
         for sentence, ids in passage.recorded:
             span = sentences_of(passage).span(sentence)
             taken = spans.setdefault(passage.id, [])
+            kept = span is not None and (passage.id, span[0]) in passed
+            facts = [by_id[i] for i in ids if not kept or by_id[i].label == RUNS_COUNTED]
             if (
                 span is None
-                or (passage.id, span[0]) in passed
+                or not facts
                 or _held_by_the_ledger(passage, sentence)
                 or any(span[0] < end and start < span[1] for start, end, _ in taken)
             ):
                 continue
-            facts = [by_id[i] for i in ids]
             taken.append((span[0], span[1], _qualified(span[2], facts)))
             counts["qualified"] += 1
             out.append(
                 Violation(
                     code=QUALIFIED_CODE,
                     message=(
-                        f"No answer passed for a sentence of {safe_finding_value(passage.label)} "
+                        f"No answer changed a sentence of {safe_finding_value(passage.label)} "
                         f"that speaks of what {safe_finding_value(', '.join(ids))} counts: the "
                         f"fact follows it. {safe_finding_value(span[2])!r} is followed by "
                         f"{safe_finding_value('; '.join(fact.qualifier for fact in facts))!r}."
