@@ -128,6 +128,8 @@ _LEFT_NAMED = 4
 # How many values of one act of a signature, and how many files of a folder, are written out;
 # from how many files on a machine's are told by folder.
 _VALUES, _VALUE_CHARS = 4, 256
+# A line of a note on where values set at run time come from: their numbers, and where from.
+_ORIGIN_RE = re.compile(r"(?m)^(\{\d+\}(?:, \{\d+\})*): (.*)$")
 _FILES_EACH, _FOLDER_FILES, _FOLDER_DEPTH, _ENDINGS = 30, 2, 5, 12
 
 
@@ -456,11 +458,16 @@ class SubjectSource:
                 to = callee_said(first, name, plain_name)
                 calls.append(f"Hands texts {to}: {'; '.join(said[one] for one in left)}")
         numbers = words.numbers(told)
+        noted = {
+            f"{number}: {line[2]}"
+            for line in _ORIGIN_RE.finditer(beside)
+            for number in line[1].split(", ")
+        }
         there = {
             number
             for number in numbers
             for texts in (True, False)
-            if any(line in beside for line in words.lines([number], of_call, texts=texts))
+            if noted.issuperset(words.lines([number], of_call, texts=texts))
         }
         # What a maker calls and holds stands with the functions this one calls.
         origins = words.values(numbers, of_call, told=there, texts=False)

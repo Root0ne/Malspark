@@ -374,6 +374,21 @@ class TestASlot:
         over = _raw(bytes.fromhex("4c8d44242049c7c1ffffffff4b8914c8"))
         assert _first([_to("own"), *KEEP, over, *self.OTHER, *TAKE]) is None
 
+    @pytest.mark.parametrize(
+        "computed",
+        [
+            b"\x48\x8d\x44\xcc\x28",  # lea rax, [rsp+rcx*8+0x28]
+            b"\x48\x8d\x44\x24\x28\x48\x01\xc8",  # lea rax, [rsp+0x28]; add rax, rcx
+            b"\x48\x8d\x44\x24\x28\x48\x29\xc8",  # lea rax, [rsp+0x28]; sub rax, rcx
+            b"\x48\x89\x54\xcc\x28",  # mov [rsp+rcx*8+0x28], rdx
+        ],
+    )
+    def test_an_address_computed_from_one_above_it(self, computed: bytes) -> None:
+        """An index may be below none, and other values of its own may stand between."""
+        kept = [_to("own"), *KEEP, _store(R8, 0x20)]
+        assert _first([*kept, _to("own"), *TAKE]) == _by("own")
+        assert _first([*kept, _raw(computed), _to("own"), *TAKE]) is None
+
     def test_where_the_arguments_of_a_call_stand(self) -> None:
         """They are the callee's to write."""
         keep = [_store(RAX, 0), _store(RBX, 8), _store(R8, 0x20)]

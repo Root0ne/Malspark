@@ -636,6 +636,25 @@ class TestTheMaterial:
         assert text.count("{1}: an argument of this function") == 1
         assert text.count(MADE_SAID) == 1
 
+    def test_a_value_the_note_has_among_others_is_not_said_again(self) -> None:
+        """A note with room for some of the calls says together which of their values were not
+        read; the lines read from the file say it of the others alone."""
+        lists = [
+            {"at": hex(MAIN + 4 * n), "callee": hex(HELPER), "items": ["net", f"{n:0300}", None]}
+            for n in range(1, 60)
+        ]
+        texts = [{"at": hex(SHARE), "text": "net"}]
+        row = {"function": hex(MAIN), "plain_strings": texts, "text_lists": lists}
+        body = f"  v1 = &DAT_{SHARE:08x};\n" + f"  FUN_{HELPER:08x}(&v1, 3, 3);\n" * 59
+        source = _source(_index(rows=[row]), _single(3, MAIN, body))
+
+        text = source.material([MAIN]).text
+
+        unread = re.findall(r"((?:\{\d+\}(?:, )?)+): where it comes from was not read", text)
+        said = [number for of in unread for number in re.findall(r"\d+", of)]
+        assert len(unread) == 2
+        assert sorted(map(int, said)) == list(range(1, 60))
+
 
 class TestTheRun:
     def _text(self, *entries: LedgerEntry, room: int | None = None) -> str:
