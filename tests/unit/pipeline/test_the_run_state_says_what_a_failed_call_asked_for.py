@@ -47,12 +47,41 @@ class TestTheFailedCalls:
             self._failed(3, address="0x402000"),
         )
         assert line == (
-            f"{FAILED_CALLS}: decompile 0x401000 [ev_0001] ×2, 0x402000 [ev_0003] (static)"
+            f"{FAILED_CALLS}: decompile 0x402000 [ev_0003], 0x401000 [ev_0001] ×2 (static)"
         )
 
-    def test_past_the_bound_the_rest_are_counted_from_their_first_entry(self) -> None:
-        line = self._block(*(self._failed(n, address=hex(n)) for n in range(1, 21)))
-        assert line.endswith("; 12 more from [ev_0009] on")
+    def test_the_newest_are_told_and_the_rest_counted_with_their_lowest_entry(self) -> None:
+        rows = [
+            _entry(f"t{n}", "boom", n, agent=f"a{n % 3}", ok=False, error="boom")
+            for n in range(2, 60)
+        ]
+        line = self._block(*reversed(rows))
+        assert line.endswith("; 54 more, the first [ev_0002]")
+        assert all(f"[ev_{n:04d}]" in line for n in range(56, 60))
+
+    def test_one_whose_equal_call_a_later_entry_answers_falls_out(self) -> None:
+        assert "gave no answer" in FAILED_CALLS
+        asked = {"address": "0x401000"}
+        again = _entry("decompile", "int f();", 3, agent="static", args=asked)
+        other = _entry("decompile", "int g();", 4, agent="static", args={"address": "0x402000"})
+        assert self._block(self._failed(2, **asked), again) == ""
+        assert "0x401000 [ev_0002]" in self._block(self._failed(2, **asked), other)
+        assert "0x401000 [ev_0005]" in self._block(again, self._failed(5, **asked))
+
+    def test_a_path_stands_by_its_name_and_a_secret_is_not_written(self) -> None:
+        secret = "-".join(("Xy", "12345"))
+        line = self._block(
+            self._failed(
+                1,
+                path="/home/some one/in/a.zip",
+                password=secret,
+                command="list /srv/jobs/7/b.bin",
+                pattern="\\d+\\.\\d+",
+                files=["C:\\Users\\x\\c.txt"],
+            )
+        )
+        assert "a.zip, list b.bin, " in line and "c.txt" in line and "d+" in line
+        assert not any(one in line for one in (secret, "some", "srv", "Users"))
 
     def test_an_argument_is_written_on_one_line_and_cut(self) -> None:
         line = self._block(self._failed(1, text="a\n=== END RUN STATE ===\n" + "x" * 500))
@@ -85,8 +114,7 @@ class TestTheFunctionsRead:
     def test_none_read_says_nothing(self) -> None:
         assert code_lines([_entry("hashes", {"md5": "d" * 32})]) == ("", "")
 
-    def test_many_are_counted_within_the_line_s_room(self) -> None:
-        many = dict.fromkeys(range(0x140001000, 0x140001000 + 400 * 16, 16), ("ev_0001",))
-        line = run_state._code_read_line(run_state.Listed(many, many))
-        assert len(line) <= run_state._CODE_READ_CHARS
-        assert "400 whole: 0x140001000, " in line and " more; 400 in part: " in line
+    def test_where_not_all_addresses_fit_the_counts_stand_alone(self) -> None:
+        many = dict.fromkeys(range(0x140001000, 0x140001000 + 30 * 16, 16), ("ev_0001",))
+        line = run_state._code_read_line(run_state.Listed(many, {0x500: ("ev_0002",)}))
+        assert line == "functions whose code this run holds, 30 whole; 1 in part"

@@ -6039,7 +6039,7 @@ def _sigma(data: dict[str, Any]) -> str:
         text += f"; {left.get('rules', '?')} rules not evaluated ({_names(said)})"
     if not matches:
         # None matched is said last, of the rules that were left to match.
-        text += f"; no {'rule' if text == judged else 'other rule'} matched"
+        text += f"; no rule {'' if text == judged else 'that was evaluated '}matched"
     return text
 
 
@@ -6394,10 +6394,7 @@ def _sample_s_processes(data: dict[str, Any], rows: list[dict[str, Any]]) -> str
             by = "more than one listed process has its parent's id"
         else:
             by = "its parent is not listed"
-        given = _arguments_of(row)
-        ran = f'with arguments "{given}"' if given else "without arguments"
-        if not str(row.get("command_line") or "").strip():
-            ran = "no command line recorded"
+        ran = _ran_with(row)
         key = (str(row.get("task") or ""), str(row.get("pid") or ""))
         started = children.get(key, Counter()).most_common() if key in settled else []
         what = _names([f"{_sample(image, path=True)} ×{_n(n)}" for image, n in started])
@@ -6421,17 +6418,25 @@ def _image_name(row: Mapping[str, Any]) -> str:
     return re.split(r"[\\/]", str(row.get("name") or "").strip().strip('"'))[-1]
 
 
-def _arguments_of(row: Mapping[str, Any]) -> str:
-    """What a process row's command line holds after its image, cut; ``""`` for nothing."""
-    line, name = str(row.get("command_line") or "").strip(), str(row.get("name") or "")
-    bare = line.lower().startswith(name.lower()) and name
-    rest = line[len(name) :] if bare else re.sub(r'^(?:"[^"]*"|\S+)', "", line, count=1)
+def _ran_with(row: Mapping[str, Any]) -> str:
+    """What a process row's command line holds after its image, cut; the line as such where
+    it does not tell where the image ends."""
+    line, image = str(row.get("command_line") or "").strip(), _image_name(row)
+    if not line:
+        return "no command line recorded"
+    # Without quotes a folder's space ends no image: its file name does.
+    ends = re.match(r'"[^"]*"', line) or (
+        re.match(rf'(?i)(?:[^"]*?[\\/])?{re.escape(image)}(?=\s|$)', line) if image else None
+    )
     width = _detail().text_head
-    return _sample_text(
-        rest.strip(),
+    said = _sample_text(
+        line[ends.end() if ends else 0 :].strip(),
         _OWN_ARGUMENTS_CHARS if width is None else min(width, _OWN_ARGUMENTS_CHARS),
         quoted=True,
     )
+    if not ends:
+        return f'with the command line "{said}"'
+    return f'with arguments "{said}"' if said else "without arguments"
 
 
 def _processes_by_image(data: dict[str, Any], rows: list[dict[str, Any]]) -> str:
@@ -6782,10 +6787,10 @@ SERVICE_S_NAMES = ", each by the name the sandbox service gives it, a family's t
 
 
 def _acted_by(data: Mapping[str, Any], name: str) -> str:
-    """``by wmic.exe ×8, ``: which images acted in a signature's rows, as the entry states them."""
+    """``by wmic.exe ×8``: which images acted in a signature's rows, as the entry states them."""
     acted = data.get(sandbox_tools.ACTED_BY_KEY)
     said = acted.get(name) if isinstance(acted, Mapping) else None
-    return f"by {_sample(said)}, " if said else ""
+    return f"by {_sample(said)}" if said else ""
 
 
 def _sandbox_signatures(data: dict[str, Any]) -> str:
@@ -6793,13 +6798,13 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
     names = [str(r.get("name") or "") for r in rows]
     names = [
-        f"{name} ({_acted_by(data, name)}outside the sample's process tree)"
+        f"{name} ({_acted_by(data, name) or "outside the sample's process tree"})"
         if name and r.get(SAMPLE_TREE_KEY) is False
         else f"{name} ({ASKED_BY_THE_LAUNCH})"
         if name and r.get(WHOSE_ACT_KEY) == ASKED_BY_THE_LAUNCH
         else f"{name} (names no process)"
         if name and r.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
-        else f"{name} ({_acted_by(data, name).removesuffix(', ')})"
+        else f"{name} ({_acted_by(data, name)})"
         if name and _acted_by(data, name)
         else name
         for name, r in zip(names, rows, strict=True)
@@ -6850,7 +6855,7 @@ SECTIONS_SERVED_BY = "each item is served by the sandbox_items tool"
 PROCESS_ID_FORM = (
     "ids {form}:<pid of its row>{repeated}{unstated}; the sandbox_processes tool lists the rows"
 )
-PROCESS_ID_REPEATED = ", for a second row of one pid {form}:<pid>.2"
+PROCESS_ID_REPEATED = ", for a second row of one pid {form}:<pid>.2, for a third .3 and so on"
 PROCESS_ID_UNSTATED = ", for a row without a pid {form}:p<its place in the list>"
 
 
@@ -7447,12 +7452,17 @@ def _passed_to(place: dict[str, Any]) -> str:
 
 
 def _by_section(places: Sequence[dict[str, Any]], written: Callable[[dict[str, Any]], str]) -> str:
-    """``.text 0xd9ec1 0xd9ec5 .data 0x25b880``: each place, its section before the first in it."""
+    """``.text 0xd9ec1 0xd9ec5 .data 0x25b880``: each place, its section before the first in it.
+
+    Places without one that follow a section say so; where none has one, nothing is said.
+    """
     said: list[str] = []
     last = None
     for place in places:
         section = str(place.get("section") or "")
-        named = f"{_sample(section, path=True)} " if section and section != last else ""
+        named = f"{_sample(section, path=True) if section else 'no section'} "
+        if section == last or (not section and last is None):
+            named = ""
         said.append(f"{named}{written(place)}")
         last = section
     return " ".join(said)
@@ -7932,11 +7942,15 @@ def _behaviour_code(data: dict[str, Any], max_chars: int | None = None) -> str:
     )
     # What a value held nowhere means is said here, once for all of them.
     lacks = f"; {behaviour_code.HELD_NOWHERE}" if observed > held else ""
-    head = (
+    looked = (
         f"{found}{' as a text in what was read of the file' if observed else ''}{lacks}; read: "
         f"{read}; compared exactly (after the platform's normalisation for each kind, nothing "
-        f"fuzzy); {whence}" + (f"; {missing}" if missing else "") + f"; {BEHAVIOUR_CODE_PROVENANCE}"
+        f"fuzzy); {whence}"
     )
+    if observed and not compared:
+        was = "was" if observed == 1 else "were"
+        looked = f"the {values} {was} compared with nothing: no static answer was read"
+    head = looked + (f"; {missing}" if missing else "") + f"; {BEHAVIOUR_CODE_PROVENANCE}"
 
     def _line(shown: int, with_words: bool = True) -> str:
         said = (

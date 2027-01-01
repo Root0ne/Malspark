@@ -1515,8 +1515,8 @@ class SignatureIndicators:
     def acted_by(self, name: str) -> str:
         """Which images acted in ``name``'s indicators, each with its rows; ``""`` for none named.
 
-        ``wmic.exe ×8``; where they stand on several sides of the sample's process tree, each
-        side's images stand before it. Rows that name no acting process are counted last.
+        ``wmic.exe ×8``; the side of the sample's process tree stands after the images of each
+        side, unless all are in the tree. Rows that name no acting process are counted last.
         """
         sides: dict[Any, Counter[str]] = {}
         unnamed = 0
@@ -1535,7 +1535,8 @@ class SignatureIndicators:
             said = [f"{image} ×{count}" for image, count in ranked[:ACTED_BY_SHOWN]]
             if rest := ranked[ACTED_BY_SHOWN:]:
                 said.append(f"{len(rest)} more images ×{sum(count for _image, count in rest)}")
-            parts.append(", ".join(said) + (f" {_side_said(side)}" if len(sides) > 1 else ""))
+            said_side = len(sides) > 1 or side is not True
+            parts.append(", ".join(said) + (f" {_side_said(side)}" if said_side else ""))
         if unnamed:
             parts.append(f"no process named ×{unnamed}")
         return "; ".join(parts)
@@ -1579,6 +1580,8 @@ class SignatureIndicators:
 
         acting, target = one.get(PROCESS), one.get(TARGET)
         if not isinstance(acting, dict) or not isinstance(target, dict):
+            return False
+        if acting.get("not_settled") or target.get("not_settled"):
             return False
         task = str(one.get(INDICATOR_TASK) or "")
         listed = self._rows.get(ProcessKey(task, str(target.get("id")))) or []
@@ -1677,6 +1680,8 @@ def _side_said(side: Any) -> str:
 
 def _image_said(process: Mapping[str, Any]) -> str:
     """A resolved process by its image, or that the report's list does not settle one."""
+    if process.get("not_settled"):
+        return "a process id the report lists more than once"
     return str(process.get("image") or "a process the report's list does not name")
 
 
@@ -1696,7 +1701,11 @@ def _pair_said(acting: Any, target: Any) -> str:
 
 
 def _act_said(one: Mapping[str, Any]) -> str:
-    """What an indicator states was done, without the ids of its own processes."""
+    """What an indicator states was done, without the ids of its own processes.
+
+    Where an id stands more than once, the one before a word counts something (``4 bytes``)
+    and is kept, unless it is named a process's id.
+    """
     words = str(one.get(DESCRIPTION) or "")
     ids = {
         str(one[key][field])
@@ -1705,7 +1714,17 @@ def _act_said(one: Mapping[str, Any]) -> str:
         for field in ("id", "guest_pid")
         if one[key].get(field)
     }
-    words = re.sub(r"(?<![\w.])\d+(?![\w.])", lambda m: "…" if m[0] in ids else m[0], words)
+    number = r"(?<![\w.])\d+(?![\w.])"
+    stands = Counter(re.findall(number, words))
+
+    def less_its_id(found: re.Match[str]) -> str:
+        counts = stands[found[0]] > 1 and re.match(r"\s+\w", words[found.end() : found.end() + 9])
+        named = re.search(
+            r"(?i)\b(?:pid|process) $", words[max(0, found.start() - 9) : found.start()]
+        )
+        return found[0] if found[0] not in ids or (counts and not named) else "…"
+
+    words = re.sub(number, less_its_id, words)
     return ", ".join(part for part in (str(one.get(EVENT) or ""), words) if part)
 
 

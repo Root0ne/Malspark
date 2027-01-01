@@ -23,6 +23,7 @@ accumulating: a prompt carries one block, the current one.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from contextlib import suppress
@@ -40,6 +41,7 @@ from malspark.agents.own_code import (
 from malspark.analysis.program_map import answer_map
 from malspark.core.declared_reading import kind_of, reads_as, recorded
 from malspark.core.reputation import is_lookup_entry, reputation_of
+from malspark.core.settings_catalog import names_a_credential_value
 from malspark.core.undeclared_tools import entry_code_kind
 from malspark.pipeline.triage_pack import (
     LOOKUP_NOT_MADE_NOTE,
@@ -376,6 +378,7 @@ def _lines(
         for row in rows
         if _get(row, "ok") is False and not _was_not_made(row) and not is_guard_answer(row)
     ]
+    failed = _not_answered_later(failed, rows)
     if failed:
         lines.append(f"{FAILED_CALLS}: {_failed_calls(failed, sha256, name)}")
 
@@ -410,94 +413,116 @@ def code_lines(rows: Iterable[Any], pack: Sequence[Any] | None = None) -> tuple[
 
 
 def _code_read_line(listed: Listed) -> str:
-    """The functions whose code an answer of the run holds, by address; those past the room counted.
-
-    ``""`` where none is held.
+    """The functions whose code an answer of the run holds: by address where the line has room
+    for all of them, else their numbers alone. ``""`` where none is held.
     """
-    if not listed.whole and not listed.in_part:
+    held = [(how, at) for how, at in (("whole", listed.whole), ("in part", listed.in_part)) if at]
+    if not held:
         return ""
-    line = "functions whose code this run holds"
-    left = _CODE_READ_CHARS - len(line)
-    parts: list[str] = []
-    # The fewer ones first, so that what they leave is the others' room.
-    for how, held in (("in part", listed.in_part), ("whole", listed.whole)):
-        if held:
-            head = f"{len(held)} {how}: "
-            room = left // 2 if how == "in part" and listed.whole else left
-            parts.insert(0, head + _addresses(sorted(held), room - len(head) - 2))
-            left -= len(parts[0]) + 2
-    return f"{line}, {'; '.join(parts)}"
-
-
-def _addresses(starts: Sequence[int], room: int) -> str:
-    """The addresses that fit ``room`` characters, one at least, and how many more there are."""
-    fit = max(1, (room - len(" and 9999 more")) // (len(hex(starts[-1])) + 2))
-    said = ", ".join(hex(at) for at in starts[:fit])
-    return said + (f" and {len(starts) - fit} more" if len(starts) > fit else "")
+    line = "functions whose code this run holds, "
+    named = "; ".join(f"{len(at)} {how}: {', '.join(map(hex, sorted(at)))}" for how, at in held)
+    if len(line) + len(named) <= _CODE_READ_CHARS:
+        return line + named
+    return line + "; ".join(f"{len(at)} {how}" for how, at in held)
 
 
 # The most characters of the line of the functions whose code is held: it is paid at every turn.
 _CODE_READ_CHARS = 200
-# What a failed call leaves open, said before the calls.
-FAILED_CALLS = "failed calls (what they asked for stays unknown)"
+# What the failed calls are, said before them.
+FAILED_CALLS = "failed calls (these calls gave no answer)"
 # The most failed calls told with what they asked for, and the characters of it.
-_FAILED_TOLD = 8
+_FAILED_TOLD = 4
 _ASKED_CHARS = 60
 
 
+def _entry_number(row: Any) -> int:
+    """The number in a row's entry id, by which an entry is later than another; ``-1`` for none."""
+    entry_id = str(_get(row, "id") or "")
+    return int(entry_id[3:]) if ENTRY_ID_RE.fullmatch(entry_id) else -1
+
+
+def _not_answered_later(failed: Sequence[Any], rows: Iterable[Any]) -> list[Any]:
+    """The failed calls but those whose equal call (tool and arguments) a later entry answers."""
+    if not failed:
+        return []
+
+    def call(row: Any) -> tuple[str, str, str]:
+        args = json.dumps(_get(row, "args") or {}, sort_keys=True, default=str)
+        return str(_get(row, "server") or ""), str(_get(row, "tool")), args
+
+    answered: dict[tuple[str, str, str], int] = {}
+    for row in rows:
+        if _get(row, "ok") is True and not is_guard_answer(row):
+            answered[call(row)] = max(_entry_number(row), answered.get(call(row), -1))
+    return [row for row in failed if answered.get(call(row), -1) <= _entry_number(row)]
+
+
 def _failed_calls(rows: Iterable[Any], *sample: str) -> str:
-    """Each failed call by its tool, what it asked for, its entry and its agent.
+    """Each failed call by its tool, what it asked for, its entry and its agent, newest first.
 
     Equal calls of one agent are one with its first entry and their number, and a tool is
-    named once for an agent's different calls of it. At most :data:`_FAILED_TOLD` are told;
-    of the rest the entries are named by their first and their number, so that no failure goes
-    unsaid. Names and arguments are written as the pack writes a value, on one line.
+    named once for an agent's different calls of it. At most :data:`_FAILED_TOLD` are told,
+    the newest; the rest are named by their number and the first of their entries, so that no
+    failure goes unsaid. Names and arguments are written as the pack writes a value, on one line.
     """
-    calls: dict[str, dict[tuple[str, str], list[str]]] = {}
-    for row in rows:
-        call = pack_escaped(str(_get(row, "tool"))), _asked(_get(row, "args"), sample)
+    calls: dict[tuple[str, str, str], list[Any]] = {}
+    for row in sorted(rows, key=_entry_number):
         agent = pack_escaped(str(_get(row, "agent") or PIPELINE))
-        calls.setdefault(agent, {}).setdefault(call, []).append(str(_get(row, "id") or ""))
-    said: list[str] = []
-    left: list[str] = []
-    told = 0
-    for agent, of_agent in calls.items():
-        shown = []
-        last = ""
-        for (tool, asked), ids in sorted(of_agent.items(), key=lambda item: item[0][0]):
-            if told >= _FAILED_TOLD:
-                left += ids
-                continue
-            told += 1
-            times = f" ×{len(ids)}" if len(ids) > 1 else ""
-            words = " ".join(w for w in ("" if tool == last else tool, asked) if w) or tool
-            shown.append(f"{words} [{ids[0]}]{times}")
-            last = tool
-        if shown:
-            said.append(f"{', '.join(shown)} ({agent})")
+        call = pack_escaped(str(_get(row, "tool"))), _asked(_get(row, "args"), sample)
+        calls.setdefault((agent, *call), []).append(row)
+    newest = sorted(calls, key=lambda call: -_entry_number(calls[call][-1]))
+    told: dict[str, dict[str, list[str]]] = {}
+    for agent, tool, asked in newest[:_FAILED_TOLD]:
+        same = calls[agent, tool, asked]
+        times = f" ×{len(same)}" if len(same) > 1 else ""
+        words = f"{asked} " if asked else ""
+        told.setdefault(agent, {}).setdefault(tool, []).append(
+            f"{words}[{_get(same[0], 'id') or ''}]{times}"
+        )
+    said = [
+        f"{', '.join(f'{tool} {", ".join(asked)}' for tool, asked in tools.items())} ({agent})"
+        for agent, tools in told.items()
+    ]
+    left = [row for call in newest[_FAILED_TOLD:] for row in calls[call]]
     if left:
-        said.append(f"{len(left)} more from [{left[0]}] on")
+        first = min(left, key=_entry_number)
+        said.append(f"{len(left)} more, the first [{_get(first, 'id') or ''}]")
     return "; ".join(said)
 
 
 def _asked(args: Any, sample: Iterable[str]) -> str:
     """A call's own arguments on one line, cut: the texts, without those that name the sample.
 
-    A number bounds an answer and is none of what was asked for.
+    A number bounds an answer and is none of what was asked for. A path stands by its file
+    name, and an argument whose name says a credential is left out: the line is repeated at
+    every turn.
     """
     if not isinstance(args, Mapping):
         return ""
     names = [one.lower() for one in sample if one]
     said = []
-    for value in args.values():
-        text = " ".join(str(value).split()) if isinstance(value, str | list) else ""
-        if not text or value == []:
+    for key, value in args.items():
+        if names_a_credential_value(str(key)):
             continue
-        if any(one in text.lower() for one in names):
-            continue
-        said.append(text)
+        for one in value if isinstance(value, list) else [value]:
+            text = " ".join(one.split()) if isinstance(one, str) else ""
+            if text and not any(name in text.lower() for name in names):
+                said.append(_paths_by_name(text))
     asked = ", ".join(said)
     return pack_escaped(asked if len(asked) <= _ASKED_CHARS else asked[: _ASKED_CHARS - 1] + "…")
+
+
+# The folders of an absolute path: a whole text's, spaces and all, and a path's within a text.
+# A backslash alone begins none: a pattern to search for does.
+_ROOT = r"(?:(?:~|[A-Za-z]:)[\\/]|/)"
+_FOLDERS = re.compile(_ROOT + r".*[\\/](?=.)")
+_FOLDERS_WITHIN = re.compile(r"(?<![^\s\"'=])" + _ROOT + r"[^\s\"']*[\\/](?=[^\s\"'\\/])")
+
+
+def _paths_by_name(text: str) -> str:
+    """``text`` with each absolute path in it by its last part, without the folders before it."""
+    whole = _FOLDERS.match(text)
+    return text[whole.end() :] if whole else _FOLDERS_WITHIN.sub("", text)
 
 
 def _index_rows_held(entry: LedgerEntry) -> bool:

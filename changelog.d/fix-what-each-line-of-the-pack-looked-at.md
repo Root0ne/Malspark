@@ -11,12 +11,13 @@
   and the pack's line give the kinds of row over the whole report, each with its count: who acted
   and on whom, what was done and on which values, and whether the process acted on is a child the
   acting one had started (`kinds`). Which images acted stands beside each signature's name
-  (`acted_by`).
+  (`acted_by`), with their side where they are not in the sample's process tree.
 - **The sample's own processes are told one by one.** Where more than one ran the submitted file,
   the processes line says of each who started it, with which arguments, and what it started.
-- **The run state says what a failed call asked for, and which functions' code the run holds.** Each
-  failed call stands with its arguments and its ledger entry, equal ones once, and the functions
-  are listed by address for every file, whether or not the function index states the program's own.
+- **The run state says what a failed call asked for, and which functions' code the run holds.** The
+  newest failed calls stand with their arguments and ledger entries, equal ones once, paths by file
+  name and no credential; one a later equal call answered is left out. The functions are listed by
+  address where the line holds them all, else counted, for every file.
 - **An empty or short answer says what it covers.** A `sandbox_items` answer whose filters keep
   nothing says how many items of which section were searched, a further detonation's network line
   that no packet capture of it is summarised there, and `extract_dns` how many names follow.

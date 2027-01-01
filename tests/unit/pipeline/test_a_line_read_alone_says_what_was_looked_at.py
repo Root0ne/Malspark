@@ -69,13 +69,14 @@ class TestTheSectionsLine:
 
     def test_the_form_says_the_repeats_where_one_pid_stands_twice(self) -> None:
         line = self._said([*range(10, 900, 7), 10])
-        assert "for a second row of one pid proc:<pid>.2" in line
+        assert "for a second row of one pid proc:<pid>.2, for a third .3 and so on" in line
 
 
 class TestTheObservedValues:
     def test_a_result_of_none_is_a_sentence_and_its_note_stands_once(self) -> None:
         report = {"behavior": {"summary": {"mutexes": [f"Global\\m{n}" for n in range(5)]}}}
         answer = bc.link_behaviour_to_code(report, None, bc.StaticInputs())
+        answer["compared"] = [{"entry": "ev_0002", "tool": "strings"}]
         line = _line(bc.TOOL, answer)
         assert (
             "none of the 5 values the sandbox observed stands as a text in what was read of the "
@@ -83,6 +84,17 @@ class TestTheObservedValues:
         )
         assert line.count(bc.HELD_NOWHERE) == 1
         assert line.count("static side partly read") == 0
+
+    @pytest.mark.parametrize(("count", "said"), [(5, "5 values"), (1, "1 value")])
+    def test_with_no_static_answer_nothing_was_compared(self, count: int, said: str) -> None:
+        report = {"behavior": {"summary": {"mutexes": [f"Global\\m{n}" for n in range(count)]}}}
+        line = _line(bc.TOOL, bc.link_behaviour_to_code(report, None, bc.StaticInputs()))
+        was = "was" if count == 1 else "were"
+        assert (
+            f"the {said} the sandbox observed {was} compared with nothing: no static answer was "
+            "read" in line
+        )
+        assert "stands as a text" not in line and bc.HELD_NOWHERE not in line
 
 
 class TestTheSamplesOwnProcesses:
@@ -101,6 +113,20 @@ class TestTheSamplesOwnProcesses:
         assert "the sample's own 2 processes one by one: proc:10 " in line
         assert f"proc:10 its parent is not listed, without arguments, started {SAMPLE} ×1" in line
         assert f'proc:11 started by {SAMPLE}, with arguments "-quiet", started shell.exe ×1' in line
+
+    @pytest.mark.parametrize(
+        ("line", "said"),
+        [
+            (f"C:\\Program Files\\x y\\{SAMPLE} -q", 'with arguments "-q"'),
+            (f"C:\\Program Files\\x y\\{SAMPLE}", "without arguments"),
+            (f'"C:\\Program Files\\x y\\{SAMPLE}" -q', 'with arguments "-q"'),
+            ("C:\\PROGRA~1\\s y\\other -q", 'with the command line "C:'),
+            ("", "no command line recorded"),
+        ],
+    )
+    def test_an_image_s_path_is_no_argument(self, line: str, said: str) -> None:
+        told = self._said((10, 1, SAMPLE, line), (11, 10, SAMPLE, SAMPLE))
+        assert f"proc:10 its parent is not listed, {said}" in told
 
     def test_one_of_its_own_says_nothing_more(self) -> None:
         line = self._said((10, 1, SAMPLE, SAMPLE), (12, 10, "shell.exe", "shell.exe"))
@@ -133,3 +159,15 @@ class TestThePlainWords:
         assert _line("sigma_match_sandbox", {"matches": [], "event_count": 1}) == (
             "[ev_0001] sigma: 1 event; no rule matched"
         )
+
+    def test_with_rules_left_out_none_matched_is_said_of_those_evaluated(self) -> None:
+        left = {"rules": 30, "rows": [{"rules": 30, "why": "time"}]}
+        line = _line(
+            "sigma_match_sandbox", {"matches": [], "event_count": 5, "not_evaluated": left}
+        )
+        assert line.endswith("(30 for time); no rule that was evaluated matched")
+
+    def test_a_place_without_a_section_is_not_read_as_in_the_last_one(self) -> None:
+        places = [{"section": ".text", "rva": "0x10"}, {"rva": "0x5"}, {"rva": "0x6"}]
+        assert triage_pack._places(places) == ".text 0x10 no section 0x5 0x6"
+        assert triage_pack._places(places[1:]) == "0x5 0x6"
