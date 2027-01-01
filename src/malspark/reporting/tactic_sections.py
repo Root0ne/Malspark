@@ -14,7 +14,8 @@ from functools import lru_cache
 logger = logging.getLogger(__name__)
 
 # The section of a tactic no section writes about yet, and of one the table does not know.
-# It keeps its own subject: a tactic placed here neither opens it nor draws claims to it.
+# It keeps its own subject: a technique placed here neither opens it nor draws claims to it,
+# only a statement given to it does.
 # Execution stands here too: the execution flow tells the order of the steps from every claim
 # and would not tell what one statement says of a step.
 FALLBACK_SECTION = "payloads"
