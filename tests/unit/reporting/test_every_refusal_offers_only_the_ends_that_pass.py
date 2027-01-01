@@ -1823,7 +1823,7 @@ TABLE: dict[str, list[str]] = {
         "rewrite it on the source that states otherwise, citing an entry that source cites, or "
         'drop it with "reason".',
     ],
-    "limitations one failed call | keep, on the failed call's fact | left out": [
+    "limitations one failed call | keep, on the failed call's fact | as written": [
         "agreement.failure_redone at sentences.0.decision: row 1: limitations keeps the "
         "sentence, but it says a call failed or a reading could not be made, while a later call "
         "redid it (ev_0101 by ev_0107). Cite ev_0107 and say what it answered, or keep the "

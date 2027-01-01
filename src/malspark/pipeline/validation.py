@@ -280,6 +280,11 @@ class Violation:
     # record keeps it on the row (``"stood"``), where the message holds a bounded copy.
     # Never shown to the producer and never stored on the channel.
     stood: str = ""
+    # What the producer was shown as speaking against the text in ``stood``, which stands
+    # though its answer was refused: the run record keeps it on the row (``"against"``), and
+    # the analyst report counts the rows that hold one. Never shown to the producer and never
+    # stored on the channel.
+    against: str = ""
     # What the question shows after the finding's words: the ledger's own text
     # the finding is about (a routine's code, the object that names an
     # address), so the producer can state what the entry shows. Only the
@@ -394,6 +399,7 @@ class ValidationTally:
                 **({"subject": v.subject} if v.subject else {}),
                 **({"statements": STATEMENT_SEPARATOR.join(v.statements)} if v.statements else {}),
                 **({"stood": v.stood} if v.stood else {}),
+                **({"against": v.against} if v.against else {}),
                 **({UNHELD_KEY: json.dumps(dict(v.unheld))} if v.unheld else {}),
             }
             for v in violations
