@@ -115,9 +115,9 @@ def _by_detonation(later: str) -> dict[str, str]:
 
 
 def test_the_room_is_shared_evenly_within_the_bound() -> None:
-    _alone, later = _later(2100)
-    assert len(later) <= 2100
-    share = (2100 - 2) // 3
+    _alone, later = _later(2000)
+    assert len(later) <= 2000
+    share = (2000 - 2) // 3
     parts = _by_detonation(later)
     whole = _by_detonation(_later(0)[1])
     room = share

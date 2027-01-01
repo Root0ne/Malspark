@@ -211,7 +211,7 @@ class TestTheLines:
             (
                 ["0x1000", "0x2000"],
                 [{"address": "0x2000", "name": "f"}],
-                f" over the 1 function {BEFORE} (0x1000)",
+                f" over the 1 function {BEFORE} (0x1000), library functions left out",
             ),
             (["0x1000", "0x2000", "0x3000", "0x4000"], [], f" over the 4 functions {BEFORE}"),
             ([], [], ""),
