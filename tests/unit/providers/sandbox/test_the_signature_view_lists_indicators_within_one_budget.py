@@ -139,7 +139,7 @@ class TestTheRows:
         report = _cape([{"name": "quiet", "severity": 1, "description": "d"}])
         answer = sandbox_signatures(report, normalised_by=CAPE)
         (row,) = answer["signatures"]
-        assert row.pop("act_of") == "not stated: it names no process"
+        assert row.pop("act_of") == "not stated: no process of it is read"
         assert answer == sandbox_signatures(report)
 
 

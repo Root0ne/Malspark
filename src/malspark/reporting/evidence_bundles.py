@@ -2912,7 +2912,7 @@ def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]
     out: dict[str, list[tuple[str, str]]] = {}
     for group, rows in groups.items():
         held = Counter(row[0] for row in rows)
-        out[group] = [
+        listed = [
             (
                 name,
                 ", ".join(
@@ -2929,6 +2929,11 @@ def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]
                 ),
             )
             for (name, digest, size, pids, _kind), times in rows.items()
+        ]
+        # What nothing said tells apart stands once: several contents of one name and size.
+        out[group] = [
+            (name, ": ".join(filter(None, (f"{n} of this name" if n > 1 else "", said))))
+            for (name, said), n in Counter(listed).items()
         ]
     return out
 

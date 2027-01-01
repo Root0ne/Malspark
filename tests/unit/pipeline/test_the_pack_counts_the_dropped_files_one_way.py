@@ -83,8 +83,8 @@ def test_all_is_said_only_where_the_line_counts_no_other_rows() -> None:
     def line(rows: list[dict[str, Any]]) -> str:
         return _sandbox_dropped(sandbox_dropped_files({"dropped_files": rows}))
 
-    assert line([FILE, FILE]) == "2 files; all naming no process"
-    assert line([FILE, *LAUNCHER]).endswith(f"{LEFT}; 1 naming no process")
+    assert line([FILE, FILE]) == "2 files; all with no process read"
+    assert line([FILE, *LAUNCHER]).endswith(f"{LEFT}; 1 with no process read")
 
 
 def test_every_id_still_opens_its_row() -> None:

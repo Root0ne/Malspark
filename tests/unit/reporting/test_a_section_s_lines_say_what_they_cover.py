@@ -75,6 +75,11 @@ class TestTheDroppedFiles:
         )
         assert line.endswith('ev_0031: "x.bin" (1,200 bytes), "x.bin" (7 bytes)')
 
+    def test_contents_of_one_name_and_size_stand_once_with_their_number(self) -> None:
+        rows = [_write("x.bin", "ev_0031", sha256=f"{n:064x}", size=944) for n in range(5)]
+        line = self._line(*rows, _write("x.bin", "ev_0031", sha256="c" * 64, size=7))
+        assert line.endswith('ev_0031: "x.bin" (5 of this name: 944 bytes), "x.bin" (7 bytes)')
+
     def test_rows_that_tell_no_content_are_joined_only_where_they_are_alike(self) -> None:
         line = self._line(
             _write("x", "ev_0031", pids=["1"]),
@@ -84,7 +89,7 @@ class TestTheDroppedFiles:
             _write("y", "ev_0031", pids=["2"]),
         )
         assert line.endswith(
-            'ev_0031: "x" (of process 1), "x" (of process 2), "x" (of process 2), "y" (2 times)'
+            'ev_0031: "x" (of process 1), "x" (2 of this name: of process 2), "y" (2 times)'
         )
 
     def test_a_name_cannot_write_an_entry(self) -> None:

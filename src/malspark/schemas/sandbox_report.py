@@ -2329,11 +2329,19 @@ CTI_ANALYSED_KEY = "analysed"
 # listed outside it. Left out where the report does not settle who acted.
 IN_TREE_AS_KEY = "in_tree_as"
 IN_TREE_ACTING, IN_TREE_ACTED_ON = "acting", "acted on"
-# On a signature's row of the view that names no process, by its marks or its
+# On a signature's row of the view of which no process is read, by its marks or its
 # indicators: the sandbox watches the whole guest, so whose act it describes is
 # not stated.
 WHOSE_ACT_KEY = "act_of"
-WHOSE_ACT_NOT_STATED = "not stated: it names no process"
+WHOSE_ACT_NOT_STATED = "not stated: no process of it is read"
+
+
+def act_not_stated(row: Mapping[str, Any]) -> bool:
+    """Whether a signature's row says that whose act it is is not stated, in the words of any
+    version."""
+    return str(row.get(WHOSE_ACT_KEY) or "").startswith("not stated")
+
+
 # Which of the sandbox's tasks its score and its family come from, where the
 # report holds several: ``{"score": [...], "family": [...]}``, each task by its
 # name and its kind, an empty list where the report names none.

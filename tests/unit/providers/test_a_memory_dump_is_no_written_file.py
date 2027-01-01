@@ -194,7 +194,7 @@ class TestTheRowsOfASandboxNobodyDeclared:
         sections = {s.key for s in build_sections(_ledger(answer))}
 
         assert "operation" not in answer["dropped"][0]
-        assert _sandbox_dropped(answer) == "1 files; all naming no process"
+        assert _sandbox_dropped(answer) == "1 files; all with no process read"
         assert dynamic is not None
         assert [op["operation"] for op in dynamic.file_operations] == ["write"]
         assert "sandbox_memory_regions" not in sections

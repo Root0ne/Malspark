@@ -232,13 +232,15 @@ from malspark.schemas.evidence import (
 from malspark.schemas.sandbox_document import LINEAGE_KEY, MOVED_KEY
 from malspark.schemas.sandbox_document import place as report_place
 from malspark.schemas.sandbox_report import (
+    IN_TREE_ACTING,
+    IN_TREE_AS_KEY,
     LINEAGE_LAUNCHER,
     MEMORY_REGIONS_KEY,
     PLATFORM_FILES_KEY,
     PROCESS_TASK_KEY,
     SAMPLE_TREE_KEY,
     WHOSE_ACT_KEY,
-    WHOSE_ACT_NOT_STATED,
+    act_not_stated,
     dropped_split,
     dropped_words,
     dumped_from_memory,
@@ -6792,9 +6794,9 @@ def _indicators_not_listed(data: dict[str, Any]) -> str:
 # Said of the signatures' names: a family's name among them is the service's word too.
 SERVICE_S_NAMES = ", names as the sandbox service gives them"
 
-# Before the names, listed last, whose rows name no process.
-OF_NO_PROCESS = "these name no process: "
-# Behind the names, where every one without a note is of a process the sample's tree holds.
+# Before the names, listed last, of whose rows no process is read.
+OF_NO_PROCESS = "no process is read of these: "
+# Behind the names, where a process the sample's tree holds acted in every one without a note.
 NAMES_OF_THE_TREE = "; any other name without a note is of a process in the sample's tree"
 
 
@@ -6819,21 +6821,20 @@ def _whose(data: Mapping[str, Any], row: Mapping[str, Any]) -> str:
     return acted
 
 
-def _names_no_process(row: Mapping[str, Any]) -> bool:
-    """Whether a signature's row says that it names no process."""
-    stated = row.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED
-    return bool(row.get("name")) and stated and row.get(SAMPLE_TREE_KEY) is not False
+def _of_no_process(row: Mapping[str, Any]) -> bool:
+    """Whether a signature's row says that no process of it is read."""
+    return bool(row.get("name")) and act_not_stated(row) and row.get(SAMPLE_TREE_KEY) is not False
 
 
 def _sandbox_signatures(data: dict[str, Any]) -> str:
     """The signatures' count and names, then each one's indicators in the room it is given.
 
-    Where the names are cut, those left out may be the ones with a note: how many name no
-    process is said first, and nothing of the names without one.
+    Where the names are cut, those left out may be the ones with a note: of how many no
+    process is read is said first, and nothing of the names without one.
     """
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
-    unnamed = [str(r["name"]) for r in rows if _names_no_process(r)]
-    placed = [r for r in rows if not _names_no_process(r)]
+    unnamed = [str(r["name"]) for r in rows if _of_no_process(r)]
+    placed = [r for r in rows if not _of_no_process(r)]
     noted = [(str(r.get("name") or ""), _whose(data, r)) for r in placed]
     names = [f"{name} ({whose})" if name and whose else name for name, whose in noted]
     names += [f"{OF_NO_PROCESS}{unnamed[0]}", *unnamed[1:]] if unnamed else []
@@ -6841,14 +6842,14 @@ def _sandbox_signatures(data: dict[str, Any]) -> str:
     cut = head is not None and len([name for name in names if name.strip()]) > head
     text = f"{len(rows)} signatures"
     if cut and unnamed:
-        text += f", {len(unnamed)} of them naming no process"
+        text += f", {len(unnamed)} of them with no process read"
     text = f"{text}{SERVICE_S_NAMES if rows else ''} ({_names(names)})" if names else text
     bare = [r for r, (name, whose) in zip(placed, noted, strict=True) if name and not whose]
     if (
         not cut
         and bare
         and len(bare) < len(names)
-        and all(r.get(SAMPLE_TREE_KEY) is True for r in bare)
+        and all(r.get(IN_TREE_AS_KEY) == IN_TREE_ACTING for r in bare)
     ):
         text += NAMES_OF_THE_TREE
     moved = _moved_words(data)
@@ -6885,7 +6886,7 @@ def _sandbox_dropped(data: dict[str, Any]) -> str:
 
 
 def _whose_rows(rows: Sequence[Any], counted_only: bool) -> str:
-    """Whose processes the dropped rows name, counted, and how many name none.
+    """Whose processes the dropped rows name, counted, and of how many none is read.
 
     ``counted_only``: the line counts other rows too, so "all" would say too much.
     """
@@ -6897,7 +6898,7 @@ def _whose_rows(rows: Sequence[Any], counted_only: bool) -> str:
         ("of processes in the sample's tree", sides.count(True)),
         ("of others", sides.count(False)),
         ("of processes whose tree is not settled", len(unsettled) - unnamed),
-        ("naming no process", unnamed),
+        ("with no process read", unnamed),
     )
     return ", ".join(
         f"{'all' if n == len(rows) and not counted_only else _n(n)} {what}"
