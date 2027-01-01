@@ -387,6 +387,7 @@ class TestSeveralTextsCopiedAsAList:
 
         assert_scales(lambda n: '"a b", ' * n, 4_000, read)
         assert_scales(lambda n: '"' + "\\\\" * n, 40_000, read)
+        assert_scales(lambda n: '"' + "a" * n + '"', 80_000, read)
         assert_scales(lambda n: '"a"' + " " * n + "x", 40_000, read)
 
 

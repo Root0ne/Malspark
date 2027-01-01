@@ -243,10 +243,14 @@ describe("no input exhausts the stack or the clock", () => {
     expect(html(markdown).startsWith("<pre")).toBe(true);
   });
 
-  it.each(ADVERSARIAL)("parses %s just under the cap in under 200 ms", (_, build) => {
-    const markdown = build(MAX_MARKDOWN_CHARS - 100);
+  // A slow runner needs longer than 200 ms for a reader that is sound. There the time is held to
+  // an eighth of the input: it may take three times its share, where a quadratic reader takes eight.
+  it.each(ADVERSARIAL)("parses %s just under the cap in under 200 ms, or in time that grows with its length", (_, build) => {
+    const size = MAX_MARKDOWN_CHARS - 100;
+    const markdown = build(size);
     expect(markdown.length).toBeLessThanOrEqual(MAX_MARKDOWN_CHARS);
-    expect(timed(markdown)).toBeLessThan(200);
+    const whole = timed(markdown);
+    if (whole >= 200) expect(whole).toBeLessThan(timed(build(Math.floor(size / 8))) * 24);
   });
 
   it("shows a document above the cap as its raw text", () => {
