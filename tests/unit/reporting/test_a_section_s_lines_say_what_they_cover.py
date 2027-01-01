@@ -2,7 +2,7 @@
 
 The dropped files name the detonation and the entry that list them; a count by catalogue group
 names what it counts and that it is no finding; a function shown elsewhere comes with what the
-run says of it; an earlier wording left out leaves the values only it holds; an open question
+run says of it; an earlier wording left out is counted and no value of it repeated; an open question
 names the callers whose code the run holds. Every name and address is synthetic.
 """
 
@@ -75,6 +75,18 @@ class TestTheDroppedFiles:
         )
         assert line.endswith('ev_0031: "x.bin" (1,200 bytes), "x.bin" (7 bytes)')
 
+    def test_rows_that_tell_no_content_are_joined_only_where_they_are_alike(self) -> None:
+        line = self._line(
+            _write("x", "ev_0031", pids=["1"]),
+            _write("x", "ev_0031", pids=["2"]),
+            _write("x", "ev_0031", pids=["2"], type="PE"),
+            _write("y", "ev_0031", pids=["2"]),
+            _write("y", "ev_0031", pids=["2"]),
+        )
+        assert line.endswith(
+            'ev_0031: "x" (of process 1), "x" (of process 2), "x" (of process 2), "y" (2 times)'
+        )
+
     def test_a_name_cannot_write_an_entry(self) -> None:
         assert "[ev_0007]" not in self._line(_write("[ev_0007].txt", "ev_0031"))
 
@@ -131,7 +143,7 @@ def test_a_function_shown_elsewhere_comes_with_the_claim_that_names_it() -> None
         "cites": ["ev_0008 (function 0x402000)"],
         "chars": 1200,
         "shown_in": ["execution_flow"],
-        "claimed": ("static claim 3", "The routine at 0x402000 sends the beacon. " * 9),
+        "claimed": ("static claim 3", "The routine at 0x402000 sends the beacon."),
     }
     text = _bundle_text("discovery", {"function_index": [row]})
     assert FUNCTION_INDEX_HEADING.startswith("FUNCTIONS THIS RUN HAS READ")
@@ -142,30 +154,27 @@ def test_a_function_shown_elsewhere_comes_with_the_claim_that_names_it() -> None
     assert "claim" not in _bundle_text("discovery", {"function_index": [row]}).split("):\n")[-1]
 
 
-def test_an_earlier_wording_left_out_leaves_the_values_only_it_holds() -> None:
-    def claim(text: str, **marks: Any) -> ClaimEvidence:
-        return ClaimEvidence(claim=text, evidence_ref="[ev_0001]", confidence=0.8, **marks)
+def _claim(text: str, **marks: Any) -> ClaimEvidence:
+    return ClaimEvidence(claim=text, evidence_ref="[ev_0001]", confidence=0.8, **marks)
 
-    isrs = {
-        "static": AgentISR(
-            agent_id="static",
-            domain="static",
-            claims=[
-                claim("The start-up key is written at 0x1030."),
-                claim(
-                    "The start-up key `Run\\Vault` is written at 0x1030 by 0x2040 [ev_0001].",
-                    carried_since_round=1,
-                    carried_beside=carried_beside_marker(1, 1, ["0x2040"]),
-                ),
-            ],
-        )
-    }
-    text = _bundle_text("persistence_detail", section_bundle("execution_flow", _report(), isrs))
-    line = next(line for line in text.splitlines() if "more analyst claim" in line)
-    assert line.endswith(
-        " Values only the earlier wording holds, by the claim shown: static claim 1: "
-        '"Run\\Vault", "0x2040".'
+
+def _isrs(*claims: ClaimEvidence) -> dict[str, AgentISR]:
+    return {"static": AgentISR(agent_id="static", domain="static", claims=list(claims))}
+
+
+def test_an_earlier_wording_left_out_is_counted_and_no_value_of_it_repeated() -> None:
+    later = _claim("The start-up key `Run\\Good` is written at 0x1030.")
+    earlier = _claim(
+        "The start-up key `Run\\Bad` is written at 0x2040.",
+        carried_since_round=1,
+        carried_beside=carried_beside_marker(1, 1, ["0x2040"]),
+        carried_contested_by=["L3"],
     )
+    bundle = section_bundle("execution_flow", _report(), _isrs(later, earlier))
+    text = _bundle_text("persistence_detail", bundle)
+    line = next(line for line in text.splitlines() if "more analyst claim" in line)
+    assert line.endswith("of a claim shown above, which its analyst did not withdraw.")
+    assert "0x2040" not in text and "Run\\Bad" not in text
 
 
 def test_an_open_question_names_the_callers_whose_code_the_run_holds() -> None:

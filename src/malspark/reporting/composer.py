@@ -171,7 +171,6 @@ from malspark.reporting.composer_pro import (
 from malspark.reporting.evidence_bundles import (
     DROPPED_FILES_FACT,
     EARLIER_LEFT_OUT,
-    EARLIER_VALUES,
     JUDGE_FACTS,
     LATER_LABEL,
     LISTED_FACTS,
@@ -861,7 +860,7 @@ def _bundle_text(
         lines.extend(_older_line(bundle, above=marked_above))
         lines.extend(_claim_line(c, entries, started) for c in claims)
         if earlier := bundle.get(EARLIER_LEFT_OUT):
-            lines.append(_earlier_line(earlier, bundle.get(EARLIER_VALUES)))
+            lines.append(_earlier_line(earlier))
         lines.append("")
     tools = bundle.get("tool_outputs") or []
     if tools:
@@ -1058,16 +1057,12 @@ def _function_head(row: Mapping[str, Any], width: int = 0) -> str:
     )
 
 
-# How much of the claim that names a function its line repeats.
-_CLAIM_START = 80
-
-
 def _claimed_words(claimed: Any) -> str:
     """What the run says of a function: the claim in force that names it, by its start."""
     if not claimed:
         return ""
     label, claim = claimed
-    return f" — {label}: {_fact_value(marked_cut(claim, _CLAIM_START), sample=True)}"
+    return f" — {label}: {_fact_value(claim, sample=True)}"
 
 
 def _functions_elsewhere(bundle: Mapping[str, Any]) -> list[str]:
@@ -1315,17 +1310,12 @@ def _captured_view(text: str) -> str:
 ANALYST_CLAIMS_HEADING = "ANALYST CLAIMS ([analyst claim number] claim — evidence):"
 
 
-def _earlier_line(count: int, values: Mapping[str, Sequence[str]] | None = None) -> str:
+def _earlier_line(count: int) -> str:
     said = "claim is" if count == 1 else "claims are"
-    only = "; ".join(
-        f"{label}: {_fact_value(list(held), sample=True)[1:-1]}"
-        for label, held in (values or {}).items()
-    )
     return (
         f"- {count} more analyst {said} not shown: "
         f"{'an earlier wording' if count == 1 else 'each an earlier wording'} of a claim shown "
         "above, which its analyst did not withdraw."
-        + (f" Values only the earlier wording holds, by the claim shown: {only}." if only else "")
     )
 
 
@@ -1574,7 +1564,7 @@ class SelectedFrame:
         return cls(
             section,
             older=_older_line(bundle, above=bool(scope)),
-            earlier=[_earlier_line(earlier, bundle.get(EARLIER_VALUES))] if earlier else [],
+            earlier=[_earlier_line(earlier)] if earlier else [],
             tools=len(bundle.get("tool_outputs") or []),
             functions=_functions_elsewhere(bundle),
             scope=scope,

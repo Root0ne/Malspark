@@ -48,6 +48,7 @@ from malspark.reporting.figures import ANSWER_CUT_AFTER_LISTING, build_code_list
 from malspark.reporting.ledger_report import build_sections
 from malspark.reporting.models import EvidenceIndexRow, FileHashes, MalwareReport, SampleIdentity
 from malspark.schemas.evidence import LedgerEntry, entry_ids_in
+from malspark.schemas.isr_models import AgentISR, ClaimEvidence
 
 SWITCH = (
     "\nint FUN_00401000(int cmd)\n\n{\n  switch(cmd) {\n  case 1:\n    run(cmd);\n  }\n"
@@ -198,6 +199,34 @@ def test_a_claim_naming_functions_of_a_cited_batch_is_shown_only_those() -> None
     )
     claim = _Claim("The routine at 0x3000 enumerates the drives.", "ev_0008")
     assert _discovery(based, claim) == (["0x403000"], ["0x401000", "0x402000"])
+
+
+def test_the_claim_beside_a_function_names_it_where_it_is_shown() -> None:
+    report = _report(_capture("batch_decompile", BATCH, 7, BATCH_FACTS))
+    late = ClaimEvidence(
+        claim=f"The program {'writes its state and ' * 5}ends in 0x402000.",
+        evidence_ref="ev_0008",
+        confidence=0.8,
+    )
+    contested = late.model_copy(
+        update={
+            "claim": "0x402000 opens a port.",
+            "carried_since_round": 1,
+            "carried_contested_by": ["L3"],
+        }
+    )
+    named = late.model_copy(update={"claim": "The routine at 0x402000 beacons" + " again" * 20})
+
+    def claimed(*claims: ClaimEvidence) -> tuple[str, str]:
+        isrs = {"reverser": AgentISR(agent_id="reverser", domain="static", claims=list(claims))}
+        table = {row.where: row for row in function_table(report, None, isrs)}
+        assert table["0x401000"].claimed == ("", "")
+        return table["0x402000"].claimed
+
+    assert claimed(late, contested) == ("", "")
+    label, said = claimed(late, contested, named)
+    assert label == "reverser claim 3"
+    assert said.startswith("The routine at 0x402000 beacons") and len(said) <= 80
 
 
 def test_a_claim_citing_a_batch_and_naming_none_of_it_is_shown_all_of_it() -> None:

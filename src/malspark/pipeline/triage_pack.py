@@ -6826,17 +6826,30 @@ def _names_no_process(row: Mapping[str, Any]) -> bool:
 
 
 def _sandbox_signatures(data: dict[str, Any]) -> str:
-    """The signatures' count and names, then each one's indicators in the room it is given."""
+    """The signatures' count and names, then each one's indicators in the room it is given.
+
+    Where the names are cut, those left out may be the ones with a note: how many name no
+    process is said first, and nothing of the names without one.
+    """
     rows = [r for r in (data.get("signatures") or []) if isinstance(r, dict)]
     unnamed = [str(r["name"]) for r in rows if _names_no_process(r)]
     placed = [r for r in rows if not _names_no_process(r)]
     noted = [(str(r.get("name") or ""), _whose(data, r)) for r in placed]
     names = [f"{name} ({whose})" if name and whose else name for name, whose in noted]
     names += [f"{OF_NO_PROCESS}{unnamed[0]}", *unnamed[1:]] if unnamed else []
+    head = _detail().list_head
+    cut = head is not None and len([name for name in names if name.strip()]) > head
     text = f"{len(rows)} signatures"
+    if cut and unnamed:
+        text += f", {len(unnamed)} of them naming no process"
     text = f"{text}{SERVICE_S_NAMES if rows else ''} ({_names(names)})" if names else text
     bare = [r for r, (name, whose) in zip(placed, noted, strict=True) if name and not whose]
-    if bare and len(bare) < len(names) and all(r.get(SAMPLE_TREE_KEY) is True for r in bare):
+    if (
+        not cut
+        and bare
+        and len(bare) < len(names)
+        and all(r.get(SAMPLE_TREE_KEY) is True for r in bare)
+    ):
         text += NAMES_OF_THE_TREE
     moved = _moved_words(data)
     if moved:

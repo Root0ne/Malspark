@@ -443,10 +443,11 @@ chunk's or round's recorded result (with the cut its first showing stated);
 never in the ledger, which keeps what the tool said, and never in a system
 prompt.
 
-Where an object of a tool's answer holds a `false` beside counts or lists of matches that
-are all empty, one line says that such a `false` rests on no match, and names those fields
-(`agents.import_names`): nothing the tool looked for matched, which is not "the file is
-without it".
+Where a tool's answer holds a `false` beside counts or lists of matches, and every such field
+of the answer is empty, one line names those fields and says that an empty one does not show
+that the file is without what was looked for (`agents.import_names`). Nothing is said where
+the answer holds a match anywhere, gives a total that is not zero, or says that the tool
+failed or did not run.
 
 **What stands at a listing's addresses.** A decompiler or a disassembler writes
 a text, a table or a callee by its address where its own analysis found none

@@ -263,16 +263,6 @@ LATER_LABEL = "later_label"
 WRITTEN_BEFORE = "written_before"
 # How many of a section's claims are left out because the later wording of each is shown.
 EARLIER_LEFT_OUT = "earlier_left_out"
-# And the values only they hold, by the label of the later wording.
-EARLIER_VALUES = "earlier_values"
-# A value in a claim: an address, a quoted text, a dotted name, an address of the network, a
-# path's last part, a number of two digits and more. An entry's id is none.
-_CLAIM_VALUE_RE = re.compile(
-    r"""\b0x[0-9a-fA-F]+\b|`[^`\n]{1,80}`|"[^"\n]{1,80}"|\bev_\d+\b"""
-    r"""|\b[A-Za-z0-9_-]{1,64}(?:\.[A-Za-z0-9_-]{1,64}){1,8}\b|\b\d{2,20}\b"""
-)
-# How many of them one claim's line names; the rest are counted.
-_EARLIER_NAMED = 8
 
 
 def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
@@ -283,28 +273,7 @@ def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
     kept = [c for c in claims if c.get(LATER_LABEL) not in shown or not c.get(LATER_LABEL)]
     if len(kept) == len(claims):
         return bundle
-    later = {str(c.get("label")): _routed(c).lower() for c in kept}
-    values: dict[str, list[str]] = {}
-    for claim in claims:
-        label = str(claim.get(LATER_LABEL) or "")
-        if claim in kept or label not in later:
-            continue
-        held = values.setdefault(label, [])
-        for match in _CLAIM_VALUE_RE.finditer(_routed(claim)):
-            value = match.group().strip('`"')
-            if value.startswith("ev_") or value.lower() in later[label] or value in held:
-                continue
-            held.append(value)
-    return {
-        **bundle,
-        "claims": kept,
-        EARLIER_LEFT_OUT: len(claims) - len(kept),
-        EARLIER_VALUES: {
-            label: [*held[:_EARLIER_NAMED], *_more(held, _EARLIER_NAMED)]
-            for label, held in values.items()
-            if held
-        },
-    }
+    return {**bundle, "claims": kept, EARLIER_LEFT_OUT: len(claims) - len(kept)}
 
 
 def _more(held: Sequence[Any], shown: int) -> list[str]:
@@ -655,6 +624,10 @@ _CODE_SECTIONS = tuple(s for s in SECTIONS if "decompile" in _SECTION_KINDS.get(
 _CLAIMED_ADDRESS_RE = re.compile(r"\b0x([0-9a-fA-F]{1,16})\b")
 
 
+# How much of the claim that names a function its line repeats.
+CLAIM_START = 80
+
+
 @dataclass
 class FunctionCode:
     """One function's code, shown once in the run, with every entry it was read in.
@@ -674,7 +647,7 @@ class FunctionCode:
     notes: list[str] = field(default_factory=list)
     reaches: list[str] = field(default_factory=list)
     shown_in: list[str] = field(default_factory=list)
-    # The claim in force that names the function, by its label and its start.
+    # A claim in force whose shown start names the function, by its label and that start.
     claimed: tuple[str, str] = ("", "")
 
 
@@ -705,6 +678,7 @@ def function_table(
         function_address,
         function_key,
     )
+    from malspark.utils.marked_cut import cut_at_word
 
     tech_ev = technical_evidence if technical_evidence is not None else report.technical_evidence
     index = _index_of(report)
@@ -751,14 +725,16 @@ def function_table(
         for entry_id in dict.fromkeys(cite.split(" ", 1)[0] for cite in row.cites):
             by_entry.setdefault(entry_id, []).append(row)
     for claim in claims:
-        # The later of two wordings; the first claim that names the function.
-        if claim.get(LATER_LABEL):
+        # The first claim whose start names the function, none an objection names or a later
+        # wording stands beside.
+        if ROUTED_REF in claim:
             continue
-        for address in _named_functions(str(claim["claim"])):
+        said = cut_at_word(str(claim["claim"]), CLAIM_START)
+        for address in _named_functions(said):
             for at in (address, *(address + base for base in bases)):
                 for row in by_address.get(at, ()):
                     if not row.claimed[0]:
-                        row.claimed = (str(claim.get("label") or ""), str(claim["claim"]))
+                        row.claimed = (str(claim.get("label") or ""), said)
     section_claims = {section: _section_claims(claims, section) for section in _CODE_SECTIONS}
     for section, picked in section_claims.items():
         for claim in picked:
@@ -2906,13 +2882,14 @@ def _payload_facts(report: MalwareReport) -> dict[str, Any]:
 def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]:
     """The dropped files by the detonation and the entry that list them: ``(name, words)``.
 
-    Rows of one name and one content stand once, with their count; a name listed with more
-    than one content says the size of each, and a file that is the submitted one says so.
+    Rows of one name and one content stand once, with their count; where no digest tells the
+    content, only rows that are alike in size, processes and type do. A name listed more than
+    once says the size of each, or whose each is, and a file that is the submitted one says so.
     """
     from malspark.schemas.evidence import ENTRY_ID_RE
 
     submitted = str(report.identity.hashes.sha256 or "").lower()
-    groups: dict[str, dict[tuple[str, str, str], int]] = {}
+    groups: dict[str, dict[tuple[str, str, str, str, str], int]] = {}
     for op in report.dynamic.file_operations if report.dynamic else []:
         if not isinstance(op, dict) or op.get("operation") != "write":
             continue
@@ -2925,12 +2902,16 @@ def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]
         where = [run for run in runs if _DETONATION_RE.fullmatch(run)]
         where += [i for i in ids if ENTRY_ID_RE.fullmatch(i)]
         size = "" if op.get("size") is None else str(op["size"])
-        row = (name, str(op.get("sha256") or "").lower(), size if size.isdecimal() else "")
+        digest = str(op.get("sha256") or "").lower()
+        pids = ", ".join(p for p in map(str, op.get("pids") or ()) if p.isdecimal())
+        kind = "/".join(str(op.get(key) or "") for key in ("type", "kind"))
+        who = ("", "") if digest else (pids, kind)
+        row = (name, digest, size if size.isdecimal() else "", *who)
         rows = groups.setdefault(", ".join(where) or "listed", {})
         rows[row] = rows.get(row, 0) + 1
     out: dict[str, list[tuple[str, str]]] = {}
     for group, rows in groups.items():
-        held = Counter(name for name, _digest, _size in rows)
+        held = Counter(row[0] for row in rows)
         out[group] = [
             (
                 name,
@@ -2939,6 +2920,7 @@ def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]
                     for said in (
                         f"{times} times" if times > 1 else "",
                         f"{int(size):,} bytes" if size and held[name] > 1 else "",
+                        f"of process {pids}" if pids and held[name] > 1 else "",
                         "a whole copy of the submitted file"
                         if digest and digest == submitted
                         else "",
@@ -2946,7 +2928,7 @@ def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]
                     if said
                 ),
             )
-            for (name, digest, size), times in rows.items()
+            for (name, digest, size, pids, _kind), times in rows.items()
         ]
     return out
 

@@ -11,10 +11,15 @@ from typing import Any
 
 from malspark.core.declared_reading import facts_record
 from malspark.pipeline.evidence_summary import WHOSE_ACT_NOT_SAID, collect, summarise
-from malspark.pipeline.triage_pack import _sandbox_dropped, _sandbox_signatures
+from malspark.pipeline.triage_pack import (
+    _DETAIL,
+    PackDetail,
+    _sandbox_dropped,
+    _sandbox_signatures,
+)
 from malspark.providers.sandbox_tools import sandbox_signatures
 from malspark.schemas.evidence import LedgerEntry
-from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, WHOSE_ACT_KEY
+from malspark.schemas.sandbox_report import SAMPLE_TREE_KEY, WHOSE_ACT_KEY, WHOSE_ACT_NOT_STATED
 
 BARE, MADE, UNTAGGED = "Reads the clock", "Runs a shell", "Sleeps"
 
@@ -69,6 +74,19 @@ def test_a_name_without_a_note_is_said_to_be_of_the_sample_s_tree() -> None:
     assert "without a note" not in _sandbox_signatures(
         {"signatures": [made, unread, VIEW["signatures"][0]]}
     )
+
+
+def test_where_names_are_cut_the_number_without_a_process_is_said_first() -> None:
+    made = [{"name": f"s{n}", "pids": ["7"], SAMPLE_TREE_KEY: True} for n in range(8)]
+    bare = [{"name": f"u{n}", WHOSE_ACT_KEY: WHOSE_ACT_NOT_STATED} for n in range(3)]
+    told = _DETAIL.set(PackDetail.at(6))
+    try:
+        line = _sandbox_signatures({"signatures": made + bare})
+    finally:
+        _DETAIL.reset(told)
+    assert line.startswith("11 signatures, 3 of them naming no process, names as")
+    assert "of 11 listed: s0" in line
+    assert "without a note" not in line
 
 
 def test_the_dropped_files_line_says_whose_they_are() -> None:
