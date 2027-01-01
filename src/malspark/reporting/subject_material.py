@@ -13,8 +13,8 @@ model call and without naming a tool, a sandbox or a sample:
   chosen. Each function whole or not at all, the lines read from the file before its listing;
   the chosen answers, in at most a quarter of the room; the command lines of the sample's own
   process tree, what the sandbox's signatures say these processes did, and the files they
-  wrote, over every detonation. The functions come first: where one would be left out, the
-  other parts give up to three quarters of theirs.
+  wrote, over every detonation, with how this analysis started each later one. The functions
+  come first: where one would be left out, the other parts give up to three quarters of theirs.
 
 Which answer lists code is what ``agents.own_code.code_shown`` reads, of a declared tool by its
 kind and of any other by its text, and :meth:`SubjectSource.code_of` is the one lookup of a
@@ -33,13 +33,16 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
+from itertools import groupby
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 from malspark.agents.listing_notes import (
+    HEAD_AGAIN,
     LISTS_SIZES,
     MAX_NOTE_CHARS,
     ListingNotes,
     _table_words,
+    _telling,
     _text_words,
 )
 from malspark.agents.own_code import ListedText, cited, code_shown, of_the_sample, weight
@@ -93,7 +96,14 @@ _ANSWERS_OFFERED = 3
 # What one text takes in an offer, and how much of a called function's own texts is said.
 OFFERED_TEXT_CHARS = 200
 _CALLED_TEXTS, _CALLED_TEXT_CHARS, _CALLED_TEXT_LEAST = 3, 90, 6
+_CALLED_IMPORTS = 3
 _CALLERS = 12
+# What the lines and the notes read from the function index are, once for every function.
+INDEX_SAID = (
+    "The function index [{entry}] is read from the sample: it states the lines given as read from "
+    'the file and, behind "{again}" above a listing, what stands at addresses the listing names; '
+    "cite [{entry}] for both."
+)
 
 # The parts of a material's room its answers, command lines, signature rows and files may take.
 ANSWERS_SHARE = 4
@@ -108,6 +118,10 @@ _NAMES_SHARE, _NAMES_LEAST = 10, 120
 # listing a further one is looked for in it.
 _OTHERS, _PLACES_TRIED = 5, 8
 
+# How many acts of one signature are written out, the first size at which all signatures fit.
+_ACTS = (12, 4, 1)
+# The part of the signatures' room the names of those left out may take.
+_LEFT_NAMED = 4
 # How many values of one act of a signature, and how many files of a folder, are written out;
 # from how many files on a machine's are told by folder.
 _VALUES, _VALUE_CHARS = 4, 256
@@ -187,6 +201,22 @@ def _fitting(lines: Sequence[str], room: int | None, what: str) -> list[str]:
     return [*kept, f"({len(lines) - len(kept):,} more {what} not shown here for room)"]
 
 
+def _names_left(names: Sequence[str], room: int, what: str) -> str:
+    """A line that names what was left out as far as ``room`` goes, and counts the others."""
+    line = f"({len(names):,} more {what} not shown here for room"
+    room -= len(line) + 20
+    named = []
+    for name in names:
+        room -= len(name) + 2
+        if room < 0:
+            break
+        named.append(name)
+    if not named:
+        return f"{line})"
+    more = len(names) - len(named)
+    return f"{line}: {'; '.join(named)}{f' and {more:,} more' if more else ''})"
+
+
 def _in_all(texts: Iterable[str]) -> int:
     """The characters texts take with a blank line behind each."""
     return sum(len(text) + 2 for text in texts)
@@ -251,6 +281,7 @@ class SubjectSource:
         _listed, self._shown = code_shown(self.index, of_the_sample(self._ledger, pack))
         self._rows_read: defaultdict[tuple[str, str], _RowsRead] = defaultdict(_RowsRead)
         self._listings: dict[int, FunctionListing | None] = {}
+        self._texts_of: dict[int, list[str]] = {}
         self._units: dict[int, tuple[list[str], list[tuple[ListedText, str]]]] = {}
 
     # -- the code ------------------------------------------------------------------------
@@ -291,12 +322,13 @@ class SubjectSource:
         ordered = sorted(of_one or found, key=lambda piece: piece.begins)
         return FunctionListing(tuple(_distinct(ordered)), bool(of_one)) if ordered else None
 
-    def _is_unread(self, at: int) -> bool:
-        """Whether no answer of the run may hold the code of a function: not where one was asked
-        for it, or holds code nobody can place."""
+    def _not_listed(self, at: int) -> str:
+        """What is said of a function no listing is of: that its code was not read only where no
+        answer may hold it, as one that was asked for it or has code nobody can place."""
         shown = self._shown
-        unknown = shown.unplaced or shown.unfiled
-        return not unknown and at not in shown.texts and at not in shown.untold
+        if shown.unplaced or shown.unfiled or at in shown.untold or at in shown.asked:
+            return "no answer of this run is known to show its code"
+        return "its code was not read in this run"
 
     @cached_property
     def functions(self) -> tuple[int, ...]:
@@ -314,15 +346,22 @@ class SubjectSource:
         return function is not None and function.own
 
     def _called(self, at: int, quoted: Callable[[str], str]) -> str:
-        """A called function: its address, its name and the first of its own texts."""
+        """A called function: its address, its name and a few of its own texts, those that say
+        most first; the imports it calls where it has neither a name nor a text."""
         function = self.index.function_at(at)
-        texts = [
-            quoted(text.text[:_CALLED_TEXT_CHARS])
-            for text in (function.texts if function is not None else ())
-            if len(text.text) >= _CALLED_TEXT_LEAST
-        ][:_CALLED_TEXTS]
+        if at not in self._texts_of:
+            texts = function.texts if function is not None else ()
+            held = [text.text for text in texts if len(text.text) >= _CALLED_TEXT_LEAST]
+            telling = [*_telling(texts, self.index), *held]
+            self._texts_of[at] = [*dict.fromkeys(telling)][:_CALLED_TEXTS]
+        texts_said = [quoted(text[:_CALLED_TEXT_CHARS]) for text in self._texts_of[at]]
         said = ["own code"] if function is not None and function.own else []
-        said += [f"its texts: {', '.join(texts)}"] if texts else []
+        said += [f"its texts: {', '.join(texts_said)}"] if texts_said else []
+        imports = self.index.imports_of.get(at, ())
+        if imports and not texts_said and not self.index.name_at(at):
+            more = len(imports) - _CALLED_IMPORTS
+            named = ", ".join(map(plain_name, imports[:_CALLED_IMPORTS]))
+            said.append(f"calls the imports {named}{f' and {more} more' if more > 0 else ''}")
         return self._named(at) + (f" ({'; '.join(said)})" if said else "")
 
     def _facts(self, at: int, beside: str = "", chars: int | None = None) -> list[str]:
@@ -402,14 +441,15 @@ class SubjectSource:
             lines.append(f"Rules that matched in it: {', '.join(rules)}")
         return lines
 
-    def _notes(self, at: int, pieces: Sequence[ListedText]) -> list[str]:
+    def _notes(self, at: int, pieces: Sequence[ListedText], stated: bool) -> list[str]:
         """What stands beside each of a function's listings for an analyst, asked for again.
 
         The entry is read as a call for this one function, so nothing is said of the others its
-        answer lists.
+        answer lists; nor of the functions it calls where its own lines are ``stated`` above.
         """
         # One conversation for each function: another may be left out, and its notes with it.
-        notes = ListingNotes(lambda: self.index, lambda: ())
+        notes = ListingNotes(lambda: self.index, lambda: (), introduced=self.index.entry)
+        apart = {at, *self.index.calls.get(at, ())} if stated else set()
         said = []
         for piece in pieces:
             entry = self._by_id.get(piece.entry)
@@ -419,7 +459,7 @@ class SubjectSource:
             alone = entry.model_copy(
                 update={"args": {"address": hex(at)}, "output": piece.text, "structured": None}
             )
-            note = notes.note(alone, piece.text, MAX_NOTE_CHARS, lists=LISTS_SIZES[0])
+            note = notes.note(alone, piece.text, MAX_NOTE_CHARS, lists=LISTS_SIZES[0], apart=apart)
             said.append(note.replace(f" {MADE_SAID}.", ""))
         return said
 
@@ -446,12 +486,12 @@ class SubjectSource:
                     cite.append(f"[{piece.entry}] calls the function {_plain(piece.named)}")
             if not listing.whole:
                 cite.append("no answer of this run is known to show it to its end")
-        elif self._is_unread(at):
-            cite.append("its code was not read in this run")
+        else:
+            cite.append(self._not_listed(at))
         if stated:
             cite.append(f"cite the lines read from the file as [{self.index.entry}]")
         head = [f"FUNCTION {self._named(at)}" + (f" ({'; '.join(cite)})" if cite else "")]
-        notes = self._notes(at, pieces)
+        notes = self._notes(at, pieces, stated)
         if stated:
             head += ["Read from the file itself (exact):", *self._facts(at, "\n".join(notes))]
         self._units[at] = head, list(zip(pieces, notes, strict=True))
@@ -538,8 +578,8 @@ class SubjectSource:
             room -= len(line) + 1
         listing = self.code_of(at)
         if listing is None:
-            if self.index.functions.get(at) is not None and self._is_unread(at):
-                kept.append("(its code was not read in this run)")
+            if self.index.functions.get(at) is not None:
+                kept.append(f"({self._not_listed(at)})")
         elif at not in self._rows:
             begins = listing.pieces[0].text.strip("\n")[: min(OFFERED_CODE_CHARS, chars)]
             kept += ["The beginning of its code:", _view(begins)]
@@ -634,11 +674,47 @@ class SubjectSource:
             for node in view.own
         }
 
+    @cached_property
+    def _starts(self) -> list[str]:
+        """What this analysis started each later detonation with, and on which machines."""
+        from malspark.analysis.launch_facts import (
+            GIVEN_NAMES_KEY,
+            LAUNCH_TASKS_KEY,
+            names_sentence,
+            tasks_sentence,
+        )
+        from malspark.reporting.detonation_marks import LAUNCH_TEXT_CHARS
+
+        read: dict[str, tuple[str, str, str, str]] = {}
+        for entry in self._ledger:
+            name = later_detonation_name(entry)
+            if not name or not isinstance(entry.structured, Mapping):
+                continue
+            data = entry.structured
+            tasks = tasks_sentence(data.get(LAUNCH_TASKS_KEY))
+            # The first read that says on which machines.
+            if name not in read or (tasks and not read[name][2]):
+                launch = str(data.get("launched_with") or "").strip()
+                launch = bounded_text(launch, LAUNCH_TEXT_CHARS) if launch else ""
+                named = names_sentence(data.get(GIVEN_NAMES_KEY))
+                read[name] = (str(entry.id), launch, tasks, named)
+        lines = []
+        for name, (entry_id, launch, tasks, named) in read.items():
+            asked = f"to start the sample with {launch}" if launch else "for it with no arguments"
+            line = f"[{entry_id}] detonation {name}: this analysis asked the sandbox {asked}"
+            if launch:
+                line += ", so these arguments are not the sample's choice; "
+                ran = tasks.removeprefix("of its tasks, ")
+                line += f"of its machines, {ran}" if ran else "on which machines is not stated"
+            lines.append(line + (f"; {named}" if named else ""))
+        return lines
+
     def _commands(self, room: int | None) -> list[str]:
         """Each command line of the sample's own process tree once, with how often it ran.
 
-        Where they do not fit, lines that differ in names, numbers or paths stand as one, those
-        that save the most first.
+        In the order of the run, those that follow each other with one entry, detonation and
+        count under one head. Where they do not fit, lines that differ in names, numbers or
+        paths stand as one, those that save the most first.
         """
         from malspark.providers.command_kinds import command_kinds
 
@@ -652,31 +728,36 @@ class SubjectSource:
                     times.setdefault((view.detonation, line), Counter())[node.task] += 1
                     entries.setdefault((view.detonation, line), {})[view.entry] = None
 
-        def said(alike: Sequence[tuple[str, str]]) -> str:
+        def said(alike: Sequence[tuple[str, str]]) -> _Commands:
             detonation, line = alike[0]
             ran: Counter[str] = Counter()
             for key in alike:
                 ran.update(times[key])
-            often = _times(ran.total())
+            often = _often(ran.total())
             if len(machines[detonation]) > 1:
-                first, *others = (
-                    (n, f" on {_plain(task)}" if task else "") for task, n in ran.items()
-                )
-                often = ", ".join(
-                    [f"{_times(first[0])}{first[1]}", *(f"{n:,}{where}" for n, where in others)]
+                often = " and ".join(
+                    _often(n) + (f" on {_plain(task)}" if task else "") for task, n in ran.items()
                 )
             more = len(alike) - 1
             like_it = f" (and {more:,} different lines like it)" if more else ""
             held = cited([*dict.fromkeys(entry for key in alike for entry in entries[key])])
-            return f"{held} detonation {detonation}, {often}: {sample_text(line)}{like_it}"
+            return _Commands(
+                place[alike[0]],
+                f"{held} detonation {detonation}",
+                often,
+                f"{sample_text(line)}{like_it}",
+                bool(more),
+            )
 
+        place = {key: n for n, key in enumerate(times)}
         names = dict.fromkeys(name for name, _line in times)
         unread = [
             line
             for name in names
             if (line := self._rows_read["processes", name].said(name, "process list"))
         ]
-        whole = [*unread, *(said([key]) for key in times)]
+        apart = {key: said([key]) for key in times}
+        whole = [*unread, *_under_heads(apart.values())]
         if room is None or sum(len(line) + 1 for line in whole) <= room:
             return whole
         room -= sum(len(line) + 1 for line in unread)
@@ -687,19 +768,23 @@ class SubjectSource:
             for kind in command_kinds(enumerate(lines))
         ]
         # A kind stands as its own lines again as far as the room goes, the cheapest first.
-        apart = [[said([key]) for key in alike] for alike in kinds]
-        folded = [said(alike) for alike in kinds]
-        free = room - sum(len(line) + 1 for line in folded)
-        more = {n: _in_all(apart[n]) - _in_all([line]) for n, line in enumerate(folded)}
-        for n in sorted(more, key=more.__getitem__):
-            if more[n] > free:
-                break
-            free -= more[n]
-            more[n] = 0
-        shown = [
-            line for n, line in enumerate(folded) for line in (apart[n] if not more[n] else [line])
-        ]
-        return [*unread, *_fitting(shown, room, "lines or kinds of command line")]
+        folded = [(said(alike), [apart[key] for key in alike]) for alike in kinds]
+        folded.sort(key=lambda kind: sum(len(one.text) + 3 for one in kind[1]) - len(kind[0].text))
+
+        def shown(unfolded: int) -> list[_Commands]:
+            lines = [one for _line, alike in folded[:unfolded] for one in alike]
+            return sorted([*lines, *(line for line, _alike in folded[unfolded:])])
+
+        def fits(unfolded: int) -> bool:
+            return sum(len(line) + 1 for line in _under_heads(shown(unfolded))) <= room
+
+        if not fits(0):
+            return [*unread, *_commands_in(shown(0), room)]
+        least, most = 0, len(folded)
+        while least < most:
+            middle = (least + most + 1) // 2
+            least, most = (middle, most) if fits(middle) else (least, middle - 1)
+        return [*unread, *_under_heads(shown(least))]
 
     def _is_own(self, detonation: str, task: str, process: Any) -> bool | None:
         """Whether a process a signature's row names is of the sample's tree, ``None`` if unsaid."""
@@ -717,7 +802,7 @@ class SubjectSource:
             _signature_name,
             _written_name,
         )
-        from malspark.reporting.indicator_records import _listed_by_name
+        from malspark.reporting.indicator_records import _listed_apart
         from malspark.reporting.indicator_records import _times as stands_for
         from malspark.reporting.ledger_projection import _payloads, _record_parts
 
@@ -743,12 +828,40 @@ class SubjectSource:
                 if row.get(SAMPLE_TREE_KEY) is True:
                     of(_written_name(str(row.get("name") or ""))).in_tree = True
             for path in _record_parts(entry):
-                for name, one in _listed_by_name(data, path):
+                for place, name, one in _listed_apart(data, path):
                     task = str(one.get(INDICATOR_TASK) or "")
                     own = self._is_own(detonation, task, one.get(PROCESS))
-                    of(name).add(one, task, own, stands_for(one), (str(entry.id), path))
-        lines = [line for (where, name), one in found.items() if (line := one.said(where, name))]
-        return _fitting(lines, room, "signatures")
+                    of(name).add(one, task, own, stands_for(one), (str(entry.id), path, place))
+        told = [
+            (f"{where} {plain_name(name)}", [one.said(where, name, acts) for acts in _ACTS])
+            for (where, name), one in found.items()
+            if one.in_tree or any(row[0] for row in one.rows.values())
+        ]
+        shown = [lines[0] for _name, lines in told]
+        if room is None or sum(len(line) + 1 for line in shown) <= room:
+            return shown
+        shown = [lines[-1] for _name, lines in told]
+        free = room - sum(len(line) + 1 for line in shown)
+        if free < 0:
+            names = [name for name, _lines in told]
+            free = room - min(_in_all(names) + 80, max(80, room // _LEFT_NAMED))
+            kept: list[str] = []
+            left: list[str] = []
+            for name, line in zip(names, shown, strict=True):
+                if len(line) + 1 > free:
+                    left.append(name)
+                    continue
+                free -= len(line) + 1
+                kept.append(line)
+            return [*kept, _names_left(left, room - _in_all(kept), "signatures")]
+        # Every signature stands with one act; the others stand again as far as the room goes.
+        for size in range(len(_ACTS) - 2, -1, -1):
+            for n in sorted(range(len(told)), key=lambda n: len(told[n][1][size]) - len(shown[n])):
+                more = len(told[n][1][size]) - len(shown[n])
+                if more <= free:
+                    free -= more
+                    shown[n] = told[n][1][size]
+        return shown
 
     def _files(self, room: int | None) -> list[str]:
         """The files processes of the sample's tree wrote, by folder and ending where many."""
@@ -903,9 +1016,13 @@ class SubjectSource:
             return Material(unknown=tuple(unknown), elsewhere=tuple(elsewhere))
         beside = self._parts([*answers], room)
         went = [f"Chosen too: {'; '.join(map(self._stands, elsewhere))}."] if elsewhere else []
+        starts = ["HOW THE LATER DETONATIONS WERE STARTED", *self._starts] if self._starts else []
+        starts = ["\n".join(starts)] if starts else []
+        again = HEAD_AGAIN.format(entry=self.index.entry)
+        index_said = INDEX_SAID.format(entry=self.index.entry, again=again) if self.index else ""
         units = self._units_in(chosen, None)
         if room is not None:
-            free = room - len("THE CODE") - len(MADE_SAID) - 5 - _in_all(went)
+            free = room - _in_all(["THE CODE", index_said, MADE_SAID, *went, *starts]) - 1
             shares = (ANSWERS_SHARE, COMMANDS_SHARE, MARKS_SHARE, FILES_SHARE)
 
             def taken(kept: float) -> int:
@@ -929,13 +1046,15 @@ class SubjectSource:
         code = list(units.values())
         if any(MARK in text for text in code):
             code.insert(0, f"{MADE_SAID}.")
+        if any(at in self.index.functions or at in self.index.names for at in units):
+            code.insert(0, index_said)
         code = ["THE CODE", *code] if code else []
         if left:
             most = len(left)
             if room is not None:
                 most = max(1, _names_that_fit(map(self._named, left), room))
             code.append(f"Chosen, and not shown here for room: {self._names(left, most)}")
-        parts = [*code, *went, *filter(None, beside)]
+        parts = [*code, *went, *filter(None, [beside[0], *starts, *beside[1:]])]
         if room is not None:
             # A room smaller than what a part says of its own cut holds fewer parts.
             while parts and _in_all(parts) - 2 > room:
@@ -978,6 +1097,52 @@ def _taken[T](order: Iterable[T], texts: Mapping[T, str], room: int) -> list[T]:
 
 def _times(n: int) -> str:
     return f"{n:,} {'time' if n == 1 else 'times'}"
+
+
+def _often(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n:,} times")
+
+
+class _Commands(NamedTuple):
+    """A command line, or several that are alike, as it is said: its place in the run, where it
+    is recorded, how often it ran and its text."""
+
+    place: int
+    where: str
+    often: str
+    text: str
+    alike: bool
+
+
+def _under_heads(lines: Iterable[_Commands]) -> list[str]:
+    """The lines in their order, those that follow each other with the same head under one."""
+    out: list[str] = []
+    for (where, often, _alone), group in groupby(
+        lines, key=lambda one: (one.where, one.often, one.alike and one.place)
+    ):
+        texts = [one.text for one in group]
+        if len(texts) == 1:
+            out.append(f"{where}, {often}: {texts[0]}")
+        else:
+            out += [f"{where}, each {often}:", *(f"  {text}" for text in texts)]
+    return out
+
+
+def _commands_in(lines: Iterable[_Commands], room: int) -> list[str]:
+    """The lines that fit ``room``, each tried in order, and a last one that counts the others."""
+    room -= 90
+    kept: list[_Commands] = []
+    left = 0
+    for line in lines:
+        joins = kept and not line.alike and kept[-1][1:3] == line[1:3] and not kept[-1].alike
+        size = len(line.text) + (3 if joins else len(line.where) + len(line.often) + 15)
+        if size > room:
+            left += 1
+            continue
+        room -= size
+        kept.append(line)
+    said = f"({left:,} more lines or kinds of command line not shown here for room)"
+    return [*_under_heads(kept), said]
 
 
 @dataclass
@@ -1038,7 +1203,9 @@ class _Signature:
     rows: dict[str, tuple[bool | None, str, str, list[str]]] = field(default_factory=dict)
     # How often each row stands in each list that holds it: the same rows are read again in
     # another list, and two that are alike in one list are two.
-    stands: dict[str, Counter[tuple[str, str]]] = field(default_factory=dict)
+    stands: dict[str, Counter[tuple[str, str, int]]] = field(default_factory=dict)
+    # How often a row says itself that it is stated.
+    says: dict[str, int] = field(default_factory=dict)
 
     def add(
         self,
@@ -1046,7 +1213,7 @@ class _Signature:
         task: str,
         own: bool | None,
         times: int,
-        listed: tuple[str, str],
+        listed: tuple[str, str, int],
     ) -> None:
         key = json.dumps(
             [task, *(one.get(part) for part in (PROCESS, TARGET, EVENT, DESCRIPTION, VALUES))],
@@ -1054,6 +1221,7 @@ class _Signature:
             default=str,
         )
         self.stands.setdefault(key, Counter())[listed] += times
+        self.says[key] = max(self.says.get(key, 0), times)
         if key in self.rows:
             return
         acting, other = one.get(PROCESS), one.get(TARGET)
@@ -1062,7 +1230,8 @@ class _Signature:
         if numbers := _numbers(acting, other):
             words = re.sub(rf"\bPID (?:{numbers})\b ?", "", words)
         if numbers := _numbers(other):
-            words = re.sub(rf" of (?:{numbers})(?=\s*(?:[.,;:)]|$))", "", words)
+            # Behind another number it may be a count: "4 of 44".
+            words = re.sub(rf"^(\D*) of (?:{numbers})(?=\s*(?:[.,;:)]|$))", r"\1", words)
         said = _image(acting) + (f" on {_image(other)}" if isinstance(other, Mapping) else "")
         said += f": {sample_text(words)}" if (words := " ".join(words.split())) else ""
         held = one.get(VALUES)
@@ -1073,15 +1242,18 @@ class _Signature:
         ]
         self.rows[key] = (own, said, task, values)
 
-    def said(self, detonation: str, name: str) -> str:
-        """The signature's line, ``""`` where nothing read says a process of the tree did it."""
+    def said(self, detonation: str, name: str, most: int) -> str:
+        """The signature's line, with at most ``most`` of the acts of the sample's tree."""
         own = {key: row for key, row in self.rows.items() if row[0]}
-        if not own and not self.in_tree:
-            return ""
         times = {key: max(held.values()) for key, held in self.stands.items()}
+        if 0 < self.stated < sum(times.values()):
+            # Lists that hold the same rows were not known as such: each different row once.
+            times = self.says
         read = sum(times.values())
         total = max(self.stated, read)
-        counted = f"{total:,} {'row' if total == 1 else 'rows'} in all"
+        counted = f"{_rows(total)} "
+        # A total no answer states is no total.
+        counted += "in all" if total == self.stated else "read here"
         if total > read:
             counted += f", {read:,} of them read here (whose the others are is not said)"
         if elsewhere := sum(times[key] for key, row in self.rows.items() if row[0] is False):
@@ -1094,7 +1266,7 @@ class _Signature:
             machines[task] += times[key]
             held.update(dict.fromkeys(values))
         parts = []
-        for said, (machines, held) in acts.items():
+        for said, (machines, held) in [*acts.items()][:most]:
             where = ", ".join(
                 f"{n:,} on machine {_plain(task)}" if task else _times(n)
                 for task, n in machines.items()
@@ -1106,8 +1278,15 @@ class _Signature:
                 + (f": {shown}" if shown else "")
                 + (f"; and {more:,} more values" if more > 0 else "")
             )
+        if left := [*acts.values()][most:]:
+            rows = sum(machines.total() for machines, _held in left)
+            parts.append(f"and {len(left):,} more acts of its processes, {_rows(rows)}")
         did = " | ".join(parts) or "marked as of the sample's tree, with no row read that says more"
         return f"[{self.entry}] detonation {detonation}, {plain_name(name)}, {counted}: {did}"
+
+
+def _rows(n: int) -> str:
+    return f"{n:,} {'row' if n == 1 else 'rows'}"
 
 
 def _image(process: Any) -> str:

@@ -303,7 +303,13 @@ def _times(indicator: Mapping[str, Any]) -> int:
 
 
 def _listed_by_name(data: Mapping[str, Any], path: str) -> Iterator[tuple[str, dict[str, Any]]]:
-    """Each indicator an answer lists at ``path``, with its signature's name.
+    """Each indicator an answer lists at ``path``, with its signature's name."""
+    yield from ((name, one) for _list, name, one in _listed_apart(data, path))
+
+
+def _listed_apart(data: Mapping[str, Any], path: str) -> Iterator[tuple[int, str, dict[str, Any]]]:
+    """Each indicator an answer lists at ``path``, with the place of the list that holds it and
+    its signature's name: two items of one name may list the same indicators.
 
     The signatures answer writes the name on the indicator, an item on itself:
     what is given of an indicator holds none, so one both list is the same.
@@ -320,13 +326,15 @@ def _listed_by_name(data: Mapping[str, Any], path: str) -> Iterator[tuple[str, d
         for one in held_at_path(data, path):
             if isinstance(one, dict) and INDICATOR_SIGNATURE in one:
                 said = {k: v for k, v in one.items() if k != INDICATOR_SIGNATURE}
-                yield str(one[INDICATOR_SIGNATURE]), said
+                yield 0, str(one[INDICATOR_SIGNATURE]), said
         return
-    for item in held_at_path(data, holders):
+    for place, item in enumerate(held_at_path(data, holders)):
         fields = item.get("fields") if isinstance(item, dict) else None
         if isinstance(fields, dict):
             name = _written_name(_signature_name(fields))
-            yield from ((name, one) for one in held_at_path(item, last) if isinstance(one, dict))
+            for one in held_at_path(item, last):
+                if isinstance(one, dict):
+                    yield place, name, one
 
 
 def _unread(ledger: list[LedgerEntry], read: Collection[str]) -> int:
