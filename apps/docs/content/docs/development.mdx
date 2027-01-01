@@ -343,23 +343,24 @@ A push to a pull request cancels the run of the push before it. A push to `dev`
 or `main` cancels nothing, so each commit there has a verdict of its own.
 
 The macOS and Windows workflows install none of the extras, so they are the jobs
-that run the paths a missing library takes.
+that run the paths a missing library takes. The macOS suite runs on each push to
+`dev` and `main` and on a pull request into `main`; on any other pull request
+only the install job runs on macOS, because an account has five macOS runners
+and one run of the suite fills them for half an hour. A failure that only macOS
+shows is therefore seen on `dev`, after the merge.
 
 ### Test shards
 
 The Python suite runs in shards so that its wall time is that of the longest
-shard rather than the sum. `scripts/ci/shard_map.py` holds the map: a shard's
-unit is a directory directly below `tests/` or `tests/unit/`, or the test files
-lying directly in one of the two, and every test file falls in exactly one
-unit. The units are placed longest first, each on the shard with the least
-time so far, from the seconds in the suite's table of weights, so the map
-depends only on the tree and the table. A test added later lands in a shard
-without an edit: a new file joins the unit of its directory or of the loose
-files beside it, and a new directory is a unit of its own. A unit the table
-does not name (a new directory, or the first loose file directly in `tests/`)
-is placed at `UNMEASURED` seconds until the table is rebalanced.
-`python scripts/ci/shard_map.py --suite linux --list` prints the map and
-`--shard N` the paths one shard runs.
+shard rather than the sum. `scripts/ci/shard_map.py` holds the map: a shard is a
+list of test files. The files are placed longest first, each on the shard with
+the least time so far, from the seconds in the suite's weights, so the map
+depends only on the tree and the weights. A test file added later lands in a
+shard without an edit, at the mean of its directory's files, and no file that
+has a weight changes its shard until the weights are written anew.
+`python scripts/ci/shard_map.py --suite linux --list` prints each shard's
+seconds and `--shard N` the paths one shard runs, which pytest reads from a file
+(`pytest @paths`).
 
 The `test-shard-map` job collects the suite whole and shard by shard and fails
 on a test that is in no shard or in two. The *Test Suite (Python 3.13)* job
@@ -367,16 +368,18 @@ needs every shard and the map job and fails unless all of them succeeded,
 so the required check keeps its name and its meaning. The macOS workflow
 splits `tests/unit` and `tests/api` the same way (`--suite macos`), with its
 own map job on a macOS runner and *Test Suite (macOS arm64)* as the job that
-gathers them.
+gathers them. The Platforms workflow splits the suites that must pass on
+Windows (`--suite windows`), with its own map job too.
 
-Each runner has a table of its own, because it is faster on some units and
-slower on others: `LINUX_WEIGHTS` and `MACOS_WEIGHTS`. To rebalance, download
-the `junit-linux-*` artifacts of a few recent runs (`junit-macos-*` for macOS),
-print each run's table with
-`python scripts/ci/shard_map.py --weigh junit-linux-*.xml` and replace the
-runner's table with their mean: one runner can be a quarter slower than the
-next. A shard's time limit is at least one and a half times its weight in the
-table, and a test holds the workflows to it. To change the number of shards, change the
+Each runner has weights of its own, because it is faster on some files and
+slower on others: `linux.json`, `macos.json` and `windows.json` in
+`scripts/ci/shard_weights/`. To rebalance, download every `junit-linux-*`
+artifact of a recent run, or of a few (`junit-macos-*`, `junit-windows-*`), and
+write the suite's file with
+`python scripts/ci/shard_map.py --suite linux --weigh <the reports>`. Of several
+runs it takes the mean: one runner can be a quarter slower than the next. A
+shard's time limit is at least one and a half times its weight, and a test holds
+the workflows to it. To change the number of shards, change the
 suite's `shards` in `SUITES` and the workflow's `shard` matrix together;
 `tests/unit/scripts/test_the_ci_shards_cover_every_test_once.py` fails while
 the two differ. A shard runs its tests without the ones that ran before them
@@ -406,7 +409,9 @@ required check. Dependabot opens
 weekly update pull requests against `dev` for the uv workspace, the web
 console, the pinned GitHub Actions and the base images of the stack, the
 sidecars and the fuzz build; security
-updates arrive as soon as an advisory matches. Every action in a workflow is
+updates arrive as soon as an advisory matches. At most three of its weekly pull
+requests are open for one ecosystem, and a package several sidecars pin moves in
+all of them at once. Every action in a workflow is
 pinned to a commit with its version in a comment, which Dependabot keeps
 current. A **dependency submission** workflow posts the packages resolved in
 `uv.lock`, those of every extra included, to the dependency graph on every push to `main`, so Dependabot's

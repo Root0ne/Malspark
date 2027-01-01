@@ -27,7 +27,7 @@ from malspark.reporting.stated_host_values import (
     typed_kind,
     without_root,
 )
-from tests.linear_cost import assert_scales_grown
+from tests.linear_cost import assert_scales_grown, peak_bytes
 from tests.unit.reporting.test_a_sigma_selection_that_stands_alone_holds_a_specific_value import (
     _report,
     _sigma,
@@ -206,6 +206,12 @@ class TestAPathWithNoSuchOpening:
             lambda n: "%" + "a" * n,
         ):
             assert_scales_grown(build, 20_000, as_a_log_writes)
+
+    def test_a_long_row_of_sessions_is_read_in_no_memory_of_its_own(self) -> None:
+        value = "\\Device\\Mup" + "\\;a" * 20_000
+        as_a_log_writes(value)
+
+        assert peak_bytes(lambda: as_a_log_writes(value)) < 8 * len(value)
 
 
 class TestAFolderBelowAUsersFolderThatHoldsNoProfiles:

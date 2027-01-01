@@ -1,10 +1,16 @@
 name: macOS Tests
 
+# An account runs five macOS jobs at a time, and one run of this workflow fills
+# all five for about half an hour: on every pull request it was the last check
+# to end, and pull requests close together waited for each other. So it tests
+# what was merged, on each push to dev, and a promotion before its merge. On a
+# pull request against any other branch the install job of platforms.yml is
+# what runs on macOS.
 on:
   push:
     branches: ["main", "dev"]
   pull_request:
-    branches: ["main", "dev", "feat/**"]
+    branches: ["main"]
 
 # The workflow reads the repository and nothing else; it references no secrets.
 permissions:
@@ -31,9 +37,8 @@ jobs:
   test-macos-shard:
     name: Tests (macOS arm64, shard ${{ matrix.shard }}/4)
     runs-on: macos-15
-    # The suites take about 130 minutes on this runner, a shard's share is 31-35
-    # and about 43 on a slow one; a bound near that would stop a shard that is
-    # only slow.
+    # A shard's share of the tests is about 32 minutes on this runner, and about
+    # 43 on a slow one; a bound near that would stop a shard that is only slow.
     # A test that hangs is named well before it: see faulthandler_timeout below.
     timeout-minutes: 60
     env:
@@ -75,7 +80,7 @@ jobs:
       # WeasyPrint loads Pango and GLib with dlopen, which does not look in
       # Homebrew's /opt/homebrew/lib on its own; the variable is set on the
       # command itself, because macOS drops DYLD_* variables on the way through
-      # the system's own shell. macOS ships bash 3.2, which has no mapfile.
+      # the system's own shell.
       - name: Run unit and API test shard
         env:
           SHARD: ${{ matrix.shard }}
@@ -83,10 +88,8 @@ jobs:
           uv run python scripts/ci/shard_map.py --suite macos --shard "$SHARD" > "$RUNNER_TEMP/shard-paths"
           # pytest given no path would run its whole test path.
           test -s "$RUNNER_TEMP/shard-paths"
-          paths=()
-          while IFS= read -r path; do paths+=("$path"); done < "$RUNNER_TEMP/shard-paths"
           DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib" \
-            uv run pytest "${paths[@]}" -q --tb=short -o faulthandler_timeout=600 \
+            uv run pytest "@$RUNNER_TEMP/shard-paths" -q --tb=short -o faulthandler_timeout=600 \
             --junitxml="$RUNNER_TEMP/junit-macos-$SHARD.xml"
 
       - name: Upload test durations

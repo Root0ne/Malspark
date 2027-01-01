@@ -97,8 +97,8 @@ jobs:
   test-shard:
     name: Tests (3.13, shard ${{ matrix.shard }}/6)
     runs-on: ubuntu-latest
-    # The longest shard, tests/unit/reporting alone, takes about 36 minutes and
-    # has taken 44 on a slow runner.
+    # A shard's share of the tests is about 30 minutes; a slow runner takes half
+    # as long again.
     timeout-minutes: 60
     needs: quality
 
@@ -145,8 +145,7 @@ jobs:
           uv run python scripts/ci/shard_map.py --suite linux --shard "$SHARD" > "$RUNNER_TEMP/shard-paths"
           # pytest given no path would run its whole test path.
           test -s "$RUNNER_TEMP/shard-paths"
-          mapfile -t paths < "$RUNNER_TEMP/shard-paths"
-          uv run pytest "${paths[@]}" -q --tb=short --junitxml="$RUNNER_TEMP/junit-linux-$SHARD.xml"
+          uv run pytest "@$RUNNER_TEMP/shard-paths" -q --tb=short --junitxml="$RUNNER_TEMP/junit-linux-$SHARD.xml"
 
       - name: Upload test durations
         if: ${{ !cancelled() }}

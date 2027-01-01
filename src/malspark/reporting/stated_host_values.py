@@ -341,13 +341,15 @@ def _components(value: str) -> list[str]:
 # manager's (``\??\``, also written ``\DosDevices\`` and ``\GLOBAL??\``), each also
 # before a volume's own name; a local device's (``\\.\``) before a drive or a volume; the
 # device of a volume, a shadow copy or a disc (a mounted image is one); and the devices a
-# share is reached through, with the session a redirector names.
+# share is reached through, with the session a redirector names. What a session's name took is
+# never given back: what follows it is a separator or the end, and a long row of them would
+# otherwise hold memory for every one.
 _VOLUME = r"volume\{[^\\/}]*\}(?=[\\/])"
 _PATH_ROOT_RE = re.compile(
     rf"^(?:[\\/](?:[\\/]\?|\?\?|dosdevices|global\?\?)[\\/](?:UNC[\\/]|{_VOLUME})?"
     rf"|[\\/]{{2}}\.[\\/](?:(?=[a-z]:)|{_VOLUME})"
     r"|[\\/]device[\\/](?:harddiskvolume(?:shadowcopy)?\d+|cdrom\d+|(?:mup|lanmanredirector)"
-    r"(?:[\\/];[^\\/]*)*)(?=[\\/]|$))",
+    r"(?:[\\/];[^\\/]*+)*+)(?=[\\/]|$))",
     re.IGNORECASE,
 )
 # The object manager's root, as a long path names it before a device or a link.

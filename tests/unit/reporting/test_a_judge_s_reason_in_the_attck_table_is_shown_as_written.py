@@ -84,7 +84,7 @@ STATUSES = [
 ]
 
 
-@pytest.mark.parametrize("status", STATUSES, ids=range(len(STATUSES)))
+@pytest.mark.parametrize("status", STATUSES)
 def test_a_status_cut_at_any_width_shows_the_characters_the_cut_keeps(status: str) -> None:
     # On either side of every width, the written status forms no element and shows the
     # characters the cut keeps, the cut mark and the closing brackets among them: no

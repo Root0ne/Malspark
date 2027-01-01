@@ -81,6 +81,25 @@ def test_dependabot_looks_up_no_image_that_is_built_here() -> None:
     assert seen > 8
 
 
+def test_the_sidecars_shared_pins_move_in_one_pull_request() -> None:
+    """A test holds the sidecars' requirements to each other, majors included."""
+    (entry,) = _dependabot("pip")
+    pinned = {f"/{Path(path).parent.as_posix()}" for path in _tracked("services/*requirements.txt")}
+    assert set(entry["directories"]) == pinned and len(pinned) > 2
+    grouped = [kind for group in entry["groups"].values() for kind in group["update-types"]]
+    assert sorted(grouped) == ["major", "minor", "patch"]
+    assert not any("patterns" in group for group in entry["groups"].values())
+
+
+def test_dependabot_opens_at_most_three_pull_requests_an_ecosystem() -> None:
+    config = yaml.safe_load((ROOT / ".github" / "dependabot.yml").read_text(encoding="utf-8"))
+    ecosystems = {entry["package-ecosystem"] for entry in config["updates"]}
+    for ecosystem in ecosystems:
+        # An entry that names no limit has Dependabot's own, five.
+        limits = [entry.get("open-pull-requests-limit", 5) for entry in _dependabot(ecosystem)]
+        assert sum(limits) <= 3, ecosystem
+
+
 # ---------------------------------------------------------------- advisories and fuzzing
 
 

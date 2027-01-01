@@ -113,6 +113,20 @@ def test_the_postgres_job_runs_the_server_compose_pins_and_refuses_a_skip() -> N
     assert outside <= set(named)
 
 
+# ---------------------------------------------------------------- macOS
+
+
+def test_the_macos_suite_runs_on_what_was_merged_and_before_a_promotion() -> None:
+    assert _workflow("macos.yml")[True] == {
+        "push": {"branches": ["main", "dev"]},
+        "pull_request": {"branches": ["main"]},
+    }
+    # A pull request against dev still installs on macOS.
+    platforms = _workflow("platforms.yml")
+    assert "dev" in platforms[True]["pull_request"]["branches"]
+    assert "macos-latest" in platforms["jobs"]["install"]["strategy"]["matrix"]["os"]
+
+
 # ---------------------------------------------------------------- cancelled runs
 
 

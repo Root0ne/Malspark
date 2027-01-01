@@ -154,13 +154,14 @@ jobs:
           compose files."
 
   # The host-side suites that must pass on Windows, run on Windows, in five
-  # shards that run side by side. A test marked posix is deselected; every
-  # other test of these paths runs. Not a required check.
+  # shards that run side by side (scripts/ci/shard_map.py names the suites and
+  # holds the map). A test marked posix is deselected; every other test of
+  # these paths runs. Not a required check.
   windows-tests:
-    name: Tests (Windows, Python 3.13, ${{ matrix.shard }})
+    name: Tests (Windows, Python 3.13, shard ${{ matrix.shard }}/5)
     runs-on: windows-latest
-    # The pipeline shard takes 47 to 55 minutes, the others 20 to 25.
-    timeout-minutes: 80
+    # A shard's share of the tests is about 27 minutes.
+    timeout-minutes: 60
     defaults:
       run:
         shell: pwsh
@@ -168,26 +169,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - shard: scripts
-            paths:
-              - tests/unit/test_the_package_imports_where_posix_is_missing.py
-              - tests/unit/test_files_open_safely_where_posix_is_missing.py
-              - tests/unit/test_a_posix_mark_is_never_lost.py
-              - tests/unit/scripts
-          - shard: tools
-            paths:
-              - tests/unit/tools
-          - shard: pipeline
-            paths:
-              - tests/unit/pipeline
-          - shard: servers-analysis
-            paths:
-              - tests/unit/servers
-              - tests/unit/analysis
-          - shard: top-level
-            paths:
-              - tests/unit/test_*.py
+        # 1..SUITES["windows"].shards in scripts/ci/shard_map.py.
+        shard: [1, 2, 3, 4, 5]
 
     steps:
       - name: Checkout
@@ -212,13 +195,51 @@ jobs:
       # written to the log, so a hang names its test however the job ends.
       - name: Run the shard's suites
         env:
-          SHARD_PATHS: ${{ join(matrix.paths, ' ') }}
+          SHARD: ${{ matrix.shard }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          # PowerShell hands a native command its wildcards unexpanded.
-          # An array also when the shard names one path, which a splat would
-          # otherwise spread over its characters.
-          $paths = @(-split $env:SHARD_PATHS | ForEach-Object {
-            if ($_ -match '[*?]') { Resolve-Path -Relative $_ } else { $_ }
-          })
-          uv run pytest @paths -m "not posix" -q --tb=short -o faulthandler_timeout=600
+          $paths = "$env:RUNNER_TEMP/shard-paths"
+          uv run python -X utf8 scripts/ci/shard_map.py --suite windows --shard $env:SHARD > $paths
+          # pytest given no path would run its whole test path.
+          if (-not (Get-Item $paths).Length) { throw "the shard names no path" }
+          # By a file: the paths are longer than a command line may be.
+          uv run pytest "@$paths" -m "not posix" -q --tb=short -o faulthandler_timeout=600 "--junitxml=$env:RUNNER_TEMP/junit-windows-$env:SHARD.xml"
+
+      - name: Upload test durations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: junit-windows-${{ matrix.shard }}
+          path: ${{ runner.temp }}/junit-windows-${{ matrix.shard }}.xml
+          retention-days: 14
+
+  # The shards together must collect exactly what the suites collect here.
+  windows-shard-map:
+    name: Test shard map (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --frozen --all-packages
+
+      - name: The map's shards
+        run: uv run python scripts/ci/shard_map.py --suite windows --list
+
+      - name: Every test is in exactly one shard
+        run: uv run python scripts/ci/shard_map.py --suite windows --check

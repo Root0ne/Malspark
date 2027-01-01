@@ -32,23 +32,19 @@ def _module():
 shard_map = _module()
 
 
-def _covering(paths: list[str], test_file: str) -> list[str]:
-    return [p for p in paths if test_file == p or test_file.startswith(f"{p}/")]
+def _loads(suite_name: str) -> list[float]:
+    """Each shard's seconds, by the weights and the estimates for what has none."""
+    suite = shard_map.SUITES[suite_name]
+    files = shard_map.suite_files(ROOT, suite.roots)
+    seconds = suite.weights | shard_map.estimates(files, suite.weights)
+    placed = shard_map.assign(files, suite.shards, suite.weights)
+    return [sum(seconds[path] for path in paths) for paths in placed]
 
 
-@pytest.mark.parametrize(
-    ("path", "unit"),
-    [
-        ("tests/unit/agents/test_x.py", "tests/unit/agents"),
-        ("tests/unit/agents/deeper/test_x.py", "tests/unit/agents"),
-        ("tests/unit/test_x.py", "tests/unit/test_*.py"),
-        ("tests/api/test_x.py", "tests/api"),
-        ("tests/integration/sub/test_x.py", "tests/integration"),
-        ("tests/test_x.py", "tests/test_*.py"),
-    ],
-)
-def test_each_test_file_has_one_unit(path: str, unit: str) -> None:
-    assert shard_map.unit_of(path) == unit
+def _tree(root: Path, *names: str) -> None:
+    for name in names:
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        (root / name).write_text("")
 
 
 @pytest.mark.parametrize("suite_name", sorted(shard_map.SUITES))
@@ -56,59 +52,64 @@ def test_every_test_file_in_the_tree_is_in_exactly_one_shard(suite_name: str) ->
     suite = shard_map.SUITES[suite_name]
     shards = [shard_map.shard_paths(suite, n) for n in range(1, suite.shards + 1)]
     assert all(shards)
+    for root in suite.roots:
+        assert shard_map.suite_files(ROOT, (root,)), root
     every = [path for paths in shards for path in paths]
-    assert len(every) == len(set(every))
-    files = shard_map.suite_files(ROOT, suite.roots)
-    assert files
-    for test_file in files:
-        assert len(_covering(every, test_file)) == 1, test_file
+    assert sorted(every) == shard_map.suite_files(ROOT, suite.roots)
 
 
 def test_a_directory_or_file_added_later_lands_in_a_shard(tmp_path: Path) -> None:
-    for name in (
-        "tests/unit/agents/test_a.py",
-        "tests/unit/test_loose.py",
-        "tests/unit/brand_new/test_b.py",
+    tests = [
         "tests/new_suite/test_c.py",
         "tests/test_top.py",
+        "tests/unit/agents/deeper/x_test.py",
+        "tests/unit/agents/test_a.py",
+        "tests/unit/brand_new/test_b.py",
+        "tests/unit/test_loose.py",
+    ]
+    _tree(
+        tmp_path,
+        *tests,
         "tests/unit/brand_new/helpers.py",
         "tests/unit/brand_new/__pycache__/test_b.py",
-    ):
-        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / name).write_text("")
+    )
     suite = shard_map.Suite(roots=("tests",), shards=3, weights={})
     every = [p for n in (1, 2, 3) for p in shard_map.shard_paths(suite, n, tmp_path)]
-    assert sorted(every) == sorted(
-        [
-            "tests/unit/agents",
-            "tests/unit/test_loose.py",
-            "tests/unit/brand_new",
-            "tests/new_suite",
-            "tests/test_top.py",
-        ]
-    )
+    assert sorted(every) == tests
+
+
+def test_a_pattern_names_the_files_directly_in_its_directory(tmp_path: Path) -> None:
+    _tree(tmp_path, "tests/unit/test_loose.py", "tests/unit/conftest.py", "tests/unit/a/test_a.py")
+    assert shard_map.suite_files(tmp_path, ("tests/unit/test_*.py",)) == [
+        "tests/unit/test_loose.py"
+    ]
+
+
+def test_the_longest_file_is_placed_first_and_the_next_where_least_is_held() -> None:
+    weights = {"t/a.py": 5.0, "t/b.py": 9.0, "t/c.py": 3.0, "t/d.py": 3.0}
+    placed = [["t/b.py"], ["t/a.py", "t/c.py", "t/d.py"]]
+    assert shard_map.assign(list(weights), 2, weights) == placed
+    assert shard_map.assign(list(reversed(weights)), 2, weights) == placed
+
+
+def test_a_file_without_a_weight_gets_the_mean_of_its_directory() -> None:
+    weights = {"t/a/x.py": 2.0, "t/a/y.py": 4.0, "t/b/x.py": 12.0}
+    files = [*weights, "t/a/new.py", "t/c/new.py"]
+    assert shard_map.estimates(files, weights) == {"t/a/new.py": 3.0, "t/c/new.py": 6.0}
+    assert shard_map.estimates(["t/new.py"], {}) == {"t/new.py": 1.0}
 
 
 @pytest.mark.parametrize("suite_name", sorted(shard_map.SUITES))
-def test_the_placement_is_longest_first_and_stable(suite_name: str) -> None:
-    weights = shard_map.SUITES[suite_name].weights
-    keys = list(weights)
-    placed = shard_map.assign(keys, 3, weights)
-    assert placed == shard_map.assign(list(reversed(keys)), 3, weights)
-    assert sorted(k for shard in placed for k in shard) == sorted(keys)
-    heaviest = max(keys, key=lambda k: weights[k])
-    assert placed[0][0] == heaviest
-
-
-def test_each_suite_is_balanced_on_its_own_weights(tmp_path: Path) -> None:
-    for name in ("a", "b", "c"):
-        (tmp_path / "tests" / name).mkdir(parents=True)
-        (tmp_path / "tests" / name / "test_x.py").write_text("")
-    heavy_a = {"tests/a": 9.0, "tests/b": 1.0, "tests/c": 1.0}
-    heavy_c = {"tests/a": 1.0, "tests/b": 1.0, "tests/c": 9.0}
-    for weights, alone in ((heavy_a, "tests/a"), (heavy_c, "tests/c")):
-        suite = shard_map.Suite(roots=("tests",), shards=2, weights=weights)
-        assert shard_map.shard_paths(suite, 1, tmp_path) == [alone]
+def test_a_change_of_the_tree_moves_no_measured_file(suite_name: str) -> None:
+    suite = shard_map.SUITES[suite_name]
+    files = shard_map.suite_files(ROOT, suite.roots)
+    gone = max(suite.weights, key=lambda path: suite.weights[path])
+    changed = [path for path in files if path != gone] + ["tests/unit/tools/test_added.py"]
+    kept = set(suite.weights) - {gone}
+    before = shard_map.assign(files, suite.shards, suite.weights)
+    after = shard_map.assign(changed, suite.shards, suite.weights)
+    for old, new in zip(before, after, strict=True):
+        assert kept.intersection(old) == kept.intersection(new)
 
 
 def test_a_shard_outside_the_suite_is_refused() -> None:
@@ -128,9 +129,26 @@ def _shard_step(job: dict) -> str:
     return run
 
 
+# How a shard's step writes its paths, refuses none and hands them to pytest.
+BASH = {
+    "written": '"$SHARD" > "$RUNNER_TEMP/shard-paths"',
+    "empty": 'test -s "$RUNNER_TEMP/shard-paths"',
+    "read": '"@$RUNNER_TEMP/shard-paths"',
+}
+POWERSHELL = {
+    "written": "$env:SHARD > $paths",
+    "empty": "if (-not (Get-Item $paths).Length) { throw",
+    "read": '"@$paths" -m "not posix"',
+}
+
+
 @pytest.mark.parametrize(
     ("workflow", "job", "suite_name"),
-    [("ci.yml", "test-shard", "linux"), ("macos.yml", "test-macos-shard", "macos")],
+    [
+        ("ci.yml", "test-shard", "linux"),
+        ("macos.yml", "test-macos-shard", "macos"),
+        ("platforms.yml", "windows-tests", "windows"),
+    ],
 )
 def test_each_workflow_runs_every_shard_of_its_suite(
     workflow: str, job: str, suite_name: str
@@ -140,27 +158,27 @@ def test_each_workflow_runs_every_shard_of_its_suite(
     assert shard_job["strategy"]["matrix"] == {"shard": list(range(1, shards + 1))}
     assert shard_job["name"].endswith(f"/{shards})")
     run = _shard_step(shard_job)
-    assert f'--suite {suite_name} --shard "$SHARD" > "$RUNNER_TEMP/shard-paths"' in run
-    assert 'test -s "$RUNNER_TEMP/shard-paths"' in run
-    # Every test the shard's paths hold runs: no selection narrows them.
-    assert 'pytest "${paths[@]}" -q --tb=short' in run
-    assert " -k " not in run and " -m " not in run
+    shell = POWERSHELL if suite_name == "windows" else BASH
+    assert f"--suite {suite_name} --shard {shell['written']}" in run
+    assert shell["empty"] in run
+    # Every test the shard's paths hold runs: no selection narrows them but the
+    # mark of the tests that cannot run on Windows.
+    assert f"uv run pytest {shell['read']} -q --tb=short" in run
+    assert " -k " not in run and run.count(" -m ") == shell["read"].count(" -m ")
 
 
 @pytest.mark.parametrize(
     ("workflow", "job", "suite_name"),
-    [("ci.yml", "test-shard", "linux"), ("macos.yml", "test-macos-shard", "macos")],
+    [
+        ("ci.yml", "test-shard", "linux"),
+        ("macos.yml", "test-macos-shard", "macos"),
+        ("platforms.yml", "windows-tests", "windows"),
+    ],
 )
 def test_a_slow_runner_finishes_the_longest_shard_in_time(
     workflow: str, job: str, suite_name: str
 ) -> None:
-    suite = shard_map.SUITES[suite_name]
-    keys = list(shard_map.units(ROOT, suite.roots))
-    longest = max(
-        sum(suite.weights.get(key, shard_map.UNMEASURED) for key in placed)
-        for placed in shard_map.assign(keys, suite.shards, suite.weights)
-    )
-    assert _jobs(workflow)[job]["timeout-minutes"] * 60 >= 1.5 * longest
+    assert _jobs(workflow)[job]["timeout-minutes"] * 60 >= 1.5 * max(_loads(suite_name))
 
 
 def test_the_linux_shards_run_after_the_quality_gate_on_the_named_python() -> None:
@@ -249,7 +267,42 @@ def test_the_weights_are_read_from_a_junit_report_of_the_tree(tmp_path: Path) ->
     assert "tests.unit.test_loose.lowercase_cases" in classnames
     assert "tests.unit.agents.test_deep.TestUpper.TestInner" in classnames
     weights = shard_map.weigh([report], tmp_path)
-    assert sorted(weights) == ["tests/api", "tests/unit/agents", "tests/unit/test_*.py"]
+    assert sorted(weights) == sorted(files)
+
+
+def test_the_weights_of_several_runs_are_their_mean(tmp_path: Path) -> None:
+    _tree(tmp_path, "tests/a/test_a.py", "tests/b/test_b.py")
+    case = '<testcase classname="tests.{0}.test_{0}" name="t" time="{1}"/>'
+    reports = {
+        "one-1": case.format("a", 2) + case.format("a", 1),
+        "one-2": case.format("b", 30),
+        "two-1": case.format("a", 5) + case.format("b", 20),
+    }
+    for name, cases in reports.items():
+        (tmp_path / name).write_text(f"<testsuite>{cases}</testsuite>")
+    weights = shard_map.weigh([tmp_path / name for name in reports], tmp_path)
+    assert weights == {"tests/a/test_a.py": 4.0, "tests/b/test_b.py": 25.0}
+
+
+def test_the_weights_are_read_as_they_were_written(tmp_path: Path) -> None:
+    written = {"tests/b/test_b.py": 2.04, "tests/a/test_a.py": 0.0, "tests/a/test_c.py": 7.0}
+    shard_map.write_weights(tmp_path / "w.json", written)
+    assert shard_map.read_weights(tmp_path / "w.json") == {
+        "tests/a/test_a.py": shard_map.LEAST,
+        "tests/a/test_c.py": 7.0,
+        "tests/b/test_b.py": 2.0,
+    }
+
+
+def test_paths_longer_than_a_command_line_are_collected(tmp_path: Path) -> None:
+    # Windows starts no process with a command line over 32,767 characters.
+    names = [f"tests/test_{'long_' * 12}{n}.py" for n in range(450)]
+    _tree(tmp_path, *names)
+    for name in names[::200]:
+        (tmp_path / name).write_text("def test_a():\n    pass\n")
+    (tmp_path / "pytest.ini").write_text("[pytest]\n")
+    assert len(" ".join(names)) > 32_767
+    assert shard_map.collect(names, tmp_path) == [f"{name}::test_a" for name in names[::200]]
 
 
 @pytest.mark.parametrize(
@@ -269,12 +322,14 @@ def test_the_map_check_fails_a_test_missing_or_run_twice(
 ) -> None:
     collected = {
         ("tests",): ["tests/a/test_a.py::t", "tests/b/test_b.py::t"],
-        ("tests/a",): ["tests/a/test_a.py::t"],
-        ("tests/b",): shard_two,
+        ("tests/a/test_a.py",): ["tests/a/test_a.py::t"],
+        ("tests/b/test_b.py",): shard_two,
     }
     monkeypatch.setattr(shard_map, "collect", lambda paths, root: collected[tuple(paths)])
     monkeypatch.setattr(
-        shard_map, "shard_paths", lambda suite, n, root: [("tests/a", "tests/b")[n - 1]]
+        shard_map,
+        "shard_paths",
+        lambda suite, n, root: [("tests/a/test_a.py", "tests/b/test_b.py")[n - 1]],
     )
     assert shard_map.check(shard_map.Suite(roots=("tests",), shards=2, weights={})) == code
     assert said in capsys.readouterr().out

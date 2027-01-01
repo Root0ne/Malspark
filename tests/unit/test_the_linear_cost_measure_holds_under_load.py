@@ -499,6 +499,16 @@ def _noisy(seed: int) -> Callable[[int], float]:
     return _by_round(drift, [rng.uniform(1.0, 1.1) for _ in range(64)])
 
 
+@pytest.fixture
+def nothing_collected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Time here is what the test says, so a collection before a call changes nothing it reads.
+
+    Thousands of them on the heap of a whole suite took twenty minutes.
+    """
+    monkeypatch.setattr(linear_cost.gc, "collect", lambda *_: 0)
+
+
+@pytest.mark.usefixtures("nothing_collected")
 class TestOnANoisyRunner:
     """The jitter a shared CI runner showed, laid on the runs by a clock the calls advance."""
 
@@ -611,6 +621,7 @@ def _one_round_s_smalls_slowed(seed: int) -> Callable[[int], float]:
     )
 
 
+@pytest.mark.usefixtures("nothing_collected")
 class TestTheDriftARoundIsForgivenIsBounded:
     """A later round read on its own holds the best times under ``ROUND_DRIFT`` times the limit.
 

@@ -417,7 +417,8 @@ class TestWhatIsServed:
         ref = _kept("job", _Talkative(), "answer", "text")
 
         row = _evidence_row({"id": "ev_0001", "tool": "t", "spilled": [ref]}, job_id=uuid.uuid4())
-        row.id = uuid.uuid4()
+        # A random id, which is served, can hold the port's digits.
+        row.id = uuid.UUID(int=1)
         served = EvidenceEntryResponse.model_validate(row).model_dump_json()
         assert ref["error"] == "upload_failed (OSError)"
         for leaked in ("minio.internal", "9000", "malspark-samples", "operator-key", "host"):
