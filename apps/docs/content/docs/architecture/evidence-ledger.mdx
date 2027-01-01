@@ -443,6 +443,12 @@ chunk's or round's recorded result (with the cut its first showing stated);
 never in the ledger, which keeps what the tool said, and never in a system
 prompt.
 
+Where a tool's answer holds a `false` beside counts or lists of matches, and every such field
+of the answer is empty, one line names those fields and says that an empty one does not show
+that the file is without what was looked for (`agents.import_names`). Nothing is said where
+the answer holds a match anywhere, gives a total that is not zero, or says that the tool
+failed or did not run.
+
 **What stands at a listing's addresses.** A decompiler or a disassembler writes
 a text, a table or a callee by its address where its own analysis found none
 there. Under an answer that lists code, an analyst reads what the pack's
@@ -521,6 +527,14 @@ names the sample. A value that is a setting of the tool or a measure is not said
 an address or a search, nor is a search by a tool that nothing shows to read the
 program.
 An address below the image base is said as one read as an offset from it.
+
+A decompiler that does not know that a call never returns prints what stands behind it
+as the next step. Where the index states that a function or an import the listed function
+calls never returns, and the listing writes that call, the note names it, and says that what
+stands directly behind it in the same block is not reached from it. A name in a quoted text, in
+a comment or handed to another call is no call. Where the listed function may hold an exception
+handler, only the imports that end the process or the thread are named: a handler may go on
+right behind a call that raises.
 
 The coverage record reads the same answers with the same reading
 (`read_answer(...).capped`, `platform_cut`): a call is `capped` exactly where

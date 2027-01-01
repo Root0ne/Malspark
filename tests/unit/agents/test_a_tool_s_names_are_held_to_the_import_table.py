@@ -16,6 +16,7 @@ from langchain_core.tools import StructuredTool
 from malspark.agents.evidence_recorder import EvidenceRecorder, record_tools
 from malspark.agents.import_names import (
     HEURISTIC_NOTE,
+    NO_MATCH_NOTE,
     ImportTable,
     ImportTableReader,
     answer_note,
@@ -267,3 +268,60 @@ def test_the_note_costs_no_more_than_the_answer_is_long() -> None:
         2_000,
         lambda text: answer_note(text, _TABLE),
     )
+
+
+class TestAFalseThatRestsOnNoMatch:
+    """The empty fields of matches beside a tool's "no" are named, and said to be no proof."""
+
+    def test_the_fields_that_state_no_match_are_named(self) -> None:
+        scan = {"wrapped": False, "string_hits_count": 0, "string_hits": [], "matchedRules": []}
+        answer = json.dumps({"ok": True, "report": scan})
+        assert answer_note(answer, None) == NO_MATCH_NOTE.format(
+            fields="string_hits_count 0, string_hits empty, matchedRules empty"
+        )
+
+    @pytest.mark.parametrize(
+        "answer",
+        [
+            # A match, no field of matches, no false, no JSON.
+            {"wrapped": False, "hits": ["one"], "matched_rules": []},
+            {"wrapped": False, "sections": []},
+            {"wrapped": True, "hits": []},
+            {"note": "false", "hits": 0},
+            # A flag of the answer itself.
+            {"truncated": False, "total_matched": 0},
+            {"wrapped": False, "whitespace": 0, "hits": None},
+            'wrapped: false, "hits": 0',
+            # A match in another object, by a list, a number or a flag.
+            [{"wrapped": False, "pattern_hits": 10}, {"wrapped": False, "pattern_hits": 0}],
+            {"wrapped": False, "hits": [], "rules": {"matched": True}},
+            # More than the page lists.
+            {"has_next": False, "hits": [], "total": 57, "offset": 100},
+            {"has_next": False, "hits": [], "offset": 100},
+            # A tool that failed or did not look.
+            {"ok": False, "error": "database missing", "matches": []},
+            {"wrapped": False, "matches": [], "reason": "rules not loaded"},
+            {"scanned": False, "matches": []},
+            {"wrapped": False, "matches": [], "status": "not run"},
+            {"wrapped": False, "matches": [], "detected": ["one"]},
+            {"executed": False, "detections": 0},
+            {"wrapped": False, "matches": [], "timed_out": True},
+        ],
+    )
+    def test_nothing_is_said_where_the_answer_does_not_state_it(self, answer: Any) -> None:
+        text = answer if isinstance(answer, str) else json.dumps(answer)
+        assert answer_note(text, None) == ""
+
+    def test_it_says_nothing_of_a_false_that_rests_on_something_else(self) -> None:
+        answer = json.dumps({"is_signed": False, "has_overlay": False, "yara_matches": []})
+        assert answer_note(answer, None) == (
+            "Empty in this answer: yara_matches empty. An empty field of matches does not show "
+            "that the file is without what was looked for."
+        )
+
+    def test_nothing_is_said_of_a_call_that_failed(self) -> None:
+        entry = LedgerEntry(id="ev_0003", tool="scan", agent="static", ok=False)
+        assert answer_note('{"wrapped": false, "hits": []}', None, entry) == ""
+
+    def test_a_field_s_name_that_is_no_name_is_not_repeated(self) -> None:
+        assert answer_note(json.dumps({"wrapped": False, "hits] of [x": 0}), None) == ""

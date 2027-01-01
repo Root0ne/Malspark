@@ -36,7 +36,13 @@ def _lines(rows: list[dict[str, Any]], detonation: str) -> tuple[str, str]:
     report = {"dropped_files": rows}
     index = _sandbox_sections(section_index(report, None, detonation))
     (part,) = [p for p in index.split("; ") if p.startswith("`dropped`")]
-    return _sandbox_dropped(sandbox_dropped_files(report)), part
+    return _counted(report), part
+
+
+def _counted(report: dict[str, Any], normalised_by: Any = None) -> str:
+    """The count the dropped-files line starts with, without whose the rows are."""
+    line = _sandbox_dropped(sandbox_dropped_files(report, normalised_by=normalised_by))
+    return line.split("; ")[0]
 
 
 @pytest.mark.parametrize(
@@ -73,6 +79,14 @@ def test_a_list_without_a_launcher_s_row_is_counted_as_it_was(detonation: str) -
     assert row == {"items": 1, "prefix": "drop"}
 
 
+def test_all_is_said_only_where_the_line_counts_no_other_rows() -> None:
+    def line(rows: list[dict[str, Any]]) -> str:
+        return _sandbox_dropped(sandbox_dropped_files({"dropped_files": rows}))
+
+    assert line([FILE, FILE]) == "2 files; all with no process read"
+    assert line([FILE, *LAUNCHER]).endswith(f"{LEFT}; 1 with no process read")
+
+
 def test_every_id_still_opens_its_row() -> None:
     rows = [FILE, *LAUNCHER]
     opened = sandbox_items({"dropped_files": rows}, "dropped", ids=["drop:1", "drop:2", "drop:3"])
@@ -97,7 +111,7 @@ def _directed(rows: list[dict[str, Any]], normalised_by: Any = None) -> tuple[in
 def test_the_directed_text_step_counts_what_the_line_counts(
     rows: list[dict[str, Any]], files: int
 ) -> None:
-    line = _sandbox_dropped(sandbox_dropped_files({"dropped": rows}))
+    line = _counted({"dropped": rows})
 
     assert _directed(rows) == (files, [f"the bytes of the dropped-files list ({line})"])
 
@@ -109,7 +123,7 @@ def test_the_directed_text_step_names_files_alone_as_it_did() -> None:
 def test_the_directed_text_step_reads_a_region_as_the_run_s_reader_declares_it() -> None:
     rows = [FILE, {"kind": "region", "path": "C:\\a.dat"}]
     run = ("triage", "triage", "tasks")
-    line = _sandbox_dropped(sandbox_dropped_files({"dropped": rows}, normalised_by=run))
+    line = _counted({"dropped": rows}, run)
 
     assert line == "1 files and 1 memory regions"
     assert _directed(rows, run) == (1, [f"the bytes of the dropped-files list ({line})"])

@@ -1173,6 +1173,10 @@ def _held_text(value: Any, needle: str) -> bool:
     return False
 
 
+# A field an indicator states that may hold a process, by its own name.
+_PROCESS_FIELD = re.compile(r"proc|pid|image", re.IGNORECASE)
+
+
 class SignatureIndicators:
     """Each signature's indicators as its ledger entry states them, the report read once.
 
@@ -1462,6 +1466,14 @@ class SignatureIndicators:
             for key in (PROCESS, TARGET)
             if isinstance(one.get(key), dict)
         }
+
+    def may_name_a_process(self, name: str) -> bool:
+        """Whether an indicator of ``name`` names a process, by an id or in a field that by its
+        name may hold one, or states more fields than are kept."""
+        return bool(self.process_ids(name)) or any(
+            one.get(VALUES_LEFT_OUT) or any(map(_PROCESS_FIELD.search, one.get(VALUES) or ()))
+            for one in self.resolved(name)[0]
+        )
 
     def in_tree(self, name: str) -> bool | None:
         """Whether a process ``name``'s indicators name is in the sample's process tree.
@@ -2013,11 +2025,11 @@ def sandbox_signatures(
     without indicators gives, so no row is left out for them. A row states
     itself only whether a process its indicators name is in the sample's
     process tree, and whether that one acted or was acted on
-    (:meth:`SignatureIndicators.in_tree`, ``in_tree_as``); one that tags
-    techniques and names no process says that whose act they are is not stated
-    (``act_of``), and one the launch arguments of a further detonation asked
-    for says that there (``launched``: what a read of that detonation states of
-    its launch; ``launch_ordered.asked_by_the_launch``). A call naming a
+    (:meth:`SignatureIndicators.in_tree`, ``in_tree_as``); one of
+    which no process is read says that whose act it is stays open (``act_of``), and one the
+    launch arguments of a further detonation asked for says that there (``launched``:
+    what a read of that detonation states of its launch;
+    ``launch_ordered.asked_by_the_launch``). A call naming a
     ``signature``, a ``process`` id or a text it ``contains`` answers the
     matching indicators instead, one page from ``offset``
     (:func:`_indicator_page`).
@@ -2043,6 +2055,7 @@ def sandbox_signatures(
     page, meta = _page(signatures, offset, limit)
     indicators = SignatureIndicators(report, normalised_by) if page else None
     named: dict[str, None] = {}
+    names_a_process: dict[str, bool] = {}
     asked: frozenset[str] = frozenset()
     if launched and indicators is not None and indicators.fields is not None:
         asked = _asked_for(launched, report, normalised_by, indicators)
@@ -2093,8 +2106,12 @@ def sandbox_signatures(
                     row[IN_TREE_AS_KEY] = as_what
             # Only where the reader declares where indicators stand: without it, a
             # process one names is not read.
-            if tags and not pids and indicators is not None and indicators.fields is not None:
-                if not indicators.process_ids(_signature_name(sig)):
+            if not pids and indicators is not None and indicators.fields is not None:
+                # Read once for a name, which many rows may share.
+                name = _signature_name(sig)
+                if name not in names_a_process:
+                    names_a_process[name] = indicators.may_name_a_process(name)
+                if not names_a_process[name]:
                     row[WHOSE_ACT_KEY] = WHOSE_ACT_NOT_STATED
             # Read from every indicator the report states: which of them the
             # room holds says nothing of what the arguments asked for.

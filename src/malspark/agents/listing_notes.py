@@ -138,6 +138,8 @@ _CALLED_TEXT_CHARS = 80
 _CALLED_IMPORTS = 3
 # How much of a text that stands in a call above is repeated beside its address.
 _HANDED_TEXT_CHARS = 32
+# How many of the calls of one listing that never return are named; the rest are counted.
+_ENDS = 12
 # The characters of a note kept for the sentence that names what it leaves out.
 _LEFT_OUT_ROOM = 320
 # How much of a text a listing shows where it shows the text.
@@ -217,6 +219,34 @@ OFFSETS = (
 )
 NOT_SHOWN = " Not shown here, and so not absent: {named}; {served}."
 SAID_BEFORE = " Said beside an earlier answer above: {named}."
+# The calls of a listing that never return, and the same again.
+ENDS = (
+    "Calls in this listing that never return, as [{entry}] states: {named}. What stands directly "
+    "behind one of them in the same block is not reached from it, though the listing runs on."
+)
+ENDS_AGAIN = "Calls here that never return ([{entry}]): {named}."
+# What a listing quotes or comments on, and a disassembler's comment behind an instruction.
+_QUOTED_OR_COMMENT = re.compile(
+    r"""/\*.*?(?:\*/|\Z)|//[^\n]*|"(?:[^"\\\n]|\\.)*+"?|'(?:[^'\\\n]|\\.)*+'?""", re.DOTALL
+)
+_LINE_COMMENT = re.compile(
+    r"^([^\w;\n]*+(?:(?:0x)?[0-9a-f]{6,16}\b[^;\n]*+)?);[^\n]*", re.IGNORECASE | re.MULTILINE
+)
+# The form of a call: a name before a bracket, or what a call instruction names.
+_CALL_WRITTEN = re.compile(r"(?<![\w@?$.~:])([\w@?$.~]++(?:::[\w@?$.~]++)*+)[ \t]*+\(")
+_CALL_OPERAND = re.compile(r"\bcallq?[ \t]++([^;#\n]{1,200})", re.IGNORECASE)
+_OPERAND_NAME = re.compile(r"[\w@?$.~:!]+")
+# A type before the name makes it a declaration, unless its last word is one of these.
+_TYPE_BEFORE = re.compile(r"[ \t]*[A-Za-z_](?:\w|::|[ \t*&])*[ \t*&]")
+_LAST_WORD = re.compile(r"(\w+)[ \t]*$")
+_NO_TYPES = frozenset({"return", "else", "do", "co_return", "co_await", "await"})
+# How much of a line is read for such a type.
+_LINE_BEFORE = 200
+# What a decompiler writes around the name of an import or a function.
+_NAME_PREFIX = re.compile(
+    r"^(?:.*\.(?:dll|drv|exe)(?:::|[_!.]))?(?:_*(?:sym|sub|imp|go|j|thunk)[._]+)*|@[0-9]+$",
+    re.IGNORECASE,
+)
 
 
 def _plain(text: str) -> str:
@@ -619,6 +649,69 @@ def _unread_facts(
         and not (held.text_at(address) or held.table_at(address) or held.text_over(address))
         and not (held.function_at(address) or held.name_at(address))
     ]
+
+
+def _names_called(listing: str) -> list[str]:
+    """What a listing calls, as it writes it: outside quotes and comments, and no declaration.
+
+    A name that starts its line is the head of a definition, its type on the line above.
+    """
+    code = _LINE_COMMENT.sub(r"\1", _QUOTED_OR_COMMENT.sub(" ", listing))
+    found = []
+    for match in _CALL_WRITTEN.finditer(code):
+        start = match.start()
+        since = max(code.rfind("\n", max(0, start - _LINE_BEFORE), start) + 1, start - _LINE_BEFORE)
+        before = code[max(0, since) : start]
+        last = _LAST_WORD.search(before)
+        if start and code[start - 1] == "\n":
+            continue
+        if not _TYPE_BEFORE.fullmatch(before) or (last and last.group(1) in _NO_TYPES):
+            found.append(match.group(1))
+    for match in _CALL_OPERAND.finditer(code):
+        found += _OPERAND_NAME.findall(match.group(1))
+    return list(dict.fromkeys(found))
+
+
+def _ends_named(
+    listing: str,
+    addresses: Iterable[int],
+    asked: Iterable[int],
+    held: ProgramMap,
+    read: Callable[[str], Iterable[int]],
+) -> str:
+    """The functions and imports a listing writes a call of and that never return to it.
+
+    Each is one the function asked for (with none, a function named in the listing) calls, as
+    the index states it, and the listing calls by its address, which ``read`` reads, or by its
+    name. None is a function where the caller, any caller while the call asked for none, may
+    hold an exception handler, which may go on right behind a call that raises. The program's
+    own functions come first.
+    """
+    if not (held.never_return or held.imports_never_return):
+        return ""
+    asked = set(asked)
+    named = asked or set(addresses)
+    callees = {c for a in named for c in held.calls.get(a, ()) if c != a and c in held.never_return}
+    handling = held.callers_that_handle
+    handling = handling & {*asked, *addresses} if asked else handling
+    callees.difference_update(*(held.calls.get(a, ()) for a in handling))
+    imports = {
+        n for a in named for n in held.imports_of.get(a, ()) if n in held.imports_never_return
+    }
+    if not (callees or imports):
+        return ""
+    calls = _names_called(listing)
+    shown_at = set(addresses).intersection(read("\n".join(f"call {call}" for call in calls)))
+    shown = {_as_a_word(said) for call in calls for said in (call, _NAME_PREFIX.sub("", call))}
+    found = [
+        f"{hex(a)} {_function_words(held.name_at(a), _is_own(held, a))}".rstrip()
+        for a in sorted(callees, key=lambda a: (not _is_own(held, a), a))
+        if a in shown_at or _as_a_word(held.name_at(a) or "?") in shown
+    ]
+    found += [name for name in sorted(imports) if _as_a_word(name) in shown]
+    if more := len(found[_ENDS:]):
+        found[_ENDS:] = [f"{more} more"]
+    return ", ".join(found)
 
 
 def _number_facts(listing: str) -> list[_Fact]:
@@ -1985,6 +2078,7 @@ class ListingNotes:
         sure = _surely_the_sample(entry, self._calls, self._sample(), held, offered, self._read)
         offsets = False
         found: list[_Fact] = []
+        ends = ""
         if getattr(entry, "ok", True) and is_a_listing(entry, plain):
             addresses, offsets = _addresses(entry, plain, held, offered)
             found = _list_facts(plain, addresses, asked, held)
@@ -1992,6 +2086,9 @@ class ListingNotes:
             found += _number_facts(plain)
             found += _facts(plain, addresses, held, asked)
             found += _unread_facts(plain, addresses, held, offsets)
+            ends = _ends_named(
+                plain, addresses, asked, held, lambda t: _addresses(entry, t, held, offered)[0]
+            )
         if apart and not offsets:
             found = [f for f in found if f.part != "function" or f.address not in apart]
         named = {f.address for f in found if f.part == "function"}
@@ -2003,7 +2100,7 @@ class ListingNotes:
             sought, unread, outcome, imported = self._not_found(
                 entry, text, plain, held, offered, sure
             )
-        if not (found or questions or sought or imported) or not sure(entry):
+        if not (found or ends or questions or sought or imported) or not sure(entry):
             return ""
         with self._lock:
             cleared = self._cleared()
@@ -2063,6 +2160,11 @@ class ListingNotes:
                 if note:
                     notes.append(note)
                     again = True
+            if ends:
+                # Beside the limit, so it takes the place of nothing else.
+                form = ENDS_AGAIN if ("ends", "") in self._told else ENDS
+                notes.append(form.format(entry=held.entry, named=ends))
+                self._told.add(("ends", ""))
             if questions or sought:
                 self._above += " ".join(notes) + "\n"
             self._introduced = held.entry if again else ""

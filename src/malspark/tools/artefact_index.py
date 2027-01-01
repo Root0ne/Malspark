@@ -100,6 +100,10 @@ What it states, and nothing else:
   outside the table, where a store of any width makes it name nothing. On x86
   a 32-bit counter is a pointer's width, so a counter stored beside an x86
   table makes it name nothing.
+* **The functions and imports that never return** (``functions_that_never_return``,
+  ``imports_that_never_return``), where the code leaves no doubt of it, and the
+  callers of such a function that may hold an exception handler
+  (``their_callers_with_a_handler``; ``tools.no_return``).
 * **Callers and callees**, and the **indirect artefacts**: how many of its
   direct callees hold artefacts of their own, and how many those are, each
   callee's own distinct count added. One call deep and added per callee, so
@@ -165,6 +169,13 @@ from malspark.tools.data_texts import (
     DataText,
     DataTexts,
     TextArray,
+)
+from malspark.tools.no_return import (
+    Routine,
+    import_never_returns,
+    is_a_return,
+    never_return,
+    only_reads,
 )
 from malspark.tools.padded_starts import NOT_ALL_READ, PaddedStarts
 from malspark.tools.pe_image import Code, Image, Section, read_as_bytes
@@ -252,6 +263,8 @@ class _Function:
     takes_frame: bool = False
     # How many bytes of arguments it takes off the stack where it returns.
     pops: int = 0
+    # Whether a return was read in it.
+    returns: bool = False
     lists: FunctionLists | None = None
     # The bytes of the instructions read in it, padding interrupts left out.
     size: int = 0
@@ -295,6 +308,12 @@ class _Graph:
     lists_unread: list[int] = field(default_factory=list)
     # The places after padding were not all looked at.
     padding_cut: bool = False
+    # The imports whose slot an instruction may store to: what a call through one reaches is open.
+    stored_to: set[str] = field(default_factory=set)
+    # The functions that never return (``tools.no_return``).
+    never_return: set[int] = field(default_factory=set)
+    # Those of its callers a handler may bring back right behind the call.
+    handling: set[int] = field(default_factory=set)
 
 
 # -- reading the code -------------------------------------------------------
@@ -624,7 +643,48 @@ class _Reader:
                 self._read_queued(len(self.queue) - 1)
         self._read_left_out(first)
         self._read_lists()
+        self._read_ends()
         return self.graph
+
+    def _read_ends(self) -> None:
+        """Read which functions never return (``tools.no_return``)."""
+        names = (
+            {}
+            if self.table is None
+            else dict(zip(self.table.starts, self.table.names, strict=True))
+        )
+        handled = self.image.handled_ranges
+        routines = {
+            start: Routine(
+                start,
+                function.callees,
+                function.imports,
+                tuple(self.ranges_of.get(start, ())),
+                function.returns,
+                function.undecoded or function.shared,
+                any(begin in handled for begin, _end in self.ranges_of.get(start, ())),
+                function.unnamed_calls > 0 or bool(function.slot_calls),
+                function.data_refs,
+                names.get(start, ""),
+            )
+            for start, function in self.graph.functions.items()
+        }
+
+        def jumps_to(code: Code, at: int, rva: int, ins: Instruction) -> str:
+            if _through_slot(code, at, self.image.is64, jump=True) != ("memory", 0):
+                return ""
+            slot = self._slot_of(code, at, rva, ins)
+            return self.imports[slot] if slot in self.imports else ""
+
+        self.graph.never_return, self.graph.handling = never_return(
+            self.image,
+            routines,
+            self._section,
+            self._callee,
+            jumps_to,
+            own_table=self.table is not None,
+            stored_to=self.graph.stored_to,
+        )
 
     def _read_lists(self) -> None:
         """Read the lists of texts each function hands to a call, once every branch is known."""
@@ -818,6 +878,7 @@ class _Reader:
             return
         if code[at] != 0xCC:
             function.size += ins.length
+        function.returns |= ins.kind == "stop" and is_a_return(code, at, self.image.is64)
         if code[at] == 0xC2:
             function.pops = int.from_bytes(code[at + 1 : at + 3], "little")
         if function.spans and function.spans[-1][1] == rva:
@@ -856,6 +917,7 @@ class _Reader:
             function.taken.add(taken)
         if ins.kind != "call":
             data_target = _data_address(self.image, code, at, ins, rva + ins.length)
+            self._may_store(code, at, rva, ins, data_target)
             if data_target is not None:
                 function.data_refs.add(data_target)
                 if data_target == 0 and _takes_address(code, at, self.image.is64):
@@ -896,6 +958,20 @@ class _Reader:
             }
         if arguments:
             function.passes.append((rva, callee, arguments))
+
+    def _may_store(
+        self, code: Code, at: int, rva: int, ins: Instruction, target: int | None
+    ) -> None:
+        """Keep the import whose slot an instruction stores to or takes the address of."""
+        found = _operand_bytes(code, at, self.image.is64)
+        if found is not None and found[0] == 0xC7:
+            target = self._slot_of(code, at, rva, ins)
+        elif found is not None and found[0] == 0xA3:
+            width = 8 if self.image.is64 else 4
+            address = int.from_bytes(code[found[2] : found[2] + width], "little")
+            target = address - self.image.image_base
+        if target in self.imports and not only_reads(code, at, self.image.is64):
+            self.graph.stored_to.add(self.imports[target])
 
     def _slot_of(self, code: Code, at: int, rva: int, ins: Instruction) -> int | None:
         """The slot an instruction's memory operand names, by offset, or ``None``."""
@@ -1989,6 +2065,15 @@ def index_image(
     data["ambiguous_slots"] = {
         hex(base + slot): names for slot, names in sorted(ambiguous.items()) if slot in called
     }
+    if graph.never_return:
+        data[NEVER_RETURN] = [hex(base + start) for start in sorted(graph.never_return)]
+    if graph.handling:
+        data[CALLERS_THAT_HANDLE] = [hex(base + start) for start in sorted(graph.handling)]
+    called_imports = {name for f in graph.functions.values() for name in f.imports}
+    ends = {n for n in called_imports if import_never_returns(n)} - graph.stored_to
+    going_on = {_short_import(n) for n in called_imports - ends}
+    if ending := {_short_import(n) for n in ends} - going_on:
+        data[IMPORTS_NEVER_RETURN] = sorted(ending)
     # The callees of every function that is no row, so the call graph is whole.
     data["other_callees"] = {
         hex(base + start): [hex(base + c) for c in sorted(function.callees)]
@@ -2709,6 +2794,11 @@ CALLS_UNNAMED = "calls_unnamed"
 # have an owner the file does not state.
 NAMED_BY = "named_by"
 OWN_FUNCTIONS = "own_functions"
+# The functions from which no call comes back (``tools.no_return``).
+NEVER_RETURN = "functions_that_never_return"
+IMPORTS_NEVER_RETURN = "imports_that_never_return"
+# The callers of such a function whose exception handler may go on right behind the call.
+CALLERS_THAT_HANDLE = "their_callers_with_a_handler"
 OWNERLESS = "functions_without_owner"
 # The packages of those functions: whose a function is follows from its package.
 OWNERLESS_PACKAGES = "packages_without_owner"

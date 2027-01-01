@@ -401,6 +401,22 @@ Each row holds, with the entry id that states each cell:
   function keeps "called by 0", and the row line says the start beside it. The
   answer lists both relations whole under `thread_starts` and
   `addresses_taken`; a row that has neither reads without them.
+- the functions that never return to their caller (`functions_that_never_return`)
+  and the imports called that never do (`imports_that_never_return`). Two things
+  are known from the start: a closed list of system and run-time imports, each
+  bound to the libraries that export it, and the names of such functions in the
+  file's own function table. From them a function is one where every path from its
+  entry ends in a call or a jump to such a function, a fast fail or a loop without
+  an end, until no new one is found. Functions are named only in a file that states
+  where they end, by the unwind data of an x64 program or by a function table of its
+  own; in any other, every x86 program among them, the imports alone are. Where the
+  code leaves a doubt (an exception handler, a deferred call, a jump through a
+  register, code not decoded, a return no branch leads to, another stack, its own
+  return address read, changed or taken off, an import's slot the program stores to
+  or hands on, a call to a function that may not leave its return address alone)
+  nothing is said, so a function missing here may still never return. The code read
+  for it is at most a small multiple of the program's code. The callers of such a
+  function that may hold a handler are `their_callers_with_a_handler`.
 
 A place is inside a function when an instruction the decoder read there
 covers it, or else when the exception directory's range holds it. A place no
@@ -1149,7 +1165,10 @@ says how far its check went: a code signature is "not verified" unless the answe
 says it was, and a YARA hit carries its rule's description, cut with `…` past 160
 characters. A catalogue behaviour carries the share of benign files whose imports
 hold it, however this file came by the names, and a technique the share its rarest
-matched rule fires on. Where the sandbox's rows name their task, the processes and
+matched rule fires on; the line names the reference set once and says that the share
+says nothing about this file. Of a sandbox signature of whose row no process is read, the line says so,
+or, where the names are cut, how many those are,
+and the dropped files are counted by the processes their rows name. Where the sandbox's rows name their task, the processes and
 the TCP and UDP flows are counted for each task. The
 decoded strings are one line: the counts, what the kind `decoded` is, then each string quoted as
 `"string"@offset` (a decoded string's call site, a stack or tight string's

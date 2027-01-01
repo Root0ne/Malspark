@@ -339,6 +339,11 @@ class ProgramMap:
     ownerless_packages: frozenset[str] | None = None
     # The lists of texts calls are handed, by the rows' order and then the calls'.
     lists: tuple[HandedList, ...] = ()
+    # The functions and the imports no call comes back from (``tools.no_return``).
+    never_return: frozenset[int] = frozenset()
+    # The callers of such a function that may go on behind the call, in a handler.
+    callers_that_handle: frozenset[int] = frozenset()
+    imports_never_return: frozenset[str] = frozenset()
     # How many rows the entry had no room for (``tools.index_answer``).
     rows_left_out: int = 0
     absent: str = ""
@@ -951,6 +956,11 @@ def _ownerless_packages(data: Mapping[str, Any]) -> frozenset[str] | None:
 
 
 def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
+    from malspark.tools.artefact_index import (
+        CALLERS_THAT_HANDLE,
+        IMPORTS_NEVER_RETURN,
+        NEVER_RETURN,
+    )
     from malspark.tools.index_answer import left_out_of
 
     own: dict[int, int] = {}
@@ -1017,6 +1027,11 @@ def _read(entry_id: str, data: Mapping[str, Any]) -> ProgramMap:
         ownerless=_count(data.get("functions_without_owner")),
         ownerless_packages=_ownerless_packages(data),
         lists=tuple(lists),
+        never_return=frozenset(_addresses(data.get(NEVER_RETURN))),
+        callers_that_handle=frozenset(_addresses(data.get(CALLERS_THAT_HANDLE))),
+        imports_never_return=frozenset(
+            name for name in listed(data, IMPORTS_NEVER_RETURN) if isinstance(name, str)
+        ),
         rows_left_out=left_out_of(data).get("rows", 0),
     )
 

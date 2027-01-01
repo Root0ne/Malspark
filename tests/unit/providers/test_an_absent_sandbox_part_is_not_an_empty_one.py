@@ -234,7 +234,7 @@ def test_the_cape_reader_is_unaffected_by_its_declaration() -> None:
     """
     from malspark.providers.sandbox.readers import required_reader
     from malspark.schemas.sandbox_document import sandbox_document
-    from malspark.schemas.sandbox_report import reader_of
+    from malspark.schemas.sandbox_report import WHOSE_ACT_KEY, reader_of
     from tests.unit.providers._cape_fixture import first_cape_report
 
     report = required_reader("cape2").read(first_cape_report(), provider="cape2", task_id="1")
@@ -254,7 +254,12 @@ def test_the_cape_reader_is_unaffected_by_its_declaration() -> None:
             named = {
                 **{k: v for k, v in named.items() if not k.startswith("indicators")},
                 "signatures": [
-                    {k: v for k, v in row.items() if not k.startswith("indicators")}
+                    {
+                        k: v
+                        for k, v in row.items()
+                        # Said only where the reader declares where a process would stand.
+                        if not k.startswith("indicators") and k != WHOSE_ACT_KEY
+                    }
                     for row in named["signatures"]
                 ],
             }

@@ -175,8 +175,10 @@ class TestTheDroppedFilesAnswer:
     def test_the_pack_s_line_says_it_after_the_count(self) -> None:
         said = _sandbox_dropped(self._answer(ONE))
 
-        assert said.startswith("12 files; 12 of the 12 files listed carry an ending")
-        assert _sandbox_dropped(self._answer(PLAIN)) == "2 files"
+        assert said.startswith(
+            "12 files; all with no process read; 12 of the 12 files listed carry an ending"
+        )
+        assert _sandbox_dropped(self._answer(PLAIN)) == "2 files; all with no process read"
 
 
 def test_many_and_long_names_are_read_in_linear_time() -> None:

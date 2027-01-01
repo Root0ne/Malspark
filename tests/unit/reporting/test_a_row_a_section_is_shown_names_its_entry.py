@@ -81,7 +81,7 @@ def test_a_packer_check_names_the_reading_that_looked() -> None:
         _output(5, "layout", {"packer_signatures": []}, _FORMAT),
     ]
     assert _facts("packing_obfuscation", _report(outputs, packer_checked=True)) == [
-        "- packer_detected: False (source: ev_0005)"
+        "- packer_signatures_matched: 0 (source: ev_0005)"
     ]
 
 
@@ -97,14 +97,16 @@ def test_a_packer_is_credited_only_to_a_reading_that_found_one() -> None:
 def test_the_only_format_reading_is_the_entry_though_its_answer_was_not_captured() -> None:
     report = _report([_output(3, "layout", {}, _FORMAT)], packer_checked=True)
     report.technical_evidence = {}
-    assert _facts("packing_obfuscation", report) == ["- packer_detected: False (source: ev_0003)"]
+    assert _facts("packing_obfuscation", report) == [
+        "- packer_signatures_matched: 0 (source: ev_0003)"
+    ]
 
 
 def test_a_fact_with_no_entry_says_so() -> None:
     report = _report([], packer_checked=True, obfuscation_indicators=["xor loop"])
     assert _facts("packing_obfuscation", report) == [
         '- obfuscation_indicators: ["xor loop"] (source entry not named)',
-        "- packer_detected: False (source entry not named)",
+        "- packer_signatures_matched: 0 (source entry not named)",
     ]
 
 

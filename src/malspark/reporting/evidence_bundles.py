@@ -20,7 +20,7 @@ import ipaddress
 import re
 import weakref
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
@@ -274,6 +274,11 @@ def without_earlier_wordings(bundle: dict[str, Any]) -> dict[str, Any]:
     if len(kept) == len(claims):
         return bundle
     return {**bundle, "claims": kept, EARLIER_LEFT_OUT: len(claims) - len(kept)}
+
+
+def _more(held: Sequence[Any], shown: int) -> list[str]:
+    """``["4 more"]`` where ``held`` has that many past ``shown``, else nothing."""
+    return [f"{len(held) - shown} more"] if len(held) > shown else []
 
 
 def subject_claims(section: str, bundle: Mapping[str, Any]) -> list[str]:
@@ -619,6 +624,10 @@ _CODE_SECTIONS = tuple(s for s in SECTIONS if "decompile" in _SECTION_KINDS.get(
 _CLAIMED_ADDRESS_RE = re.compile(r"\b0x([0-9a-fA-F]{1,16})\b")
 
 
+# How much of the claim that names a function its line repeats.
+CLAIM_START = 80
+
+
 @dataclass
 class FunctionCode:
     """One function's code, shown once in the run, with every entry it was read in.
@@ -638,6 +647,8 @@ class FunctionCode:
     notes: list[str] = field(default_factory=list)
     reaches: list[str] = field(default_factory=list)
     shown_in: list[str] = field(default_factory=list)
+    # A claim in force whose shown start names the function, by its label and that start.
+    claimed: tuple[str, str] = ("", "")
 
 
 def function_table(
@@ -667,6 +678,7 @@ def function_table(
         function_address,
         function_key,
     )
+    from malspark.utils.marked_cut import cut_at_word
 
     tech_ev = technical_evidence if technical_evidence is not None else report.technical_evidence
     index = _index_of(report)
@@ -712,6 +724,17 @@ def function_table(
             by_address.setdefault(address, []).append(row)
         for entry_id in dict.fromkeys(cite.split(" ", 1)[0] for cite in row.cites):
             by_entry.setdefault(entry_id, []).append(row)
+    for claim in claims:
+        # The first claim whose start names the function, none an objection names or a later
+        # wording stands beside.
+        if ROUTED_REF in claim:
+            continue
+        said = cut_at_word(str(claim["claim"]), CLAIM_START)
+        for address in _named_functions(said):
+            for at in (address, *(address + base for base in bases)):
+                for row in by_address.get(at, ()):
+                    if not row.claimed[0]:
+                        row.claimed = (str(claim.get("label") or ""), said)
     section_claims = {section: _section_claims(claims, section) for section in _CODE_SECTIONS}
     for section, picked in section_claims.items():
         for claim in picked:
@@ -878,6 +901,7 @@ def _function_index(section: str, table: list[FunctionCode]) -> list[dict[str, A
             "cites": list(row.cites),
             "chars": len(row.code),
             "shown_in": list(row.shown_in),
+            **({"claimed": row.claimed} if row.claimed[0] else {}),
         }
         for row in table
         if section in row.reaches and section not in row.shown_in
@@ -2361,7 +2385,7 @@ RESOLVED_PROFILE_FACT = "names_resolved_at_runtime_not_imports_by_catalogue_grou
 UNLISTED_PROFILE_FACT = "names_the_import_table_does_not_list_by_catalogue_group"
 
 
-class _ImportTableCounts(dict[str, int]):
+class _ImportTableCounts(dict[str, Any]):
     """A section's categories in the import table's profile, or in that of the names it
     does not list.
 
@@ -2371,7 +2395,7 @@ class _ImportTableCounts(dict[str, int]):
     """
 
 
-class _ResolvedNameCounts(dict[str, int]):
+class _ResolvedNameCounts(dict[str, Any]):
     """A section's categories in the profile of the names resolved at runtime.
 
     :func:`is_empty` never reads it: these counts were not among a section's
@@ -2379,7 +2403,7 @@ class _ResolvedNameCounts(dict[str, int]):
     """
 
 
-_PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, int]]], ...] = (
+_PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, Any]]], ...] = (
     (
         IMPORT_TABLE_PROFILE_FACT,
         "api_capabilities",
@@ -2401,8 +2425,15 @@ _PROFILE_SCOPES: tuple[tuple[str, str, str, type[dict[str, int]]], ...] = (
 )
 
 
-def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
-    """``{scope's key: {category: count}}`` for each capability profile the run measured.
+# The capability profiles, whose line says that a group of names is no finding.
+PROFILE_FACTS = frozenset({IMPORT_TABLE_PROFILE_FACT, RESOLVED_PROFILE_FACT, UNLISTED_PROFILE_FACT})
+# How many names of a group a section is shown; the rest are counted.
+_GROUP_NAMES = 12
+
+
+def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, Any]]:
+    """``{scope's key: {category: names}}`` for each capability profile the run measured, the
+    count in place of the names in a report stored without them.
 
     A count of 0 is a finding only where something counted: a profile no
     catalogue answer filled is left out, as an absent key reads "not
@@ -2411,12 +2442,26 @@ def _profile_counts(static: Any, *categories: str) -> dict[str, dict[str, int]]:
     """
     if static is None:
         return {}
-    facts: dict[str, dict[str, int]] = {}
+    facts: dict[str, dict[str, Any]] = {}
     for fact, counts, evidence_ids, scoped in _PROFILE_SCOPES:
         caps = getattr(static, counts, None) or {}
         if caps or getattr(static, evidence_ids, None):
-            facts[fact] = scoped({category: int(caps.get(category, 0)) for category in categories})
+            names = (getattr(static, "api_capability_names", None) or {}).get(counts) or {}
+            facts[fact] = scoped(
+                {
+                    category: _group_names(names.get(category), int(caps.get(category, 0)))
+                    for category in categories
+                }
+            )
     return facts
+
+
+def _group_names(names: Any, count: int) -> Any:
+    """The names a count counts, or the count where the report does not hold each of them."""
+    if not count or not isinstance(names, list) or len(names) != count:
+        return count
+    once = list(dict.fromkeys(names))
+    return [*once[:_GROUP_NAMES], *_more(once, _GROUP_NAMES)]
 
 
 # The section facts a parser or another tool read, or the sandbox recorded, and the counts
@@ -2447,7 +2492,7 @@ READ_FACTS: frozenset[str] = frozenset(
         "high_entropy_sections",
         "packer_matches",
         "packer_hint",
-        "packer_detected",
+        "packer_signatures_matched",
         "static_import_count",
         "static_import_count_is_of_part",
         "strings_typed_as_indicators_count",
@@ -2469,7 +2514,7 @@ READ_FACTS: frozenset[str] = frozenset(
 _FORMAT_FACT_MEMBERS: dict[str, tuple[str, ...]] = {
     "packer_matches": ("packer_signatures",),
     "packer_hint": ("packer_signatures",),
-    "packer_detected": ("packer_signatures",),
+    "packer_signatures_matched": ("packer_signatures",),
     "high_entropy_sections": ("sections",),
     "static_import_count": ("imports", "delay_imports"),
 }
@@ -2688,9 +2733,9 @@ def _technical_facts(section: str, report: MalwareReport) -> dict[str, Any]:
         elif static.packer_hint:
             facts["packer_hint"] = static.packer_hint
         elif static.packer_checked:
-            # Stated where a check answered: "no packer was identified" is a
-            # finding. Where none did, nothing was measured, and nothing is said.
-            facts["packer_detected"] = False
+            # Stated where a check answered, as the matches it found: none is no proof that
+            # the file is not packed. Where none did, nothing was measured or said.
+            facts["packer_signatures_matched"] = 0
         return facts
 
     # The counts below are the capability profile: capa's namespaces on the
@@ -2814,6 +2859,11 @@ def _packer_line(match: dict[str, Any]) -> str:
     return f"{match.get('name')} ({float(confidence):.2f}, {match.get('method')})"
 
 
+# The dropped files by the detonation and entry that list them (:func:`_dropped_by_entry`).
+DROPPED_FILES_FACT = "dropped_files"
+_DETONATION_RE = re.compile(r"d[1-9][0-9]{0,3}")
+
+
 def _payload_facts(report: MalwareReport) -> dict[str, Any]:
     """The carved payloads and the dropped files, as the tools stated them."""
     carved = [
@@ -2821,17 +2871,71 @@ def _payload_facts(report: MalwareReport) -> dict[str, Any]:
         for res in (report.static.embedded_resources if report.static else [])
         if res.get("carved")
     ]
-    dropped = [
-        str(op.get("path") or op.get("name") or "")
-        for op in (report.dynamic.file_operations if report.dynamic else [])
-        if isinstance(op, dict) and op.get("operation") == "write"
-    ]
-    named = [d for d in dropped if d]
+    named = _dropped_by_entry(report)
     return {
         "carved_payloads": carved,
-        "dropped_files": named,
+        DROPPED_FILES_FACT: named,
         **({PRINTED_UNDER_FACT: _FILES_PRINTED_UNDER} if carved or named else {}),
     }
+
+
+def _dropped_by_entry(report: MalwareReport) -> dict[str, list[tuple[str, str]]]:
+    """The dropped files by the detonation and the entry that list them: ``(name, words)``.
+
+    Rows of one name and one content stand once, with their count; where no digest tells the
+    content, only rows that are alike in size, processes and type do. A name listed more than
+    once says the size of each, or whose each is, and a file that is the submitted one says so.
+    """
+    from malspark.schemas.evidence import ENTRY_ID_RE
+
+    submitted = str(report.identity.hashes.sha256 or "").lower()
+    groups: dict[str, dict[tuple[str, str, str, str, str], int]] = {}
+    for op in report.dynamic.file_operations if report.dynamic else []:
+        if not isinstance(op, dict) or op.get("operation") != "write":
+            continue
+        name = str(op.get("path") or op.get("name") or "")
+        if not name:
+            continue
+        marks = [mark for mark in op.get("observed_in") or () if isinstance(mark, dict)]
+        runs = [str(mark.get("detonation") or "") for mark in marks]
+        ids = [str(i) for i in op.get("evidence_ids") or ()]
+        where = [run for run in runs if _DETONATION_RE.fullmatch(run)]
+        where += [i for i in ids if ENTRY_ID_RE.fullmatch(i)]
+        size = "" if op.get("size") is None else str(op["size"])
+        digest = str(op.get("sha256") or "").lower()
+        pids = ", ".join(p for p in map(str, op.get("pids") or ()) if p.isdecimal())
+        kind = "/".join(str(op.get(key) or "") for key in ("type", "kind"))
+        who = ("", "") if digest else (pids, kind)
+        row = (name, digest, size if size.isdecimal() else "", *who)
+        rows = groups.setdefault(", ".join(where) or "listed", {})
+        rows[row] = rows.get(row, 0) + 1
+    out: dict[str, list[tuple[str, str]]] = {}
+    for group, rows in groups.items():
+        held = Counter(row[0] for row in rows)
+        listed = [
+            (
+                name,
+                ", ".join(
+                    said
+                    for said in (
+                        f"{times} times" if times > 1 else "",
+                        f"{int(size):,} bytes" if size and held[name] > 1 else "",
+                        f"of process {pids}" if pids and held[name] > 1 else "",
+                        "a whole copy of the submitted file"
+                        if digest and digest == submitted
+                        else "",
+                    )
+                    if said
+                ),
+            )
+            for (name, digest, size, pids, _kind), times in rows.items()
+        ]
+        # What nothing said tells apart stands once: several contents of one name and size.
+        out[group] = [
+            (name, ": ".join(filter(None, (f"{n} of this name" if n > 1 else "", said))))
+            for (name, said), n in Counter(listed).items()
+        ]
+    return out
 
 
 def is_empty(bundle: dict[str, Any]) -> bool:
@@ -3033,9 +3137,9 @@ def _fact_opens(key: str, value: Any, report: MalwareReport, benign: bool) -> bo
     """Whether one fact is a finding in the file or an act of the sample's own processes."""
     if not value or key in _TECHNIQUE_FACTS or key in _POINTER_FACTS:
         return False
-    if isinstance(value, dict | int | float):  # a count, or counts by group
-        return False
-    if key == "dropped_files":
+    if key != DROPPED_FILES_FACT and isinstance(value, dict | int | float):
+        return False  # a count, or counts by group
+    if key == DROPPED_FILES_FACT:
         return any(
             isinstance(op, dict)
             and op.get("operation") == "write"

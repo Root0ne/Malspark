@@ -355,6 +355,11 @@ class StaticAnalysis(BaseModel):
     # printed as an import; empty on a report stored before the field existed.
     api_capabilities_resolved: dict[str, int] = Field(default_factory=dict)
     api_capabilities_resolved_evidence_ids: list[str] = Field(default_factory=list)
+    # The names each count of the three profiles counts, by the profile's field and its
+    # category; left out of the dump when empty, as on a report stored before it existed.
+    api_capability_names: dict[str, dict[str, list[str]]] = Field(
+        default_factory=dict, exclude_if=lambda value: not value
+    )
     # The same profile over the names the catalogue was asked about that the import
     # table, read whole, does not list and no resolution gave. Left out of the dump
     # when empty, as on a report stored before the field existed.
@@ -2131,6 +2136,10 @@ class InventoryQuestion(BaseModel):
     addresses: list[int] = Field(default_factory=list)
     listed: list[tuple[int, list[str]]] = Field(default_factory=list)
     listed_after: bool = False
+    # The functions that call one it names and whose code the run holds, with the entries of it.
+    callers: list[tuple[int, list[str]]] = Field(
+        default_factory=list, exclude_if=lambda value: not value
+    )
 
     @property
     def all_listed(self) -> bool:

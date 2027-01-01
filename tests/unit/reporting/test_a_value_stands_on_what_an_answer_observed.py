@@ -360,7 +360,7 @@ class TestEverySurfaceSaysWhatTheNameIs:
         )
         bundle = bundle_for("encryption_scheme", report)
 
-        assert bundle["facts"][UNLISTED_PROFILE_FACT] == {"crypto": 2}
+        assert bundle["facts"][UNLISTED_PROFILE_FACT] == {"crypto": names}
         assert bundle["fact_sources"][UNLISTED_PROFILE_FACT] == ["ev_0009"]
         assert not is_empty(bundle)
 

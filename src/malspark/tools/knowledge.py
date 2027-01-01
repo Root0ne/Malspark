@@ -438,6 +438,14 @@ RESOLVED_AT_RUNTIME = "resolved at runtime from hashes"
 NOT_LISTED = "the sample's import table does not list"
 
 
+# What the measured numbers of an answer are, said once in it.
+BENIGN_RATES_SAY = (
+    "seen_on_benign_percent is the share, and seen_on_benign_files the number, of the files of "
+    "corpora.benign in which the behaviour's names or the rule's names were found; neither says "
+    "anything about this file"
+)
+
+
 def api_capability(
     api_names: list[str],
     behaviour_map: str = DEFAULT_API_BEHAVIOUR_MAP,
@@ -559,6 +567,8 @@ def api_capability(
         out["behaviour_rates"] = behaviour_rates
     if corpora:
         out["corpora"] = corpora
+        if "benign" in corpora:
+            out["rates_say"] = BENIGN_RATES_SAY
     if behaviours is None:
         out["reason"] = f"the API behaviour catalog at {behaviour_map} has no {wanted} categories"
     return out

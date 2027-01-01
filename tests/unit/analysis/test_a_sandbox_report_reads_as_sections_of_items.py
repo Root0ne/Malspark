@@ -579,9 +579,9 @@ class TestWhatTheReaderCanFill:
         index = ss.section_index(_triage(), ("triage", "triage"))["sections"]
 
         for name in ("files", "mutexes", "commands", "services"):
-            assert index[name] == {
-                "no": f"no: the triage report as normalised here carries no `{name}`"
-            }
+            # The sandbox kept files, so that section's sentence names where they stand.
+            said = str(index[name]["no"]).split(";")[0]
+            assert said == f"no: the triage report as normalised here carries no `{name}`"
         # The task report's blocks with no place of their own are its channels.
         assert index["channels"]["items"] > 0
         # The report's own statement comes first.
@@ -1180,3 +1180,30 @@ def test_a_section_read_whole_needs_no_word(behavior: dict[str, Any]) -> None:
         assert "read_in_part" not in row
     answer = sandbox_tools.sandbox_items({"behavior": behavior}, "api_calls")
     assert answer["matched"] == 1 and "read_in_part" not in answer
+
+
+class TestTheFilesTheSandboxKept:
+    """Where no list of the files is carried, its sentence names the section that stands in."""
+
+    def test_the_files_section_names_the_dropped_files(self) -> None:
+        reader = ("triage", "triage")
+        rows = [{"name": "a.txt", "sha256": "0" * 64}, {"name": "b.txt", "sha256": "1" * 64}]
+        report = {**_triage(), "dropped": rows}
+        index = ss.section_index(report, reader)["sections"]
+        assert index["files"]["no"] == (
+            "no: the triage report as normalised here carries no `files`; the files its "
+            "sandbox kept stand under `dropped` (2)"
+        )
+        assert "dropped" not in index["mutexes"]["no"]
+        answer = sandbox_tools.sandbox_items(report, "files", normalised_by=reader)
+        assert answer["no"] == index["files"]["no"]
+
+    def test_nothing_stands_in_where_the_run_kept_no_file(self) -> None:
+        index = ss.section_index({**_triage(), "dropped": []}, ("triage", "triage"))["sections"]
+        assert "dropped" not in index["files"]["no"]
+
+    def test_a_section_the_report_lists_as_unavailable_stays_that(self) -> None:
+        said = ss.NO_UNAVAILABLE.format(name="files")
+        assert ss.listed_unavailable(said)
+        assert ss.listed_unavailable(said + ss.DROPPED_STAND_IN.format(count=2))
+        assert not ss.listed_unavailable(ss.NO_LIST.format(path="files"))

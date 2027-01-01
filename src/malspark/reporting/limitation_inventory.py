@@ -276,7 +276,7 @@ def build_inventory(report: MalwareReport, entries: Iterable[Any]) -> Limitation
         sandbox_observed=sandbox_recorded(report),
         **_sandbox_index(entries),
         capture=_capture(entries),
-        questions=_questions(read.questions, whole, entries),
+        questions=_questions(read.questions, whole, entries, listed),
         short_analyses=_short_analyses(report),
         tables_not_read=_tables_not_read(report),
     )
@@ -463,10 +463,17 @@ def _read_in_part(capture: InventoryCapture) -> bool:
 
 
 def _questions(
-    questions: Sequence[Any], listed: Mapping[int, list[str]], entries: Sequence[Any]
+    questions: Sequence[Any],
+    listed: Mapping[int, list[str]],
+    entries: Sequence[Any],
+    held: Mapping[int, list[str]],
 ) -> list[InventoryQuestion]:
-    """Each open question with the listings of the routines it names, and whether each came
-    after the last entry of the analyst that filed it."""
+    """Each open question with the listings of the routines it names, whether each came
+    after the last entry of the analyst that filed it, and the functions calling one it names
+    whose code the run holds (``held``, a part of a function's code among it)."""
+    from malspark.analysis.program_map import program_map
+
+    callers = program_map(entries).callers if questions else {}
     at_of = {str(getattr(e, "id", "") or ""): at for at, e in enumerate(entries)}
     last: dict[str, int] = {}
     for at, entry in enumerate(entries):
@@ -492,6 +499,13 @@ def _questions(
                 addresses=list(question.addresses),
                 listed=[(a, list(ids)) for a, ids in found],
                 listed_after=after,
+                callers=[
+                    (caller, list(held[caller]))
+                    for caller in dict.fromkeys(
+                        c for a in question.addresses for c in callers.get(a, ())
+                    )
+                    if caller in held and caller not in question.addresses
+                ],
             )
         )
     return out
@@ -1055,6 +1069,10 @@ def printed_rows(
     return [row for row in rows if row.printed]
 
 
+# How many callers whose code the run holds an open question names; the rest are counted.
+_CALLERS_NAMED = 2
+
+
 def question_lines(
     inv: LimitationInventory,
     quote: Callable[[str], str] = _plain_quote,
@@ -1072,6 +1090,7 @@ def question_lines(
             + (f"; cites {', '.join(question.cites)}" if question.cites else "")
             + ")"
         )
+        called = _callers_held(question, inv.image_bases)
         if question.all_listed:
             marked.append(
                 f"{head}: every routine it names has listed code: "
@@ -1080,7 +1099,20 @@ def question_lines(
                     for a, ids in question.listed
                 )
                 + (" (after it was filed)" if question.listed_after else "")
+                + called
             )
         else:
-            other.append(head)
+            other.append(head + called)
     return marked, other
+
+
+def _callers_held(question: InventoryQuestion, bases: Sequence[int]) -> str:
+    """The callers of what the question names whose code the run holds, with its entries."""
+    if not question.callers:
+        return ""
+    named = ", ".join(
+        f"{_hexes([caller], bases)} in {', '.join(ids)}"
+        for caller, ids in question.callers[:_CALLERS_NAMED]
+    )
+    more = len(question.callers) - _CALLERS_NAMED
+    return f"; code of its callers: {named}" + (f" and {more} more" if more > 0 else "")

@@ -135,9 +135,11 @@ class TestTheRows:
         )
         assert answer["indicators_stated"] == {f"sig{i}": 3 for i in range(5)}
 
-    def test_a_signature_with_no_indicator_gains_no_field(self) -> None:
+    def test_a_signature_with_no_indicator_says_only_that_it_names_no_process(self) -> None:
         report = _cape([{"name": "quiet", "severity": 1, "description": "d"}])
         answer = sandbox_signatures(report, normalised_by=CAPE)
+        (row,) = answer["signatures"]
+        assert row.pop("act_of") == "not stated: no process of it is read"
         assert answer == sandbox_signatures(report)
 
 

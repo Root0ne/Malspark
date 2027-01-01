@@ -152,12 +152,12 @@ def _left_to_others(ledger: Sequence[Any] | None) -> dict[str, set[str]]:
 def _whose_act_unstated(
     ledger: Sequence[Any] | None, ordered: Mapping[str, Collection[str]]
 ) -> set[str]:
-    """The techniques sandbox signatures assert whose every tagging row names no process.
+    """The techniques sandbox signatures assert of whose every tagging row no process is read.
 
-    Such a row says so itself (``sandbox_report.WHOSE_ACT_KEY``); an answer
+    Such a row says so itself (``sandbox_report.act_not_stated``); an answer
     recorded before rows did says nothing. Linear in the ledger.
     """
-    from malspark.schemas.sandbox_report import WHOSE_ACT_KEY, WHOSE_ACT_NOT_STATED
+    from malspark.schemas.sandbox_report import act_not_stated
 
     unstated: set[str] = set()
     placed: set[str] = set()
@@ -169,7 +169,7 @@ def _whose_act_unstated(
         rows = answer.get("signatures") if isinstance(answer, Mapping) else None
         for row in rows if isinstance(rows, list) else ():
             if isinstance(row, Mapping):
-                into = unstated if row.get(WHOSE_ACT_KEY) == WHOSE_ACT_NOT_STATED else placed
+                into = unstated if act_not_stated(row) else placed
                 into.update(technique_ids_in(row.get("technique_ids")))
     return unstated - placed
 
