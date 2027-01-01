@@ -143,7 +143,10 @@ class TestTheIndex:
         assert "`network` 4 (net:1 to net:4)" in line
         assert "`mutexes` 1 (mutex:1)" in line
         assert "`commands` 0" in line
-        assert "`registry` no: the report lists `registry` as unavailable" in line
+        _listed, _, missing = line.partition(
+            'no list, so not known, which is not "did not happen": '
+        )
+        assert "`registry`" in missing and "the report lists each as unavailable" in missing
         assert line.endswith(triage_pack.SECTIONS_SERVED_BY)
 
 
