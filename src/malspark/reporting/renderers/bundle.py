@@ -235,20 +235,34 @@ def _open_points_section(report: MalwareReport, ctx: _Context, letter: str) -> s
     lines = [
         _appendix_heading(letter, LISTED_TITLE, ASSESSED),
         "",
-        "_What the report model wrote in the sections of what the analysis did not read, settle or "
-        "confirm, taken out of them by code: it is no finding on the file. Each stands as written, "
-        "under its place, with the entries its sentence cites; whether the run holds an answer "
-        "was not looked for. What the analysis as a whole did not cover stands under "
-        "Limitations._",
+        "_What the report model wrote in the sections of what the analysis did not read and which "
+        "question it left open, taken out of them by code: it is no finding on the file. Each "
+        "stands as written, under its place, with what stayed there of its sentence and the "
+        "entries that cites; whether the run holds an answer was not looked for. What the "
+        "analysis as a whole did not cover stands under Limitations._",
     ]
+    indexed = {row.id for row in report.evidence_index}
+
+    def said(text: str) -> str:
+        """A model's words as text, each id the index holds linked to its row."""
+        out, at = "", 0
+        for found in ENTRY_ID_RE.finditer(text):
+            if (entry := found.group()) in indexed:
+                out += ctx.value(text[at : found.start()], pipes=True) + f"[{entry}](#{entry})"
+                at = found.end()
+        return out + ctx.value(text[at:], pipes=True)
+
     places: dict[str, list[OpenPoint]] = {}
     for row in report.open_points:
         places.setdefault(row.where, []).append(row)
     for where, rows in places.items():
         lines.extend(["", f"**{_inline_safe(where)}**", ""])
         for row in rows:
-            cites = f" [{', '.join(map(_inline_safe, row.cites))}]" if row.cites else ""
-            lines.append(_item(ctx.value(row.text, pipes=True) + cites))
+            # What the sentence left behind cites stands in it.
+            cites = [one for one in row.cites if one not in row.left.lower()]
+            beside = f" ({said(', '.join(cites))})" if cites else ""
+            stayed = f" Left in the section: {said(row.left)}" if row.left else ""
+            lines.append(_item(said(row.text) + beside + ("." + stayed if stayed else "")))
     return "\n".join(lines)
 
 

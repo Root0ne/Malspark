@@ -1,9 +1,10 @@
 """What the analysis left open leaves the sections and is listed in the evidence bundle.
 
-"The callers were not read" says how far the analysis went and is no finding on the file. Code
-takes it out of the finished prose, a whole sentence or the clause at its end, and keeps it for
-the bundle. What the file lacks, what a run did not show and whose a thing is stay. Every text
-and id is made up.
+"The callers were not read" and "how the file was obtained is not recorded" say how far the
+analysis went and are no finding on the file. Code takes the two forms out of the finished prose,
+a whole sentence or the clause at its end, and keeps them for the bundle. A caveat on a finding, a
+behaviour denied, what a program, a text or a run does and a value named nowhere else stay. Every
+text and id is made up.
 """
 
 from __future__ import annotations
@@ -12,11 +13,13 @@ from typing import Any
 
 import pytest
 
+from malspark.reporting import open_points
 from malspark.reporting.absence_answers import leaves_unsettled
 from malspark.reporting.models import (
     CommandRow,
     ConfigItem,
     DefensiveRecommendation,
+    EvidenceIndexRow,
     FlaggedStatement,
     FlowStep,
     KeyFinding,
@@ -51,13 +54,16 @@ def _body(report: MalwareReport) -> str:
     "said",
     [
         "The dropped bytes were not read.",
-        "The purpose of the routine is not established.",
-        "Whether the copy was deleted remains open.",
-        "FUN_00401000 and FUN_00402000 were not decompiled.",
-        "The signature was not verified, so its validity is not established.",
+        "The content of the dropped file was not read in this analysis.",
+        "The routine was not decompiled.",
+        "The unpacked code was not recovered.",
+        "How the key is made is not established.",
+        "Which names the routine looks up is not shown in the code read.",
+        "It is not known how the file was obtained.",
         "The record does not state how the file was obtained.",
-        "The targets are not named in the listings.",
+        "We could not determine which of them is used.",
         "The callers were not read, so no deletion is shown.",
+        "The callers were not read, so its role is not established.",
         "How the file came and where it was first seen is not recorded in the evidence.",
         "Whether the key is used is unknown, because the routine was not read [ev_0002].",
     ],
@@ -79,19 +85,9 @@ def test_a_sentence_on_what_the_analysis_left_open_goes_whole(said: str) -> None
             "but the callers were not read",
         ),
         (
-            "It writes the file; the key source is not confirmed.",
+            "It writes the file; how the key is made is not known.",
             "It writes the file.",
-            "the key source is not confirmed",
-        ),
-        (
-            "The routine makes table rows and was not read in full.",
-            "The routine makes table rows.",
-            "and was not read in full",
-        ),
-        (
-            "The rows are fragments and were not read in full.",
-            "The rows are fragments.",
-            "and were not read in full",
+            "how the key is made is not known",
         ),
         (
             "It calls the helper, whose body was not read, so its role is not established.",
@@ -99,9 +95,9 @@ def test_a_sentence_on_what_the_analysis_left_open_goes_whole(said: str) -> None
             "whose body was not read, so its role is not established",
         ),
         (
-            "It writes `a; b is not known` and its name is not established",
+            "It writes `a; b is not known` and its rows were not read",
             "It writes `a; b is not known`",
-            "and its name is not established",
+            "and its rows were not read",
         ),
     ],
 )
@@ -143,6 +139,53 @@ def test_the_finding_keeps_the_citation_at_the_end_unless_it_has_its_own() -> No
         # What a value is not.
         "The name is only a label and does not establish who wrote it.",
         "The bytes were not read, so this absence does not show that there are none.",
+        # A caveat on a finding or a value.
+        "It may be a loader, but this is not confirmed.",
+        "It is a variant of a known family, but that is not verified.",
+        "It names the store as its target, and is not confirmed.",
+        "The label names a family, but the family is not confirmed.",
+        "It carries a signature, whose validity was not verified.",
+        "The signature was not verified, so its validity is not established.",
+        "The curve is not confirmed.",
+        "The purpose of the routine is not established.",
+        "The evidence does not establish that it is a loader.",
+        "The evidence does not rule out a second payload.",
+        # A behaviour denied as such.
+        "Persistence is not established.",
+        "Anti-debugging is not established.",
+        "API resolution by hash was not established.",
+        # Whether something worked or happened in a run.
+        "Whether any of these deletions succeeded is not shown.",
+        "The evidence does not show whether the command completed.",
+        "Whether the copy was deleted remains open.",
+        # The last of a list of clauses, and what follows from the finding before it.
+        "The trace is unavailable, the lookup was not run, and the capture was not read.",
+        "Two gaps remain: the trace is unavailable; the capture was not read.",
+        "The arguments included a path, so the record does not establish which branch issued it.",
+        # What the file, a run or a text does or says.
+        "The installer stops if the licence is not confirmed.",
+        "It skips hosts where the domain is not confirmed.",
+        "It skips hosts where the content was not read.",
+        "It skips rows whose content was not read.",
+        "The signature of the update was not verified before it was run.",
+        "The credentials were not verified against the domain controller.",
+        "The domain was not resolved by the sample's DNS query.",
+        "The content was not read by the service.",
+        "The registry value was queried but was not read.",
+        "The dialog shows that the disk was not read.",
+        "The dialog shows that the content was not read.",
+        "The note says the file is gone, and its content was not read.",
+        "The note says the payment is not confirmed until the day ends.",
+        "It was not analysed by any engine on first submission.",
+        # A sentence that begins with a clause of its own.
+        "While the key was not recovered, the algorithm is AES-256-CBC.",
+        "While the listing was read, the callers were not read.",
+        # A mark that closes outside the clause, and two sentences in one.
+        "**It writes the file, but the callers were not read.**",
+        "<b>The callers were not read.</b>",
+        "The callers were not read (the routine writes two keys).",
+        "The callers were not read [ev_0001].The store holds two keys.",
+        "The callers were not read.<br>The store holds two keys.",
         # A quoted text, and a finding behind the open point.
         'The note says "the key was not verified".',
         "The callers were not read, but the routine writes the file.",
@@ -162,35 +205,121 @@ def test_a_reading_is_told_from_a_doing() -> None:
     assert not leaves_unsettled("the value was not read from the registry")
 
 
-@pytest.mark.parametrize("after", ["Therefore it is a lead.", "These are leads.", "It is a lead."])
+@pytest.mark.parametrize(
+    "value",
+    ["`-wipe`", "FUN_00402000", "0x402000", "b.dll", "--path", "X25519", "Blowfish"],
+)
+def test_a_value_the_report_names_nowhere_else_keeps_its_sentence(value: str) -> None:
+    said = f"The callers of {value} were not read."
+    alone = f"{FOUND} {said}"
+    assert _body(_moved(alone)) == alone
+    # Named in another part of the report, it is not lost.
+    step = FlowStep(order=1, action=f"It uses {value}.", voice="assessed")
+    assert _body(_moved(alone, execution_flow=[step])) == FOUND
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        'It opens. The note says: "Pay now. The content was not read. Pay." It ends.',
+        "It opens.\n\n> Pay now\nThe content was not read.\n\nIt ends.",
+        "It opens.\n\n    the content was not read.\n\nIt ends.",
+        "It opens.\n\n```\nthe content was not read.\n\nthe rows were not read.\n```\nIt ends.",
+        "| a | b |\nThe content was not read.\n\nIt ends.",
+    ],
+)
+def test_what_is_set_apart_over_sentences_or_lines_is_not_touched(body: str) -> None:
+    assert _body(_moved(body)) == body
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        "Therefore it is a lead.",
+        "These are leads.",
+        "It is a lead.",
+        "As a result, no claim is made.",
+        "For this reason the act is a lead.",
+        "Still, it writes.",
+        "Yet the file is written.",
+        "Nevertheless, it writes.",
+        "Accordingly the act is a lead.",
+        "Without it, no file can be restored.",
+        "The latter would show it.",
+    ],
+)
 def test_a_sentence_the_next_one_points_back_to_stays(after: str) -> None:
     body = f"{FOUND} The callers were not read. {after}"
     assert _body(_moved(body)) == body
 
 
+def test_the_citations_of_a_sentence_that_goes_go_with_it() -> None:
+    """A renderer prints the section's entries its text does not cite at the section's end."""
+    report = _report(f"{FOUND} The callers were not read [ev_0002]. The store ends.")
+    assert report.technical_analysis is not None
+    section = report.technical_analysis.discovery
+    section.evidence_refs = ["ev_0001", "ev_0002", "ev_0003"]
+    move_open_points(report)
+    assert section.body == f"{FOUND} The store ends."
+    assert section.evidence_refs == ["ev_0001", "ev_0003"]
+
+
+def test_a_fault_on_the_way_loses_no_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = f"{FOUND} The callers were not read."
+    step = FlowStep(order=1, action=said, voice="assessed")
+    report = _report(said, execution_flow=[step])
+    before = report.model_dump(mode="json")
+    without = open_points._without
+    calls: list[str] = []
+
+    def _second_fails(text: str, *rest: Any) -> str:
+        calls.append(text)
+        if len(calls) == 2:
+            raise ValueError("unread")
+        return without(text, *rest)
+
+    monkeypatch.setattr(open_points, "_without", _second_fails)
+    with pytest.raises(ValueError, match="unread"):
+        move_open_points(report)
+    assert report.model_dump(mode="json") == before
+
+
+def test_a_row_of_the_bundle_makes_sense_alone() -> None:
+    report = _report("It writes the file [ev_0001], but the callers were not read [ev_0002].")
+    report.evidence_index = [
+        EvidenceIndexRow(id=one, agent="static", tool="read") for one in ("ev_0001", "ev_0002")
+    ]
+    move_open_points(report)
+    (row,) = report.open_points
+    assert row.left == "It writes the file [ev_0001]."
+    listed = MarkdownRenderer(layout=BUNDLE).render(report).rpartition(LISTED_TITLE)[2]
+    assert "but the callers were not read" in listed
+    assert "Left in the section: It writes the file" in listed
+    assert "[ev_0001](#ev_0001)" in listed
+    assert "[ev_0002](#ev_0002)" in listed
+    assert "ev\\_0002" not in listed
+
+
 def test_a_text_with_nothing_else_to_say_stays() -> None:
     step = FlowStep(order=1, action="The bytes were not read.", voice="assessed")
     row = TechniqueProcedure(technique_id="T1005", procedure="The callers were not read.")
-    report = _moved(
-        "The set is not established.", execution_flow=[step], technique_procedures=[row]
-    )
-    assert _body(report) == "The set is not established."
+    report = _moved("The rows were not read.", execution_flow=[step], technique_procedures=[row])
+    assert _body(report) == "The rows were not read."
     assert not report.open_points
 
 
 def test_a_topic_and_a_list_keep_what_stands_under_them() -> None:
     body = (
         "**Tasks.** The callers were not read.\n\n"
-        "Two were seen:\n- The first was not read.\n- The second was not read.\n\n"
+        "Two were seen:\n- The first body was not read.\n- The second body was not read.\n\n"
         f"{FOUND}"
     )
     assert _body(_moved(body)) == body
 
 
 def test_a_line_left_empty_goes_with_its_break() -> None:
-    body = (
-        f"{FOUND}\n\nThe callers were not read.\n\n- It stops.\n- The key was not read.\n- It ends."
-    )
+    items = "- It stops.\n- The rows were not read.\n- It ends."
+    body = f"{FOUND}\n\nThe callers were not read.\n\n{items}"
     assert _body(_moved(body)) == f"{FOUND}\n\n- It stops.\n- It ends."
 
 
@@ -292,6 +421,12 @@ def test_the_bundle_lists_each_once_and_the_report_says_nothing_of_it() -> None:
         "a\n\n- b was not read.\n",
         "   ",
         "(",
+        "[",
+        "**",
+        '"a ',
+        "`a_1` were not read. ",
+        "> a\n",
+        "whether it ",
     ],
 )
 def test_the_pass_stays_linear(piece: str) -> None:

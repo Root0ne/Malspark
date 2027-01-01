@@ -1,25 +1,32 @@
 """What the analysis left open leaves the report's prose and is listed in the evidence bundle.
 
-"Their content was not read" and "the set is not established" say how far the analysis went.
-They are no finding on the file, and the report has a section of its own for its limits. Once
-every check and rewrite is done, :func:`move_open_points` takes such a sentence out of the other
-sections, or the clause at its end that says so ("it writes the file, but the callers were not
-read"), and keeps each on the report for the bundle's list.
+Two kinds of statement say how far the analysis went and are no finding on the file: that it did
+not read something ("the callers were not read"), and that a question is open ("how the file was
+obtained is not recorded"). Once every check and rewrite is done, :func:`move_open_points` takes
+such a sentence out of the sections, or the clause at its end that says so, and keeps each on the
+report for the bundle's list.
 
-What a clause says is told by ``absence_answers.leaves_unsettled``: what the file lacks, what a
-run did not show and whose a thing is stay, and in doubt a sentence stays. It stays as well
-where its text would be empty without it, or where the sentence after it points back to it. One
-pass over each text; no model is asked.
+Everything else stays, and in doubt a sentence does: a caveat on a finding or a value, a
+behaviour denied, whether something worked in a run, what a program or a text says
+(``absence_answers.leaves_unsettled``), the last of a list of clauses, a quoted text, and what
+holds a value the report names nowhere else. A sentence stays as well where its text would be
+empty without it, or where the one after it points back to it. One pass over each text; no model
+is asked.
 """
 
 from __future__ import annotations
 
 import re
 from bisect import bisect_left, bisect_right
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 
-from malspark.reporting.absence_answers import leaves_unsettled
+from malspark.reporting.absence_answers import (
+    STATING_VERB,
+    answers_nothing,
+    depends_or_is_said,
+    leaves_unsettled,
+)
 from malspark.reporting.models import MalwareReport, OpenPoint
 from malspark.reporting.sentence_ends import FACT_AFTER
 from malspark.reporting.statement_nature import only_names_its_topic
@@ -28,6 +35,7 @@ from malspark.reporting.statements import (
     Place,
     Statement,
     _only_ids,
+    _record_of,
     cited_in,
     places_of,
     statements_in,
@@ -54,23 +62,16 @@ _APART = re.compile(
     r"|\([^()\n]{1,400}\)|\[[^\[\]\n]{1,400}\]"
 )
 # Where a clause of its own begins. After "and" and before "whose" one begins only where a
-# statement stands before it (:data:`_VERB`): else the word joins two things of one clause ("A
+# statement stands before it (``STATING_VERB``): else the word joins two things of one clause ("A
 # and B were not read"). What "which" and "whose" say ends at the next comma.
 _JOINT = re.compile(
-    r";\s+(?:(?:and|but|so)\s+)?|,?\s{1,4}(?P<word>but|so|although|though|while|whereas|because"
+    r";\s+(?:(?P<led>and|but|so)\s+)?|,?\s{1,4}(?P<word>but|so|although|though|while|whereas|because"
     r"|since)\s+|,?\s{1,4}(?P<and>and)\s+|(?P<of>,\s+which|,?\s{1,4}whose)\s+|\s[—–]\s+"
     r"|(?P<colon>:)\s+",
     re.IGNORECASE,
 )
 _NOT_DONE = re.compile(
     r"(?:is|are|was|were|has|have|does|do|did|could|can)\s*not\b|remains?\b", re.IGNORECASE
-)
-# A verb of a statement: an auxiliary, one with its object behind it, or the one of a pronoun the
-# clause begins with.
-_VERB = re.compile(
-    r"\b(?:is|are|was|were|has|have|had|does|do|did|can|cannot|could|may|might|will|would|remains?)\b"
-    r"|\b[a-z]{2,}(?:s|ed)\s+(?:the|an?|its|their|this|that|these|no|all|each|every|any|both|one|two"
-    r"|three)\b"
 )
 _ITS_PRONOUN = re.compile(r"\W*(?:it|they|we)\s", re.IGNORECASE)
 # What may be such a verb, or a noun ("calls FUN_1", "routines at 0x10"). Where one stands before
@@ -87,20 +88,23 @@ _NOTHING_SHOWN = re.compile(
     r"\b(?:no|not)\s[^,;]{0,160}?\b(?:shown|stated|described|established|attributed?)\b",
     re.IGNORECASE,
 )
-# What makes the words after it no sentence of their own.
+# What begins with such a word is no sentence of its own, and what stands behind it hangs on it.
 _SUBORDINATE = re.compile(
     r"^\W*(?:although|though|while|whereas|because|since|if|when|where|whether|how|what|which)\b",
     re.IGNORECASE,
 )
-_QUESTION = re.compile(r"\W*(?:whether|how|what|which|who|where|when|why)\b", re.IGNORECASE)
 # The bracket a text ends with.
 _LAST_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]\Z")
 _BRACKET_WITHIN = 400
+_A_BRACKET = re.compile(r"[\[(]([^\[\]()\n]*)[\])]")
 # What begins by pointing back at the sentence before it, and what points at all it said and so
 # at the clause at its end too ("We assess this as ...", "None of these ...").
 _ALL_SAID = (
     r"(?:(?:we\s+[a-z]+|(?:none|all|each|most|some|any|one|both|neither)\s+of)\s+)?"
     r"(?:this|these|those|them)|that|such|both|neither|therefore|thus|hence|so|otherwise"
+    r"|as\s+a\s+(?:result|consequence)|for\s+(?:this|that|these)\s+reasons?|consequently"
+    r"|accordingly|still|yet|nevertheless|nonetheless|even\s+so|with(?:out)?\s+(?:it|them|this|that)"
+    r"|the\s+(?:latter|former)"
 )
 _POINTS_AT_ALL = re.compile(rf"\W*(?:{_ALL_SAID})\b", re.IGNORECASE)
 _POINTS_BACK = re.compile(
@@ -109,6 +113,24 @@ _POINTS_BACK = re.compile(
 )
 _NO_SENTENCE = re.compile(r"[ \t]*(?:>|\||#{1,6}[ \t]|```|~~~)")
 _MARKER = re.compile(r"[ \t]*(?:[-*+•]|\d{1,3}[.)])[ \t]+")
+_CODE_LINE = re.compile(r" {4}|\t")
+_FENCE = re.compile(r"[ \t]*(?:```|~~~)")
+# A quotation over the lines of one paragraph. One that is never closed runs to its end.
+_QUOTATION = re.compile(
+    r"\"(?:[^\"\n]|\n(?![ \t]*\n))*\"?|“(?:[^“”\n]|\n(?![ \t]*\n))*”?|(?<!\w)'[^'\n]+'(?!\w)"
+)
+_CODE_SPAN = re.compile(r"`[^`\n]+`")
+# A mark of emphasis, a tag, a quote or a bracket left in a clause: what opened or closes it
+# stands outside, or it holds words of its own.
+_MARKED = re.compile(r"[*<>~|\"“”()\[\]]|(?<!\w)_|_(?!\w)")
+# The end of one sentence inside what was cut as one ("… not read [ev_0001].The store …").
+_TWO_IN_ONE = re.compile(r"[.!?]_*\s*[A-Z]")
+# What a word is made of, and what makes it a value: an address, a function, a file, an option,
+# the name of an algorithm.
+_WORD = re.compile(r"[^\s,;()\[\]\"“”`<>|]+")
+_IS_VALUE = re.compile(
+    r"(?=.*[A-Za-z])(?:.*\d|.*[_/\\]|.+[A-Z]|.*\w\.\w|--?[A-Za-z])|[A-Z]", re.DOTALL
+)
 
 
 @dataclass(frozen=True)
@@ -129,7 +151,7 @@ def _parts(plain: str) -> list[_Part]:
     """The clauses of a sentence, in order."""
     out: list[_Part] = []
     begin, word = 0, ""
-    verbs = [found.start() for found in _VERB.finditer(plain)]
+    verbs = [found.start() for found in STATING_VERB.finditer(plain)]
 
     def _states(end: int) -> bool:
         """Whether the clause begun last states something before ``end``."""
@@ -162,6 +184,20 @@ def _may_state(clause: str) -> bool:
 
 # How many words before a colon are a label of what follows ("Provenance: ...").
 _LABEL_WORDS = 2
+# What gives a reason or draws a conclusion is bound to the finding beside it.
+_REASONS = ("because", "since", "so")
+
+
+def _open_clauses(parts: Sequence[_Part], clauses: Sequence[str]) -> list[bool]:
+    """Which clauses are open points, what follows from one ("so its role is not known") too."""
+    out: list[bool] = []
+    for part, clause in zip(parts, clauses, strict=True):
+        follows = bool(out) and out[-1] and part.word == "so"
+        out.append(
+            leaves_unsettled(clause)
+            or (follows and (answers_nothing(clause) or bool(_NOTHING_SHOWN.search(clause))))
+        )
+    return out
 
 
 def _sound_end(plain: str) -> int | None:
@@ -170,16 +206,7 @@ def _sound_end(plain: str) -> int | None:
     cannot be told."""
     parts = _parts(plain)
     clauses = [plain[one.begin : one.end] for one in parts]
-    is_open = [leaves_unsettled(clause) for clause in clauses]
-    if not any(is_open):
-        return len(plain)
-    for at in range(1, len(parts)):
-        # What follows from an open point, and the reason for one, go with it.
-        if is_open[at - 1] and (
-            parts[at].word in ("because", "since")
-            or (parts[at].word in ("so", "and") and _NOTHING_SHOWN.search(clauses[at]))
-        ):
-            is_open[at] = True
+    is_open = _open_clauses(parts, clauses)
     left = len(parts)
     while left and is_open[left - 1]:
         left -= 1
@@ -189,16 +216,19 @@ def _sound_end(plain: str) -> int | None:
         return 0
     if left == len(parts):
         return len(plain)
-    sound = plain[: parts[left - 1].end]
-    if left == 1 and (
-        (parts[1].word == ":" and len(sound.split()) <= _LABEL_WORDS)
-        # "How it came and where it was first seen is not recorded": one open point.
-        or (_QUESTION.match(sound) and _QUESTION.match(clauses[1]))
-    ):
+    sound, joint = plain[: parts[left - 1].end], parts[left]
+    if left == 1 and joint.word == ":" and len(sound.split()) <= _LABEL_WORDS:
         return 0
-    if parts[left].word == ":" or (_SUBORDINATE.match(sound) and "," not in sound):
+    if joint.word in _REASONS or joint.word == ":" or _SUBORDINATE.match(sound):
         return None
-    return len(sound)
+    # "It skips rows whose content was not read": which rows, and no remark on them.
+    if joint.word.strip() == "whose":
+        return None
+    # The last of a list of clauses; without it the list breaks off.
+    if ": " in sound or (joint.word == "and" and "," in sound):
+        return None
+    apart = ";" in plain[len(sound) : joint.begin]
+    return None if depends_or_is_said(sound) and not apart else len(sound)
 
 
 @dataclass(frozen=True)
@@ -228,8 +258,11 @@ def _cut_of(said: str) -> _Cut | None:
     marker = _MARKER.match(said)
     first = marker.end() if marker else 0
     stop = _closing(said)
-    end = _sound_end(_plain(said[first:stop]))
-    if end is None or end == stop - first:
+    plain = _plain(said[first:stop])
+    if _TWO_IN_ONE.search(plain):
+        return None
+    end = _sound_end(plain)
+    if end is None or end == stop - first or _holds_marks(said[first + end : stop]):
         return None
     if not end:
         return _Cut(said[first:], "")
@@ -243,9 +276,72 @@ def _cut_of(said: str) -> _Cut | None:
     return _Cut(gone.strip(" ,;—–"), sound + closing)
 
 
-def _cuts(text: str, statements: Sequence[Statement]) -> dict[int, _Cut]:
-    """What leaves each statement of one text, by its place among them."""
-    found = {n: cut for n, one in enumerate(statements) if (cut := _cut_of(one.text)) is not None}
+def _holds_marks(gone: str) -> bool:
+    """Whether what goes holds a mark that belongs to what stays, or words in brackets."""
+    bare = _A_BRACKET.sub(
+        lambda found: "" if _only_ids(found.group(1)) else found.group(), _CODE_SPAN.sub("", gone)
+    )
+    return _MARKED.search(bare) is not None
+
+
+def _words(text: str) -> Iterator[str]:
+    """The words of ``text`` without the marks around them."""
+    for found in _WORD.finditer(text):
+        if word := found.group().strip(".:!?'’*…").removesuffix("'s").removesuffix("’s"):
+            yield word
+
+
+def _values_in(text: str) -> set[str]:
+    """What of ``text`` is a value: every word of a code span, and each word whose form is that
+    of an address, a name or an option, in small letters. The first word and a cited id are not."""
+    out = {word.lower() for span in _CODE_SPAN.findall(text) for word in _words(span)}
+    for n, word in enumerate(_words(text)):
+        if _IS_VALUE.match(word) and not (n == 0 and word[1:].islower()) and not cited_in(word):
+            out.add(word.lower())
+    return out
+
+
+def _untouched(text: str, statements: Sequence[Statement]) -> set[int]:
+    """The statements of one text that stand in a quotation, a quoted block, a table or a block
+    of code, by their place among them."""
+    spans: list[tuple[int, int, bool]] = []
+    at, fenced, block = 0, False, False
+    for line in text.splitlines(keepends=True):
+        marker = _MARKER.match(line)
+        opens = line[marker.end() :] if marker else line.lstrip()
+        fence = _FENCE.match(opens) is not None
+        # A quoted block and a table go on to the next empty line.
+        block = bool(line.strip()) and (block or opens.startswith((">", "|")))
+        if fence or fenced or block or "|" in line or (_CODE_LINE.match(line) and not marker):
+            spans.append((at, at + len(line), False))
+        fenced = fenced != fence
+        at += len(line)
+    plain = _CODE_SPAN.sub(lambda found: "_" * len(found.group()), text)
+    spans += [(*found.span(), True) for found in _QUOTATION.finditer(plain)]
+    begins = [one.start for one in statements]
+    out: set[int] = set()
+    for start, end, quoted in spans:
+        for n in range(max(bisect_right(begins, start) - 1, 0), bisect_left(begins, end)):
+            one = statements[n]
+            whole = quoted and one.start <= start and end <= one.end
+            if not whole and one.start < end and start < one.end:
+                out.add(n)
+    return out
+
+
+def _open_in(text: str, statements: Sequence[Statement]) -> dict[int, _Cut]:
+    """What each statement of one text says of the analysis alone, by its place among them."""
+    apart = _untouched(text, statements)
+    return {
+        n: cut
+        for n, one in enumerate(statements)
+        if n not in apart and (cut := _cut_of(one.text)) is not None
+    }
+
+
+def _cuts(text: str, statements: Sequence[Statement], found: dict[int, _Cut]) -> dict[int, _Cut]:
+    """Those of ``found`` the text can do without."""
+    found = dict(found)
     # From the last on: whether the sentence after one stays is known by then.
     following: Statement | None = None
     for n in range(len(statements) - 1, -1, -1):
@@ -327,28 +423,61 @@ def _read_here(place: Place) -> bool:
 def move_open_points(report: MalwareReport, *, narrative_written: bool = True) -> None:
     """Take what the analysis left open out of the prose of ``report`` and list it there
     (``MalwareReport.open_points``), each once. ``narrative_written`` as ``places_of`` takes it:
-    the platform's own fallback summary is not read."""
-    listed: dict[tuple[str, str], OpenPoint] = {}
+    the platform's own fallback summary is not read.
+
+    The list stands on the report before the first text is written, so a fault on the way loses
+    no text."""
+    places = places_of(report, narrative_written=narrative_written)
+    read = [(place, statements_in(place)) for place in places]
+    may_go = [_open_in(at.text, held) if _read_here(at) else {} for at, held in read]
+    stands: set[str] = set()
+    for (place, statements), found in zip(read, may_go, strict=True):
+        stands.update(word.lower() for word in _words(place.subject))
+        for n, one in enumerate(statements):
+            said = found[n].left if n in found else one.text
+            stands.update(word.lower() for word in _words(said))
+
+    listed: dict[tuple[str, str, str], OpenPoint] = {}
     changed: dict[str, str] = {}
     standing: set[str] = set()
-    for place in places_of(report, narrative_written=narrative_written):
-        statements = statements_in(place)
-        cuts = _cuts(place.text, statements) if _read_here(place) else {}
+    texts: list[tuple[Place, str]] = []
+    unsaid: list[tuple[Place, set[str]]] = []
+    for (place, statements), found in zip(read, may_go, strict=True):
+        found = {n: cut for n, cut in found.items() if _values_in(cut.gone) <= stands}
+        cuts = _cuts(place.text, statements, found) if found else {}
         standing.update(one.text for n, one in enumerate(statements) if n not in cuts)
-        if not cuts or place.write is None:
+        if not cuts:
             continue
         for n, cut in cuts.items():
             one = statements[n]
             changed[one.text] = cut.left
             named = [entry for entry in one.cites if entry not in cited_in(cut.gone)]
             listed.setdefault(
-                (place.label, cut.gone), OpenPoint(where=place.label, text=cut.gone, cites=named)
+                (place.label, cut.gone, cut.left),
+                OpenPoint(where=place.label, text=cut.gone, left=cut.left, cites=named),
             )
-        place.write(_without(place.text, statements, cuts))
+        text = _without(place.text, statements, cuts)
+        texts.append((place, text))
+        gone = {entry for cut in cuts.values() for entry in cited_in(cut.gone)}
+        unsaid.append((place, gone - set(cited_in(text))))
     if not listed:
         return
     report.open_points = list(listed.values())
+    for place, text in texts:
+        if place.write is not None:
+            place.write(text)
+    for place, ids in unsaid:
+        _cites_follow(report, place, ids)
     _flags_follow(report, {was: now for was, now in changed.items() if was not in standing})
+
+
+def _cites_follow(report: MalwareReport, place: Place, unsaid: set[str]) -> None:
+    """An entry only what is gone cited leaves the section's own list with it: a renderer prints
+    that list at the section's end, behind a sentence the entry does not show."""
+    record = _record_of(report, place.id) if place.kind == SECTION else None
+    refs = getattr(record, "evidence_refs", None)
+    if record is not None and refs and unsaid:
+        record.evidence_refs = [one for one in refs if one.strip().lower() not in unsaid]
 
 
 def _flags_follow(report: MalwareReport, changed: dict[str, str]) -> None:

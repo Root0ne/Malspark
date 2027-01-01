@@ -663,17 +663,26 @@ Two producers use it:
   also changed sentences and left them out, is rendered as it was: the sentences left out
   (`statement.left_out`) are counted in their sections.
 
-  After the agreement round, `reporting.open_points` takes out of the prose what the analysis
-  left open ("their content was not read", "the set is not established"), by code and without a
-  model. `absence_answers.leaves_unsettled` tells such a clause from what the file lacks, what a
-  run did not show and whose a thing is. A sentence that says nothing else goes whole; where
-  only its end says so, the end goes, and the citations at the sentence's end stay with the
-  finding unless it has its own. It reads the sections, the summary, the key findings, the
-  background, the capability bullets, the flow, the encryption scheme, the channels' prose, the
-  ATT&CK procedures and the conclusion. A text, a topic or a list with nothing else to say
-  stays as written, and so does a sentence that the next one points back to ("Therefore",
-  "These"). `MalwareReport.open_points` keeps each once, and the bundle lists them. A mark on a
-  sentence follows what stays of it.
+  After the agreement round, `reporting.open_points` takes two forms out of the prose, by code
+  and without a model: a reading that was not made ("their content was not read") and a question
+  without an answer ("how the file was obtained is not recorded").
+  `absence_answers.leaves_unsettled` tells them by the whole clause. Everything else stays: a
+  caveat on a finding or a value ("its validity was not verified"), a behaviour denied
+  ("persistence is not established"), whether something worked or happened in a run, and what a
+  program or a text does or says. A sentence that says nothing else goes whole; where only its
+  end says so, the end goes, and the citations at the sentence's end stay with the finding unless
+  it has its own. The last of a list of clauses stays, and so does what gives the reason for the
+  finding before it or follows from it. So do a quotation, a quoted block, a table, a block of
+  code, a clause whose emphasis or tag closes outside it, and a clause with a value (a code span,
+  an address, a function, a file, an option, an algorithm) the report's texts name nowhere else.
+  The pass reads the sections, the summary, the key findings, the background, the capability
+  bullets, the flow, the encryption scheme, the channels' prose, the ATT&CK procedures and the
+  conclusion. A text, a topic or a list with nothing else to say stays as written, and so does a
+  sentence that the next one points back to ("Therefore", "These", "As a result").
+  `MalwareReport.open_points` keeps each once with what stayed of its sentence, and the bundle
+  lists them. An entry of a section that only the sentence taken out cited leaves the section's
+  list, and a mark on a sentence follows what stays of it. The list is set before the first text
+  is written, so a fault on the way loses no text.
 
   Where the check did not run, `reporting.unnamed_statements` reads the finished report after
   the agreement round, without a model: which statements name no entry the run issued, neither

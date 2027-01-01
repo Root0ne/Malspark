@@ -2561,14 +2561,16 @@ class UnnamedStatement(BaseModel):
 class OpenPoint(BaseModel):
     """What the analysis left open, taken out of a section's prose (``reporting.open_points``).
 
-    ``where`` is the place it stood in, ``text`` the sentence or the clause as written, and
-    ``cites`` the entries its sentence cites that ``text`` does not name itself.
+    ``where`` is the place it stood in, ``text`` the sentence or the clause as written, ``left``
+    what stayed of its sentence, and ``cites`` the entries its sentence cites that ``text`` does
+    not name itself.
     """
 
     model_config = _STRICT_CONFIG
 
     where: str
     text: str
+    left: str = ""
     cites: list[str] = Field(default_factory=list)
 
 
