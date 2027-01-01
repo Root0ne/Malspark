@@ -343,7 +343,11 @@ A push to a pull request cancels the run of the push before it. A push to `dev`
 or `main` cancels nothing, so each commit there has a verdict of its own.
 
 The macOS and Windows workflows install none of the extras, so they are the jobs
-that run the paths a missing library takes.
+that run the paths a missing library takes. The macOS suite runs on each push to
+`dev` and `main` and on a pull request into `main`; on a pull request into `dev`
+only the install job runs on macOS, because an account has five macOS runners
+and one run of the suite fills them for half an hour. A failure that only macOS
+shows is therefore seen on `dev`, after the merge.
 
 ### Test shards
 
