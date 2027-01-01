@@ -42,8 +42,13 @@ LEAST_TOLD_CHARS = 12
 
 _BACKSLASHES_RE = re.compile(r"\\{2,}")
 _QUOTES_RE = re.compile("\\\\?[\"'`\u2018\u2019\u201c\u201d]")
-# What the index's lines write where the file holds no fixed text.
-_MARK_RE = re.compile(r"<[^<>]*>")
+# What the index's lines write where the file holds no fixed text: words in angle brackets, or
+# the number of a value; and the words a row has of its own for such a value.
+_MARK_RE = re.compile(r"<[^<>]*>|\{\d+\}")
+_OWN_WORDS_RE = re.compile(r"<[^<>]*>")
+# For how many values between two marks of something left out a row may have such words.
+_OWN_WORDS = 16
+_VALUE_RE = re.compile(r"\{\d+\}")
 _WORD_RE = re.compile(r"\w")
 # The mark of something left out.
 _LEFT_OUT_RE = re.compile(r"\.{3,}|\u2026")
@@ -333,7 +338,8 @@ def _named(held: _Record, at: int) -> tuple[str, str, int, bool]:
 
 def tells_a_line(row: str, lines: Iterable[str]) -> bool:
     """Whether ``row`` names the call of one of ``lines`` by its address, the one before the line's
-    backtick, and every part of the row its marks leave stands there whole and in order. Without
+    backtick, and every part of the row its marks leave stands there whole and in order. Words
+    of its own in angle brackets may stand for one value the line has by its number. Without
     a text behind that address the row says nothing of what the call is given."""
     said = _plain(row)
     parts = [part.strip(" ,;") for part in _LEFT_OUT_RE.split(said)]
@@ -351,15 +357,34 @@ def tells_a_line(row: str, lines: Iterable[str]) -> bool:
 def _in_order(parts: Iterable[str], line: str) -> bool:
     at = 0
     for part in parts:
-        while (at := line.find(part, at)) >= 0:
-            around = line[at - 1 : at] + line[at + len(part) : at + len(part) + 1]
-            if not around.strip(" ,;()"):
-                break
-            at += 1
-        if at < 0:
+        # As the line has it, else with a value of the line at each of the row's own words.
+        end = _stands_from(line, [part], at)
+        texts = _OWN_WORDS_RE.split(part) if end < 0 else []
+        if 1 < len(texts) <= _OWN_WORDS + 1:
+            end = _stands_from(line, texts, at)
+        if end < 0:
             return False
-        at += len(part)
+        at = end
     return True
+
+
+def _stands_from(line: str, texts: list[str], at: int) -> int:
+    """Where ``texts`` end in ``line`` from ``at`` on, whole, with one value between each two;
+    below zero where they do not stand there. A value's brace bounds a text as a space does."""
+    while (at := line.find(texts[0], at)) >= 0:
+        end = at + len(texts[0])
+        for text in texts[1:]:
+            value = _VALUE_RE.match(line, end)
+            if value is None or not line.startswith(text, value.end()):
+                break
+            end = value.end() + len(text)
+        else:
+            if not (line[at - 1 : at] + line[end : end + 1]).strip(" ,;(){}"):
+                return end
+        if at == len(line):
+            break
+        at += 1
+    return -1
 
 
 def tells_a_record(row: str, records: Iterable[tuple[Mapping[str, Any], Collection[str]]]) -> bool:

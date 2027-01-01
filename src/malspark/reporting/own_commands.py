@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
+from malspark.analysis.program_map import FileText
 from malspark.reporting.dedupe import registry_command_write
 from malspark.reporting.recorded_events import (
     _COMMAND_SHELL,
@@ -36,6 +37,10 @@ from malspark.reporting.recorded_events import (
     _CommandLine,
     _options,
 )
+
+if TYPE_CHECKING:
+    from malspark.analysis.handed_calls import CallWords
+    from malspark.analysis.program_map import HandedList
 
 # What a command of ``reg`` creates, as :attr:`CodeCommand.creates` calls it.
 REGISTRY = "registry value"
@@ -75,13 +80,16 @@ _NAMES_A_TOOL_RE = re.compile(r"\b(?:schtasks|sc|reg)\b", re.IGNORECASE)
 class CodeCommand:
     """One command the program's own code holds: its words, a gap where one or a part of one
     was not read, the function and the call it is handed to, and the text it stands in where
-    it stands in one."""
+    it stands in one. ``handed`` is that call's list and ``written`` the words its function's
+    calls are written in."""
 
     program: str
     words: tuple[str, ...]
     function: int
     call: int | None = None
     text: str = ""
+    handed: HandedList | None = field(default=None, repr=False, compare=False)
+    written: CallWords | None = field(default=None, repr=False, compare=False)
 
     @cached_property
     def on_named_host(self) -> bool:
@@ -151,6 +159,7 @@ def task_name(name: str) -> str:
 def commands_held(entries: Iterable[Any]) -> tuple[str, list[CodeCommand]]:
     """The index entry and each command the program's own functions hold; none where no index
     says which functions are the program's own."""
+    from malspark.analysis.handed_calls import CallWords
     from malspark.analysis.program_map import program_map
     from malspark.reporting.own_texts import own_rows
 
@@ -160,12 +169,16 @@ def commands_held(entries: Iterable[Any]) -> tuple[str, list[CodeCommand]]:
     if not own:
         return "", []
     commands: list[CodeCommand] = []
+    of_function: dict[int, CallWords] = {}
     for handed in known.lists:
         whole = handed.entries == len(handed.items)
         if handed.function in own and whole and not (handed.shortened or handed.before_left_out):
-            words = [_word(one) for one in (*handed.before, *handed.items)]
+            at = handed.function
+            written = of_function.get(at) or CallWords.of(known, at)
+            of_function[at] = written
+            words = [_word(parts, written) for parts in written.parts(handed)]
             commands.extend(
-                CodeCommand(program, tuple(rest), handed.function, handed.call)
+                CodeCommand(program, tuple(rest), at, handed.call, "", handed, written)
                 for program, rest in _of_a_list(words)
             )
     for function, texts in sorted(own_rows(held).texts.items()):
@@ -224,20 +237,27 @@ def _ends_with(text: str, names: Iterable[str]) -> bool:
     return any(name and held.endswith(name.lower()) for name in names)
 
 
-def _word(item: Any) -> str:
-    """An item of a list as a word: a text the file holds for good; of a call's result the
-    texts it was given with a gap between them, since what the call makes of them is not said;
-    else a gap, for one of several values too."""
-    from malspark.analysis.program_map import FileText, MadeFrom
-
-    if isinstance(item, MadeFrom) and item.chosen:
-        return _GAP
-    if isinstance(item, MadeFrom):
-        parts = [_word(one) for one in item.given]
-        if item.left_out or not any(_GAP in part for part in parts):
-            parts.append(_GAP)
-        return _GAP.join(parts)
-    return item if isinstance(item, str) and not isinstance(item, FileText) else _GAP
+def _word(parts: Sequence[str | int], written: CallWords, seen: set[int] | None = None) -> str:
+    """A word of a call as the texts the file holds for good: a gap for a value of it, and of a
+    call's result the texts that call was given with a gap between them, since what it makes of
+    them is not said; of one of several values, or of one met again, a gap alone."""
+    said = []
+    seen = set() if seen is None else seen
+    for part in parts:
+        if isinstance(part, str):
+            said.append(_GAP if isinstance(part, FileText) else part)
+            continue
+        given = [] if part in seen else written.given(part)
+        seen.add(part)
+        inner = [_GAP if one is None else _word(one, written, seen) for one in given]
+        if not any(_GAP in one for one in inner):
+            inner.append(_GAP)
+        text = _GAP.join(inner)
+        if len(parts) > 1:
+            # How a value begins and ends is not known where a text stands beside it.
+            text = f"{_GAP}{text.strip(_GAP)}{_GAP}" if text.strip(_GAP) else _GAP
+        said.append(text)
+    return "".join(said)
 
 
 def _of_a_list(words: Sequence[str]) -> Iterator[tuple[str, list[str]]]:

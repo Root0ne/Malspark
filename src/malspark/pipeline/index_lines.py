@@ -10,7 +10,8 @@ written. A row is one line; a line that does not fit is counted at the end and
 the next is tried, so the lines shown stay in rank order.
 
 A text the code hands to a call stands in that call, in its order
-(``analysis.handed_calls``); a text none of the row's calls takes stands apart.
+(``analysis.handed_calls``), behind where the values set at run time in the calls shown come
+from; a text none of the row's calls takes stands apart.
 A text of the sample is quoted with the pack's escaping and bounded, and every
 bound says what it left out. Linear in the rows and their cells.
 """
@@ -23,9 +24,9 @@ from typing import Any
 
 from malspark.analysis.handed_calls import (
     MADE_SAID,
-    MARK,
+    VALUES,
+    CallWords,
     by_callee,
-    call_said,
     callee_said,
     has_a_gap,
     texts_handed,
@@ -61,6 +62,8 @@ ROW_TEXT_CHARS = 80
 NAME_CHARS = 120
 # How many texts a row of a function not known to be the program's own shows.
 ROW_TEXTS = 5
+# Of how many values of its calls such a row says where they come from.
+ROW_VALUES = 20
 # What one line of a function of the program's own takes: each is written whole, its texts
 # too, where all of them together take no more than this each and fit the pack's room; else
 # no line takes more, and one that left something out says so.
@@ -139,6 +142,8 @@ class _Group:
     tail: str = ""
     noun: str = "items"
     shown: int = 0
+    # The calls its items write, where they are calls.
+    calls: Sequence[HandedList] = ()
 
     def grow(self, room: int) -> int:
         """Show as many more items as fit ``room``; what is left of it."""
@@ -196,15 +201,17 @@ def _rule_groups(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str
     ]
 
 
+def _call_text(text: str, chars: int | None) -> str:
+    """A text of a call, quoted, no longer than ``chars`` where given."""
+    said = sample_text(text) if chars is None else bounded_text(text, chars)
+    return said.replace("`", "\\x60")
+
+
 def _call_groups(
-    calls: Sequence[HandedList], read: ProgramMap, chars: int | None = None
+    calls: Sequence[HandedList], words: CallWords, read: ProgramMap, chars: int | None = None
 ) -> list[_Group]:
     """The calls of a function that are handed texts, those one callee gets together; no text
     of them longer than ``chars``."""
-
-    def quoted(text: str) -> str:
-        said = sample_text(text) if chars is None else bounded_text(text, chars)
-        return said.replace("`", "\\x60")
 
     def said(name: str) -> str:
         return bounded_text(name, NAME_CHARS)
@@ -217,8 +224,21 @@ def _call_groups(
             name = read.name_at(first.callee)
         noun = "call" if len(of_one) == 1 else "calls"
         lead = f"{len(of_one)} {noun} {callee_said(first, name, said)} handed texts: "
-        out.append(_Group(lead, [call_said(one, quoted) for one in of_one], noun="calls"))
+        items = [words.said(one, lambda text: _call_text(text, chars)) for one in of_one]
+        out.append(_Group(lead, items, noun="calls", calls=of_one))
     return out
+
+
+def _value_groups(
+    groups: Iterable[_Group], words: CallWords, chars: int | None = None
+) -> list[_Group]:
+    """Where the values set at run time in the calls ``groups`` show come from, said once."""
+    shown = [one for group in groups for one in group.calls[: group.shown]]
+    numbers = words.numbers(shown, most=None if chars is None else ROW_VALUES)
+    said = words.values(numbers, lambda text: _call_text(text, chars))
+    if more := len(words.numbers(shown)) - len(numbers):
+        said += f" and {more} more not said here"
+    return [_Group(f"{VALUES}: ", [said], shown=1)] if said else []
 
 
 def _text_groups(
@@ -332,8 +352,9 @@ def _whole_line(
     calls = read.lists_of.get(function.address, ()) if with_calls else ()
     if bare + sum(map(len, texts_handed(calls))) > room * _HANDED_AGAIN:
         return None
+    words = CallWords(calls, read)
     groups = [
-        *_call_groups(calls, read),
+        *_call_groups(calls, words, read),
         *_text_groups(row, entry_id, room, calls),
         *_table_groups(function.tables, room),
         *_name_groups(row, entry_id),
@@ -342,7 +363,7 @@ def _whole_line(
     for group in groups:
         group.shown = len(group.items)
     closing = _closing(row, read) if with_calls else _closing_without_calls(row, function, read)
-    line = _joined(_where(row, function), groups, closing)
+    line = _joined(_where(row, function), [*_value_groups(groups, words), *groups], closing)
     return line if len(line) < room else None
 
 
@@ -393,7 +414,8 @@ def _row_line(
 ) -> str:
     """The line of a row nothing says is the program's own: all it holds, its first texts."""
     calls = read.lists_of.get(function.address, ()) if function is not None else ()
-    texts = _call_groups(calls, read, ROW_TEXT_CHARS)
+    words = CallWords(calls, read)
+    texts = _call_groups(calls, words, read, ROW_TEXT_CHARS)
     texts += _text_groups(row, entry_id, ROW_TEXT_CHARS, calls)
     if function is not None:
         texts += _table_groups(function.tables, own=False)
@@ -404,7 +426,8 @@ def _row_line(
     for group in texts:
         group.shown = min(left, len(group.items))
         left -= group.shown
-    return _joined(_where(row, function), groups, _closing(row))
+    values = _value_groups(texts, words, ROW_TEXT_CHARS)
+    return _joined(_where(row, function), [*values, *groups], _closing(row))
 
 
 def _callers_said(callers: Sequence[Any], read: ProgramMap | None) -> str:
@@ -614,7 +637,7 @@ def index_lines(
             other_rows.append(_row_line(row, entry_id, labels, held, read))
     bare = [one for one in own if one.address not in listed]
     gone = left_out_of(data).get("rows", 0)
-    # Whether a line may hold a mark for what the file does not fix.
+    # Whether a line may hold a value the file does not fix.
     marks = any(has_a_gap(one) for one in read.lists)
     plain = f"{lead}{index_head(data, entry_id, len(own))}"
     first = f"{lead}{index_head(data, entry_id, len(own), marks=marks)}"
@@ -665,8 +688,8 @@ def index_lines(
 
 
 def _marks_told(lines: list[str] | None, head: str, plain: str) -> list[str] | None:
-    """The lines; where none holds a mark, with the ``plain`` head, which explains none."""
-    if not lines or lines[0] != head or any(MARK in line for line in lines[1:]):
+    """The lines; where none holds such a value, with the ``plain`` head, which explains none."""
+    if not lines or lines[0] != head or any(VALUES in line for line in lines[1:]):
         return lines
     return [plain, *lines[1:]]
 

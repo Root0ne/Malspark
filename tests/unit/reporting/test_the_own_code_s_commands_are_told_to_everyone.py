@@ -249,7 +249,9 @@ class TestNothingUntrueIsSaid:
         made = ("schtasks", ["/Create", "/TN", TASK, "/TR", script])
         entries = [_index(made), _run("sample.exe")]
         assert STORE not in pack_line(entries)
-        assert "%s -AllowedFolder …`" in command_facts(entries)[0].text
+        said = command_facts(entries)[0].text
+        assert f"/TN {TASK} /TR {{1}}`" in said
+        assert 'in it {1}: what a call the index does not name gives back, given "' in said
 
     def test_a_key_s_default_value_has_no_name_to_ask_for(self) -> None:
         key = "HKEY_CURRENT_USER\\Software\\Example7731\\command"
@@ -298,7 +300,8 @@ class TestTheJudgeIsShownTheCommand:
 
     def test_it_stands_beside_the_claim_and_a_copy_of_it_is_found(self) -> None:
         question, text, texts = self._asked(f"example.spread holds sc, create and {SERVICE}.")
-        assert f'`sc \\\\… create {SERVICE} binPath="…`' in question.own_commands[0]
+        assert f"`sc {{1}} create {SERVICE} {{2}}`" in question.own_commands[0]
+        assert 'gives back, given "\\\\x5c", ?; {2}: what a call' in question.own_commands[0]
         assert question.own_commands[0] in text
         assert "on a host the command names" in question.own_commands[0]
         rows = ActRows([_index(*LISTS)], texts)

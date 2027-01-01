@@ -31,6 +31,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from typing import Any
 
+from malspark.analysis.handed_calls import VALUE_RE
 from malspark.analysis.launch_in_code import _PLACE
 from malspark.reporting.absence_answers import carries_negation, rules_out_the_rest
 from malspark.reporting.own_commands import _GAP, REGISTRY, CodeCommand, commands_held, task_name
@@ -55,6 +56,8 @@ CALLS_SHOWN = 3
 BESIDE_A_TECHNIQUE = 3
 COMMAND_CHARS = 160
 COMMAND_IN_A_FACT = 90
+# Of how many values of such a command it is said where they come from.
+VALUES_TOLD = 6
 
 # A parameter with a name of its own and the value behind it, inside a script's text. No
 # letter of a value is given back: one that goes on into what was not read is none.
@@ -247,13 +250,41 @@ def _safe(text: str) -> str:
     return launch_text(" ".join(text.replace(_GAP, "…").split()))
 
 
+def _call_written(said: str) -> str:
+    """What ``handed_calls`` writes of a call, inert, the numbers of its values as they are."""
+    parts = VALUE_RE.split(said)
+    return "".join(f"{{{part}}}" if n % 2 else _safe_part(part) for n, part in enumerate(parts))
+
+
+def _safe_part(text: str) -> str:
+    from malspark.reporting.detonation_marks import launch_text
+
+    return launch_text(re.sub(r"\s+", " ", text))
+
+
 def command_text(command: CodeCommand, room: int = COMMAND_CHARS) -> str:
-    """A command as its words were handed over, cut at ``room`` characters; of a word a call
-    made, the text before what was not read: how the call joins the rest is not said."""
+    """A command as the call it is handed to is written beside a listing, or as the text it
+    stands in has it, cut at ``room`` characters."""
     from malspark.utils.marked_cut import marked_cut
 
-    words = ("".join(word.partition(_GAP)[:2]) for word in command.words)
-    return marked_cut(_safe(" ".join([command.program, *words])), room)
+    if command.written is not None and command.handed is not None:
+        said = _call_written(command.written.words(command.handed)[1:-1])
+    else:
+        said = _safe(" ".join([command.program, *command.words]))
+    return marked_cut(said, room)
+
+
+def _values_told(command: CodeCommand, text: str, room: int = COMMAND_CHARS) -> str:
+    """Where the values that stand in the ``text`` of a command come from, or ``""``."""
+    from malspark.utils.marked_cut import marked_cut
+
+    if command.written is None:
+        return ""
+    found = [int(number) for number in VALUE_RE.findall(text)]
+    numbers = command.written.reached(found, most=VALUES_TOLD)
+    more = len(command.written.reached(found)) - len(numbers)
+    said = (_call_written(command.written.values([number])) for number in numbers)
+    return "; ".join(marked_cut(one, room) for one in said) + (f"; {more} more" if more else "")
 
 
 def _listed(held: Sequence[CommandFact], words: OwnCommandWords) -> str:
@@ -334,11 +365,16 @@ def claimed_commands(words: OwnCommandWords, claims: Sequence[str]) -> list[str]
         ]
         if shared:
             ranked.append((-max(shared), order, command))
-    return [
-        f"[{words.entry}] `{command_text(command)}` (at {words.at([command])}), in "
-        f"{words.function([command])}" + (f", {ON_NAMED_HOST}" if command.on_named_host else "")
-        for _shared, _order, command in sorted(ranked)[:BESIDE_A_TECHNIQUE]
-    ]
+    said = []
+    for _shared, _order, command in sorted(ranked)[:BESIDE_A_TECHNIQUE]:
+        text = command_text(command)
+        values = _values_told(command, text)
+        said.append(
+            f"[{words.entry}] `{text}` (at {words.at([command])}), in {words.function([command])}"
+            + (f", {ON_NAMED_HOST}" if command.on_named_host else "")
+            + (f"; {values}" if values else "")
+        )
+    return said
 
 
 def command_facts(entries: Iterable[Any]) -> list[CommandFact]:
@@ -353,12 +389,14 @@ def command_facts(entries: Iterable[Any]) -> list[CommandFact]:
         if one.parameter:
             text = f"the program's own code holds {_value_said(one, words)}, and {no_line} holds it"
         else:
+            command = command_text(one.commands[0], COMMAND_IN_A_FACT)
+            values = _values_told(one.commands[0], command, COMMAND_IN_A_FACT)
             text = (
-                "the program's own code holds the command "
-                f"`{command_text(one.commands[0], COMMAND_IN_A_FACT)}` (at "
+                f"the program's own code holds the command `{command}` (at "
                 f"{words.at(one.commands)}), which creates the {one.kind} {_safe(one.value)}"
                 + (f" {ON_NAMED_HOST}" if one.on_named_host else "")
                 + (f"; {no_line} names it" if one.ran is False else "")
+                + (f"; in it {values}" if values else "")
             )
         cites = (words.entry, *(words.lists if one.ran is False else ()))
         out.append(replace(one, text=text, cites=cites))

@@ -380,14 +380,30 @@ class TestTheProgramsOwnFunctionsStandFirst:
         index.structured["function_names"]["0x409000"] = "lib.start"
         head, line = render_pack([index], 0).split("\n")[:2]
         assert (
-            '): 1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
-            '<set at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
+            "): values set at run time: {1}: where it comes from was not read; "
+            '1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
+            '{1}`; 1 plain string in none of these calls: "apart"; called by 0'
         ) in line
-        # What the mark is stands in the head, and only where a line holds one.
-        assert head.count("where <set at run time> or ? stands, the index has read") == 1
+        # What the number is stands in the head, and only where a line holds one.
+        assert head.count("a {1} or {2} in a call is a value set at run time") == 1
         own["text_lists"] = [run | {"items": ["/in", "the first"], "entries": 2}]
         head, line = render_pack([_with_own({0x7000: own})], 0).split("\n")[:2]
         assert "set at run time" not in head + line and '`tool /in "the first"`' in line
+
+    def test_a_row_that_shows_some_of_its_calls_says_their_values_alone(self) -> None:
+        calls = [
+            {"at": hex(BASE + 0x1010 + i), "callee": "0x409000", "entries": 2}
+            | {"items": [f"text {i}", {"value": i + 1, "made_by": f"GetThing{i}"}]}
+            for i in range(8)
+        ]
+        index = _with_own({0x7000: {}})
+        index.structured["rows"].append({"function": "0x401800", "text_lists": calls})
+        line = next(x for x in render_pack([index], 0).split("\n") if x.startswith("- 0x401800"))
+        assert "GetThing4 gives back" in line and "GetThing5" not in line
+        assert "and 3 more" in line and "not said here" not in line
+        calls[0]["items"] += [{"made_by": f"GetOther{n}"} for n in range(20)]
+        line = next(x for x in render_pack([index], 0).split("\n") if x.startswith("- 0x401800"))
+        assert "GetOther18 gives back and 5 more not said here; 8 calls" in line
 
     def test_where_the_calls_do_not_fit_the_lines_are_whole_without_them(self) -> None:
         texts = [f"text number {i} " + "y" * 280 for i in range(10)]

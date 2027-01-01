@@ -8,13 +8,15 @@ that only clears memory. What the code does not settle on every path stays not r
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pytest
 
-from malspark.analysis.handed_calls import call_said
-from malspark.analysis.program_map import MadeFrom, _lists
-from malspark.reporting.own_commands import _GAP, _word
+from malspark.analysis.handed_calls import VALUE_RE, CallWords
+from malspark.analysis.program_map import ProgramMap, answer_map
+from malspark.reporting.own_commands import _GAP, commands_held
+from malspark.schemas.evidence import LedgerEntry
 from malspark.tools import artefact_index
 from tests.linear_cost import assert_scales
 
@@ -369,30 +371,185 @@ def test_the_arguments_past_the_registers_stand_on_the_stack(stated: bool) -> No
 
 
 class TestHowItReads:
+    """A call stands as it is run, and where each value comes from once before it."""
+
+    JOIN2, JOIN3, JOIN, SAME, FORMAT = (hex(0x2000 + 0x100 * n) for n in range(5))
+    NAMES = {
+        JOIN2: "runtime.concatstring2",
+        JOIN3: "runtime.concatstring3",
+        JOIN: "runtime.concatstrings",
+        SAME: "runtime.convTstring",
+        FORMAT: "lib.Format",
+    }
+
+    def _read(self, *calls: list[Any], **more: Any) -> ProgramMap:
+        lists = [
+            {"at": hex(0x1000 + n), "entries": len(items), "items": items}
+            for n, items in enumerate(calls)
+        ]
+        row = {"function": "0x1000", "text_lists": lists}
+        rows = [row, *more.pop("rows", [])]
+        return answer_map("ev_0001", {"rows": rows, "function_names": self.NAMES} | more)
+
+    def _said(self, *calls: list[Any], **more: Any) -> tuple[list[str], str]:
+        held = self._read(*calls, **more)
+        words = CallWords.of(held, 0x1000)
+        lists = held.lists_of[0x1000]
+        return [words.words(one)[1:-1] for one in lists], words.values(words.numbers(lists))
+
     @staticmethod
-    def _said(*items: Any) -> str:
-        row = {"text_lists": [{"at": "0x1000", "entries": len(items), "items": list(items)}]}
-        (one,) = _lists(row, 0x1000)
-        return call_said(one)
+    def _joined(by: str, *given: Any, **more: Any) -> dict[str, Any]:
+        return {"made_by": by, "made_from": list(given)} | more
 
     def test_each_origin(self) -> None:
-        made = {"value": 1, "made_by": "0x2000", "made_from": [{"handed_in": "rax"}, None]}
-        said = "0x1000 `<set at run time value 1 by 0x2000 from (handed in (rax)), ?>`"
-        assert self._said(made) == said
+        given = {"made_by": "0x9000", "made_from": ["%s", {"handed_in": "rax"}, None]}
         read = {"read_from": {"made_by": "CreateFileW"}}
-        assert self._said(read) == "0x1000 `<set at run time read from (by CreateFileW)>`"
         one = {"one_of": ["a b", {"value": 2}]}
-        assert self._said(one) == '0x1000 `<set at run time one of "a b" or (value 2)>`'
+        (said,), values = self._said([given, read, one, None])
+        assert said == "{1} {2} {3} {4}"
+        assert values.split("; ") == [
+            '{1}: what 0x9000 gives back, given "%s", {5}, ?',
+            "{2}: read from memory that {6} leads to",
+            '{3}: by the path taken: `"a b"` or `{7}`',
+            "{4}, {7}: where it comes from was not read",
+            "{5}: an argument of this function, as it came in (rax)",
+            "{6}: what CreateFileW gives back",
+        ]
 
-    def test_an_answer_written_before_is_still_read(self) -> None:
-        old = self._said({"made_from": ["a b", None]}, None, {"made_from": [None]})
-        assert old == (
-            '0x1000 `<set at run time from "a b", ?> <set at run time> <set at run time>`'
+    def test_a_named_joiner_s_texts_stand_as_they_are_run(self) -> None:
+        host = {"value": 1, "made_by": "0x9000"}
+        share = self._joined(self.JOIN3, "\\\\", {"value": 1}, "\\share$")
+        calls = [
+            ["tool", self._joined(self.JOIN2, "/node:", host), "call"],
+            [self._joined(self.JOIN2, "run -Path ", share)],
+        ]
+        said, values = self._said(*calls)
+        assert said == ["tool /node:{1} call", '"run -Path \\\\{1}\\share$"']
+        assert values == "{1}: what 0x9000 gives back"
+
+    def test_the_same_text_given_back_is_no_value(self) -> None:
+        held = {"value": 2, "made_by": "0x9000"}
+        (said,), values = self._said([self._joined(self.SAME, held, value=1), {"value": 1}, "b"])
+        assert said == "{1} {1} b" and values == "{1}: what 0x9000 gives back"
+        (said,), _values = self._said([self._joined(self.SAME, "a")])
+        assert said == "a"
+
+    def test_a_list_of_texts_is_joined_where_it_was_read_whole(self) -> None:
+        (said,), _values = self._said([self._joined(self.JOIN, "a", "b", "c")])
+        assert said == "abc"
+        for broken in (
+            self._joined(self.JOIN, "a", None, "c"),
+            self._joined(self.JOIN, "a", "b", left_out=2),
+        ):
+            (said,), values = self._said([broken])
+            assert said == "{1}" and "runtime.concatstrings gives back, given" in values
+
+    @pytest.mark.parametrize(
+        ("given", "said"),
+        [
+            # A buffer that was not read stands before the texts.
+            ((None, "a", "b", "c"), "abc"),
+            (("a", None, "c"), "a{1}c"),
+            (("a", None), "a{1}"),
+            # Which text was not read is not known.
+            ((None, "b"), "{1}"),
+            (("a", "b"), "{1}"),
+            (("a", "b", "c", "d"), "{1}"),
+            (("x" * 4096, "b", "c"), "{1}"),
+        ],
+    )
+    def test_texts_are_joined_only_where_each_is_accounted_for(
+        self, given: tuple[Any, ...], said: str
+    ) -> None:
+        assert self._said([self._joined(self.JOIN3, *given)])[0] == [said]
+
+    def test_no_other_maker_joins(self) -> None:
+        for by in (self.FORMAT, "0x9000", "CreateFileW", "runtime.concatstring2"):
+            (said,), values = self._said([self._joined(by, "a", "b")])
+            assert said == "{1}" and values.endswith('gives back, given "a", "b"')
+
+    def test_what_the_maker_holds_is_said_of_it(self) -> None:
+        texts = ["ab", "GetThing failed", "GetThing failed", "x" * 61, "no thing", "third text"]
+        row = {
+            "function": "0x9000",
+            "imports": [{"name": f"Import{n}"} for n in range(5)],
+            "plain_strings": [{"text": t, "at": hex(0x8000 + 64 * n)} for n, t in enumerate(texts)],
+        }
+        _said, values = self._said([{"made_by": "0x9000"}], rows=[row])
+        assert values == (
+            "{1}: what 0x9000 (calls Import0, Import1, Import2; "
+            'holds the texts "GetThing failed", "no thing") gives back'
+        )
+        _said, values = self._said([{"made_by": self.FORMAT}])
+        assert values == f"{{1}}: what {self.FORMAT} lib.Format gives back"
+
+    def test_numbers_are_given_in_the_order_the_values_are_met(self) -> None:
+        first, second = {"value": 9, "made_by": "0x9000"}, {"value": 4, "handed_in": "rbx"}
+        said, values = self._said([first, second], [{"value": 4}, {"value": 9}])
+        assert said == ["{1} {2}", "{2} {1}"]
+        assert values.startswith("{1}: what 0x9000") and "{2}: an argument" in values
+
+    def test_two_places_are_two_numbers_told_together(self) -> None:
+        made = {"made_by": self.FORMAT, "made_from": ["15:04"]}
+        (said,), values = self._said([made, "/b", dict(made)])
+        assert said == "{1} /b {2}"
+        assert (
+            values == f'{{1}}, {{2}}: each what {self.FORMAT} lib.Format gives back, given "15:04"'
         )
 
-    def test_a_choice_is_no_text_of_a_command(self) -> None:
-        assert _word(MadeFrom(("a", "b"), chosen=True)) == _GAP
-        assert _word(MadeFrom((), by="0x2000", number=1)) == _GAP
+    def test_a_number_in_braces_of_a_text_is_written_apart_from_ours(self) -> None:
+        text = self._joined(self.JOIN3, "{1} {x} {", {"handed_in": "rax"}, "} {22}")
+        (said,), _values = self._said(["{3}", text, "{a}"])
+        assert said == '"\\x7b3}" "\\x7b1} {x} {{1}} \\x7b22}" {a}'
+        assert VALUE_RE.findall(said) == ["1"]
+
+    def test_a_cut_text_keeps_its_own_braces_apart(self) -> None:
+        text = self._joined(self.JOIN2, "{5}{6} ", {"handed_in": "rax"})
+        held = self._read([text])
+        (one,) = held.lists
+        said = CallWords.of(held, 0x1000).words(one, lambda t: f'"{t[:4]}" (cut)')
+        assert said == '`"\\x7b5}{" (cut)`'
+
+    def test_a_value_joined_of_itself_over_and_over_stays_short(self) -> None:
+        first = {"value": 1, "made_by": "0x9000"}
+        twice = [
+            self._joined(self.JOIN2, {"value": n}, {"value": n}, value=n + 1) for n in range(1, 40)
+        ]
+        (said,), _values = self._said([first, *twice, "end"])
+        assert said.startswith("{1} {1}{1} {1}{1}{1}{1} ") and len(said) < 4_000
+        circle = self._joined(self.JOIN2, "a", {"value": 1}, value=1)
+        assert self._said([circle])[0] == ["a{1}"]
+
+    def test_an_answer_written_before_is_still_read(self) -> None:
+        (said,), values = self._said([{"made_from": ["a b", None]}, None, {"made_from": [None]}])
+        assert said == "{1} {2} {3}"
+        assert values == (
+            '{1}: what a call the index does not name gives back, given "a b", ?; '
+            "{2}, {3}: where it comes from was not read"
+        )
+
+    def _commands(self, *items: Any) -> list[tuple[str, tuple[str, ...]]]:
+        cell = {"at": "0x1000", "entries": len(items) + 1, "items": ["sc", *items]}
+        data = {
+            "rows": [{"function": "0x1000", "text_lists": [cell]}],
+            "function_names": self.NAMES,
+            "own_functions": {"0x1000": 64},
+        }
+        entry = LedgerEntry(
+            id="ev_0001", tool="function_index", agent="pipeline", ok=True, output=json.dumps(data)
+        )
+        return [(one.program, one.words) for one in commands_held([entry])[1]]
+
+    def test_a_command_of_the_code_is_read_as_it_is_run(self) -> None:
+        host = self._joined(self.JOIN2, "\\\\", {"value": 1, "handed_in": "rax"})
+        made = self._joined(self.FORMAT, "a %s", {"value": 1})
+        run = self._joined(self.JOIN3, 'binPath="', made, '"')
+        assert self._commands(host, self._joined(self.JOIN2, "cre", "ate"), "Name1", run) == [
+            ("sc", (f"\\\\{_GAP}", "create", "Name1", f'binPath="{_GAP}a %s{_GAP}"'))
+        ]
+        # Another maker's texts stand apart, and a choice is no text of a command.
+        ((_program, words),) = self._commands(made, {"one_of": ["a", "b"]}, {"value": 1})
+        assert words == (f"a %s{_GAP}{_GAP}", _GAP, _GAP)
 
 
 def test_many_places_paths_meet_at_cost_what_their_code_does() -> None:

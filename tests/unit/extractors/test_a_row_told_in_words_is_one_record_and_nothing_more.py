@@ -16,10 +16,10 @@ import pytest
 
 from malspark.core.declared_reading import facts_record
 from malspark.extractors.act_rows import ActRows, ReadCode, RowCheck, row_stands
-from malspark.extractors.told_rows import _Record, tells_a_record
+from malspark.extractors.told_rows import _Record, tells_a_line, tells_a_record
 from malspark.schemas.evidence import LedgerEntry
 from malspark.schemas.isr_models import ROW_KIND_UNREAD, ROW_NOT_FOUND
-from tests.linear_cost import assert_scales_grown
+from tests.linear_cost import assert_scales, assert_scales_grown
 
 EVENT = "cmd.exe /c vssadmin delete shadows /all"
 OLD, NEW = "C:\\data\\old.txt", "C:\\data\\new.txt"
@@ -624,6 +624,58 @@ class TestACallOfTheIndex:
     def test_without_what_the_call_is_given_says_nothing_of_it(self) -> None:
         for row in ("0x401080", "To 0x402000: 0x401080", "0x401080 ...", "0x401080 `...`"):
             assert _checked(self._index(), row).note, row
+
+    MADE = ({"value": 1, "handed_in": "rax"}, {"value": 2, "made_by": "0x403000"})
+
+    def _with_values(self) -> LedgerEntry:
+        host = {"made_by": "0x404000", "made_from": ["/node:", self.MADE[0]]}
+        share = {"made_by": "0x404000", "made_from": ["run of ", self.MADE[1]]}
+        cell = {"at": "0x401080", "entries": 4, "items": ["wmic", host, "call", share]}
+        row = {"function": "0x401000", "text_lists": [cell]}
+        names = {"0x404000": "runtime.concatstring2"}
+        held = {"image_base": "0x400000", "rows": [row], "function_names": names}
+        return _entry("function_index", held).model_copy(
+            update={"facts": facts_record("static", "function_index")}
+        )
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x401080 `wmic /node:{1} call "run of {2}"`',
+            "0x401080 wmic /node:<this machine> call run of <the share>",
+            "0x401080 `wmic /node:<this machine> call ... {2}`",
+            '0x401080 `wmic ... call "run of {2}"`',
+            "0x401080 `wmic /node:... call`",
+            "0x401080 `wmic /node:{1} ...` ... {1}: an argument of this function",
+        ],
+    )
+    def test_is_found_with_its_values_or_words_for_them(self, row: str) -> None:
+        assert _checked(self._with_values(), row) == RowCheck()
+
+    @pytest.mark.parametrize(
+        "row",
+        [
+            '0x401080 `wmic /node:{2} call "run of {2}"`',
+            '0x401080 `wmic /node:{1} call "run of {1}"`',
+            "0x401080 `wmic <this machine> call ...`",
+            "0x401080 `wmic /node:<this machine> start ...`",
+            "0x401080 `wmic /node:<this machine><another> call`",
+            "0x401080 `{1} ... {2}`",
+            "0x401080 `<this machine> ... <the share>`",
+        ],
+    )
+    def test_with_another_value_or_none_of_its_texts_is_not(self, row: str) -> None:
+        assert _checked(self._with_values(), row).note
+
+    def test_words_of_its_own_stay_linear(self) -> None:
+        def build(size: int) -> tuple[str, list[str]]:
+            line = "0x401080 `" + "ab{1}" * size + "`"
+            return "0x401080 `... " + "ab<it>" * 16 + "x`", [f"to 0x1: {line}"] * 2
+
+        assert_scales(build, 2_000, lambda held: tells_a_line(held[0], held[1]))
+        row, lines = build(200)
+        assert not tells_a_line(row, lines)
+        assert not tells_a_line(row.replace("ab<it>", "ab<it>" * 2), lines)
 
     def test_its_texts_alone_name_no_call(self) -> None:
         for row in ('"netsh" ... "enable=Yes"', "group=Found Things"):
