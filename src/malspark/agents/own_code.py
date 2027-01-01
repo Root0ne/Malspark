@@ -94,6 +94,7 @@ from malspark.schemas.evidence import LedgerEntry
 __all__ = [
     "CodeShown",
     "Listed",
+    "ListedText",
     "OwnCode",
     "OwnFunction",
     "cited",
@@ -222,6 +223,15 @@ class Listed:
     in_part: Mapping[int, tuple[str, ...]] = field(default_factory=dict)
 
 
+class ListedText(NamedTuple):
+    """The listing one entry holds of one function, and whether it proves to be whole."""
+
+    entry: str
+    text: str
+    whole: bool
+    disassembled: bool
+
+
 @dataclass
 class CodeShown:
     """Which entries show the code of a place, by the text each holds (:func:`code_shown`).
@@ -236,6 +246,8 @@ class CodeShown:
     # The entries that hold the whole body of a function, and those that hold its beginning.
     bodies: dict[int, dict[str, None]] = field(default_factory=dict)
     begun: dict[int, dict[str, None]] = field(default_factory=dict)
+    # What each entry lists of a function, in the order read: the one place that gives the text.
+    texts: dict[int, list[ListedText]] = field(default_factory=dict)
     # The functions an answer may show more of than its text proves.
     untold: set[int] = field(default_factory=set)
     # Whether an answer shows a function nobody can place.
@@ -252,6 +264,12 @@ class CodeShown:
             if shown:
                 found |= dict.fromkeys(e for e, end in shown.items() if not before or address < end)
         return tuple(found)
+
+    def add_listing(
+        self, start: int, entry_id: str, text: str, whole: bool, disassembled: bool = False
+    ) -> None:
+        """What one entry lists of the function at ``start``."""
+        self.texts.setdefault(start, []).append(ListedText(entry_id, text, whole, disassembled))
 
     def add_lines(
         self, entry_id: str, lines: Iterable[ListedLine], *, joined: bool = False
@@ -274,21 +292,31 @@ class CodeShown:
         output = _without_the_map(str(getattr(entry, "output", "") or ""))
         members = _members(output)
         unread = False
-        for said, less in members.values() if members else (_listing(output),):
+        for key, (said, less) in members.items() if members else (("", _listing(output)),):
             text = _read_text(said)
             if text.nothing:
                 continue
             if _instructions(text.at):
                 self.add_lines(entry.id, text.at, joined=True)
+                start = self.places.of(text.at[0].address)
+                whole = _Shown(self.places).whole(start, text, False, True) and not less
+                self.add_listing(start, entry.id, said, whole, True)
                 continue
             if "{" not in said or not text.starts or not holds_code(said):
                 unread = True
+                if text.body and holds_code(said):
+                    self._add_unnamed(entry, key, said, not (text.cut or less))
                 continue
             # A text may hold several functions: the first body is of the name it starts with.
             named = [m["name"] for m in _SIGNATURE.finditer(_ASIDE.sub(" ", said))]
             starts = [at for name in dict.fromkeys(named) if (at := self._start(name)) is not None]
             first = self._start(text.starts)
-            if first is not None and text.body and not (text.cut or less) and len(starts) == 1:
+            whole = text.body and not (text.cut or less)
+            if first is None:
+                self._add_unnamed(entry, key, said, whole)
+            else:
+                self.add_listing(first, entry.id, said, whole and len(starts) == 1)
+            if first is not None and whole and len(starts) == 1:
                 self.bodies.setdefault(first, {})[entry.id] = None
                 continue
             if first is not None:
@@ -300,6 +328,13 @@ class CodeShown:
         if unread:
             # No error, and in no form read here: it may show the function it was asked for.
             self.untold.update(self._named_in_call(entry))
+
+    def _add_unnamed(self, entry: Any, key: int | str, said: str, whole: bool) -> None:
+        """A listing that names no function by an address: of the one its key in the answer
+        writes, or of the only one the call names."""
+        asked = [self.places.of(key)] if isinstance(key, int) else self._named_in_call(entry)
+        if len(set(asked)) == 1:
+            self.add_listing(asked[0], entry.id, said, whole)
 
     def _named_in_call(self, entry: Any) -> list[int]:
         """The starts of the functions whose addresses the arguments of a call write."""
@@ -895,6 +930,10 @@ def functions_listed(
             full = text is not None and page.filled(text)
             if address is None or in_range:
                 shown.add(entry_id, address, lines, full)
+                if shows is not None and text is not None and said and _instructions(text.at):
+                    # A range of code is of the function its first line stands in.
+                    first = places.of(text.at[0].address)
+                    shows.add_listing(first, entry_id, said, False, True)
                 continue
             at = places.of(address)
             if text is None or said is None:
@@ -905,9 +944,11 @@ def functions_listed(
                     tool = str(getattr(entry, "tool", "") or "")
                     held = shown.pages.setdefault((at, tool), [])
                     held.append((page.start, said, full, disassembled, entry_id))
-            if shows is not None and text is not None and said is not None and not disassembled:
+            if shows is not None and text is not None and said is not None:
                 # A name the index has elsewhere is of that function, whatever was asked for.
-                of = places.named.get(printed) or at
+                of = at if disassembled else places.named.get(printed) or at
+                shows.add_listing(places.of(of), entry_id, said, proved, disassembled)
+            if shows is not None and text is not None and said is not None and not disassembled:
                 if proved:
                     shows.bodies.setdefault(places.of(of), {})[entry_id] = None
                 elif printed and holds_code(said):
