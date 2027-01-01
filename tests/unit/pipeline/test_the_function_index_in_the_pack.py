@@ -360,6 +360,47 @@ class TestTheProgramsOwnFunctionsStandFirst:
         line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
         assert f'table of 2 texts, read {ended}, at 0x500100: "one", "two"' in line
 
+    def test_a_text_of_another_form_than_the_rest_of_its_table_stands_first(self) -> None:
+        texts = [*(f"Name{i}" for i in range(12)), "name*.ext"]
+        table = {"at": "0x500100", "entries": 13, "texts": texts}
+        line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
+        assert (
+            "table of 13 texts at 0x500100, first the 1 with a punctuation mark that no other "
+            'one has: "name*.ext", "Name0", "Name1", ' in line
+        )
+        assert line.count("name*.ext") == 1
+
+    def test_a_text_handed_to_a_call_stands_in_that_call_alone(self) -> None:
+        run = {"at": "0x407010", "callee": "0x409000", "before": ["tool"], "entries": 3}
+        own = {
+            "plain_strings": _texts("tool", "the first", "apart"),
+            "text_lists": [run | {"items": ["/in", "the first", None]}],
+        }
+        index = _with_own({0x7000: own})
+        index.structured["function_names"]["0x409000"] = "lib.start"
+        head, line = render_pack([index], 0).split("\n")[:2]
+        assert (
+            '): 1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
+            '<made at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
+        ) in line
+        # What the mark is stands in the head, and only where a line holds one.
+        assert head.count("where <made at run time> or ? stands, the index has no") == 1
+        own["text_lists"] = [run | {"items": ["/in", "the first"], "entries": 2}]
+        head, line = render_pack([_with_own({0x7000: own})], 0).split("\n")[:2]
+        assert "made at run time" not in head + line and '`tool /in "the first"`' in line
+
+    def test_the_first_functions_that_call_one_are_named(self) -> None:
+        callers = [hex(BASE + 0x7100 + 0x10 * i) for i in range(5)]
+        own = {
+            0x7000: {"plain_strings": _texts("a"), "callers": callers},
+            0x7100: {"plain_strings": _texts("b"), "callers": [hex(BASE + 0x7000)]},
+        }
+        one, two = render_pack([_with_own(own)], 0).split("\n")[1:3]
+        assert one.endswith(
+            'called by 0x407100 "main.f7100", 0x407110, 0x407120 and 2 more; calls 0'
+        )
+        assert two.endswith('called by 0x407000 "main.f7000"; calls 0')
+
     def test_a_long_line_is_bounded_and_says_what_it_leaves_out(self) -> None:
         texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))
         calls = [{"name": f"SomeImport{i:03d}"} for i in range(200)]

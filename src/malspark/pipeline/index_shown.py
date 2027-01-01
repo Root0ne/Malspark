@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from malspark.agents.tool_answer_clearing import INDEX_READ_CHARS
+from malspark.analysis.handed_calls import has_a_gap
 from malspark.analysis.program_map import ProgramFunction, ProgramMap, answer_map, row_texts
 from malspark.pipeline.index_lines import (
     NAME_CHARS,
@@ -371,9 +372,16 @@ def _laid_out(
 ) -> tuple[_Shown, int]:
     """The head and the lines of the given functions in ``room``, and how many of them stand
     in ``above`` and are left out for it."""
+    marks = any(
+        has_a_gap(call)
+        for _row, held in (*own, *others)
+        if held is not None
+        for call in index.read.lists_of.get(held.address, ())
+    )
 
     def head(shown: bool) -> str:
-        said = index_head(index.data, index.entry_id, len(index.read.own()), shown=shown)
+        own_functions = len(index.read.own())
+        said = index_head(index.data, index.entry_id, own_functions, shown=shown, marks=marks)
         return marked_cut(f"{index.lead}{said}", max(1, room // _HEAD_SHARE))
 
     left = room - max(len(head(True)), len(head(False))) - 1
@@ -382,17 +390,18 @@ def _laid_out(
     left -= len(quiet_line) + 1 if quiet_line else 0
     # The own functions with no row keep the room of their number at least.
     counted = len(_bare_line(bare, 0, index.cut)) + 1 if bare else 0
-    own_lines = _own_lines(own, index.entry_id, index.labels, max(0, left - counted))
+    room_left = max(0, left - counted)
+    own_lines = _own_lines(own, index.entry_id, index.labels, room_left, index.read)
     fresh = [line for line in own_lines if line not in above]
     kept_own, _gone = _fitting(fresh, left - counted)
     left -= sum(len(line) + 1 for line in kept_own)
     named = _bare_line(bare, left - 1, index.cut) if bare and left > counted else ""
     left -= len(named) + 1 if named else 0
-    rows = [_row_line(row, index.entry_id, index.labels, held) for row, held in others]
+    rows = [_row_line(row, index.entry_id, index.labels, held, index.read) for row, held in others]
     # A row that alone takes more than the room is written within the bound of an own one.
     for at, (row, held) in enumerate(others):
         if held is not None and len(rows[at]) >= left:
-            rows[at] = _own_line(row, index.entry_id, index.labels, held)
+            rows[at] = _own_line(row, index.entry_id, index.labels, held, index.read)
     fresh_rows = [line for line in rows if line not in above]
     kept, _gone = _fitting(fresh_rows, left)
     stand_above = len(own_lines) - len(fresh) + len(rows) - len(fresh_rows)

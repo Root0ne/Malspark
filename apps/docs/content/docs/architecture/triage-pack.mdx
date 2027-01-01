@@ -470,10 +470,14 @@ shows is quoted or fenced. A row states what and where and names no behaviour.
 The index's lines in the pack (`pipeline.index_lines`) begin with the
 functions of the program's own code, where the file's own function table states
 them (`own_functions`): those holding artefacts first, by how many, then by
-address. Such a line gives the function's name, its size, the imports it calls,
-the texts it refers to (quoted and escaped, and a table of texts as how many it
-holds, where, and its texts), the rules matched in it and its callers and
-callees counted. The lines are written whole where together they take at most
+address. Such a line gives the function's name, its size, the calls it hands texts to
+(each by its address and as one line, its texts in the order they are handed over, in
+the form the note beside a code listing has), the texts none of these calls takes
+(quoted and escaped, and a table of texts as how many it holds, where, and its texts),
+the imports it calls, the rules matched in it, the first three functions that call it by
+address and name, and its callees counted. Where up to three texts of a table hold a
+punctuation mark no other text of it has, they stand before the others, and the line says
+so. What a mark for a part made at run time is stands in the head. The lines are written whole where together they take at most
 1,500 characters each and fit the pack's room; else each is held to about 1,500
 characters, a text to 160 and a table's text to 60. The program's own functions
 with no artefact follow on one line, by address and size; where the entry was
