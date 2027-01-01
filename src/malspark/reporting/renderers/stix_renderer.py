@@ -9426,6 +9426,7 @@ def _recorded_text(
     entry's own call asked for: what only repeats its call is left out.
     """
     from malspark.analysis.detonation_reads import later_detonation_name
+    from malspark.providers.sandbox_tools import ACTED_BY_KEY, INDICATOR_KINDS_KEY
 
     watches = kind in _WATCHING_KINDS
     # A signature's row states the tree of the processes its indicators name,
@@ -9491,6 +9492,12 @@ def _recorded_text(
                     )
                     value = {key: _less(item, made) for key, item in value.items() if key != "pids"}
                 for key, item in reversed(list(value.items())):
+                    if watches and (
+                        (key == ACTED_BY_KEY and "indicators_stated" in value)
+                        or (key == INDICATOR_KINDS_KEY and "left_out" in value)
+                    ):
+                        # The answer's words on its rows, listed or not: no row of the record.
+                        continue
                     if watches and str(key).lower().replace("_", "") in _COMMAND_KEYS:
                         why = counts if isinstance(counts, str) else LEFT_COMMAND
                         stack.append((item, LEFT_OTHER if counts is False else why))

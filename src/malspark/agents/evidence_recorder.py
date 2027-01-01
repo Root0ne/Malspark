@@ -2761,7 +2761,7 @@ def _record_tool(
         the conversation has not the room of a whole one, and none where it has no room for
         that either.
         """
-        from malspark.agents.listing_notes import MAX_LISTS_CHARS, NOTE_SIZES
+        from malspark.agents.listing_notes import LISTS_SIZES, NOTE_SIZES
         from malspark.llm.context_window import ContextBudget
 
         if listings is None or entry is None:
@@ -2771,8 +2771,11 @@ def _record_tool(
             limit = next(
                 (n for n in NOTE_SIZES if room is None or room.room_for(n, recorder.agent)), 0
             )
-            whole = limit + MAX_LISTS_CHARS
-            lists = MAX_LISTS_CHARS if room is None or room.room_for(whole, recorder.agent) else 0
+            lists = next(
+                n
+                for n in LISTS_SIZES
+                if not n or room is None or room.room_for(limit + n, recorder.agent)
+            )
             note = listings.note(entry, text, limit, schema_says, lists) if limit else ""
         except Exception as exc:  # noqa: BLE001 — a note is never worth a lost call
             logger.debug("the note on the listing of '%s' was not read (%s).", name, exc)

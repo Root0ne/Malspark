@@ -1098,6 +1098,20 @@ INDICATOR_KEYS: tuple[str, ...] = (
 # What an item states of a process only indicators it does not list name.
 _REST_PROCESS_KEYS = ("id", "image", SAMPLE_TREE_KEY, "not_listed", "not_settled")
 
+# What an answer says of a signature beside its indicators: which images acted in how many
+# of them, and where it leaves some out, the kinds of row the report states.
+ACTED_BY_KEY = "acted_by"
+INDICATOR_KINDS_KEY = "kinds"
+# How many kinds (who acted, on whom) are told of one signature, how many different acts of
+# one kind and values of one act, how many images acted, and how much of an act or a value.
+KINDS_SHOWN = 8
+KIND_ACTS_SHOWN = 4
+ACTED_BY_SHOWN = 6
+KIND_TEXT_CHARS = 160
+# Of a kind whose rows pair two processes, where the process list gives the one acted on as
+# a child of the one that acted, by their ids: who started it, and nothing of what the act was.
+KIND_STARTED = "in {all_of_them} the process acted on is a child the acting one had started"
+
 # Said once, under this key, by an answer that lists an indicator holding what
 # was acted on and no word of what was done with it
 # (``IndicatorFields.act_in_description``). It is on no row and takes none of
@@ -1498,6 +1512,89 @@ class SignatureIndicators:
         self._named_in_tree_as[name] = said
         return said
 
+    def acted_by(self, name: str) -> str:
+        """Which images acted in ``name``'s indicators, each with its rows; ``""`` for none named.
+
+        ``wmic.exe ×8``; the side of the sample's process tree stands after the images of each
+        side, unless all are in the tree. Rows that name no acting process are counted last. An
+        image is one however its letters are cased, in the spelling met first.
+        """
+        sides: dict[Any, Counter[str]] = {}
+        spelt: dict[str, str] = {}
+        unnamed = 0
+        for one, times in zip(*self.resolved(name), strict=True):
+            process = one.get(PROCESS)
+            if isinstance(process, dict):
+                side = process.get(SAMPLE_TREE_KEY)
+                image = _image_said(process)
+                image = spelt.setdefault(image.lower(), image)
+                sides.setdefault(side, Counter())[image] += times
+            else:
+                unnamed += times
+        if not sides:
+            return ""
+        parts = []
+        for side in sorted(sides, key=lambda one: (one is not True, one is not False)):
+            ranked = sides[side].most_common()
+            said = [f"{image} ×{count}" for image, count in ranked[:ACTED_BY_SHOWN]]
+            if rest := ranked[ACTED_BY_SHOWN:]:
+                said.append(f"{len(rest)} more images ×{sum(count for _image, count in rest)}")
+            said_side = len(sides) > 1 or side is not True
+            parts.append(", ".join(said) + (f" {_side_said(side)}" if said_side else ""))
+        if unnamed:
+            parts.append(f"no process named ×{unnamed}")
+        return "; ".join(parts)
+
+    def kinds(self, name: str) -> list[str]:
+        """The kinds of row ``name``'s indicators are, each with its count, over the whole report.
+
+        A kind is who acted and on whom, by image and side of the sample's process tree; it
+        holds the different acts of its rows (the event, the description without the pids of
+        the row's own processes), each with the values it was done on, the most frequent first
+        (:func:`_acts_said`). At most :data:`KINDS_SHOWN` kinds; the rest are counted. Where a
+        pair's second process is a child the first one started, by the ids of the process
+        list, the kind says so (:data:`KIND_STARTED`).
+        """
+        rows: Counter[str] = Counter()
+        acts: dict[str, dict[str, Counter[str]]] = {}
+        started: Counter[str] = Counter()
+        spelt: dict[str, str] = {}
+        for one, times in zip(*self.resolved(name), strict=True):
+            who = _pair_said(one.get(PROCESS), one.get(TARGET))
+            who = spelt.setdefault(who.lower(), who)
+            rows[who] += times
+            values = one.get(VALUES)
+            held = ", ".join(f"{k}={v}" for k, v in (values or {}).items())
+            acts.setdefault(who, {}).setdefault(_act_said(one), Counter())[held] += times
+            started[who] += times if self._started_by_the_actor(one) else 0
+        ranked = rows.most_common()
+        said = []
+        for who, count in ranked[:KINDS_SHOWN]:
+            done = _acts_said(acts[who])
+            text = f"{who} ×{count}" + (f": {done}" if done else "")
+            if started[who]:
+                whole = "each row" if started[who] == count else f"{started[who]} of these rows"
+                text += f" ({KIND_STARTED.format(all_of_them=whole)})"
+            said.append(text)
+        if rest := ranked[KINDS_SHOWN:]:
+            said.append(f"{len(rest)} more kinds ×{sum(count for _who, count in rest)}")
+        return said
+
+    def _started_by_the_actor(self, one: Mapping[str, Any]) -> bool:
+        """Whether the process list gives an indicator's target as a child of its process."""
+        from malspark.schemas.process_identity import ProcessKey
+
+        acting, target = one.get(PROCESS), one.get(TARGET)
+        if not isinstance(acting, dict) or not isinstance(target, dict):
+            return False
+        if acting.get("not_settled") or target.get("not_settled"):
+            return False
+        task = str(one.get(INDICATOR_TASK) or "")
+        listed = self._rows.get(ProcessKey(task, str(target.get("id")))) or []
+        return len(listed) == 1 and pid_of(stated_id(listed[0], PROCESS_PARENT_KEYS)) == str(
+            acting.get("id")
+        )
+
     def holds_text(self, name: str, needle: str) -> bool:
         """Whether one of ``name``'s indicators, as the entry states it, holds ``needle``."""
         return bool(needle) and any(_held_text(one, needle) for one in self.resolved(name)[0])
@@ -1507,10 +1604,12 @@ class SignatureIndicators:
 
         At most ``SIGNATURE_INDICATORS_SHOWN`` in the one order; the rest are
         counted, with the call and the offset that list them
-        (``indicators_left_out``, ``indicators_read``), and the processes they
+        (``indicators_left_out``, ``indicators_read``), the kinds of all its
+        rows are told there (:meth:`kinds`), and the processes the rest
         name are named there (:meth:`_named_by_the_rest`). The item says on
-        which side of the sample's process tree its processes are, as the
-        view's row does (:meth:`in_tree`). ``{}`` where none is stated.
+        which side of the sample's process tree its processes are and which
+        images acted, as the view does (:meth:`in_tree`, :meth:`acted_by`). ``{}`` where
+        none is stated.
         """
         if self.fields is None or not isinstance(signature, dict):
             return {}
@@ -1528,12 +1627,15 @@ class SignatureIndicators:
         in_tree = self.in_tree(name)
         if in_tree is not None:
             out[SAMPLE_TREE_KEY] = in_tree
+        if acted := self.acted_by(name):
+            out[ACTED_BY_KEY] = acted
         left = sum(times) - sum(times[: len(shown)])
         if left:
             out["indicators_left_out"] = {
                 "signature": _written_name(name),
                 "left_out": left,
                 "offset": len(shown),
+                INDICATOR_KINDS_KEY: self.kinds(name),
                 **self._named_by_the_rest(shown, stated[len(shown) :]),
             }
             out["indicators_read"] = INDICATORS_READ.format(page=SIGNATURE_INDICATORS_PAGE)
@@ -1575,6 +1677,97 @@ class SignatureIndicators:
         return out
 
 
+def _side_said(side: Any) -> str:
+    """Where a process stands to the sample's process tree, in words."""
+    if not isinstance(side, bool):
+        return "not placed by the report"
+    return f"{'in' if side else 'outside'} the sample's process tree"
+
+
+def _image_said(process: Mapping[str, Any]) -> str:
+    """A resolved process by its image, or that the report's list does not settle one."""
+    if process.get("not_settled"):
+        return "a process id the report lists more than once"
+    return str(process.get("image") or "a process the report's list does not name")
+
+
+def _pair_said(acting: Any, target: Any) -> str:
+    """``reg.exe (in the sample's process tree)``, or ``a.exe -> b.exe (both in …)``."""
+    named = [one for one in (acting, target) if isinstance(one, dict)]
+    if not named:
+        return "no process named"
+    images = [_image_said(one) for one in named]
+    if not isinstance(acting, dict):
+        images[0] = f"no acting process named -> {images[0]}"
+    sides = [_side_said(one.get(SAMPLE_TREE_KEY)) for one in named]
+    if len(named) > 1 and sides[0] != sides[1]:
+        return " -> ".join(f"{i} ({side})" for i, side in zip(images, sides, strict=True))
+    both = "both " if len(named) > 1 else ""
+    return f"{' -> '.join(images)} ({both}{sides[0]})"
+
+
+def _act_said(one: Mapping[str, Any]) -> str:
+    """What an indicator states was done, without the ids of its own processes.
+
+    Where an id stands more than once, the one before a word counts something (``4 bytes``)
+    and is kept, unless it is named a process's id.
+    """
+    words = str(one.get(DESCRIPTION) or "")
+    ids = {
+        str(one[key][field])
+        for key in (PROCESS, TARGET)
+        if isinstance(one.get(key), dict)
+        for field in ("id", "guest_pid")
+        if one[key].get(field)
+    }
+    number = r"(?<![\w.])\d+(?![\w.])"
+    stands = Counter(re.findall(number, words))
+
+    def less_its_id(found: re.Match[str]) -> str:
+        counts = stands[found[0]] > 1 and re.match(r"\s+\w", words[found.end() : found.end() + 9])
+        named = re.search(
+            r"(?i)\b(?:pid|process) $", words[max(0, found.start() - 9) : found.start()]
+        )
+        return found[0] if found[0] not in ids or (counts and not named) else "…"
+
+    words = re.sub(number, less_its_id, words)
+    return ", ".join(part for part in (str(one.get(EVENT) or ""), words) if part)
+
+
+def _acts_said(acts: Mapping[str, Counter[str]]) -> str:
+    """The acts of one kind with their values, each with its rows; ``""`` where none is stated.
+
+    An act's values are listed where they are few; of many the number is said with the first
+    of them. At most :data:`KIND_ACTS_SHOWN` acts, and as many values of one.
+    """
+    if not any(act or any(values) for act, values in acts.items()):
+        return ""
+    ranked = sorted(acts.items(), key=lambda item: -sum(item[1].values()))
+    said = []
+    for act, values in ranked[:KIND_ACTS_SHOWN]:
+        rows = sum(values.values())
+        text = (_cut_text(act) or "no act stated") + (f" ×{rows}" if len(ranked) > 1 else "")
+        few = len(values) <= KIND_ACTS_SHOWN
+        shown = [
+            _cut_text(value or "no value stated")
+            + (f" ×{count}" if few and len(values) > 1 else "")
+            for value, count in (values.most_common() if few else list(values.items())[:1])
+        ]
+        if not few:
+            text += f", {len(values)} different values, the first {shown[0]}"
+        elif any(values):
+            text += f", {', '.join(shown)}"
+        said.append(text)
+    if rest := ranked[KIND_ACTS_SHOWN:]:
+        rows = sum(sum(values.values()) for _act, values in rest)
+        said.append(f"{len(rest)} more acts ×{rows}")
+    return "; ".join(said)
+
+
+def _cut_text(text: str) -> str:
+    return text if len(text) <= KIND_TEXT_CHARS else text[:KIND_TEXT_CHARS] + "…"
+
+
 def _signature_name(row: Mapping[str, Any]) -> str:
     """A signature row's name, as the view's row states it."""
     return str(row.get("name") or row.get("signature") or "")
@@ -1601,12 +1794,17 @@ def _with_indicators(
     by signature and then in the signature's own order — while the whole
     answer stays within ``room``. Every signature is given its first
     indicator before any is given its second, in that order; one whose first
-    does not fit lists none, and the others are still tried. The room left is
+    does not fit lists none, and the others are still tried. Before them
+    ``acted_by`` says which images acted in how many of each signature's
+    (:meth:`SignatureIndicators.acted_by`), where it takes no more than a
+    quarter of the room the rows leave. The room left is
     filled in the same order, stopping at the first that does not fit: what a
     signature has listed is the head of its own order.
     ``indicators_left_out`` counts, per signature, the indicators past that
     head, with the offset the paged call (``indicators_read``) lists them
-    from; where none is listed, each signature's count is what is left out.
+    from and the kinds of all the signature's rows (:meth:`SignatureIndicators.kinds`),
+    where they take no more than half the room the rows leave; where none is
+    listed, each signature's count is what is left out.
     What is said once of those listed (:meth:`SignatureIndicators.statement`)
     is beside ``room``, so no indicator is left out for it.
     Linear in the page's indicators.
@@ -1620,8 +1818,13 @@ def _with_indicators(
     if _size({**answer, **extras}) > room:
         return answer
     answer.update(extras)
+
+    def _item(name: str, at: int) -> dict[str, Any]:
+        return {INDICATOR_SIGNATURE: _written_name(name), **indicators.resolved(name)[0][at]}
+
     # Every signature's left-out count at its largest, so the counts are
-    # known to fit before any indicator is placed.
+    # known to fit before any indicator is placed; the kinds of their rows too,
+    # where not every indicator fits.
     counts = sum(
         _size(
             {
@@ -1633,10 +1836,20 @@ def _with_indicators(
         for name in names
     )
     left = room - _size(answer) - counts - _size({"indicators": [], "indicators_left_out": []})
+    acted = {_written_name(n): said for n in names if (said := indicators.acted_by(n))}
+    if acted and _size({ACTED_BY_KEY: acted}) <= left // 4:
+        answer[ACTED_BY_KEY] = acted
+        left -= _size({ACTED_BY_KEY: acted})
+    kinds: dict[str, list[str]] = {}
+    every = (_size(_item(n, at)) for n in names for at in range(len(indicators.resolved(n)[0])))
+    if sum(every) > left:
+        kinds = {n: indicators.kinds(n) for n in names if indicators.stated(n) > 1}
+        told = sum(_size({INDICATOR_KINDS_KEY: said}) for said in kinds.values())
+        if told > left // 2:
+            kinds = {}
+        else:
+            left -= told
     head = dict.fromkeys(names, 0)
-
-    def _item(name: str, at: int) -> dict[str, Any]:
-        return {INDICATOR_SIGNATURE: _written_name(name), **indicators.resolved(name)[0][at]}
 
     def _rank(name: str, at: int) -> int:
         return indicator_rank(indicators.resolved(name)[0][at])
@@ -1666,7 +1879,7 @@ def _with_indicators(
                 left -= cost
                 at += 1
             head[name] = at if first else 0
-    if not listed:
+    if not listed and not kinds:
         return answer
     # The platform's own keys of the answer, after its rows.
     answer.update(indicators.statement(listed), indicators=listed)
@@ -1675,7 +1888,8 @@ def _with_indicators(
         times = indicators.resolved(name)[1]
         past = sum(times[head[name] :])
         if past:
-            rest.append({"signature": _written_name(name), "left_out": past, "offset": head[name]})
+            row = {"signature": _written_name(name), "left_out": past, "offset": head[name]}
+            rest.append({**row, INDICATOR_KINDS_KEY: kinds[name]} if name in kinds else row)
     if rest:
         answer["indicators_left_out"] = rest
     else:
@@ -2961,6 +3175,8 @@ def sandbox_items(
     }
     if held.in_part:
         answer["read_in_part"] = True
+    if not kept.items and held.count:
+        answer["searched"] = ITEMS_NONE_MATCHED.format(section=name, count=held.count)
     if kept.missing:
         answer["not_in_section"] = kept.missing
     if kept.missing_more:
@@ -2970,6 +3186,10 @@ def sandbox_items(
     return answer
 
 
+# What an answer the filters leave empty was looked for in.
+ITEMS_NONE_MATCHED = (
+    "the filters keep none of the {count} items of {section}; no other section was searched"
+)
 # What ``sandbox_items`` answers for an argument it cannot read.
 ITEMS_NO_SECTION = "no such section in the sandbox report; the sections are listed"
 ITEMS_BAD_PID = "pid is not a process id in digits"

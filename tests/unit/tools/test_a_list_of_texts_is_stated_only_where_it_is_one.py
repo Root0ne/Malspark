@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from malspark.agents.listing_notes import _list_words
+from malspark.analysis.handed_calls import handed_words
 from malspark.analysis.program_map import _lists
 from malspark.tools import artefact_index
 from tests.linear_cost import assert_scales
@@ -151,9 +151,8 @@ class TestATextTheProgramMayWrite:
         ((cell,), _unsure) = _read(self.BODY, data=ENDED, writable=True)
         (one,) = _lists({"text_lists": [json.loads(json.dumps(cell))]}, 0x1000)
         assert one.texts == {"first part", "second part"}
-        held = "(as the file holds it; the section is writable)"
-        said = f'the list "first part" {held}, "second part" {held}'
-        assert _list_words(one, "", True).endswith(said)
+        held = "<as the file holds it, the program may change it>"
+        assert handed_words(one) == f'`"first part" {held} "second part" {held}`'
 
 
 class TestAListAnEntryMayEnd:
@@ -171,8 +170,7 @@ class TestAListAnEntryMayEnd:
         )
         assert (cell["items"], cell["ends_at_null"]) == (["first part", None], True)
         (one,) = _lists({"text_lists": [cell]}, 0x1000)
-        said = 'the list "first part", (not read here; the list ends there if it is null)'
-        assert _list_words(one, "", True).endswith(said)
+        assert handed_words(one) == '`"first part" <set at run time, or the end of the list>`'
 
     def test_a_list_of_texts_alone_and_one_with_its_number_say_nothing(self) -> None:
         ((one,), _unsure) = _read(TestATextTheProgramMayWrite.BODY, data=ENDED)

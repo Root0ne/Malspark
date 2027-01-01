@@ -17,6 +17,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 
 from malspark.agents.base_agent import BaseAnalyst, _trim_for_synthesis, frame_messages
 from malspark.pipeline.run_state import (
+    FAILED_CALLS,
     RUN_STATE_BEGIN,
     RUN_STATE_END,
     render_run_state,
@@ -91,7 +92,7 @@ class TestWhatTheBlockSays:
     def test_it_counts_the_ledger_and_names_the_failed_tools(self) -> None:
         text = render_run_state(STATE)
         assert "ledger: 6 entries (ev_0001–ev_0006), 5 from the triage pack" in text
-        assert "tools failed: capa (pipeline)" in text
+        assert f"{FAILED_CALLS}: capa [ev_0004] (pipeline)" in text
 
     def test_the_budget_line_is_there_only_when_a_budget_is_given(self) -> None:
         assert "budget" not in render_run_state(STATE)
@@ -284,5 +285,5 @@ class TestNotRunIsNotFailed:
             ],
         }
         text = render_run_state(state)
-        assert "tools failed: capa (pipeline)" in text
-        assert "reputation" not in text.split("tools failed:")[1].splitlines()[0]
+        assert f"{FAILED_CALLS}: capa [ev_0004] (pipeline)" in text
+        assert "reputation" not in text.split(FAILED_CALLS)[1].splitlines()[0]

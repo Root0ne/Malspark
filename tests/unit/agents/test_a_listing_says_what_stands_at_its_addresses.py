@@ -188,7 +188,7 @@ def test_an_address_is_said_once_until_an_answer_is_cleared() -> None:
     assert notes.note(_listing(), "f(&DAT_0053d593);") == ""
     more = notes.note(_listing(), "f(&DAT_0053d593, &DAT_0053d700);")
     assert _LONG not in more and '"net"' in more
-    assert more.endswith(" 1 more stands beside an earlier answer above.")
+    assert more.endswith(" Said beside an earlier answer above: the text at 0x53d593.")
     cleared[0] = 1
     assert notes.note(_listing(), "f(&DAT_0053d593);") == first
 
@@ -211,6 +211,7 @@ def test_a_listing_of_another_file_is_told_nothing() -> None:
         "\x01" * 5_000,
         "\U000e0041" * 3_000,
     ],
+    ids=["a forged line", "controls", "backslashes", "many controls", "many tags"],
 )
 def test_a_hostile_text_or_name_stays_one_quoted_bounded_value(hostile: str) -> None:
     index = _index(
@@ -253,8 +254,11 @@ def test_what_does_not_fit_is_counted_with_where_to_read_it() -> None:
     said = notes.note(_listing(), listing)
     shown = said.count(" of the file")
     assert 3_000 < len(said) <= MAX_NOTE_CHARS
-    assert f"{500 - shown} texts, " in said and said.endswith(f"; {_SERVED}.")
-    # What was only counted is said beside the next listing that names it.
+    left = said.split("Not shown here, and so not absent: the texts at ")[1]
+    assert left.startswith("0x") and said.endswith(f"; {_SERVED}.")
+    named, more = left.split(" and ", 1)
+    assert named.count("0x") + int(more.split(" more")[0]) == 500 - shown
+    # What was only named is said beside the next listing that names it.
     assert f"text {shown:06d} of the file" in notes.note(_listing(), listing)
     assert len(_notes(index).note(_listing(), listing, 1_000)) <= 1_000
 
@@ -1181,7 +1185,7 @@ def test_what_a_search_or_an_address_was_told_is_not_said_again_beside_a_listing
     assert '0x53d000 "Set-Example -Off $true"' in first.note(search, "[]")
     said = first.note(_listing(), listing)
     assert "Set-Example" not in said and '0x53d100 "HKCU' in said
-    assert said.endswith(" 1 more stands beside an earlier answer above.")
+    assert said.endswith(" Said beside an earlier answer above: the text at 0x53d000.")
     # Beside the same answer it is not counted as above, and a cut text is no whole one.
     both = _notes(_searchable()).note(_listing(address="0x53d001"), listing)
     assert both.count("Set-Example -Off") == 1 and "above" not in both
@@ -1199,7 +1203,8 @@ def test_library_functions_are_named_a_few_the_rarest_part_first_and_counted() -
     notes = _notes(_index(function_names=names))
     said = notes.note(_listing(), listing)
     assert "Functions: 0x420000 os/exec.(*Cmd).Run; 0x410000 runtime.helper0; " in said
-    assert said.count("runtime.helper") == 7 and f"Not shown here: 23 functions; {_SERVED}" in said
+    assert said.count("runtime.helper") == 7 and said.endswith(f" more; {_SERVED}.")
+    assert "Not shown here, and so not absent: the functions 0x410070, 0x410080, " in said
     assert "runtime.helper7" in notes.note(_listing(), listing)
     # Where the index does not say which code is the program's own, every name counts alike.
     plain = _index(function_names=names, own_functions={})
@@ -1500,3 +1505,39 @@ def test_a_fact_of_the_note_is_held_by_the_index_entry() -> None:
     # A citation of the listing alone, which shows the address only, is offered the index.
     found = asked("ev_0100")
     assert found and all("ev_0024" in finding.message for finding in found)
+
+
+def test_naming_what_is_left_out_takes_little_from_what_is_said() -> None:
+    at = [0x53D000 + 0x40 * n for n in range(200)]
+    texts = [{"text": f"a text with the number {n:03d}", "at": hex(a)} for n, a in enumerate(at)]
+    index = _index(rows=[{"function": "0x401000", "plain_strings": texts}])
+    said = _notes(index).note(_listing(), "\n".join(f"  &DAT_{a:08x};" for a in at))
+    told, left = said.split(" Not shown here, and so not absent: ")
+    assert len(left) <= 320 and " more; " in left
+    assert 3_600 < len(told) and len(said) <= MAX_NOTE_CHARS
+
+
+def test_data_the_index_reads_no_text_at_is_named() -> None:
+    def note(own: bool, **changes: Any) -> str:
+        row = {
+            "function": "0x401000",
+            "plain_strings": [{"text": t, "at": a} for t, a in (("one", AT), ("two", BEHIND))],
+        }
+        data = {"image_base": "0x400000", "rows": [row]} | changes
+        if own:
+            data["own_functions"] = {"0x401000": 64}
+        entry = LedgerEntry(
+            id="ev_0024", tool="function_index", agent="pipeline", ok=True, output=json.dumps(data)
+        )
+        held = program_map([entry])
+        code = LedgerEntry(id="ev_1", tool="decompile_function", agent="static", ok=True)
+        taken = f"go(&DAT_00{AT[2:]}, &DAT_00409010, &DAT_0040f000, &LAB_00401010, DAT_00409020);"
+        listing = f"void FUN_00401000(void)\n{{\n  {taken}\n}}"
+        return ListingNotes(lambda: held, lambda: []).note(code, listing)
+
+    AT, BEHIND = "0x409000", "0x409800"
+    said = "the index has read no table and no text of two characters or more: 0x409010."
+    assert said in note(True)
+    # Only beside the program's own code, and not where rows were left out of the entry.
+    assert "has read no table" not in note(False)
+    assert "has read no table" not in note(True, left_out={"rows": 3})

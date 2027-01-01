@@ -9,6 +9,8 @@ and a quarter of the pack's room beyond it. Only what there is to say is
 written. A row is one line; a line that does not fit is counted at the end and
 the next is tried, so the lines shown stay in rank order.
 
+A text the code hands to a call stands in that call, in its order
+(``analysis.handed_calls``); a text none of the row's calls takes stands apart.
 A text of the sample is quoted with the pack's escaping and bounded, and every
 bound says what it left out. Linear in the rows and their cells.
 """
@@ -19,8 +21,19 @@ from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from typing import Any
 
+from malspark.analysis.handed_calls import (
+    MADE_SAID,
+    MARK,
+    by_callee,
+    call_said,
+    callee_said,
+    has_a_gap,
+    texts_handed,
+)
 from malspark.analysis.program_map import (
+    TEXTS_APART,
     CodeHead,
+    HandedList,
     ProgramFunction,
     ProgramMap,
     TextTable,
@@ -52,6 +65,8 @@ ROW_TEXTS = 5
 # too, where all of them together take no more than this each and fit the pack's room; else
 # no line takes more, and one that left something out says so.
 OWN_LINE_CHARS = 1500
+# How many of the functions that call it that line names.
+OWN_CALLERS = 3
 # How many of its export names that line shows.
 OWN_EXPORTS = 3
 # What the index takes of a pack at most, however large the window is: every request of a run
@@ -84,6 +99,9 @@ TEXTS_SAID = "; the texts shown are read from the file, not from a run"
 SOURCE_SAID = "; what a line cites no entry for is [{entry}]'s own"
 # Said after a thread start or an address taken, for ``artefact_index.NOT_A_CALL``.
 _NO_CALL = "(no call)"
+# A text may be handed to several calls: how many times the room their texts may take before
+# the line is written out to be measured.
+_HANDED_AGAIN = 4
 # Said at the end of a line that left something out.
 SERVES_IT_WHOLE = "the analysis server's function_index tool gives this function whole"
 # The line naming the program's own functions that hold nothing the index lists.
@@ -178,27 +196,68 @@ def _rule_groups(row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str
     ]
 
 
-def _text_groups(row: Mapping[str, Any], entry_id: str, chars: int) -> list[_Group]:
+def _call_groups(
+    calls: Sequence[HandedList], read: ProgramMap, chars: int | None = None
+) -> list[_Group]:
+    """The calls of a function that are handed texts, those one callee gets together; no text
+    of them longer than ``chars``."""
+
+    def quoted(text: str) -> str:
+        said = sample_text(text) if chars is None else bounded_text(text, chars)
+        return said.replace("`", "\\x60")
+
+    def said(name: str) -> str:
+        return bounded_text(name, NAME_CHARS)
+
+    out = []
+    for of_one in by_callee(calls):
+        first = of_one[0]
+        name = first.name
+        if not name and not first.through and first.callee is not None:
+            name = read.name_at(first.callee)
+        noun = "call" if len(of_one) == 1 else "calls"
+        lead = f"{len(of_one)} {noun} {callee_said(first, name, said)} handed texts: "
+        out.append(_Group(lead, [call_said(one, quoted) for one in of_one], noun="calls"))
+    return out
+
+
+def _text_groups(
+    row: Mapping[str, Any], entry_id: str, chars: int, calls: Sequence[HandedList] = ()
+) -> list[_Group]:
+    """The texts a row refers to, less the plain ones its ``calls`` are handed."""
+    handed = set(texts_handed(calls))
     out = []
     for key, one, many in (
         ("decoded_strings", "decoded string", "decoded strings"),
         ("plain_strings", "plain string", "plain strings"),
     ):
-        if texts := cells(row, key):
+        texts, apart = cells(row, key), ""
+        if handed and key == "plain_strings":
+            texts = [cell for cell in texts if str(cell.get("text")) not in handed]
+            apart = " in none of these calls"
+        if texts:
             noun = one if len(texts) == 1 else many
-            lead = f"{len(texts)} {noun}{_cited(texts, entry_id)}: "
+            lead = f"{len(texts)} {noun}{apart}{_cited(texts, entry_id)}: "
             items = [bounded_text(cell.get("text"), chars) for cell in texts]
             out.append(_Group(lead, items, noun="texts"))
     return out
 
 
-def _table_groups(tables: Sequence[TextTable], chars: int = TABLE_TEXT_CHARS) -> list[_Group]:
+def _table_groups(
+    tables: Sequence[TextTable], chars: int = TABLE_TEXT_CHARS, *, own: bool = True
+) -> list[_Group]:
+    """The tables of texts a function refers to; for one of the program's ``own``, first the
+    texts of another form than the rest (:attr:`TextTable.apart`)."""
     out = []
     for table in tables:
-        items = [bounded_text(text, chars) for text in table.texts]
+        apart = table.apart if own else ()
+        texts = [*apart, *(text for text in table.texts if text not in apart)]
+        items = [bounded_text(text, chars) for text in texts]
         unread = table.entries - len(items)
         tail = f" ({unread} of them not read)" if unread > 0 and items else ""
         lead = f"table of {table.counted()}{',' * bool(table.ended)} at {hex(table.address)}: "
+        if apart:
+            lead = f"{lead[:-2]}, first the {TEXTS_APART.format(n=len(apart))}: "
         out.append(_Group(lead, items or ["none of them read"], tail, "texts"))
     return out
 
@@ -232,19 +291,24 @@ def _own_lines(
     entry_id: str,
     labels: Mapping[str, str],
     room: int | None,
+    read: ProgramMap,
 ) -> list[str]:
-    """The lines of the functions of the program's own: whole, or each within its bound."""
-    left = OWN_LINE_CHARS * len(rows)
+    """The lines of the functions of the program's own: whole, else whole without the calls that
+    are handed texts and the callers' names, or each within its bound."""
+    most = OWN_LINE_CHARS * len(rows)
     if room is not None:
-        left = min(left, room)
-    whole = []
-    for row, function in rows:
-        line = _whole_line(row, entry_id, labels, function, left)
-        if line is None:
-            return [_own_line(row, entry_id, labels, function) for row, function in rows]
-        whole.append(line)
-        left -= len(line) + 1
-    return whole
+        most = min(most, room)
+    for with_calls in (True, False):
+        left, whole = most, []
+        for row, function in rows:
+            line = _whole_line(row, entry_id, labels, function, left, read, with_calls=with_calls)
+            if line is None:
+                break
+            whole.append(line)
+            left -= len(line) + 1
+        else:
+            return whole
+    return [_own_line(row, entry_id, labels, function, read) for row, function in rows]
 
 
 def _whole_line(
@@ -253,42 +317,60 @@ def _whole_line(
     labels: Mapping[str, str],
     function: ProgramFunction,
     room: int,
+    read: ProgramMap,
+    *,
+    with_calls: bool,
 ) -> str | None:
-    """The line with all the row states written out, or ``None`` where it does not fit ``room``."""
+    """The line with all the row states written out, or ``None`` where it does not fit ``room``.
+
+    Without ``with_calls`` its texts stand apart and the calls that take them are counted."""
     # Nothing is written before its bare characters are known to fit: a file can hold a text
     # of any length, and a character is written in ten at the most.
     bare = sum(len(text) for _key, text, _cell in row_texts(row))
     if bare + sum(len(table.texts) for table in function.tables) > room:
         return None
+    calls = read.lists_of.get(function.address, ()) if with_calls else ()
+    if bare + sum(map(len, texts_handed(calls))) > room * _HANDED_AGAIN:
+        return None
     groups = [
-        *_text_groups(row, entry_id, room),
+        *_call_groups(calls, read),
+        *_text_groups(row, entry_id, room, calls),
         *_table_groups(function.tables, room),
         *_name_groups(row, entry_id),
         *_rule_groups(row, entry_id, labels),
     ]
     for group in groups:
         group.shown = len(group.items)
-    line = _joined(_where(row, function), groups, _closing(row))
+    closing = _closing(row, read) if with_calls else _closing_without_calls(row, function, read)
+    line = _joined(_where(row, function), groups, closing)
     return line if len(line) < room else None
 
 
 def _own_line(
-    row: Mapping[str, Any], entry_id: str, labels: Mapping[str, str], function: ProgramFunction
+    row: Mapping[str, Any],
+    entry_id: str,
+    labels: Mapping[str, str],
+    function: ProgramFunction,
+    read: ProgramMap,
 ) -> str:
-    """The line of a function of the program's own, within :data:`OWN_LINE_CHARS`."""
+    """The line of a function of the program's own, within :data:`OWN_LINE_CHARS`: its texts
+    alone, since the calls that take them would leave room for fewer."""
     names = [*_name_groups(row, entry_id), *_rule_groups(row, entry_id, labels)]
-    texts = [*_text_groups(row, entry_id, OWN_TEXT_CHARS), *_table_groups(function.tables)]
+    texts = [
+        *_text_groups(row, entry_id, OWN_TEXT_CHARS),
+        *_table_groups(function.tables),
+    ]
     groups = [*texts, *names]
-    head, closing = _where(row, function), _closing(row)
+    head, closing = _where(row, function), _closing(row, read)
     for group in groups:
         group.shown = len(group.items)
-    whole = _joined(head, groups, closing)
+    whole = _joined(head, groups, _closing_without_calls(row, function, read, named=True))
     if len(whole) <= OWN_LINE_CHARS:
         return whole
     for group in groups:
         group.shown = 0
     if len(_joined(head, groups, [*closing, SERVES_IT_WHOLE])) > OWN_LINE_CHARS:
-        closing = _closing(row, counted=True)
+        closing = _closing(row, read, counted=True)
     closing.append(SERVES_IT_WHOLE)
     room = max(0, OWN_LINE_CHARS - len(_joined(head, groups, closing)))
     # Three quarters are the texts', which say what the function works with; each list has
@@ -307,11 +389,14 @@ def _row_line(
     entry_id: str,
     labels: Mapping[str, str],
     function: ProgramFunction | None,
+    read: ProgramMap,
 ) -> str:
     """The line of a row nothing says is the program's own: all it holds, its first texts."""
-    texts = _text_groups(row, entry_id, ROW_TEXT_CHARS)
+    calls = read.lists_of.get(function.address, ()) if function is not None else ()
+    texts = _call_groups(calls, read, ROW_TEXT_CHARS)
+    texts += _text_groups(row, entry_id, ROW_TEXT_CHARS, calls)
     if function is not None:
-        texts += _table_groups(function.tables)
+        texts += _table_groups(function.tables, own=False)
     groups = [*_name_groups(row, entry_id), *texts, *_rule_groups(row, entry_id, labels)]
     for group in groups:
         group.shown = len(group.items)
@@ -322,11 +407,30 @@ def _row_line(
     return _joined(_where(row, function), groups, _closing(row))
 
 
-def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
+def _callers_said(callers: Sequence[Any], read: ProgramMap | None) -> str:
+    """How many functions call one, the first of them by address and name where ``read`` is
+    given."""
+    named = []
+    for address in callers[:OWN_CALLERS] if read is not None else ():
+        at = artefact_index._hex(address)
+        name = read.name_at(at) if read is not None and at is not None else ""
+        if at is not None:
+            named.append(hex(at) + (f" {bounded_text(name, NAME_CHARS)}" if name else ""))
+    more = len(callers) - len(named)
+    if not named:
+        return f"called by {more}"
+    return f"called by {', '.join(named)}" + (f" and {more} more" if more else "") + ";"
+
+
+def _closing(
+    row: Mapping[str, Any], read: ProgramMap | None = None, *, counted: bool = False
+) -> list[str]:
     """What closes a row's line: its neighbours and how many artefacts its callees hold, then
-    its thread starts and addresses taken; ``counted``: those by number alone."""
-    callers, callees = len(listed(row, "callers")), len(listed(row, "callees"))
-    said = f"called by {callers}, calls {callees}"
+    its thread starts and addresses taken; ``counted``: all by number alone. The functions that
+    call it are named where ``read`` is given."""
+    callees = len(listed(row, "callees"))
+    callers = _callers_said(listed(row, "callers"), None if counted else read)
+    said = f"{callers}{'' if callers.endswith(';') else ','} calls {callees}"
     indirect = mapped(row, "indirect")
     if reached := artefact_index._number(indirect, "artefacts"):
         through = artefact_index._number(indirect, "through")
@@ -343,6 +447,18 @@ def _closing(row: Mapping[str, Any], *, counted: bool = False) -> list[str]:
     if not count:
         return [said]
     return [said, f"{count:,} thread starts and addresses taken, not shown here"]
+
+
+def _closing_without_calls(
+    row: Mapping[str, Any], function: ProgramFunction, read: ProgramMap, *, named: bool = False
+) -> list[str]:
+    """:func:`_closing` of a line that leaves out the calls that are handed texts, which says
+    how many; the callers are named where ``named``."""
+    closing = _closing(row, read if named else None)
+    if calls := len(read.lists_of.get(function.address, ())):
+        noun = "call" if calls == 1 else "calls"
+        closing.append(f"{calls:,} {noun} handed texts, not shown here")
+    return closing
 
 
 def rows_cut(cut: int) -> str:
@@ -418,13 +534,18 @@ def _heads_line(heads: Sequence[CodeHead], read: ProgramMap, room: int | None, *
     return line
 
 
-def index_head(data: Mapping[str, Any], entry_id: str, own: int, *, shown: bool = True) -> str:
+def index_head(
+    data: Mapping[str, Any], entry_id: str, own: int, *, shown: bool = True, marks: bool = False
+) -> str:
     """The head of the index's lines: what it holds, and what the lines are good for.
 
-    ``own`` functions are the program's own; ``shown``: lines of theirs follow."""
+    ``own`` functions are the program's own; ``shown``: lines of theirs follow; ``marks``: a
+    call in them may be handed what the file does not fix."""
     rows = len(artefact_index.rows_of(data)) + left_out_of(data).get("rows", 0)
     said = artefact_index.head_text(data, rows)
     note = TEXTS_SAID + SOURCE_SAID.format(entry=entry_id) if rows else ""
+    if marks and shown:
+        note += f"; {MADE_SAID[0].lower()}{MADE_SAID[1:]}"
     if own:
         noun, stand = ("function", "stands") if own == 1 else ("functions", "stand")
         if own > 1 and not data.get(artefact_index.NAMED_BY):
@@ -490,18 +611,21 @@ def index_lines(
             listed.add(held.address)
             held_own.append((row, held))
         else:
-            other_rows.append(_row_line(row, entry_id, labels, held))
+            other_rows.append(_row_line(row, entry_id, labels, held, read))
     bare = [one for one in own if one.address not in listed]
     gone = left_out_of(data).get("rows", 0)
-    first = f"{lead}{index_head(data, entry_id, len(own))}"
+    # Whether a line may hold a mark for what the file does not fix.
+    marks = any(has_a_gap(one) for one in read.lists)
+    plain = f"{lead}{index_head(data, entry_id, len(own))}"
+    first = f"{lead}{index_head(data, entry_id, len(own), marks=marks)}"
     last = [_not_kept(gone, entry_id)] if gone else []
     # An index kept in part lacks calls, so it does not say which functions none reaches.
     heads = [] if kept_in_part(data) else _heads(read, every, starts, own=bool(own))
     if max_chars <= 0:
         led = [_heads_line(heads, read, None, own=bool(own))] if heads else []
         quiet = [_bare_line(bare, None, gone)] if bare else []
-        own_rows = _own_lines(held_own, entry_id, labels, None)
-        return [first, *own_rows, *quiet, *led, *other_rows, *last]
+        own_rows = _own_lines(held_own, entry_id, labels, None, read)
+        return _marks_told([first, *own_rows, *quiet, *led, *other_rows, *last], first, plain)
     # What the lines have of this pack's room, and the line on ``heads`` in its share of it.
     most = OWN_ROOM_CHARS if own else OTHERS_ROOM_CHARS
     room_of_all = max_chars if own else left + max_chars // _OTHERS_SHARE
@@ -512,21 +636,22 @@ def index_lines(
     if own:
         # What stands beside those lines at its longest: they are written whole only where the
         # own functions with no artefact keep their names too.
-        lines = (_bare_line(bare, None, gone), _bare_line(bare, 0, gone))
-        named = max(lines, key=len) if bare else ""
+        of_bare = (_bare_line(bare, None, gone), _bare_line(bare, 0, gone))
+        named = max(of_bare, key=len) if bare else ""
         of_all = len(held_own) + len(other_rows), len(held_own)
         beside = [
             *led,
             *([named] if bare else []),
             _rows_left_out(*of_all, entry_id, kept=not gone),
         ]
-        own_rows = _own_lines(held_own, entry_id, labels, free - _chars(beside))
-        return _with_own_room(
+        own_rows = _own_lines(held_own, entry_id, labels, free - _chars(beside), read)
+        lines = _with_own_room(
             _Rows(entry_id, first, own_rows, bare, led, other_rows, last, gone),
             f"{lead}{index_head(data, entry_id, len(own), shown=False)}",
             min(left, BESIDE_OWN_CHARS),
             max_chars,
         )
+        return _marks_told(lines, first, plain)
     room = free - _chars(led)
     if room < 0:
         return None
@@ -536,7 +661,14 @@ def index_lines(
         longest = _rows_left_out(len(other_rows), 0, entry_id, kept=not gone)
         kept, others_gone = _fitting(other_rows, room - len(longest) - 1)
         last = [_rows_left_out(others_gone, 0, entry_id, kept=not gone), *last]
-    return [first, *led, *kept, *last]
+    return _marks_told([first, *led, *kept, *last], first, plain)
+
+
+def _marks_told(lines: list[str] | None, head: str, plain: str) -> list[str] | None:
+    """The lines; where none holds a mark, with the ``plain`` head, which explains none."""
+    if not lines or lines[0] != head or any(MARK in line for line in lines[1:]):
+        return lines
+    return [plain, *lines[1:]]
 
 
 @dataclass

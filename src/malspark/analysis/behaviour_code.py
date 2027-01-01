@@ -116,6 +116,11 @@ WITHOUT_HIVE = "held without its hive"
 # or some of the static side not read.
 OBSERVED_ONLY = "observed only"
 PARTLY_READ = "observed; static side partly read"
+# What a value held nowhere does not show, said once for all of them in the pack's line.
+HELD_NOWHERE = (
+    "a value not found there may still be built, decoded or kept in a part of the file that was "
+    "not read, so this does not say that the code lacks it"
+)
 # Said of a network value whose rows do not say which process made them.
 NOT_ATTRIBUTED = "process not attributed"
 # Said of a network value the sandbox attributes to the sample's process tree.

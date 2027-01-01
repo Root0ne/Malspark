@@ -1,19 +1,21 @@
-"""Beside a code listing stand first the lists of texts its code hands to a call, whole.
+"""Beside a code listing stand first the calls its code hands a list of texts, each whole.
 
 A decompiler writes such a list as many stores into its frame, in an order of its own. The
-index read each one from the code, so it is said in its order, with the call and what is
-called; what was not read is said as that. A list is of a listing that names the function,
-every text of the list and what is called.
+index read each one from the code, so it is said as one line, in its order, under what is
+called; what the file does not fix is said to be set at run time. A list is of a listing that
+names the function, every text of the list and what is called.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import pytest
 
 from malspark.agents.listing_notes import MAX_LISTS_CHARS, MAX_NOTE_CHARS, ListingNotes
+from malspark.analysis.handed_calls import MADE_SAID
 from malspark.analysis.program_map import HandedList, MadeFrom, program_map
 from malspark.schemas.evidence import LedgerEntry
 from tests.linear_cost import assert_scales
@@ -73,25 +75,37 @@ def _code(*texts: str, function: int = F, callee: int | None = RUN) -> str:
 
 
 USED = WORDS[:3]
-SAID = (
-    'Lists of texts one call is handed, in order: 0x401080 calls 0x402000 tool.run with "program" '
-    'and the list "first part of it", (not read here), (the result of a call given '
-    '"second part of it").'
+CALLS = "Calls that are handed texts, the texts in their order."
+LINE = (
+    '0x401080 `program "first part of it" <set at run time> '
+    '<set at run time from "second part of it">`'
 )
+SAID = f"{CALLS} To 0x402000 tool.run: {LINE}."
 
 
 def test_the_lists_stand_first_in_the_note_whole_and_in_order() -> None:
     note = _notes().note(_listing(), _code(*USED))
-    assert f"cite [ev_0024] for it. {SAID} Texts: 0x409000" in note
+    assert f"cite [ev_0024] for it. {SAID} {MADE_SAID}. Where the texts of" in note
+    assert note.count("set at run time> or ?") == 1 and "not read" not in note
 
 
 def test_the_lists_of_one_listing_are_in_the_order_of_their_calls() -> None:
     lists = [_call(0x10F0, items=[SECOND, "1"]), _call(0x1080)]
     note = _notes(_index(_row(F, lists))).note(_listing(), _code(*USED))
-    first, second = note.index("0x401080 calls 0x402000 tool.run"), note.index("0x4010f0 calls")
     # What is called is named once; a text the index has no address of is not looked for.
-    assert first < second and '0x4010f0 calls 0x402000 with "program" and the list "second' in note
-    assert note.count("tool.run") == 2
+    second = '0x4010f0 `program "second part of it" 1 <1 more value not written here>`'
+    assert f"To 0x402000 tool.run: {LINE}; {second}." in note and note.count("tool.run") == 1
+
+
+def test_the_calls_of_each_callee_stand_together() -> None:
+    lists = [
+        _call(at, callee=hex(to)) for at, to in ((0x1080, RUN), (0x1090, OTHER), (0x10A0, RUN))
+    ]
+    note = _notes(_index(_row(F, lists))).note(_listing(), _code(*USED, callee=None))
+    assert re.findall(r"(?:To 0x\w+:?|0x4010\w0) ", note) == [
+        *("To 0x402000 ", "0x401080 ", "0x4010a0 "),
+        *("To 0x403000: ", "0x401090 "),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -105,7 +119,7 @@ def test_the_lists_of_one_listing_are_in_the_order_of_their_calls() -> None:
 )
 def test_a_listing_that_does_not_hold_it_all_is_not_told(text: str) -> None:
     note = _notes().note(_listing(), text)
-    assert "Texts: " in note and "Lists of texts" not in note
+    assert "Texts: " in note and CALLS not in note
 
 
 def test_a_listing_that_names_no_call_is_told() -> None:
@@ -114,11 +128,11 @@ def test_a_listing_that_names_no_call_is_told() -> None:
 
 def test_a_page_of_a_long_listing_is_told_by_the_address_asked_for() -> None:
     page = _code(*USED).split("{\n", 1)[1]
-    assert "Lists of texts" not in _notes().note(_listing(), page)
+    assert CALLS not in _notes().note(_listing(), page)
     assert SAID in _notes().note(_listing(address=hex(F)), page)
     # One that holds a part of the list is told nothing of it.
     rest = page.split("\n", 2)[2]
-    assert "Lists of texts" not in _notes().note(_listing(address=hex(F)), rest)
+    assert CALLS not in _notes().note(_listing(address=hex(F)), rest)
 
 
 def test_the_call_s_own_address_in_a_disassembly_is_enough() -> None:
@@ -133,16 +147,14 @@ def test_the_page_that_holds_the_call_says_where_the_list_stands_whole() -> None
     page = f"  401078: lea rax, [{hex(AT[USED[2]])}]\n  401080: call 0x{RUN:x}"
     note = notes.note(_listing(), page)
     assert (
-        "Calls handed a list with texts this answer does not show, as where the listing goes on "
-        "on another page: 0x401080 (whole in the row of 0x401000 in [ev_0024])."
+        "Calls handed texts this answer does not show, as where the listing goes on on another "
+        "page: 0x401080 (whole in the row of 0x401000 in [ev_0024])."
     ) in note
-    assert "Lists of texts" not in note
+    assert CALLS not in note
     # The list itself is still told beside a listing that holds all of it.
     lines = [f"  {BASE + 0x1050 + n:x}: lea rax, [{hex(AT[t])}]" for n, t in enumerate(USED)]
     whole = notes.note(_listing(), "\n".join([*lines, page]))
     assert SAID in whole and "does not show" not in whole
-    none = _notes().note(_listing(), page, lists=0)
-    assert "Not shown here: 1 list not all shown" in none
 
 
 def test_what_a_call_was_given_and_the_index_did_not_read_is_said_in_its_place() -> None:
@@ -150,8 +162,8 @@ def test_what_a_call_was_given_and_the_index_did_not_read_is_said_in_its_place()
     row = _row(F, [_call(before=[None, "program"], items=items, entries=2)])
     note = _notes(_index(row)).note(_listing(), _code(*USED))
     assert (
-        'with (not read here), "program" and the list (the result of a call given '
-        '"first part of it", (not read here), "second part of it"), "second part of it".'
+        '`<set at run time> program <set at run time from "first part of it", ?, '
+        '"second part of it"> "second part of it"`.'
     ) in note
 
 
@@ -166,10 +178,10 @@ def test_a_quoted_text_may_run_on_and_double_its_backslashes() -> None:
     row["plain_strings"].append({"text": path, "at": "0x40a000", "length": len(path)})
     shown = _code(SECOND).replace("}", '  x = "C:\\\\a\\\\place of itthe next text";\n}')
     note = _notes(_index(row)).note(_listing(), shown)
-    assert "0x401080 calls 0x402000 tool.run with" in note
+    assert "To 0x402000 tool.run: 0x401080 `program " in note
     # Within another text it is not shown.
     inside = shown.replace('"C:', '"at C:')
-    assert "Lists of texts" not in _notes(_index(row)).note(_listing(), inside)
+    assert CALLS not in _notes(_index(row)).note(_listing(), inside)
 
 
 def test_a_text_a_result_was_made_from_need_not_be_shown() -> None:
@@ -179,9 +191,13 @@ def test_a_text_a_result_was_made_from_need_not_be_shown() -> None:
 def test_it_is_said_though_its_texts_were_told_before_and_then_once() -> None:
     notes = _notes(_index(_row(F, [_call()]), _row(OTHER, [])))
     before = notes.note(_listing(), _code(*USED, function=OTHER))
-    assert "Texts: " in before and "Lists of texts" not in before
+    assert "Texts: " in before and CALLS not in before
     after = notes.note(_listing(), _code(*USED))
     assert SAID in after and "Texts: " not in after
+    # A text said above is named by its address there.
+    assert (
+        "Said beside an earlier answer above: the texts at 0x409000, 0x409040, 0x409080." in after
+    )
     assert notes.note(_listing(), _code(*USED)) == ""
 
 
@@ -189,8 +205,8 @@ def test_two_listings_that_share_texts_are_each_told_their_own() -> None:
     notes = _notes(_index(_row(F, [_call()]), _row(OTHER, [_call(0x3080)])))
     one = notes.note(_listing(), _code(*USED))
     two = notes.note(_listing(), _code(*USED, function=OTHER))
-    assert "0x401080 calls" in one and "0x403080" not in one
-    assert "0x403080 calls" in two and "0x401080" not in two
+    assert "0x401080 `" in one and "0x403080" not in one
+    assert "0x403080 `" in two and "0x401080" not in two
 
 
 def test_a_listing_that_writes_offsets() -> None:
@@ -199,49 +215,88 @@ def test_a_listing_that_writes_offsets() -> None:
         text = text.replace(f"{address:08x}", f"{address - BASE:08x}")
     note = _notes().note(_listing(), text)
     assert "read as offsets" in note
-    assert '0x401080 (offset 0x1080) calls 0x402000 tool.run with "program" and the list' in note
+    assert 'To 0x402000 tool.run: 0x401080 (offset 0x1080) `program "first part' in note
 
 
-def test_the_other_parts_keep_their_room() -> None:
-    """The texts told and counted are those of a note without lists."""
+def _many(calls: int, functions: tuple[int, ...] = (F,)) -> tuple[ListingNotes, str, list[str]]:
+    """Functions that each hand ``calls`` calls long texts, one listing of them all, and the
+    texts."""
     texts = [f"text number {n:03d} " + "x" * 80 for n in range(60)]
     places = {t: BASE + 0x9000 + 0x100 * n for n, t in enumerate(texts)}
-    listing = "\n".join([f"void FUN_{F:08x}(void)", *(f"  &DAT_{a:08x};" for a in places.values())])
-    row = _row(F, [], [])
-    row["plain_strings"] = [{"text": t, "at": hex(a)} for t, a in places.items()]
-    without = _notes(_index(row)).note(_listing(), listing)
-    lists = [_call(0x1080 + n, items=texts[n : n + 3]) for n in range(50)]
-    held = _index(row | {"text_lists": lists})
-    note = _notes(held).note(_listing(), listing)
-    texts_said = note.split(" Texts: ")[1].split(" Not shown here:")[0]
-    assert texts_said == without.split(" Texts: ")[1].split(" Not shown here:")[0]
-    assert len(without) <= MAX_NOTE_CHARS < len(note) <= MAX_NOTE_CHARS + MAX_LISTS_CHARS
-    told = note.count(" with ")
-    assert f"Not shown here: {50 - told} lists of texts, " in note
-    # Where the conversation has no room for them they are counted.
-    none = _notes(held).note(_listing(), listing, lists=0)
-    assert "Not shown here: 50 lists of texts, " in none and len(none) <= MAX_NOTE_CHARS
+    rows = [
+        _row(f, [_call(f - BASE + 0x80 + n, items=texts[n : n + 3]) for n in range(calls)], [])
+        for f in functions
+    ]
+    rows[0]["plain_strings"] = [{"text": t, "at": hex(a)} for t, a in places.items()]
+    heads = [f"void FUN_{f:08x}(void)" for f in functions]
+    return (
+        _notes(_index(*rows)),
+        "\n".join([*heads, *(f"  &DAT_{a:08x};" for a in places.values())]),
+        texts,
+    )
 
 
-def test_a_text_is_cut_only_where_the_list_does_not_fit_whole() -> None:
+def test_the_calls_take_no_room_from_the_other_parts() -> None:
+    without, listing, _texts = _many(0)
+    assert len(without.note(_listing(), listing)) <= MAX_NOTE_CHARS
+    notes, listing, _texts = _many(50)
+    note = notes.note(_listing(), listing)
+    assert MAX_NOTE_CHARS < len(note) <= MAX_NOTE_CHARS + MAX_LISTS_CHARS
+
+
+def test_the_calls_of_one_function_are_left_out_from_the_last_on_and_named() -> None:
+    notes, listing, _texts = _many(50)
+    note = notes.note(_listing(), listing)
+    told = [int(at, 16) for at in re.findall(r"(0x4010\w\w) `", note)]
+    assert told == list(range(BASE + 0x1080, BASE + 0x1080 + len(told))) and 10 < len(told) < 50
+    first = BASE + 0x1080 + len(told)
+    assert (
+        f"Not shown here, and so not absent: the calls at {hex(first)}, {hex(first + 1)}, " in note
+    )
+    assert " in 0x401000, " in note
+    # Where the conversation has no room for them, every one is.
+    none = _many(3)[0].note(_listing(), listing, lists=0)
+    assert "not absent: the calls at 0x401080, 0x401081, 0x401082 in 0x401000" in none
+
+
+def test_every_function_listed_has_room_for_its_own_calls() -> None:
+    alone, listing, _texts = _many(15)
+    first = alone.note(_listing(), listing)
+    both, listing, _texts = _many(15, (F, OTHER + 0x2000))
+    note = both.note(_listing(), listing)
+    assert [f"{hex(at)} `" in note for at in (0x40108E, 0x40508E)] == [True, True]
+    assert "0x40108e `" in first and len(note) > MAX_LISTS_CHARS
+
+
+def test_a_text_is_cut_only_where_the_calls_do_not_fit_whole() -> None:
     long = "a long text " * 60
     held = _index(_row(F, [_call(items=[long, SECOND], entries=2)]))
-    assert f'the list "{long}", "second part of it".' in _notes(held).note(_listing(), _code(*USED))
+    assert f'`program "{long}" "second part of it"`.' in _notes(held).note(_listing(), _code(*USED))
     cut = _notes(held).note(_listing(), _code(*USED), lists=600)
     assert "(the first 200 of its 720 characters)" in cut
+
+
+def test_what_a_mark_is_stands_once_in_a_conversation() -> None:
+    notes = _notes(_index(_row(F, [_call()]), _row(OTHER, [_call(0x3080)])))
+    assert MADE_SAID in notes.note(_listing(), _code(*USED))
+    assert MADE_SAID not in notes.note(_listing(), _code(*USED, function=OTHER))
+    # And not where nothing holds one.
+    whole = _index(_row(F, [_call(items=[SECOND], entries=1)]))
+    assert MADE_SAID not in _notes(whole).note(_listing(), _code(*USED))
 
 
 @pytest.mark.parametrize(
     ("changes", "said"),
     [
-        ({"callee": None}, '0x401080 makes a call with "program" and'),
-        ({"callee": "CreateThing"}, '0x401080 calls CreateThing with "program" and'),
-        ({"slot": "0x40a000", "callee": None}, '0x401080 calls through 0x40a000 with "program"'),
-        ({"slot": "0x40a000", "callee": "Thing"}, "0x401080 calls through 0x40a000 Thing with"),
-        ({"before": []}, "tool.run with the list"),
-        ({"before_left_out": 2}, 'with "program", 2 more texts and the list'),
-        ({"items_left_out": 4, "entries": 7}, '"second part of it") (4 more entries not written)'),
-        ({"texts_shortened": 1}, '"second part of it") (1 text written in part)'),
+        ({"callee": None}, "To a function the index does not name: 0x401080 `program "),
+        ({"callee": "CreateThing"}, "To CreateThing: 0x401080 `program "),
+        ({"slot": "0x40a000", "callee": None}, "Through 0x40a000: 0x401080 `program "),
+        ({"slot": "0x40a000", "callee": "Thing"}, "Through 0x40a000 Thing: 0x401080 `"),
+        ({"before": []}, 'tool.run: 0x401080 `"first part of it" '),
+        ({"before_left_out": 2}, "`program <2 more texts not written here> "),
+        ({"items_left_out": 4, "entries": 7}, " <4 more values not written here>`"),
+        ({"texts_shortened": 1}, " <1 text written in part>`"),
+        ({"ends_at_null": True}, " <set at run time, or the end of the list> "),
     ],
 )
 def test_what_is_called_and_what_is_left_out(changes: dict[str, Any], said: str) -> None:
@@ -275,3 +330,16 @@ def test_the_cost_grows_with_the_lists_and_the_listing() -> None:
         return _notes(_index(row)), f"void FUN_{F:08x}(void)\n{{\n{code}\n}}"
 
     assert_scales(build, 400, lambda held: held[0].note(_listing(), held[1]))
+
+
+def test_the_mark_holds_for_a_value_the_code_chooses_between_fixed_texts() -> None:
+    assert "made at run time" not in MADE_SAID
+    assert "may be made, loaded, handed in or chosen among fixed texts while the" in MADE_SAID
+    assert "or be fixed bytes that are no plain text" in MADE_SAID
+
+
+def test_a_text_that_is_a_question_mark_is_not_taken_for_the_mark() -> None:
+    row = _row(F, [_call(items=[SECOND, "?", "/h"])])
+    assert '`program "second part of it" "?" /h`' in _notes(_index(row)).note(
+        _listing(), _code(*USED)
+    )

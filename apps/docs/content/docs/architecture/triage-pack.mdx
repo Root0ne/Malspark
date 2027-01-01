@@ -139,8 +139,8 @@ import names, under the platform the import-set lookup was asked under: the
 capability picture of what the sample resolves at runtime, marked as such.
 With no such name the catalogue is not asked and no entry is recorded, and the
 resolver's pack line says, for each algorithm whose values are not held, how
-many values the file holds equal hashes of names under it and why their names
-are not handed on, in the words a YARA draft's closing comment uses; in a
+many values of the file the scan matched with hashes of names under it and why the
+platform does not look those names up, with the reason a YARA draft's closing comment gives; in a
 room too small for any value the line still says those counts and that reason.
 An agent may still ask the catalogue about any names it chooses. The analysis server
 serves the same two functions (see its README for the algorithms, the schemes
@@ -305,7 +305,9 @@ Each row holds, with the entry id that states each cell:
 - the texts it refers to whose length the program counts, as Go, Rust and C++
   string views do, and the tables of texts (`tools.data_texts`). The count is
   the constant in the register after the address's register or in the slot above
-  the address's slot, or it stands beside a pointer in the data; every byte of
+  the address's slot, an operand with an index register included, or it stands
+  beside a pointer in the data. The two may stand on both sides of code that a
+  branch or a jump skips, whatever that code calls; every byte of
   it must be printable UTF-8. A table is an array of such pointers and lengths,
   or of pointers to terminated texts, reached through a slice header or by its
   own address, and is stated under `text_tables` with its address, its number of
@@ -470,12 +472,19 @@ shows is quoted or fenced. A row states what and where and names no behaviour.
 The index's lines in the pack (`pipeline.index_lines`) begin with the
 functions of the program's own code, where the file's own function table states
 them (`own_functions`): those holding artefacts first, by how many, then by
-address. Such a line gives the function's name, its size, the imports it calls,
-the texts it refers to (quoted and escaped, and a table of texts as how many it
-holds, where, and its texts), the rules matched in it and its callers and
-callees counted. The lines are written whole where together they take at most
-1,500 characters each and fit the pack's room; else each is held to about 1,500
-characters, a text to 160 and a table's text to 60. The program's own functions
+address. Such a line gives the function's name, its size, the calls it hands texts to
+(each by its address and as one line, its texts in the order they are handed over, in
+the form the note beside a code listing has), the texts none of these calls takes
+(quoted and escaped, and a table of texts as how many it holds, where, and its texts),
+the imports it calls, the rules matched in it, the first three functions that call it by
+address and name, and its callees counted. Where up to three texts of a table hold a
+punctuation mark no other text of it has, they stand before the others, and the line says
+so. What a mark for a part set at run time is stands in the head. The lines are written
+whole where together they take at most 1,500 characters each and fit the pack's room, else
+whole without those calls and with the callers counted where that fits; else each is held
+to about 1,500
+characters, a text to 160 and a table's text to 60. A line that is whole but for those
+calls says how many it leaves out. The program's own functions
 with no artefact follow on one line, by address and size; where the entry was
 kept without some rows, that line names those with no row in it and says how many
 rows were left out. One more line names
@@ -754,7 +763,8 @@ the registry and the API calls, or holds none of the lists it is read from),
 the mark `read in part` where the report holds more of a section than was read,
 and the process ids, written as runs of consecutive pids with the repeats
 and the positions of processes with no pid, so the entry stays a few runs
-long however many processes the report holds. Each provider's reader declares the lists it can fill,
+long however many processes the report holds. The pack's line lists a few ids;
+of many it says the form once (`proc:<pid of its row>`) and the tool that lists the rows. Each provider's reader declares the lists it can fill,
 beside the reader and held to its code by a test; a section none of whose
 lists the reader behind the run's report can fill says
 `no: the <provider> report as normalised here carries no <section>` rather
@@ -788,7 +798,8 @@ call; a pid and a signature name are looked up in indexes built once per
 section, an id is found by its position, a list of asked ids is read only up
 to the section's own size and the rest counted, and only the substring filter
 reads rows, once each. A pid filter on a section whose rows name no process
-answers a `no:` saying so. A signature item carries the indicators its
+answers a `no:` saying so, and an answer the filters leave empty says how many items
+of the section were searched and that no other section was (`searched`). A signature item carries the indicators its
 ledger entry states (the head of the signature view's order, below, with
 where the rest are read), and the substring and pid filters find a signature
 by any indicator the report states for it. The `dynamic` analyst has the tool in its sandbox
@@ -1004,7 +1015,9 @@ said as `same text elsewhere in function X` since the index places the text,
 not this copy of it; a section is the innermost raw range holding the offset,
 both named where two of equal size hold it;
 without a function index the answer, the line and the report say so. A value
-held nowhere is listed as `observed only`, after the held ones; a static text
+held nowhere is listed after the held ones, under `held nowhere in it`, and what
+such a value leaves open is said once for all of them; with no static answer
+read the line says that the values were compared with nothing; a static text
 no sandbox observed is not listed. Where an answer holds a page of its texts
 (the strings head, a page of recovered strings), the answer says how many of
 how many were compared, decodings no code refers to are said not compared, and
@@ -1123,8 +1136,8 @@ listed; whether the sentence refutes it is the reader's to judge.
 
 **Every model reads it.** `triage_pack.render_pack` turns the entries into one
 line each — `[ev_0001] identity: pe windows, 4,486,656 bytes, …`,
-`[ev_0003] signature: none`, `[ev_0007] yara: 2 hits of 30 rules (name "what the rule says", …)`,
-`[ev_0008] capa: 6 rules matched over 212 functions (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts; a match is a pattern found in code, text or recorded events, a lead and not shown behaviour, whatever the rule is called`,
+`[ev_0003] signature: none in the file`, `[ev_0007] yara: 2 hits of 30 rules (name "what the rule says", …)`,
+`[ev_0008] capa: 6 rules matched over the 212 functions it found before the analysis (parse PE header [T1129] @ 0x1a20 0x2b40, …); …; in brackets the ATT&CK ids that rule asserts; a match is a pattern found in code, text or recorded events, a lead and not shown behaviour, whatever the rule is called`,
 `[ev_0014] resolved hashes: 2 values the file holds name Windows functions or modules (…); all 2 shown: 0x09ce0d4a = kernel32.dll/kernelbase.dll!VirtualAlloc [crc32_ascii] @ 0x1041 (in 0x1000); …`,
 `[ev_0015] decoded blobs: 1 texts decoded from the data sections by the platform's static schemes, nothing run (…); all 1 shown: "open the settings file"@0x3080 [xor8 key 0x9c] referred to at 0x1123 (in 0x1100)`,
 `[ev_0017] reputation: VirusTotal: 31 of 75 engines flag it as malicious, labels Origami` — cut at
@@ -1211,7 +1224,8 @@ its suggested label and names listed as `labels …`.
 **The run-state block.** `pipeline/run_state.py` derives a dozen lines from the
 state — the sample, the identity, hashes, signature and reputation lines out
 of the pack, which stages ran or were skipped and why, how many ledger entries
-exist and which tools failed, which of the program's own functions no listing
+exist, which calls failed, with what each asked for and its entry, which functions
+the run holds the code of, by address, which of the program's own functions no listing
 holds, and which are not listed whole, where the function index states them, and the steps and seconds a tool loop has left —
 and puts them at the end of a request's last message, between
 `=== RUN STATE … ===` markers: the task on a loop's first turn, the latest tool

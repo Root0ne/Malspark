@@ -111,7 +111,8 @@ class TestTenTimesTheInput:
         assert render_pack(
             [_matcher(3).model_copy(update={"pack_step": {"v": 1, "id": "m"}})], 0
         ) == (
-            "[ev_0001] match: 3 rules matched over 3 functions (rule 0 @ 0x1000, rule 1 @ 0x1010, "
-            "rule 2 @ 0x1020); each rule @ the offsets from the image base where it matched"
+            "[ev_0001] match: 3 rules matched over the 3 functions it found before the analysis "
+            "(rule 0 @ 0x1000, rule 1 @ 0x1010, rule 2 @ 0x1020); each rule @ the "
+            "offsets from the image base where it matched"
             f"; {A_MATCH_IS_A_LEAD}"
         )

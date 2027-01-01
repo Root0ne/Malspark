@@ -14,12 +14,13 @@ both, for ``tools.artefact_index``.
   internal order in code that counts its texts, else the platform's), or in the
   slot one pointer above the slot the address is stored to. The two are read in
   either order within one straight-line run, which a conditional branch not
-  taken does not end, at most :data:`COUNT_REACH` instructions apart; a
-  register or slot overwritten before the next call or branch states no count. Where
-  several constants could be the count, the one whose cut is text decides; of
-  several such, the nearest, and at equal distance the slot's. A reference with
-  no count of its own takes the one other references to the same address agree
-  on.
+  taken does not end, and along a branch or a jump taken: where a call or the end of
+  a run stands in the code it skips, its target begins with what stood at it. They are at most
+  :data:`COUNT_REACH` instructions apart; a register or slot overwritten before the
+  next call or branch states no count. Where several constants could be the count,
+  the one whose cut is text decides; of several such, the nearest, and at equal
+  distance the slot's. A reference with no count of its own takes the one other
+  references to the same address agree on.
 * **By a header** in a data section: a pointer and a length beside it.
 * **A table of texts**: an array of such headers, or of pointers to terminated
   texts, reached through a slice header (pointer, length, capacity) or by its
@@ -52,6 +53,7 @@ readings it stopped is counted (:attr:`DataTexts.unread`).
 
 from __future__ import annotations
 
+import itertools
 import re
 from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Mapping
@@ -101,7 +103,11 @@ _ABSOLUTE = -1
 Near = tuple[int, bool]
 Counts = dict[int, dict[int, dict[int, Near]]]
 
-_Slot = tuple[int, int, int, int]
+# A base register, its epoch and version, the index register with its scale and version
+# (``None`` without one), and the displacement.
+_Slot = tuple[int, int, int, tuple[int, int, int] | None, int]
+# How many of the slots last written are kept for the target of a branch.
+_SLOTS_KEPT = 32
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,6 +118,18 @@ class _Value:
     # The instruction that took the address; ``None`` for a constant.
     taken_at: int | None
     since: int
+
+
+@dataclass(frozen=True, slots=True)
+class _Branched:
+    """What stood in the registers and the last slots at a branch, for the code at its target."""
+
+    epoch: int
+    runs: int
+    versions: tuple[int, ...]
+    registers: dict[int, _Value]
+    slots: tuple[tuple[_Slot, _Value], ...]
+    pushed: int
 
 
 class CountReader:
@@ -129,8 +147,14 @@ class CountReader:
         self.order: tuple[int, ...] = ()
         self.position: dict[int, int] = {}
         self.step = 0
+        # An epoch and a version is never given twice, since a branch's target goes back to
+        # those at the branch.
+        self.given = 0
         self.epoch = 0
         self.versions = [0] * 16
+        # How many straight-line runs have ended, and what stood at each branch by its target.
+        self.runs = 0
+        self.branched: dict[int, _Branched] = {}
         self.registers: dict[int, _Value] = {}
         self.slots: dict[_Slot, _Value] = {}
         self.pushed = 0
@@ -142,6 +166,7 @@ class CountReader:
     def begin(self, counted: bool) -> None:
         """Begin a function; ``counted``: it counts its texts, in Go's argument order."""
         self.end()
+        self.branched.clear()
         go = counted and self.is64
         self.order = _GO_ORDER if go else _X64_ORDER if self.is64 else _X86_ORDER
         self.position = {register: n for n, register in enumerate(self.order)}
@@ -159,6 +184,38 @@ class CountReader:
         self.registers.clear()
         self.slots.clear()
         self.pushed = 0
+        self.runs += 1
+
+    def _next(self) -> int:
+        self.given += 1
+        return self.given
+
+    def branch(self, target: int) -> None:
+        """Keep what stands at a branch or a jump for the code at its target."""
+        recent = itertools.islice(reversed(self.slots.items()), _SLOTS_KEPT)
+        self.branched[target] = _Branched(
+            self.epoch,
+            self.runs,
+            tuple(self.versions),
+            dict(self.registers),
+            tuple(recent),
+            self.pushed,
+        )
+
+    def reach(self, rva: int) -> None:
+        """Go on at a branch's target with what stood at the branch, where the code between
+        made a call or ended the run. What stood there is the branch's only where that code
+        set no register since: one of each would be an address and a count of two paths."""
+        held = self.branched.pop(rva, None)
+        if held is None or (held.epoch, held.runs) == (self.epoch, self.runs):
+            return
+        self.settle()
+        self.epoch, self.versions, self.pushed = held.epoch, list(held.versions), held.pushed
+        if self.registers:
+            return
+        self.registers.update(held.registers)
+        for slot, value in reversed(held.slots):
+            self.slots.setdefault(slot, value)
 
     def read(self, code: Code, at: int, rva: int, ins: Instruction, found: Counts) -> None:
         """What one instruction places, into ``found`` where an address and a count meet."""
@@ -167,9 +224,9 @@ class CountReader:
             self.settle()
             self.registers.clear()
             # A callee may write every volatile register and, on x86, pop its arguments.
-            self.epoch += 1
+            self.epoch = self._next()
             if not self.is64:
-                self.versions[_STACK] += 1
+                self.versions[_STACK] = self._next()
             return
         i = at
         while code[i] in _LEGACY_PREFIXES:
@@ -204,7 +261,7 @@ class CountReader:
 
     def _forget(self, register: int, count: bool = False) -> None:
         self.registers.pop(register, None)
-        self.versions[register] += 1
+        self.versions[register] = self._next()
         if not count:
             self.paired.pop(register, None)
 
@@ -230,7 +287,7 @@ class CountReader:
         else:
             value = self.registers.get((op & 7) | ((rex & 1) << 3))
         self.pushed += self.word
-        self._to_slot((_STACK, 0, self.versions[_STACK], -self.pushed), value, found)
+        self._to_slot((_STACK, 0, self.versions[_STACK], None, -self.pushed), value, found)
 
     def _move(
         self,
@@ -255,7 +312,7 @@ class CountReader:
             slot = self._slot(code, i + 1, rex, after)
             self._written(ins)
             if slot is not None and slot[0] == _ABSOLUTE and whole:
-                self._to_register(register, _Value(slot[3], rva, self.step), found)
+                self._to_register(register, _Value(slot[4], rva, self.step), found)
             return
         if op == 0xC7:
             value: _Value | None = self._immediate(code, end - 4, end, rva)
@@ -275,7 +332,7 @@ class CountReader:
                 self._to_slot(slot, value if whole else None, found)
 
     def _slot(self, code: Code, i: int, rex: int, after: int) -> _Slot | None:
-        """The place a memory operand names, comparable within the run; ``None`` with an index."""
+        """The place a memory operand names, comparable within the run."""
         modrm = code[i]
         mod, rm = modrm >> 6, modrm & 7
         i += 1
@@ -284,13 +341,15 @@ class CountReader:
         if mod == 0 and rm == 5:
             displacement = int.from_bytes(code[i : i + 4], "little", signed=self.is64)
             place = after + displacement if self.is64 else displacement - self.image.image_base
-            return _ABSOLUTE, 0, 0, place
+            return _ABSOLUTE, 0, 0, None, place
         base = rm | ((rex & 1) << 3)
+        index = None
         if rm == 4:
             sib = code[i]
             i += 1
-            if (sib >> 3) & 7 != 4 or rex & 2:
-                return None
+            scaled = ((sib >> 3) & 7) | ((rex & 2) << 2)
+            if scaled != 4:
+                index = scaled, sib >> 6, self.versions[scaled]
             if mod == 0 and sib & 7 == 5:
                 return None
             base = (sib & 7) | ((rex & 1) << 3)
@@ -299,7 +358,7 @@ class CountReader:
         if base == _STACK:
             displacement -= self.pushed
         epoch = 0 if base in (_STACK, _FRAME) else self.epoch
-        return base, epoch, self.versions[base], displacement
+        return base, epoch, self.versions[base], index, displacement
 
     def _to_register(self, register: int, value: _Value | None, found: Counts) -> None:
         if value is None:
@@ -324,7 +383,7 @@ class CountReader:
         value = self.slots[slot] = _Value(value.value, value.taken_at, self.step)
         self._taken(value, found)
         step = self.word if value.taken_at is not None else -self.word
-        other = (*slot[:3], slot[3] + step)
+        other = (*slot[:4], slot[4] + step)
         self._meet(value, self.slots.get(other), slot if value.taken_at is None else other, found)
 
     def _taken(self, value: _Value, found: Counts) -> None:

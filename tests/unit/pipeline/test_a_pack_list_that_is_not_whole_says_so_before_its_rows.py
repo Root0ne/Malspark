@@ -55,11 +55,11 @@ LISTS: dict[str, tuple[Callable[[], str], str]] = {
         "c: w @ 2 of 5 places: 0x1000 0x2000",
     ),
     "observed items": (
-        lambda: _behaviour_item({"items": list("abcde"), "held": HELD}, None, "only"),
+        lambda: _behaviour_item({"items": list("abcde"), "held": HELD}, None),
         "(2 of 5 items: a, b",
     ),
     "holding places": (
-        lambda: _behaviour_item({"items": list("abcde"), "held": HELD}, None, "only"),
+        lambda: _behaviour_item({"items": list("abcde"), "held": HELD}, None),
         "held at 2 of 5 places: [ev_0001]",
     ),
     "labels": (lambda: _detection_labels(list("abcde")), "most first, 2 of 5 listed): a ×1, b ×1"),

@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 
-from malspark.pipeline.triage_pack import _indicator, _sandbox_signatures
+from malspark.pipeline.triage_pack import SERVICE_S_NAMES, _indicator, _sandbox_signatures
 from malspark.providers.sandbox.readers import required_reader
 from malspark.providers.sandbox_tools import sandbox_processes, sandbox_signatures, sandbox_tools
 from malspark.reporting.ledger_projection import traffic_maker
@@ -276,7 +276,8 @@ class TestASignatureS:
             {"name": "Unsaid"},
         ]
         assert _sandbox_signatures({"signatures": rows}) == (
-            "3 signatures (Outside (outside the sample's process tree), Inside, Unsaid)"
+            f"3 signatures{SERVICE_S_NAMES} "
+            "(Outside (outside the sample's process tree), Inside, Unsaid)"
         )
 
     @pytest.mark.parametrize("place", [True, False])

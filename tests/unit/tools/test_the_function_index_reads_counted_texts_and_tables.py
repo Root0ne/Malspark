@@ -72,6 +72,9 @@ def _raw(code: bytes) -> Emit:
 
 CALL_NEXT = _raw(b"\xe8\x00\x00\x00\x00")
 NOP = _raw(b"\x90")
+# A list grown at run time: its entry is written at ``[rax+rdx]``, the count first.
+COUNT_INDEXED = _raw(b"\x48\xc7\x44\x10\x08\x03\x00\x00\x00")  # mov qword [rax+rdx+8], 3
+INDEXED = _raw(b"\x4c\x89\x14\x10")  # mov [rax+rdx], r10
 
 
 # Where a function table stands in a test's data: ``_image`` writes one of its functions there.
@@ -320,6 +323,60 @@ class TestACountInTheCode:
         # On the other side of the branch the register still holds it.
         body = [_lea(0, DATA + len(GO) + TWO[0]), _count(3, 3), _raw(b"\x75\x00\x31\xdb")]
         assert _texts(_rows(body, GO + GLUED)) == [("two", 3)]
+
+    def test_a_slot_with_an_index_register_and_the_one_above_it(self) -> None:
+        lea = _lea(10, DATA + len(GO) + TWO[0])
+        assert _texts(_rows([COUNT_INDEXED, lea, INDEXED], GO + GLUED)) == [("two", 3)]
+        moved = _raw(b"\x48\x83\xc2\x10")  # add rdx, 16
+        body = [COUNT_INDEXED, moved, lea, INDEXED]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
+    def test_a_call_a_branch_skips_ends_nothing_at_the_branch_s_target(self) -> None:
+        lea = _lea(10, DATA + len(GO) + TWO[0])
+        over_a_call = [_raw(b"\x75\x05"), CALL_NEXT]
+        body = [COUNT_INDEXED, lea, *over_a_call, INDEXED]
+        assert _texts(_rows(body, GO + GLUED)) == [("two", 3)]
+        # Before the target the call has ended it.
+        body = [COUNT_INDEXED, lea, _raw(b"\x75\x09"), CALL_NEXT, INDEXED]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
+    @pytest.mark.parametrize("loads", [True, False])
+    def test_an_address_and_a_count_of_two_paths_do_not_meet(self, loads: bool) -> None:
+        # The skipped code takes the address after a call; the other path holds a number in the
+        # register that is the count's there, loaded from memory or left by the call.
+        lea = _lea(0, DATA + len(GO) + TWO[0])
+        load = [_raw(b"\x48\x8b\x19")] if loads else []  # mov rbx, [rcx]
+        skipped = [CALL_NEXT, lea, *load]
+        size = sum(len(emit(0)) for emit in skipped)
+        body = [_count(3, 2), _raw(bytes([0x75, size])), *skipped]
+        body += [_store(0, 0x20), _store(3, 0x28)]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
+    def test_a_place_on_the_stack_of_two_paths_does_not_meet_either(self) -> None:
+        # The count stands on the stack at the branch; the skipped code takes the address after
+        # a call and writes something unknown over the count.
+        lea, unknown = _lea(0, DATA + len(GO) + TWO[0]), _store(6, 0x28)
+        skipped = [CALL_NEXT, lea, unknown]
+        size = sum(len(emit(0)) for emit in skipped)
+        body = [_store_count(2, 0x28), _raw(bytes([0x75, size])), *skipped, _store(0, 0x20)]
+        assert _texts(_rows(body, GO + GLUED)) == []
+
+    def test_a_jump_over_the_other_side_ends_nothing_at_its_target(self) -> None:
+        lea = _lea(10, DATA + len(GO) + TWO[0])
+        body = [COUNT_INDEXED, _raw(b"\xeb\x05"), CALL_NEXT, lea, INDEXED]
+        assert _texts(_rows(body, GO + GLUED)) == [("two", 3)]
+
+    def test_the_other_side_of_a_branch_begins_with_what_stood_at_it(self) -> None:
+        # The side not taken sets a count of its own and jumps past the other.
+        body = [_lea(0, DATA + len(GO) + TWO[0]), _raw(b"\x75\x02\xeb\x05"), _count(3, 3)]
+        assert _texts(_rows(body, GO + GLUED)) == [("two", 3)]
+
+    def test_the_cost_of_branches_is_linear(self) -> None:
+        def build(size: int) -> Image:
+            step = [_store_count(3, 0x28), _raw(b"\x75\x05"), CALL_NEXT]
+            return _image([step * (size * 100)], GO + GLUED)
+
+        assert_scales(build, 10, artefact_index.index_image)
 
     def test_a_count_slot_overwritten_before_the_call_is_no_count(self) -> None:
         body = [_lea(10, DATA + len(GO) + TWO[0]), _store(10, 0x20), _store_count(3, 0x28)]

@@ -99,7 +99,7 @@ def _index(seq: int = 6, rows: int = 5) -> Any:
 
 
 class TestTheRestOfThePackIsUnchanged:
-    @pytest.mark.parametrize("room", [0, 200, 400, 800, 1200, 1600, 2400, 3200, 6400, 100_000])
+    @pytest.mark.parametrize("room", [0, 200, 400, 800, 1300, 1600, 2400, 3200, 6400, 100_000])
     def test_every_earlier_line_reads_as_it_did_at_every_room(self, room: int) -> None:
         earlier = _earlier()
         before = render_pack(earlier, room).split("\n")
@@ -359,6 +359,87 @@ class TestTheProgramsOwnFunctionsStandFirst:
         table = {"at": "0x500100", "entries": 2, "texts": ["one", "two"], "entries_read": ended}
         line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
         assert f'table of 2 texts, read {ended}, at 0x500100: "one", "two"' in line
+
+    def test_a_text_of_another_form_than_the_rest_of_its_table_stands_first(self) -> None:
+        texts = [*(f"Name{i}" for i in range(12)), "name*.ext"]
+        table = {"at": "0x500100", "entries": 13, "texts": texts}
+        line = render_pack([_with_own({0x7000: {"text_tables": [table]}})], 0).split("\n")[1]
+        assert (
+            "table of 13 texts at 0x500100, first the 1 with a punctuation mark that no other "
+            'one has: "name*.ext", "Name0", "Name1", ' in line
+        )
+        assert line.count("name*.ext") == 1
+
+    def test_a_text_handed_to_a_call_stands_in_that_call_alone(self) -> None:
+        run = {"at": "0x407010", "callee": "0x409000", "before": ["tool"], "entries": 3}
+        own = {
+            "plain_strings": _texts("tool", "the first", "apart"),
+            "text_lists": [run | {"items": ["/in", "the first", None]}],
+        }
+        index = _with_own({0x7000: own})
+        index.structured["function_names"]["0x409000"] = "lib.start"
+        head, line = render_pack([index], 0).split("\n")[:2]
+        assert (
+            '): 1 call to 0x409000 "lib.start" handed texts: 0x407010 `tool /in "the first" '
+            '<set at run time>`; 1 plain string in none of these calls: "apart"; called by 0'
+        ) in line
+        # What the mark is stands in the head, and only where a line holds one.
+        assert head.count("where <set at run time> or ? stands, the index has read") == 1
+        own["text_lists"] = [run | {"items": ["/in", "the first"], "entries": 2}]
+        head, line = render_pack([_with_own({0x7000: own})], 0).split("\n")[:2]
+        assert "set at run time" not in head + line and '`tool /in "the first"`' in line
+
+    def test_where_the_calls_do_not_fit_the_lines_are_whole_without_them(self) -> None:
+        texts = [f"text number {i} " + "y" * 280 for i in range(10)]
+        calls = [
+            {"at": hex(BASE + 0x7010 + i), "callee": "0x409000", "entries": 10, "items": texts}
+            for i in range(3)
+        ]
+        own = {
+            0x7000: {"plain_strings": _texts(*texts), "text_lists": calls},
+            **{0x7100 + 0x100 * i: {"plain_strings": _texts("w")} for i in range(5)},
+        }
+        line = render_pack([_with_own(own)], 0).split("\n")[1]
+        assert "10 plain strings: " in line and "handed texts:" not in line
+        assert line.endswith("; 3 calls handed texts, not shown here")
+        assert all(f'"{text}"' in line for text in texts) and SERVES_IT_WHOLE not in line
+
+    def test_a_bounded_line_keeps_its_room_for_texts_and_its_head_explains_no_mark(self) -> None:
+        texts = [f"text number {i} " + "y" * 40 for i in range(200)]
+        call = {"at": "0x407010", "callee": "0x409000", "entries": 41, "items": [*texts[:40], None]}
+        plain = {"plain_strings": _texts(*texts)}
+        said = [
+            render_pack([_with_own({0x7000: row})], 6_000).split("\n")
+            for row in (plain, plain | {"text_lists": [call]})
+        ]
+        assert said[0][1] == said[1][1] and "text number 9 " in said[0][1]
+        assert "set at run time" not in "".join(said[1])
+
+    def test_a_short_line_beside_bounded_ones_says_which_calls_it_leaves_out(self) -> None:
+        call = {"at": "0x407010", "callee": "0x409000", "before": ["tool"], "entries": 2}
+        long = {"plain_strings": _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))}
+        short = {"plain_strings": _texts("tool"), "text_lists": [call | {"items": ["/q"]}]}
+        lines = render_pack([_with_own({0x7000: short, 0x7100: long})], 0).split("\n")
+        line = next(one for one in lines if one.startswith("- 0x407000"))
+        assert line.endswith("called by 0, calls 0; 1 call handed texts, not shown here")
+
+    def test_the_head_explains_a_mark_only_where_a_line_holds_one_with_no_bound_too(self) -> None:
+        call = {"at": "0x407010", "callee": "0x409000", "entries": 41, "items": ["/q", None]}
+        texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))
+        index = _with_own({0x7000: {"plain_strings": texts, "text_lists": [call]}})
+        assert "set at run time" not in render_pack([index], 0)
+
+    def test_the_first_functions_that_call_one_are_named(self) -> None:
+        callers = [hex(BASE + 0x7100 + 0x10 * i) for i in range(5)]
+        own = {
+            0x7000: {"plain_strings": _texts("a"), "callers": callers},
+            0x7100: {"plain_strings": _texts("b"), "callers": [hex(BASE + 0x7000)]},
+        }
+        one, two = render_pack([_with_own(own)], 0).split("\n")[1:3]
+        assert one.endswith(
+            'called by 0x407100 "main.f7100", 0x407110, 0x407120 and 2 more; calls 0'
+        )
+        assert two.endswith('called by 0x407000 "main.f7000"; calls 0')
 
     def test_a_long_line_is_bounded_and_says_what_it_leaves_out(self) -> None:
         texts = _texts(*(f"text number {i} " + "y" * 40 for i in range(200)))

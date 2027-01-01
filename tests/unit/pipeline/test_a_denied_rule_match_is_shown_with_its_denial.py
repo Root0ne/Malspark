@@ -91,7 +91,7 @@ def test_the_line_says_rules_matched_and_that_a_match_is_a_lead() -> None:
     assert one.startswith("1 rule matched (open remote shell @ 0x31c00)")
     assert one.endswith(triage_pack.A_MATCH_IS_A_LEAD)
     assert triage_pack._capa({"capabilities": [row, row]}).startswith("2 rules matched (")
-    assert triage_pack._capa({"capabilities": []}) == "0 rules matched"
+    assert triage_pack._capa({"capabilities": []}) == "no rule matched"
 
 
 def test_a_denial_names_its_rule_by_the_place_with_or_without_the_image_base() -> None:

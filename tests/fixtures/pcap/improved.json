@@ -7773,8 +7773,8 @@
    "sni": {},
    "beacons": []
   },
-  "extract_dns": "3 of 3 packets in the capture read.\nlink.example.com.\nsix.local.",
-  "extract_dns_limit_5": "3 of 3 packets in the capture read.\nlink.example.com.\nsix.local.",
+  "extract_dns": "3 of 3 packets in the capture read. Different names asked for over DNS: 2, one a line.\nlink.example.com.\nsix.local.",
+  "extract_dns_limit_5": "3 of 3 packets in the capture read. Different names asked for over DNS: 2, one a line.\nlink.example.com.\nsix.local.",
   "extract_http": "3 of 3 packets in the capture read.\nto 93.184.216.34:80/tcp: GET /link HTTP/1.1 | Host: link.example.com"
  },
  "odd_records.pcap": {
@@ -8222,7 +8222,7 @@
    ]
   },
   "read_pcap_summary_page": "Packets 3 to 9 of the 12 in the capture; the next page starts at offset 10.\nPacket 3: 10.0.0.1 -> 8.8.8.8 (UDP 40010->53)\nPacket 4: fd00::1 -> 2001:4860::1 (UDP 40011->53)\nPacket 5: fd00::1 -> 2001:4860::1 (UDP 40011->53)\nPacket 6: fd00::1 -> 2001:4860::1 (UDP 40011->53)\nPacket 7: fd00::1 -> 2001:4860::1 (UDP 40011->53)\nPacket 8: fd00::1 -> 2001:4860::1 (UDP 40011->53)\nPacket 9: fd00::1 -> 2001:4860::1 (UDP 40011->53)",
-  "extract_dns_limit_5": "5 of 12 packets in the capture read (the caller asked for 5).\nlo.example.\nlo6.example."
+  "extract_dns_limit_5": "5 of 12 packets in the capture read (the caller asked for 5). Different names asked for over DNS: 2, one a line.\nlo.example.\nlo6.example."
  },
  "pcapng_without_interface.pcapng": {
   "tool_pcap_summary": {
@@ -9285,8 +9285,8 @@
    "sni": {},
    "beacons": []
   },
-  "extract_dns": "2 of 2 packets in the capture read.\nevil.example.",
-  "extract_dns_limit_5": "2 of 2 packets in the capture read.\nevil.example.",
+  "extract_dns": "2 of 2 packets in the capture read. Different names asked for over DNS: 1, one a line.\nevil.example.",
+  "extract_dns_limit_5": "2 of 2 packets in the capture read. Different names asked for over DNS: 1, one a line.\nevil.example.",
   "extract_http": "2 of 2 packets in the capture read.\nto 8.8.8.8:4444/tcp: GET /c2 HTTP/1.1 | Host: evil.example"
  },
  "truncated_block.pcapng": {
@@ -9558,8 +9558,8 @@
    "beacons": []
   },
   "read_pcap_summary_page": "Packets 3 to 5 of the 6 in the capture.\nPacket 3: 10.0.2.15 -> 93.184.216.34 (TCP 52001->80)\nPacket 4: fd00::15 -> 2606:4700::1111 (UDP 52002->5353)\nPacket 5: fd00::15 -> 2606:4700::1111 (UDP 52002->5353)",
-  "extract_dns": "6 packets read, reading stopped where the pcapng block at byte 820 is cut short by the end of the file.\nlink.example.com.\nsix.local.",
-  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the pcapng block at byte 820 is cut short by the end of the file.\nlink.example.com.\nsix.local.",
+  "extract_dns": "6 packets read, reading stopped where the pcapng block at byte 820 is cut short by the end of the file. Different names asked for over DNS: 2, one a line.\nlink.example.com.\nsix.local.",
+  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the pcapng block at byte 820 is cut short by the end of the file. Different names asked for over DNS: 2, one a line.\nlink.example.com.\nsix.local.",
   "extract_http": "6 packets read, reading stopped where the pcapng block at byte 820 is cut short by the end of the file.\nto 93.184.216.34:80/tcp, 2 times: GET /link HTTP/1.1 | Host: link.example.com"
  },
  "truncated_in_header.pcap": {
@@ -11138,8 +11138,8 @@
     }
    ]
   },
-  "extract_dns": "66 packets read, reading stopped where the file ends inside the record header at byte 5914 (7 of its 16 bytes).\nupdate.example.com.\nintranet.local.\nprinter.local.\nwpad.\ntcp.example.org.\nv6.example.com.\n.\ntrunc.example.com.\nfirst.example.com.\ncafé.example.com.",
-  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the file ends inside the record header at byte 5914 (7 of its 16 bytes).\nupdate.example.com.\nintranet.local.\nprinter.local.",
+  "extract_dns": "66 packets read, reading stopped where the file ends inside the record header at byte 5914 (7 of its 16 bytes). Different names asked for over DNS: 10, one a line.\nupdate.example.com.\nintranet.local.\nprinter.local.\nwpad.\ntcp.example.org.\nv6.example.com.\n.\ntrunc.example.com.\nfirst.example.com.\ncafé.example.com.",
+  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the file ends inside the record header at byte 5914 (7 of its 16 bytes). Different names asked for over DNS: 3, one a line.\nupdate.example.com.\nintranet.local.\nprinter.local.",
   "extract_http": "66 packets read, reading stopped where the file ends inside the record header at byte 5914 (7 of its 16 bytes).\nto 93.184.216.34:80/tcp: GET /index.html HTTP/1.1 | Host: www.example.com\nto 93.184.216.35:8080/tcp: POST /gate.php HTTP/1.0 | \nto [2606:4700::1111]:80/tcp: GET /v6 HTTP/1.1 | Host: v6.example.com\nto 93.184.216.36:80/tcp: GET /x HTTP/1.1 | Host: tiny\nto 10.0.2.2:8000/tcp: GET /local HTTP/1.1 | host: 10.0.2.2:8000\nto 93.184.216.37:80/tcp: HEAD / HTTP/1.1 | Host: opts.example.com\nto 93.184.216.38:80/tcp: PUT /a HTTP/1.1 | \nto 93.184.216.39:80/tcp: DELETE /b HTTP/1.1 | HOST: upper.example.com\nto 93.184.216.40:80/tcp: OPTIONS * HTTP/1.1 | Host: o.example.com"
  },
  "truncated_in_record.pcap": {
@@ -12763,8 +12763,8 @@
     }
    ]
   },
-  "extract_dns": "67 packets read, reading stopped where the file ends inside the record at byte 5914 (37 of its 54 bytes; the record is read as far as it goes).\nupdate.example.com.\nintranet.local.\nprinter.local.\nwpad.\ntcp.example.org.\nv6.example.com.\n.\ntrunc.example.com.\nfirst.example.com.\ncafé.example.com.",
-  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the file ends inside the record at byte 5914 (37 of its 54 bytes; the record is read as far as it goes).\nupdate.example.com.\nintranet.local.\nprinter.local.",
+  "extract_dns": "67 packets read, reading stopped where the file ends inside the record at byte 5914 (37 of its 54 bytes; the record is read as far as it goes). Different names asked for over DNS: 10, one a line.\nupdate.example.com.\nintranet.local.\nprinter.local.\nwpad.\ntcp.example.org.\nv6.example.com.\n.\ntrunc.example.com.\nfirst.example.com.\ncafé.example.com.",
+  "extract_dns_limit_5": "5 packets read (the caller asked for 5), reading stopped where the file ends inside the record at byte 5914 (37 of its 54 bytes; the record is read as far as it goes). Different names asked for over DNS: 3, one a line.\nupdate.example.com.\nintranet.local.\nprinter.local.",
   "extract_http": "67 packets read, reading stopped where the file ends inside the record at byte 5914 (37 of its 54 bytes; the record is read as far as it goes).\nto 93.184.216.34:80/tcp: GET /index.html HTTP/1.1 | Host: www.example.com\nto 93.184.216.35:8080/tcp: POST /gate.php HTTP/1.0 | \nto [2606:4700::1111]:80/tcp: GET /v6 HTTP/1.1 | Host: v6.example.com\nto 93.184.216.36:80/tcp: GET /x HTTP/1.1 | Host: tiny\nto 10.0.2.2:8000/tcp: GET /local HTTP/1.1 | host: 10.0.2.2:8000\nto 93.184.216.37:80/tcp: HEAD / HTTP/1.1 | Host: opts.example.com\nto 93.184.216.38:80/tcp: PUT /a HTTP/1.1 | \nto 93.184.216.39:80/tcp: DELETE /b HTTP/1.1 | HOST: upper.example.com\nto 93.184.216.40:80/tcp: OPTIONS * HTTP/1.1 | Host: o.example.com"
  },
  "two_interfaces.pcapng": {
@@ -13383,8 +13383,8 @@
    "beacons": []
   },
   "read_pcap_summary_page": "Packets 3 to 3 of the 4 in the capture (4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364)).\nPacket 3: 10.0.0.2 -> 8.8.8.8 (TCP 5001->4444)",
-  "extract_dns": "4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364).\nevil.example.",
-  "extract_dns_limit_5": "4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364).\nevil.example.",
+  "extract_dns": "4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364). Different names asked for over DNS: 1, one a line.\nevil.example.",
+  "extract_dns_limit_5": "4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364). Different names asked for over DNS: 1, one a line.\nevil.example.",
   "extract_http": "4 packets read, 3 blocks unreadable: an enhanced packet block names an interface no interface description declared (1, the first at byte 252, interface 7); an enhanced packet block is shorter than its fixed part (1, the first at byte 344); an interface description is shorter than its fixed part (1, the first at byte 364).\nto 8.8.8.8:4444/tcp, 2 times: GET /c2 HTTP/1.1 | Host: evil.example"
  },
  "empty_file.pcap": {

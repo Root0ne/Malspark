@@ -865,9 +865,12 @@ class _Reader:
             section = self.sections.at(indexed)
             if section is not None and not section.executable:
                 function.indexed.add(indexed)
+        self.counts.reach(rva)
         self.counts.read(code, at, rva, ins, function.counts)
         if ins.kind == "stop":
             # Past a conditional branch not taken, registers and slots hold what they held.
+            if ins.target[0] in ("jump", "branch") and ins.target[1] > 0:
+                self.counts.branch(rva + ins.length + ins.target[1])
             self._end_run(counts=ins.target[0] != "branch")
 
     def _passed(self, function: _Function, rva: int, callee: tuple[str, Any]) -> None:

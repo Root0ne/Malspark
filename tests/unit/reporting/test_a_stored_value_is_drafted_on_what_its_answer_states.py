@@ -623,8 +623,8 @@ class TestTheChanceOfMatches:
 
 SEED_HELD_OUT = "1 read as a seed by fewer than 2 results of its answer"
 HASHES_HELD_OUT = (
-    "3 read as name hashes under an algorithm whose count of matched values their answer's own "
-    "figures do not put under a chance of 0.001 (the Poisson tail times the algorithms tried)"
+    "3 matched as name hashes, and chance alone may give as many matches under that algorithm "
+    "(by the scan's own figures not under 0.001)"
 )
 HASHES_READ_BACK = (
     "3 read as name hashes and read back from a stored report, which does not keep their "

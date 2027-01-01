@@ -141,6 +141,10 @@ class ProgramText:
         return self.length or len(self.text.encode("utf-8", "surrogatepass"))
 
 
+# How many texts of a table are named before the others, and what sets them apart.
+TEXTS_APART = "{n} with a punctuation mark that no other one has"
+
+
 @dataclass(frozen=True)
 class TextTable:
     """A table of texts the code refers to: where it is, how many it holds, the ones read.
@@ -158,6 +162,19 @@ class TextTable:
         """How many texts it holds, in the words every reader of the map says it in."""
         held = f"{self.entries:,} {'text' if self.entries == 1 else 'texts'}"
         return f"{held}, read {self.ended}" if self.ended else held
+
+    @cached_property
+    def apart(self) -> tuple[str, ...]:
+        """The few texts that each hold a punctuation mark no other text of it holds; the marks
+        that join the words of a name are none."""
+        marks = [{c for c in text if not c.isalnum() and c not in " ._-"} for text in self.texts]
+        held = Counter(mark for of_one in marks for mark in of_one)
+        found = [
+            text
+            for text, of_one in zip(self.texts, marks, strict=True)
+            if any(held[mark] == 1 for mark in of_one)
+        ]
+        return tuple(found) if 4 * len(found) < len(self.texts) and len(found) <= 3 else ()
 
 
 class FileText(str):
@@ -390,6 +407,46 @@ class ProgramMap:
             for at in calling
         )
         return tuple(sorted(found, key=order))
+
+    @cached_property
+    def callers(self) -> dict[int, tuple[int, ...]]:
+        """Each function the index states a call to, with the functions that call it."""
+        return _grouped((callee, at) for at, callees in self.calls.items() for callee in callees)
+
+    @cached_property
+    def imports_of(self) -> dict[int, tuple[str, ...]]:
+        """Each function that calls imports, with their names."""
+        found: dict[int, list[str]] = {}
+        for name, functions in self.imports.items():
+            for at in functions:
+                found.setdefault(at, []).append(name)
+        return {at: tuple(names) for at, names in found.items()}
+
+    @cached_property
+    def lists_of(self) -> dict[int, tuple[HandedList, ...]]:
+        """The lists of texts each function hands to calls, in the order of the calls."""
+        found: dict[int, list[HandedList]] = {}
+        for one in self.lists:
+            found.setdefault(one.function, []).append(one)
+        return {at: tuple(sorted(held, key=lambda o: o.call)) for at, held in found.items()}
+
+    @cached_property
+    def _starts(self) -> list[int]:
+        """Every function start the index states, by address."""
+        return sorted({*self.functions, *self.names, *self.callers, *self.calls})
+
+    def lies_in(self, address: int, callers: Iterable[int]) -> int | None:
+        """The start of the function one of ``callers`` enters at ``address``, behind its start.
+
+        Read from the file's own function table alone, and only where the index states that one
+        of them calls that function: a call to a place inside one is stated as a call of it.
+        ``None`` for a start, past the last one, and where no table states the functions.
+        """
+        at = bisect_right(self._starts, address) if self.named_by else 0
+        if not 0 < at < len(self._starts) or self._starts[at - 1] == address:
+            return None
+        start = self._starts[at - 1]
+        return start if any(start in self.calls.get(c, ()) for c in callers) else None
 
     def _spelled[T](self, held: Mapping[int, T], address: int) -> T | None:
         """What ``held`` has at a virtual address, or at an offset from the image base."""

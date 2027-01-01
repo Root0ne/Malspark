@@ -86,7 +86,8 @@ def test_a_function_whose_texts_speak_goes_before_a_bare_name() -> None:
     notes = _notes(_row(CALLED[11], "cipher: wrong key size"), names=names)
     note = _note(notes, *CALLED[:12])
     assert note.index("lib.f11 (that function's texts") < note.index("lib.f0")
-    assert "Not shown here: 4 functions" in note
+    left = ", ".join(map(hex, CALLED[7:11]))
+    assert f"Not shown here, and so not absent: the functions {left}; " in note
 
 
 def test_the_program_s_own_function_keeps_its_words() -> None:
@@ -138,3 +139,30 @@ def test_the_cost_grows_with_the_texts_and_the_functions() -> None:
         return _notes(_row(OWN + 1, callees=called), *rows), called
 
     assert_scales(build, 150, lambda held: _note(held[0], *held[1], function=OWN + 1))
+
+
+def test_a_function_without_a_name_or_a_text_is_said_with_imports_it_calls() -> None:
+    def calling(at: int, *names: str) -> dict[str, Any]:
+        return {**_row(at), "imports": [{"name": name} for name in names]}
+
+    notes = _notes(calling(CALLED[0], "ReadIt", "WriteIt", "CloseIt", "OpenIt", "SeekIt"))
+    note = _note(notes, CALLED[0])
+    assert f"{hex(CALLED[0])} (that function calls " in note and " and 2 more imports)" in note
+    # A format says nothing of what the function is, so its imports do.
+    notes = _notes({**calling(CALLED[0], "ReadIt"), **_row(CALLED[0], "%s:%d")})
+    assert "(that function calls " in _note(notes, CALLED[0])
+    # One with a text that says something, or with a name, is said by that.
+    notes = _notes(
+        {**calling(CALLED[0], "ReadIt"), **_row(CALLED[0], "cannot open file")},
+        calling(CALLED[1], "ReadIt"),
+        names={CALLED[1]: "lib.read"},
+    )
+    assert "that function calls" not in _note(notes, *CALLED[:2])
+
+
+def test_a_function_whose_texts_the_listing_shows_is_not_said_by_its_imports() -> None:
+    # Said by them it would count as said, and its texts would stand beside no later listing.
+    row = {**_row(CALLED[0], "cannot open file"), "imports": [{"name": "ReadIt"}]}
+    notes = _notes(row)
+    assert _note(notes, CALLED[0], body='  puts("cannot open file");\n') == ""
+    assert "cannot open file" in _note(notes, CALLED[0])

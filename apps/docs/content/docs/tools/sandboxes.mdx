@@ -522,7 +522,13 @@ room left is filled in that order, stopping at the first that does not fit.
 What a signature lists is the head of its own order. `indicators_left_out` counts, per
 signature, what the budget leaves out and the offset from which the rest are
 listed; where no indicator is listed, each signature's count is what is left
-out. The tool's description, which the model reads at every call limit, says
+out. Where not every indicator fits, each such row also says what kinds of row the
+signature's indicators are (`kinds`), over the whole report: who acted and on whom, by image
+and side of the sample's process tree, what was done and on which values, each with its
+count. Where the process list gives the process acted on as a child of the one that acted,
+the kind says so. `acted_by` says for each signature which images acted in how many of its
+indicators, and their side of the sample's process tree where they are not in it. The kinds take at most half of the room the rows leave and `acted_by` a
+quarter; what does not fit in that is left out whole. The tool's description, which the model reads at every call limit, says
 how the indicators are read, and `indicators_read` repeats it where some are
 left out: the same view called with `signature` (a name, as the answer
 writes it or as the report does), `process` (the report's process id, acting
@@ -537,7 +543,7 @@ to ask with. A signature only a task report lists has no row: on the page that
 ends the rows it is announced after the overview's own, in the counts and, as
 the room allows, the indicators and `indicators_left_out`. The item reader's signature items carry the head of the same order
 (at most 16) with `indicators_stated`, `sample_process_tree` as the view's row
-states it, `indicators_left_out` (the count, the offset, and `processes`: each
+states it, `acted_by`, `indicators_left_out` (the count, the offset, `kinds`, and `processes`: each
 process only the indicators left out name, at most 10, with how many there are
 past that and how many of those indicators name none) and `indicators_read`; the
 evidence roots of such an item are the processes of every indicator, listed or
